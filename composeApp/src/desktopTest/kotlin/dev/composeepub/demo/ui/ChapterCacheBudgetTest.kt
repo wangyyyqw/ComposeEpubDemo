@@ -100,6 +100,39 @@ class ChapterCacheBudgetTest {
         assertTrue(budget.usage(mapOf(1 to with)).overBudget)
     }
 
+    @Test
+    fun `任意分批与整章估算等值且跨批布局位图引用和增载字体只计一次`() {
+        val chapter = EpubChapter(0, "OPS/chapter.xhtml", EpubElement("html", emptyMap(), emptyList()), emptyList())
+        val measurer = TextMeasurer(createFontFamilyResolver(), Density(1f), LayoutDirection.Ltr)
+        val layout = measurer.measure(AnnotatedString("跨页同段文字"))
+        val line = ReaderLine(0, 2, Rect.Zero, 0f, emptyList(), emptyList(), false, null, null, 0, 2, layout, Offset.Zero)
+        val bitmap = ImageBitmap(10, 20)
+        val independent = ImageBitmap(10, 20)
+        fun image(value: ImageBitmap) = ReaderImage(0, listOf(1, 0), "cfi", "OPS/a.png", Rect.Zero, value)
+        val pages = listOf(
+            page(lines = listOf(line)),
+            page(listOf(image(bitmap)), listOf(line), listOf(ReaderTextSlice(layout, Offset.Zero, 0f, 20f))),
+            page(listOf(image(bitmap), image(independent)), listOf(line)),
+            page(listOf(image(independent)), slices = listOf(ReaderTextSlice(layout, Offset.Zero, 20f, 40f))),
+        )
+        val regular = FontSourceKey("OPS/a.otf", FontWeight.Normal, FontStyle.Normal, false)
+        val bold = regular.copy(weight = FontWeight.Bold)
+        for (mask in 0 until (1 shl (pages.size - 1))) {
+            val meter = ChapterPayloadMeter(chapter, 1234)
+            var start = 0
+            for (end in 1..pages.size) if (end == pages.size || mask and (1 shl (end - 1)) != 0) {
+                meter.append(emptyList())
+                meter.append(pages.subList(start, end))
+                val fonts = if (end <= 1) mapOf(regular to 50L) else mapOf(regular to 50L, bold to 70L)
+                assertEquals(estimateChapterPayload(chapter, pages.take(end), fonts, 1234), meter.estimate(fonts))
+                start = end
+            }
+        }
+        val noBitmap = estimateChapterPayload(chapter, listOf(page()), emptyMap())
+        val twoBitmaps = estimateChapterPayload(chapter, listOf(page(listOf(image(bitmap), image(independent)))), emptyMap())
+        assertEquals(2 * 800L + 2 * (144L + 2 * 4L + 3 * 2L), twoBitmaps.bytes - noBitmap.bytes)
+    }
+
     private fun page(
         images: List<ReaderImage> = emptyList(),
         lines: List<ReaderLine> = emptyList(),

@@ -50,32 +50,43 @@ internal fun estimateChapterPayload(
     fontBytes: Map<FontSourceKey, Long>,
     coordinateBytes: Long = 0L,
 ): ChapterPayloadEstimate {
-    val layouts = mutableSetOf<Identity<TextLayoutResult>>()
-    val bitmaps = mutableSetOf<Identity<ImageBitmap>>()
-    var bytes = chapter.root.estimatedBytes() + coordinateBytes
-    for (page in pages) {
-        bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
-        bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
-        page.textSlices.forEach { layouts += Identity(it.layout) }
-        for (line in page.lines) {
-            layouts += Identity(line.textLayout)
-            bytes += 192L + (line.firstCfi.orEmpty().length + line.endCfi.orEmpty().length) * 2L
-            bytes += line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L }
-            for (run in line.sourceRuns) {
-                // 来源记录同时保留在页内和章节定位索引中。
-                bytes += 160L + run.domPath.size * 4L
-                bytes += run.aliases.sumOf { 128L + it.domPath.size * 4L }
+    return ChapterPayloadMeter(chapter, coordinateBytes).apply { append(pages) }.estimate(fontBytes)
+}
+
+/** 与整章估算使用相同系数；DOM/坐标只计一次，布局和位图跨批次仍按引用去重。 */
+internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long = 0L) {
+    private val layouts = mutableSetOf<Identity<TextLayoutResult>>()
+    private val bitmaps = mutableSetOf<Identity<ImageBitmap>>()
+    private var bytes = chapter.root.estimatedBytes() + coordinateBytes
+
+    fun append(pages: List<ReaderPage>) {
+        for (page in pages) {
+            bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
+            bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
+            page.textSlices.forEach { addLayout(it.layout) }
+            for (line in page.lines) {
+                addLayout(line.textLayout)
+                bytes += 192L + (line.firstCfi.orEmpty().length + line.endCfi.orEmpty().length) * 2L
+                bytes += line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L }
+                for (run in line.sourceRuns) {
+                    // 来源记录同时保留在页内和章节定位索引中。
+                    bytes += 160L + run.domPath.size * 4L
+                    bytes += run.aliases.sumOf { 128L + it.domPath.size * 4L }
+                }
+            }
+            for (image in page.images) {
+                bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
+                image.bitmap?.let { if (bitmaps.add(Identity(it))) bytes += it.width.toLong() * it.height * 4L }
             }
         }
-        for (image in page.images) {
-            bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
-            image.bitmap?.let { bitmaps += Identity(it) }
-        }
     }
+
     // 同段多行、跨页切片共享同一布局；字形缓冲按每码元 24 字节另加每行 64 字节估算。
-    bytes += layouts.sumOf { 128L + it.value.layoutInput.text.length * 26L + it.value.lineCount * 64L }
-    bytes += bitmaps.sumOf { it.value.width.toLong() * it.value.height * 4L }
-    return ChapterPayloadEstimate(bytes, fontBytes.toMap())
+    private fun addLayout(layout: TextLayoutResult) {
+        if (layouts.add(Identity(layout))) bytes += 128L + layout.layoutInput.text.length * 26L + layout.lineCount * 64L
+    }
+
+    fun estimate(fontBytes: Map<FontSourceKey, Long>): ChapterPayloadEstimate = ChapterPayloadEstimate(bytes, fontBytes.toMap())
 }
 
 private fun EpubNode.estimatedBytes(): Long = when (this) {

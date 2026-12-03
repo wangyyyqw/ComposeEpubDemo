@@ -48,7 +48,7 @@ fun paginateChapter(
 )
 
 /**
- * 同步分页的协作取消入口；检查失败时丢弃整次结果，不对外发布试排页面。
+ * 同步分页的协作取消入口；可选观察者只接收不会回退的新增封页及最终完成事件。
  * 单次原生段落测量及其内部来源计算仍需完成，随后才响应取消。
  */
 internal fun paginateChapterWithCancellation(
@@ -60,6 +60,7 @@ internal fun paginateChapterWithCancellation(
     fontFamilyFor: (List<String>) -> FontFamily? = { null },
     trimTextEdges: Boolean = true,
     checkCancellation: () -> Unit,
+    onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -67,7 +68,7 @@ internal fun paginateChapterWithCancellation(
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
-        styledRoot.authorBodyBackground(checkCancellation)?.let { Color(it.toInt()) }, checkCancellation)
+        styledRoot.authorBodyBackground(checkCancellation)?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images, checkCancellation).block(styledRoot, rootBox)

@@ -24,6 +24,7 @@ internal class PageComposer(
     private val trimTextEdges: Boolean,
     val authorPageBackground: Color? = null,
     private val checkCancellation: () -> Unit = {},
+    private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -34,6 +35,8 @@ internal class PageComposer(
     private var positiveMargin = 0f
     private var negativeMargin = 0f
     private var probing = false
+    private val rollbackFloors = mutableListOf<Int>()
+    private var publishedCount = 0
     private val pendingMargin get() = positiveMargin + negativeMargin
     var offset = 0
         private set
@@ -70,32 +73,43 @@ internal class PageComposer(
             draft.bands[band] = range.copy(bottom = maxOf(range.top, used), ends = true)
         }
         activeBands.removeLast()
+        publishStable()
     }
 
     /** 只在新页确实容得下时搬移；超长组恢复原分页，强制断页及源索引随试排一起恢复。 */
     fun keepTogether(enabled: Boolean, content: () -> Unit) {
         checkCancellation()
-        if (!enabled || probing || !draft.hasContent) return content()
+        if (!enabled || probing || !draft.hasContent) {
+            content()
+            publishStable()
+            return
+        }
         val base = pages.size
         val before = checkpoint()
-        content()
-        checkCancellation()
-        if (!spansPages(base)) return
-        val originalPages = pages.drop(base)
-        val original = checkpoint()
-        pages.subList(base, pages.size).clear()
-        restore(before)
-        breakPage()
-        val fresh = pages.size
-        probing = true
-        content()
-        checkCancellation()
-        probing = false
-        if (spansPages(fresh)) {
-            pages.subList(base, pages.size).clear()
-            pages.addAll(originalPages)
-            restore(original)
+        rollbackFloors += base
+        try {
+            content()
+            checkCancellation()
+            if (spansPages(base)) {
+                val originalPages = pages.drop(base)
+                val original = checkpoint()
+                pages.subList(base, pages.size).clear()
+                restore(before)
+                breakPage()
+                val fresh = pages.size
+                probing = true
+                try { content() } finally { probing = false }
+                checkCancellation()
+                if (spansPages(fresh)) {
+                    pages.subList(base, pages.size).clear()
+                    pages.addAll(originalPages)
+                    restore(original)
+                }
+            }
+        } finally {
+            rollbackFloors.removeLast()
         }
+        publishStable()
     }
 
     private fun spansPages(first: Int): Boolean = pages.size > first + 1 || pages.size == first + 1 && draft.hasContent
@@ -145,6 +159,7 @@ internal class PageComposer(
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
+        publishStable()
     }
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, trailing: Float = 0f) {
@@ -165,19 +180,33 @@ internal class PageComposer(
         val anchor = path?.let { cfi.pointAt(it) }
         draft.images += ReaderImage(offset, path, anchor, image.path, Rect(Offset(x, top), image.size), image.bitmap)
         draft.recordAnchors(anchor, anchor)
+        publishStable()
     }
 
     fun breakPage() {
         checkCancellation()
         if (draft.hasContent) writePage()
         clearMargin()
+        publishStable()
     }
 
     fun finish(): List<ReaderPage> {
         checkCancellation()
         if (draft.hasContent || pages.isEmpty()) writePage()
         checkCancellation()
+        publishStable(complete = true)
         return pages
+    }
+
+    /** 封页仍可能被任一外层 avoid 试排回退；只交付所有回退水位之前的前缀。 */
+    private fun publishStable(complete: Boolean = false) {
+        val observer = onStablePages ?: return
+        val limit = rollbackFloors.minOrNull()?.coerceAtMost(pages.size) ?: pages.size
+        if (limit > publishedCount || complete) {
+            checkCancellation()
+            observer(pages.subList(publishedCount, limit).toList(), complete)
+            publishedCount = limit
+        }
     }
 
     private fun place(box: LineBox, trailing: Float): Pair<Float, Float> {

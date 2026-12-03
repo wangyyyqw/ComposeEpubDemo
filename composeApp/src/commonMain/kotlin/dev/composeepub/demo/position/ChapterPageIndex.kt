@@ -12,15 +12,27 @@ data class ChapterPageBounds(val pageIndex: Int, val rects: List<Rect>)
 /** 一次章节分页结果的原文定位桥；重排后应使用新页面重新建立。 */
 class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private val cfiIndex = ChapterCfiIndex(chapter)
-    private val pages = pages.toList()
-    private val anchors: List<PageSourceAnchor>
+    private val spineIndex = chapter.spineIndex
+    private val chapterPath = chapter.path
+    private val pages = mutableListOf<ReaderPage>()
+    private val anchors = mutableListOf<PageSourceAnchor>()
 
-    init {
-        require(this.pages.all { it.spineIndex == chapter.spineIndex && it.chapterPath == chapter.path }) {
+    init { append(pages) }
+
+    /** 仅供同一分页任务在主 scope 追加稳定批次；不重新解析 DOM，也不替换既有页实例。 */
+    internal fun append(batch: List<ReaderPage>) {
+        require(batch.all { it.spineIndex == spineIndex && it.chapterPath == chapterPath }) {
             "分页结果必须属于同一章节"
         }
-        anchors = this.pages.flatMapIndexed { pageIndex, page -> page.sourceAnchors(pageIndex) }
+        val additions = batch.flatMapIndexed { index, page -> page.sourceAnchors(pages.size + index) }
             .sortedWith { first, last -> first.start.sourceOrder(last.start) }
+        pages.addAll(batch)
+        val previous = anchors.lastOrNull()
+        anchors.addAll(additions)
+        // 正常 DOM 顺序只追加；别名来源等交错情况才合并排序，不能用聚合 offset 推断。
+        if (previous != null && additions.firstOrNull()?.let { previous.start.sourceOrder(it.start) > 0 } == true) {
+            anchors.sortWith { first, last -> first.start.sourceOrder(last.start) }
+        }
     }
 
     /** 返回章内零基页号。无显示来源的有效点向后定位，章尾则回到最后一个来源页。 */
@@ -42,6 +54,29 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     /** 点 CFI 定位到对应页；范围 CFI 定位到起点。其他章节或无效 CFI 返回空值。 */
     fun pageForCfi(cfi: String): Int? =
         (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let(::pageForPoint)
+
+    /** 只命中实际已交付来源。文字区间半开，纯图/硬换行的零长度点仅命中自身。 */
+    internal fun exactPageForCfi(cfi: String): Int? =
+        (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let { point ->
+            // 元素片段可以定位其真实已显示后代，不能跨到相邻元素的正文。
+            if (point.offset == null) return@let anchors.firstOrNull {
+                it.start.sourcePath.take(point.sourcePath.size) == point.sourcePath
+            }?.pageIndex
+            var first = 0
+            var last = anchors.size
+            while (first < last) {
+                val middle = (first + last) ushr 1
+                if (anchors[middle].start.sourceOrder(point) <= 0) first = middle + 1 else last = middle
+            }
+            var index = first - 1
+            var found: Int? = null
+            while (index >= 0) {
+                val anchor = anchors[index--]
+                if (anchor.start.sourcePath != point.sourcePath) break
+                if (anchor.start == point || point.sourceOrder(anchor.end) < 0) found = anchor.pageIndex
+            }
+            found
+        }
 
     /** 返回该页第一个实际原文来源的点 CFI；纯图和硬换行也可作锚点，无来源页或非法页返回空值。 */
     fun cfiForPage(pageIndex: Int): String? = anchors.firstOrNull { it.pageIndex == pageIndex }?.start?.let {

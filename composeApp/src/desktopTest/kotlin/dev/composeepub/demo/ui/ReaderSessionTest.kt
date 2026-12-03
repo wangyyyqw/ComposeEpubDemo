@@ -496,56 +496,68 @@ class ReaderSessionTest {
     @Test
     fun `小预算拒绝长章预取不空转但显式前进可读且反向重载 CFI 稳定`() {
         val loads = AtomicIntegerArray(3)
-        val tracker = SessionFontTracker()
+        val release = CountDownLatch(1)
+        val tracker = SessionFontTracker { request ->
+            if (request.style == FontStyle.Italic) {
+                check(release.await(5, TimeUnit.SECONDS)) { "预算测试的后文字体闸门未释放" }
+            }
+        }
         withSession(
             listOf("<p>开篇</p><img src=\"marker0.png\"/>",
-                "<p>${"甲乙丙丁".repeat(600)}</p><img src=\"marker1.png\"/>",
+                "<p>${"甲乙丙丁".repeat(600)}</p><p class='tail'>后文</p><img src=\"marker1.png\"/>",
                 "<p>后章</p><img src=\"marker2.png\"/>"),
             """
                 @font-face { font-family: 书内; src: url(font1.otf); }
                 @font-face { font-family: 补字; src: url(font2.otf); }
+                @font-face { font-family: 后文; src: url(font3.otf); font-style: italic; }
                 p { font-family: 书内, 补字, serif; }
+                .tail { font-family: 后文; font-style: italic; }
                 img { display: block; width: 8px; height: 8px; }
             """.trimIndent(),
             decodeImage = { loads.incrementAndGet(it.single().toInt()); null },
             cacheBudget = ChapterCacheBudget(10_000),
             bookFonts = tracker.fonts,
-            fontFiles = mapOf("font1.otf" to testSfnt(), "font2.otf" to testSfnt()),
+            fontFiles = mapOf("font1.otf" to testSfnt(), "font2.otf" to testSfnt(), "font3.otf" to testSfnt()),
             afterJobsJoined = { assertEquals(0, tracker.active, "拒绝的预取不能在任务结束后遗留 lease") },
         ) { reader, _, measurer ->
-            reader.setViewport(IntSize(200, 80), measurer)
-            val original = awaitPage(reader)
-            val cfi = assertNotNull(reader.currentCfi)
-            withTimeout(5_000) { while (1 !in reader.cacheUsage.skippedChapters) delay(1) }
-            assertEquals(setOf(0), reader.cacheUsage.retainedChapters)
-            assertFalse(reader.cacheUsage.overBudget)
-            assertFalse(reader.failed(PageTarget(1, 0)))
-            assertEquals(1, loads[1])
-            repeat(3) { reader.commit(PageTarget(0, 0)) }
-            assertEquals(1, loads[1])
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                val original = awaitPage(reader)
+                val cfi = assertNotNull(reader.currentCfi)
+                withTimeout(5_000) { while (1 !in reader.cacheUsage.skippedChapters) delay(1) }
+                assertEquals(setOf(0), reader.cacheUsage.retainedChapters)
+                assertFalse(reader.cacheUsage.overBudget)
+                assertFalse(reader.failed(PageTarget(1, 0)))
+                // 即使生产者已跑到后文，也必须等主 scope 完成预算取消后才放行。
+                assertEquals(0, loads[1], "首批被拒绝前不能越过后文字体闸门访问章尾图片")
+                repeat(3) { reader.commit(PageTarget(0, 0)) }
+                assertEquals(0, loads[1])
+                release.countDown()
 
-            val forward = PageTarget(1, 0)
-            reader.prepareTarget(forward)
-            awaitPage(reader, forward)
-            assertSame(original, reader.currentPage)
-            assertEquals(2, loads[1])
-            assertEquals(setOf(0, 1), reader.cacheUsage.retainedChapters)
-            assertTrue(reader.cacheUsage.overBudget)
-            reader.commit(forward)
-            assertEquals("OPS/chapter1.xhtml", reader.currentPage?.chapterPath)
-            assertTrue(reader.cacheUsage.overBudget)
-            assertNull(reader.pageAt(PageTarget(0, 0)))
-            assertEquals(0, loads[2])
+                val forward = PageTarget(1, 0)
+                reader.prepareTarget(forward)
+                awaitPage(reader, forward)
+                awaitPage(reader, PageTarget(1, null))
+                assertSame(original, reader.currentPage)
+                assertEquals(1, loads[1])
+                assertEquals(setOf(0, 1), reader.cacheUsage.retainedChapters)
+                assertTrue(reader.cacheUsage.overBudget)
+                reader.commit(forward)
+                assertEquals("OPS/chapter1.xhtml", reader.currentPage?.chapterPath)
+                assertTrue(reader.cacheUsage.overBudget)
+                assertNull(reader.pageAt(PageTarget(0, 0)))
+                assertEquals(0, loads[2])
 
-            val backward = assertNotNull(reader.adjacent(-1))
-            assertEquals(PageTarget(0, null), backward)
-            reader.prepareTarget(backward)
-            awaitPage(reader, backward)
-            reader.commit(backward)
-            assertEquals(cfi, reader.currentCfi)
-            assertEquals(2, loads[0])
-            assertTrue(original !== reader.currentPage)
-            assertFalse(reader.cacheUsage.overBudget)
+                val backward = assertNotNull(reader.adjacent(-1))
+                assertEquals(PageTarget(0, null), backward)
+                reader.prepareTarget(backward)
+                awaitPage(reader, backward)
+                reader.commit(backward)
+                assertEquals(cfi, reader.currentCfi)
+                assertEquals(2, loads[0])
+                assertTrue(original !== reader.currentPage)
+                assertFalse(reader.cacheUsage.overBudget)
+            } finally { release.countDown() }
         }
     }
 
@@ -886,12 +898,13 @@ class ReaderSessionTest {
 }
 
 /** 只替换平台字形组装；资源读取、CSS 选族、lease 与正式分页均走生产入口。 */
-private class SessionFontTracker {
+private class SessionFontTracker(beforeLoad: (BookFontRequest) -> Unit = {}) {
     val loads = AtomicInteger()
     val releases = AtomicInteger()
     val duplicateReleases = AtomicInteger()
     val active: Int get() = loads.get() - releases.get()
     val fonts = BookFonts({ FontFamily.Serif }) { request ->
+        beforeLoad(request)
         val font = SessionFont(loads.incrementAndGet(), request.weight, request.style)
         val released = AtomicBoolean(false)
         LoadedBookFont(font) {
