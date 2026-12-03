@@ -70,7 +70,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     }
     if (root.attr("version") != "1") throw IOException("阅读设置版本不受支持；原文件已保留。")
     val attributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
-    if (root.attributes().asList().map { it.key }.toSet() != attributes ||
+    if (root.attributes().asList().map { it.key }.toSet() - "paragraph-spacing" != attributes ||
         root.children().isNotEmpty() || document.text().isNotBlank()) {
         throw IOException("阅读设置结构不完整；原文件已保留。")
     }
@@ -78,11 +78,13 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         fontSizePx = root.number("font-size"),
         lineHeightMultiplier = root.number("line-height"),
         margins = ReaderContentMargins(root.number("left"), root.number("top"), root.number("right"), root.number("bottom")),
+        paragraphSpacingPx = if (root.hasAttr("paragraph-spacing")) root.number("paragraph-spacing")
+            else ReaderPreferences.DefaultParagraphSpacing,
     )
 }
 
 private fun Element.number(name: String): Float = attr(name).toFloatOrNull()
     ?: throw IOException("阅读设置「$name」不是数值；原文件已保留。")
 
-private fun ReaderPreferences.toXml(): String = """<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}"/>
+private fun ReaderPreferences.toXml(): String = """<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}"/>
 """

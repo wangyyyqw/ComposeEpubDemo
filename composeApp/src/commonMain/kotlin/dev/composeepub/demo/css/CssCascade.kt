@@ -7,6 +7,7 @@ private data class CssCandidate(
     val origin: CssOrigin,
     val specificity: CssSpecificity,
     val order: Int,
+    val locallyScoped: Boolean,
 ) : Comparable<CssCandidate> {
     private val priority: Int = when {
         !declaration.important -> origin.ordinal
@@ -24,9 +25,12 @@ internal class CssCascade {
     private val uaWinners = arrayOfNulls<CssCandidate>(CssProperty.entries.size)
     private var order = 0
 
-    fun add(declarations: List<CssDeclaration>, origin: CssOrigin, specificity: CssSpecificity = CssSpecificity()) {
+    fun add(
+        declarations: List<CssDeclaration>, origin: CssOrigin,
+        specificity: CssSpecificity = CssSpecificity(), locallyScoped: Boolean = false,
+    ) {
         for (declaration in declarations) {
-            val candidate = CssCandidate(declaration, origin, specificity, order++)
+            val candidate = CssCandidate(declaration, origin, specificity, order++, locallyScoped)
             val key = declaration.property.ordinal
             winners[key] = best(winners[key], candidate)
             if (origin == CssOrigin.UserAgent) uaWinners[key] = best(uaWinners[key], candidate)
@@ -40,6 +44,11 @@ internal class CssCascade {
         val winner = winningCandidate(property, null) ?: return false
         return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author &&
             (winner.specificity.ids > 0 || winner.specificity.classes > 0)
+    }
+
+    fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean {
+        val winner = winningCandidate(property, logical) ?: return false
+        return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author && winner.locallyScoped
     }
 
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate? {

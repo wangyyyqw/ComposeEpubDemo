@@ -138,7 +138,9 @@ private class ChapterStyler(
         val matched = mutableMapOf(StyledElementSource.Document to CssCascade())
         for (rule in rules) {
             if (!rule.selector.matches(context)) continue
-            matched.getOrPut(rule.selector.source, ::CssCascade).add(rule.declarations, rule.origin, rule.selector.specificity)
+            matched.getOrPut(rule.selector.source, ::CssCascade).add(
+                rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
+            )
         }
         return matched
     }

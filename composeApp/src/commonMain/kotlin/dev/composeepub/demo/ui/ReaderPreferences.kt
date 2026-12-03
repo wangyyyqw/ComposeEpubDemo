@@ -25,13 +25,17 @@ internal data class ReaderPreferences(
     val fontSizePx: Float = 17f,
     val lineHeightMultiplier: Float = 1.6f,
     val margins: ReaderContentMargins = ReaderContentMargins(),
+    val paragraphSpacingPx: Float = DefaultParagraphSpacing,
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")
         lineHeightMultiplier.requireWithin(LineHeightRange, "行高")
+        paragraphSpacingPx.requireWithin(ParagraphSpacingRange, "段距")
     }
 
     companion object {
+        const val DefaultParagraphSpacing = 10f
+        val ParagraphSpacingRange = 0f..40f
         val FontSizeRange = 12f..32f
         val LineHeightRange = 1.2f..3f
     }

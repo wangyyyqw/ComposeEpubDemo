@@ -33,6 +33,9 @@ internal data class CssSelector(
     val specificity: CssSpecificity,
     val source: StyledElementSource,
 ) {
+    // 仅当前目标 compound 的限定用于区分局部组件和容器内正文基准。
+    val locallyScoped: Boolean get() = compounds.last().any { it.locallyScoped }
+
     fun matches(element: CssElementContext): Boolean = matchesAt(compounds.lastIndex, element)
 
     private fun matchesAt(index: Int, element: CssElementContext): Boolean {
@@ -48,7 +51,11 @@ internal data class CssSelector(
     }
 }
 
-internal class CssSelectorTest(val specificity: CssSpecificity, val matches: (CssElementContext) -> Boolean)
+internal class CssSelectorTest(
+    val specificity: CssSpecificity,
+    val locallyScoped: Boolean = true,
+    val matches: (CssElementContext) -> Boolean,
+)
 
 internal fun parseCssSelectors(source: String): List<CssSelector>? =
     source.cssSplit(",").map { CssSelectorParser(it).parse() ?: return null }
@@ -83,7 +90,7 @@ private class CssSelectorParser(source: String) {
         val tests = mutableListOf<CssSelectorTest>()
         val universal = cursor.next == '*'
         if (universal) cursor.take() else cursor.identifier()?.lowercase()?.let { tag ->
-            tests.add(CssSelectorTest(TYPE) { it.tag == tag })
+            tests.add(CssSelectorTest(TYPE, locallyScoped = false) { it.tag == tag })
         }
         while (pseudoElement == StyledElementSource.Document) {
             val test = when (cursor.next) {

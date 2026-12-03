@@ -70,8 +70,8 @@ internal fun ReaderPaper(
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
     val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins)
-    val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier) {
-        CssReaderStyle(fontSize = preferences.fontSizePx, lineHeightMultiplier = preferences.lineHeightMultiplier)
+    val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
+        preferences.readerStyle()
     }
     LaunchedEffect(reader, geometry.viewport, measurer, readerStyle) {
         turn.reset()
@@ -195,3 +195,10 @@ private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offse
         scale(density, pivot = Offset.Zero) { drawReaderPage(page) }
     }
 }
+
+/** 纸面和重排共用同一阅读设置，不将段距混入视口边距。 */
+internal fun ReaderPreferences.readerStyle(): CssReaderStyle = CssReaderStyle(
+    fontSize = fontSizePx,
+    lineHeightMultiplier = lineHeightMultiplier,
+    paragraphSpacing = paragraphSpacingPx,
+)

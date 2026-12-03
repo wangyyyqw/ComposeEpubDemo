@@ -30,7 +30,7 @@ class ReaderPreferencesTest {
 
     @Test
     fun `分数字号行高和四侧独立边距完整往返并在重建后保留`() = withDirectory { directory ->
-        val preferences = ReaderPreferences(17.5f, 1.75f, ReaderContentMargins(3.25f, 7.5f, 21.75f, 59.5f))
+        val preferences = ReaderPreferences(17.5f, 1.75f, ReaderContentMargins(3.25f, 7.5f, 21.75f, 59.5f), 13.5f)
         val store = ReaderPreferencesStore(directory)
         assertEquals(preferences, store.save(preferences))
         assertEquals(ReaderPreferencesSnapshot(preferences), store.load())
@@ -42,6 +42,9 @@ class ReaderPreferencesTest {
     fun `设置模型在输入边界拒绝非有限和越界值`() {
         for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 11.9f, 32.1f)) {
             assertFailsWith<IllegalArgumentException> { ReaderPreferences(fontSizePx = value) }
+        }
+        for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -.1f, 40.1f)) {
+            assertFailsWith<IllegalArgumentException> { ReaderPreferences(paragraphSpacingPx = value) }
         }
         for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, 1.19f, 3.01f)) {
             assertFailsWith<IllegalArgumentException> { ReaderPreferences(lineHeightMultiplier = value) }
@@ -59,8 +62,8 @@ class ReaderPreferencesTest {
     @Test
     fun `四侧零值和所有范围端点都是合法偏好`() = withDirectory { directory ->
         val store = ReaderPreferencesStore(directory)
-        val minimum = ReaderPreferences(12f, 1.2f, ReaderContentMargins(0f, 0f, 0f, 0f))
-        val maximum = ReaderPreferences(32f, 3f, ReaderContentMargins(48f, 60f, 48f, 60f))
+        val minimum = ReaderPreferences(12f, 1.2f, ReaderContentMargins(0f, 0f, 0f, 0f), 0f)
+        val maximum = ReaderPreferences(32f, 3f, ReaderContentMargins(48f, 60f, 48f, 60f), 40f)
         for (preferences in listOf(minimum, maximum)) {
             store.save(preferences)
             assertEquals(ReaderPreferencesSnapshot(preferences), ReaderPreferencesStore(directory).load())
@@ -110,7 +113,7 @@ class ReaderPreferencesTest {
             }
         }
         val store = ReaderPreferencesStore(directory, files)
-        val previous = ReaderPreferences(19f, 1.8f, ReaderContentMargins(4f, 6f, 8f, 10f))
+        val previous = ReaderPreferences(19f, 1.8f, ReaderContentMargins(4f, 6f, 8f, 10f), 7f)
         store.save(previous)
         val originalXml = FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() }
         failPublish = true
@@ -143,6 +146,28 @@ class ReaderPreferencesTest {
         store.save(ReaderPreferences(fontSizePx = 22f))
         assertFalse(FileSystem.SYSTEM.exists(directory / "reader-preferences.xml.tmp"))
         assertEquals(22f, ReaderPreferencesStore(directory).load().preferences.fontSizePx)
+    }
+
+    @Test
+    fun `旧v1缺少段距读取默认十且不静默改写原文件`() = withDirectory { directory ->
+        val xml = preferencesXml()
+        FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertNull(snapshot.error)
+        assertEquals(10f, snapshot.preferences.paragraphSpacingPx)
+        assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+    }
+
+    @Test
+    fun `新段距属性损坏或越界显式恢复并保留原字节`() = withDirectory { directory ->
+        for (value in listOf("", "bad", "NaN", "Infinity", "-1", "40.1")) {
+            val xml = preferencesXml().replace("/>", " paragraph-spacing=\"$value\"/>")
+            FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+            val snapshot = ReaderPreferencesStore(directory).load()
+            assertEquals(ReaderPreferences(), snapshot.preferences)
+            assertNotNull(snapshot.error)
+            assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+        }
     }
 
     private fun withDirectory(test: suspend kotlinx.coroutines.CoroutineScope.(Path) -> Unit) = runBlocking {

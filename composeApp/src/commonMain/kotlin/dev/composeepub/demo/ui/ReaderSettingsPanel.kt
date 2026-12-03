@@ -46,6 +46,8 @@ internal fun ReaderSettingsPanel(
             { draft = draft.copy(fontSizePx = it) }, commit, enabled)
         ReaderSettingSlider(SettingSlider("行高", draft.lineHeightMultiplier, ReaderPreferences.LineHeightRange, 17, "倍"),
             { draft = draft.copy(lineHeightMultiplier = it) }, commit, enabled)
+        ReaderSettingSlider(SettingSlider("段距", draft.paragraphSpacingPx, ReaderPreferences.ParagraphSpacingRange, 39, "px"),
+            { draft = draft.copy(paragraphSpacingPx = it) }, commit, enabled)
         HorizontalDivider()
         Text("正文边距", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         ReaderMarginSliders(draft, { draft = it }, commit, enabled)

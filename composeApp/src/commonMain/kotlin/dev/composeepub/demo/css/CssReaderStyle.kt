@@ -9,6 +9,8 @@ data class CssReaderStyle(
     val justifyUnspecifiedProse: Boolean = true,
     /** 正文目标字号，单位为 CSS px。保留相对字号的文本块同步缩放自身 em/rem 外边距，其余作者盒尺寸不变。 */
     val fontSize: Float? = null,
+    /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
+    val paragraphSpacing: Float? = null,
 )
 
 internal data class CssReaderTextStyle(
@@ -30,6 +32,7 @@ internal class CssReaderScope(
     private val tag = context.tag
     private val css = authored.style
     private val heading = tag in HEADINGS
+    private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
     private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
     private val alignmentSpecified: Boolean = parent?.alignmentSpecified == true || cascade.winner(CssProperty.TextAlign) != null
     private val componentLineHeight: Boolean = parent?.componentLineHeight == true ||
@@ -73,7 +76,19 @@ internal class CssReaderScope(
         val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
             blockStyle.copy(textAlign = CssTextAlign.Justify)
         } else blockStyle
-        return resolved(style, reader.lineHeightMultiplier.takeIf { applyHeight })
+        return resolved(style.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight })
+    }
+
+    private fun CssStyle.withParagraphSpacing(flow: InlineFlow, structured: Boolean): CssStyle {
+        val spacing = reader.paragraphSpacing ?: return this
+        if (heading || structured || splitFragment || flow.hasBlock || tag in SPACING_EXCLUDED_TAGS) return this
+        val axes = CssAxes(css.direction, css.writingMode)
+        fun side(index: Int, authored: CssLength): CssLength {
+            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
+            return if (cascade.hasLocalAuthorWinner(READER_PHYSICAL_MARGINS[index], logical)) authored else CssLength(spacing)
+        }
+        // 只覆盖上下两侧，交给正式分页器按原有规则折叠相邻外边距。
+        return copy(margin = margin.copy(top = side(0, margin.top), bottom = side(2, margin.bottom)))
     }
 
     private fun CssStyle.withReadingMargins(): CssStyle {
@@ -181,6 +196,7 @@ private class InlineFlow {
     }
 }
 
+private val SPACING_EXCLUDED_TAGS = setOf("html", "body", "reader-anonymous", "li")
 private val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val READER_PHYSICAL_MARGINS = listOf(
     CssProperty.MarginTop, CssProperty.MarginRight, CssProperty.MarginBottom, CssProperty.MarginLeft,

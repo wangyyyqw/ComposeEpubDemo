@@ -33,6 +33,17 @@ class ReaderPaperGeometryTest {
     }
 
     @Test
+    fun `纸面段距进入阅读样式而不重复扣正文视口`() {
+        val preferences = ReaderPreferences(paragraphSpacingPx = 23f)
+        val changed = preferences.copy(paragraphSpacingPx = 0f)
+        assertEquals(23f, preferences.readerStyle().paragraphSpacing)
+        assertEquals(0f, changed.readerStyle().paragraphSpacing)
+        assertEquals(preferences.fontSizePx, preferences.readerStyle().fontSize)
+        assertEquals(readerPaperGeometry(IntSize(300, 500), 1f, preferences.margins),
+            readerPaperGeometry(IntSize(300, 500), 1f, changed.margins))
+    }
+
+    @Test
     fun `小纸面不足正文边距时视口为零而非负值`() {
         val geometry = readerPaperGeometry(IntSize(10, 20), 2f, ReaderContentMargins())
         assertEquals(IntSize.Zero, geometry.viewport)
