@@ -49,9 +49,37 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     }.toList()
 }
 
+/** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
+internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
+    val text = lines.asSequence().flatMap { it.sourceGlyphs(it.firstOffset, it.endOffset) }
+        .filter { it.point.sourceOrder(range.end) < 0 && range.start.sourceOrder(it.endPoint) < 0 }
+        .map { it.point to it.rect }
+    val objects = images.asSequence().mapNotNull { image ->
+        val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
+        (point to image.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
+    }
+    return (text + objects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
+        .mapNotNull { (_, bounds) -> bounds.intersect(viewport).takeUnless(Rect::isEmpty) }.toList()
+}
+
+/** 元素位置位于其子树之前；文本偏移仍按原文 UTF-16 计数。 */
+internal fun DocumentPoint.sourceOrder(other: DocumentPoint): Int {
+    for (index in 0 until minOf(sourcePath.size, other.sourcePath.size)) {
+        val order = sourcePath[index].compareTo(other.sourcePath[index])
+        if (order != 0) return order
+    }
+    val depth = sourcePath.size.compareTo(other.sourcePath.size)
+    return if (depth != 0) depth else (offset ?: 0).compareTo(other.offset ?: 0)
+}
+
 private val ReaderPage.viewport: Rect get() = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
 
-private data class SourceGlyph(val offset: Int, val point: DocumentPoint, val rect: Rect)
+private data class SourceGlyph(
+    val offset: Int,
+    val point: DocumentPoint,
+    val endPoint: DocumentPoint,
+    val rect: Rect,
+)
 
 private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph> = sequence {
     val text = textLayout.layoutInput.text.text
@@ -67,10 +95,12 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
             val delta = layoutOffset - run.layoutStart
             val point = DocumentPoint(run.domPath, run.domStart + delta)
             val bounds = textLayout.getBoundingBox(layoutOffset).translate(layoutOrigin).intersect(rect)
-            if (!bounds.isEmpty) yield(SourceGlyph(run.firstOffset + delta, point, bounds))
             val surrogatePair = text[layoutOffset].isHighSurrogate() &&
                 text.getOrNull(layoutOffset + 1)?.isLowSurrogate() == true
             layoutOffset += if (surrogatePair) 2 else 1
+            // 多个原始空白折成一个显示空格时，整个原始区间都指向该字形。
+            val domEnd = if (layoutOffset >= run.layoutEnd) run.domEnd else run.domStart + layoutOffset - run.layoutStart
+            if (!bounds.isEmpty) yield(SourceGlyph(run.firstOffset + delta, point, DocumentPoint(run.domPath, domEnd), bounds))
         }
     }
 }
