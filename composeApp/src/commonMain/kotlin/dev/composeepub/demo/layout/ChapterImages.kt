@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.resolveEpubPath
 
 internal fun StyledElement.isImage(): Boolean = tag == "img" || tag == "image"
@@ -16,17 +18,31 @@ internal class ChapterImages(
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
-    fun resolve(node: StyledElement, containingBox: FlowBox, availableWidth: Float = containingBox.width): ResolvedImage {
+    fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["href"] ?: node.attributes["xlink:href"]
         val path = href?.takeIf(String::isNotBlank)?.let { resolveEpubPath(chapterPath, it) }
         val bitmap = path?.let(::load)
-        val width = (node.style.width ?: attributeLength(node.attributes["width"]))?.resolve(containingBox.width)
-        val height = (node.style.height ?: attributeLength(node.attributes["height"]))?.resolve(containingBox.height)
+        val style = node.style.copy(
+            width = node.style.width ?: attributeLength(node.attributes["width"]),
+            height = node.style.height ?: attributeLength(node.attributes["height"]),
+        )
+        val horizontalInset = style.padding.left.resolve(containingBox.width) +
+            style.padding.right.resolve(containingBox.width) + style.border.horizontal
+        val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
         val ratio = if (bitmap != null) bitmap.width.toFloat() / bitmap.height else 1f
         val naturalWidth = bitmap?.width?.toFloat() ?: node.style.fontSize * 2f
-        val targetWidth = width ?: height?.times(ratio) ?: naturalWidth
-        val targetHeight = height ?: targetWidth / ratio
-        return ResolvedImage(path, bitmap, fit(targetWidth, targetHeight, availableWidth))
+        val declaredHeight = style.height?.let { style.resolveBoxHeight(containingBox.width, 0f, containingBox.height) }
+        val autoWidth = declaredHeight?.times(ratio) ?: naturalWidth
+        var width = style.resolveBoxWidth(containingBox.width, autoWidth + horizontalInset + margins)
+        val height = style.resolveBoxHeight(containingBox.width, width / ratio, containingBox.height)
+        if (style.width == null && style.height == null && height != width / ratio) {
+            width = style.resolveBoxWidth(containingBox.width, height * ratio + horizontalInset + margins)
+        }
+        // 替换元素延续原阅读器的整页适配；边框盒使用适配后的实际内容尺寸。
+        val maxWidth = (containingBox.width - horizontalInset - margins).coerceAtLeast(0f)
+        val verticalInset = style.padding.top.resolve(containingBox.width) +
+            style.padding.bottom.resolve(containingBox.width) + style.border.vertical
+        return ResolvedImage(path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)))
     }
 
     private fun load(path: String): ImageBitmap? {
@@ -34,9 +50,9 @@ internal class ChapterImages(
         return resources[path]
     }
 
-    private fun fit(width: Float, height: Float, maxWidth: Float): Size {
+    private fun fit(width: Float, height: Float, maxWidth: Float, maxHeight: Float): Size {
         if (width <= 0f || height <= 0f) return Size.Zero
-        val scale = minOf(1f, maxWidth / width, viewportHeight / height)
+        val scale = minOf(1f, maxWidth / width, maxHeight / height)
         return Size(width * scale, height * scale)
     }
 }

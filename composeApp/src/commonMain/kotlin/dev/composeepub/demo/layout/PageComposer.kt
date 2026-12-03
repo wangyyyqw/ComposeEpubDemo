@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.StyledElement
@@ -10,7 +11,10 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
 
-internal class PageBand(val color: Color, val left: Float, val width: Float)
+internal class PageBand(val color: Color?, val left: Float, val width: Float, val border: CssBorders?)
+
+private data class ActiveBand(val band: PageBand, var startLeading: Float, var continued: Boolean = false)
+private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false)
 
 internal class PageComposer(
     private val chapter: EpubChapter,
@@ -20,37 +24,95 @@ internal class PageComposer(
     private val trimTextEdges: Boolean,
 ) {
     private val pages = mutableListOf<ReaderPage>()
-    private val activeBands = mutableListOf<PageBand>()
+    private val activeBands = mutableListOf<ActiveBand>()
     private var draft = PageDraft(0)
     private var used = 0f
+    private var flowPosition = 0.0
     private var leading = 0f
     private var positiveMargin = 0f
     private var negativeMargin = 0f
+    private var probing = false
     private val pendingMargin get() = positiveMargin + negativeMargin
     var offset = 0
         private set
-    val position get() = pages.size.toDouble() * height + used + leading + pendingMargin
+    private val position get() = flowPosition + leading + pendingMargin
 
-    fun beginBlock(band: PageBand?, paddingTop: Float) {
-        if (band != null) activeBands += band
-        if (paddingTop > 0f) {
-            leading += pendingMargin + paddingTop
+    fun beginBlock(band: PageBand, insetTop: Float): Double {
+        activeBands += ActiveBand(band, leading + pendingMargin)
+        if (insetTop > 0f) {
+            leading += pendingMargin + insetTop
             clearMargin()
+        }
+        return position
+    }
+
+    fun endBlock(band: PageBand, start: Double, resolveHeight: (Float) -> Float, insetBottom: Float) {
+        val measured = (position - start).toFloat().coerceAtLeast(0f)
+        val difference = resolveHeight(measured) - measured
+        val active = activeBands.last()
+        if (difference < 0f && !active.continued) {
+            // 单页 overflow:visible 保留文字和原文索引，只回退后续盒的流位置。
+            val target = (flowTop(trimMargin = false) + difference).coerceAtLeast(0f)
+            flowPosition += target - used
+            used = target
+            leading = 0f
+            clearMargin()
+            draft.bottomTrim = 0f
+        }
+        // 文字已经跨页的小高度盒仍按原文顺序流动；覆盖层分页尚未接入，不能倒回已完成页面。
+        val trailing = difference.coerceAtLeast(0f) + insetBottom
+        if (trailing > 0f || leading > 0f) space(trailing)
+        draft.bands[band]?.let { range ->
+            draft.bands[band] = range.copy(bottom = maxOf(range.top, used), ends = true)
+        }
+        activeBands.removeLast()
+    }
+
+    /** 只在新页确实容得下时搬移；超长组恢复原分页，强制断页及源索引随试排一起恢复。 */
+    fun keepTogether(enabled: Boolean, content: () -> Unit) {
+        if (!enabled || probing || !draft.hasContent) return content()
+        val base = pages.size
+        val before = checkpoint()
+        content()
+        if (!spansPages(base)) return
+        val originalPages = pages.drop(base)
+        val original = checkpoint()
+        pages.subList(base, pages.size).clear()
+        restore(before)
+        breakPage()
+        val fresh = pages.size
+        probing = true
+        content()
+        probing = false
+        if (spansPages(fresh)) {
+            pages.subList(base, pages.size).clear()
+            pages.addAll(originalPages)
+            restore(original)
         }
     }
 
-    fun endBlock(band: PageBand?, start: Double, minimumHeight: Float, paddingBottom: Float) {
-        val remainingHeight = (minimumHeight - (position - start)).toFloat().coerceIn(0f, height.toFloat())
-        val trailing = remainingHeight + paddingBottom
-        if (trailing > 0f) {
-            val top = (used + leading + pendingMargin).coerceAtLeast(0f)
-            used = (top + trailing).coerceAtMost(height.toFloat())
-            paintBands(top, used)
+    private fun spansPages(first: Int): Boolean = pages.size > first + 1 || pages.size == first + 1 && draft.hasContent
+
+    private fun space(extent: Float) {
+        var remaining = extent
+        advanceLeading()
+        do {
+            val top = flowTop(trimMargin = false)
+            if (top >= height && draft.hasContent) {
+                writePage()
+                clearMargin()
+                continue
+            }
+            val part = minOf(remaining, (height - top).coerceAtLeast(0f))
+            paintBands(top, top + part)
+            flowPosition += top - used + part
+            used = top + part
+            remaining -= part
             draft.bottomTrim = 0f
             leading = 0f
             clearMargin()
-        }
-        if (band != null) activeBands.removeLast()
+            if (remaining > 0f) writePage()
+        } while (remaining > 0f)
     }
 
     fun margin(value: Float) {
@@ -58,10 +120,10 @@ internal class PageComposer(
         negativeMargin = minOf(negativeMargin, value)
     }
 
-    fun line(measured: MeasuredLine, left: Float) {
+    fun line(measured: MeasuredLine, left: Float, trailing: Float = 0f) {
         val line = measured.line
         val box = measured.box
-        val (top, topTrim) = place(box)
+        val (top, topTrim) = place(box, trailing)
         val baseline = top + box.ascent - topTrim
         val delta = Offset(left, baseline - line.baseline)
         val origin = line.layoutOrigin + delta
@@ -76,9 +138,9 @@ internal class PageComposer(
         offset = line.endOffset
     }
 
-    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
+    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, trailing: Float = 0f) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        val (top) = place(LineBox(0f, image.size.height))
+        val (top) = place(LineBox(0f, image.size.height), trailing)
         draft.bottomTrim = 0f
         val free = box.width - image.size.width
         val rtl = node.style.direction == CssDirection.Rtl
@@ -105,18 +167,20 @@ internal class PageComposer(
         return pages
     }
 
-    private fun place(box: LineBox): Pair<Float, Float> {
-        if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom > height) {
+    private fun place(box: LineBox, trailing: Float): Pair<Float, Float> {
+        if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom + trailing > height) {
             writePage()
             if (!trimTextEdges) clearMargin()
         }
+        advanceLeading()
         val first = !draft.hasContent
         val trim = if (first) box.trimTop else 0f
         val extent = box.height - trim
         var top = flowTop(trimMargin = first && box.trimMargin)
-        if (first) top = top.coerceAtMost((height - extent + box.trimBottom).coerceAtLeast(0f))
+        if (first) top = top.coerceAtMost((height - extent + box.trimBottom - trailing).coerceAtLeast(0f))
+        flowPosition += top - used + extent
         used = top + extent
-        paintBands((top - maxOf(leading, 0f)).coerceAtLeast(0f), used)
+        paintBands(top, used)
         leading = 0f
         clearMargin()
         return top to trim
@@ -126,11 +190,47 @@ internal class PageComposer(
         (used + leading + if (trimMargin) negativeMargin else pendingMargin).coerceAtLeast(0f)
 
     private fun paintBands(top: Float, bottom: Float) {
-        if (bottom <= top) return
-        for (band in activeBands) {
+        if (bottom <= top && leading <= 0f) return
+        for (active in activeBands) {
+            val band = active.band
             val range = draft.bands[band]
-            draft.bands[band] = if (range == null) top to bottom else range.first to maxOf(range.second, bottom)
+            val start = if (active.continued) 0f else (top - leading - pendingMargin + active.startLeading).coerceAtLeast(0f)
+            if (range != null) draft.bands[band] = range.copy(bottom = maxOf(range.bottom, bottom))
+            else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued)
         }
+    }
+
+    /** 超过整页的上内缩本身也参与分片，不能挤掉原文或静默丢弃多出的 padding。 */
+    private fun advanceLeading() {
+        while (leading > 0f && flowTop(trimMargin = false) >= height) {
+            val top = flowTop(trimMargin = false)
+            paintBands(top, height.toFloat())
+            val consumed = height - used
+            for (active in activeBands) {
+                if (active.band !in draft.bands) active.startLeading -= consumed
+            }
+            flowPosition += consumed
+            leading = top - height
+            clearMargin()
+            draft.bottomTrim = 0f
+            writePage()
+        }
+    }
+
+    private fun checkpoint() = ComposerCheckpoint(
+        draft.copy(), used, flowPosition, leading, positiveMargin, negativeMargin, offset, activeBands.map { it.copy() },
+    )
+
+    private fun restore(state: ComposerCheckpoint) {
+        draft = state.draft.copy()
+        used = state.used
+        flowPosition = state.flowPosition
+        leading = state.leading
+        positiveMargin = state.positiveMargin
+        negativeMargin = state.negativeMargin
+        offset = state.offset
+        activeBands.clear()
+        activeBands.addAll(state.bands.map { it.copy() })
     }
 
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float) {
@@ -157,12 +257,23 @@ internal class PageComposer(
             val last = draft.lines.last()
             draft.lines[draft.lines.lastIndex] = last.copy(rect = last.rect.copy(bottom = last.rect.bottom - draft.bottomTrim))
         }
-        val backgrounds = draft.bands.map { (band, range) ->
-            ReaderBackground(band.color, Rect(band.left, range.first, band.left + band.width, range.second))
+        for (active in activeBands) {
+            draft.bands[active.band]?.let { range ->
+                draft.bands[active.band] = range.copy(bottom = height.toFloat())
+                active.continued = true
+            }
+        }
+        val backgrounds = draft.bands.mapNotNull { (band, range) ->
+            band.color?.let { ReaderBackground(it, band.rect(range)) }
+        }
+        val borders = draft.bands.mapNotNull { (band, range) ->
+            band.border?.takeIf { it.horizontal + it.vertical > 0f }?.let {
+                ReaderBorder(it, band.rect(range), range.starts, range.ends)
+            }
         }
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
-            draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices,
+            draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
         )
         draft = PageDraft(offset)
         used = 0f
@@ -179,11 +290,35 @@ private class PageDraft(val firstOffset: Int) {
     val lines = mutableListOf<ReaderLine>()
     val images = mutableListOf<ReaderImage>()
     val slices = mutableListOf<ReaderTextSlice>()
-    val bands = linkedMapOf<PageBand, Pair<Float, Float>>()
+    val bands = linkedMapOf<PageBand, BandRange>()
     val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || bands.isNotEmpty()
 
     fun recordAnchors(first: String?, end: String?) {
         firstCfi = firstCfi ?: first
         endCfi = end ?: endCfi
     }
+
+    fun copy() = PageDraft(firstOffset).also { result ->
+        result.sourceText.append(sourceText)
+        result.bottomTrim = bottomTrim
+        result.firstCfi = firstCfi
+        result.endCfi = endCfi
+        result.lines.addAll(lines)
+        result.images.addAll(images)
+        result.slices.addAll(slices)
+        result.bands.putAll(bands)
+    }
 }
+
+private fun PageBand.rect(range: BandRange) = Rect(left, range.top, left + width, range.bottom)
+
+private data class ComposerCheckpoint(
+    val draft: PageDraft,
+    val used: Float,
+    val flowPosition: Double,
+    val leading: Float,
+    val positiveMargin: Float,
+    val negativeMargin: Float,
+    val offset: Int,
+    val bands: List<ActiveBand>,
+)

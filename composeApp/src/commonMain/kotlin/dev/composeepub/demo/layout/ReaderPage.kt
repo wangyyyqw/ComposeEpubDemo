@@ -26,6 +26,7 @@ class ReaderPage internal constructor(
     val images: List<ReaderImage>,
     internal val backgrounds: List<ReaderBackground>,
     internal val textSlices: List<ReaderTextSlice>,
+    internal val borders: List<ReaderBorder> = emptyList(),
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -94,6 +95,7 @@ fun DrawScope.drawReaderPage(page: ReaderPage) {
         for (background in page.backgrounds) {
             drawRect(background.color, background.rect.topLeft, background.rect.size)
         }
+        for (border in page.borders) drawReaderBorder(border)
         for (slice in page.textSlices) {
             clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
                 drawText(slice.layout, topLeft = slice.origin)

@@ -7,9 +7,13 @@ import androidx.compose.ui.text.font.FontFamily
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 
@@ -55,48 +59,61 @@ private class ChapterFlow(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
 ) {
-    fun block(node: StyledElement, parent: FlowBox) {
+    fun block(node: StyledElement, parent: FlowBox, trailing: Float = 0f) {
         val style = node.style
         if (style.display == CssDisplay.None) return
         if (style.breakBefore) pages.breakPage()
-        pages.margin(style.margin.top.resolve(parent.width))
-        val box = BlockBox(node, parent)
-        val background = style.backgroundColor?.takeIf { style.visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let { color ->
-            PageBand(Color(color.toInt()), box.borderLeft, box.borderWidth)
-        }
-        val start = pages.position
-        pages.beginBlock(background, box.paddingTop)
-        if (node.isImage()) {
-            pages.image(node, images.resolve(node, parent, box.content.width), box.content)
-        } else {
-            val flow = BlockContent(node, box.content)
-            node.children.forEach { flow.visit(it, node, null) }
-            flow.flush()
-        }
-        pages.endBlock(background, start, box.minimumHeight, box.paddingBottom)
-        pages.margin(style.margin.bottom.resolve(parent.width))
+        pages.keepTogether(style.breakInsideAvoid) { placeBlock(node, parent, trailing) }
         if (style.breakAfter) pages.breakPage()
     }
 
-    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
+    private fun placeBlock(node: StyledElement, parent: FlowBox, trailing: Float) {
+        val style = node.style
+        pages.margin(style.margin.top.resolve(parent.width))
+        val image = if (node.isImage()) images.resolve(node, parent) else null
+        val box = BlockBox(node, parent, image)
+        val visible = style.visibility == CssVisibility.Visible
+        val band = PageBand(
+            style.backgroundColor?.takeIf { visible }?.let { Color(it.toInt()) },
+            box.borderLeft, box.borderWidth, style.border.takeIf { visible },
+        )
+        val start = pages.beginBlock(band, box.insetTop)
+        if (image != null) {
+            pages.image(node, image, box.content, box.insetBottom + trailing)
+        } else {
+            val flow = BlockContent(node, box.content, box.insetBottom + trailing)
+            val last = node.lastFlowChild()
+            node.children.forEachIndexed { index, child -> flow.visit(child, node, null, index == last) }
+            flow.flush(box.insetBottom + trailing)
+        }
+        pages.endBlock(band, start, box::resolveHeight, box.insetBottom)
+        pages.margin(style.margin.bottom.resolve(parent.width))
+    }
+
+    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox, private val trailing: Float) {
         private var content: InlineContent? = null
 
-        fun visit(node: StyledNode, owner: StyledElement, background: UInt?) {
+        fun visit(node: StyledNode, owner: StyledElement, background: UInt?, last: Boolean) {
             when (node) {
                 is StyledText -> inline().addText(
                     node.text, paragraphs.span(owner.style, background), owner.style.whiteSpace, node.sourcePath,
                 )
-                is StyledElement -> visitElement(node, owner.style, background)
+                is StyledElement -> visitElement(node, owner.style, background, last)
             }
         }
 
-        fun flush() {
+        fun flush(trailing: Float = 0f) {
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
             content = null
-            if (paragraph != null) paragraphs.measure(paragraph, block.style, box).forEach { pages.line(it, box.left) }
+            if (paragraph != null) {
+                val lines = paragraphs.measure(paragraph, block.style, box)
+                lines.forEachIndexed { index, line ->
+                    pages.line(line, box.left, if (index == lines.lastIndex) trailing else 0f)
+                }
+            }
         }
 
-        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?) {
+        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, last: Boolean) {
             val style = node.style
             if (style.display == CssDisplay.None) return
             val background = style.backgroundColor ?: inheritedBackground
@@ -104,7 +121,7 @@ private class ChapterFlow(
                 node.tag == "br" -> inline().addBreak(paragraphs.span(style, background), node.sourcePath)
                 style.display != CssDisplay.Inline && style.display != CssDisplay.InlineBlock -> {
                     flush()
-                    block(node, box)
+                    block(node, box, if (last) trailing else 0f)
                 }
                 node.isImage() -> {
                     val image = images.resolve(node, box)
@@ -112,11 +129,22 @@ private class ChapterFlow(
                         inline().addImage(image, paragraphs.span(style, background), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
-                else -> node.children.forEach { visit(it, node, background) }
+                else -> {
+                    val end = node.lastFlowChild()
+                    node.children.forEachIndexed { index, child -> visit(child, node, background, last && index == end) }
+                }
             }
         }
 
         private fun inline(): InlineContent = content ?: InlineContent(pages.offset).also { content = it }
+    }
+}
+
+private fun StyledElement.lastFlowChild(): Int = children.indexOfLast { child ->
+    when (child) {
+        is StyledElement -> child.style.display != CssDisplay.None
+        is StyledText -> style.whiteSpace != CssWhiteSpace.Normal && style.whiteSpace != CssWhiteSpace.NoWrap ||
+            child.text.any { it != ' ' && it != '\t' && it != '\n' && it != '\r' && it != '\u000C' }
     }
 }
 
@@ -131,23 +159,27 @@ private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
     return InlineImageAlignment(align, shift)
 }
 
-private class BlockBox(node: StyledElement, parent: FlowBox) {
+private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImage?) {
     private val style = node.style
+    private val containingWidth = parent.width
+    private val containingHeight = parent.height
+    private val replaced = image != null
     private val marginLeft = style.margin.left.resolve(parent.width)
-    private val marginRight = style.margin.right.resolve(parent.width)
-    private val paddingLeft = style.padding.left.resolve(parent.width).coerceAtLeast(0f)
-    private val paddingRight = style.padding.right.resolve(parent.width).coerceAtLeast(0f)
-    private val availableWidth = (parent.width - marginLeft - marginRight - paddingLeft - paddingRight).coerceAtLeast(1f)
-    private val contentWidth = style.width?.resolve(parent.width)?.coerceIn(1f, availableWidth) ?: availableWidth
-    private val specifiedHeight = style.height?.resolve(parent.height)?.coerceAtLeast(0f)
+    private val paddingLeft = style.padding.left.resolve(parent.width)
+    private val paddingRight = style.padding.right.resolve(parent.width)
+    private val contentWidth = image?.size?.width ?: style.resolveBoxWidth(parent.width)
+    private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
 
-    val paddingTop = style.padding.top.resolve(parent.width).coerceAtLeast(0f)
-    val paddingBottom = style.padding.bottom.resolve(parent.width).coerceAtLeast(0f)
+    val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth
+    val insetBottom = style.padding.bottom.resolve(parent.width) + style.border.bottom.effectiveWidth
     val borderLeft = parent.left + marginLeft
-    val borderWidth = paddingLeft + contentWidth + paddingRight
-    val minimumHeight = if (node.isImage()) 0f else specifiedHeight ?: 0f
+    val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val content = FlowBox(
-        borderLeft + paddingLeft, contentWidth, specifiedHeight ?: parent.height,
-        parent.trimTextEdges && style.allowsTextEdgeTrim(),
+        borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
+        parent.trimTextEdges && style.allowsTextEdgeTrim() && style.border.horizontal + style.border.vertical == 0f &&
+            style.minHeight == null && style.maxHeight == null,
     )
+
+    fun resolveHeight(measured: Float): Float = if (replaced) measured else
+        style.resolveBoxHeight(containingWidth, measured, containingHeight)
 }
