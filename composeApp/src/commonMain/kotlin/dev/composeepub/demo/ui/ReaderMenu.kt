@@ -72,16 +72,20 @@ internal fun ReadingScreenWithMenu(
     settings: ReaderSettingsUi,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
     bookmarks: ReaderBookmarkController? = null,
+    search: ReaderSearchController? = null,
 ) {
     val scope = rememberCoroutineScope()
     val turn = remember(reader, scope) { PageTurn(reader, scope) }
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
     val focus = remember(reader) { FocusRequester() }
-    val actions = menuActions(reader, menu, turn, leave)
+    val actions = menuActions(reader, menu, turn, leave, search)
     onBack?.invoke(true, actions.back)
     LaunchedEffect(reader.navigationVersion) { turn.reset() }
     LaunchedEffect(reader.navigationState, menu.navigationPending) { menu.settleNavigation(reader.navigationState) }
-    LaunchedEffect(menu.layer) { if (menu.layer == ReaderMenuLayer.Reading) focus.requestFocus() }
+    LaunchedEffect(menu.layer) {
+        if (menu.layer == ReaderMenuLayer.Reading) focus.requestFocus()
+        if (menu.layer != ReaderMenuLayer.Search) search?.dismiss()
+    }
     Box(
         Modifier.widthIn(max = 744.dp).fillMaxSize().padding(12.dp)
             .onPreviewKeyEvent { event ->
@@ -97,12 +101,13 @@ internal fun ReadingScreenWithMenu(
     ) {
         ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences,
             ReaderPaperInteraction(menu::open, menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading))
-        ReaderMenu(reader, menu, actions, settings, bookmarks)
+        ReaderMenu(reader, menu, actions, settings, bookmarks, search)
     }
 }
 
-private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: PageTurn, leave: () -> Unit): ReaderMenuActions {
-    val cancel = { menu.cancelPendingNavigation(); reader.cancelNavigation() }
+private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: PageTurn, leave: () -> Unit,
+    search: ReaderSearchController?): ReaderMenuActions {
+    val cancel = { search?.dismiss(); menu.cancelPendingNavigation(); reader.cancelNavigation() }
     return ReaderMenuActions(
         navigate = { target ->
             if (reader.navigationState !is ReaderNavigationState.Loading) {
@@ -119,17 +124,18 @@ private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: Page
 
 @Composable
 private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, settings: ReaderSettingsUi,
-    bookmarks: ReaderBookmarkController?) {
+    bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
     if (menu.layer != ReaderMenuLayer.Reading) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)).clickable(onClick = actions.back))
         when (menu.layer) {
             ReaderMenuLayer.Menu -> Box(Modifier.fillMaxSize().semantics { paneTitle = "阅读菜单" }) {
                 MenuHeader(reader.title, actions, Modifier.align(Alignment.TopCenter))
-                MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter), bookmarks)
+                MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter), bookmarks, search)
             }
             ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions, bookmarks != null)
             ReaderMenuLayer.Settings -> ReaderSettings(settings, actions.back)
             ReaderMenuLayer.Bookmarks -> bookmarks?.let { ReaderBookmarks(it, reader, actions) }
+            ReaderMenuLayer.Search -> search?.let { ReaderSearch(it, reader, actions) }
             ReaderMenuLayer.Reading -> Unit
         }
     }
@@ -150,7 +156,7 @@ private fun MenuHeader(title: String, actions: ReaderMenuActions, modifier: Modi
 
 @Composable
 private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, modifier: Modifier,
-    bookmarks: ReaderBookmarkController?) {
+    bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
     val rows = remember(reader) { readerTocRows(reader.toc) }
     val title = rows.firstOrNull { it.path == reader.activeTocPath }?.entry?.title ?: "第 ${reader.currentChapterIndex + 1} 章"
     val percent = reader.readingPercent.takeIf { it.isValidReadingPercent() }
@@ -178,10 +184,23 @@ private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(onClick = { menu.showContents(reader.activeTocPath) }) { Text("目录") }
                 TextButton(onClick = menu::showBookmarks, enabled = bookmarks != null) { Text("书签") }
+                TextButton(onClick = menu::showSearch, enabled = search != null) { Text("搜索") }
                 TextButton(onClick = menu::showSettings) { Text("排版") }
             }
             bookmarks?.let { BookmarkControls(it) }
         }
+    }
+}
+
+@Composable
+private fun ReaderSearch(controller: ReaderSearchController, reader: ReaderSession, actions: ReaderMenuActions) {
+    Column(Modifier.fillMaxSize().blockPanelTaps()) {
+        NavigationFailure(reader.navigationState, actions)
+        ReaderSearchPanel(controller.state, ReaderSearchPanelActions(
+            changeInput = controller::changeInput, submit = controller::submit,
+            select = { hit -> controller.select(hit) { actions.navigate(ReaderNavigationTarget.Cfi(it)) } },
+            retry = controller::retry, close = actions.back,
+        ), Modifier.weight(1f), enabled = reader.navigationState !is ReaderNavigationState.Loading)
     }
 }
 

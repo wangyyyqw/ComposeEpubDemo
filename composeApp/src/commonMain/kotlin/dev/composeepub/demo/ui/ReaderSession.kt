@@ -11,13 +11,21 @@ import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubTocEntry
+import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageBounds
 import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.search.ChapterSearchText
+import dev.composeepub.demo.search.ReaderSearchHit
+import dev.composeepub.demo.search.ReaderSearchSource
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.navigation.ChapterTocIndex
@@ -29,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,6 +48,7 @@ internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
 private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?)
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
+private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
 private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
@@ -54,6 +64,17 @@ private sealed interface ChapterPages {
     ) : ChapterPages
 }
 
+/** 采用每个文本节点最终计算色；透明祖先下显式恢复可见色的后代仍可定位。 */
+private fun transparentTextPaths(root: StyledElement): Set<List<Int>> = buildSet {
+    fun collect(node: StyledElement) {
+        for (child in node.children) when (child) {
+            is StyledText -> if (node.style.color?.shr(24) == 0u) child.sourcePath?.let(::add)
+            is StyledElement -> collect(child)
+        }
+    }
+    collect(root)
+}
+
 internal class ReaderSession(
     private val book: EpubBook,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
@@ -64,7 +85,7 @@ internal class ReaderSession(
     private val onPositionChanged: (String) -> Unit = {},
     private val cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
     private val imageResources: ReaderImageResources? = null,
-) {
+) : ReaderSearchSource {
     val title: String = book.title
     val fontResolver by fontResolver
 
@@ -80,6 +101,9 @@ internal class ReaderSession(
     private var anchorInitialized = false
     private var explicitChapter: Int? = null
     private var navigation: NavigationRequest? = null
+    private var pendingSearchHighlight: SearchHighlightRequest? = null
+    private var highlightTimer: Job? = null
+    private var searchHighlightState by mutableStateOf<ReaderSearchHighlight?>(null)
     var navigationState: ReaderNavigationState by mutableStateOf(ReaderNavigationState.Idle)
         private set
     /** UI 在发起菜单跳转时应重置已有翻页手势；等待期间 commit 不接收旧翻页结果。 */
@@ -97,6 +121,87 @@ internal class ReaderSession(
     val currentChapterFailed: Boolean get() = chapters[chapterIndex] == ChapterPages.Failed
     /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
     val currentCfi: String? get() = anchorCfi
+    override val searchChapterCount: Int get() = chapterCount
+    override val searchNavigationVersion: Int get() = navigationVersion
+    val searchHighlight: ReaderSearchHighlight? get() = searchHighlightState?.takeIf {
+        scope.coroutineContext[Job]?.isActive != false && it.chapterIndex == chapterIndex && it.navigationVersion == navigationVersion
+    }
+    val searchHighlightRects get() = searchHighlight?.rectsForPage(pageIndex).orEmpty()
+
+    /** 全文轻扫复用 ZIP worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */
+    override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
+        worker.withLock {
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            val chapter = book.loadChapter(index)
+            val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
+            val title = book.chapters[index].title ?: "第 ${index + 1} 章"
+            ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
+        }
+    }
+
+    /** 点击时重新核验扫描串及全部真实来源；隐藏或不可映射命中拒绝导航，不借邻文回退。 */
+    override suspend fun resolveSearchHit(hit: ReaderSearchHit): String? {
+        val readerStyle = pagination?.readerStyle
+        return withContext(Dispatchers.IO) {
+            worker.withLock {
+                val context = currentCoroutineContext()
+                context.ensureActive()
+                if (hit.chapterIndex !in book.chapters.indices) return@withLock null
+                val chapter = book.loadChapter(hit.chapterIndex)
+                val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withLock null
+                val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withLock null
+                val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
+                val styled = readerStyle?.let {
+                    prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
+                } ?: prepareChapterStyles(chapter, loadResource = loadResource)
+                val coordinates = ChapterTextCoordinates(chapter, styled.root)
+                val cfi = ChapterCfiIndex(chapter)
+                val transparent = transparentTextPaths(styled.root)
+                for (range in sources) {
+                    context.ensureActive()
+                    if (range.start.sourcePath in transparent) return@withLock null
+                    val start = cfi.pointAt(range.start.sourcePath, range.start.offset) ?: return@withLock null
+                    val end = cfi.pointAt(range.end.sourcePath, range.end.offset) ?: return@withLock null
+                    if (cfi.resolve(start) != range.start || cfi.resolve(end, preferPrevious = true) != range.end ||
+                        coordinates.ratioForCfi(start) == null || coordinates.ratioForCfi(end) == null) return@withLock null
+                }
+                context.ensureActive()
+                sources.first().start.let { cfi.pointAt(it.sourcePath, it.offset) }
+            }
+        }
+    }
+
+    /** 只登记已验证命中；严格导航成功且代次未变时才从正式分页索引取得范围几何。 */
+    override fun highlightSearchHit(hit: ReaderSearchHit, cfi: String) {
+        if (hit.sources.isNullOrEmpty()) return
+        val request = SearchHighlightRequest(hit, cfi, navigationVersion)
+        if (navigation?.target == ReaderNavigationTarget.Cfi(cfi)) pendingSearchHighlight = request
+        else if (navigationState == ReaderNavigationState.Idle && currentCfi == cfi) publishSearchHighlight(request)
+    }
+
+    override fun clearSearchHighlight() {
+        pendingSearchHighlight = null
+        highlightTimer?.cancel()
+        highlightTimer = null
+        searchHighlightState = null
+    }
+
+    private fun publishSearchHighlight(request: SearchHighlightRequest) {
+        pendingSearchHighlight = null
+        if (request.version != navigationVersion || request.hit.chapterIndex != chapterIndex || currentCfi != request.cfi) return
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
+        val pages = checkNotNull(request.hit.sources).flatMap(ready.index::boundsForRange)
+            .groupBy { it.pageIndex }.map { (page, bounds) -> ChapterPageBounds(page, bounds.flatMap { it.rects }.distinct()) }
+        if (pages.isEmpty()) return
+        val highlight = ReaderSearchHighlight(chapterIndex, navigationVersion, pages)
+        searchHighlightState = highlight
+        highlightTimer?.cancel()
+        highlightTimer = scope.launch {
+            delay(3_000)
+            if (searchHighlightState === highlight) searchHighlightState = null
+        }
+    }
 
     /** 用当前分页的正式来源索引命中整页，包含重排内点、块图及零长度硬换行。 */
     fun isCfiOnCurrentPage(cfi: String): Boolean {
@@ -112,6 +217,7 @@ internal class ReaderSession(
     fun setViewport(viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null) {
         val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer, readerStyle) else null
         if (pagination == request) return
+        clearSearchHighlight()
         pagination = request
         navigationVersion++
         resetChapters()
@@ -119,6 +225,7 @@ internal class ReaderSession(
 
     /** 恢复任意章节的原文位置；坏包路径回书首，坏正文端点回目标章首，成功后才通知持久化。 */
     fun restoreCfi(cfi: String) {
+        clearSearchHighlight()
         navigation = null
         navigationState = ReaderNavigationState.Idle
         navigationVersion++
@@ -140,6 +247,7 @@ internal class ReaderSession(
 
     /** 菜单导航以目标章 Ready 为提交点；失败、取消和过期结果不改变旧稳定页或 CFI。 */
     fun navigate(target: ReaderNavigationTarget) {
+        clearSearchHighlight()
         navigationVersion++
         val request = navigationRequest(target)
         navigation = request
@@ -161,6 +269,7 @@ internal class ReaderSession(
 
     fun cancelNavigation() {
         if (navigation == null && navigationState == ReaderNavigationState.Idle) return
+        clearSearchHighlight()
         navigation = null
         navigationState = ReaderNavigationState.Idle
         navigationVersion++
@@ -211,6 +320,7 @@ internal class ReaderSession(
         val ready = chapters[target.chapterIndex] as? ChapterPages.Ready ?: return
         val nextPage = target.pageIndex ?: ready.pages.lastIndex
         if (nextPage !in ready.pages.indices) return
+        clearSearchHighlight()
         val changedChapter = chapterIndex != target.chapterIndex
         chapterIndex = target.chapterIndex
         pageIndex = nextPage
@@ -318,11 +428,13 @@ internal class ReaderSession(
         updateProgress(result)
         navigation = null
         navigationState = ReaderNavigationState.Idle
+        pendingSearchHighlight?.let(::publishSearchHighlight)
         retainNearbyChapters(retrySkipped = true)
         anchorCfi?.let(onPositionChanged)
     }
 
     private fun failNavigation(request: NavigationRequest) {
+        clearSearchHighlight()
         navigation = null
         navigationState = ReaderNavigationState.Failed(request.target)
         retainNearbyChapters()

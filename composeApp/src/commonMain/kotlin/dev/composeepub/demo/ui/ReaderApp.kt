@@ -97,7 +97,7 @@ fun ReaderApp(
             } else {
                 ReadingScreenWithMenu(session, picker::leave,
                     ReaderSettingsUi(picker.readerPreferences, picker::saveReaderPreferences,
-                        picker.savingReaderPreferences, picker.readerPreferencesError), onBack, picker.bookmarks)
+                        picker.savingReaderPreferences, picker.readerPreferencesError), onBack, picker.bookmarks, picker.readerSearch)
             }
         }
     }
@@ -113,6 +113,8 @@ internal class ReaderPicker(
     var session by mutableStateOf<ReaderSession?>(null)
         private set
     var bookmarks by mutableStateOf<ReaderBookmarkController?>(null)
+        private set
+    var readerSearch by mutableStateOf<ReaderSearchController?>(null)
         private set
     var shelf by mutableStateOf(BookshelfState())
         private set
@@ -247,6 +249,8 @@ internal class ReaderPicker(
                 ensureActive()
                 shelf = shelf.copy(error = if (error is ShelfGroupException) error.message else failure)
             } finally {
+                readerSearch?.close()
+                readerSearch = null
                 bookmarks?.close()
                 bookmarks = null
                 session = null
@@ -264,6 +268,8 @@ internal class ReaderPicker(
             return
         }
         val reading = session != null
+        readerSearch?.close()
+        readerSearch = null
         bookmarks?.close()
         bookmarks = null
         session = null
@@ -329,6 +335,7 @@ internal class ReaderPicker(
                         savePosition(entry, it, markRead)
                     }, imageResources = images)
                 bookmarks = ReaderBookmarkController(library, entry.id, checkNotNull(reader), this).also { it.load() }
+                readerSearch = ReaderSearchController(checkNotNull(reader), this)
                 session = reader
                 awaitCancellation()
             }

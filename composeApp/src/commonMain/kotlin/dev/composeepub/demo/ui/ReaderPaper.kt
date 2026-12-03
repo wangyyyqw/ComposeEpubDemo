@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -119,7 +120,7 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         val shift = turn.offset * size.width
         val adjacent = turn.target?.let(reader::pageAt)
         clipRect {
-            drawPaperPage(page, shift, inset)
+            drawPaperPage(page, shift, inset, reader.searchHighlightRects)
             if (adjacent != null) {
                 val step = if (shift < 0f) size.width else -size.width
                 drawPaperPage(adjacent, shift + step, inset)
@@ -189,10 +190,15 @@ internal fun Modifier.consumeReaderTouches(): Modifier = pointerInput(Unit) {
     }
 }
 
-private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset) {
-    // 分页使用密度 1 的逻辑像素，绘制时只转换一次。
+private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset, highlights: List<Rect> = emptyList()) {
+    // 分页使用密度 1 的逻辑像素，正文与高亮共用同一视口裁剪和一次缩放。
     translate(shift + inset.x, inset.y) {
-        scale(density, pivot = Offset.Zero) { drawReaderPage(page) }
+        scale(density, pivot = Offset.Zero) {
+            clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+                drawReaderPage(page)
+                for (rect in highlights) drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), rect.topLeft, rect.size)
+            }
+        }
     }
 }
 
