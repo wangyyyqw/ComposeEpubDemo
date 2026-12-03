@@ -19,6 +19,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.navigation.ReaderNavigationState
@@ -167,11 +168,14 @@ class ReaderSessionTest {
         assertTrue(pages.all { it.firstOffset == 0 && it.endOffset == 0 })
         reader.commit(PageTarget(0, 1))
         val anchor = assertNotNull(reader.currentPage?.images?.single()?.cfi)
+        assertTrue(reader.isCfiOnCurrentPage(anchor))
+        assertFalse(reader.isCfiOnCurrentPage(assertNotNull(pages[0].images.single().cfi)))
 
         for (width in listOf(140, 80, 100)) {
             reader.prepareTarget(PageTarget(0, 2))
             reader.setViewport(IntSize(width, 60), measurer)
             assertEquals(anchor, awaitPage(reader).images.single().cfi)
+            assertTrue(reader.isCfiOnCurrentPage(anchor))
         }
     }
 
@@ -221,14 +225,45 @@ class ReaderSessionTest {
         assertNull(pages[blankPage].firstCfi)
         val anchor = assertNotNull(ChapterPageIndex(book.loadChapter(0), pages).cfiForPage(blankPage))
         reader.commit(PageTarget(0, blankPage))
+        assertTrue(reader.isCfiOnCurrentPage(anchor))
 
         reader.setViewport(IntSize(200, 80), measurer)
         assertEquals("A\n\nB", awaitPage(reader).sourceText)
+        assertTrue(reader.isCfiOnCurrentPage(anchor))
         reader.setViewport(narrow, measurer)
         val restored = awaitPage(reader)
         val restoredPages = chapterPages(reader, 0)
         assertSame(restoredPages[blankPage], restored)
         assertEquals(anchor, ChapterPageIndex(book.loadChapter(0), restoredPages).cfiForPage(blankPage))
+        assertTrue(reader.isCfiOnCurrentPage(anchor))
+    }
+
+    @Test
+    fun `书签页命中校验包路径真实内点且重排不比较页首字符串`() = withSession(
+        listOf("<p>${"abcdefghij ".repeat(90)}</p>", "<p>下一章正文</p>"), "p { text-align:left; }",
+    ) { reader, book, measurer ->
+        val cfi = assertNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(listOf(1, 0, 0), 5))
+        assertFalse(reader.isCfiOnCurrentPage(cfi))
+        reader.setViewport(IntSize(140, 60), measurer)
+        awaitPage(reader)
+        assertTrue(cfi != reader.currentCfi)
+        assertTrue(reader.isCfiOnCurrentPage(cfi))
+        val other = assertNotNull(ChapterCfiIndex(book.loadChapter(1)).pointAt(listOf(1, 0, 0), 2))
+        assertFalse(reader.isCfiOnCurrentPage(other))
+        assertFalse(reader.isCfiOnCurrentPage("epubcfi(/6/2[wrong]!/4/2/1:5)"))
+        assertFalse(reader.isCfiOnCurrentPage("epubcfi(/6/2!/4/2/1:99999)"))
+        val far = assertNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(listOf(1, 0, 0), 500))
+        assertFalse(reader.isCfiOnCurrentPage(far))
+        reader.navigate(ReaderNavigationTarget.Cfi(far))
+        awaitNavigation(reader)
+        assertTrue(reader.isCfiOnCurrentPage(far))
+        assertFalse(reader.isCfiOnCurrentPage(cfi))
+        for (width in listOf(240, 95, 140)) {
+            reader.setViewport(IntSize(width, 80), measurer)
+            awaitPage(reader)
+            assertTrue(reader.isCfiOnCurrentPage(far))
+            assertEquals(far, reader.currentCfi)
+        }
     }
 
     @Test

@@ -71,6 +71,7 @@ internal fun ReadingScreenWithMenu(
     leave: () -> Unit,
     settings: ReaderSettingsUi,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
+    bookmarks: ReaderBookmarkController? = null,
 ) {
     val scope = rememberCoroutineScope()
     val turn = remember(reader, scope) { PageTurn(reader, scope) }
@@ -96,7 +97,7 @@ internal fun ReadingScreenWithMenu(
     ) {
         ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences,
             ReaderPaperInteraction(menu::open, menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading))
-        ReaderMenu(reader, menu, actions, settings)
+        ReaderMenu(reader, menu, actions, settings, bookmarks)
     }
 }
 
@@ -117,16 +118,18 @@ private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: Page
 }
 
 @Composable
-private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, settings: ReaderSettingsUi) {
+private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, settings: ReaderSettingsUi,
+    bookmarks: ReaderBookmarkController?) {
     if (menu.layer != ReaderMenuLayer.Reading) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)).clickable(onClick = actions.back))
         when (menu.layer) {
             ReaderMenuLayer.Menu -> Box(Modifier.fillMaxSize().semantics { paneTitle = "阅读菜单" }) {
                 MenuHeader(reader.title, actions, Modifier.align(Alignment.TopCenter))
-                MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter))
+                MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter), bookmarks)
             }
-            ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions)
+            ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions, bookmarks != null)
             ReaderMenuLayer.Settings -> ReaderSettings(settings, actions.back)
+            ReaderMenuLayer.Bookmarks -> bookmarks?.let { ReaderBookmarks(it, reader, actions) }
             ReaderMenuLayer.Reading -> Unit
         }
     }
@@ -146,7 +149,8 @@ private fun MenuHeader(title: String, actions: ReaderMenuActions, modifier: Modi
 }
 
 @Composable
-private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, modifier: Modifier) {
+private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, modifier: Modifier,
+    bookmarks: ReaderBookmarkController?) {
     val rows = remember(reader) { readerTocRows(reader.toc) }
     val title = rows.firstOrNull { it.path == reader.activeTocPath }?.entry?.title ?: "第 ${reader.currentChapterIndex + 1} 章"
     val percent = reader.readingPercent.takeIf { it.isValidReadingPercent() }
@@ -168,12 +172,47 @@ private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex - 1)) },
                     enabled = reader.currentChapterIndex > 0) { Text("上一章") }
-                TextButton(onClick = { menu.showContents(reader.activeTocPath) }) { Text("目录") }
-                TextButton(onClick = menu::showSettings) { Text("排版") }
                 TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex + 1)) },
                     enabled = reader.currentChapterIndex + 1 < reader.chapterCount) { Text("下一章") }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { menu.showContents(reader.activeTocPath) }) { Text("目录") }
+                TextButton(onClick = menu::showBookmarks, enabled = bookmarks != null) { Text("书签") }
+                TextButton(onClick = menu::showSettings) { Text("排版") }
+            }
+            bookmarks?.let { BookmarkControls(it) }
         }
+    }
+}
+
+@Composable
+private fun BookmarkControls(controller: ReaderBookmarkController) {
+    val count = controller.currentPageBookmarks.size
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = controller::toggleCurrentPage, enabled = controller.canToggle) {
+            Text(if (count == 0) "添加本页书签" else "取消本页书签${if (count > 1) "（$count）" else ""}")
+        }
+        if (controller.busy) ReaderNotice("正在处理书签…", Modifier.weight(1f))
+    }
+    controller.error?.let { message ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = controller::retry, enabled = !controller.busy) { Text("重试") }
+        }
+    }
+}
+
+@Composable
+private fun ReaderBookmarks(controller: ReaderBookmarkController, reader: ReaderSession, actions: ReaderMenuActions) {
+    Column(Modifier.fillMaxSize().blockPanelTaps()) {
+        NavigationFailure(reader.navigationState, actions)
+        ReaderBookmarkPanel(controller.state,
+            ReaderBookmarkPanelActions(
+                select = { actions.navigate(ReaderNavigationTarget.Cfi(it.cfi)) },
+                remove = controller::remove,
+                retry = controller::retry,
+                close = actions.back,
+            ), Modifier.weight(1f), enabled = !controller.busy && reader.navigationState !is ReaderNavigationState.Loading)
     }
 }
 
@@ -193,7 +232,7 @@ private fun ReaderSettings(settings: ReaderSettingsUi, back: () -> Unit) {
 }
 
 @Composable
-private fun ReaderContents(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions) {
+private fun ReaderContents(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, hasBookmarks: Boolean) {
     val list = rememberLazyListState()
     val rows = menu.visibleRows
     val active = reader.activeTocPath
@@ -205,6 +244,7 @@ private fun ReaderContents(reader: ReaderSession, menu: ReaderMenuState, actions
         Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("目录", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = menu::showBookmarks, enabled = hasBookmarks) { Text("书签") }
                 TextButton(onClick = actions.back) { Text("返回菜单") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

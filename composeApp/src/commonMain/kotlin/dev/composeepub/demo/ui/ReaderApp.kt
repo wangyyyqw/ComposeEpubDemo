@@ -97,7 +97,7 @@ fun ReaderApp(
             } else {
                 ReadingScreenWithMenu(session, picker::leave,
                     ReaderSettingsUi(picker.readerPreferences, picker::saveReaderPreferences,
-                        picker.savingReaderPreferences, picker.readerPreferencesError), onBack)
+                        picker.savingReaderPreferences, picker.readerPreferencesError), onBack, picker.bookmarks)
             }
         }
     }
@@ -111,6 +111,8 @@ internal class ReaderPicker(
     private val preferencesStore: ReaderPreferencesStore,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
+        private set
+    var bookmarks by mutableStateOf<ReaderBookmarkController?>(null)
         private set
     var shelf by mutableStateOf(BookshelfState())
         private set
@@ -245,6 +247,8 @@ internal class ReaderPicker(
                 ensureActive()
                 shelf = shelf.copy(error = if (error is ShelfGroupException) error.message else failure)
             } finally {
+                bookmarks?.close()
+                bookmarks = null
                 session = null
                 shelf = shelf.copy(loading = null)
                 operation = null
@@ -260,6 +264,8 @@ internal class ReaderPicker(
             return
         }
         val reading = session != null
+        bookmarks?.close()
+        bookmarks = null
         session = null
         shelf = shelf.copy(loading = if (reading) "正在关闭 EPUB…" else "正在取消…")
         job.cancel()
@@ -322,6 +328,7 @@ internal class ReaderPicker(
                         firstPosition = false
                         savePosition(entry, it, markRead)
                     }, imageResources = images)
+                bookmarks = ReaderBookmarkController(library, entry.id, checkNotNull(reader), this).also { it.load() }
                 session = reader
                 awaitCancellation()
             }

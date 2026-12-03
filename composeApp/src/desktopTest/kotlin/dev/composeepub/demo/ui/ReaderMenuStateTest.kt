@@ -101,6 +101,29 @@ class ReaderMenuStateTest {
     }
 
     @Test
+    fun `书签返回逐层关闭且失败留在书签成功跳转才回正文`() {
+        val menu = ReaderMenuState(entries)
+        menu.previewSeek(0.8)
+        menu.showBookmarks()
+        assertEquals(null, menu.seekPreview)
+        val target = ReaderNavigationTarget.Cfi("epubcfi(/6/2!/4/2/1:2)")
+        menu.beginNavigation()
+        menu.settleNavigation(ReaderNavigationState.Loading(target))
+        assertEquals(ReaderMenuLayer.Bookmarks, menu.layer)
+        menu.settleNavigation(ReaderNavigationState.Failed(target))
+        assertEquals(ReaderMenuLayer.Bookmarks, menu.layer)
+        assertTrue(menu.back())
+        assertEquals(ReaderMenuLayer.Menu, menu.layer)
+        assertTrue(menu.back())
+        assertEquals(ReaderMenuLayer.Reading, menu.layer)
+        assertFalse(menu.back())
+        menu.showBookmarks()
+        menu.beginNavigation()
+        menu.settleNavigation(ReaderNavigationState.Idle)
+        assertEquals(ReaderMenuLayer.Reading, menu.layer)
+    }
+
+    @Test
     fun `中央菜单区保留左右各百分之二十四翻页区`() {
         assertEquals(ReaderTapRegion.Previous, readerTapRegion(0f))
         assertEquals(ReaderTapRegion.Previous, readerTapRegion(0.239f))

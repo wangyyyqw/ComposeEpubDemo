@@ -9,7 +9,7 @@ import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderTocRow
 import dev.composeepub.demo.navigation.readerTocRows
 
-internal enum class ReaderMenuLayer { Reading, Menu, Contents, Settings }
+internal enum class ReaderMenuLayer { Reading, Menu, Contents, Settings, Bookmarks }
 
 /** 浮层、目录展开与滑杆预览；不持有分页任务，不在拖动过程中提交阅读位置。 */
 internal class ReaderMenuState(entries: List<EpubTocEntry>) {
@@ -37,6 +37,11 @@ internal class ReaderMenuState(entries: List<EpubTocEntry>) {
         layer = ReaderMenuLayer.Settings
     }
 
+    fun showBookmarks() {
+        seekPreview = null
+        layer = ReaderMenuLayer.Bookmarks
+    }
+
     fun showContents(activePath: List<Int>?) {
         layer = ReaderMenuLayer.Contents
         locate(activePath)
@@ -46,7 +51,7 @@ internal class ReaderMenuState(entries: List<EpubTocEntry>) {
     fun back(): Boolean {
         seekPreview = null
         layer = when (layer) {
-            ReaderMenuLayer.Contents, ReaderMenuLayer.Settings -> ReaderMenuLayer.Menu
+            ReaderMenuLayer.Contents, ReaderMenuLayer.Settings, ReaderMenuLayer.Bookmarks -> ReaderMenuLayer.Menu
             ReaderMenuLayer.Menu -> ReaderMenuLayer.Reading
             ReaderMenuLayer.Reading -> return false
         }

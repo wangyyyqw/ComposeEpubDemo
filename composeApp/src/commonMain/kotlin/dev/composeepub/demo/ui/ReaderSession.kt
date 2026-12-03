@@ -97,6 +97,14 @@ internal class ReaderSession(
     val currentChapterFailed: Boolean get() = chapters[chapterIndex] == ChapterPages.Failed
     /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
     val currentCfi: String? get() = anchorCfi
+
+    /** 用当前分页的正式来源索引命中整页，包含重排内点、块图及零长度硬换行。 */
+    fun isCfiOnCurrentPage(cfi: String): Boolean {
+        if (currentPage == null || book.chapterIndexForCfi(cfi) != chapterIndex) return false
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
+        return ready.index.pageForCfi(cfi) == pageIndex
+    }
+
     /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
     val cacheUsage: ChapterCacheUsage
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
