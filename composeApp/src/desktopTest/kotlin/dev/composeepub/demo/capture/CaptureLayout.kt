@@ -1,0 +1,97 @@
+package dev.composeepub.demo.capture
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.style.TextDirection
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderPage
+import java.util.Locale
+
+internal fun captureChapter(
+    chapter: EpubChapter,
+    pages: List<ReaderPage>,
+    paint: (ReaderPage, String) -> Unit,
+): CaptureJson {
+    val records = pages.mapIndexed { index, page ->
+        val name = String.format(Locale.ROOT, "s%03d-p%03d.png", chapter.spineIndex, index)
+        paint(page, name)
+        capturePage(page, index, name)
+    }
+    val original = pages.joinToString("") { it.sourceText }
+    return mapOf(
+        "index" to chapter.spineIndex,
+        "path" to chapter.path,
+        "sourceText" to original,
+        "utf16Length" to original.length,
+        "pageCount" to pages.size,
+        "pages" to records,
+    )
+}
+
+private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson {
+    return mapOf(
+        "index" to index,
+        "startCfi" to page.firstCfi,
+        "endCfi" to page.endCfi,
+        "sourceRange" to listOf(page.firstOffset, page.endOffset),
+        "lines" to page.lines.map(::captureLine),
+        "objects" to page.images.map { image ->
+            mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
+                "ref" to image.resourcePath, "rect" to image.rect.values())
+        },
+        "images" to page.images.groupBy { it.resourcePath }.map { (path, placements) ->
+            mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
+        },
+        "png" to png,
+    )
+}
+
+private fun captureLine(line: ReaderLine): CaptureJson {
+    val input = line.textLayout.layoutInput
+    val text = input.text.text
+    val generated = mutableListOf<CaptureJson>()
+    var cursor = line.layoutStart
+    for (run in line.sourceRuns) {
+        generated += generatedIn(text, cursor, run.layoutStart, line.layoutStart)
+        cursor = run.layoutEnd
+    }
+    generated += generatedIn(text, cursor, line.layoutEnd, line.layoutStart)
+    val displayed = text.substring(line.layoutStart, line.layoutEnd)
+    return mapOf(
+        "sourceRanges" to sourceRanges(line),
+        "displayText" to displayed.removeSuffix("\n"),
+        "startCfi" to line.firstCfi,
+        "endCfi" to line.endCfi,
+        "hardBreak" to line.hardBreak,
+        "rect" to line.rect.values(),
+        "baseline" to line.baseline,
+        "writingMode" to "horizontalTb",
+        "rtl" to (input.style.textDirection == TextDirection.Rtl),
+        "generated" to generated,
+        "sourceMarkers" to line.sourceMarkers.map { marker ->
+            mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))
+        },
+    )
+}
+
+private fun sourceRanges(line: ReaderLine): List<List<Int>> {
+    val ranges = mutableListOf<IntRange>()
+    for (run in line.sourceRuns) {
+        val previous = ranges.lastOrNull()
+        if (previous != null && previous.last + 1 == run.firstOffset) {
+            ranges[ranges.lastIndex] = previous.first until run.endOffset
+        } else {
+            ranges.add(run.firstOffset until run.endOffset)
+        }
+    }
+    return ranges.map { listOf(it.first, it.last + 1) }
+}
+
+private val generatedText = Regex("[^\n\r\uFFFC]+")
+
+private fun generatedIn(text: String, start: Int, end: Int, lineStart: Int): List<CaptureJson> =
+    generatedText.findAll(text.substring(start, end)).map { fragment ->
+        mapOf("at" to start + fragment.range.first - lineStart, "text" to fragment.value, "kind" to "text")
+    }.toList()
+
+private fun Rect.values(): List<Float> = listOf(left, top, width, height)

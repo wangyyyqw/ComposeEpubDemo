@@ -1,0 +1,239 @@
+package dev.composeepub.demo.css
+
+import dev.composeepub.demo.css.CssProperty.*
+
+private data class CssCandidate(
+    val declaration: CssDeclaration,
+    val origin: CssOrigin,
+    val specificity: CssSpecificity,
+    val order: Int,
+) : Comparable<CssCandidate> {
+    private val priority: Int = when {
+        !declaration.important -> origin.ordinal
+        origin == CssOrigin.UserAgent -> 6
+        origin == CssOrigin.Inline -> 5
+        else -> 4
+    }
+
+    override fun compareTo(other: CssCandidate): Int =
+        compareValuesBy(this, other, CssCandidate::priority, CssCandidate::specificity, CssCandidate::order)
+}
+
+internal class CssCascade {
+    private val winners = arrayOfNulls<CssCandidate>(CssProperty.entries.size)
+    private val uaWinners = arrayOfNulls<CssCandidate>(CssProperty.entries.size)
+    private var order = 0
+
+    fun add(declarations: List<CssDeclaration>, origin: CssOrigin, specificity: CssSpecificity = CssSpecificity()) {
+        for (declaration in declarations) {
+            val candidate = CssCandidate(declaration, origin, specificity, order++)
+            val key = declaration.property.ordinal
+            winners[key] = best(winners[key], candidate)
+            if (origin == CssOrigin.UserAgent) uaWinners[key] = best(uaWinners[key], candidate)
+        }
+    }
+
+    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
+        val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
+        if (authored?.declaration?.value != CssKeyword.Revert) return authored?.declaration
+        val ua = best(uaWinners[property.ordinal], logical?.let { uaWinners[it.ordinal] })
+        return ua?.declaration?.takeUnless { it.value == CssKeyword.Revert }
+    }
+
+    private fun best(first: CssCandidate?, second: CssCandidate?): CssCandidate? = when {
+        first == null -> second
+        second == null || first > second -> first
+        else -> second
+    }
+}
+
+internal data class CssLineHeight(val value: Float, val proportional: Boolean) {
+    fun resolve(fontSize: Float): Float = if (proportional) value * fontSize else value
+}
+
+internal data class ComputedCss(
+    val style: CssStyle,
+    val lineHeight: CssLineHeight?,
+    val content: List<CssContentPart>? = null,
+)
+
+internal class CssStyleComputer(
+    private val cascade: CssCascade,
+    private val parent: ComputedCss,
+    chapterRootFont: Float?,
+    private val baseFontSize: Float,
+) {
+    private val inherited = parent.style
+    private val fontSize = fontSize(chapterRootFont ?: baseFontSize)
+    private val rootFont = chapterRootFont ?: fontSize
+    private val direction = computed(Direction, inherited.direction, CssDirection.Ltr)
+    private val writingMode = computed(WritingMode, inherited.writingMode, CssWritingMode.HorizontalTb)
+    private val axes = CssAxes(direction, writingMode)
+
+    fun compute(): ComputedCss {
+        val color = color()
+        val lineHeight = lineHeight()
+        val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
+        val style = CssStyle(
+            display = computed(Display, inherited.display, CssDisplay.Inline),
+            color = color,
+            backgroundColor = backgroundColor(color),
+            fontSize = fontSize,
+            fontWeight = fontWeight(),
+            italic = computed(FontStyle, inherited.italic, false),
+            lineHeight = lineHeight?.resolve(fontSize),
+            fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
+            letterSpacing = length(LetterSpacing, parentLength = { CssLength(inherited.letterSpacing) })?.value ?: 0f,
+            textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
+            textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
+            direction = direction,
+            whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
+            margin = insets(isMargin = true),
+            padding = insets(isMargin = false),
+            width = length(Width, if (axes.vertical) BlockSize else InlineSize, ::parentDimension),
+            height = length(Height, if (axes.vertical) InlineSize else BlockSize, ::parentDimension),
+            breakBefore = computed(BreakBefore, inherited.breakBefore, false),
+            breakAfter = computed(BreakAfter, inherited.breakAfter, false),
+            writingMode = writingMode,
+            textIndentLength = indent,
+        )
+        val content = computed(Content, parent.content, null)
+        return ComputedCss(style, lineHeight, content)
+    }
+
+    private fun fontSize(root: Float): Float {
+        val declaration = cascade.winner(FontSize)
+        val measure = declaration?.value as? CssMeasure
+        if (measure == null) return if (declaration.inherits(FontSize)) inherited.fontSize else baseFontSize
+        // 绝对字号关键字以读者设置的基础字号为比例基准。
+        val reference = if (measure.unit == CssUnit.Number) baseFontSize else inherited.fontSize
+        return measure.length(reference, root).resolve(reference)
+    }
+
+    private fun fontWeight(): Int {
+        val declaration = cascade.winner(FontWeight)
+        return when (val weight = declaration?.value) {
+            is Int -> weight
+            CssRelativeWeight.Bolder -> when {
+                inherited.fontWeight < 350 -> 400
+                inherited.fontWeight < 550 -> 700
+                else -> maxOf(900, inherited.fontWeight)
+            }
+            CssRelativeWeight.Lighter -> when {
+                inherited.fontWeight < 550 -> minOf(100, inherited.fontWeight)
+                inherited.fontWeight < 750 -> 400
+                else -> 700
+            }
+            else -> if (declaration.inherits(FontWeight)) inherited.fontWeight else 400
+        }
+    }
+
+    private fun lineHeight(): CssLineHeight? {
+        val declaration = cascade.winner(LineHeight)
+        val measure = declaration?.value as? CssMeasure
+        return when {
+            measure == null -> if (declaration.inherits(LineHeight)) parent.lineHeight else null
+            measure.unit == CssUnit.Number -> CssLineHeight(measure.value, proportional = true)
+            else -> CssLineHeight(measure.length(fontSize, rootFont).resolve(fontSize), proportional = false)
+        }
+    }
+
+    private fun color(): UInt? {
+        val declaration = cascade.winner(Color)
+        return if (declaration.inherits(Color) || declaration?.value == CssKeyword.CurrentColor) inherited.color
+        else declaration?.value as? UInt
+    }
+
+    private fun backgroundColor(textColor: UInt?): UInt? = when (val value = cascade.winner(BackgroundColor)?.value) {
+        CssKeyword.Inherit -> inherited.backgroundColor
+        CssKeyword.CurrentColor -> textColor ?: 0xFF000000u
+        else -> value as? UInt
+    }
+
+    private inline fun <reified T> computed(property: CssProperty, inheritedValue: T, initialValue: T): T {
+        val declaration = cascade.winner(property)
+        return (declaration?.value as? T) ?: if (declaration.inherits(property)) inheritedValue else initialValue
+    }
+
+    private fun length(
+        property: CssProperty,
+        logical: CssProperty? = null,
+        parentLength: (CssProperty) -> CssLength?,
+    ): CssLength? {
+        val declaration = cascade.winner(property, logical)
+        return if (declaration.inherits(property)) parentLength(declaration?.property ?: property)
+        else (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
+    }
+
+    private fun parentDimension(property: CssProperty): CssLength? = when (property) {
+        Width -> inherited.width
+        Height -> inherited.height
+        InlineSize -> if (inherited.writingMode == CssWritingMode.HorizontalTb) inherited.width else inherited.height
+        else -> if (inherited.writingMode == CssWritingMode.HorizontalTb) inherited.height else inherited.width
+    }
+
+    private fun insets(isMargin: Boolean): CssInsets {
+        val group = if (isMargin) MARGINS else PADDINGS
+        val parentInsets = if (isMargin) inherited.margin else inherited.padding
+        val parentAxes = CssAxes(inherited.direction, inherited.writingMode)
+        val values = group.physical.mapIndexed { index, property ->
+            val logical = group.logical[axes.logicalAtPhysical(index)]
+            length(property, logical) {
+                val physicalIndex = group.physical.indexOf(it).takeIf { index -> index >= 0 }
+                    ?: parentAxes.physicalAtLogical(group.logical.indexOf(it))
+                parentInsets.at(physicalIndex)
+            } ?: CssLength(0f)
+        }
+        return CssInsets(values[0], values[1], values[2], values[3])
+    }
+}
+
+private fun CssDeclaration?.inherits(property: CssProperty): Boolean = when (this?.value) {
+    CssKeyword.Inherit -> true
+    null, CssKeyword.Unset -> property.inherited
+    else -> false
+}
+
+private data class InsetGroup(val physical: List<CssProperty>, val logical: List<CssProperty>)
+private val MARGINS = InsetGroup(
+    listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
+    listOf(MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd),
+)
+private val PADDINGS = InsetGroup(
+    listOf(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
+    listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
+)
+
+private class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
+    val vertical = writingMode != CssWritingMode.HorizontalTb
+    private val reversed = direction == CssDirection.Rtl
+    private val blockStart = when (writingMode) {
+        CssWritingMode.HorizontalTb -> 0
+        CssWritingMode.VerticalRl -> 1
+        CssWritingMode.VerticalLr -> 3
+    }
+    private val inlineStart = if (vertical) (if (reversed) 2 else 0) else (if (reversed) 1 else 3)
+
+    fun physicalAtLogical(index: Int): Int = when (index) {
+        0 -> blockStart
+        1 -> opposite(blockStart)
+        2 -> inlineStart
+        else -> opposite(inlineStart)
+    }
+
+    fun logicalAtPhysical(index: Int): Int = when (index) {
+        blockStart -> 0
+        opposite(blockStart) -> 1
+        inlineStart -> 2
+        else -> 3
+    }
+
+    private fun opposite(side: Int): Int = (side + 2) % 4
+}
+
+private fun CssInsets.at(index: Int): CssLength = when (index) {
+    0 -> top
+    1 -> right
+    2 -> bottom
+    else -> left
+}

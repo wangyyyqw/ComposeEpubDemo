@@ -1,0 +1,224 @@
+package dev.composeepub.demo.css
+
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubText
+
+internal data class CssSpecificity(
+    val ids: Int = 0,
+    val classes: Int = 0,
+    val types: Int = 0,
+) : Comparable<CssSpecificity> {
+    override fun compareTo(other: CssSpecificity): Int =
+        compareValuesBy(this, other, CssSpecificity::ids, CssSpecificity::classes, CssSpecificity::types)
+
+    operator fun plus(other: CssSpecificity) =
+        CssSpecificity(ids + other.ids, classes + other.classes, types + other.types)
+}
+
+internal class CssElementContext(
+    val element: EpubElement,
+    val parent: CssElementContext? = null,
+    val previous: CssElementContext? = null,
+    val siblingCount: Int = 1,
+) {
+    val siblingIndex: Int = (previous?.siblingIndex ?: 0) + 1
+    val tag: String = element.tag.lowercase()
+    val id: String? = element.attributes["id"]
+    val classes: Set<String> = element.attributes["class"]?.cssSpaceTokens()?.toSet().orEmpty()
+}
+
+internal data class CssSelector(
+    val compounds: List<List<CssSelectorTest>>,
+    val combinators: List<Char>,
+    val specificity: CssSpecificity,
+    val source: StyledElementSource,
+) {
+    fun matches(element: CssElementContext): Boolean = matchesAt(compounds.lastIndex, element)
+
+    private fun matchesAt(index: Int, element: CssElementContext): Boolean {
+        if (!compounds[index].all { it.matches(element) }) return false
+        if (index == 0) return true
+        val left = index - 1
+        return when (combinators[left]) {
+            '>' -> element.parent?.let { matchesAt(left, it) } == true
+            '+' -> element.previous?.let { matchesAt(left, it) } == true
+            '~' -> generateSequence(element.previous) { it.previous }.any { matchesAt(left, it) }
+            else -> generateSequence(element.parent) { it.parent }.any { matchesAt(left, it) }
+        }
+    }
+}
+
+internal class CssSelectorTest(val specificity: CssSpecificity, val matches: (CssElementContext) -> Boolean)
+
+internal fun parseCssSelectors(source: String): List<CssSelector>? =
+    source.cssSplit(",").map { CssSelectorParser(it).parse() ?: return null }
+
+private class CssSelectorParser(source: String) {
+    private val cursor = CssCursor(source)
+    private var pseudoElement = StyledElementSource.Document
+
+    fun parse(): CssSelector? {
+        val compounds = mutableListOf<List<CssSelectorTest>>()
+        val combinators = mutableListOf<Char>()
+        cursor.skipSpace()
+        while (true) {
+            compounds.add(compound() ?: return null)
+            val spaced = cursor.skipSpace()
+            val next = cursor.next ?: break
+            if (pseudoElement != StyledElementSource.Document) return null
+            combinators.add(when (next) {
+                '>', '+', '~' -> cursor.take() ?: return null
+                else -> if (spaced) ' ' else return null
+            })
+            cursor.skipSpace()
+        }
+        val pseudoSpecificity = if (pseudoElement == StyledElementSource.Document) CssSpecificity() else TYPE
+        val specificity = compounds.fold(pseudoSpecificity) { sum, tests ->
+            tests.fold(sum) { score, test -> score + test.specificity }
+        }
+        return CssSelector(compounds, combinators, specificity, pseudoElement)
+    }
+
+    private fun compound(): List<CssSelectorTest>? {
+        val tests = mutableListOf<CssSelectorTest>()
+        val universal = cursor.next == '*'
+        if (universal) cursor.take() else cursor.identifier()?.lowercase()?.let { tag ->
+            tests.add(CssSelectorTest(TYPE) { it.tag == tag })
+        }
+        while (pseudoElement == StyledElementSource.Document) {
+            val test = when (cursor.next) {
+                '#' -> identifierTest(ID) { element, id -> element.id == id }
+                '.' -> identifierTest(CLASS) { element, name -> name in element.classes }
+                '[' -> cursor.group('[', ']')?.let(::attributeTest)
+                ':' -> pseudoTest()
+                else -> break
+            } ?: return null
+            tests.add(test)
+        }
+        return tests.takeIf { universal || it.isNotEmpty() || pseudoElement != StyledElementSource.Document }
+    }
+
+    private fun identifierTest(
+        specificity: CssSpecificity,
+        matches: (CssElementContext, String) -> Boolean,
+    ): CssSelectorTest? {
+        cursor.take()
+        val name = cursor.identifier() ?: return null
+        return CssSelectorTest(specificity) { matches(it, name) }
+    }
+
+    private fun pseudoTest(): CssSelectorTest? {
+        cursor.take()
+        val doubleColon = cursor.next == ':'
+        if (doubleColon) cursor.take()
+        val name = cursor.identifier()?.lowercase() ?: return null
+        if (name == "before" || name == "after") {
+            pseudoElement = if (name == "before") StyledElementSource.Before else StyledElementSource.After
+            return CssSelectorTest(CssSpecificity()) { true }
+        }
+        if (doubleColon) return null
+        return if (cursor.next == '(') {
+            val arguments = cursor.group('(', ')') ?: return null
+            functionalPseudo(name, arguments)
+        } else simplePseudo(name)
+    }
+}
+
+private val ID = CssSpecificity(ids = 1)
+private val CLASS = CssSpecificity(classes = 1)
+private val TYPE = CssSpecificity(types = 1)
+
+private fun attributeTest(source: String): CssSelectorTest? {
+    val cursor = CssCursor(source)
+    cursor.skipSpace()
+    val name = cursor.identifier() ?: return null
+    val key = if (cursor.next == '|' && cursor.remainder.getOrNull(1) != '=') {
+        cursor.take()
+        "$name:${cursor.identifier() ?: return null}"
+    } else name
+    cursor.skipSpace()
+    if (cursor.next == null) return CssSelectorTest(CLASS) { key in it.element.attributes }
+    val operator = cursor.take() ?: return null
+    if (operator != '=' && (operator !in "~|^$*" || cursor.take() != '=')) return null
+    cursor.skipSpace()
+    val expected = cursor.string() ?: cursor.identifier() ?: return null
+    cursor.skipSpace()
+    val flag = cursor.identifier()?.lowercase()
+    cursor.skipSpace()
+    if (cursor.next != null || (flag != null && flag != "i" && flag != "s")) return null
+    val needle = if (flag == "i") expected.asciiLowercase() else expected
+    return CssSelectorTest(CLASS) { element ->
+        val value = element.element.attributes[key]
+        value != null && matchCssAttribute(if (flag == "i") value.asciiLowercase() else value, operator, needle)
+    }
+}
+
+private fun matchCssAttribute(value: String, operator: Char, expected: String): Boolean = when (operator) {
+    '=' -> value == expected
+    '|' -> value == expected || value.startsWith("$expected-")
+    '~' -> expected.isNotEmpty() && expected in value.cssSpaceTokens()
+    '^' -> expected.isNotEmpty() && value.startsWith(expected)
+    '$' -> expected.isNotEmpty() && value.endsWith(expected)
+    else -> expected.isNotEmpty() && expected in value
+}
+
+private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
+    "root" -> CssSelectorTest(CLASS) { it.parent == null }
+    "first-child" -> CssSelectorTest(CLASS) { it.siblingIndex == 1 }
+    "last-child" -> CssSelectorTest(CLASS) { it.siblingIndex == it.siblingCount }
+    "only-child" -> CssSelectorTest(CLASS) { it.siblingCount == 1 }
+    "empty" -> CssSelectorTest(CLASS) { context ->
+        context.element.children.all { it is EpubText && it.text.isEmpty() }
+    }
+    "link", "any-link" -> CssSelectorTest(CLASS) { (it.tag == "a" || it.tag == "area") && "href" in it.element.attributes }
+    "active", "focus", "focus-visible", "focus-within", "hover", "visited", "target" -> CssSelectorTest(CLASS) { false }
+    else -> null
+}
+
+private fun functionalPseudo(name: String, arguments: String): CssSelectorTest? = when (name) {
+    "is", "not", "where" -> selectorListTest(name, arguments)
+    "nth-child", "nth-last-child" -> nthChildTest(name, arguments)
+    else -> null
+}
+
+private fun selectorListTest(name: String, arguments: String): CssSelectorTest? {
+    val selectors = if (name == "not") parseCssSelectors(arguments) ?: return null else {
+        arguments.cssSplit(",").mapNotNull { CssSelectorParser(it).parse() }
+    }
+    val targets = selectors.filter { it.source == StyledElementSource.Document }
+    if (targets.isEmpty() || (name == "not" && targets.size != selectors.size)) return null
+    val specificity = if (name == "where") CssSpecificity() else targets.maxOf { it.specificity }
+    return CssSelectorTest(specificity) { element -> targets.any { it.matches(element) } != (name == "not") }
+}
+
+private val NTH_EXPRESSION = Regex("([+-]?\\d*)n(?: *([+-]) *(\\d+))?")
+
+private fun nthChildTest(name: String, arguments: String): CssSelectorTest? {
+    val value = arguments.cssTrim().lowercase().map { if (it in CSS_SPACE) ' ' else it }.joinToString("")
+    val (factor, offset) = when (value) {
+        "odd" -> 2 to 1
+        "even" -> 2 to 0
+        else -> parseNthExpression(value) ?: return null
+    }
+    return CssSelectorTest(CLASS) {
+        val index = if (name == "nth-child") it.siblingIndex else it.siblingCount + 1 - it.siblingIndex
+        val distance = index.toLong() - offset
+        if (factor == 0) distance == 0L else distance % factor == 0L && distance / factor >= 0L
+    }
+}
+
+private fun parseNthExpression(value: String): Pair<Int, Int>? {
+    value.toIntOrNull()?.let { return 0 to it }
+    val parts = NTH_EXPRESSION.matchEntire(value)?.groupValues ?: return null
+    val factor = when (parts[1]) {
+        "", "+" -> 1
+        "-" -> -1
+        else -> parts[1].toIntOrNull() ?: return null
+    }
+    val offset = (parts[2] + parts[3]).ifEmpty { "0" }.toIntOrNull() ?: return null
+    return factor to offset
+}
+
+private fun String.cssSpaceTokens(): List<String> = split(' ', '\t', '\n', '\r', '\u000C')
+
+private fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")

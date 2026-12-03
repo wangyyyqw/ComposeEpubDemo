@@ -1,0 +1,119 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+
+/** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
+class ReaderPage internal constructor(
+    val spineIndex: Int,
+    val chapterPath: String,
+    val viewportWidth: Int,
+    val viewportHeight: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    /** 当前页面的章锚点片段，长度等于 [endOffset] 减 [firstOffset]。 */
+    val sourceText: String,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val lines: List<ReaderLine>,
+    val images: List<ReaderImage>,
+    internal val backgrounds: List<ReaderBackground>,
+    internal val textSlices: List<ReaderTextSlice>,
+)
+
+/** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
+data class ReaderLine internal constructor(
+    val firstOffset: Int,
+    val endOffset: Int,
+    val rect: Rect,
+    val baseline: Float,
+    val sourceRuns: List<ReaderSourceRun>,
+    val sourceMarkers: List<ReaderSourceMarker>,
+    val hardBreak: Boolean,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val textLayout: TextLayoutResult,
+    val layoutOrigin: Offset,
+)
+
+/** [domPath] 以 EPUB 根元素为起点，使用原始子节点的零基下标。折叠空格可覆盖多个原始码元。 */
+data class ReaderSourceRun internal constructor(
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    val domPath: List<Int>,
+    val domStart: Int,
+    val domEnd: Int,
+)
+
+enum class ReaderSourceMarkerKind { Image, HardBreak }
+
+/** 图片占位和硬换行的章内范围。单独成块的图片及段首的 br 可以是零长度锚点。 */
+data class ReaderSourceMarker internal constructor(
+    val kind: ReaderSourceMarkerKind,
+    val layoutOffset: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    val domPath: List<Int>?,
+    val domStart: Int? = null,
+    val domEnd: Int? = null,
+)
+
+/** 图片锚定在占位符之前或当前原文插入点。 */
+data class ReaderImage internal constructor(
+    val anchorOffset: Int,
+    val domPath: List<Int>?,
+    val cfi: String?,
+    val resourcePath: String?,
+    val rect: Rect,
+    internal val bitmap: ImageBitmap?,
+)
+
+internal data class ReaderBackground(val color: Color, val rect: Rect)
+
+internal data class ReaderTextSlice(
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val top: Float,
+    val bottom: Float,
+)
+
+/** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
+fun DrawScope.drawReaderPage(page: ReaderPage) {
+    clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+        for (background in page.backgrounds) {
+            drawRect(background.color, background.rect.topLeft, background.rect.size)
+        }
+        for (slice in page.textSlices) {
+            clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
+                drawText(slice.layout, topLeft = slice.origin)
+            }
+        }
+        for (image in page.images) drawReaderImage(image)
+    }
+}
+
+private fun DrawScope.drawReaderImage(image: ReaderImage) {
+    val rect = image.rect
+    val bitmap = image.bitmap
+    if (bitmap == null) {
+        drawRect(Color(0x18000000), rect.topLeft, rect.size)
+    } else {
+        withTransform({
+            translate(rect.left, rect.top)
+            scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
+        }) {
+            drawImage(bitmap)
+        }
+    }
+}

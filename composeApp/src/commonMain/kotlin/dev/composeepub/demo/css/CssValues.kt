@@ -1,0 +1,156 @@
+package dev.composeepub.demo.css
+
+import kotlin.math.roundToInt
+
+internal enum class CssProperty(val inherited: Boolean = false) {
+    Display, Color(true), BackgroundColor, FontSize(true), FontWeight(true), FontStyle(true),
+    LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
+    Direction(true), WhiteSpace(true), WritingMode(true),
+    MarginTop, MarginRight, MarginBottom, MarginLeft,
+    MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
+    PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
+    PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd,
+    Width, Height, InlineSize, BlockSize, BreakBefore, BreakAfter, Content,
+}
+
+internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+internal enum class CssUnit { Px, Percent, Em, Rem, Number }
+
+internal data class CssMeasure(val value: Float, val unit: CssUnit) {
+    fun length(font: Float, rootFont: Float): CssLength = when (unit) {
+        CssUnit.Px -> CssLength(value)
+        CssUnit.Percent -> CssLength(value, CssLengthUnit.Percent)
+        CssUnit.Em, CssUnit.Number -> CssLength(value * font)
+        CssUnit.Rem -> CssLength(value * rootFont)
+    }
+}
+
+internal sealed interface CssContentPart {
+    data class Text(val text: String) : CssContentPart
+    data class Attribute(val name: String) : CssContentPart
+}
+
+private val MEASURE = Regex("([+-]?(?:[0-9]*\\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?)([a-z%]*)")
+private val ABSOLUTE_UNITS = mapOf("px" to 1f, "in" to 96f, "pt" to 96f / 72f, "pc" to 16f,
+    "cm" to 96f / 2.54f, "mm" to 96f / 25.4f, "q" to 96f / 101.6f)
+
+internal fun cssMeasure(value: String, allowNumber: Boolean = false): CssMeasure? {
+    val token = MEASURE.matchEntire(value)?.groupValues ?: return null
+    val amount = token[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    return when (val unit = token[2]) {
+        "" -> when {
+            allowNumber -> CssMeasure(amount, CssUnit.Number)
+            amount == 0f -> CssMeasure(0f, CssUnit.Px)
+            else -> null
+        }
+        "%" -> CssMeasure(amount, CssUnit.Percent)
+        "em" -> CssMeasure(amount, CssUnit.Em)
+        "rem" -> CssMeasure(amount, CssUnit.Rem)
+        else -> ABSOLUTE_UNITS[unit]?.let { amount * it }?.takeIf { it.isFinite() }?.let { CssMeasure(it, CssUnit.Px) }
+    }
+}
+
+private val FONT_SIZES = mapOf(
+    "xx-small" to 0.6f, "x-small" to 0.75f, "small" to 0.89f, "medium" to 1f,
+    "large" to 1.2f, "x-large" to 1.5f, "xx-large" to 2f, "xxx-large" to 3f,
+)
+
+internal fun cssFontSize(value: String): CssMeasure? = when (value) {
+    "larger" -> CssMeasure(1.2f, CssUnit.Em)
+    "smaller" -> CssMeasure(1f / 1.2f, CssUnit.Em)
+    else -> FONT_SIZES[value]?.let { CssMeasure(it, CssUnit.Number) }
+        ?: cssMeasure(value)?.takeIf { it.value >= 0f }
+}
+
+internal enum class CssRelativeWeight { Bolder, Lighter }
+
+internal fun cssFontWeight(value: String): Any? = when (value) {
+    "normal" -> 400
+    "bold" -> 700
+    "bolder" -> CssRelativeWeight.Bolder
+    "lighter" -> CssRelativeWeight.Lighter
+    else -> value.toFloatOrNull()?.takeIf { it in 1f..1000f }?.roundToInt()
+}
+
+internal fun cssItalic(value: String): Boolean? = when (value) {
+    "normal" -> false
+    "italic", "oblique" -> true
+    else -> null
+}
+
+internal fun cssFontFamilies(value: String): List<String>? = value.cssSplit(",").map { raw ->
+    val cursor = CssCursor(raw.cssTrim())
+    val quoted = cursor.string()
+    if (quoted != null) {
+        if (cursor.next != null) return null
+        quoted
+    } else buildList {
+        while (cursor.next != null) {
+            add(cursor.identifier() ?: return null)
+            if (cursor.next != null && !cursor.skipSpace()) return null
+        }
+    }.takeIf { it.isNotEmpty() }?.joinToString(" ") ?: return null
+}
+
+internal fun cssContent(value: String): List<CssContentPart>? = buildList {
+    val cursor = CssCursor(value)
+    cursor.skipSpace()
+    while (cursor.next != null) {
+        val quoted = cursor.string()
+        if (quoted != null) {
+            add(CssContentPart.Text(quoted))
+        } else {
+            if (!cursor.identifier().equals("attr", ignoreCase = true)) return null
+            val attribute = cursor.group('(', ')')?.cssTrim()?.let(::CssCursor) ?: return null
+            val name = attribute.identifier() ?: return null
+            if (attribute.next != null) return null
+            add(CssContentPart.Attribute(name))
+        }
+        cursor.skipSpace()
+    }
+}.takeIf { it.isNotEmpty() }
+
+internal fun cssDisplay(value: String): CssDisplay? = when (value.cssWords().joinToString(" ")) {
+    "inline", "inline flow" -> CssDisplay.Inline
+    "block", "block flow", "flow-root", "block flow-root", "table-row", "table-row-group",
+    "table-header-group", "table-footer-group", "table-cell", "table-caption" -> CssDisplay.Block
+    "none" -> CssDisplay.None
+    "inline-block", "inline flow-root" -> CssDisplay.InlineBlock
+    "list-item", "block list-item", "list-item block" -> CssDisplay.ListItem
+    "table", "block table", "inline-table" -> CssDisplay.Table
+    "flex", "block flex", "inline-flex", "inline flex" -> CssDisplay.Flex
+    else -> null
+}
+
+internal fun cssWhiteSpace(value: String): CssWhiteSpace? = when (value) {
+    "normal" -> CssWhiteSpace.Normal
+    "pre" -> CssWhiteSpace.Pre
+    "pre-wrap", "break-spaces" -> CssWhiteSpace.PreWrap
+    "pre-line" -> CssWhiteSpace.PreLine
+    "nowrap" -> CssWhiteSpace.NoWrap
+    else -> null
+}
+
+internal fun cssTextAlign(value: String): CssTextAlign? = when (value) {
+    "start" -> CssTextAlign.Start
+    "end" -> CssTextAlign.End
+    "left" -> CssTextAlign.Left
+    "right" -> CssTextAlign.Right
+    "center" -> CssTextAlign.Center
+    "justify" -> CssTextAlign.Justify
+    else -> null
+}
+
+internal fun cssDirection(value: String): CssDirection? = when (value) {
+    "ltr" -> CssDirection.Ltr
+    "rtl" -> CssDirection.Rtl
+    else -> null
+}
+
+internal fun cssWritingMode(value: String): CssWritingMode? = when (value) {
+    "horizontal-tb", "lr", "lr-tb" -> CssWritingMode.HorizontalTb
+    "vertical-rl", "tb", "tb-rl" -> CssWritingMode.VerticalRl
+    "vertical-lr" -> CssWritingMode.VerticalLr
+    else -> null
+}

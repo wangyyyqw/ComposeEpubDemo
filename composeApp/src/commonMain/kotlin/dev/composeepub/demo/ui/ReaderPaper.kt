@@ -1,0 +1,152 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.drawReaderPage
+
+@Composable
+internal fun ReaderPaper(reader: ReaderSession, turn: PageTurn, modifier: Modifier) {
+    val fontResolver = LocalFontFamilyResolver.current
+    val measurer = remember(fontResolver) { TextMeasurer(fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
+    val density = LocalDensity.current
+    var paperSize by remember { mutableStateOf(IntSize.Zero) }
+    val inset = with(density) {
+        val narrow = paperSize.width.toDp() < 480.dp
+        Offset((if (narrow) 20.dp else 40.dp).toPx(), (if (narrow) 24.dp else 32.dp).toPx())
+    }
+    val viewport = IntSize(
+        ((paperSize.width - inset.x * 2) / density.density).toInt().coerceAtLeast(0),
+        ((paperSize.height - inset.y * 2) / density.density).toInt().coerceAtLeast(0),
+    )
+    LaunchedEffect(reader, viewport, measurer) {
+        turn.reset()
+        reader.setViewport(viewport, measurer)
+    }
+    PaperContent(reader, turn, inset, modifier.onSizeChanged { paperSize = it })
+}
+
+@Composable
+private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, modifier: Modifier) {
+    Box(
+        modifier.fillMaxSize().background(ReaderPaperColor).border(1.dp, Color(0xFFE3DED1))
+            .readerGestures(turn).semantics(mergeDescendants = true) {
+                paneTitle = reader.title
+                customActions = buildList {
+                    if (reader.adjacent(-1) != null) add(CustomAccessibilityAction("上一页") { turn.navigate(-1) })
+                    if (reader.adjacent(1) != null) add(CustomAccessibilityAction("下一页") { turn.navigate(1) })
+                }
+            },
+    ) {
+        ReaderPageCanvas(reader, turn, inset)
+        ReaderStatus(reader, turn)
+    }
+}
+
+@Composable
+private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset) {
+    Canvas(Modifier.fillMaxSize().semantics {
+        val lines = reader.currentPage?.lines.orEmpty()
+        if (lines.isNotEmpty()) {
+            text = AnnotatedString(lines.joinToString("\n") { line ->
+                line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+            })
+        }
+    }) {
+        val page = reader.currentPage ?: return@Canvas
+        val shift = turn.offset * size.width
+        val adjacent = turn.target?.let(reader::pageAt)
+        clipRect {
+            drawPaperPage(page, shift, inset)
+            if (adjacent != null) {
+                val step = if (shift < 0f) size.width else -size.width
+                drawPaperPage(adjacent, shift + step, inset)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ReaderStatus(reader: ReaderSession, turn: PageTurn) {
+    val targetNotice by remember(reader, turn) {
+        derivedStateOf {
+            when {
+                turn.error -> "无法读取相邻章节。"
+                turn.waiting -> "正在载入目标页…"
+                else -> null
+            }
+        }
+    }
+    when {
+        reader.currentChapterFailed -> ReaderNotice("无法读取这一章。", Modifier.align(Alignment.Center).padding(16.dp))
+        reader.currentPage == null -> ReaderNotice("正在排版…", Modifier.align(Alignment.Center).padding(16.dp))
+        else -> targetNotice?.let { TargetNotice(it, Modifier.align(Alignment.BottomCenter)) }
+    }
+}
+
+@Composable
+private fun TargetNotice(message: String, modifier: Modifier) {
+    ReaderNotice(message, modifier.padding(8.dp).background(ReaderPaperColor).padding(horizontal = 12.dp, vertical = 6.dp))
+}
+
+private fun Modifier.readerGestures(turn: PageTurn): Modifier = this
+    .pointerInput(turn) {
+        detectHorizontalDragGestures(
+            onDragStart = { turn.startDrag() },
+            onDragEnd = { turn.endDrag(commit = true) },
+            onDragCancel = { turn.endDrag(commit = false) },
+            onHorizontalDrag = { _, amount -> turn.dragBy(amount / size.width) },
+        )
+    }
+    .pointerInput(turn) {
+        detectTapGestures { position ->
+            when {
+                position.x < size.width * 0.24f -> turn.navigate(-1)
+                position.x > size.width * 0.76f -> turn.navigate(1)
+            }
+        }
+    }
+
+private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset) {
+    // 分页使用密度 1 的逻辑像素，绘制时只转换一次。
+    translate(shift + inset.x, inset.y) {
+        scale(density, pivot = Offset.Zero) { drawReaderPage(page) }
+    }
+}

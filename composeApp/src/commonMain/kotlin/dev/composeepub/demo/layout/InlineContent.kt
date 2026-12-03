@@ -1,0 +1,161 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import dev.composeepub.demo.css.CssWhiteSpace
+
+internal data class InlineImage(
+    val layoutOffset: Int,
+    val anchorOffset: Int,
+    val domPath: List<Int>?,
+    val image: ResolvedImage,
+)
+
+internal data class ResolvedImage(val path: String?, val bitmap: ImageBitmap?, val size: Size)
+
+internal data class InlineParagraph(
+    val text: AnnotatedString,
+    val firstOffset: Int,
+    val sourceText: String,
+    val sourceRuns: List<ReaderSourceRun>,
+    val sourceMarkers: List<ReaderSourceMarker>,
+    val images: List<InlineImage>,
+)
+
+internal class InlineContent(private val firstOffset: Int) {
+    private val text = StringBuilder()
+    private val sourceText = StringBuilder()
+    private val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+    private val sourceRuns = mutableListOf<SourceRun>()
+    private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
+    private val images = mutableListOf<InlineImage>()
+    private val sourceOffset get() = firstOffset + sourceText.length
+    private var hasSourceText = false
+    private var pendingSpace: PendingSpace? = null
+    private var currentStyle: SpanStyle? = null
+    private var spanStart = 0
+
+    val isEmpty: Boolean get() = text.isEmpty()
+
+    fun addText(raw: String, style: SpanStyle, whiteSpace: CssWhiteSpace, path: List<Int>?) {
+        val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
+        var start = 0
+        while (start < raw.length) {
+            val c = raw[start]
+            val end = if (c == '\r' && raw.getOrNull(start + 1) == '\n') start + 2 else start + 1
+            val ch = if (c == '\r' || c == '\u000C') '\n' else c
+            when {
+                ch == '\n' && (preserve || whiteSpace == CssWhiteSpace.PreLine) -> {
+                    pendingSpace = null
+                    marker('\n', style, path, start, end)
+                }
+                !preserve && (ch == ' ' || ch == '\t' || ch == '\n') -> {
+                    queueSpace(style, path, start, end)
+                }
+                else -> {
+                    emitSpace()
+                    append(ch, style, path, start, end)
+                }
+            }
+            start = end
+        }
+    }
+
+    fun addBreak(style: SpanStyle, path: List<Int>?) {
+        pendingSpace = null
+        marker('\n', style, path)
+    }
+
+    fun addImage(image: ResolvedImage, style: SpanStyle, path: List<Int>?) {
+        emitSpace()
+        images += InlineImage(text.length, sourceOffset, path, image)
+        marker('\uFFFC', style, path)
+    }
+
+    fun finish(): InlineParagraph {
+        closeSpan()
+        val measuredText = AnnotatedString(text.toString(), spans)
+        if (hasSourceText) return InlineParagraph(
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images,
+        )
+        // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
+        val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
+        return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
+            images.map { it.copy(anchorOffset = firstOffset) })
+    }
+
+    private fun marker(ch: Char, style: SpanStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
+        val kind = if (ch == '\n') ReaderSourceMarkerKind.HardBreak else ReaderSourceMarkerKind.Image
+        val layoutOffset = text.length
+        val offset = sourceOffset
+        // 段首的 br 只提供一个空行。来自文本节点的换行按原文保留。
+        if (path != null && (kind == ReaderSourceMarkerKind.Image || start != null || sourceText.isNotEmpty())) {
+            sourceText.append(ch)
+        }
+        sourceMarkers += ReaderSourceMarker(kind, layoutOffset, offset, sourceOffset, path, start, end)
+        append(ch, style, null, 0, 0)
+    }
+
+    private fun queueSpace(style: SpanStyle, path: List<Int>?, start: Int, end: Int) {
+        if (isEmpty || text.last() == '\n') return
+        val pending = pendingSpace
+        when {
+            pending == null -> pendingSpace = PendingSpace(style, path, start, end)
+            pending.path == null && path != null -> pendingSpace = PendingSpace(pending.style, path, start, end)
+            pending.path === path && pending.end == start -> pending.end = end
+        }
+    }
+
+    private fun emitSpace() {
+        val pending = pendingSpace ?: return
+        append(' ', pending.style, pending.path, pending.start, pending.end)
+        pendingSpace = null
+    }
+
+    private fun append(ch: Char, style: SpanStyle, path: List<Int>?, start: Int, end: Int) {
+        val index = text.length
+        if (currentStyle != style) {
+            closeSpan()
+            currentStyle = style
+            spanStart = index
+        }
+        text.append(ch)
+        if (path == null) return
+
+        val previous = sourceRuns.lastOrNull()
+        if (previous != null && previous.canExtend(path, index, start, end)) {
+            previous.layoutEnd++
+            previous.domEnd = end
+        } else {
+            sourceRuns += SourceRun(index, index + 1, sourceOffset, path, start, end)
+        }
+        sourceText.append(ch)
+        if (!ch.isWhitespace()) hasSourceText = true
+    }
+
+    private fun closeSpan() {
+        val style = currentStyle ?: return
+        spans += AnnotatedString.Range(style, spanStart, text.length)
+    }
+}
+
+private class PendingSpace(val style: SpanStyle, val path: List<Int>?, val start: Int, var end: Int)
+
+private class SourceRun(
+    val layoutStart: Int,
+    var layoutEnd: Int,
+    val firstOffset: Int,
+    val domPath: List<Int>,
+    val domStart: Int,
+    var domEnd: Int,
+) {
+    fun canExtend(path: List<Int>, index: Int, start: Int, end: Int): Boolean =
+        domPath === path && domEnd == start && layoutEnd == index &&
+            domEnd - domStart == layoutEnd - layoutStart && end - start == 1
+
+    fun freeze(): ReaderSourceRun = ReaderSourceRun(
+        layoutStart, layoutEnd, firstOffset, firstOffset + layoutEnd - layoutStart, domPath, domStart, domEnd,
+    )
+}
