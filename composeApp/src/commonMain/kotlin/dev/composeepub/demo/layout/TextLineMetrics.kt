@@ -11,6 +11,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWritingMode
+import kotlin.math.roundToInt
 
 internal data class LineBox(
     val ascent: Float,
@@ -70,7 +71,7 @@ internal class TextLineMetrics(
                 content = content.merge(imageExtents)
             }
         }
-        val height = maxOf(used.ascent + used.descent, edgeAlignedHeight, 1f)
+        val height = maxOf(used.height(css.lineHeight), edgeAlignedHeight, 1f)
         return LineBox(
             used.ascent, height,
             if (canTrim) (used.ascent - content.ascent).coerceAtLeast(0f) else 0f,
@@ -84,7 +85,9 @@ internal class TextLineMetrics(
             text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
         )
-        // 光标上下沿使用排版引擎的原生行度量。
+        val raw = platformNaturalFontExtents(layout.layoutInput)
+        if (raw != null) return FontExtents(raw.ascent, raw.descent)
+        // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
         val bounds = layout.getCursorRect(0)
         return FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
     }
@@ -92,6 +95,11 @@ internal class TextLineMetrics(
 
 private data class FontExtents(val ascent: Float, val descent: Float) {
     fun merge(other: FontExtents): FontExtents = FontExtents(maxOf(ascent, other.ascent), maxOf(descent, other.descent))
+
+    // normal 与冻结引擎一致：两侧各自取整；自然 baseline 仍保留原始小数。
+    fun height(lineHeight: Float?): Float = if (lineHeight == null) {
+        (ascent.roundToInt() + descent.roundToInt()).toFloat()
+    } else ascent + descent
 
     fun withLeading(lineHeight: Float?): FontExtents {
         if (lineHeight == null) return this

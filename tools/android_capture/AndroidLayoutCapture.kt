@@ -68,6 +68,7 @@ class AndroidLayoutCapture : Instrumentation() {
         runBlocking { fonts.preloadFamilies.forEach { resolver.preload(it) } }
         val fontAdapter = fonts.diagnostics(targetContext, resolver)
         val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
+        val naturalMetrics = naturalMetricsProbe(measurer)
         val input = File(root, "input.epub")
         val book = EpubBook.open(input.absolutePath.toPath())
         return try {
@@ -77,6 +78,7 @@ class AndroidLayoutCapture : Instrumentation() {
                 "sourceCoordinates" to "chapter-anchor-utf16",
                 "engine" to (engineRecord(request) + mapOf(
                     "fontRequests" to fonts.requests.values.toList(), "fontAdapter" to fontAdapter,
+                    "naturalMetricsProbe" to naturalMetrics,
                 )),
                 "input" to mapOf("name" to request.getString("name"), "sha256" to input.sha256()),
                 "config" to viewport.record(fonts),

@@ -216,7 +216,7 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         (shared / "CaptureLayout.kt").write_text("// 共享布局\n", encoding="utf-8")
         native = self.tools / "android_capture"
         native.mkdir(parents=True)
-        for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt"):
+        for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt", "NaturalMetricsProbe.kt"):
             (native / name).write_text(f"// {name}\n", encoding="utf-8")
         (native / "不应复制.txt").write_text("说明", encoding="utf-8")
         for name in ("capture_android.py", "capture_presets.py", "capture_validation.py", "compare_layout.py"):
@@ -236,7 +236,7 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         project = self.project("first")
         capture_android.add_probe(project)
         target = project / capture_android.MODULE / "src/androidMain" / capture_android.TEST_SOURCE
-        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt"},
+        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt", "NaturalMetricsProbe.kt"},
                          {path.name for path in target.iterdir()})
         for source in (self.tools / "android_capture").glob("*.kt"):
             self.assertEqual(source.read_bytes(), (target / source.name).read_bytes())
@@ -246,6 +246,12 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         self.assertEqual(first, capture_android.add_probe(self.project("same")))
         source = self.tools / "android_capture/NativeCaptureFonts.kt"
         source.write_text("// 有序字体链真实变更\n", encoding="utf-8")
+        self.assertNotEqual(first, capture_android.add_probe(self.project("changed")))
+
+    def test_natural_metrics_probe_changes_are_part_of_capture_digest(self):
+        first = capture_android.add_probe(self.project("first"))
+        source = self.tools / "android_capture/NaturalMetricsProbe.kt"
+        source.write_text("// 正式分页自然度量真实变更\n", encoding="utf-8")
         self.assertNotEqual(first, capture_android.add_probe(self.project("changed")))
 
 

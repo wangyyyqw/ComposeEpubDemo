@@ -52,6 +52,10 @@ API 31+ 采集发布前通过真实 Compose `FontFamily.Resolver` → `TextRunSh
 
 同一正式探针还要求四个 face 在重复解析时只创建四个缓存文件，`BookFonts.close()` 后全部删除；此项证明文件释放，不代表 native 字体缓存或进程 RSS 已释放。API 31 以下明确返回 `unsupported`。生产链只表达书中实际声明的有序字体族，不因此声称已补齐冻结 Flutter 的默认 alias、系统尾链或 `_scriptFamilies` 分段策略；书籍布局仍使用前述采集专用配置，两个入口的证据分别记录。
 
+自然度量由 `engine.naturalMetricsProbe` 单独记录。API 31+ 的九组样例先经正式 `styleChapter → paginateChapter`，再按该结果的同一 `TextLayoutInput`、strut 与有效行内跨度重测自然范围；不注入书籍字体请求，也不把独立塑形结果当作正式分页。样例覆盖三个分数字号的显式与 `normal` 行高、BMP 多脚本粗斜体 fallback、非零基线位移与 emoji。探针逐行记录 raw/cursor 两组 ascent/descent 及预测 baseline、有效 Sp 像素、正式 baseline/行高、`layoutOrigin`、原文 UTF-16 范围与首尾 CFI。
+
+发布前必须有至少一个分数字号样例使 raw 与旧 cursor 的预测 baseline 实际相差超过浮点核对误差 0.001 CSS px，且正式 baseline 匹配 raw 预测；所有样例还要求正式绘制 baseline、原文、分页连续性和页行 CFI 一致。非零基线位移与 emoji 的对应 run 必须真实返回 `rawSupported: false`，生产按 cursor 回退；`normal` 行高两侧分别取整，baseline 保留自然小数。任何断言失败均中止本次采集，API 31 以下明确记为 `unsupported`；探针通过不代表配置差异或 M0 已通过。
+
 新采集的 `engine.fontRequests` 只记录已参与排版的实际请求：Flutter 从已排版行/区间的正式 `TextStyle` 汇总 `declared/primary/fallback`；Compose 在实际 resolver 调用时记录相同三项，API 29+ 另外列出冻结 `requestedPrimary/requestedFallback` 与尚未接入的 `unresolved`。`primary/fallback` 只列实际交给 native 的链；自检不会混入书籍的请求汇总。`platform` 表示随后由平台继续回退，不代表已经识别最终字形字体。`--font-requests` 会打印两端请求；旧产物未含此诊断时明确要求复采。
 
 ## 工具回归与其他采集入口
