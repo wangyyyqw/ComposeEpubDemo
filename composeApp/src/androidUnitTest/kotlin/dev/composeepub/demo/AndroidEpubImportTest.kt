@@ -45,6 +45,15 @@ class AndroidEpubImportTest {
     }
 
     @Test
+    fun providerDisplayNameSurvivesTheTemporaryCacheName() = withCacheDirectory { cacheDir ->
+        val picked = copyEpubToCache(cacheDir, displayName = "原始书名.epub") { byteArrayOf(1).inputStream() }
+        assertEquals("原始书名.epub", picked.displayName)
+        assertTrue(File(picked.path.toString()).exists())
+        picked.cleanup()
+        assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
     fun readFailureRemovesPartialCopy() = withCacheDirectory { cacheDir ->
         val stream = object : InputStream() {
             private var started = false

@@ -1,5 +1,6 @@
 package dev.composeepub.demo.epub
 
+import dev.composeepub.demo.position.cfiMatchesChapterPackage
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -16,10 +17,17 @@ class EpubBook private constructor(
     private val documents = publication.documents
     private val linkedDocumentTargets = EpubDocumentTargets(documents)
 
+    val author: String = publication.author
+    val coverPath: String? = publication.coverPath
     val toc: List<EpubTocEntry> = publication.navigation.entries
     val tocSource: EpubTocSource = publication.navigation.source
     val chapterTitles: Map<String, String> = publication.navigation.chapterTitles
     val chapters: List<EpubChapterRef> = spine.map { EpubChapterRef(it.path, chapterTitles[it.path]) }
+
+    /** 只按真实 spine 包路径匹配 [chapters] 下标；正文端点由目标章分页后验证。此方法不读取章节。 */
+    fun chapterIndexForCfi(cfi: String): Int? = spine.indexOfFirst { item ->
+        cfiMatchesChapterPackage(cfi, item.packageCfiPath, item.index)
+    }.takeIf { it >= 0 }
 
     /** 从包内文档路径解析链接。外链或找不到对应章节时返回空值。 */
     fun resolveDocumentTarget(basePath: String, href: String): EpubDocumentTarget? =

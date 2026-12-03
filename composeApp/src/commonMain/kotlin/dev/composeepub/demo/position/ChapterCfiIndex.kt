@@ -86,8 +86,7 @@ class ChapterCfiIndex(chapter: EpubChapter) {
     /** 字符槽边界可按范围起点或终点的方向选回相邻的文本节点。 */
     fun resolve(cfi: String, preferPrevious: Boolean = false): DocumentPoint? {
         val parsed = parseChapterCfi(cfi) ?: return null
-        if (packageSteps.size != parsed.packageSteps.size) return null
-        if (!packageSteps.zip(parsed.packageSteps).all { (actual, given) -> actual.matches(given) }) return null
+        if (!packageSteps.matches(parsed.packageSteps)) return null
 
         var parent = root
         val sourcePath = mutableListOf<Int>()
@@ -106,6 +105,24 @@ class ChapterCfiIndex(chapter: EpubChapter) {
             sourcePath.add(index)
         }
         return if (parsed.offset == null) DocumentPoint(sourcePath, null) else null
+    }
+}
+
+/** 仅匹配包路径及可选断言；正文端点留给目标章节索引验证，不读取章节资源。 */
+internal fun cfiMatchesChapterPackage(cfi: String, packageCfiPath: String, spineIndex: Int): Boolean {
+    if (!cfi.startsWith("epubcfi(") || !cfi.endsWith(')')) return false
+    val actual = parseCfiSteps(packageCfiPath)
+        ?: listOf(CfiStep(6, null), CfiStep((spineIndex + 1) * 2, null))
+    val value = cfi.substring(8, cfi.lastIndex)
+    val (commonSteps, separator) = readCfiSteps(value, 0) ?: return false
+    // 已到正文分隔符时，即使正文端点无效，也应回退到这个包路径指向的章首。
+    if (value.getOrNull(separator) == '!') return actual.matches(commonSteps)
+    val parts = splitCfiRange(value) ?: return false
+    if (parts.size != 3 || parts.any(String::isEmpty) || parts.drop(1).any { it.first() !in "/!:" }) return false
+    return parts.drop(1).all { endpoint ->
+        val point = parts[0] + endpoint
+        val (steps, end) = readCfiSteps(point, 0) ?: return false
+        point.getOrNull(end) == '!' && actual.matches(steps)
     }
 }
 
@@ -162,6 +179,9 @@ private data class CfiStep(val number: Int, val assertion: String?) {
     fun matches(given: CfiStep): Boolean =
         number == given.number && (given.assertion == null || given.assertion == assertion)
 }
+
+private fun List<CfiStep>.matches(given: List<CfiStep>): Boolean =
+    size == given.size && zip(given).all { (actual, step) -> actual.matches(step) }
 
 private fun List<CfiStep>.cfiPath(): String = joinToString("") { step ->
     "/${step.number}" + (step.assertion?.let { "[${escapeAssertion(it)}]" } ?: "")

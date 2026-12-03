@@ -155,6 +155,7 @@ class ReaderSessionTest {
         val started = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
         val decodes = AtomicInteger()
+        val positions = mutableListOf<String>()
         withSession(
             listOf("<img src=\"marker0.png\"/>"),
             "img { display: block; width: 24px; height: 36px; }",
@@ -165,17 +166,169 @@ class ReaderSessionTest {
                 }
                 null
             },
+            onPositionChanged = { positions.add(it) },
         ) { reader, _, measurer ->
             try {
                 reader.setViewport(IntSize(100, 50), measurer)
                 withTimeout(5_000) { started.await() }
                 reader.setViewport(IntSize(150, 70), measurer)
                 assertNull(reader.currentPage)
+                assertNull(reader.currentCfi)
+                assertTrue(positions.isEmpty())
                 release.countDown()
                 val current = awaitPage(reader)
                 assertEquals(150, current.viewportWidth)
                 assertEquals(70, current.viewportHeight)
                 assertEquals(2, decodes.get())
+                assertEquals(listOf(reader.currentCfi), positions)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `初始 CFI 恢复任意章内点且重排准备均不重复持久位置`() {
+        val initial = "epubcfi(/6/6[chapter2]!/4/2/1:90)"
+        val positions = mutableListOf<String>()
+        withSession(
+            (0..3).map { "<p>${"甲乙丙丁".repeat(120)}</p>" },
+            initialCfi = initial, onPositionChanged = { positions.add(it) },
+        ) { reader, book, measurer ->
+            assertNull(reader.currentCfi)
+            assertTrue(positions.isEmpty())
+            for (width in listOf(72, 131, 72)) {
+                reader.setViewport(IntSize(width, 44), measurer)
+                val page = awaitPage(reader)
+                assertEquals("OPS/chapter2.xhtml", page.chapterPath)
+                val pages = chapterPages(reader, 2)
+                val target = ChapterPageIndex(book.loadChapter(2), pages).pageForCfi(initial)
+                assertSame(page, reader.pageAt(PageTarget(2, assertNotNull(target))))
+                assertEquals(initial, reader.currentCfi)
+                assertEquals(listOf(initial), positions)
+            }
+            reader.prepareTarget(PageTarget(1, 0))
+            awaitPage(reader, PageTarget(1, 0))
+            reader.commit(PageTarget(2, -1))
+            assertEquals(listOf(initial), positions)
+            reader.commit(PageTarget(2, 0))
+            val expected = ChapterPageIndex(book.loadChapter(2), chapterPages(reader, 2)).cfiForPage(0)
+            assertEquals(expected, reader.currentCfi)
+            assertEquals(listOf(initial, expected), positions)
+        }
+    }
+
+    @Test
+    fun `显式恢复非相邻纯图章并保留重排原文锚点`() {
+        val image = "epubcfi(/6/8[chapter3]!/4/4[image1])"
+        val positions = mutableListOf<String>()
+        withSession(
+            listOf("<p>开篇</p>", "<p>前章</p>", "<p>邻章</p>",
+                (0..2).joinToString("") { "<img id=\"image$it\" src=\"marker3.png\"/>" }),
+            "img { display: block; break-after: page; width: 24px; height: 36px; }",
+            onPositionChanged = { positions.add(it) },
+        ) { reader, _, measurer ->
+            reader.setViewport(IntSize(100, 50), measurer)
+            awaitPage(reader)
+            val previous = assertNotNull(reader.currentCfi)
+            reader.restoreCfi(image)
+            assertNull(reader.currentPage)
+            assertEquals(previous, reader.currentCfi)
+            for (width in listOf(100, 140, 80)) {
+                reader.setViewport(IntSize(width, 50), measurer)
+                val page = awaitPage(reader)
+                assertEquals("OPS/chapter3.xhtml", page.chapterPath)
+                assertEquals(0, page.firstOffset)
+                assertEquals(0, page.endOffset)
+                assertEquals("epubcfi(/6/8!/4/4[image1])", page.images.single().cfi)
+                assertEquals(image, reader.currentCfi)
+                assertEquals(listOf(previous, image), positions)
+            }
+            assertNull(reader.pageAt(PageTarget(0, 0)))
+        }
+    }
+
+    @Test
+    fun `初始硬换行 CFI 经合页和拆页仍定位空白来源页`() {
+        val initial = "epubcfi(/6/4[chapter1]!/4/2/1:2)"
+        val positions = mutableListOf<String>()
+        withSession(
+            listOf("<p>开篇</p>", "<p>A\n\nB</p>"), "p { white-space: pre; }",
+            initialCfi = initial, onPositionChanged = { positions.add(it) },
+        ) { reader, _, measurer ->
+            val narrow = IntSize(200, 24)
+            reader.setViewport(narrow, measurer)
+            val original = awaitPage(reader)
+            assertTrue(original.lines.all { it.sourceRuns.isEmpty() })
+            assertTrue(original.lines.any { line -> line.sourceMarkers.any { it.kind == ReaderSourceMarkerKind.HardBreak } })
+            reader.setViewport(IntSize(200, 80), measurer)
+            assertEquals("A\n\nB", awaitPage(reader).sourceText)
+            reader.setViewport(narrow, measurer)
+            assertEquals(original.sourceText, awaitPage(reader).sourceText)
+            assertEquals(initial, reader.currentCfi)
+            assertEquals(listOf(initial), positions)
+        }
+    }
+
+    @Test
+    fun `坏正文端点回目标章首而坏包路径回书首`() {
+        val positions = mutableListOf<String>()
+        withSession(
+            (0..2).map { "<p>章节$it</p>" },
+            initialCfi = "epubcfi(/6/6[chapter2]!/4/2/1:99999)",
+            onPositionChanged = { positions.add(it) },
+        ) { reader, book, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            assertEquals("OPS/chapter2.xhtml", awaitPage(reader).chapterPath)
+            val third = ChapterPageIndex(book.loadChapter(2), chapterPages(reader, 2)).cfiForPage(0)
+            assertEquals(third, reader.currentCfi)
+            reader.restoreCfi("epubcfi(/6/6[chapter2]!bad-endpoint)")
+            assertEquals("OPS/chapter2.xhtml", awaitPage(reader).chapterPath)
+            assertEquals(third, reader.currentCfi)
+            for (invalid in listOf("epubcfi(/6/6[other]!/4/2/1:0)", "不是 CFI")) {
+                reader.restoreCfi(invalid)
+                assertEquals("OPS/chapter0.xhtml", awaitPage(reader).chapterPath)
+                assertEquals(ChapterPageIndex(book.loadChapter(0), chapterPages(reader, 0)).cfiForPage(0), reader.currentCfi)
+            }
+            assertEquals(4, positions.size)
+            assertEquals(listOf(third, third), positions.take(2))
+        }
+    }
+
+    @Test
+    fun `恢复取消旧章及目标失败均不发布错误持久位置`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val positions = mutableListOf<String>()
+        val decodes = AtomicInteger()
+        val target = "epubcfi(/6/8[chapter3]!/4/2/1:1)"
+        withSession(
+            (0..4).map { "<p>章节$it</p><img src=\"marker$it.png\"/>" },
+            decodeImage = { bytes ->
+                if (bytes.single().toInt() == 0 && decodes.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS)) { "测试未释放旧章节解码" }
+                }
+                check(bytes.single().toInt() != 4) { "模拟目标章节图片解码失败" }
+                null
+            },
+            onPositionChanged = { positions.add(it) },
+        ) { reader, _, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                withTimeout(5_000) { started.await() }
+                reader.restoreCfi(target)
+                assertNull(reader.currentCfi)
+                assertTrue(positions.isEmpty())
+                release.countDown()
+                assertEquals("OPS/chapter3.xhtml", awaitPage(reader).chapterPath)
+                assertEquals(target, reader.currentCfi)
+                assertEquals(listOf(target), positions)
+                reader.restoreCfi("epubcfi(/6/10[chapter4]!/4/2/1:0)")
+                withTimeout(5_000) { while (!reader.currentChapterFailed) delay(1) }
+                assertNull(reader.currentPage)
+                assertEquals(target, reader.currentCfi)
+                assertEquals(listOf(target), positions)
             } finally {
                 release.countDown()
             }
@@ -186,13 +339,16 @@ class ReaderSessionTest {
         bodies: List<String>,
         css: String = "",
         decodeImage: (ByteArray) -> ImageBitmap? = { null },
+        initialCfi: String? = null,
+        onPositionChanged: (String) -> Unit = {},
         test: suspend (ReaderSession, EpubBook, TextMeasurer) -> Unit,
     ) = withEpubBook(bookEntries(bodies, css)) { book ->
         runBlocking {
             val job = Job(coroutineContext[Job])
             val fonts = BookFonts { null }
             val resolver = createFontFamilyResolver()
-            val reader = ReaderSession(book, decodeImage, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+            val reader = ReaderSession(book, decodeImage, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job),
+                initialCfi, onPositionChanged)
             try {
                 test(reader, book, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
             } finally {

@@ -40,6 +40,8 @@ internal class ReaderSession(
     private val fonts: BookFonts,
     fontResolver: Lazy<FontFamily.Resolver>,
     private val scope: CoroutineScope,
+    initialCfi: String? = null,
+    private val onPositionChanged: (String) -> Unit = {},
 ) {
     val title: String = book.title
     val fontResolver by fontResolver
@@ -48,19 +50,35 @@ internal class ReaderSession(
     private val jobs = mutableMapOf<Int, Job>()
     private var pagination: Pagination? = null
     private var chapters by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
-    private var chapterIndex by mutableIntStateOf(0)
+    private var chapterIndex by mutableIntStateOf(initialCfi?.let(book::chapterIndexForCfi) ?: 0)
     private var pageIndex by mutableIntStateOf(0)
     private var anchorCfi: String? = null
+    private var pendingCfi: String? = initialCfi
     // 无原文来源页的空锚点也算已初始化，重排不能重新选取另一页的页首。
     private var anchorInitialized = false
 
     val currentPage: ReaderPage? get() = pages(chapterIndex)?.getOrNull(pageIndex)
     val currentChapterFailed: Boolean get() = chapters[chapterIndex] == ChapterPages.Failed
+    /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
+    val currentCfi: String? get() = anchorCfi
 
     fun setViewport(viewport: IntSize, measurer: TextMeasurer) {
         val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer) else null
         if (pagination == request) return
         pagination = request
+        resetChapters()
+    }
+
+    /** 恢复任意章节的原文位置；坏包路径回书首，坏正文端点回目标章首，成功后才通知持久化。 */
+    fun restoreCfi(cfi: String) {
+        chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
+        pageIndex = 0
+        pendingCfi = cfi
+        anchorInitialized = false
+        resetChapters()
+    }
+
+    private fun resetChapters() {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         chapters = emptyMap()
@@ -96,8 +114,10 @@ internal class ReaderSession(
         chapterIndex = target.chapterIndex
         pageIndex = nextPage
         anchorCfi = ready.index.cfiForPage(pageIndex)
+        pendingCfi = null
         anchorInitialized = true
         retainNearbyChapters()
+        anchorCfi?.let(onPositionChanged)
     }
 
     private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
@@ -116,16 +136,22 @@ internal class ReaderSession(
             }
             ensureActive()
             if (pagination !== request) return@launch
+            var notifyPosition = false
             if (index == chapterIndex && result is ChapterPages.Ready) {
-                pageIndex = anchorCfi?.let(result.index::pageForCfi) ?: 0
+                val candidate = if (anchorInitialized) anchorCfi else pendingCfi
+                val restoredPage = candidate?.let(result.index::pageForCfi)
+                pageIndex = restoredPage ?: 0
                 // 重排始终沿用上次确认的原文锚点，不能改用新页首而逐次向前漂移。
                 if (!anchorInitialized) {
-                    anchorCfi = result.index.cfiForPage(pageIndex)
+                    anchorCfi = candidate?.takeIf { restoredPage != null } ?: result.index.cfiForPage(pageIndex)
+                    pendingCfi = null
                     anchorInitialized = true
+                    notifyPosition = true
                 }
             }
             chapters = chapters + (index to result)
             if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
+            if (notifyPosition) anchorCfi?.let(onPositionChanged)
         }
     }
 

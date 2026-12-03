@@ -11,6 +11,9 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okio.Path.Companion.toPath
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSURL
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -20,8 +23,11 @@ import platform.darwin.NSObject
 
 fun createReaderViewController(): UIViewController {
     val picker = IosEpubPicker()
+    val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true)
+        .firstOrNull() as? String ?: error("无法取得应用支持目录")
     return ComposeUIViewController {
         ReaderApp(
+            libraryDirectory = support.toPath() / "ComposeEpubDemo" / "library",
             pickBook = picker::pick,
             decodeImage = { bytes -> runCatching { bytes.decodeToImageBitmap() }.getOrNull() },
         )
@@ -45,9 +51,11 @@ private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
 
     override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
         val url = didPickDocumentsAtURLs.firstOrNull() as? NSURL
-        // 系统选择器以副本方式交付文件，关闭阅读后清除这份副本。
+        // 系统副本交给书库导入边界，成功、失败或取消后均释放。
         val book = url?.path?.let { path ->
-            PickedBook(path.toPath()) { NSFileManager.defaultManager.removeItemAtURL(url, error = null) }
+            PickedBook(path.toPath(), url.lastPathComponent ?: path.substringAfterLast('/')) {
+                NSFileManager.defaultManager.removeItemAtURL(url, error = null)
+            }
         }
         finish(book)
     }

@@ -26,6 +26,8 @@ internal class EpubPackage(
     val documentTargets: EpubDocumentTargets,
     val fonts: EpubFonts,
     val documents: List<EpubSpineItem>,
+    val author: String,
+    val coverPath: String?,
 )
 
 private class ManifestItem(
@@ -33,6 +35,7 @@ private class ManifestItem(
     val mediaType: String,
     val fallbackId: String,
     val isNavigation: Boolean,
+    val isCover: Boolean,
 )
 
 internal fun readEpubPackage(zip: FileSystem): EpubPackage {
@@ -64,9 +67,7 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     if (spine.isEmpty()) return null
 
     val metadata = opf.childNamed("metadata")
-    val title = metadata?.children()?.firstNotNullOfOrNull {
-        it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
-    }
+    val bookMetadata = readBookMetadata(zip, metadata, manifest)
     val nav = manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
     val fallbackNcx = manifest.values.firstOrNull { it.mediaType == NCX_TYPE }?.path
@@ -82,7 +83,28 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     val documents = spine + readManifestChapters(zip, manifest.values, includeNavigation = true)
         .filter { candidate -> spine.none { it.path == candidate.path } }
         .map { it.copy(index = -1) }
-    return EpubPackage(title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier), documents)
+    return EpubPackage(bookMetadata.title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier),
+        documents, bookMetadata.author, bookMetadata.coverPath)
+}
+
+private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)
+
+private fun readBookMetadata(zip: FileSystem, metadata: Element?, manifest: Map<String, ManifestItem>): BookMetadata {
+    val title = metadata?.children()?.firstNotNullOfOrNull {
+        it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
+    }
+    val author = metadata?.children().orEmpty().filter { it.localName() == "creator" }
+        .map { it.text().trim() }.filter(String::isNotEmpty).joinToString("、")
+    val legacyCover = metadata?.children()?.firstOrNull {
+        it.localName() == "meta" && it.attr("name").equals("cover", ignoreCase = true)
+    }?.attr("content")?.trim()?.let(manifest::get)
+    val cover = (manifest.values.filter { it.isCover } + listOfNotNull(legacyCover)).firstNotNullOfOrNull { item ->
+        try {
+            item.path?.takeIf { item.mediaType.startsWith("image/") }
+                ?.let { zip.findEpubEntry(it)?.first?.toString()?.removePrefix("/") }
+        } catch (_: IOException) { null }
+    }
+    return BookMetadata(title, author, cover)
 }
 
 private fun Element.publicationIdentifier(id: String): String? {
@@ -101,6 +123,7 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
             mediaType = item.attr("media-type").substringBefore(';').trim().lowercase(),
             fallbackId = item.attr("fallback").trim(),
             isNavigation = item.hasToken("properties", "nav"),
+            isCover = item.hasToken("properties", "cover-image"),
         ))
     }
 }

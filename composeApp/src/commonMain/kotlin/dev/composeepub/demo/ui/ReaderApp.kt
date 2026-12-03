@@ -1,7 +1,6 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.library.BookEntry
+import dev.composeepub.demo.library.LibraryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
 
-data class PickedBook(val path: Path, val cleanup: () -> Unit = {})
+data class PickedBook(val path: Path, val displayName: String = path.name, val cleanup: () -> Unit = {})
 
 internal val ReaderBackground = Color(0xFFF2EFE7)
 internal val ReaderPaperColor = Color(0xFFFFFCF4)
@@ -71,15 +71,17 @@ private val ReaderColors = lightColorScheme(
 /** 平台提供本地文件与图片解码。图片解码及已接收文件的清理由后台线程调用。 */
 @Composable
 fun ReaderApp(
+    libraryDirectory: Path,
     pickBook: suspend () -> PickedBook?,
     decodeImage: (ByteArray) -> ImageBitmap?,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val picker = remember { ReaderPicker(scope) }
+    val picker = remember(libraryDirectory) { ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage) }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
-    onBack?.invoke(session != null || picker.loading != null, picker::leave)
+    LaunchedEffect(picker) { picker.loadLibrary() }
+    onBack?.invoke(session != null || picker.shelf.loading != null, picker::leave)
 
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
@@ -87,7 +89,13 @@ fun ReaderApp(
             contentAlignment = Alignment.Center,
         ) {
             if (session == null) {
-                PickBookScreen(picker.loading, picker.error) { picker.open(pickBook, decodeImage, fontPlatform) }
+                BookshelfScreen(
+                    picker.shelf,
+                    onImport = { picker.importBook(pickBook) },
+                    onOpen = { picker.open(it, fontPlatform) },
+                    onRetry = picker::loadLibrary,
+                    onCancel = picker::leave,
+                )
             } else {
                 ReadingScreen(session, picker::leave)
             }
@@ -95,32 +103,51 @@ fun ReaderApp(
     }
 }
 
-private class ReaderPicker(private val scope: CoroutineScope) {
+private class ReaderPicker(
+    private val scope: CoroutineScope,
+    private val library: LibraryStore,
+    private val decodeImage: (ByteArray) -> ImageBitmap?,
+) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
-    var loading by mutableStateOf<String?>(null)
-        private set
-    var error by mutableStateOf<String?>(null)
+    var shelf by mutableStateOf(BookshelfState())
         private set
     private var operation: Job? = null
+    private var progressSave: Job? = null
 
-    fun open(pickBook: suspend () -> PickedBook?, decodeImage: (ByteArray) -> ImageBitmap?, fontPlatform: ReaderFontPlatform) {
-        if (loading != null) return
-        loading = "正在打开 EPUB…"
-        error = null
+    fun loadLibrary() = run("正在载入书架…", "无法载入书架，请重试。") {
+        refresh()
+        shelf = shelf.copy(ready = true)
+    }
+
+    fun importBook(pickBook: suspend () -> PickedBook?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {
+        val selected = pickBook() ?: return@run
+        try {
+            library.importBook(selected.path, selected.displayName, selected.cleanup)
+        } finally {
+            withContext(NonCancellable) { refresh() }
+        }
+    }
+
+    fun open(entry: BookEntry, fontPlatform: ReaderFontPlatform) = run("正在打开 EPUB…", "无法打开 EPUB，请检查书籍文件后重试。") {
+        read(entry, fontPlatform)
+    }
+
+    private fun run(message: String, failure: String, action: suspend () -> Unit) {
+        if (operation?.isActive == true) return
+        shelf = shelf.copy(loading = message, error = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 ensureActive()
-                val selected = pickBook() ?: return@launch
-                read(selected, decodeImage, fontPlatform)
+                action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 ensureActive()
-                error = "无法打开 EPUB，请检查文件后重试。"
+                shelf = shelf.copy(error = failure)
             } finally {
                 session = null
-                loading = null
+                shelf = shelf.copy(loading = null)
                 operation = null
             }
         }
@@ -129,47 +156,75 @@ private class ReaderPicker(private val scope: CoroutineScope) {
 
     fun leave() {
         val job = operation ?: return
+        val reading = session != null
         session = null
-        loading = "正在关闭 EPUB…"
+        shelf = shelf.copy(loading = if (reading) "正在关闭 EPUB…" else "正在取消…")
         job.cancel()
     }
 
-    private suspend fun read(selected: PickedBook, decodeImage: (ByteArray) -> ImageBitmap?, fontPlatform: ReaderFontPlatform) {
+    private suspend fun refresh() {
+        val books = library.books()
+        val covers = withContext(Dispatchers.IO) {
+            buildMap {
+                for (book in books) {
+                    val cover = shelf.covers[book.id] ?: try {
+                        library.cover(book)?.let(decodeImage)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { null }
+                    if (cover != null) put(book.id, cover)
+                }
+            }
+        }
+        shelf = shelf.copy(books = books, covers = covers)
+    }
+
+    private fun savePosition(entry: BookEntry, cfi: String) {
+        val previous = progressSave
+        progressSave = scope.launch {
+            previous?.join()
+            persistPosition(entry.id, cfi)
+        }
+    }
+
+    private suspend fun persistPosition(id: String, cfi: String) {
+        try {
+            library.saveProgress(id, cfi)
+            shelf = shelf.copy(books = library.books())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            shelf = shelf.copy(error = "阅读进度保存失败，请检查设备存储空间。")
+        }
+    }
+
+    private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
         val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
         var opened: EpubBook? = null
+        var reader: ReaderSession? = null
         try {
-            val book = withContext(Dispatchers.IO) { EpubBook.open(selected.path).also { opened = it } }
+            val book = withContext(Dispatchers.IO) { EpubBook.open(library.bookPath(entry)).also { opened = it } }
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             coroutineScope {
-                session = ReaderSession(book, decodeImage, fonts, fontResolver, this)
+                reader = ReaderSession(book, decodeImage, fonts, fontResolver, this,
+                    initialCfi = entry.cfi, onPositionChanged = { savePosition(entry, it) })
+                session = reader
                 awaitCancellation()
             }
         } finally {
+            withContext(NonCancellable) {
+                progressSave?.join()
+                reader?.currentCfi?.let { persistPosition(entry.id, it) }
+            }
             withContext(NonCancellable + Dispatchers.IO) {
                 try {
                     fonts.close()
                 } finally {
-                    try {
-                        opened?.close()
-                    } finally {
-                        selected.cleanup()
-                    }
+                    opened?.close()
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PickBookScreen(loading: String?, error: String?, open: () -> Unit) {
-    Column(
-        Modifier.padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Button(onClick = open, enabled = loading == null) { Text("选择 EPUB") }
-        (loading ?: error)?.let { ReaderNotice(it) }
     }
 }
 

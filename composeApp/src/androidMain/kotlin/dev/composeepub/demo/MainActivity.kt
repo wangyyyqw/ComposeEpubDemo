@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import dev.composeepub.demo.ui.ReaderApp
 import dev.composeepub.demo.ui.ReaderBackground
+import okio.Path.Companion.toPath
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +41,7 @@ private fun AndroidReader() {
     val launcher = rememberLauncherForActivityResult(OpenLocalDocument, request::complete)
 
     ReaderApp(
+        libraryDirectory = context.filesDir.absolutePath.toPath() / "library",
         pickBook = {
             val uri = request.awaitResult {
                 launcher.launch(arrayOf("application/epub+zip", "application/octet-stream", "application/zip"))
@@ -46,6 +49,7 @@ private fun AndroidReader() {
             uri?.let { document ->
                 copyEpubToCache(
                     cacheDir = context.cacheDir,
+                    displayName = context.documentName(document),
                     openStream = { context.contentResolver.openInputStream(document) },
                 )
             }
@@ -53,6 +57,13 @@ private fun AndroidReader() {
         decodeImage = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() },
         onBack = { enabled, action -> BackHandler(enabled = enabled, onBack = action) },
     )
+}
+
+private fun Context.documentName(uri: Uri): String? = contentResolver.query(
+    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+)?.use { cursor ->
+    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+    if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
 }
 
 private object OpenLocalDocument : ActivityResultContracts.OpenDocument() {

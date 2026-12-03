@@ -3,6 +3,7 @@ package dev.composeepub.demo.position
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -103,4 +104,59 @@ class ChapterCfiIndexTest {
         assertNull(local.resolveRange("epubcfi(/6/2!/2,/2/1:0)"))
         assertNull(local.resolveRange("epubcfi(/6/2!/2,/2/1:0,/4/1:1,extra)"))
     }
+
+    @Test
+    fun `正式 EPUB 包路径保留 spine 实际步骤和断言且不读取章节`() = withEpubBook(
+        packageEntries(includeSpine = true), corruptDeflate = "OPS/second.xhtml",
+    ) { book ->
+        assertEquals(listOf("OPS/second.xhtml", "OPS/first.xhtml"), book.chapters.map { it.path })
+        val chapter = "/8/6[second^]^,^^]"
+        assertEquals(0, book.chapterIndexForCfi("epubcfi($chapter!/4/2/1:1)"))
+        assertEquals(0, book.chapterIndexForCfi("epubcfi(/8/6!/4/2/1:1)"))
+        assertEquals(0, book.chapterIndexForCfi("epubcfi($chapter!/4/2,/1:0,/1:1)"))
+        assertEquals(0, book.chapterIndexForCfi("epubcfi($chapter,!/4/2/1:0,!/4/2/1:1)"))
+        assertEquals(0, book.chapterIndexForCfi("epubcfi(/8,/6!/4/2/1:0,/6!/4/2/1:1)"))
+        // 正文语法和 DOM 有效性留待目标章验证，不能因此回退到另一个章节。
+        assertEquals(0, book.chapterIndexForCfi("epubcfi($chapter!bad-endpoint)"))
+        assertEquals(1, book.chapterIndexForCfi("epubcfi(/8/8[first]!/4/2/1:0)"))
+        for (cfi in listOf(
+            "epubcfi(/6/6!/4/2/1:0)",
+            "epubcfi(/8/60!/4/2/1:0)",
+            "epubcfi(/8/6[other]!/4/2/1:0)",
+            "epubcfi(/8,/6!/4/2/1:0,/8!/4/2/1:1)",
+            "epubcfi(/8/6)",
+            "epubcfi(/8/-6!/4/2/1:0)",
+            "不是 CFI",
+        )) assertNull(book.chapterIndexForCfi(cfi), cfi)
+    }
+
+    @Test
+    fun `正式 EPUB 清单回退章节使用与原文索引一致的合成包路径`() = withEpubBook(
+        packageEntries(includeSpine = false),
+    ) { book ->
+        for (chapterIndex in book.chapters.indices) {
+            val chapter = book.loadChapter(chapterIndex)
+            val cfi = ChapterCfiIndex(chapter).cfiForFragment(null)!!
+            assertEquals(chapterIndex, book.chapterIndexForCfi(cfi))
+        }
+        assertNull(book.chapterIndexForCfi("epubcfi(/6/4[not-declared]!/2)"))
+    }
+
+    private fun packageEntries(includeSpine: Boolean): Map<String, ByteArray> = mapOf(
+        "mimetype" to "application/epub+zip",
+        "META-INF/container.xml" to """
+            <container><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>
+        """.trimIndent(),
+        "OPS/book.opf" to """
+            <package version="3.0"><metadata/><extension/>
+                <manifest>
+                    <item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="second],^" href="second.xhtml" media-type="application/xhtml+xml"/>
+                </manifest>
+                ${if (includeSpine) "<spine><itemref idref=\"missing\"/><extension/><itemref idref=\"second],^\"/><itemref idref=\"first\"/></spine>" else ""}
+            </package>
+        """.trimIndent(),
+        "OPS/first.xhtml" to "<html><body><p>第一章</p></body></html>",
+        "OPS/second.xhtml" to "<html><body><p>第二章</p></body></html>",
+    ).mapValues { (_, text) -> text.encodeToByteArray() }
 }

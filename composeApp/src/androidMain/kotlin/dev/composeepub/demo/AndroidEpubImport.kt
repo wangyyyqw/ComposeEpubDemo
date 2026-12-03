@@ -39,6 +39,7 @@ internal class OpenDocumentRequest<T : Any> {
 internal suspend fun copyEpubToCache(
     cacheDir: File,
     maxBytes: Long = MAX_EPUB_FILE_BYTES,
+    displayName: String? = null,
     openStream: () -> InputStream?,
 ): PickedBook {
     var temporaryFile: File? = null
@@ -60,7 +61,7 @@ internal suspend fun copyEpubToCache(
                     }
                 }
             }
-            PickedBook(file.absolutePath.toPath()) { file.delete() }
+            PickedBook(file.absolutePath.toPath(), displayName ?: file.name) { file.delete() }
         }
     } catch (error: Throwable) {
         // 即使切回主线程时才收到取消，也清除尚未交给阅读器的缓存文件。
