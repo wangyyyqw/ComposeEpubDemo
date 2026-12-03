@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $destination = Join-Path $PSScriptRoot 'gradle-wrapper.jar'
 $temporary = "$destination.$([Guid]::NewGuid()).tmp"
 $release = '8.14'
