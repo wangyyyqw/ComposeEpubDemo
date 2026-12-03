@@ -6,6 +6,7 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class InlineContentTest {
     private val style = InlineStyle(SpanStyle())
@@ -47,5 +48,70 @@ class InlineContentTest {
         assertEquals("", paragraph.sourceText)
         assertEquals(listOf(12, 12), paragraph.images.map(InlineImage::anchorOffset))
         assertEquals(listOf(12 to 12, 12 to 12), paragraph.sourceMarkers.map { it.firstOffset to it.endOffset })
+    }
+
+    @Test
+    fun `跨节点折叠空格保留全部来源且主 run 不重叠`() {
+        val first = listOf(0)
+        val middle = listOf(1, 0)
+        val last = listOf(2)
+        val paragraph = InlineContent(10).apply {
+            addText("A ", style, CssWhiteSpace.Normal, first)
+            addText(" \t\r\n ", style, CssWhiteSpace.Normal, middle)
+            addText(" B", style, CssWhiteSpace.Normal, last)
+        }.finish()
+
+        assertEquals("A B", paragraph.text.text)
+        assertEquals("A B", paragraph.sourceText)
+        assertEquals(listOf(10 to 12, 12 to 13), paragraph.sourceRuns.map { it.firstOffset to it.endOffset })
+        assertEquals(listOf(0 to 2, 2 to 3), paragraph.sourceRuns.map { it.layoutStart to it.layoutEnd })
+        assertEquals(first, paragraph.sourceRuns.first().domPath)
+        assertEquals(0 to 2, paragraph.sourceRuns.first().let { it.domStart to it.domEnd })
+        assertEquals(listOf(
+            ReaderSourceAlias(1, middle, 0, 5), ReaderSourceAlias(1, last, 0, 1),
+        ), paragraph.sourceRuns.first().aliases)
+        assertTrue(paragraph.sourceRuns.last().aliases.isEmpty())
+        assertTrue(paragraph.sourceMarkers.isEmpty())
+    }
+
+    @Test
+    fun `生成空白只共享真实来源而不创建原文来源`() {
+        val first = listOf(0)
+        val second = listOf(1)
+        val paragraph = InlineContent(0).apply {
+            addText("G ", style, CssWhiteSpace.Normal, null)
+            addText(" \t", style, CssWhiteSpace.Normal, first)
+            addText("  ", style, CssWhiteSpace.Normal, null)
+            addText(" ", style, CssWhiteSpace.Normal, second)
+            addText("B", style, CssWhiteSpace.Normal, listOf(2))
+            addText(" Z", style, CssWhiteSpace.Normal, null)
+        }.finish()
+
+        assertEquals("G B Z", paragraph.text.text)
+        assertEquals(" B", paragraph.sourceText)
+        assertEquals(listOf(1 to 2, 2 to 3), paragraph.sourceRuns.map { it.layoutStart to it.layoutEnd })
+        assertEquals(first, paragraph.sourceRuns.first().domPath)
+        assertEquals(0 to 2, paragraph.sourceRuns.first().let { it.domStart to it.domEnd })
+        assertEquals(listOf(ReaderSourceAlias(1, second, 0, 1)), paragraph.sourceRuns.first().aliases)
+    }
+
+    @Test
+    fun `换行及段尾丢弃的 pending 不遗留空白来源`() {
+        for (whiteSpace in listOf(CssWhiteSpace.Normal, CssWhiteSpace.PreLine)) {
+            val paragraph = InlineContent(0).apply {
+                addText("A ", style, whiteSpace, listOf(0))
+                addText(" \t", style, whiteSpace, listOf(1))
+                if (whiteSpace == CssWhiteSpace.Normal) addBreak(style, listOf(2))
+                else addText("\n", style, whiteSpace, listOf(2))
+                addText(" B ", style, whiteSpace, listOf(3))
+                addText("  ", style, whiteSpace, listOf(4))
+            }.finish()
+
+            assertEquals("A\nB", paragraph.text.text)
+            assertEquals("A\nB", paragraph.sourceText)
+            assertTrue(paragraph.sourceRuns.all { it.aliases.isEmpty() })
+            assertEquals(listOf(0 to 1, 2 to 3), paragraph.sourceRuns.map { it.firstOffset to it.endOffset })
+            assertEquals(ReaderSourceMarkerKind.HardBreak, paragraph.sourceMarkers.single().kind)
+        }
     }
 }

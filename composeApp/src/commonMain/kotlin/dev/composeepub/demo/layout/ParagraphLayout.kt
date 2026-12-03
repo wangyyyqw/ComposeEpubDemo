@@ -142,7 +142,10 @@ private class LineSources(
     private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>): String? {
         val text = runs.lastOrNull()
         val objectMarker = markers.lastOrNull { it.isImageAnchor && it.layoutOffset >= (text?.layoutEnd ?: 0) }
-        return objectMarker?.let(::imageAnchor) ?: text?.let { cfi.pointAt(it.domPath, it.domEnd) }
+        return objectMarker?.let(::imageAnchor) ?: text?.let { run ->
+            val alias = run.aliases.lastOrNull { it.layoutOffset == run.layoutEnd - 1 }
+            if (alias != null) cfi.pointAt(alias.domPath, alias.domEnd) else cfi.pointAt(run.domPath, run.domEnd)
+        }
     }
 
     private fun imageAnchor(marker: ReaderSourceMarker): String? = marker.domPath?.let { cfi.pointAt(it) }
@@ -207,6 +210,7 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
         layoutStart = layoutStart + trimStart, layoutEnd = layoutEnd - trimEnd,
         firstOffset = firstOffset + trimStart, endOffset = endOffset - trimEnd,
         domStart = domStart + trimStart, domEnd = domEnd - trimEnd,
+        aliases = aliases.filter { it.layoutOffset in start until end },
     )
 }
 

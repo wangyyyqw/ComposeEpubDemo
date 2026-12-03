@@ -55,6 +55,16 @@ data class ReaderSourceRun internal constructor(
     val domPath: List<Int>,
     val domStart: Int,
     val domEnd: Int,
+    /** 同一显示空格的其他原文片段，不增加显示或章内字符。 */
+    val aliases: List<ReaderSourceAlias> = emptyList(),
+)
+
+/** [layoutOffset] 指向所属段落内的一个折叠空格；原文区间仍按各节点独立保存。 */
+data class ReaderSourceAlias internal constructor(
+    val layoutOffset: Int,
+    val domPath: List<Int>,
+    val domStart: Int,
+    val domEnd: Int,
 )
 
 enum class ReaderSourceMarkerKind { Image, HardBreak }

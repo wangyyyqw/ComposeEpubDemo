@@ -122,17 +122,21 @@ internal class InlineContent(private val firstOffset: Int) {
 
     private fun queueSpace(style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         if (isEmpty || text.last() == '\n') return
-        val pending = pendingSpace
-        when {
-            pending == null -> pendingSpace = PendingSpace(style, path, start, end)
-            pending.path == null && path != null -> pendingSpace = PendingSpace(pending.style, path, start, end)
-            pending.path === path && pending.end == start -> pending.end = end
+        val pending = pendingSpace ?: PendingSpace(style).also { pendingSpace = it }
+        if (path == null) return
+        val previous = pending.sources.lastOrNull()
+        if (previous != null && previous.domPath === path && previous.domEnd == start) {
+            pending.sources[pending.sources.lastIndex] = previous.copy(domEnd = end)
+        } else {
+            pending.sources += ReaderSourceAlias(text.length, path, start, end)
         }
     }
 
     private fun emitSpace() {
         val pending = pendingSpace ?: return
-        append(' ', pending.style, pending.path, pending.start, pending.end)
+        val source = pending.sources.firstOrNull()
+        append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0)
+        if (pending.sources.size > 1) sourceRuns.last().aliases += pending.sources.drop(1)
         pendingSpace = null
     }
 
@@ -163,7 +167,9 @@ internal class InlineContent(private val firstOffset: Int) {
     }
 }
 
-private class PendingSpace(val style: InlineStyle, val path: List<Int>?, val start: Int, var end: Int)
+private class PendingSpace(val style: InlineStyle) {
+    val sources = mutableListOf<ReaderSourceAlias>()
+}
 
 private class SourceRun(
     val layoutStart: Int,
@@ -173,11 +179,13 @@ private class SourceRun(
     val domStart: Int,
     var domEnd: Int,
 ) {
+    val aliases = mutableListOf<ReaderSourceAlias>()
+
     fun canExtend(path: List<Int>, index: Int, start: Int, end: Int): Boolean =
         domPath === path && domEnd == start && layoutEnd == index &&
             domEnd - domStart == layoutEnd - layoutStart && end - start == 1
 
     fun freeze(): ReaderSourceRun = ReaderSourceRun(
-        layoutStart, layoutEnd, firstOffset, firstOffset + layoutEnd - layoutStart, domPath, domStart, domEnd,
+        layoutStart, layoutEnd, firstOffset, firstOffset + layoutEnd - layoutStart, domPath, domStart, domEnd, aliases.toList(),
     )
 }

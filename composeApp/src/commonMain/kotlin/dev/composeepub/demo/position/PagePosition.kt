@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderSourceAlias
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 
 /** 页内命中对应的章节 UTF-16 偏移、原文节点和实际绘制区域。 */
@@ -52,7 +53,14 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
     val text = lines.asSequence().flatMap { it.sourceGlyphs(it.firstOffset, it.endOffset) }
-        .filter { it.point.sourceOrder(range.end) < 0 && range.start.sourceOrder(it.endPoint) < 0 }
+        .filter { glyph ->
+            // 逐片段判交，不能用跨节点包围区间覆盖中间隐藏内容。
+            (glyph.point.sourceOrder(range.end) < 0 && range.start.sourceOrder(glyph.endPoint) < 0) ||
+                glyph.aliases.any { alias ->
+                    DocumentPoint(alias.domPath, alias.domStart).sourceOrder(range.end) < 0 &&
+                        range.start.sourceOrder(DocumentPoint(alias.domPath, alias.domEnd)) < 0
+                }
+        }
         .map { it.point to it.rect }
     val objects = images.asSequence().mapNotNull { image ->
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
@@ -79,6 +87,7 @@ private data class SourceGlyph(
     val point: DocumentPoint,
     val endPoint: DocumentPoint,
     val rect: Rect,
+    val aliases: List<ReaderSourceAlias>,
 )
 
 private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph> = sequence {
@@ -100,7 +109,10 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
             layoutOffset += if (surrogatePair) 2 else 1
             // 多个原始空白折成一个显示空格时，整个原始区间都指向该字形。
             val domEnd = if (layoutOffset >= run.layoutEnd) run.domEnd else run.domStart + layoutOffset - run.layoutStart
-            if (!bounds.isEmpty) yield(SourceGlyph(run.firstOffset + delta, point, DocumentPoint(run.domPath, domEnd), bounds))
+            if (!bounds.isEmpty) yield(SourceGlyph(
+                run.firstOffset + delta, point, DocumentPoint(run.domPath, domEnd), bounds,
+                if (run.aliases.isEmpty()) emptyList() else run.aliases.filter { it.layoutOffset == run.layoutStart + delta },
+            ))
         }
     }
 }

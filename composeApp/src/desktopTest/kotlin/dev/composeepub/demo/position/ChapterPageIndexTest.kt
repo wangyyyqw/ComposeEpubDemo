@@ -11,6 +11,7 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.paginateChapter
@@ -75,6 +76,113 @@ class ChapterPageIndexTest {
         assertTrue(index.boundsForRange(DocumentRange(point(8), point(raw.length))).isEmpty())
         assertEquals(0, index.pageForPoint(point(6)))
         assertEquals(0, index.pageForPoint(point(raw.length)))
+    }
+
+    @Test
+    fun `正式打开后多 DOM 空白范围共享一个字形且命中保持主来源`() =
+        withWhitespaceChapter("<p>A <span>   </span> B</p>") { chapter ->
+            val pages = paginate(chapter)
+            val page = pages.single()
+            val index = ChapterPageIndex(chapter, pages)
+            val cfi = ChapterCfiIndex(chapter)
+            val first = DocumentPoint(listOf(1, 0, 0), 1)
+            val middle = DocumentPoint(listOf(1, 0, 1, 0), 0)
+            val last = DocumentPoint(listOf(1, 0, 2), 0)
+            val space = page.boundsForRange(1, 2).single()
+            val expected = listOf(ChapterPageBounds(0, listOf(space)))
+            val ranges = listOf(
+                DocumentRange(first, first.copy(offset = 2)),
+                DocumentRange(middle, middle.copy(offset = 3)),
+                DocumentRange(middle.copy(offset = 1), middle.copy(offset = 2)),
+                DocumentRange(last, last.copy(offset = 1)),
+                DocumentRange(first, last.copy(offset = 1)),
+            )
+
+            assertEquals("A B", page.sourceText)
+            assertEquals(0 to 3, page.firstOffset to page.endOffset)
+            for (range in ranges) {
+                assertEquals(expected, index.boundsForRange(range))
+                assertEquals(expected, index.boundsForCfiRange(assertNotNull(cfi.rangeAt(range.start, range.end))))
+            }
+            val hit = assertNotNull(index.hitTest(0, space.center))
+            assertEquals(1, hit.offset)
+            assertEquals(first, hit.point)
+            assertEquals(cfi.pointAt(first.sourcePath, first.offset), hit.cfi)
+            assertEquals(page.boundsForRange(2, 3),
+                index.boundsForRange(DocumentRange(last.copy(offset = 1), last.copy(offset = 2))).single().rects)
+            assertAliasPages(chapter, pages)
+        }
+
+    @Test
+    fun `多 DOM 空白的来源并集不覆盖隐藏节点间隙`() = withWhitespaceChapter(
+        "<p>A <span style='display:none'>隐字</span><span>   </span> B</p>",
+    ) { chapter ->
+        val pages = paginate(chapter)
+        val page = pages.single()
+        val index = ChapterPageIndex(chapter, pages)
+        val cfi = ChapterCfiIndex(chapter)
+        val hidden = DocumentPoint(listOf(1, 0, 1, 0), 0)
+        val middle = DocumentPoint(listOf(1, 0, 2, 0), 0)
+        val range = DocumentRange(hidden, hidden.copy(offset = 2))
+
+        assertEquals("A B", page.sourceText)
+        assertTrue(index.boundsForRange(range).isEmpty())
+        assertTrue(index.boundsForCfiRange(assertNotNull(cfi.rangeAt(range.start, range.end))).isEmpty())
+        assertEquals(listOf(ChapterPageBounds(0, page.boundsForRange(1, 2))),
+            index.boundsForRange(DocumentRange(middle, middle.copy(offset = 3))))
+    }
+
+    @Test
+    fun `别名随主 run 按行裁剪且宽度变化后仍恢复到同一原文空格`() {
+        val prefix = "甲乙".repeat(20)
+        val suffix = "丙丁".repeat(40)
+        withWhitespaceChapter("<p>${prefix}A <span>   </span> B$suffix</p>") { chapter ->
+            val cfi = ChapterCfiIndex(chapter)
+            val anchor = assertNotNull(cfi.pointAt(listOf(1, 0, 1, 0), 1))
+            val canonical = assertNotNull(cfi.pointAt(listOf(1, 0, 0), prefix.length + 1))
+            val pageCounts = mutableListOf<Int>()
+            for (width in listOf(72, 144)) {
+                val pages = paginate(chapter, width = width, height = 24)
+                val index = assertAliasPages(chapter, pages)
+                pageCounts += pages.size
+
+                assertEquals("${prefix}A B$suffix", pages.joinToString("") { it.sourceText })
+                assertEquals(index.pageForCfi(canonical), index.pageForCfi(anchor))
+                assertTrue(pages.size > 2)
+                for ((pageIndex, _) in pages.withIndex()) {
+                    assertEquals(pageIndex, index.pageForCfi(assertNotNull(index.cfiForPage(pageIndex))))
+                }
+            }
+            assertTrue(pageCounts.first() > pageCounts.last())
+        }
+    }
+
+    @Test
+    fun `软行尾空白保留全部来源但不虚构几何且末端向下一页定位`() = withWhitespaceChapter(
+        "<p>A <span>   </span> BBBB</p>", "p { font-family: monospace; }",
+    ) { chapter ->
+        val pages = paginate(chapter, width = 48, height = 24)
+        val index = assertAliasPages(chapter, pages)
+        val cfi = ChapterCfiIndex(chapter)
+        val first = pages.first()
+        val middle = DocumentPoint(listOf(1, 0, 1, 0), 1)
+        val last = DocumentPoint(listOf(1, 0, 2), 0)
+        val endCfi = assertNotNull(cfi.pointAt(last.sourcePath, 1))
+
+        assertEquals(2, pages.size)
+        assertEquals("A ", first.sourceText)
+        assertEquals("BBBB", pages.last().sourceText)
+        assertEquals(endCfi, first.lines.single().endCfi)
+        assertEquals(endCfi, first.endCfi)
+        assertEquals(cfi.pointAt(listOf(1, 0, 0), 0), first.firstCfi)
+        assertEquals(0, index.pageForPoint(middle))
+        assertEquals(1, index.pageForPoint(last.copy(offset = 1)))
+        assertEquals(1, index.pageForCfi(endCfi))
+        assertTrue(first.boundsForRange(1, 2).isEmpty())
+        assertTrue(index.boundsForRange(DocumentRange(last, last.copy(offset = 1))).isEmpty())
+        assertTrue(index.boundsForCfiRange(assertNotNull(cfi.rangeAt(last, last.copy(offset = 1)))).isEmpty())
+        val gap = DocumentRange(middle.copy(offset = 3), last)
+        assertTrue(index.boundsForRange(gap).isEmpty())
     }
 
     @Test
@@ -201,6 +309,49 @@ class ChapterPageIndexTest {
         assertTrue(pages.single().lines.all { it.sourceRuns.isEmpty() && it.sourceMarkers.isEmpty() })
         assertNull(ChapterPageIndex(chapter, pages).cfiForPage(0))
     }
+
+    private fun assertAliasPages(chapter: EpubChapter, pages: List<ReaderPage>): ChapterPageIndex {
+        val index = ChapterPageIndex(chapter, pages)
+        val cfi = ChapterCfiIndex(chapter)
+        val aliases = pages.flatMapIndexed { pageIndex, page ->
+            page.lines.flatMap { line ->
+                assertTrue(line.sourceRuns.zipWithNext().all { (first, last) -> first.layoutEnd <= last.layoutStart })
+                line.sourceRuns.flatMap { run ->
+                    run.aliases.map { alias ->
+                        assertTrue(alias.layoutOffset in run.layoutStart until run.layoutEnd)
+                        assertTrue(alias.layoutOffset in line.layoutStart until line.layoutEnd)
+                        pageIndex to alias
+                    }
+                }
+            }
+        }
+        assertEquals(2, aliases.size)
+        for ((pageIndex, alias) in aliases) {
+            for (offset in alias.domStart until alias.domEnd) {
+                val point = DocumentPoint(alias.domPath, offset)
+                assertEquals(pageIndex, index.pageForPoint(point))
+                assertEquals(pageIndex, index.pageForCfi(assertNotNull(cfi.pointAt(point.sourcePath, point.offset))))
+            }
+        }
+        return index
+    }
+
+    private fun withWhitespaceChapter(body: String, css: String = "", test: (EpubChapter) -> Unit) = withEpubBook(mapOf(
+        "mimetype" to "application/epub+zip",
+        "META-INF/container.xml" to """
+            <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles>
+            <rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/>
+            </rootfiles></container>
+        """.trimIndent(),
+        "OPS/book.opf" to """
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/>
+            <manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+            <spine><itemref idref="chapter"/></spine></package>
+        """.trimIndent(),
+        "OPS/chapter.xhtml" to "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>" +
+            "html, body, p { margin: 0; padding: 0; } p { font-size: 16px; line-height: 20px; } $css" +
+            "</style></head><body>$body</body></html>",
+    ).mapValues { (_, text) -> text.encodeToByteArray() }) { book -> test(book.loadChapter(0)) }
 
     private fun chapter(children: List<EpubNode>, css: String = ""): EpubChapter {
         val path = "chapter.xhtml"

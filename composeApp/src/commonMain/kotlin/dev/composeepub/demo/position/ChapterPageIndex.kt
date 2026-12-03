@@ -69,9 +69,14 @@ private data class PageSourceAnchor(val pageIndex: Int, val start: DocumentPoint
 
 private fun ReaderPage.sourceAnchors(pageIndex: Int): List<PageSourceAnchor> = buildList {
     for (line in lines) {
-        for (run in line.sourceRuns) add(PageSourceAnchor(
-            pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd),
-        ))
+        for (run in line.sourceRuns) {
+            add(PageSourceAnchor(
+                pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd),
+            ))
+            for (alias in run.aliases) add(PageSourceAnchor(
+                pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd),
+            ))
+        }
         for (marker in line.sourceMarkers) {
             val path = marker.domPath ?: continue
             if (marker.kind == ReaderSourceMarkerKind.HardBreak) add(PageSourceAnchor(
