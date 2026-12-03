@@ -18,7 +18,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
-import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.layout.paginateChapterWithCancellation
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
@@ -475,16 +475,24 @@ internal class ReaderSession(
             }
         }
         worker.withLock {
-            ensureActive()
-            val pages = paginateChapter(
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            val pages = paginateChapterWithCancellation(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
                 fontFamilyFor = lease.resolve,
+                checkCancellation = { context.ensureActive() },
             ) { path ->
                 ensureActive()
                 if (images != null) images[path] else book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
-            ChapterPages.Ready(pages, ChapterPageIndex(chapter, pages), coordinates, ChapterTocIndex(chapter, book.toc, index),
-                estimateChapterPayload(chapter, pages, lease.sourceBytes, coordinates.estimatedBytes))
+            context.ensureActive()
+            val pageIndex = ChapterPageIndex(chapter, pages)
+            context.ensureActive()
+            val tocIndex = ChapterTocIndex(chapter, book.toc, index)
+            context.ensureActive()
+            val estimate = estimateChapterPayload(chapter, pages, lease.sourceBytes, coordinates.estimatedBytes)
+            context.ensureActive()
+            ChapterPages.Ready(pages, pageIndex, coordinates, tocIndex, estimate)
         }
     }
 
@@ -496,13 +504,17 @@ internal class ReaderSession(
         val context = currentCoroutineContext()
         context.ensureActive()
         val chapter = book.loadChapter(index)
+        context.ensureActive()
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。
         val styled = readerStyle?.let {
             prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
         } ?: prepareChapterStyles(chapter, loadResource = loadResource)
+        context.ensureActive()
         val coordinates = ChapterTextCoordinates(chapter, styled.root)
+        context.ensureActive()
         val lease = fonts.chapterLease(styled) { context.ensureActive(); book.readFont(it) }.also(acquired)
+        context.ensureActive()
         ChapterPreparation(chapter, styled, coordinates, lease)
     }
 }

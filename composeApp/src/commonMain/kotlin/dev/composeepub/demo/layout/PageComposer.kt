@@ -23,6 +23,7 @@ internal class PageComposer(
     private val cfi: ChapterCfiIndex,
     private val trimTextEdges: Boolean,
     val authorPageBackground: Color? = null,
+    private val checkCancellation: () -> Unit = {},
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -39,6 +40,7 @@ internal class PageComposer(
     private val position get() = flowPosition + leading + pendingMargin
 
     fun beginBlock(band: PageBand, insetTop: Float): Double {
+        checkCancellation()
         activeBands += ActiveBand(band, leading + pendingMargin)
         if (insetTop > 0f) {
             leading += pendingMargin + insetTop
@@ -48,6 +50,7 @@ internal class PageComposer(
     }
 
     fun endBlock(band: PageBand, start: Double, resolveHeight: (Float) -> Float, insetBottom: Float) {
+        checkCancellation()
         val measured = (position - start).toFloat().coerceAtLeast(0f)
         val difference = resolveHeight(measured) - measured
         val active = activeBands.last()
@@ -71,10 +74,12 @@ internal class PageComposer(
 
     /** 只在新页确实容得下时搬移；超长组恢复原分页，强制断页及源索引随试排一起恢复。 */
     fun keepTogether(enabled: Boolean, content: () -> Unit) {
+        checkCancellation()
         if (!enabled || probing || !draft.hasContent) return content()
         val base = pages.size
         val before = checkpoint()
         content()
+        checkCancellation()
         if (!spansPages(base)) return
         val originalPages = pages.drop(base)
         val original = checkpoint()
@@ -84,6 +89,7 @@ internal class PageComposer(
         val fresh = pages.size
         probing = true
         content()
+        checkCancellation()
         probing = false
         if (spansPages(fresh)) {
             pages.subList(base, pages.size).clear()
@@ -98,6 +104,7 @@ internal class PageComposer(
         var remaining = extent
         advanceLeading()
         do {
+            checkCancellation()
             val top = flowTop(trimMargin = false)
             if (top >= height && draft.hasContent) {
                 writePage()
@@ -122,6 +129,7 @@ internal class PageComposer(
     }
 
     fun line(measured: MeasuredLine, left: Float, trailing: Float = 0f) {
+        checkCancellation()
         val line = measured.line
         val box = measured.box
         val (top, topTrim) = place(box, trailing)
@@ -140,6 +148,7 @@ internal class PageComposer(
     }
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, trailing: Float = 0f) {
+        checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
         val (top) = place(LineBox(0f, image.size.height), trailing)
         draft.bottomTrim = 0f
@@ -159,12 +168,15 @@ internal class PageComposer(
     }
 
     fun breakPage() {
+        checkCancellation()
         if (draft.hasContent) writePage()
         clearMargin()
     }
 
     fun finish(): List<ReaderPage> {
+        checkCancellation()
         if (draft.hasContent || pages.isEmpty()) writePage()
+        checkCancellation()
         return pages
     }
 
@@ -193,6 +205,7 @@ internal class PageComposer(
     private fun paintBands(top: Float, bottom: Float) {
         if (bottom <= top && leading <= 0f) return
         for (active in activeBands) {
+            checkCancellation()
             val band = active.band
             val range = draft.bands[band]
             val start = if (active.continued) 0f else (top - leading - pendingMargin + active.startLeading).coerceAtLeast(0f)
@@ -204,6 +217,7 @@ internal class PageComposer(
     /** 超过整页的上内缩本身也参与分片，不能挤掉原文或静默丢弃多出的 padding。 */
     private fun advanceLeading() {
         while (leading > 0f && flowTop(trimMargin = false) >= height) {
+            checkCancellation()
             val top = flowTop(trimMargin = false)
             paintBands(top, height.toFloat())
             val consumed = height - used
@@ -254,11 +268,13 @@ internal class PageComposer(
     }
 
     private fun writePage() {
+        checkCancellation()
         if (draft.bottomTrim > 0f) {
             val last = draft.lines.last()
             draft.lines[draft.lines.lastIndex] = last.copy(rect = last.rect.copy(bottom = last.rect.bottom - draft.bottomTrim))
         }
         for (active in activeBands) {
+            checkCancellation()
             draft.bands[active.band]?.let { range ->
                 draft.bands[active.band] = range.copy(bottom = height.toFloat())
                 active.continued = true

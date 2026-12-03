@@ -42,14 +42,35 @@ fun paginateChapter(
     fontFamilyFor: (List<String>) -> FontFamily? = { null },
     trimTextEdges: Boolean = true,
     imageFor: (String) -> ImageBitmap? = { null },
+): List<ReaderPage> = paginateChapterWithCancellation(
+    chapter, styledRoot, viewportWidth, viewportHeight, textMeasurer, fontFamilyFor, trimTextEdges,
+    checkCancellation = {}, imageFor = imageFor,
+)
+
+/**
+ * 同步分页的协作取消入口；检查失败时丢弃整次结果，不对外发布试排页面。
+ * 单次原生段落测量及其内部来源计算仍需完成，随后才响应取消。
+ */
+internal fun paginateChapterWithCancellation(
+    chapter: EpubChapter,
+    styledRoot: StyledElement,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    textMeasurer: TextMeasurer,
+    fontFamilyFor: (List<String>) -> FontFamily? = { null },
+    trimTextEdges: Boolean = true,
+    checkCancellation: () -> Unit,
+    imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
+    checkCancellation()
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
+    checkCancellation()
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
-        styledRoot.authorBodyBackground()?.let { Color(it.toInt()) })
+        styledRoot.authorBodyBackground(checkCancellation)?.let { Color(it.toInt()) }, checkCancellation)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
-    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images).block(styledRoot, rootBox)
+    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images, checkCancellation).block(styledRoot, rootBox)
     return pages.finish()
 }
 
@@ -60,8 +81,10 @@ private class ChapterFlow(
     private val pages: PageComposer,
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
+    private val checkCancellation: () -> Unit,
 ) {
     fun block(node: StyledElement, parent: FlowBox, trailing: Float = 0f) {
+        checkCancellation()
         val style = node.style
         if (style.display == CssDisplay.None) return
         if (style.breakBefore) pages.breakPage()
@@ -84,7 +107,7 @@ private class ChapterFlow(
             pages.image(node, image, box.content, box.insetBottom + trailing)
         } else {
             val flow = BlockContent(node, box.content, box.insetBottom + trailing)
-            val last = node.lastFlowChild()
+            val last = node.lastFlowChild(checkCancellation)
             node.children.forEachIndexed { index, child -> flow.visit(child, node, null, index == last) }
             flow.flush(box.insetBottom + trailing)
         }
@@ -96,20 +119,26 @@ private class ChapterFlow(
         private var content: InlineContent? = null
 
         fun visit(node: StyledNode, owner: StyledElement, background: UInt?, last: Boolean) {
+            checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
                     node.text, paragraphs.span(owner.style, background, box.paintBackground), owner.style.whiteSpace, node.sourcePath,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, last)
             }
+            checkCancellation()
         }
 
         fun flush(trailing: Float = 0f) {
+            checkCancellation()
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
             content = null
             if (paragraph != null) {
+                checkCancellation()
                 val lines = paragraphs.measure(paragraph, block.style, box)
+                checkCancellation()
                 lines.forEachIndexed { index, line ->
+                    checkCancellation()
                     pages.line(line, box.left, if (index == lines.lastIndex) trailing else 0f)
                 }
             }
@@ -132,7 +161,7 @@ private class ChapterFlow(
                     }
                 }
                 else -> {
-                    val end = node.lastFlowChild()
+                    val end = node.lastFlowChild(checkCancellation)
                     node.children.forEachIndexed { index, child -> visit(child, node, background, last && index == end) }
                 }
             }
@@ -142,7 +171,8 @@ private class ChapterFlow(
     }
 }
 
-private fun StyledElement.lastFlowChild(): Int = children.indexOfLast { child ->
+private fun StyledElement.lastFlowChild(checkCancellation: () -> Unit): Int = children.indexOfLast { child ->
+    checkCancellation()
     when (child) {
         is StyledElement -> child.style.display != CssDisplay.None
         is StyledText -> style.whiteSpace != CssWhiteSpace.Normal && style.whiteSpace != CssWhiteSpace.NoWrap ||
@@ -150,12 +180,13 @@ private fun StyledElement.lastFlowChild(): Int = children.indexOfLast { child ->
     }
 }
 
-private fun StyledElement.authorBodyBackground(): UInt? {
+private fun StyledElement.authorBodyBackground(checkCancellation: () -> Unit): UInt? {
+    checkCancellation()
     if (style.display == CssDisplay.None) return null
     if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
         return style.backgroundColor?.takeIf { it shr 24 != 0u && style.visibility == CssVisibility.Visible }
     }
-    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorBodyBackground() }
+    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorBodyBackground(checkCancellation) }
 }
 
 private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
