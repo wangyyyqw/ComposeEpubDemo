@@ -1,0 +1,152 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
+import dev.composeepub.demo.position.hitTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** 行框必须覆盖正式绘制的位置，不能把缩进重复施加给绘制或裁掉可命中的文字。 */
+class ParagraphBoundsTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `正负首行缩进只应用一次并保留后续行起点`() {
+        val text = "ABCD ".repeat(8).trimEnd()
+        for (indent in listOf(32, -20)) {
+            val chapter = chapter("p { text-indent: ${indent}px }", EpubText(text))
+            val page = pages(chapter).single()
+            val first = page.lines.first()
+            val second = page.lines[1]
+
+            assertEquals(40f + indent, first.rect.left, 0.001f)
+            assertEquals(40f, second.rect.left, 0.001f)
+            assertEquals(40f, first.layoutOrigin.x, 0.001f)
+            assertEquals(first.layoutOrigin.x, second.layoutOrigin.x, 0.001f)
+            assertEquals(text, page.sourceText)
+            assertTrue(!first.hardBreak)
+            assertMatchesDrawing(page, first)
+            assertMatchesDrawing(page, second)
+            assertTextHit(page, first, first.layoutStart, chapter)
+            assertTextHit(page, first, first.layoutEnd - 2, chapter)
+        }
+    }
+
+    @Test
+    fun `居中靠右及混合双向行框沿用实际字形边界`() {
+        val cases = listOf("center" to "ABCD", "right" to "ABCD", "start; direction: rtl" to "אבג ABC דהו")
+        for ((alignment, text) in cases) {
+            val chapter = chapter("p { text-align: $alignment }", EpubText(text))
+            val page = pages(chapter).single()
+            val line = page.lines.single()
+
+            assertMatchesDrawing(page, line)
+            when (alignment) {
+                "center" -> assertEquals(160f, line.rect.center.x, 0.001f)
+                else -> assertEquals(280f, line.rect.right, 0.001f)
+            }
+            val latin = text.indexOf('A')
+            assertTextHit(page, line, latin, chapter)
+            assertEquals(text, page.sourceText)
+            assertEquals(0, line.firstOffset)
+            assertEquals(text.length, line.endOffset)
+        }
+    }
+
+    @Test
+    fun `硬换行与尾空白不扩大可见行框且空行保留光标位置`() {
+        val text = "AB  \n\nCD  "
+        val chapter = chapter("p { white-space: pre-wrap; text-align: right }", EpubText(text))
+        val page = pages(chapter).single()
+        val (first, empty, last) = page.lines
+
+        assertEquals(text, page.sourceText)
+        assertEquals(listOf(true, true, false), page.lines.map(ReaderLine::hardBreak))
+        assertEquals(0f, empty.rect.width, 0.001f)
+        assertEquals(
+            empty.textLayout.getHorizontalPosition(empty.layoutStart, usePrimaryDirection = true) + empty.layoutOrigin.x,
+            empty.rect.left, 0.001f,
+        )
+        assertEquals(glyph(first, 1).right, first.rect.right, 0.001f)
+        assertEquals(glyph(last, last.layoutStart + 1).right, last.rect.right, 0.001f)
+        assertMatchesDrawing(page, first)
+        assertMatchesDrawing(page, last)
+        assertTextHit(page, last, last.layoutStart + 1, chapter)
+    }
+
+    @Test
+    fun `行内图和代理对的行框范围与来源不变`() {
+        val image = EpubElement("img", mapOf("src" to "marker.png"), emptyList())
+        val chapter = chapter(
+            "p { text-indent: 32px } img { width: 22px; height: 12px }",
+            EpubText("A"), image, EpubText("😀B"),
+        )
+        val page = pages(chapter).single()
+        val line = page.lines.single()
+
+        assertEquals("A\uFFFC😀B", page.sourceText)
+        assertEquals(5, line.endOffset)
+        assertEquals(72f, line.rect.left, 0.001f)
+        assertMatchesDrawing(page, line)
+        assertTrue(page.images.single().rect.left >= line.rect.left)
+        assertTrue(page.images.single().rect.right <= line.rect.right)
+        val emoji = page.boundsForRange(2, 4).single()
+        assertEquals(listOf(emoji), page.boundsForRange(3, 4))
+        assertEquals(2, assertNotNull(page.hitTest(emoji.center, ChapterCfiIndex(chapter))).offset)
+        assertTextHit(page, line, line.layoutEnd - 1, chapter)
+    }
+
+    private fun assertMatchesDrawing(page: ReaderPage, line: ReaderLine) {
+        val layout = line.textLayout
+        val row = layout.getLineForOffset(line.layoutStart)
+        val boxes = (line.layoutStart until layout.getLineEnd(row, visibleEnd = true))
+            .map { glyph(line, it) }.filter { it.width > 0f }
+        assertEquals(boxes.minOf(Rect::left), line.rect.left, 0.001f)
+        assertEquals(boxes.maxOf(Rect::right), line.rect.right, 0.001f)
+        assertEquals(TextMotion.Animated, layout.layoutInput.style.textMotion)
+        assertEquals(page.firstCfi, page.lines.first().firstCfi)
+        assertEquals(page.endCfi, page.lines.last().endCfi)
+    }
+
+    private fun assertTextHit(page: ReaderPage, line: ReaderLine, offset: Int, chapter: EpubChapter) {
+        val run = line.sourceRuns.single { offset in it.layoutStart until it.layoutEnd }
+        val source = run.firstOffset + offset - run.layoutStart
+        val expected = glyph(line, offset).intersect(Rect(0f, line.rect.top, 320f, line.rect.bottom))
+        assertEquals(listOf(expected), page.boundsForRange(source, source + 1))
+        val hit = assertNotNull(page.hitTest(expected.center, ChapterCfiIndex(chapter)))
+        assertEquals(source, hit.offset)
+        assertEquals(expected, hit.rect)
+        assertNotNull(hit.cfi)
+    }
+
+    private fun glyph(line: ReaderLine, offset: Int): Rect =
+        line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin)
+
+    private fun pages(chapter: EpubChapter) = paginateChapter(
+        chapter, styleChapter(chapter), 320, 400, measurer, trimTextEdges = false,
+    )
+
+    private fun chapter(css: String, vararg content: EpubNode): EpubChapter {
+        val path = "EPUB/chapter.xhtml"
+        val paragraph = EpubElement("p", emptyMap(), content.toList())
+        val body = EpubElement("body", emptyMap(), listOf(paragraph))
+        return EpubChapter(
+            0, path, EpubElement("html", emptyMap(), listOf(body)),
+            listOf(EpubStyleSheet(path, "body { margin: 0 } p { margin: 0 0 0 40px; width: 240px; " +
+                "font-family: monospace; font-size: 18px; line-height: 32px; text-align: left } $css")),
+        )
+    }
+}

@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -210,11 +211,25 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
 }
 
 private fun TextLayoutResult.lineRect(index: Int, x: Float): Rect {
-    val left = getLineLeft(index)
-    val right = getLineRight(index)
+    val start = getLineStart(index)
+    val end = getLineEnd(index, visibleEnd = true)
+    var left = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    // 原生行左右沿不一定包含首行缩进；字符框与绘制、命中使用同一套实际位置。
+    // 合并整行可见字符，避免混合双向文本仅取逻辑首尾时漏掉视觉边缘。
+    for (offset in start until end) {
+        val bounds = getBoundingBox(offset)
+        if (bounds.width <= 0f) continue
+        left = minOf(left, bounds.left)
+        right = maxOf(right, bounds.right)
+    }
+    if (left == Float.POSITIVE_INFINITY) {
+        left = getHorizontalPosition(start, usePrimaryDirection = true)
+        right = left
+    }
     val top = getLineTop(index)
     val bottom = getLineBottom(index).coerceAtLeast(top + 1f)
-    return Rect(x + minOf(left, right), top, x + maxOf(left, right), bottom)
+    return Rect(x + left, top, x + right, bottom)
 }
 
 private fun InlineImage.placeholder() = AnnotatedString.Range(
@@ -267,6 +282,8 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily) = TextStyle(
         CssTextAlign.Justify -> TextAlign.Justify
     },
     textDirection = if (direction == CssDirection.Rtl) TextDirection.Rtl else TextDirection.Ltr,
+    // 保留原生塑形的小数字符 advance，测量结果继续直接用于页面绘制。
+    textMotion = TextMotion.Animated,
 )
 
 private fun CssStyle.alignmentFraction(rtl: Boolean): Float = when (textAlign) {
