@@ -15,13 +15,17 @@ internal data class EpubSpineItem(
     val path: String,
     val mediaType: String,
     val packageCfiPath: String = "",
+    val linear: Boolean = true,
+    val declaredPath: String = path,
 )
 
 internal class EpubPackage(
     val title: String?,
     val spine: List<EpubSpineItem>,
-    val chapterTitles: Map<String, String>,
+    val navigation: EpubNavigation,
+    val documentTargets: EpubDocumentTargets,
     val fonts: EpubFonts,
+    val documents: List<EpubSpineItem>,
 )
 
 private class ManifestItem(
@@ -55,8 +59,7 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     val manifest = readManifest(opf, path)
     val spineElement = opf.childNamed("spine")
     val spine = readSpine(zip, manifest, spineElement).ifEmpty {
-        manifest.values.filter { !it.isNavigation && it.isReadableChapter(zip) }
-            .mapIndexed { index, item -> EpubSpineItem(index, checkNotNull(item.path), item.mediaType) }
+        readManifestChapters(zip, manifest.values)
     }
     if (spine.isEmpty()) return null
 
@@ -64,17 +67,22 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     val title = metadata?.children()?.firstNotNullOfOrNull {
         it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
     }
-    val navigation = manifest.values.firstOrNull { it.isNavigation }?.path
+    val nav = manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
     val fallbackNcx = manifest.values.firstOrNull { it.mediaType == NCX_TYPE }?.path
-    val titles = readChapterTitles(zip, navigation, listOfNotNull(ncx, fallbackNcx).distinct())
+        ?: manifest.values.firstNotNullOfOrNull { it.path?.takeIf { entry -> entry.endsWith(".ncx", ignoreCase = true) } }
+    val targets = EpubDocumentTargets(spine)
+    val navigation = readEpubNavigation(zip, nav, listOfNotNull(ncx, fallbackNcx).distinct(), spine, targets)
     val fontRefs = manifest.values.mapNotNull { item ->
         val entry = item.path ?: return@mapNotNull null
         val mediaType = manifestFontMediaType(item.mediaType, entry) ?: return@mapNotNull null
         EpubFontRef(entry, mediaType)
     }.distinctBy(EpubFontRef::path)
     val identifier = metadata?.publicationIdentifier(opf.attr("unique-identifier").trim())
-    return EpubPackage(title, spine, titles, readEpubFonts(zip, fontRefs, identifier))
+    val documents = spine + readManifestChapters(zip, manifest.values, includeNavigation = true)
+        .filter { candidate -> spine.none { it.path == candidate.path } }
+        .map { it.copy(index = -1) }
+    return EpubPackage(title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier), documents)
 }
 
 private fun Element.publicationIdentifier(id: String): String? {
@@ -97,6 +105,18 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
     }
 }
 
+private fun readManifestChapters(
+    zip: FileSystem,
+    manifest: Collection<ManifestItem>,
+    includeNavigation: Boolean = false,
+): List<EpubSpineItem> = buildList {
+    for (item in manifest) {
+        if (item.isNavigation && !includeNavigation) continue
+        val entry = item.readableChapterPath(zip) ?: continue
+        add(EpubSpineItem(size, entry, item.mediaType, declaredPath = checkNotNull(item.path)))
+    }
+}
+
 private fun readSpine(
     zip: FileSystem,
     manifest: Map<String, ManifestItem>,
@@ -111,10 +131,11 @@ private fun readSpine(
             if (ref.localName() != "itemref") continue
             val index = spineIndex++
             val idref = ref.attr("idref").trim()
-            val item = findChapter(zip, manifest, idref) ?: continue
+            val (item, entry) = findChapter(zip, manifest, idref) ?: continue
             val refStep = (elementIndex + 1) * 2
             val cfiPath = "/$spineStep/$refStep[${escapeCfiAssertion(idref)}]"
-            add(EpubSpineItem(index, checkNotNull(item.path), item.mediaType, cfiPath))
+            val linear = !ref.attr("linear").trim().equals("no", ignoreCase = true)
+            add(EpubSpineItem(index, entry, item.mediaType, cfiPath, linear, manifest[idref]?.path ?: entry))
         }
     }
 }
@@ -126,30 +147,29 @@ private fun escapeCfiAssertion(value: String): String = buildString {
     }
 }
 
-private fun findChapter(zip: FileSystem, manifest: Map<String, ManifestItem>, id: String): ManifestItem? {
+private fun findChapter(zip: FileSystem, manifest: Map<String, ManifestItem>, id: String): Pair<ManifestItem, String>? {
     var next = id
     val visited = mutableSetOf<String>()
     while (visited.add(next)) {
         val item = manifest[next] ?: return null
-        if (item.isReadableChapter(zip)) return item
+        item.readableChapterPath(zip)?.let { return item to it }
         next = item.fallbackId
     }
     return null
 }
 
-private fun ManifestItem.isReadableChapter(zip: FileSystem): Boolean {
-    val entry = path ?: return false
+private fun ManifestItem.readableChapterPath(zip: FileSystem): String? {
+    val entry = path ?: return null
     val supported = when (mediaType) {
         "application/xhtml+xml", "text/html", SVG_TYPE -> true
         "", "application/octet-stream" -> entry.substringAfterLast('.').lowercase() in chapterExtensions
         else -> false
     }
-    if (!supported) return false
+    if (!supported) return null
     return try {
-        zip.canonicalize("/$entry".toPath())
-        true
+        zip.findEpubEntry(entry)?.first?.toString()?.removePrefix("/")
     } catch (_: IOException) {
-        false
+        null
     }
 }
 
@@ -162,12 +182,13 @@ internal fun Element.childNamed(tag: String): Element? = children().firstOrNull 
 internal fun Element.hasToken(attribute: String, token: String): Boolean =
     attr(attribute).splitToSequence(' ', '\t', '\r', '\n', '\u000c').any { it.equals(token, ignoreCase = true) }
 
-internal fun FileSystem.readEpubXml(path: String): Element? = readOptionalEpubMarkup(path, Parser.xmlParser())
-
-internal fun FileSystem.readOptionalEpubMarkup(path: String, parser: Parser): Element? {
+internal fun FileSystem.readEpubXml(path: String, requireClosedTree: Boolean = false): Element? {
     val bytes = readOptionalEpubEntry(path, MAX_EPUB_METADATA_BYTES) ?: return null
+    val text = bytes.decodeEpubText().normalizeMarkupNewlines()
     return try {
-        parser.parseEpubMarkup(bytes.decodeEpubText().normalizeMarkupNewlines(), path)
+        val document = Parser.xmlParser().setTrackPosition(requireClosedTree).parseEpubMarkup(text, path)
+        if (requireClosedTree && document.children().singleOrNull()?.isExplicitlyClosedTree(text) != true) null
+        else document
     } catch (_: IOException) {
         null
     }

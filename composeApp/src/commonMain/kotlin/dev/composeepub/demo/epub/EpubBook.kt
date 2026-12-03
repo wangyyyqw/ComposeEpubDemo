@@ -7,13 +7,43 @@ import okio.Path
 class EpubBook private constructor(
     archive: FileSystem,
     val title: String,
-    private val spine: List<EpubSpineItem>,
-    chapterTitles: Map<String, String>,
-    private val embeddedFonts: EpubFonts,
+    publication: EpubPackage,
 ) {
     private var archive: FileSystem? = archive
+    private val spine = publication.spine
+    private val documentTargets = publication.documentTargets
+    private val embeddedFonts = publication.fonts
+    private val documents = publication.documents
+    private val linkedDocumentTargets = EpubDocumentTargets(documents)
 
+    val toc: List<EpubTocEntry> = publication.navigation.entries
+    val tocSource: EpubTocSource = publication.navigation.source
+    val chapterTitles: Map<String, String> = publication.navigation.chapterTitles
     val chapters: List<EpubChapterRef> = spine.map { EpubChapterRef(it.path, chapterTitles[it.path]) }
+
+    /** 从包内文档路径解析链接。外链或找不到对应章节时返回空值。 */
+    fun resolveDocumentTarget(basePath: String, href: String): EpubDocumentTarget? =
+        resolveEpubDocumentReference(basePath, href)?.let(documentTargets::resolve)
+
+    /** 解析原始链接及脚注载荷。目标章节按需读取，未解析的链接仍保留原始引用。 */
+    fun resolveLink(chapter: EpubChapter, sourcePath: List<Int>): EpubResolvedLink? {
+        val reference = chapter.links.firstOrNull { it.sourcePath == sourcePath } ?: return null
+        return resolveEpubLink(this, chapter, reference)
+    }
+
+    internal fun linkedDocument(source: EpubChapter, href: String): Pair<EpubChapter, String?>? {
+        val reference = resolveEpubDocumentReference(source.path, href) ?: return null
+        val target = linkedDocumentTargets.resolve(reference) ?: return null
+        if (target.path == source.path) return source to reference.fragment
+        val zip = checkNotNull(archive) { "EPUB 已关闭" }
+        val item = documents[target.chapterIndex]
+        val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return null
+        return try {
+            readEpubChapter(zip, item, bytes.decodeEpubText()) to reference.fragment
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     /** OPF 清单中的字体候选，按清单顺序排列。 */
     val fonts: List<EpubFontRef> get() = embeddedFonts.refs
@@ -53,7 +83,7 @@ class EpubBook private constructor(
             try {
                 val publication = readEpubPackage(zip)
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
-                return EpubBook(zip, title, publication.spine, publication.chapterTitles, publication.fonts)
+                return EpubBook(zip, title, publication)
             } catch (error: Throwable) {
                 zip.close()
                 throw error

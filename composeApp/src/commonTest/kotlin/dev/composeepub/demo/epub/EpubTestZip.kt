@@ -6,10 +6,14 @@ import okio.FileSystem
 import okio.GzipSink
 import okio.SYSTEM
 
-internal fun withEpubBook(entries: Map<String, ByteArray>, test: (EpubBook) -> Unit) {
+internal fun withEpubBook(
+    entries: Map<String, ByteArray>,
+    corruptDeflate: String? = null,
+    test: (EpubBook) -> Unit,
+) {
     val system = FileSystem.SYSTEM
     val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "compose-epub-${Random.nextLong()}.epub"
-    val zip = createZip(entries)
+    val zip = createZip(entries, corruptDeflate)
     system.write(file, mustCreate = true) { writeAll(zip) }
     try {
         val book = EpubBook.open(file)
@@ -23,12 +27,14 @@ internal fun withEpubBook(entries: Map<String, ByteArray>, test: (EpubBook) -> U
     }
 }
 
-private fun createZip(entries: Map<String, ByteArray>): Buffer {
+private fun createZip(entries: Map<String, ByteArray>, corruptDeflate: String?): Buffer {
     val zip = Buffer()
     val directory = Buffer()
     for ((path, bytes) in entries) {
         val name = path.encodeToByteArray()
         val payload = zipPayload(bytes, stored = path == "mimetype")
+        // 模拟 ZIP 目录和局部头正常、解压时才发现内容损坏的条目。
+        if (path == corruptDeflate) payload.data[0] = 0b111
         val offset = zip.size.toInt()
         zip.writeIntLe(0x04034b50).writeRecord(payload, bytes.size, name.size).write(name).write(payload.data)
         directory.writeIntLe(0x02014b50).writeShortLe(20).writeRecord(payload, bytes.size, name.size)

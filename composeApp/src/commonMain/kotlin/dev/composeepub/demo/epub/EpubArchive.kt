@@ -1,5 +1,6 @@
 package dev.composeepub.demo.epub
 
+import okio.FileMetadata
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -10,7 +11,7 @@ import okio.openZip
 internal const val MAX_EPUB_METADATA_BYTES = 2L * 1024 * 1024
 internal const val MAX_EPUB_CHAPTER_BYTES = 8L * 1024 * 1024
 internal const val MAX_EPUB_RESOURCE_BYTES = 32L * 1024 * 1024
-private const val MAX_EPUB_FILE_BYTES = 512L * 1024 * 1024
+internal const val MAX_EPUB_FILE_BYTES = 512L * 1024 * 1024
 
 internal fun openEpubArchive(file: Path): FileSystem {
     val system = FileSystem.SYSTEM
@@ -30,13 +31,11 @@ internal fun openEpubArchive(file: Path): FileSystem {
 }
 
 internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
-    val entry = "/$path".toPath()
-    val metadata = try {
-        metadataOrNull(entry)
+    val (entry, metadata) = try {
+        findEpubEntry(path)
     } catch (error: IOException) {
         throw IOException("无法读取 EPUB 条目信息「$path」", error)
     } ?: return null
-    if (!metadata.isRegularFile) return null
 
     val size = metadata.size ?: throw IOException("无法确定 EPUB 条目大小「$path」")
     if (size !in 0..limit) throw IOException("EPUB 条目超过 ${limit / 1024} KiB：$path")
@@ -48,6 +47,23 @@ internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
     } catch (error: IOException) {
         throw IOException("无法读取 EPUB 条目「$path」", error)
     } ?: throw IOException("EPUB 条目大小与 ZIP 目录不一致「$path」")
+}
+
+internal fun FileSystem.findEpubEntry(path: String): Pair<Path, FileMetadata>? {
+    val exactPath = "/$path".toPath()
+    val exact = metadataOrNull(exactPath)
+    if (exact != null) return exact.takeIf { it.isRegularFile }?.let { exactPath to it }
+
+    // 精确路径缺失时，沿匹配的目录查找唯一的完整路径。
+    var candidates = listOf("/".toPath())
+    for (segment in exactPath.segments) {
+        candidates = candidates.flatMap { parent ->
+            listOrNull(parent).orEmpty().filter { it.name.equals(segment, ignoreCase = true) }
+        }
+        if (candidates.isEmpty()) return null
+    }
+    val entry = candidates.singleOrNull() ?: return null
+    return metadataOrNull(entry)?.takeIf { it.isRegularFile }?.let { entry to it }
 }
 
 internal fun FileSystem.readOptionalEpubEntry(path: String, limit: Long): ByteArray? = try {

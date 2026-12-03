@@ -7,11 +7,20 @@ fun resolveEpubPath(basePath: String, href: String): String? {
     val reference = href.trim().substringBefore('#').substringBefore('?')
     if (reference.isEmpty()) return normalizeEpubPath(basePath)
 
-    val decoded = decodeEpubPath(reference) ?: return null
+    val decoded = decodePercentEscapes(reference, rejectEncodedSlash = true) ?: return null
     if (decoded.startsWith('/')) return normalizeEpubPath(decoded)
 
     val directory = basePath.substringBeforeLast('/', "")
     return normalizeEpubPath(if (directory.isEmpty()) decoded else "$directory/$decoded")
+}
+
+internal data class EpubDocumentReference(val path: String, val fragment: String?)
+
+internal fun resolveEpubDocumentReference(basePath: String, href: String): EpubDocumentReference? {
+    val reference = href.trim().takeIf(String::isNotEmpty) ?: return null
+    val path = resolveEpubPath(basePath, reference) ?: return null
+    val fragment = reference.substringAfter('#', "").takeIf(String::isNotEmpty)
+    return EpubDocumentReference(path, fragment?.let { decodePercentEscapes(it) ?: it })
 }
 
 internal fun normalizeEpubPath(path: String): String? {
@@ -29,22 +38,22 @@ internal fun normalizeEpubPath(path: String): String? {
     return segments.takeIf { it.isNotEmpty() }?.joinToString("/")
 }
 
-private fun decodeEpubPath(path: String): String? {
-    if ('%' !in path) return path
+private fun decodePercentEscapes(value: String, rejectEncodedSlash: Boolean = false): String? {
+    if ('%' !in value) return value
 
     val bytes = Buffer()
     var start = 0
-    var escape = path.indexOf('%')
+    var escape = value.indexOf('%')
     while (escape >= 0) {
-        val high = path.getOrNull(escape + 1)?.digitToIntOrNull(16) ?: return null
-        val low = path.getOrNull(escape + 2)?.digitToIntOrNull(16) ?: return null
-        val value = high * 16 + low
-        if (value == '/'.code) return null
-        bytes.writeUtf8(path, start, escape).writeByte(value)
+        val high = value.getOrNull(escape + 1)?.digitToIntOrNull(16) ?: return null
+        val low = value.getOrNull(escape + 2)?.digitToIntOrNull(16) ?: return null
+        val byte = high * 16 + low
+        if (rejectEncodedSlash && byte == '/'.code) return null
+        bytes.writeUtf8(value, start, escape).writeByte(byte)
         start = escape + 3
-        escape = path.indexOf('%', start)
+        escape = value.indexOf('%', start)
     }
-    bytes.writeUtf8(path, start, path.length)
+    bytes.writeUtf8(value, start, value.length)
     return try {
         bytes.readByteArray().decodeToString(throwOnInvalidSequence = true)
     } catch (_: CharacterCodingException) {

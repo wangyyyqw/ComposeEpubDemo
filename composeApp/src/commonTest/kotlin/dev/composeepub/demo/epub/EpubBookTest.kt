@@ -61,6 +61,29 @@ class EpubBookTest {
     }
 
     @Test
+    fun repairsCaseAndResolvesLinksToTheChapterUsedForAnOpfFallback() {
+        val entries = epub2Entries().toMutableMap()
+        val actual = "OPS/text/CH.html"
+        entries[actual] = entries.remove("OPS/Text/ch.html")!!
+        entries["OPS/Text/missing.xhtml/readme.txt"] = "目录条目".encodeToByteArray()
+        val image = "OPS/Images/Pic.png"
+        entries[image] = byteArrayOf(1)
+        withEpubBook(entries) { book ->
+            assertEquals(actual, book.chapters.single().path)
+            assertEquals(actual, book.loadChapter(0).path)
+            val target = EpubDocumentTarget(0, actual, "p")
+            assertEquals(target, book.toc.single().target)
+            assertEquals(target, book.resolveDocumentTarget("OPS/book.opf", "Text/missing.xhtml#p"))
+            assertContentEquals(byteArrayOf(1), book.readResource("OPS/IMAGES/PIC.PNG"))
+        }
+        entries["OPS/Images/pic.png"] = byteArrayOf(2)
+        withEpubBook(entries) { book ->
+            assertContentEquals(byteArrayOf(1), book.readResource(image))
+            assertNull(book.readResource("OPS/Images/PIC.PNG"))
+        }
+    }
+
+    @Test
     fun readsChapterBodiesOnDemandAndRejectsReadsAfterClose() {
         val tooLarge = ByteArray(MAX_EPUB_CHAPTER_BYTES.toInt() + 1) { 'a'.code.toByte() }
         val entries = epub3Entries() + ("OPS/Text/首章.xhtml" to tooLarge)
@@ -73,6 +96,22 @@ class EpubBookTest {
             book.close()
             assertFailsWith<IllegalStateException> { book.loadChapter(0) }
             assertFailsWith<IllegalStateException> { book.readResource("OPS/Styles/base.css") }
+        }
+    }
+
+    @Test
+    fun isolatesCorruptAndOversizedResourcesAtReadTime() {
+        val broken = "OPS/Media/broken.bin"
+        val oversized = "OPS/Media/oversized.bin"
+        val entries = epub3Entries() + mapOf(
+            broken to byteArrayOf(1, 2, 3),
+            oversized to ByteArray(MAX_EPUB_RESOURCE_BYTES.toInt() + 1),
+        )
+        withEpubBook(entries, corruptDeflate = broken) { book ->
+            assertNull(book.readResource(broken))
+            assertNull(book.readResource(oversized))
+            assertContentEquals(cover.encodeToByteArray(), book.readResource("OPS/Media/封面+1.svg"))
+            assertEquals("OPS/Text/首章.xhtml", book.loadChapter(1).path)
         }
     }
 

@@ -3,8 +3,12 @@ package dev.composeepub.demo.position
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.findFragmentPath
 
 data class DocumentPoint(val sourcePath: List<Int>, val offset: Int?)
+
+/** 同一章 DOM 中的半开区间；图片等元素端点没有字符偏移。 */
+data class DocumentRange(val start: DocumentPoint, val end: DocumentPoint)
 
 /** 在章节 DOM 的节点位置与 CFI 点之间转换。文本偏移按 UTF-16 计数。 */
 class ChapterCfiIndex(chapter: EpubChapter) {
@@ -12,6 +16,16 @@ class ChapterCfiIndex(chapter: EpubChapter) {
         ?: listOf(CfiStep(6, null), CfiStep((chapter.spineIndex + 1) * 2, null))
     private val packagePath = packageSteps.joinToString("") { "/${it.number}" }
     private val root = chapter.root
+
+    /** 解析已解码的链接片段。有效的同章 CFI 优先，其次按元素 ID 定位，缺失时回退到章首。 */
+    fun cfiForFragment(fragment: String?): String? {
+        if (fragment != null && resolve(fragment) != null) return fragment
+        if (fragment != null) resolveRange(fragment)?.let { return pointAt(it.start.sourcePath, it.start.offset) }
+        val path = root.findFragmentPath(fragment)
+        if (path.isNotEmpty()) return pointAt(path)
+        val bodyIndex = root.children.indexOfFirst { it is EpubElement && it.tag == "body" }
+        return if (bodyIndex >= 0) pointAt(listOf(bodyIndex)) else null
+    }
 
     fun pointAt(sourcePath: List<Int>, offset: Int? = null): String? {
         if (sourcePath.isEmpty()) return null
@@ -38,6 +52,37 @@ class ChapterCfiIndex(chapter: EpubChapter) {
         return result.append(')').toString()
     }
 
+    /** 从两个原文端点构造范围 CFI，公共 DOM 路径仅写一次。反向或无效端点返回空值。 */
+    fun rangeAt(start: DocumentPoint, end: DocumentPoint): String? {
+        if (start.compareTo(end) > 0) return null
+        val first = pointAt(start.sourcePath, start.offset)?.let(::parseChapterCfi) ?: return null
+        val last = pointAt(end.sourcePath, end.offset)?.let(::parseChapterCfi) ?: return null
+        val limit = minOf(first.contentSteps.size, last.contentSteps.size) - 1
+        var common = 0
+        while (common < limit && first.contentSteps[common] == last.contentSteps[common]) common++
+        val parent = packagePath + if (common == 0) "" else "!" + first.contentSteps.take(common).cfiPath()
+        fun endpoint(point: ParsedChapterCfi): String = buildString {
+            if (common == 0) append('!')
+            append(point.contentSteps.drop(common).cfiPath())
+            point.offset?.let { append(':').append(it) }
+        }
+        return "epubcfi($parent,${endpoint(first)},${endpoint(last)})"
+    }
+
+    /** 解析范围的起止点；终点在相邻文本槽边界时保留在前一文本节点。 */
+    fun resolveRange(cfi: String): DocumentRange? {
+        if (!cfi.startsWith("epubcfi(") || !cfi.endsWith(')')) return null
+        val parts = splitCfiRange(cfi.substring(8, cfi.lastIndex)) ?: return null
+        if (parts.size != 3 || parts.any(String::isEmpty)) return null
+        if (parts.drop(1).any { it.first() !in "/!:" }) return null
+        val first = "epubcfi(${parts[0]}${parts[1]})"
+        val last = "epubcfi(${parts[0]}${parts[2]})"
+        val start = resolve(first) ?: return null
+        val end = resolve(last, preferPrevious = true) ?: return null
+        val order = checkNotNull(parseChapterCfi(first)).compareTo(checkNotNull(parseChapterCfi(last)))
+        return DocumentRange(start, end).takeIf { order <= 0 }
+    }
+
     /** 字符槽边界可按范围起点或终点的方向选回相邻的文本节点。 */
     fun resolve(cfi: String, preferPrevious: Boolean = false): DocumentPoint? {
         val parsed = parseChapterCfi(cfi) ?: return null
@@ -55,7 +100,9 @@ class ChapterCfiIndex(chapter: EpubChapter) {
             }
             val index = elementIndex(parent, step.number) ?: return null
             parent = parent.children[index] as EpubElement
-            if (step.assertion != null && step.assertion != parent.identifier()) return null
+            if (step.assertion != null && step.assertion != parent.attributes["id"] &&
+                step.assertion != parent.attributes["xml:id"]
+            ) return null
             sourcePath.add(index)
         }
         return if (parsed.offset == null) DocumentPoint(sourcePath, null) else null
@@ -63,7 +110,7 @@ class ChapterCfiIndex(chapter: EpubChapter) {
 }
 
 private fun EpubElement.identifier(): String? =
-    (attributes["id"] ?: attributes["xml:id"])?.takeIf { it.isNotEmpty() }
+    attributes["id"]?.takeIf { it.isNotEmpty() } ?: attributes["xml:id"]?.takeIf { it.isNotEmpty() }
 
 private fun positionWithin(parent: EpubElement, stop: Int): Pair<Int, Int> {
     var step = 1
@@ -114,6 +161,49 @@ private fun textWithin(
 private data class CfiStep(val number: Int, val assertion: String?) {
     fun matches(given: CfiStep): Boolean =
         number == given.number && (given.assertion == null || given.assertion == assertion)
+}
+
+private fun List<CfiStep>.cfiPath(): String = joinToString("") { step ->
+    "/${step.number}" + (step.assertion?.let { "[${escapeAssertion(it)}]" } ?: "")
+}
+
+private fun DocumentPoint.compareTo(other: DocumentPoint): Int {
+    for (index in 0 until minOf(sourcePath.size, other.sourcePath.size)) {
+        val order = sourcePath[index].compareTo(other.sourcePath[index])
+        if (order != 0) return order
+    }
+    val depth = sourcePath.size.compareTo(other.sourcePath.size)
+    return if (depth != 0) depth else (offset ?: 0).compareTo(other.offset ?: 0)
+}
+
+private fun ParsedChapterCfi.compareTo(other: ParsedChapterCfi): Int {
+    val first = DocumentPoint(contentSteps.map { it.number }, offset)
+    val last = DocumentPoint(other.contentSteps.map { it.number }, other.offset)
+    return first.compareTo(last)
+}
+
+private fun splitCfiRange(value: String): List<String>? {
+    val parts = mutableListOf<String>()
+    var bracket = false
+    var escaped = false
+    var start = 0
+    for ((index, character) in value.withIndex()) {
+        if (escaped) {
+            escaped = false
+            continue
+        }
+        when (character) {
+            '^' -> escaped = true
+            '[' -> if (bracket) return null else bracket = true
+            ']' -> if (!bracket) return null else bracket = false
+            ',' -> if (!bracket) {
+                parts.add(value.substring(start, index))
+                start = index + 1
+            }
+        }
+    }
+    if (bracket || escaped) return null
+    return parts.apply { add(value.substring(start)) }
 }
 
 private data class ParsedChapterCfi(

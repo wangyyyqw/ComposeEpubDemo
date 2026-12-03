@@ -21,7 +21,34 @@ data class EpubChapter(
     val styleSheets: List<EpubStyleSheet>,
     /** OPF 中从 package 经 spine 到 itemref 的 CFI 路径，缺失 spine 时为空。 */
     val packageCfiPath: String = "",
-)
+) {
+    /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
+    val links: List<EpubLink> by lazy { readEpubLinks(this) }
+
+    /** 查找已解码的 [fragment]。路径下标计入文本节点，缺失片段或命中 html 时以空路径表示章首。 */
+    fun resolveFragment(fragment: String?): List<Int> = root.findFragmentPath(fragment)
+}
+
+internal fun EpubElement.findFragmentPath(fragment: String?): List<Int> {
+    if (fragment.isNullOrEmpty()) return emptyList()
+    val path = mutableListOf<Int>()
+    var namedAnchor: List<Int>? = null
+    fun findId(element: EpubElement): Boolean {
+        val attributes = element.attributes
+        if (attributes["id"] == fragment || attributes["xml:id"] == fragment) return true
+        if (namedAnchor == null && element.tag == "a" && attributes["name"] == fragment) {
+            namedAnchor = path.toList()
+        }
+        for ((index, node) in element.children.withIndex()) {
+            if (node !is EpubElement) continue
+            path.add(index)
+            if (findId(node)) return true
+            path.removeAt(path.lastIndex)
+        }
+        return false
+    }
+    return if (findId(this)) path.toList() else namedAnchor.orEmpty()
+}
 
 /** DOM 保留元素和字符数据，省略注释、处理指令及文档类型。 */
 sealed interface EpubNode
@@ -35,7 +62,7 @@ data class EpubElement(
 ) : EpubNode
 
 /** [path] 是表内相对引用的基准，内联样式使用章节路径。 */
-data class EpubStyleSheet(val path: String, val text: String)
+data class EpubStyleSheet(val path: String, val text: String, val media: String = "")
 
 internal fun readEpubChapter(zip: FileSystem, item: EpubSpineItem, text: String): EpubChapter {
     val source = readChapterRoot(item, text)
@@ -81,7 +108,7 @@ internal fun Parser.parseEpubMarkup(text: String, path: String): Document {
     }
 }
 
-private fun Element.isExplicitlyClosedTree(source: String): Boolean =
+internal fun Element.isExplicitlyClosedTree(source: String): Boolean =
     nodeStream().filterIsInstance<Element>().all { element ->
         val start = element.sourceRange()
         val end = element.endSourceRange()
@@ -89,7 +116,7 @@ private fun Element.isExplicitlyClosedTree(source: String): Boolean =
         selfClosing || (end.isTracked() && !end.isImplicit() && end.startPos() >= start.endPos())
     }
 
-private fun Element.toEpubElement(path: String, depth: Int): EpubElement {
+internal fun Element.toEpubElement(path: String, depth: Int): EpubElement {
     if (depth > MAX_DOM_DEPTH) throw IOException("EPUB 文档嵌套超过 $MAX_DOM_DEPTH 层：$path")
     val tag = when (tag().namespace()) {
         Parser.NamespaceSvg, Parser.NamespaceMathml -> tagName().substringAfterLast(':')
@@ -115,25 +142,38 @@ private fun readStyleSheets(zip: FileSystem, root: Element, path: String): List<
         val type = element.attr("type").trim()
         if (type.isNotEmpty() && !type.equals("text/css", ignoreCase = true)) continue
         val limit = minOf(remaining, MAX_STYLE_BYTES)
+        val media = element.attr("media")
         val sheet = when (element.localName()) {
             "style" -> {
+                if (!matchesReadingMedia(element.attr("media"))) continue
                 val css = element.inlineStyleText()
                 val bytes = css.encodeToByteArray().size.toLong()
                 if (bytes > limit) continue
                 remaining -= bytes
-                EpubStyleSheet(path, css)
+                EpubStyleSheet(path, css, media)
             }
             "link" -> {
                 if (!element.hasToken("rel", "stylesheet") || element.hasToken("rel", "alternate")) continue
+                if (!matchesReadingMedia(element.attr("media"))) continue
                 val href = element.attr("href").takeIf(String::isNotBlank) ?: continue
                 val target = resolveEpubPath(path, href) ?: continue
                 val bytes = zip.readOptionalEpubEntry(target, limit) ?: continue
                 remaining -= bytes.size
-                EpubStyleSheet(target, bytes.decodeEpubText())
+                EpubStyleSheet(target, bytes.decodeEpubText(), media)
             }
             else -> continue
         }
         add(sheet)
+    }
+}
+
+private fun matchesReadingMedia(value: String): Boolean {
+    if (value.isBlank()) return true
+    return value.split(',').any { query ->
+        when (query.trim().lowercase().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ")) {
+            "", "all", "screen", "only all", "only screen", "not print", "not speech" -> true
+            else -> false
+        }
     }
 }
 
