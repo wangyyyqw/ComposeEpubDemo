@@ -173,7 +173,7 @@ internal class ReaderSession(
                 val styled = readerStyle?.let {
                     prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
                 } ?: prepareChapterStyles(chapter, loadResource = loadResource)
-                val coordinates = ChapterTextCoordinates(chapter, styled.root)
+                val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
                 val cfi = ChapterCfiIndex(chapter)
                 val transparent = transparentTextPaths(styled.root)
                 for (range in sources) {
@@ -598,7 +598,7 @@ internal class ReaderSession(
             prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
         } ?: prepareChapterStyles(chapter, loadResource = loadResource)
         context.ensureActive()
-        val coordinates = ChapterTextCoordinates(chapter, styled.root)
+        val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
         context.ensureActive()
         val lease = fonts.chapterLease(styled) { context.ensureActive(); book.readFont(it) }.also(acquired)
         context.ensureActive()

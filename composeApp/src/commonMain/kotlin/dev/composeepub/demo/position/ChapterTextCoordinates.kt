@@ -17,21 +17,27 @@ import kotlin.math.roundToInt
  * 单章作者原文坐标，不依赖视口、字体测量或页数。生成内容、不可见文本和注释定义不计入比例；
  * 图片独占章按实际图片叶元素顺序定位。对象只随章节缓存存活，不建立全书 DOM 缓存。
  */
-class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: CoordinateCollector) {
+class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: CoordinateData) {
     constructor(chapter: EpubChapter, styledRoot: StyledElement) : this(
-        chapter, CoordinateCollector(chapter).apply { walk(styledRoot); flush() },
+        chapter, collectCoordinates(chapter, styledRoot) {},
     )
     private val cfi = ChapterCfiIndex(chapter)
     private val root = chapter.root
-    val text: String = data.text.toString()
-    private val runs = data.runs.toList()
-    private val elements = data.elements.toMap()
-    private val images = data.images.toList()
+    val text: String = data.text
+    private val runs = data.runs
+    private val elements = data.elements
+    private val images = data.images
 
     /** 附加文本、坐标及路径的受管负载估算；不包含共享 DOM，避免重复计量。 */
-    val estimatedBytes: Long = 128L + text.length * 2L +
-        runs.sumOf { 56L + it.path.size * 4L } + elements.keys.sumOf { 40L + it.size * 4L } +
-        images.sumOf { 32L + it.size * 4L }
+    val estimatedBytes: Long = data.estimatedBytes
+
+    companion object {
+        /** 同步准备的协作取消入口；回调只在构造期间使用，不随完成后的坐标存活。 */
+        internal fun prepareWithCancellation(
+            chapter: EpubChapter, styledRoot: StyledElement, checkCancellation: () -> Unit,
+        ): ChapterTextCoordinates = ChapterTextCoordinates(chapter, collectCoordinates(chapter, styledRoot, checkCancellation))
+            .also { checkCancellation() }
+    }
 
     fun ratioForCfi(value: String): Double? {
         val point = cfi.resolve(value) ?: elementZeroPoint(value) ?: return null
@@ -70,6 +76,21 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
         value.takeIf { it.endsWith(":0)") }?.dropLast(3)?.plus(")")?.let(cfi::resolve)?.takeIf { it.offset == null }
 }
 
+private data class CoordinateData(
+    val text: String,
+    val runs: List<CoordinateRun>,
+    val elements: Map<List<Int>, Int>,
+    val images: List<List<Int>>,
+    val estimatedBytes: Long,
+)
+
+private fun collectCoordinates(
+    chapter: EpubChapter, styledRoot: StyledElement, checkCancellation: () -> Unit,
+): CoordinateData {
+    checkCancellation()
+    return CoordinateCollector(chapter, checkCancellation).apply { walk(styledRoot); flush() }.snapshot()
+}
+
 private data class CoordinateRun(val start: Int, val end: Int, val path: List<Int>, val from: Int?, val until: Int?) {
     fun offsetFor(point: DocumentPoint): Int? {
         if (point.sourcePath != path || point.offset == null || from == null || until == null) return null
@@ -90,16 +111,17 @@ private data class CoordinateRun(val start: Int, val end: Int, val path: List<In
     })
 }
 
-private class CoordinateCollector(chapter: EpubChapter) {
+private class CoordinateCollector(chapter: EpubChapter, private val checkCancellation: () -> Unit) {
     val text = StringBuilder()
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     val images = mutableListOf<List<Int>>()
-    private val hidden = noteDefinitions(chapter)
-    private var block = CoordinateBlock()
+    private val hidden = noteDefinitions(chapter, checkCancellation)
+    private var block = CoordinateBlock(checkCancellation)
     private var cellStart: Int? = null
 
     fun walk(node: StyledElement) {
+        checkCancellation()
         if (node.source != StyledElementSource.Document || node.style.display == CssDisplay.None ||
             node.sourcePath in hidden || node.tag in ignoredTags) return
         val blockLevel = node.style.display !in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
@@ -115,6 +137,7 @@ private class CoordinateCollector(chapter: EpubChapter) {
                 node.sourcePath?.let { images.add(it); block.imageAt(it, blockLevel) }
             }
             else -> node.children.forEach { child ->
+                checkCancellation()
                 when (child) {
                     is StyledText -> if (visible && child.sourcePath != null) block.addText(child, node.style.whiteSpace)
                     is StyledElement -> walk(child)
@@ -126,16 +149,24 @@ private class CoordinateCollector(chapter: EpubChapter) {
     }
 
     fun flush() {
+        checkCancellation()
         val value = block.text.toString()
-        val hasText = value.any { !it.isWhitespace() && it != '\uFFFC' }
-        val first = if (hasText && cellStart != null) value.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) else 0
-        val end = if (hasText && cellStart != null) value.indexOfLast { !it.isWhitespace() } + 1 else value.length
+        checkCancellation()
+        val hasText = value.any { checkCancellation(); !it.isWhitespace() && it != '\uFFFC' }
+        val first = if (hasText && cellStart != null) value.indexOfFirst { checkCancellation(); !it.isWhitespace() }.coerceAtLeast(0) else 0
+        val end = if (hasText && cellStart != null) value.indexOfLast { checkCancellation(); !it.isWhitespace() } + 1 else value.length
         if (hasText && cellStart?.let { text.length > it } == true) text.append('\n')
         val base = text.length
-        for ((path, offset) in block.elements) recordElement(path, base + if (hasText) (offset - first).coerceIn(0, end - first) else 0)
+        for ((path, offset) in block.elements) {
+            checkCancellation()
+            recordElement(path, base + if (hasText) (offset - first).coerceIn(0, end - first) else 0)
+        }
         if (hasText) {
+            checkCancellation()
             text.append(value.substring(first, end))
+            checkCancellation()
             for (run in block.runs) {
+                checkCancellation()
                 val start = maxOf(first, run.start)
                 val until = minOf(end, run.end)
                 if (start >= until) continue
@@ -144,16 +175,39 @@ private class CoordinateCollector(chapter: EpubChapter) {
                 recordElement(run.path.dropLast(if (run.from == null) 0 else 1), base + start - first)
             }
         }
-        block = CoordinateBlock()
+        block = CoordinateBlock(checkCancellation)
     }
 
     private fun recordElement(path: List<Int>, offset: Int) {
-        for (length in 1..path.size) elements.getOrPut(path.take(length)) { offset }
+        for (length in 1..path.size) {
+            checkCancellation()
+            val prefix = path.take(length)
+            checkCancellation()
+            elements.getOrPut(prefix) { offset }
+        }
+    }
+
+    fun snapshot(): CoordinateData {
+        checkCancellation()
+        val value = text.toString()
+        checkCancellation()
+        val copiedRuns = runs.toList()
+        checkCancellation()
+        val copiedElements = elements.toMap()
+        checkCancellation()
+        val copiedImages = images.toList()
+        checkCancellation()
+        val runBytes = copiedRuns.sumOf { checkCancellation(); 56L + it.path.size * 4L }
+        val elementBytes = copiedElements.keys.sumOf { checkCancellation(); 40L + it.size * 4L }
+        val imageBytes = copiedImages.sumOf { checkCancellation(); 32L + it.size * 4L }
+        checkCancellation()
+        return CoordinateData(value, copiedRuns, copiedElements, copiedImages,
+            128L + value.length * 2L + runBytes + elementBytes + imageBytes)
     }
 }
 
 /** 非重叠正文串配以可重叠来源；折叠空白的各 DOM 来源不重复增加文本长度。 */
-private class CoordinateBlock {
+private class CoordinateBlock(private val checkCancellation: () -> Unit) {
     val text = StringBuilder()
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
@@ -164,6 +218,7 @@ private class CoordinateBlock {
         val preserve = mode == CssWhiteSpace.Pre || mode == CssWhiteSpace.PreWrap
         var index = 0
         while (index < node.text.length) {
+            checkCancellation()
             val raw = node.text[index]
             val end = index + if (raw == '\r' && node.text.getOrNull(index + 1) == '\n') 2 else 1
             val char = if (raw == '\r' || raw == '\u000C') '\n' else raw
@@ -174,15 +229,20 @@ private class CoordinateBlock {
             }
             index = end
         }
+        checkCancellation()
     }
 
     fun breakAt(path: List<Int>?) {
+        checkCancellation()
         pending.clear()
+        checkCancellation()
         if (path != null && text.isNotEmpty()) append('\n', path, null, null)
     }
 
     fun imageAt(path: List<Int>, blockLevel: Boolean) {
+        checkCancellation()
         pending.clear()
+        checkCancellation()
         elements.getOrPut(path) { text.length }
         if (!blockLevel) append('\uFFFC', path, null, null)
     }
@@ -197,10 +257,15 @@ private class CoordinateBlock {
     private fun emitSpace() {
         if (pending.isEmpty()) return
         if (text.isNotEmpty() && text.last() != '\n' && text.last() != ' ') {
-            runs += pending.map { it.copy(start = text.length, end = text.length + 1) }
+            for (run in pending) {
+                checkCancellation()
+                runs += run.copy(start = text.length, end = text.length + 1)
+            }
             text.append(' ')
         }
+        checkCancellation()
         pending.clear()
+        checkCancellation()
     }
 
     private fun append(char: Char, path: List<Int>, from: Int?, until: Int?) {
@@ -217,27 +282,44 @@ private fun StyledElement.isImageLeaf(): Boolean = tag == "img" || tag == "image
     tag == "object" && !attributes["data"].isNullOrBlank()
 
 /** 与正式原文入口一致：语义定义、同章注释目标和最内层回链定义块不进入原文比例。 */
-private fun noteDefinitions(chapter: EpubChapter): Set<List<Int>> {
+private fun noteDefinitions(chapter: EpubChapter, checkCancellation: () -> Unit): Set<List<Int>> {
     val hidden = mutableSetOf<List<Int>>()
-    val targets = chapter.links.filter { it.kind == EpubLinkKind.Footnote || it.kind == EpubLinkKind.Endnote }
-        .mapNotNull { it.href?.let { href -> resolveEpubDocumentReference(chapter.path, href) } }
-        .filter { it.path == chapter.path }.mapNotNull { it.fragment }.toSet()
+    val targets = mutableSetOf<String>()
+    checkCancellation()
+    val links = chapter.links
+    checkCancellation()
+    for (link in links) {
+        checkCancellation()
+        if (link.kind != EpubLinkKind.Footnote && link.kind != EpubLinkKind.Endnote) continue
+        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
+        checkCancellation()
+        if (target?.path == chapter.path) target.fragment?.let(targets::add)
+    }
     val ancestors = mutableListOf<Pair<EpubElement, List<Int>>>()
     fun visit(node: EpubElement, path: List<Int>): Boolean {
-        if (node.isNoteDefinition()) { hidden += path; return false }
+        checkCancellation()
+        val definition = node.isNoteDefinition()
+        checkCancellation()
+        if (definition) { hidden += path; return false }
         ancestors += node to path
         var backlink = false
-        node.children.forEachIndexed { index, child -> if (child is EpubElement) backlink = visit(child, path + index) || backlink }
+        node.children.forEachIndexed { index, child ->
+            checkCancellation()
+            if (child is EpubElement) backlink = visit(child, path + index) || backlink
+        }
         ancestors.removeAt(ancestors.lastIndex)
         val target = node.attributes["id"] in targets || node.attributes["xml:id"] in targets
         if (target || backlink && node.tag in definitionContainers) {
             hidden += if (node.tag in definitionContainers) path else
-                ancestors.lastOrNull { it.first.tag in definitionContainers }?.second ?: path
+                ancestors.lastOrNull { checkCancellation(); it.first.tag in definitionContainers }?.second ?: path
             return false
         }
-        return node.isBacklink() || backlink
+        val isBacklink = node.isBacklink()
+        checkCancellation()
+        return isBacklink || backlink
     }
     visit(chapter.root, emptyList())
+    checkCancellation()
     return hidden
 }
 
