@@ -7,7 +7,7 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 正文目标字号，单位为 CSS px。作者盒尺寸仍按章节基础字号计算。 */
+    /** 正文目标字号，单位为 CSS px。保留相对字号的文本块同步缩放自身 em/rem 外边距，其余作者盒尺寸不变。 */
     val fontSize: Float? = null,
 )
 
@@ -23,7 +23,7 @@ internal data class CssLocalLineHeight(val value: CssLineHeight?)
 internal class CssReaderScope(
     context: CssElementContext,
     private val authored: ComputedCss,
-    cascade: CssCascade,
+    private val cascade: CssCascade,
     parent: CssReaderScope?,
     private val reader: CssReaderStyle,
 ) {
@@ -41,6 +41,9 @@ internal class CssReaderScope(
     private val compact = parent != null && tightAncestor && css.fontSize < parent.css.fontSize * 0.9f
     private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
+    private val hasRelativeAncestor: Boolean = parent?.let {
+        it.hasRelativeAncestor || it.tag != "html" && it.fontMeasure != null && it.fontMeasure.unit != CssUnit.Px
+    } == true
     private val proseBase = (tag == "html" || tag == "body" || tag == "p" && !preserveLayout && !compact) &&
         !cascade.hasScopedAuthorWinner(CssProperty.FontSize)
     private val hasLocalRelativeSize: Boolean = when {
@@ -62,14 +65,29 @@ internal class CssReaderScope(
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
         val flow = InlineFlow().apply { append(children, css.whiteSpace) }
         if (flow.text.isBlank()) return resolved(css)
-        if (preserveLayout || compact) return resolved(used)
+        if (preserveLayout || compact) return resolved(used.withReadingMargins())
         val structured = !flow.hasImage && flow.text.trim().length <= 40 &&
             (css.textAlign == CssTextAlign.Center || css.padding.left.value > 0f || css.padding.right.value > 0f)
+        val blockStyle = if (heading || structured || hasLocalRelativeSize || hasRelativeAncestor) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
         val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
-            used.copy(textAlign = CssTextAlign.Justify)
-        } else used
+            blockStyle.copy(textAlign = CssTextAlign.Justify)
+        } else blockStyle
         return resolved(style, reader.lineHeightMultiplier.takeIf { applyHeight })
+    }
+
+    private fun CssStyle.withReadingMargins(): CssStyle {
+        if (fontSize <= 0f || css.fontSize <= 0f || fontSize == css.fontSize) return this
+        val factor = fontSize / css.fontSize
+        val axes = CssAxes(css.direction, css.writingMode)
+        val margins = listOf(margin.top, margin.right, margin.bottom, margin.left).mapIndexed { index, length ->
+            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
+            val measure = cascade.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
+            // 仅缩放当前元素的有效相对声明；继承值及其他盒尺寸保持作者阶段的解算结果。
+            if (measure?.unit == CssUnit.Em || measure?.unit == CssUnit.Rem) length.copy(value = length.value * factor)
+            else length
+        }
+        return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
     }
 
     private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle = CssReaderTextStyle(
@@ -164,6 +182,12 @@ private class InlineFlow {
 }
 
 private val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+private val READER_PHYSICAL_MARGINS = listOf(
+    CssProperty.MarginTop, CssProperty.MarginRight, CssProperty.MarginBottom, CssProperty.MarginLeft,
+)
+private val READER_LOGICAL_MARGINS = listOf(
+    CssProperty.MarginBlockStart, CssProperty.MarginBlockEnd, CssProperty.MarginInlineStart, CssProperty.MarginInlineEnd,
+)
 private val TEXT_BLOCK_DISPLAYS = setOf(CssDisplay.Block, CssDisplay.ListItem)
 private val INLINE_DISPLAYS = setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
 private val COMPONENT_DISPLAYS = setOf(CssDisplay.Flex, CssDisplay.Table)

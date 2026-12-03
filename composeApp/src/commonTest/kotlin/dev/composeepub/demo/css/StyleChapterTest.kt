@@ -558,6 +558,117 @@ class StyleChapterTest {
         }
     }
 
+    @Test
+    fun readerMarginsScaleHeadingWithoutRescalingOrdinaryProse() {
+        val chapter = chapter(
+            """
+            body { margin: 1em 1.2em; line-height: 1.7; }
+            h1 { text-align: center; margin: 1.2em 0 1em; font-size: 1.4em; }
+            p { text-indent: 2em; margin: .5em 0; }
+            div { margin: .5em 0; }
+            """.trimIndent(),
+            node("h1", EpubText("盒模型标题")),
+            node("p", EpubText("普通正文保留作者外边距")),
+            node("div", EpubText("普通文本块同样保留作者外边距")),
+        )
+        for (target in listOf(18f, 22f, 18f, null)) {
+            val body = styleChapter(chapter, CssReaderStyle(fontSize = target), baseFontSize = 16f).element(0)
+            val size = target ?: 16f
+            val heading = body.element(0).style
+            assertEquals(16f, body.style.margin.top.value)
+            assertEquals(19.2f, body.style.margin.left.value, 0.001f)
+            assertEquals(size * 1.4f, heading.fontSize, 0.001f)
+            assertEquals(size * 1.4f * 1.2f, heading.margin.top.value, 0.001f)
+            assertEquals(size * 1.4f, heading.margin.bottom.value, 0.001f)
+            assertEquals(8f, body.element(1).style.margin.top.value)
+            assertEquals(8f, body.element(2).style.margin.bottom.value)
+        }
+    }
+
+    @Test
+    fun readerMarginsFollowNestedStructuredAndPreservedTypography() {
+        val chapter = chapter(
+            """
+            p, pre { margin: 1em; }
+            .panel { font-size: .75em; margin: 1em; padding: 1em; border: .1em solid; width: 8em; }
+            .root { font-size: .5rem; margin: 1rem; }
+            .local { font-size: 75%; }
+            .structured { text-align: center; }
+            pre { font-size: .75em; }
+            .tight { line-height: 1; } .compact { font-size: .7em; }
+            .absolute { font-size: 12px; }
+            """.trimIndent(),
+            node("div", node("p", EpubText("继承局部相对字号")),
+                node("p", EpubText("相对根字号"), attributes = mapOf("class" to "root")),
+                attributes = mapOf("class" to "panel")),
+            node("p", EpubText("局部字号"), attributes = mapOf("class" to "local")),
+            node("p", EpubText("结构化标题"), attributes = mapOf("class" to "structured")),
+            node("pre", EpubText("保留组件")),
+            node("div", node("p", EpubText("紧凑文本"), attributes = mapOf("class" to "compact")),
+                attributes = mapOf("class" to "tight")),
+            node("p", EpubText("绝对字号"), attributes = mapOf("class" to "absolute")),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0)
+        val panel = body.element(0)
+        assertEquals(15f, panel.element(0).style.margin.top.value)
+        assertEquals(10f, panel.element(1).style.fontSize)
+        assertEquals(20f, panel.element(1).style.margin.top.value)
+        assertEquals(12f, panel.style.margin.top.value)
+        assertEquals(12f, panel.style.padding.left.value)
+        assertEquals(1.2f, panel.style.border.left.width, 0.001f)
+        assertEquals(CssLength(96f), panel.style.width)
+        assertEquals(15f, body.element(1).style.margin.top.value)
+        assertEquals(20f, body.element(2).style.margin.top.value)
+        assertEquals(15f, body.element(3).style.margin.top.value)
+        assertEquals(14f, body.element(4).element(0).style.margin.top.value, 0.001f)
+        assertEquals(12f, body.element(5).style.margin.top.value)
+    }
+
+    @Test
+    fun readerMarginsRecognizeRelativeBodyAncestorWithoutScalingItsOwnBox() {
+        val chapter = chapter(
+            "body { font-size: .75em; margin: 1em; } p { margin: 1em; }",
+            node("p", EpubText("继承正文相对基准")),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
+        assertEquals(12f, body.style.margin.top.value)
+        assertEquals(18f, body.element(0).style.fontSize)
+        assertEquals(18f, body.element(0).style.margin.top.value)
+    }
+
+    @Test
+    fun readerMarginsUseWinningLogicalDeclarationsAndKeepNonRelativeValues() {
+        val chapter = chapter(
+            """
+            body { margin: 2em 3em; }
+            h1 { font-size: 1.5em; margin: 1em 2rem 10% -.5em; margin-block-start: .5em !important; margin-left: 7px; }
+            h1.vertical { writing-mode: vertical-rl; direction: rtl; margin: 1em;
+                margin-inline: 2rem 3px; margin-block: 4px -.5em !important; margin-right: 3em; }
+            """.trimIndent(),
+            node("h1", EpubText("逻辑外边距"), attributes = mapOf(
+                "style" to "margin-top: 3px; margin-inline-start: -.25em !important; margin-right: inherit",
+            )),
+            node("h1", EpubText("竖排外边距"), attributes = mapOf("class" to "vertical")),
+            node("h1", EpubText("关键字外边距"), attributes = mapOf(
+                "style" to "margin: 1em !important; margin-top: initial !important; margin-right: unset !important; " +
+                    "margin-bottom: auto !important; margin-left: inherit !important",
+            )),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0)
+        val horizontal = body.element(0).style.margin
+        assertEquals(15f, horizontal.top.value)
+        assertEquals(48f, horizontal.right.value)
+        assertEquals(CssLength(10f, CssLengthUnit.Percent), horizontal.bottom)
+        assertEquals(-7.5f, horizontal.left.value)
+        val vertical = body.element(1).style.margin
+        assertEquals(3f, vertical.top.value)
+        assertEquals(4f, vertical.right.value)
+        assertEquals(40f, vertical.bottom.value)
+        assertEquals(-15f, vertical.left.value)
+        val keywords = body.element(2).style.margin
+        assertEquals(CssInsets(CssLength(0f), CssLength(0f), CssLength(0f), CssLength(48f)), keywords)
+    }
+
     private fun node(tag: String, vararg children: EpubNode, attributes: Map<String, String> = emptyMap()) =
         EpubElement(tag, attributes, children.toList())
 
