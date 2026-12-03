@@ -52,8 +52,10 @@ class StyleChapterCancellationTest {
             val chapter = book.loadChapter(0)
             val loader: (String) -> ByteArray? = book::readResource
             val expected = prepareChapterStyles(chapter, loadResource = loader)
+            var parsingWork = 0
+            CssStyleSheets(loader).readAuthor(chapter.styleSheets) { parsingWork++ }
             for (error in listOf(CancellationException("规则取消"), IllegalArgumentException("原始异常"))) {
-                cancelAndRetry(chapter, null, loader, expected, listOf(rules / 2), error)
+                cancelAndRetry(chapter, null, loader, expected, listOf(parsingWork + rules / 2), error)
             }
         }
     }

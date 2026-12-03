@@ -6,12 +6,13 @@ internal data class CssDeclaration(val property: CssProperty, val value: Any, va
 
 internal data class CssRawDeclaration(val name: String, val value: String, val important: Boolean)
 
-internal fun rawCssDeclarations(source: String): List<CssRawDeclaration> = buildList {
-    for (chunk in source.cssSplit(";")) {
-        val cursor = CssCursor(chunk)
+internal fun rawCssDeclarations(source: String, checkCancellation: () -> Unit = {}): List<CssRawDeclaration> = buildList {
+    for (chunk in source.cssSplit(";", checkCancellation)) {
+        checkCancellation()
+        val cursor = CssCursor(chunk, checkCancellation)
         val name = cursor.readTo(":").cssTrim().lowercase()
         if (cursor.take() == null) continue
-        val parts = cursor.remainder.cssSplit("!")
+        val parts = cursor.remainder.cssSplit("!", checkCancellation)
         val important = parts.size == 2 && parts[1].cssTrim().equals("important", ignoreCase = true)
         if (parts.size > 1 && !important) continue
         val value = parts[0].cssTrim()
@@ -19,8 +20,13 @@ internal fun rawCssDeclarations(source: String): List<CssRawDeclaration> = build
     }
 }
 
-internal fun parseCssDeclarations(source: String): List<CssDeclaration> =
-    rawCssDeclarations(source).flatMap { expandDeclaration(it.name, it.value, it.important) }
+internal fun parseCssDeclarations(source: String, checkCancellation: () -> Unit = {}): List<CssDeclaration> =
+    rawCssDeclarations(source, checkCancellation).flatMap {
+        checkCancellation()
+        val expanded = expandDeclaration(it.name, it.value, it.important)
+        checkCancellation()
+        expanded
+    }
 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
     property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()

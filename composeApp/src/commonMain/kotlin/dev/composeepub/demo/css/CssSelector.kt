@@ -57,11 +57,14 @@ internal class CssSelectorTest(
     val matches: (CssElementContext) -> Boolean,
 )
 
-internal fun parseCssSelectors(source: String): List<CssSelector>? =
-    source.cssSplit(",").map { CssSelectorParser(it).parse() ?: return null }
+internal fun parseCssSelectors(source: String, checkCancellation: () -> Unit = {}): List<CssSelector>? =
+    source.cssSplit(",", checkCancellation).map {
+        checkCancellation()
+        CssSelectorParser(it, checkCancellation).parse() ?: return null
+    }
 
-private class CssSelectorParser(source: String) {
-    private val cursor = CssCursor(source)
+private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
+    private val cursor = CssCursor(source, checkCancellation)
     private var pseudoElement = StyledElementSource.Document
 
     fun parse(): CssSelector? {
@@ -69,6 +72,7 @@ private class CssSelectorParser(source: String) {
         val combinators = mutableListOf<Char>()
         cursor.skipSpace()
         while (true) {
+            cursor.checkCancellation()
             compounds.add(compound() ?: return null)
             val spaced = cursor.skipSpace()
             val next = cursor.next ?: break
@@ -81,8 +85,10 @@ private class CssSelectorParser(source: String) {
         }
         val pseudoSpecificity = if (pseudoElement == StyledElementSource.Document) CssSpecificity() else TYPE
         val specificity = compounds.fold(pseudoSpecificity) { sum, tests ->
-            tests.fold(sum) { score, test -> score + test.specificity }
+            cursor.checkCancellation()
+            tests.fold(sum) { score, test -> cursor.checkCancellation(); score + test.specificity }
         }
+        cursor.checkCancellation()
         return CssSelector(compounds, combinators, specificity, pseudoElement)
     }
 
@@ -93,10 +99,11 @@ private class CssSelectorParser(source: String) {
             tests.add(CssSelectorTest(TYPE, locallyScoped = false) { it.tag == tag })
         }
         while (pseudoElement == StyledElementSource.Document) {
+            cursor.checkCancellation()
             val test = when (cursor.next) {
                 '#' -> identifierTest(ID) { element, id -> element.id == id }
                 '.' -> identifierTest(CLASS) { element, name -> name in element.classes }
-                '[' -> cursor.group('[', ']')?.let(::attributeTest)
+                '[' -> cursor.group('[', ']')?.let { attributeTest(it, cursor.checkCancellation) }
                 ':' -> pseudoTest()
                 else -> break
             } ?: return null
@@ -126,7 +133,7 @@ private class CssSelectorParser(source: String) {
         if (doubleColon) return null
         return if (cursor.next == '(') {
             val arguments = cursor.group('(', ')') ?: return null
-            functionalPseudo(name, arguments)
+            functionalPseudo(name, arguments, cursor.checkCancellation)
         } else simplePseudo(name)
     }
 }
@@ -135,8 +142,8 @@ private val ID = CssSpecificity(ids = 1)
 private val CLASS = CssSpecificity(classes = 1)
 private val TYPE = CssSpecificity(types = 1)
 
-private fun attributeTest(source: String): CssSelectorTest? {
-    val cursor = CssCursor(source)
+private fun attributeTest(source: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    val cursor = CssCursor(source, checkCancellation)
     cursor.skipSpace()
     val name = cursor.identifier() ?: return null
     val key = if (cursor.next == '|' && cursor.remainder.getOrNull(1) != '=') {
@@ -154,6 +161,7 @@ private fun attributeTest(source: String): CssSelectorTest? {
     cursor.skipSpace()
     if (cursor.next != null || (flag != null && flag != "i" && flag != "s")) return null
     val needle = if (flag == "i") expected.asciiLowercase() else expected
+    checkCancellation()
     return CssSelectorTest(CLASS) { element ->
         val value = element.element.attributes[key]
         value != null && matchCssAttribute(if (flag == "i") value.asciiLowercase() else value, operator, needle)
@@ -182,19 +190,28 @@ private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
     else -> null
 }
 
-private fun functionalPseudo(name: String, arguments: String): CssSelectorTest? = when (name) {
-    "is", "not", "where" -> selectorListTest(name, arguments)
-    "nth-child", "nth-last-child" -> nthChildTest(name, arguments)
-    else -> null
+private fun functionalPseudo(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    checkCancellation()
+    val test = when (name) {
+        "is", "not", "where" -> selectorListTest(name, arguments, checkCancellation)
+        "nth-child", "nth-last-child" -> nthChildTest(name, arguments)
+        else -> null
+    }
+    checkCancellation()
+    return test
 }
 
-private fun selectorListTest(name: String, arguments: String): CssSelectorTest? {
-    val selectors = if (name == "not") parseCssSelectors(arguments) ?: return null else {
-        arguments.cssSplit(",").mapNotNull { CssSelectorParser(it).parse() }
+private fun selectorListTest(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    val selectors = if (name == "not") parseCssSelectors(arguments, checkCancellation) ?: return null else {
+        arguments.cssSplit(",", checkCancellation).mapNotNull {
+            checkCancellation()
+            CssSelectorParser(it, checkCancellation).parse()
+        }
     }
-    val targets = selectors.filter { it.source == StyledElementSource.Document }
+    val targets = selectors.filter { checkCancellation(); it.source == StyledElementSource.Document }
     if (targets.isEmpty() || (name == "not" && targets.size != selectors.size)) return null
-    val specificity = if (name == "where") CssSpecificity() else targets.maxOf { it.specificity }
+    val specificity = if (name == "where") CssSpecificity() else targets.maxOf { checkCancellation(); it.specificity }
+    checkCancellation()
     return CssSelectorTest(specificity) { element -> targets.any { it.matches(element) } != (name == "not") }
 }
 

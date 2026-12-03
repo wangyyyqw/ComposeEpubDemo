@@ -4,18 +4,19 @@ internal const val CSS_SPACE = " \t\n\r\u000C"
 
 internal fun String.cssTrim(): String = trim { it in CSS_SPACE }
 
-internal fun String.cssSplit(delimiters: String): List<String> = buildList {
-    val cursor = CssCursor(this@cssSplit)
+internal fun String.cssSplit(delimiters: String, checkCancellation: () -> Unit = {}): List<String> = buildList {
+    val cursor = CssCursor(this@cssSplit, checkCancellation)
     while (true) {
         add(cursor.readTo(delimiters))
         if (cursor.take() == null) break
     }
 }
 
-internal fun String.cssWords(): List<String> = cssSplit(CSS_SPACE).filter(String::isNotEmpty)
+internal fun String.cssWords(checkCancellation: () -> Unit = {}): List<String> =
+    cssSplit(CSS_SPACE, checkCancellation).filter { checkCancellation(); it.isNotEmpty() }
 
 /** 按 CSS 的引号、转义和分组查找顶层分隔符，供规则、声明及选择器共用。 */
-internal class CssCursor(val text: String) {
+internal class CssCursor(val text: String, val checkCancellation: () -> Unit = {}) {
     var position = 0
         private set
     val next: Char? get() = text.getOrNull(position)
@@ -25,7 +26,11 @@ internal class CssCursor(val text: String) {
 
     fun skipSpace(): Boolean {
         val start = position
-        while (next?.let { it in CSS_SPACE } == true) position++
+        while (next?.let { it in CSS_SPACE } == true) {
+            checkCancellation()
+            position++
+        }
+        checkCancellation()
         return position != start
     }
 
@@ -33,6 +38,7 @@ internal class CssCursor(val text: String) {
         val start = position
         val closers = ArrayDeque<Char>()
         while (true) {
+            checkCancellation()
             val char = next ?: break
             if (closers.isEmpty() && char in delimiters) break
             when (char) {
@@ -67,6 +73,7 @@ internal class CssCursor(val text: String) {
         if (start != '-' && start != '\\' && !start.isCssNameStart()) return null
         return buildString {
             while (true) {
+                checkCancellation()
                 val char = next ?: break
                 when {
                     char == '\\' -> append(escape())
@@ -83,6 +90,7 @@ internal class CssCursor(val text: String) {
         position++
         val value = StringBuilder()
         while (true) {
+            checkCancellation()
             when (val char = next) {
                 null, '\n', '\r', '\u000C' -> return null
                 quote -> {
@@ -100,12 +108,13 @@ internal class CssCursor(val text: String) {
 
     /** 读取已消费函数名之后的 url() 参数。 */
     fun urlArgument(): String? {
-        val argument = CssCursor(group('(', ')')?.cssTrim() ?: return null)
+        val argument = CssCursor(group('(', ')')?.cssTrim() ?: return null, checkCancellation)
         if (argument.next == '\'' || argument.next == '"') {
             return argument.string()?.takeIf { argument.next == null }
         }
         return buildString {
             while (true) {
+                checkCancellation()
                 val char = argument.next ?: break
                 when {
                     char in CSS_SPACE || char in "\"'()" || char < ' ' || char == '\u007f' -> return null
@@ -145,13 +154,22 @@ internal class CssCursor(val text: String) {
 
     fun withoutComments(): String = buildString {
         while (true) {
+            checkCancellation()
             val char = next ?: break
             val start = position
             when {
                 char == '/' && text.getOrNull(position + 1) == '*' -> {
-                    val end = text.indexOf("*/", position + 2)
-                    if (end == -1) break
-                    position = end + 2
+                    position += 2
+                    while (position < text.length && !(next == '*' && text.getOrNull(position + 1) == '/')) {
+                        checkCancellation()
+                        position++
+                    }
+                    checkCancellation()
+                    if (position == text.length) {
+                        position = start
+                        break
+                    }
+                    position += 2
                     continue
                 }
                 char == '\\' -> escape()

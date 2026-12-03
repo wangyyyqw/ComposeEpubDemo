@@ -34,18 +34,24 @@ data class CssFontFace(
     }
 }
 
-internal fun parseFontFace(path: String, block: String): CssFontFace? {
+internal fun parseFontFace(path: String, block: String, checkCancellation: () -> Unit = {}): CssFontFace? {
     var family: String? = null
     var sources = emptyList<CssFontSource>()
     var weight = 400..400
     var style = CssFontFaceStyle.Normal
-    for ((name, value, important) in rawCssDeclarations(block)) {
+    for ((name, value, important) in rawCssDeclarations(block, checkCancellation)) {
+        checkCancellation()
         if (important) continue
         when (name) {
             "font-family" -> cssFontFamilies(value)?.singleOrNull()?.takeIf { it.isNotBlank() }?.let { family = it }
-            "src" -> value.cssSplit(",").mapNotNull { fontSource(path, it.cssTrim()) }
+            "src" -> value.cssSplit(",", checkCancellation).mapNotNull {
+                checkCancellation()
+                val source = fontSource(path, it.cssTrim(), checkCancellation)
+                checkCancellation()
+                source
+            }
                 .takeIf { it.isNotEmpty() }?.let { sources = it }
-            "font-weight" -> fontFaceWeight(value.lowercase())?.let { weight = it }
+            "font-weight" -> fontFaceWeight(value.lowercase(), checkCancellation)?.let { weight = it }
             "font-style" -> when (value.lowercase()) {
                 "normal" -> style = CssFontFaceStyle.Normal
                 "italic" -> style = CssFontFaceStyle.Italic
@@ -54,20 +60,21 @@ internal fun parseFontFace(path: String, block: String): CssFontFace? {
             }
         }
     }
+    checkCancellation()
     val name = family ?: return null
     return sources.takeIf { it.isNotEmpty() }?.let { CssFontFace(name, it, weight, style) }
 }
 
-private fun fontFaceWeight(value: String): IntRange? {
-    val words = value.cssWords()
+private fun fontFaceWeight(value: String, checkCancellation: () -> Unit): IntRange? {
+    val words = value.cssWords(checkCancellation)
     if (words.size !in 1..2) return null
     val start = cssFontWeight(words.first()) as? Int ?: return null
     val end = cssFontWeight(words.last()) as? Int ?: return null
     return (start..end).takeUnless { it.isEmpty() }
 }
 
-private fun fontSource(path: String, source: String): CssFontSource? {
-    val cursor = CssCursor(source)
+private fun fontSource(path: String, source: String, checkCancellation: () -> Unit): CssFontSource? {
+    val cursor = CssCursor(source, checkCancellation)
     return when (cursor.identifier()?.lowercase()) {
         "url" -> {
             val href = cursor.urlArgument()?.takeIf { it.isNotBlank() && it.first() !in "#?" } ?: return null
@@ -86,7 +93,7 @@ private fun fontSource(path: String, source: String): CssFontSource? {
 
 private fun fontFormat(cursor: CssCursor): String? {
     if (!cursor.identifier().equals("format", ignoreCase = true)) return null
-    val argument = CssCursor(cursor.group('(', ')')?.cssTrim() ?: return null)
+    val argument = CssCursor(cursor.group('(', ')')?.cssTrim() ?: return null, cursor.checkCancellation)
     val format = argument.string() ?: argument.identifier() ?: return null
     return format.lowercase().takeIf { it.isNotBlank() && argument.next == null && cursor.next == null }
 }

@@ -50,7 +50,7 @@ internal fun prepareChapterStylesWithCancellation(
     checkCancellation: () -> Unit,
 ): StyledChapter {
     checkCancellation()
-    val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets)
+    val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
     val defaults = ComputedCss(
         CssStyle(
