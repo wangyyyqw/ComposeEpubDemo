@@ -7,7 +7,8 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.styleChapter
@@ -52,8 +53,7 @@ class CjkJustificationTest {
                     assertEquals(0, line.layoutStart)
                     assertEquals(1, line.textLayout.lineCount)
                     assertFinalLayout(page, line)
-                    assertHit(page, line, chapter, line.layoutStart)
-                    assertHit(page, line, chapter, line.layoutEnd - 1)
+                    assertFastPathCharacters(page, line, chapter, text)
                 } catch (failure: AssertionError) {
                     throw AssertionError("${failure.message}\n${diagnostic ?: justificationDiagnostic(indent, row, line, reference.lines[row])}", failure)
                 }
@@ -174,15 +174,12 @@ class CjkJustificationTest {
         }
     }
 
-    /** 与 CjkJustification.measure 的参数及逐间隙跨度一致，不套用参考段落的左对齐样式。 */
+    /** 调用生产的局部单行测量，诊断必须包含生产归一后的段落定位语义。 */
     private fun diagnosticMeasure(text: AnnotatedString, input: TextLayoutInput, spacing: Float? = null): TextLayoutResult {
         val spaced = if (spacing == null) text else AnnotatedString.Builder(text).apply {
             for (offset in 0 until text.length - 1) addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
         }.toAnnotatedString()
-        return measurer.measure(
-            text = spaced, style = input.style, overflow = TextOverflow.Visible, softWrap = false,
-            maxLines = 1, layoutDirection = input.layoutDirection, density = input.density, skipCache = true,
-        )
+        return CjkJustification(measurer).measureLine(spaced, input)
     }
 
     private fun layoutDiagnostic(
@@ -220,6 +217,12 @@ class CjkJustificationTest {
 
     private fun assertFinalLayout(page: ReaderPage, line: ReaderLine) {
         val row = line.textLayout.getLineForOffset(line.layoutStart)
+        if (line.textLayout.lineCount == 1) {
+            val length = line.textLayout.layoutInput.text.length
+            assertEquals(0, line.layoutStart)
+            assertEquals(length, line.layoutEnd)
+            assertEquals(length, line.textLayout.getLineEnd(0))
+        }
         val end = line.textLayout.getLineEnd(row, visibleEnd = true)
         val boxes = (line.layoutStart until end).map { offset ->
             line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin)
@@ -228,6 +231,31 @@ class CjkJustificationTest {
         assertEquals(boxes.maxOf(Rect::right), line.rect.right, 0.001f)
         assertTrue(page.textSlices.any { it.layout === line.textLayout && it.origin == line.layoutOrigin })
         assertEquals(line.baseline, line.textLayout.getLineBaseline(row) + line.layoutOrigin.y, 0.001f)
+    }
+
+    private fun assertFastPathCharacters(page: ReaderPage, line: ReaderLine, chapter: EpubChapter, source: String) {
+        val layout = line.textLayout
+        val text = layout.layoutInput.text.text
+        assertEquals(source.substring(line.firstOffset, line.endOffset), text)
+        assertEquals(TextAlign.Left, layout.layoutInput.style.textAlign)
+        assertEquals(TextIndent.None, layout.layoutInput.style.textIndent)
+        assertEquals(0, layout.getLineStart(0))
+        assertEquals(text.length, layout.getLineEnd(0))
+        assertEquals(text.length, layout.getLineEnd(0, visibleEnd = true))
+        assertEquals(text.length, line.layoutEnd)
+        val boxes = text.indices.map { offset ->
+            val run = line.sourceRuns.single { offset in it.layoutStart until it.layoutEnd }
+            assertEquals(line.firstOffset + offset, run.firstOffset + offset - run.layoutStart)
+            assertEquals(source[line.firstOffset + offset], text[offset])
+            assertEquals(0, layout.getLineForOffset(offset))
+            assertHit(page, line, chapter, offset)
+            layout.getBoundingBox(offset)
+        }
+        boxes.zipWithNext().forEach { (left, right) ->
+            assertTrue(left.width > 0f && right.width > 0f)
+            assertTrue(left.center.x < right.center.x, "相邻字符必须有独立位置：$left, $right")
+            assertTrue(left.right <= right.left + 0.001f, "相邻字符不得复用或重叠字符框：$left, $right")
+        }
     }
 
     private fun assertHit(page: ReaderPage, line: ReaderLine, chapter: EpubChapter, offset: Int) {

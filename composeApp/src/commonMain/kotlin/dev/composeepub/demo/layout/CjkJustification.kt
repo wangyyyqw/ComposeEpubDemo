@@ -7,6 +7,8 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -35,7 +37,7 @@ internal class CjkJustification(private val measurer: TextMeasurer) {
         val input = line.textLayout.layoutInput
         val text = input.text.subSequence(line.layoutStart, line.layoutEnd)
         if (!text.canJustifyCjk()) return measured
-        val naturalWidth = measure(text, input).lineRect(0, 0f).width
+        val naturalWidth = measureLine(text, input).lineRect(0, 0f).width
         // 沿用实际首字位置，既不重复施加正缩进，也不钳掉合法负缩进。
         val targetWidth = width - line.rect.left
         if (targetWidth <= naturalWidth) return measured
@@ -53,15 +55,18 @@ internal class CjkJustification(private val measurer: TextMeasurer) {
     ): TextLayoutResult? {
         val extra = targetWidth - naturalWidth
         val spacing = extra / (text.length - 1)
-        val first = measure(text.withGapSpacing(spacing), input)
+        val first = measureLine(text.withGapSpacing(spacing), input)
         val growth = first.lineRect(0, 0f).width - naturalWidth
         if (growth <= 0f) return null
         // 平台对字距跨度首尾的裁切不同，以真实 TLR 的增量换算，不补固定像素。
-        return measure(text.withGapSpacing(spacing * extra / growth), input)
+        return measureLine(text.withGapSpacing(spacing * extra / growth), input)
     }
 
-    private fun measure(text: AnnotatedString, input: TextLayoutInput): TextLayoutResult = measurer.measure(
-        text = text, style = input.style, overflow = TextOverflow.Visible, softWrap = false,
+    internal fun measureLine(text: AnnotatedString, input: TextLayoutInput): TextLayoutResult = measurer.measure(
+        // 原段的缩进和对齐已经由 line.rect.left 与最终 origin 持有。切片须从局部零点测量，
+        // 否则 intrinsic 宽度不含缩进却再次扣缩进，可截断末字并触发原生 Justify 二次拉伸。
+        text = text, style = input.style.copy(textAlign = TextAlign.Left, textIndent = TextIndent.None),
+        overflow = TextOverflow.Visible, softWrap = false,
         maxLines = 1, layoutDirection = input.layoutDirection, density = input.density, skipCache = true,
     )
 }
