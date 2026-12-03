@@ -29,7 +29,30 @@ jobs:
           .\gradlew.bat --offline --console=plain @tasks
           if ($LASTEXITCODE -ne 0) {
             .\gradlew.bat --console=plain @tasks
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) {
+              $buildExitCode = $LASTEXITCODE
+              try {
+                $reports = @(Get-ChildItem composeApp/build/test-results/desktopTest -Filter 'TEST-*.xml' -File -ErrorAction SilentlyContinue)
+                if ($reports.Count -eq 0) { Write-Host '未生成桌面测试 XML 报告，保留 Gradle 原始失败状态。' }
+                foreach ($reportFile in $reports) {
+                  try {
+                    [xml]$report = Get-Content -LiteralPath $reportFile.FullName -Raw -Encoding utf8 -ErrorAction Stop
+                    foreach ($failure in $report.SelectNodes('//testcase/failure | //testcase/error')) {
+                      $testCase = $failure.ParentNode
+                      Write-Host "失败用例：$($testCase.GetAttribute('classname')).$($testCase.GetAttribute('name'))"
+                      Write-Host "节点类型：$($failure.LocalName)，异常类型：$($failure.GetAttribute('type'))"
+                      Write-Host "消息：$($failure.GetAttribute('message'))"
+                      Write-Host '堆栈：'
+                      Write-Host $failure.InnerText
+                    }
+                  } catch {
+                    Write-Host "无法读取测试报告 $($reportFile.Name)：$($_.Exception.Message)"
+                  }
+                }
+              } finally {
+                exit $buildExitCode
+              }
+            }
           }
           $installer = Get-ChildItem composeApp/build/compose/binaries/main/msi -Filter *.msi
           if (!$installer) { throw '未找到 Windows MSI' }
