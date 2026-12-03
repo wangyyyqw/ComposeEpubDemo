@@ -66,7 +66,7 @@ class AndroidLayoutCapture : Instrumentation() {
         val fonts = CaptureFonts(root)
         val resolver = createFontFamilyResolver(targetContext)
         runBlocking { fonts.preloadFamilies.forEach { resolver.preload(it) } }
-        val fontAdapter = fonts.diagnostics(resolver)
+        val fontAdapter = fonts.diagnostics(targetContext, resolver)
         val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
         val input = File(root, "input.epub")
         val book = EpubBook.open(input.absolutePath.toPath())

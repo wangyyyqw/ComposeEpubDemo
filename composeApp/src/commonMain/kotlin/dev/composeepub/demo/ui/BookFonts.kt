@@ -20,6 +20,7 @@ import okio.ByteString.Companion.toByteString
 
 internal class ReaderFontPlatform(
     val createResolver: () -> FontFamily.Resolver,
+    val buildChain: BookFontChainBuilder? = null,
     private val createFont: (BookFontRequest) -> LoadedBookFont,
 ) {
     fun load(request: BookFontRequest, resolver: FontFamily.Resolver): LoadedBookFont? {
@@ -49,6 +50,15 @@ internal expect fun rememberReaderFontPlatform(): ReaderFontPlatform
 
 internal class LoadedBookFont(val font: Font, val release: () -> Unit)
 
+/** 保留逐族 faces；平台仅在能表达原有顺序时组装缺字回退链。 */
+internal class BookFontChain(
+    val families: List<List<Font>>,
+    val systemFallback: String?,
+    val styles: Set<Pair<FontWeight, FontStyle>>,
+)
+
+internal typealias BookFontChainBuilder = (BookFontChain) -> FontFamily?
+
 internal class BookFontRequest(val bytes: ByteArray, val weight: FontWeight, val style: FontStyle, val variable: Boolean) {
     val variations = if (variable) FontVariation.Settings(FontVariation.weight(weight.weight)) else FontVariation.Settings()
 
@@ -63,27 +73,49 @@ internal class BookFontRequest(val bytes: ByteArray, val weight: FontWeight, val
 
 private data class FontSourceKey(val path: String, val weight: FontWeight, val style: FontStyle, val variable: Boolean)
 
-internal class BookFonts(private val loadFont: (BookFontRequest) -> LoadedBookFont?) {
+internal class BookFonts(
+    private val buildChain: BookFontChainBuilder? = null,
+    private val loadFont: (BookFontRequest) -> LoadedBookFont?,
+) {
     private val loaded = mutableMapOf<FontSourceKey, LoadedBookFont?>()
 
     fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? {
         if (chapter.fontFaces.isEmpty()) return { null }
         val faces = chapter.fontFaces.groupBy { it.family.lowercase() }
-        val weights = if (chapter.fontFaces.any { it.weight.first != it.weight.last }) chapter.root.fontWeights() else emptySet()
-        val families = mutableMapOf<String, FontFamily?>()
+        val styles = chapter.root.fontStyles()
+        val weights = styles.mapTo(hashSetOf()) { it.first.weight }
+        val families = mutableMapOf<String, List<Font>?>()
+        val resolved = mutableMapOf<List<String>, FontFamily?>()
         return { names ->
-            names.firstNotNullOfOrNull { name ->
-                val key = name.lowercase()
-                val generic = listOf(key).composeFamily()
-                if (generic != FontFamily.Default) generic else {
+            val keys = names.map(String::lowercase)
+            if (keys !in resolved) {
+                resolved[keys] = resolveFamily(keys, styles) { key ->
                     if (key !in families) families[key] = faces[key]?.let { family(it, weights, readFont) }
                     families[key]
                 }
             }
+            resolved[keys]
         }
     }
 
-    private fun family(faces: List<CssFontFace>, weights: Set<Int>, readFont: (String) -> EpubFont?): FontFamily? {
+    private fun resolveFamily(
+        names: List<String>,
+        styles: Set<Pair<FontWeight, FontStyle>>,
+        fonts: (String) -> List<Font>?,
+    ): FontFamily? {
+        val genericIndex = names.indexOfFirst { it.genericFamily() != null }
+        // native 系统回退只能放在尾部，不能将中间 generic 越过后续书内族。
+        if (buildChain == null || genericIndex in 0 until names.lastIndex) {
+            return names.firstNotNullOfOrNull { name -> name.genericFamily() ?: fonts(name)?.let(::FontFamily) }
+        }
+        val families = names.mapNotNull { name -> if (name.genericFamily() == null) fonts(name) else null }
+        val generic = names.getOrNull(genericIndex)
+        val first = families.firstOrNull()?.let(::FontFamily) ?: generic?.genericFamily()
+        if (families.distinct().size < 2) return first
+        return buildChain.invoke(BookFontChain(families, generic, styles)) ?: first
+    }
+
+    private fun family(faces: List<CssFontFace>, weights: Set<Int>, readFont: (String) -> EpubFont?): List<Font>? {
         val fonts = buildMap {
             for (face in faces.asReversed()) {
                 val style = if (face.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
@@ -102,7 +134,7 @@ internal class BookFonts(private val loadFont: (BookFontRequest) -> LoadedBookFo
                 }
             }
         }
-        return if (fonts.isEmpty()) null else FontFamily(fonts.values.toList())
+        return fonts.values.toList().takeIf { it.isNotEmpty() }
     }
 
     private fun resolve(key: FontSourceKey, readFont: (String) -> EpubFont?): Font? {
@@ -121,11 +153,13 @@ internal class BookFonts(private val loadFont: (BookFontRequest) -> LoadedBookFo
 
 private val nativeBookFontTypes = setOf("font/otf", "font/ttf", "font/collection")
 
-private fun StyledElement.fontWeights(): Set<Int> = buildSet {
+private fun String.genericFamily(): FontFamily? = listOf(this).composeFamily().takeUnless { it == FontFamily.Default }
+
+private fun StyledElement.fontStyles(): Set<Pair<FontWeight, FontStyle>> = buildSet {
     fun visit(node: StyledElement) {
         if (node.style.display == CssDisplay.None) return
-        add(node.style.fontWeight)
+        add(FontWeight(node.style.fontWeight) to if (node.style.italic) FontStyle.Italic else FontStyle.Normal)
         node.children.filterIsInstance<StyledElement>().forEach(::visit)
     }
-    visit(this@fontWeights)
+    visit(this@fontStyles)
 }

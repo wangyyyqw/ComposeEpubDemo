@@ -1,5 +1,7 @@
 package dev.composeepub.demo.ui
 
+import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -10,11 +12,16 @@ import java.io.File
 @Composable
 internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform {
     val context = LocalContext.current.applicationContext
-    return remember(context) {
-        ReaderFontPlatform({ createFontFamilyResolver(context) }) { request ->
-            cacheBookFont(context.cacheDir, request.bytes) { file ->
-                Font(file, request.weight, request.style, request.variations)
-            }
+    return remember(context) { androidReaderFontPlatform(context) }
+}
+
+internal fun androidReaderFontPlatform(context: Context): ReaderFontPlatform = ReaderFontPlatform(
+    { createFontFamilyResolver(context) },
+    if (Build.VERSION.SDK_INT >= 29) androidBookFontChainBuilder(context) else null,
+) { request ->
+    cacheBookFont(context.cacheDir, request.bytes) { file ->
+        if (Build.VERSION.SDK_INT >= 29) AndroidBookFont(file, request) else {
+            Font(file, request.weight, request.style, request.variations)
         }
     }
 }

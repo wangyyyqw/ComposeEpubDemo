@@ -136,7 +136,7 @@ private class ReaderPicker(private val scope: CoroutineScope) {
 
     private suspend fun read(selected: PickedBook, decodeImage: (ByteArray) -> ImageBitmap?, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
-        val fonts = BookFonts { fontPlatform.load(it, fontResolver.value) }
+        val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
         var opened: EpubBook? = null
         try {
             val book = withContext(Dispatchers.IO) { EpubBook.open(selected.path).also { opened = it } }

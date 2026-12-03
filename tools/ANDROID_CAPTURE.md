@@ -30,7 +30,7 @@ python3 -B tools/compare_layout.py "$m0/flutter/basic-retest/layout.json" \
   --compare-config diagnose --checks --font-requests
 ```
 
-每次采集请用一个新输出目录。真机允许 ADB 安装时可省略 `--manual-install`，脚本即可从构建到采集自动执行；`--manual-install` 是显式人工安装模式，不能在无人值守环境使用。魅族 MEIZU 20 实测需将脚本打印的 APK 传到手机，在系统安装器完成安装，再按回车。手动安装后，采集脚本核对设备端 APK 的非空 SHA-256 签名证书，使用独立包名并在采集结束时卸载。Android 构建默认使用 Gradle 本地缓存，依赖缺失时可用 `--online` 补齐。设备排版与绘制默认 600 秒超时，可用 `--capture-timeout 900` 显式增加；超时或卸载失败均返回采集失败，已有的原始错误不会被清理失败覆盖。
+每次采集请用一个新输出目录。真机允许 ADB 安装时可省略 `--manual-install`，脚本即可从构建到采集自动执行；`--manual-install` 是显式人工安装模式，不能在无人值守环境使用。魅族 MEIZU 20 实测需将脚本打印的 APK 传到手机，在系统安装器完成安装，再按回车。两种安装路径均拉取设备端 APK，核对非空 SHA-256 签名证书与完整文件 SHA-256，防止同一 debug 签名的旧包混入本次采集；使用独立包名并在采集结束时卸载。Android 构建默认使用 Gradle 本地缓存，依赖缺失时可用 `--online` 补齐。设备排版与绘制默认 600 秒超时，可用 `--capture-timeout 900` 显式增加；超时或卸载失败均返回采集失败，已有的原始错误不会被清理失败覆盖。
 
 Android 探针在真机使用 Android `TextMeasurer`、`EpubBook`、`styleChapter`、`paginateChapter` 和 `drawReaderPage`。`snapshot` 为 358×812 CSS px 正文区、四边各 16 px、阅读字号 18、行高 1.6、裁边开启、离屏 DPR 3 和文字缩放 1。JSON 单列系统实际密度与字体缩放。固定视口 PNG 来自真机离屏绘制。手势、跨章交互和改宽后的定位需由阅读器宿主实测。
 
@@ -47,6 +47,10 @@ Android API 29+ 的采集专用 `CaptureFonts` 先按冻结规则映射声明族
 API 24–28 保留原有 Compose 首族/平台回退路径，`defaultFallback: [builtin_song, platform]`、`sansFallback: [builtin_hei, platform]`；`engine.fontAdapter.mode` 为 `legacy-primary-platform`，`orderedFallback: false`，不能宣称有序链已生效。API 29–30 可建立真实链，但没有公开的 `TextRunShaper` 最终字形选择检查，`glyphProbe.status` 为 `unsupported`。
 
 API 31+ 采集发布前通过真实 Compose `FontFamily.Resolver` → `TextRunShaper` 自检：普通/粗体 × 正体/斜体请求都必须使“甲”选中宋体、“炷”选中黑体，且实际选择的文件、400/700 字重、非零 glyph ID 均正确，否则整次采集失败。冻结宋体 Regular/Bold 均不含“炷”，冻结黑体两款均包含它，此检查验证实际缺字消费。`engine.fontAdapter.glyphProbe.checks` 记录八条选择结果；`requestPolicyProbe` 同时检查冻结 alias、声明回退、去重与不做包含匹配的规则。Android 16 应输出 `glyphProbe.status: passed`，仍不代表跨平台 M0 已通过。
+
+正式客户端的多书内族链另由 `productionBookFontsProbe` 检查。该探针构造带四个真实字体资源的章节，经 `androidReaderFontPlatform`、`BookFonts.chapterResolver`、正式 Compose resolver 到 `TextRunShaper`，复用生产字体文件缓存和 native 链工厂，不调用采集专用 builder。API 31+ 对宋→黑、黑→宋两种顺序，分别请求 400／523／700 与正体／斜体，验证“甲”来自首族、“炷”来自黑体，共 24 项。按文件 SHA-256 识别生产缓存的随机文件名；400／700 检查真实资产字重，523 检查实际请求描述符和 native 所选资产，不虚构 523 字体文件。辅助功能字重 adjustment 如实记录；没有变量字体资产时明确记为未测。
+
+同一正式探针还要求四个 face 在重复解析时只创建四个缓存文件，`BookFonts.close()` 后全部删除；此项证明文件释放，不代表 native 字体缓存或进程 RSS 已释放。API 31 以下明确返回 `unsupported`。生产链只表达书中实际声明的有序字体族，不因此声称已补齐冻结 Flutter 的默认 alias、系统尾链或 `_scriptFamilies` 分段策略；书籍布局仍使用前述采集专用配置，两个入口的证据分别记录。
 
 新采集的 `engine.fontRequests` 只记录已参与排版的实际请求：Flutter 从已排版行/区间的正式 `TextStyle` 汇总 `declared/primary/fallback`；Compose 在实际 resolver 调用时记录相同三项，API 29+ 另外列出冻结 `requestedPrimary/requestedFallback` 与尚未接入的 `unresolved`。`primary/fallback` 只列实际交给 native 的链；自检不会混入书籍的请求汇总。`platform` 表示随后由平台继续回退，不代表已经识别最终字形字体。`--font-requests` 会打印两端请求；旧产物未含此诊断时明确要求复采。
 

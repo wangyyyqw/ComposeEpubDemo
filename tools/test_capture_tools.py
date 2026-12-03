@@ -143,6 +143,25 @@ class CaptureValidationTest(unittest.TestCase):
 
 
 class AndroidCaptureFailureTest(unittest.TestCase):
+    def test_installed_apk_requires_same_signer_and_complete_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "capture.apk"
+            apk.write_bytes(b"new build")
+            for installed_bytes, actual_signer, error in (
+                (b"new build", "ab" * 32, None),
+                (b"old build", "ab" * 32, "内容 SHA-256"),
+                (b"new build", "cd" * 32, "签名"),
+            ):
+                with self.subTest(installed=installed_bytes, signer=actual_signer), \
+                        patch.object(capture_android.shutil, "which", return_value="apksigner"), \
+                        patch.object(capture_android, "apk_signers", side_effect=[("ab" * 32,), (actual_signer,)]), \
+                        patch.object(capture_android.subprocess, "run", side_effect=lambda command, **_: Path(command[-1]).write_bytes(installed_bytes)):
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            capture_android.verify_installed_apk(["adb"], apk, "/data/app/base.apk")
+                    else:
+                        capture_android.verify_installed_apk(["adb"], apk, "/data/app/base.apk")
+
     def test_empty_signer_output_cannot_verify_two_unsigned_apks(self):
         with patch.object(capture_android.subprocess, "check_output", return_value="Verified\n"):
             with self.assertRaisesRegex(ValueError, "签名证书"):
@@ -197,7 +216,7 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         (shared / "CaptureLayout.kt").write_text("// 共享布局\n", encoding="utf-8")
         native = self.tools / "android_capture"
         native.mkdir(parents=True)
-        for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt"):
+        for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt"):
             (native / name).write_text(f"// {name}\n", encoding="utf-8")
         (native / "不应复制.txt").write_text("说明", encoding="utf-8")
         for name in ("capture_android.py", "capture_presets.py", "capture_validation.py", "compare_layout.py"):
@@ -217,7 +236,7 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         project = self.project("first")
         capture_android.add_probe(project)
         target = project / capture_android.MODULE / "src/androidMain" / capture_android.TEST_SOURCE
-        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt"},
+        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt"},
                          {path.name for path in target.iterdir()})
         for source in (self.tools / "android_capture").glob("*.kt"):
             self.assertEqual(source.read_bytes(), (target / source.name).read_bytes())

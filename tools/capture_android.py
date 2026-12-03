@@ -98,17 +98,17 @@ def install_probe(adb, apk, manual):
         raise ValueError(f"设备上已有 {APP}，请先确认并移除旧采集包")
     if not manual:
         subprocess.run([*adb, "install", "-R", apk], check=True)
-        return
-    print(f"请将此 APK 传到手机并用系统安装器安装\n{apk}")
-    input("安装成功后按回车继续采集 ")
+    else:
+        print(f"请将此 APK 传到手机并用系统安装器安装\n{apk}")
+        input("安装成功后按回车继续采集 ")
     packages = subprocess.check_output([*adb, "shell", "pm", "path", APP], text=True).splitlines()
     installed_apk = next((line.removeprefix("package:") for line in packages if line.startswith("package:")), None)
     if installed_apk is None:
         raise ValueError(f"设备上找不到采集包 {APP}")
-    verify_installed_signer(adb, apk, installed_apk)
+    verify_installed_apk(adb, apk, installed_apk)
 
 
-def verify_installed_signer(adb, apk, installed_apk):
+def verify_installed_apk(adb, apk, installed_apk):
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
     signers = sorted((sdk / "build-tools").glob("*/apksigner"), reverse=True)
     apksigner = shutil.which("apksigner") or (signers[0] if signers else None)
@@ -119,8 +119,10 @@ def verify_installed_signer(adb, apk, installed_apk):
         subprocess.run([*adb, "pull", installed_apk, installed_copy], check=True, stdout=subprocess.DEVNULL)
         expected = apk_signers(apksigner, apk)
         actual = apk_signers(apksigner, installed_copy)
-    if expected != actual:
-        raise ValueError("设备上安装的采集 APK 签名与本次构建不一致")
+        if expected != actual:
+            raise ValueError("设备上安装的采集 APK 签名与本次构建不一致")
+        if sha256(apk.read_bytes()).digest() != sha256(installed_copy.read_bytes()).digest():
+            raise ValueError("设备上安装的采集 APK 内容 SHA-256 与本次构建不一致")
 
 
 def apk_signers(apksigner, apk):

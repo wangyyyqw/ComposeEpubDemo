@@ -1,5 +1,6 @@
 package dev.composeepub.demo.capture
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -42,13 +43,14 @@ internal class CaptureFonts(directory: File) {
         return native.family(loaded)
     }
 
-    fun diagnostics(resolver: FontFamily.Resolver): CaptureJson {
+    fun diagnostics(context: Context, resolver: FontFamily.Resolver): CaptureJson {
         val adapter = native?.diagnostics(resolver) ?: mapOf(
             "mode" to "legacy-primary-platform", "orderedFallback" to false,
             "reason" to "CustomFallbackBuilder 需要 API 29；API 24–28 保留原有解析路径",
             "glyphProbe" to mapOf("status" to "unsupported", "minimumSdk" to 31),
         )
-        return adapter + ("requestPolicyProbe" to verifyFrozenFontRequests())
+        return adapter + mapOf("requestPolicyProbe" to verifyFrozenFontRequests(),
+            "productionBookFontsProbe" to productionBookFontsProbe(context, faces))
     }
 
     private fun effectiveChain(names: List<String>): List<String> = if (native == null) {

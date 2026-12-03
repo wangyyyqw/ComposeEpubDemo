@@ -1,0 +1,171 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFontFace
+import dev.composeepub.demo.css.CssFontFaceStyle
+import dev.composeepub.demo.css.CssFontSource
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.StyledChapter
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.epub.EpubFont
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class BookFontsTest {
+    @Test
+    fun `正式章节解析保留族顺序及同族字重样式和后声明覆盖`() {
+        val tracker = FontTracker()
+        val chains = mutableListOf<BookFontChain>()
+        val fonts = BookFonts({ chains += it; FontFamily.Cursive }, tracker::load)
+        val resolver = fonts.chapterResolver(chapter(
+            face("正文", 1), face("正文", 2, 700..700),
+            face("正文", 3, style = CssFontFaceStyle.Italic), face("正文", 5), face("补字", 4),
+        ), ::readFont)
+
+        assertSame(FontFamily.Cursive, resolver(listOf("正文", "补字", "serif")))
+        assertSame(FontFamily.Cursive, resolver(listOf("正文", "补字", "SERIF")))
+        assertEquals(1, chains.size)
+        assertEquals(listOf(listOf(5, 3, 2), listOf(4)), chains.single().sourceIds())
+        assertEquals("serif", chains.single().systemFallback)
+        assertEquals(listOf(400, 400, 700), chains.single().families.first().map { it.weight.weight })
+        assertEquals(listOf(FontStyle.Normal, FontStyle.Italic, FontStyle.Normal), chains.single().families.first().map { it.style })
+        assertSame(FontFamily.Cursive, resolver(listOf("补字", "正文")))
+        assertEquals(listOf(listOf(4), listOf(5, 3, 2)), chains.last().sourceIds())
+        assertNull(chains.last().systemFallback)
+        assertEquals(listOf(5, 3, 2, 4), tracker.loaded.map { it.id })
+        fonts.close()
+        assertEquals(tracker.loaded, tracker.released)
+    }
+
+    @Test
+    fun `平台无链能力时不加载后续族且单族不调用组装器`() {
+        val tracker = FontTracker()
+        val styled = chapter(face("正文", 1), face("补字", 2))
+        val legacy = BookFonts(loadFont = tracker::load).chapterResolver(styled, ::readFont)
+        val first = assertNotNull(legacy(listOf("正文", "补字", "serif")))
+        assertEquals(listOf(1), tracker.loaded.map { it.id })
+
+        var builds = 0
+        val native = BookFonts({ builds++; FontFamily.Cursive }, tracker::load).chapterResolver(styled, ::readFont)
+        assertEquals(first, native(listOf("正文")))
+        assertEquals(first, native(listOf("正文", "正文", "missing")))
+        assertEquals(0, builds)
+    }
+
+    @Test
+    fun `generic 开头或中间沿用首个可解析族且不越过 generic`() {
+        val tracker = FontTracker()
+        var builds = 0
+        val resolver = BookFonts({ builds++; FontFamily.Cursive }, tracker::load)
+            .chapterResolver(chapter(face("正文", 1), face("补字", 2)), ::readFont)
+
+        assertSame(FontFamily.Serif, resolver(listOf("serif", "正文", "补字")))
+        assertTrue(tracker.loaded.isEmpty())
+        val first = assertNotNull(resolver(listOf("正文", "serif", "补字")))
+        assertEquals(listOf(1), tracker.loaded.map { it.id })
+        assertEquals(first, resolver(listOf("正文", "补字", "serif", "monospace")))
+        assertSame(FontFamily.SansSerif, resolver(listOf("missing", "system-ui", "补字")))
+        assertEquals(0, builds)
+    }
+
+    @Test
+    fun `来源失败按序继续且组装失败保留首族并缓存失败来源`() {
+        val tracker = FontTracker(rejected = setOf(0))
+        val paths = mutableListOf<String>()
+        val first = CssFontFace("正文", listOf(
+            CssFontSource.Local("本地字体"), CssFontSource.Resource("missing"), CssFontSource.Resource("unsupported"),
+            CssFontSource.Resource("0"), CssFontSource.Resource("1"),
+        ))
+        val fonts = BookFonts({ null }, tracker::load)
+        val styled = chapter(first, face("补字", 2), face("坏字体", 0))
+        val resolver = fonts.chapterResolver(styled) { path ->
+            paths += path
+            if (path == "unsupported") EpubFont(path, "font/woff", byteArrayOf(9)) else readFont(path)
+        }
+
+        val family = assertNotNull(resolver(listOf("正文", "坏字体", "补字", "serif")))
+        assertEquals(family, resolver(listOf("正文")))
+        assertEquals(listOf("missing", "unsupported", "0", "1", "2"), paths)
+        assertEquals(listOf(0, 1, 2), tracker.requests.map { it.bytes.single().toInt() })
+        assertSame(FontFamily.Serif, resolver(listOf("坏字体", "serif")))
+        fonts.close()
+        fonts.close()
+        assertEquals(listOf(1, 2), tracker.released.map { it.id })
+    }
+
+    @Test
+    fun `实际任意字重斜体与可变轴传给逐族回调且忽略隐藏子树`() {
+        val tracker = FontTracker()
+        var chain: BookFontChain? = null
+        val root = StyledElement("body", emptyMap(), CssStyle(fontWeight = 523, italic = true), listOf(
+            StyledElement("span", emptyMap(), CssStyle(fontWeight = 777), emptyList()),
+            StyledElement("span", emptyMap(), CssStyle(display = CssDisplay.None, fontWeight = 999), emptyList()),
+        ))
+        val styled = StyledChapter(root, listOf(face("可变体", 1, 300..800), face("补字", 2)))
+        val resolver = BookFonts({ chain = it; FontFamily.Cursive }, tracker::load).chapterResolver(styled, ::readFont)
+
+        assertSame(FontFamily.Cursive, resolver(listOf("可变体", "补字", "system-ui")))
+        assertEquals(setOf(FontWeight(523) to FontStyle.Italic, FontWeight(777) to FontStyle.Normal), assertNotNull(chain).styles)
+        assertEquals("system-ui", assertNotNull(chain).systemFallback)
+        val variable = tracker.requests.filter { it.variable }
+        assertEquals(setOf(523, 777), variable.mapTo(hashSetOf()) { it.weight.weight })
+        variable.forEach { request ->
+            val axis = request.variations.settings.single()
+            assertEquals("wght", axis.axisName)
+            assertEquals(request.weight.weight.toFloat(), axis.toVariationValue(null))
+        }
+        assertTrue(tracker.requests.filterNot { it.variable }.all { it.variations.settings.isEmpty() })
+    }
+
+    @Test
+    fun `没有书内声明或只有一个可加载族不构建原生链`() {
+        val tracker = FontTracker(rejected = setOf(0))
+        var builds = 0
+        val fonts = BookFonts({ builds++; FontFamily.Cursive }, tracker::load)
+        assertNull(fonts.chapterResolver(chapter(), ::readFont)(listOf("serif")))
+        val resolver = fonts.chapterResolver(chapter(face("正文", 1), face("失败", 0)), ::readFont)
+        assertNotNull(resolver(listOf("正文", "失败", "serif")))
+        assertSame(FontFamily.Monospace, resolver(listOf("失败", "monospace")))
+        assertFalse(tracker.loaded.isEmpty())
+        assertEquals(0, builds)
+    }
+}
+
+private class FontTracker(private val rejected: Set<Int> = emptySet()) {
+    val requests = mutableListOf<BookFontRequest>()
+    val loaded = mutableListOf<TestBookFont>()
+    val released = mutableListOf<TestBookFont>()
+
+    fun load(request: BookFontRequest): LoadedBookFont? {
+        requests += request
+        val id = request.bytes.single().toInt()
+        if (id in rejected) return null
+        val font = TestBookFont(id, request.weight, request.style).also(loaded::add)
+        return LoadedBookFont(font) { released += font }
+    }
+}
+
+private data class TestBookFont(val id: Int, override val weight: FontWeight, override val style: FontStyle) : Font
+
+private fun BookFontChain.sourceIds(): List<List<Int>> = families.map { fonts -> fonts.map { (it as TestBookFont).id } }
+
+private fun chapter(vararg faces: CssFontFace): StyledChapter =
+    StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), faces.toList())
+
+private fun face(
+    name: String,
+    id: Int,
+    weight: IntRange = 400..400,
+    style: CssFontFaceStyle = CssFontFaceStyle.Normal,
+): CssFontFace = CssFontFace(name, listOf(CssFontSource.Resource(id.toString())), weight, style)
+
+private fun readFont(path: String): EpubFont? = path.toIntOrNull()?.let { EpubFont(path, "font/otf", byteArrayOf(it.toByte())) }
