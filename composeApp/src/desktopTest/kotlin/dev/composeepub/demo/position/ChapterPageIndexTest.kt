@@ -45,6 +45,8 @@ class ChapterPageIndexTest {
         assertEquals(0, index.pageForCfi(both))
         assertEquals(1, index.pageForPoint(end))
         for ((pageIndex, page) in pages.withIndex()) {
+            assertEquals(page.images.single().cfi, index.cfiForPage(pageIndex))
+            assertEquals(pageIndex, index.pageForCfi(assertNotNull(index.cfiForPage(pageIndex))))
             val hit = assertNotNull(index.hitTest(pageIndex, page.images.single().rect.center))
             assertEquals(pageIndex, index.pageForCfi(assertNotNull(hit.cfi)))
             // 旧整数区间仍是半开字符范围，不把零长度块图伪装成一个字符。
@@ -117,6 +119,7 @@ class ChapterPageIndexTest {
         assertEquals(2, markers.size)
         assertTrue(pages.size >= 3)
         for ((pageIndex, marker) in markers) {
+            assertEquals(pageIndex, index.pageForCfi(assertNotNull(index.cfiForPage(pageIndex))))
             assertEquals(pageIndex, index.pageForPoint(DocumentPoint(path, marker.domStart)))
             val range = DocumentRange(DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd))
             assertTrue(index.boundsForRange(range).isEmpty())
@@ -166,6 +169,8 @@ class ChapterPageIndexTest {
         assertTrue(index.boundsForCfiRange("epubcfi(/6/2!/4/2,/1:4,/1:0)").isEmpty())
         assertNull(index.hitTest(-1, Offset.Zero))
         assertNull(index.hitTest(0, Offset(-1f, 0f)))
+        assertNull(index.cfiForPage(-1))
+        assertNull(index.cfiForPage(pages.size))
         val emoji = index.boundsForRange(DocumentRange(first.copy(offset = 2), first.copy(offset = 3))).single().rects
         assertEquals(pages.single().boundsForRange(1, 3), emoji)
         assertFailsWith<IllegalArgumentException> { ChapterPageIndex(chapter.copy(path = "other.xhtml"), pages) }
@@ -185,6 +190,16 @@ class ChapterPageIndexTest {
         val hit = assertNotNull(index.hitTest(0, rect.center))
         assertEquals(range.start, hit.point)
         assertEquals(0, index.pageForCfi(assertNotNull(hit.cfi)))
+    }
+
+    @Test
+    fun `纯生成内容页不伪造原文页锚点`() {
+        val chapter = chapter(listOf(paragraph()), "p::before { content: '生成'; }")
+        val pages = paginate(chapter)
+
+        assertTrue(pages.single().lines.isNotEmpty())
+        assertTrue(pages.single().lines.all { it.sourceRuns.isEmpty() && it.sourceMarkers.isEmpty() })
+        assertNull(ChapterPageIndex(chapter, pages).cfiForPage(0))
     }
 
     private fun chapter(children: List<EpubNode>, css: String = ""): EpubChapter {

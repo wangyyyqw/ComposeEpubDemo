@@ -12,6 +12,7 @@ import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.position.ChapterPageIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,7 @@ private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer)
 private sealed interface ChapterPages {
     data object Loading : ChapterPages
     data object Failed : ChapterPages
-    data class Ready(val pages: List<ReaderPage>) : ChapterPages
+    data class Ready(val pages: List<ReaderPage>, val index: ChapterPageIndex) : ChapterPages
 }
 
 internal class ReaderSession(
@@ -49,7 +50,9 @@ internal class ReaderSession(
     private var chapters by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
     private var chapterIndex by mutableIntStateOf(0)
     private var pageIndex by mutableIntStateOf(0)
-    private var anchorOffset: Int? = null
+    private var anchorCfi: String? = null
+    // 无原文来源页的空锚点也算已初始化，重排不能重新选取另一页的页首。
+    private var anchorInitialized = false
 
     val currentPage: ReaderPage? get() = pages(chapterIndex)?.getOrNull(pageIndex)
     val currentChapterFailed: Boolean get() = chapters[chapterIndex] == ChapterPages.Failed
@@ -81,15 +84,19 @@ internal class ReaderSession(
     fun failed(target: PageTarget): Boolean = chapters[target.chapterIndex] == ChapterPages.Failed
 
     fun prepareTarget(target: PageTarget) {
+        if (target.chapterIndex !in (chapterIndex - 1)..(chapterIndex + 1)) return
         if (failed(target)) chapters = chapters - target.chapterIndex
         prepareChapter(target.chapterIndex)
     }
 
     fun commit(target: PageTarget) {
-        val pages = pages(target.chapterIndex) ?: return
+        val ready = chapters[target.chapterIndex] as? ChapterPages.Ready ?: return
+        val nextPage = target.pageIndex ?: ready.pages.lastIndex
+        if (nextPage !in ready.pages.indices) return
         chapterIndex = target.chapterIndex
-        pageIndex = target.pageIndex ?: pages.lastIndex
-        anchorOffset = pages[pageIndex].firstOffset
+        pageIndex = nextPage
+        anchorCfi = ready.index.cfiForPage(pageIndex)
+        anchorInitialized = true
         retainNearbyChapters()
     }
 
@@ -97,11 +104,11 @@ internal class ReaderSession(
 
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
-        if (index in chapters) return
+        if (index !in book.chapters.indices || index in chapters) return
         chapters = chapters + (index to ChapterPages.Loading)
         jobs[index] = scope.launch {
             val result = try {
-                ChapterPages.Ready(paginate(index, request))
+                paginate(index, request)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -110,8 +117,12 @@ internal class ReaderSession(
             ensureActive()
             if (pagination !== request) return@launch
             if (index == chapterIndex && result is ChapterPages.Ready) {
-                pageIndex = result.pages.pageIndexAt(anchorOffset)
-                if (anchorOffset == null) anchorOffset = result.pages[pageIndex].firstOffset
+                pageIndex = anchorCfi?.let(result.index::pageForCfi) ?: 0
+                // 重排始终沿用上次确认的原文锚点，不能改用新页首而逐次向前漂移。
+                if (!anchorInitialized) {
+                    anchorCfi = result.index.cfiForPage(pageIndex)
+                    anchorInitialized = true
+                }
             }
             chapters = chapters + (index to result)
             if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
@@ -125,7 +136,7 @@ internal class ReaderSession(
         nearby.forEach(::prepareChapter)
     }
 
-    private suspend fun paginate(index: Int, request: Pagination): List<ReaderPage> = withContext(Dispatchers.IO) {
+    private suspend fun paginate(index: Int, request: Pagination): ChapterPages.Ready = withContext(Dispatchers.IO) {
         worker.withLock {
             ensureActive()
             val chapter = book.loadChapter(index)
@@ -137,20 +148,14 @@ internal class ReaderSession(
                 ensureActive()
                 book.readFont(path)
             }
-            paginateChapter(
+            val pages = paginateChapter(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
                 fontFamilyFor = fontFamilyFor,
             ) { path ->
                 ensureActive()
                 book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
+            ChapterPages.Ready(pages, ChapterPageIndex(chapter, pages))
         }
     }
-}
-
-private fun List<ReaderPage>.pageIndexAt(offset: Int?): Int {
-    // 重排沿用同一个原文偏移，直到下一次成功翻页。
-    if (offset == null) return 0
-    val containing = indexOfFirst { offset >= it.firstOffset && offset < it.endOffset }
-    return if (containing >= 0) containing else indexOfLast { it.firstOffset <= offset }.coerceAtLeast(0)
 }

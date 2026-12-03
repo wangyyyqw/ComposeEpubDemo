@@ -43,6 +43,11 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     fun pageForCfi(cfi: String): Int? =
         (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let(::pageForPoint)
 
+    /** 返回该页第一个实际原文来源的点 CFI；纯图和硬换行也可作锚点，无来源页或非法页返回空值。 */
+    fun cfiForPage(pageIndex: Int): String? = anchors.firstOrNull { it.pageIndex == pageIndex }?.start?.let {
+        cfiIndex.pointAt(it.sourcePath, it.offset)
+    }
+
     /** 半开原文范围覆盖的实际字形及图片框；无效、反向或空范围返回空列表。 */
     fun boundsForRange(range: DocumentRange): List<ChapterPageBounds> {
         if (!isValid(range.start) || !isValid(range.end) || range.start.sourceOrder(range.end) >= 0) return emptyList()
