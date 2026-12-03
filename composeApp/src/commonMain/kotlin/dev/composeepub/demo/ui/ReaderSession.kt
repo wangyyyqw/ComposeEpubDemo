@@ -9,8 +9,10 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.DEFAULT_FONT_SIZE
+import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
 import dev.composeepub.demo.css.StyledChapter
-import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubBook
@@ -171,8 +173,8 @@ internal class ReaderSession(
                 val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withLock null
                 val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
                 val styled = readerStyle?.let {
-                    prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
-                } ?: prepareChapterStyles(chapter, loadResource = loadResource)
+                    prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
+                } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
                 val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
                 val cfi = ChapterCfiIndex(chapter)
                 val transparent = transparentTextPaths(styled.root)
@@ -595,8 +597,8 @@ internal class ReaderSession(
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。
         val styled = readerStyle?.let {
-            prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
-        } ?: prepareChapterStyles(chapter, loadResource = loadResource)
+            prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
+        } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
         context.ensureActive()
         val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
         context.ensureActive()

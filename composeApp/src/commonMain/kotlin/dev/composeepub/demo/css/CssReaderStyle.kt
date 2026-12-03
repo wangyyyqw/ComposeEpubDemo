@@ -26,6 +26,7 @@ internal class CssReaderScope(
     private val cascade: CssCascade,
     parent: CssReaderScope?,
     private val reader: CssReaderStyle,
+    checkCancellation: () -> Unit,
 ) {
     private val tag = element.tag
     private val css = authored.style
@@ -41,7 +42,7 @@ internal class CssReaderScope(
     private val proseExcluded: Boolean = parent?.proseExcluded == true || tag in NON_PROSE_TAGS
     private val compact = parent != null && tightAncestor && css.fontSize < parent.css.fontSize * 0.9f
     private val flow = if (css.display in TEXT_BLOCK_DISPLAYS) {
-        InlineFlow().apply { append(element.children, css.whiteSpace) }
+        InlineFlow().apply { append(element.children, css.whiteSpace, checkCancellation) }
     } else null
     private val structured = flow?.let {
         !it.hasImage && it.text.trim().length <= 40 &&
@@ -185,12 +186,17 @@ private class InlineFlow {
     var hasBlock = false
         private set
 
-    fun append(nodes: List<StyledNode>, whiteSpace: CssWhiteSpace): Unit {
+    fun append(nodes: List<StyledNode>, whiteSpace: CssWhiteSpace, checkCancellation: () -> Unit): Unit {
         for (node in nodes) {
+            checkCancellation()
             when (node) {
                 is StyledText -> {
                     text.append(node.text)
-                    if (whiteSpace in PRESERVED_BREAKS && node.text.any { it in "\n\r\u000C" }) hasBreak = true
+                    checkCancellation()
+                    if (whiteSpace in PRESERVED_BREAKS && node.text.any {
+                        checkCancellation()
+                        it in "\n\r\u000C"
+                    }) hasBreak = true
                 }
                 is StyledElement -> when {
                     node.style.display == CssDisplay.None || node.source != StyledElementSource.Document -> Unit
@@ -198,10 +204,11 @@ private class InlineFlow {
                     node.tag in setOf("rt", "rtc", "rp") -> Unit
                     node.style.display !in INLINE_DISPLAYS -> hasBlock = true
                     node.tag in REPLACED_TAGS -> hasImage = true
-                    else -> append(node.children, node.style.whiteSpace)
+                    else -> append(node.children, node.style.whiteSpace, checkCancellation)
                 }
             }
         }
+        checkCancellation()
     }
 }
 

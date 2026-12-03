@@ -36,8 +36,22 @@ fun prepareChapterStyles(
     baseLineHeight: Float? = DEFAULT_LINE_HEIGHT,
     readerStyle: CssReaderStyle? = null,
     loadResource: (String) -> ByteArray? = { null },
+): StyledChapter = prepareChapterStylesWithCancellation(
+    chapter, baseFontSize, baseLineHeight, readerStyle, loadResource,
+) {}
+
+/** 同步准备的调用期取消入口，不把回调放入完成的样式树或字体描述符。 */
+internal fun prepareChapterStylesWithCancellation(
+    chapter: EpubChapter,
+    baseFontSize: Float,
+    baseLineHeight: Float?,
+    readerStyle: CssReaderStyle?,
+    loadResource: (String) -> ByteArray?,
+    checkCancellation: () -> Unit,
 ): StyledChapter {
+    checkCancellation()
     val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets)
+    checkCancellation()
     val defaults = ComputedCss(
         CssStyle(
             fontSize = baseFontSize,
@@ -46,8 +60,11 @@ fun prepareChapterStyles(
         ),
         baseLineHeight?.let { CssLineHeight(it, proportional = true) },
     )
-    val styler = ChapterStyler(UA_RULES + author.rules, baseFontSize, readerStyle)
+    val rules = UA_RULES + author.rules
+    checkCancellation()
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, checkCancellation)
     val root = styler.styleRoot(chapter.root, defaults)
+    checkCancellation()
     return StyledChapter(root, author.fontFaces)
 }
 
@@ -55,10 +72,12 @@ private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
+    private val checkCancellation: () -> Unit,
 ) {
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
+        checkCancellation()
         val styled = style(CssElementContext(root), emptyList(), defaults)
         val reader = readerStyle ?: return styled
         val reading = resolveReaderStyle(styled, reader)
@@ -71,19 +90,28 @@ private class ChapterStyler(
         parent: ComputedCss,
         chapterRootFont: Float? = null,
     ): StyledElement {
+        checkCancellation()
         val matched = matchRules(context)
         val cascade = matched.getValue(StyledElementSource.Document)
         cascade.add(presentationalHints(context), CssOrigin.Presentation)
+        checkCancellation()
         val inline = context.element.attributes["style"]
         if (!inline.isNullOrBlank()) {
-            cascade.add(parseCssDeclarations(CssCursor(inline).withoutComments()), CssOrigin.Inline)
+            checkCancellation()
+            val declarations = parseCssDeclarations(CssCursor(inline).withoutComments())
+            checkCancellation()
+            cascade.add(declarations, CssOrigin.Inline)
         }
+        checkCancellation()
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize).compute()
+        checkCancellation()
         rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
         val rootFont = chapterRootFont ?: computed.style.fontSize
         fun pseudo(source: StyledElementSource): StyledElement? {
+            checkCancellation()
             val rules = matched[source] ?: return null
             val result = CssStyleComputer(rules, computed, rootFont, baseFontSize).compute()
+            checkCancellation()
             val content = result.content ?: return null
             if (result.style.display == CssDisplay.None) return null
             rememberReaderInput(path, source, result, rules)
@@ -98,6 +126,7 @@ private class ChapterStyler(
                 pseudo(StyledElementSource.After)?.let(::add)
             }
         }
+        checkCancellation()
         return StyledElement(context.element.tag, context.element.attributes, computed.style, children, sourcePath = path)
     }
 
@@ -111,16 +140,21 @@ private class ChapterStyler(
     private fun resolveReaderStyle(
         node: StyledElement, reader: CssReaderStyle, parent: CssReaderScope? = null, ownerPath: List<Int> = emptyList(),
     ): StyledElement {
+        checkCancellation()
         val path = node.sourcePath ?: ownerPath
         val entry = readerStyles.getValue(path to node.source)
         val scope = if (node.source == StyledElementSource.Document) {
-            CssReaderScope(node, entry.computed, entry.cascade, parent, reader)
+            CssReaderScope(node, entry.computed, entry.cascade, parent, reader, checkCancellation)
         } else null
+        checkCancellation()
         val text = scope?.textStyle(node.children) ?: checkNotNull(parent).generatedStyle(entry.computed, entry.cascade)
+        checkCancellation()
         entry.text = text
         val children = if (scope == null) node.children else node.children.map { child ->
+            checkCancellation()
             if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
         }
+        checkCancellation()
         return node.copy(style = text.style, children = children)
     }
 
@@ -131,6 +165,7 @@ private class ChapterStyler(
         usedParent: CssLineHeight?,
         ownerPath: List<Int>,
     ): StyledElement {
+        checkCancellation()
         val path = node.sourcePath ?: ownerPath
         val text = readerStyles[path to node.source]?.text
         val local = text?.localLineHeight
@@ -143,10 +178,12 @@ private class ChapterStyler(
         val pixels = used?.resolve(node.style.fontSize)
         var childrenChanged = false
         val children = node.children.map { child ->
+            checkCancellation()
             val resolved = if (child is StyledElement) resolveReaderLineHeight(child, authored, used, path) else child
             if (resolved !== child) childrenChanged = true
             resolved
         }
+        checkCancellation()
         if (!childrenChanged && pixels == node.style.lineHeight) return node
         val style = if (pixels == node.style.lineHeight) node.style else node.style.copy(lineHeight = pixels)
         return node.copy(style = style, children = if (childrenChanged) children else node.children)
@@ -155,10 +192,14 @@ private class ChapterStyler(
     private fun matchRules(context: CssElementContext): Map<StyledElementSource, CssCascade> {
         val matched = mutableMapOf(StyledElementSource.Document to CssCascade())
         for (rule in rules) {
-            if (!rule.selector.matches(context)) continue
+            checkCancellation()
+            val matches = rule.selector.matches(context)
+            checkCancellation()
+            if (!matches) continue
             matched.getOrPut(rule.selector.source, ::CssCascade).add(
                 rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
             )
+            checkCancellation()
         }
         return matched
     }
@@ -170,9 +211,14 @@ private class ChapterStyler(
         rootFont: Float,
     ): List<StyledNode> {
         val raw = context.element.children
-        val siblingCount = raw.count { it is EpubElement }
+        val siblingCount = raw.count {
+            checkCancellation()
+            it is EpubElement
+        }
+        checkCancellation()
         var previous: CssElementContext? = null
         return raw.mapIndexed { index, child ->
+            checkCancellation()
             val childPath = path + index
             when (child) {
                 is EpubText -> StyledText(child.text, childPath)
@@ -191,12 +237,17 @@ private class ChapterStyler(
         content: List<CssContentPart>,
         style: CssStyle,
     ): StyledElement {
+        checkCancellation()
         val text = buildString {
-            for (part in content) append(when (part) {
-                is CssContentPart.Text -> part.text
-                is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
-            })
+            for (part in content) {
+                checkCancellation()
+                append(when (part) {
+                    is CssContentPart.Text -> part.text
+                    is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
+                })
+            }
         }
+        checkCancellation()
         val tag = if (source == StyledElementSource.Before) "::before" else "::after"
         return StyledElement(tag, emptyMap(), style, listOf(StyledText(text)), source = source)
     }
