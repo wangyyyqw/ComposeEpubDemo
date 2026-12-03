@@ -49,7 +49,7 @@ fun paginateChapter(
 
 /**
  * 同步分页的协作取消入口；可选观察者只接收不会回退的新增封页及最终完成事件。
- * 单次原生测量仍需完成；段落、自然框与注音在测量间及字符框遍历中协作取消。
+ * 单次原生测量仍需完成；段落、自然框、CJK 重测与注音在测量间及字符框遍历中协作取消。
  */
 internal fun paginateChapterWithCancellation(
     chapter: EpubChapter,

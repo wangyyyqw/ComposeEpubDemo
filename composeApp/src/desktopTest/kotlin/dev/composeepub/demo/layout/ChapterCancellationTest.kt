@@ -25,6 +25,7 @@ class ChapterCancellationTest {
             <p id="lead">Lead</p>
             <div id="keep"><p>A<span> </span><b>  😀B</b><ruby>𠮷山<rt style="font-size:9.2px">yoshi</rt></ruby><br/>Next</p><p>Tail</p></div>
             <div id="tall"></div><img src="mark.png" width="12" height="8"/><p>End</p>
+            <p style="text-align:justify">${"山河湖海".repeat(40)}</p>
         """.trimIndent()
         withEpubBook(progressBookEntries(listOf(body), baseCss + """
             #lead { height: 65px } #keep { break-inside: avoid; border: 2px solid red; padding: 3px }

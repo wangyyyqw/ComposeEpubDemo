@@ -44,7 +44,7 @@ internal class ParagraphLayout(
     private val checkCancellation: () -> Unit = {},
 ) {
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
-    private val justification = CjkJustification(measurer)
+    private val justification = CjkJustification(measurer, checkCancellation)
 
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false) = InlineStyle(
         css.toSpanStyle(background, family(css)), css.lineHeight,
