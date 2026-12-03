@@ -44,20 +44,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.unit.dp
 
 data class PickedBook(val path: Path, val displayName: String = path.name, val cleanup: () -> Unit = {})
 
@@ -81,11 +67,11 @@ fun ReaderApp(
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val picker = remember(libraryDirectory) { ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage) }
+    val picker = remember(libraryDirectory) { ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images") }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
-    onBack?.invoke(session != null || picker.shelf.loading != null || picker.shelf.selection.active, picker::leave)
+    if (session == null) onBack?.invoke(picker.shelf.loading != null || picker.shelf.selection.active, picker::leave)
 
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
@@ -107,7 +93,7 @@ fun ReaderApp(
                     selection = ShelfSelectionActions(picker::toggleSelection, picker::selectAll, picker::removeSelected),
                 )
             } else {
-                ReadingScreen(session, picker::leave)
+                ReadingScreenWithMenu(session, picker::leave, onBack)
             }
         }
     }
@@ -117,6 +103,7 @@ private class ReaderPicker(
     private val scope: CoroutineScope,
     private val library: LibraryStore,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
+    private val imageCacheDirectory: Path,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -284,6 +271,7 @@ private class ReaderPicker(
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
         val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
+        val images = ReaderImageResources(imageCacheDirectory, decodeImage)
         var opened: EpubBook? = null
         var reader: ReaderSession? = null
         var firstPosition = true
@@ -296,11 +284,12 @@ private class ReaderPicker(
                         val markRead = firstPosition
                         firstPosition = false
                         savePosition(entry, it, markRead)
-                    })
+                    }, imageResources = images)
                 session = reader
                 awaitCancellation()
             }
         } finally {
+            images.close()
             withContext(NonCancellable) {
                 progressSave?.join()
                 reader?.currentCfi?.let { persistPosition(entry.id, it, markRead = true) }
@@ -313,35 +302,6 @@ private class ReaderPicker(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ReadingScreen(reader: ReaderSession, leave: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val turn = remember(reader, scope) { PageTurn(reader, scope) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) { focus.requestFocus() }
-
-    Column(
-        Modifier.widthIn(max = 744.dp).fillMaxSize().padding(horizontal = 12.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft, Key.PageUp -> turn.navigate(-1)
-                    Key.DirectionRight, Key.PageDown -> turn.navigate(1)
-                    Key.Escape -> {
-                        leave()
-                        true
-                    }
-                    else -> false
-                }
-            },
-    ) {
-        Box(Modifier.heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
-            TextButton(onClick = leave, modifier = Modifier.focusRequester(focus)) { Text("返回") }
-        }
-        ReaderPaper(reader, turn, Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp))
     }
 }
 

@@ -8,16 +8,26 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.navigation.ReaderNavigationTarget
+import dev.composeepub.demo.navigation.ChapterTocIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -27,11 +37,20 @@ import kotlinx.coroutines.withContext
 internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
 private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer)
+private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
+private data class ChapterPreparation(
+    val chapter: EpubChapter, val styled: StyledChapter,
+    val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
+)
 
 private sealed interface ChapterPages {
     data object Loading : ChapterPages
     data object Failed : ChapterPages
-    data class Ready(val pages: List<ReaderPage>, val index: ChapterPageIndex) : ChapterPages
+    data object BudgetSkipped : ChapterPages
+    data class Ready(
+        val pages: List<ReaderPage>, val index: ChapterPageIndex,
+        val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
+    ) : ChapterPages
 }
 
 internal class ReaderSession(
@@ -42,6 +61,8 @@ internal class ReaderSession(
     private val scope: CoroutineScope,
     initialCfi: String? = null,
     private val onPositionChanged: (String) -> Unit = {},
+    private val cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
+    private val imageResources: ReaderImageResources? = null,
 ) {
     val title: String = book.title
     val fontResolver by fontResolver
@@ -56,21 +77,42 @@ internal class ReaderSession(
     private var pendingCfi: String? = initialCfi
     // 无原文来源页的空锚点也算已初始化，重排不能重新选取另一页的页首。
     private var anchorInitialized = false
+    private var explicitChapter: Int? = null
+    private var navigation: NavigationRequest? = null
+    var navigationState: ReaderNavigationState by mutableStateOf(ReaderNavigationState.Idle)
+        private set
+    /** UI 在发起菜单跳转时应重置已有翻页手势；等待期间 commit 不接收旧翻页结果。 */
+    var navigationVersion by mutableIntStateOf(0)
+        private set
+    val currentChapterIndex: Int get() = chapterIndex
+    val chapterCount: Int get() = book.chapters.size
+    val toc: List<EpubTocEntry> get() = book.toc
+    val activeTocPath: List<Int>? get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.tocIndex?.activePath(currentCfi)
+    /** 最近已提交位置的全书比例，分页和未完成导航不会改写这个值。 */
+    var readingPercent: Double? by mutableStateOf(null)
+        private set
 
     val currentPage: ReaderPage? get() = pages(chapterIndex)?.getOrNull(pageIndex)
     val currentChapterFailed: Boolean get() = chapters[chapterIndex] == ChapterPages.Failed
     /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
     val currentCfi: String? get() = anchorCfi
+    /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
+    val cacheUsage: ChapterCacheUsage
+        get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
     fun setViewport(viewport: IntSize, measurer: TextMeasurer) {
         val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer) else null
         if (pagination == request) return
         pagination = request
+        navigationVersion++
         resetChapters()
     }
 
     /** 恢复任意章节的原文位置；坏包路径回书首，坏正文端点回目标章首，成功后才通知持久化。 */
     fun restoreCfi(cfi: String) {
+        navigation = null
+        navigationState = ReaderNavigationState.Idle
+        navigationVersion++
         chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
         pageIndex = 0
         pendingCfi = cfi
@@ -82,7 +124,51 @@ internal class ReaderSession(
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         chapters = emptyMap()
+        explicitChapter = null
         prepareChapter(chapterIndex)
+        navigation?.let { prepareChapter(it.chapterIndex) }
+    }
+
+    /** 菜单导航以目标章 Ready 为提交点；失败、取消和过期结果不改变旧稳定页或 CFI。 */
+    fun navigate(target: ReaderNavigationTarget) {
+        navigationVersion++
+        val request = navigationRequest(target)
+        navigation = request
+        explicitChapter = null
+        navigationState = if (request == null) ReaderNavigationState.Failed(target) else ReaderNavigationState.Loading(target)
+        retainNearbyChapters()
+        if (request == null) return
+        val state = chapters[request.chapterIndex]
+        if (state is ChapterPages.Ready) finishNavigation(request.chapterIndex, state)
+        else {
+            if (state == ChapterPages.Failed || state == ChapterPages.BudgetSkipped) chapters = chapters - request.chapterIndex
+            prepareChapter(request.chapterIndex)
+        }
+    }
+
+    fun jumpToChapter(index: Int) = navigate(ReaderNavigationTarget.Chapter(index))
+    fun jumpToTocEntry(entry: EpubTocEntry) { entry.target?.let { navigate(ReaderNavigationTarget.Document(it)) } }
+    fun seekToReadingPercent(percent: Double) = navigate(ReaderNavigationTarget.Progress(percent))
+
+    fun cancelNavigation() {
+        if (navigation == null && navigationState == ReaderNavigationState.Idle) return
+        navigation = null
+        navigationState = ReaderNavigationState.Idle
+        navigationVersion++
+        retainNearbyChapters()
+    }
+
+    private fun navigationRequest(target: ReaderNavigationTarget): NavigationRequest? {
+        val ratio = (target as? ReaderNavigationTarget.Progress)?.let { book.progressIndex.locate(it.percent) }
+        val index = when (target) {
+            is ReaderNavigationTarget.Chapter -> target.chapterIndex
+            is ReaderNavigationTarget.Cfi -> book.chapterIndexForCfi(target.cfi)
+            is ReaderNavigationTarget.Document -> target.target.chapterIndex.takeIf {
+                book.chapters.getOrNull(it)?.path == target.target.path
+            }
+            is ReaderNavigationTarget.Progress -> ratio?.chapterIndex
+        } ?: return null
+        return NavigationRequest(target, index, ratio?.chapterRatio).takeIf { index in book.chapters.indices }
     }
 
     fun adjacent(direction: Int): PageTarget? {
@@ -102,21 +188,28 @@ internal class ReaderSession(
     fun failed(target: PageTarget): Boolean = chapters[target.chapterIndex] == ChapterPages.Failed
 
     fun prepareTarget(target: PageTarget) {
+        if (navigation != null) return
         if (target.chapterIndex !in (chapterIndex - 1)..(chapterIndex + 1)) return
-        if (failed(target)) chapters = chapters - target.chapterIndex
+        if (target.chapterIndex !in book.chapters.indices) return
+        explicitChapter = target.chapterIndex
+        if (failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped) chapters = chapters - target.chapterIndex
+        applyBudget()
         prepareChapter(target.chapterIndex)
     }
 
     fun commit(target: PageTarget) {
+        if (navigation != null) return
         val ready = chapters[target.chapterIndex] as? ChapterPages.Ready ?: return
         val nextPage = target.pageIndex ?: ready.pages.lastIndex
         if (nextPage !in ready.pages.indices) return
+        val changedChapter = chapterIndex != target.chapterIndex
         chapterIndex = target.chapterIndex
         pageIndex = nextPage
         anchorCfi = ready.index.cfiForPage(pageIndex)
         pendingCfi = null
         anchorInitialized = true
-        retainNearbyChapters()
+        updateProgress(ready)
+        retainNearbyChapters(retrySkipped = changedChapter)
         anchorCfi?.let(onPositionChanged)
     }
 
@@ -125,63 +218,165 @@ internal class ReaderSession(
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
         if (index !in book.chapters.indices || index in chapters) return
+        if (index !in fixedChapters() && cacheUsage.estimatedBytes >= cacheBudget.maxBytes) {
+            chapters = chapters + (index to ChapterPages.BudgetSkipped)
+            return
+        }
         chapters = chapters + (index to ChapterPages.Loading)
         jobs[index] = scope.launch {
-            val result = try {
-                paginate(index, request)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                ChapterPages.Failed
-            }
-            ensureActive()
-            if (pagination !== request) return@launch
-            var notifyPosition = false
-            if (index == chapterIndex && result is ChapterPages.Ready) {
-                val candidate = if (anchorInitialized) anchorCfi else pendingCfi
-                val restoredPage = candidate?.let(result.index::pageForCfi)
-                pageIndex = restoredPage ?: 0
-                // 重排始终沿用上次确认的原文锚点，不能改用新页首而逐次向前漂移。
-                if (!anchorInitialized) {
-                    anchorCfi = candidate?.takeIf { restoredPage != null } ?: result.index.cfiForPage(pageIndex)
-                    pendingCfi = null
-                    anchorInitialized = true
-                    notifyPosition = true
+            var lease: BookFonts.ChapterLease? = null
+            try {
+                val result = try {
+                    paginate(index, request) { lease = it }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    ChapterPages.Failed
+                }
+                ensureActive()
+                if (pagination !== request) return@launch
+                val notifyPosition = publish(index, result)
+                applyBudget()
+                if (navigation?.chapterIndex == index) finishNavigation(index, result)
+                if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
+                if (notifyPosition) anchorCfi?.let(onPositionChanged)
+                // 页面引用的字体属于这个任务；淘汰、重排和关书统一经 finally 释放。
+                if (chapters[index] === result && result is ChapterPages.Ready) awaitCancellation()
+            } finally {
+                if (jobs[index] === coroutineContext[Job]) jobs.remove(index)
+                withContext(NonCancellable + Dispatchers.IO) {
+                    worker.withLock { lease?.close() }
                 }
             }
-            chapters = chapters + (index to result)
-            if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
-            if (notifyPosition) anchorCfi?.let(onPositionChanged)
         }
     }
 
-    private fun retainNearbyChapters() {
+    private fun publish(index: Int, result: ChapterPages): Boolean {
+        var notifyPosition = false
+        if (index == chapterIndex && result is ChapterPages.Ready && navigation?.chapterIndex != index) {
+            val candidate = if (anchorInitialized) anchorCfi else pendingCfi
+            val restoredPage = candidate?.let(result.index::pageForCfi)
+            pageIndex = restoredPage ?: 0
+            // 重排始终沿用上次确认的原文锚点，不能改用新页首而逐次向前漂移。
+            if (!anchorInitialized) {
+                anchorCfi = candidate?.takeIf { restoredPage != null } ?: result.index.cfiForPage(pageIndex)
+                pendingCfi = null
+                anchorInitialized = true
+                notifyPosition = true
+            }
+            updateProgress(result)
+        }
+        chapters = chapters + (index to result)
+        return notifyPosition
+    }
+
+    private fun retainNearbyChapters(retrySkipped: Boolean = false) {
         val nearby = ((chapterIndex - 1)..(chapterIndex + 1)).filter { it in book.chapters.indices }
-        jobs.keys.filter { it !in nearby }.forEach { jobs.remove(it)?.cancel() }
-        chapters = chapters.filterKeys { it in nearby }
+        val retained = nearby.toSet() + listOfNotNull(navigation?.chapterIndex)
+        jobs.keys.filter { it !in retained }.forEach { jobs.remove(it)?.cancel() }
+        chapters = chapters.filter { (index, state) -> index in retained && (!retrySkipped || state != ChapterPages.BudgetSkipped) }
+        if (explicitChapter !in nearby) explicitChapter = null
+        applyBudget()
         nearby.forEach(::prepareChapter)
     }
 
-    private suspend fun paginate(index: Int, request: Pagination): ChapterPages.Ready = withContext(Dispatchers.IO) {
-        worker.withLock {
+    private fun fixedChapters(): Set<Int> = setOfNotNull(chapterIndex, explicitChapter, navigation?.chapterIndex)
+
+    private fun finishNavigation(index: Int, result: ChapterPages) {
+        val request = navigation?.takeIf { it.chapterIndex == index } ?: return
+        if (result !is ChapterPages.Ready) {
+            failNavigation(request)
+            return
+        }
+        val target = request.target
+        val cfi = when (target) {
+            is ReaderNavigationTarget.Chapter -> result.coordinates.cfiForRatio(0.0) ?: result.index.cfiForPage(0)
+            is ReaderNavigationTarget.Cfi -> target.cfi.takeIf { result.index.pageForCfi(it) != null }
+                ?.let(result.coordinates::cfiForFragment)
+            is ReaderNavigationTarget.Document -> result.coordinates.cfiForFragment(target.target.fragment)
+            is ReaderNavigationTarget.Progress -> result.coordinates.cfiForRatio(checkNotNull(request.ratio)) ?: result.index.cfiForPage(0)
+        }
+        val page = cfi?.let(result.index::pageForCfi)
+        if (page == null) {
+            failNavigation(request)
+            return
+        }
+        chapterIndex = index
+        pageIndex = page
+        anchorCfi = cfi
+        pendingCfi = null
+        anchorInitialized = true
+        updateProgress(result)
+        navigation = null
+        navigationState = ReaderNavigationState.Idle
+        retainNearbyChapters(retrySkipped = true)
+        anchorCfi?.let(onPositionChanged)
+    }
+
+    private fun failNavigation(request: NavigationRequest) {
+        navigation = null
+        navigationState = ReaderNavigationState.Failed(request.target)
+        retainNearbyChapters()
+    }
+
+    private fun updateProgress(ready: ChapterPages.Ready) {
+        readingPercent = if (book.progressIndex.totalWeight > 0) {
+            anchorCfi?.let(ready.coordinates::ratioForCfi)?.let { book.progressIndex.percentOf(chapterIndex, it) }
+        } else null
+    }
+
+    private fun readyEstimates(): Map<Int, ChapterPayloadEstimate> = chapters.mapNotNull { (index, state) ->
+        (state as? ChapterPages.Ready)?.let { index to it.estimate }
+    }.toMap()
+
+    private fun applyBudget() {
+        val estimates = readyEstimates()
+        val retained = cacheBudget.retained(estimates, fixedChapters(), chapterIndex)
+        val rejected = (estimates.keys - retained).toMutableSet()
+        if (cacheBudget.usage(estimates.filterKeys { it in retained }).overBudget) {
+            rejected += chapters.filter { (index, state) -> state == ChapterPages.Loading && index !in fixedChapters() }.keys
+        }
+        for (index in rejected) jobs.remove(index)?.cancel()
+        chapters = chapters.mapValues { (index, state) -> if (index in rejected) ChapterPages.BudgetSkipped else state }
+    }
+
+    private suspend fun paginate(
+        index: Int,
+        request: Pagination,
+        acquired: (BookFonts.ChapterLease) -> Unit,
+    ): ChapterPages.Ready = withContext(Dispatchers.IO) {
+        val (chapter, styled, coordinates, lease) = worker.withLock {
             ensureActive()
             val chapter = book.loadChapter(index)
             val styled = prepareChapterStyles(chapter) { path ->
                 ensureActive()
                 book.readResource(path)
             }
-            val fontFamilyFor = fonts.chapterResolver(styled) { path ->
+            val coordinates = ChapterTextCoordinates(chapter, styled.root)
+            val lease = fonts.chapterLease(styled) { path ->
                 ensureActive()
                 book.readFont(path)
+            }.also(acquired)
+            ChapterPreparation(chapter, styled, coordinates, lease)
+        }
+        // 网络和解码不占 ZIP／字体 worker；取消后由章节任务回收 lease。
+        val images = imageResources?.prepare(chapter.path, styled) { path ->
+            worker.withLock {
+                currentCoroutineContext().ensureActive()
+                book.readResource(path)
             }
+        }
+        worker.withLock {
+            ensureActive()
             val pages = paginateChapter(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
-                fontFamilyFor = fontFamilyFor,
+                fontFamilyFor = lease.resolve,
             ) { path ->
                 ensureActive()
-                book.readResource(path)?.let(decodeImage)
+                if (images != null) images[path] else book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
-            ChapterPages.Ready(pages, ChapterPageIndex(chapter, pages))
+            ChapterPages.Ready(pages, ChapterPageIndex(chapter, pages), coordinates, ChapterTocIndex(chapter, book.toc, index),
+                estimateChapterPayload(chapter, pages, lease.sourceBytes, coordinates.estimatedBytes))
         }
     }
 }

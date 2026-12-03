@@ -2,17 +2,27 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 import kotlinx.coroutines.CompletableDeferred
@@ -335,26 +345,345 @@ class ReaderSessionTest {
         }
     }
 
+    @Test
+    fun `小预算拒绝长章预取不空转但显式前进可读且反向重载 CFI 稳定`() {
+        val loads = AtomicIntegerArray(3)
+        val tracker = SessionFontTracker()
+        withSession(
+            listOf("<p>开篇</p><img src=\"marker0.png\"/>",
+                "<p>${"甲乙丙丁".repeat(600)}</p><img src=\"marker1.png\"/>",
+                "<p>后章</p><img src=\"marker2.png\"/>"),
+            """
+                @font-face { font-family: 书内; src: url(font1.otf); }
+                @font-face { font-family: 补字; src: url(font2.otf); }
+                p { font-family: 书内, 补字, serif; }
+                img { display: block; width: 8px; height: 8px; }
+            """.trimIndent(),
+            decodeImage = { loads.incrementAndGet(it.single().toInt()); null },
+            cacheBudget = ChapterCacheBudget(10_000),
+            bookFonts = tracker.fonts,
+            fontFiles = mapOf("font1.otf" to testSfnt(), "font2.otf" to testSfnt()),
+            afterJobsJoined = { assertEquals(0, tracker.active, "拒绝的预取不能在任务结束后遗留 lease") },
+        ) { reader, _, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            val original = awaitPage(reader)
+            val cfi = assertNotNull(reader.currentCfi)
+            withTimeout(5_000) { while (1 !in reader.cacheUsage.skippedChapters) delay(1) }
+            assertEquals(setOf(0), reader.cacheUsage.retainedChapters)
+            assertFalse(reader.cacheUsage.overBudget)
+            assertFalse(reader.failed(PageTarget(1, 0)))
+            assertEquals(1, loads[1])
+            repeat(3) { reader.commit(PageTarget(0, 0)) }
+            assertEquals(1, loads[1])
+
+            val forward = PageTarget(1, 0)
+            reader.prepareTarget(forward)
+            awaitPage(reader, forward)
+            assertSame(original, reader.currentPage)
+            assertEquals(2, loads[1])
+            assertEquals(setOf(0, 1), reader.cacheUsage.retainedChapters)
+            assertTrue(reader.cacheUsage.overBudget)
+            reader.commit(forward)
+            assertEquals("OPS/chapter1.xhtml", reader.currentPage?.chapterPath)
+            assertTrue(reader.cacheUsage.overBudget)
+            assertNull(reader.pageAt(PageTarget(0, 0)))
+            assertEquals(0, loads[2])
+
+            val backward = assertNotNull(reader.adjacent(-1))
+            assertEquals(PageTarget(0, null), backward)
+            reader.prepareTarget(backward)
+            awaitPage(reader, backward)
+            reader.commit(backward)
+            assertEquals(cfi, reader.currentCfi)
+            assertEquals(2, loads[0])
+            assertTrue(original !== reader.currentPage)
+            assertFalse(reader.cacheUsage.overBudget)
+        }
+    }
+
+    @Test
+    fun `字体已解析时取消旧解码恢复失败与退出均归还章节 lease`() {
+        val tracker = SessionFontTracker()
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val decodes = AtomicInteger()
+        val positions = mutableListOf<String>()
+        val target = "epubcfi(/6/8[chapter3]!/4/2/1:1)"
+        withSession(
+            (0..4).map { "<p>章节$it</p><img src=\"marker$it.png\"/>" },
+            """
+                @font-face { font-family: 书内; src: url(font1.otf); }
+                @font-face { font-family: 补字; src: url(font2.otf); }
+                p { font-family: 书内, 补字, serif; }
+                img { display: block; width: 8px; height: 8px; }
+            """.trimIndent(),
+            decodeImage = { bytes ->
+                if (bytes.single().toInt() == 0 && decodes.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS)) { "测试未释放旧字体章节解码" }
+                }
+                check(bytes.single().toInt() != 4) { "模拟目标失败" }
+                null
+            },
+            onPositionChanged = { positions += it },
+            bookFonts = tracker.fonts,
+            fontFiles = mapOf("font1.otf" to testSfnt(), "font2.otf" to testSfnt()),
+            afterJobsJoined = { assertEquals(0, tracker.active, "必须先由章节任务归还，不能依赖 fonts.close 兜底") },
+        ) { reader, _, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                withTimeout(5_000) { started.await() }
+                assertEquals(2, tracker.active)
+                reader.restoreCfi(target)
+                release.countDown()
+                awaitPage(reader)
+                awaitPage(reader, PageTarget(2, 0))
+                assertEquals(listOf(target), positions)
+                assertEquals(2, tracker.active) // 两个 Ready 章节共享同一对来源。
+                reader.restoreCfi("epubcfi(/6/10[chapter4]!/4/2/1:0)")
+                withTimeout(5_000) { while (!reader.currentChapterFailed || tracker.active != 0) delay(1) }
+                assertEquals(listOf(target), positions)
+                reader.restoreCfi("epubcfi(/6/4[chapter1]!/4/2/1:1)")
+                awaitPage(reader)
+                awaitPage(reader, PageTarget(0, 0))
+                awaitPage(reader, PageTarget(2, 0))
+                assertEquals(2, tracker.active)
+            } finally {
+                release.countDown()
+            }
+        }
+        assertEquals(tracker.loads.get(), tracker.releases.get())
+        assertEquals(0, tracker.duplicateReleases.get())
+        assertEquals(0, tracker.active)
+    }
+
+    @Test
+    fun `比例跳转任意远章保留旧页直至提交且小预算可读重排比例不漂移`() {
+        val positions = mutableListOf<String>()
+        withSession(
+            (0..4).map { "<p>${"甲乙丙丁".repeat(40 + it * 10)}</p>" },
+            cacheBudget = ChapterCacheBudget(1), onPositionChanged = { positions += it },
+        ) { reader, book, measurer ->
+            reader.setViewport(IntSize(100, 44), measurer)
+            val firstPage = awaitPage(reader)
+            val firstCfi = assertNotNull(reader.currentCfi)
+            val firstPercent = assertNotNull(reader.readingPercent)
+            val targetPercent = book.progressIndex.percentOf(3, 0.5)
+            val version = reader.navigationVersion
+            reader.seekToReadingPercent(targetPercent)
+            assertEquals(version + 1, reader.navigationVersion)
+            assertSame(firstPage, reader.currentPage)
+            assertEquals(firstCfi, reader.currentCfi)
+            assertEquals(firstPercent, reader.readingPercent)
+            // 菜单跳转等待时不能让先前翻页手势把旧页提交成新的稳定位置。
+            reader.commit(PageTarget(0, 1))
+            assertEquals(firstCfi, reader.currentCfi)
+            awaitNavigation(reader)
+            assertEquals(3, reader.currentChapterIndex)
+            assertEquals("OPS/chapter3.xhtml", reader.currentPage?.chapterPath)
+            assertEquals(targetPercent, reader.readingPercent)
+            val targetCfi = assertNotNull(reader.currentCfi)
+            assertEquals(listOf(firstCfi, targetCfi), positions)
+            assertTrue(reader.cacheUsage.overBudget)
+            assertEquals(setOf(3), reader.cacheUsage.retainedChapters)
+            for (width in listOf(200, 80, 100)) {
+                reader.setViewport(IntSize(width, 44), measurer)
+                awaitPage(reader)
+                assertEquals(targetCfi, reader.currentCfi)
+                assertEquals(targetPercent, reader.readingPercent)
+                assertEquals(2, positions.size)
+            }
+            reader.jumpToChapter(0)
+            awaitNavigation(reader)
+            assertEquals(firstCfi, reader.currentCfi)
+            assertEquals(firstPercent, reader.readingPercent)
+            assertTrue(firstPage !== reader.currentPage)
+            assertNull(reader.pageAt(PageTarget(3, 0)))
+        }
+    }
+
+    @Test
+    fun `失败与非法导航保留旧稳定页面 CFI 比例且后续 fragment 跳转可成功`() {
+        val positions = mutableListOf<String>()
+        withSession(
+            (0..3).map { "<p id=\"part\">章节$it</p><img src=\"marker$it.png\"/>" },
+            cacheBudget = ChapterCacheBudget(1), onPositionChanged = { positions += it },
+            decodeImage = { check(it.single().toInt() != 3) { "模拟远章失败" }; null },
+        ) { reader, book, measurer ->
+            reader.setViewport(IntSize(100, 50), measurer)
+            val previous = awaitPage(reader)
+            val anchor = reader.currentCfi
+            val percent = reader.readingPercent
+            reader.jumpToChapter(3)
+            awaitNavigation(reader)
+            assertTrue(reader.navigationState is ReaderNavigationState.Failed)
+            assertSame(previous, reader.currentPage)
+            assertEquals(anchor, reader.currentCfi)
+            assertEquals(percent, reader.readingPercent)
+            for (invalid in listOf("不是 CFI", "epubcfi(/6/6[chapter2]!/4/2/1:9999)")) {
+                reader.navigate(ReaderNavigationTarget.Cfi(invalid))
+                awaitNavigation(reader)
+                assertTrue(reader.navigationState is ReaderNavigationState.Failed)
+                assertSame(previous, reader.currentPage)
+                assertEquals(listOf(anchor), positions)
+            }
+            val target = assertNotNull(book.resolveDocumentTarget("OPS/chapter0.xhtml", "chapter2.xhtml#part"))
+            reader.jumpToTocEntry(EpubTocEntry("第二章正文", target))
+            awaitNavigation(reader)
+            assertEquals(2, reader.currentChapterIndex)
+            assertEquals("epubcfi(/6/6!/4/2[part])", reader.currentCfi)
+            assertEquals(2, positions.size)
+            // 无效片段沿正式目录规则回目标章首，而不是回书首或失败。
+            reader.navigate(ReaderNavigationTarget.Document(target.copy(fragment = "missing")))
+            awaitNavigation(reader)
+            assertEquals(2, reader.currentChapterIndex)
+            assertEquals("epubcfi(/6/6!/4/2[part]/1:0)", reader.currentCfi)
+        }
+    }
+
+    @Test
+    fun `导航取消和新视口丢弃旧同步解码结果且章节 lease 最终归还`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val tracker = SessionFontTracker()
+        val positions = mutableListOf<String>()
+        withSession(
+            (0..4).map { "<p>章节$it</p><img src=\"marker$it.png\"/>" },
+            "@font-face { font-family: 书内; src: url(font1.otf); } p { font-family: 书内; }",
+            cacheBudget = ChapterCacheBudget(1), onPositionChanged = { positions += it },
+            bookFonts = tracker.fonts, fontFiles = mapOf("font1.otf" to testSfnt()),
+            afterJobsJoined = { assertEquals(0, tracker.active) },
+            decodeImage = {
+                if (it.single().toInt() == 3) {
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS)) { "测试未释放过期导航解码" }
+                }
+                null
+            },
+        ) { reader, _, measurer ->
+            try {
+                reader.setViewport(IntSize(100, 50), measurer)
+                awaitPage(reader)
+                val anchor = reader.currentCfi
+                val previous = reader.currentPage
+                reader.jumpToChapter(3)
+                withTimeout(5_000) { started.await() }
+                reader.cancelNavigation()
+                assertSame(previous, reader.currentPage)
+                assertEquals(anchor, reader.currentCfi)
+                reader.jumpToChapter(2)
+                reader.jumpToChapter(4)
+                reader.setViewport(IntSize(180, 80), measurer)
+                release.countDown()
+                awaitNavigation(reader)
+                val page = awaitPage(reader)
+                assertEquals("OPS/chapter4.xhtml", page.chapterPath)
+                assertEquals(180, page.viewportWidth)
+                assertEquals(4, reader.currentChapterIndex)
+                assertEquals(listOf(anchor, reader.currentCfi), positions)
+                assertNull(reader.pageAt(PageTarget(3, 0)))
+            } finally {
+                release.countDown()
+            }
+        }
+        assertEquals(tracker.loads.get(), tracker.releases.get())
+        assertEquals(0, tracker.duplicateReleases.get())
+    }
+
+    @Test
+    fun `纯图和硬换行比例均经真实原文 CFI 跳页且不吸附页首`() = withSession(
+        listOf("<p>开篇</p>", "<p>前章</p>", "<p>A\n\nB</p>",
+            (0..2).joinToString("") { "<img id=\"image$it\" src=\"marker3.png\"/>" }),
+        "p { white-space: pre; } img { display:block; break-after:page; width:24px; height:36px; }",
+        cacheBudget = ChapterCacheBudget(1),
+    ) { reader, book, measurer ->
+        reader.setViewport(IntSize(100, 24), measurer)
+        awaitPage(reader)
+        reader.seekToReadingPercent(book.progressIndex.percentOf(3, 0.5))
+        awaitNavigation(reader)
+        assertEquals(0, reader.currentPage?.endOffset)
+        assertEquals("epubcfi(/6/8!/4/4[image1])", reader.currentCfi)
+        assertEquals(book.progressIndex.percentOf(3, 0.5), reader.readingPercent)
+        reader.seekToReadingPercent(book.progressIndex.percentOf(2, 0.5))
+        awaitNavigation(reader)
+        val chapter = book.loadChapter(2)
+        val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+        assertEquals("A\n\nB", coordinates.text)
+        assertEquals(coordinates.cfiForRatio(0.5), reader.currentCfi)
+        assertTrue(assertNotNull(reader.currentPage).lines.any { line ->
+            line.sourceMarkers.any { it.kind == ReaderSourceMarkerKind.HardBreak }
+        })
+        val anchor = reader.currentCfi
+        val percent = reader.readingPercent
+        reader.setViewport(IntSize(200, 100), measurer)
+        awaitPage(reader)
+        assertEquals(anchor, reader.currentCfi)
+        assertEquals(percent, reader.readingPercent)
+    }
+
+    @Test
+    fun `无可读权重或原文无法映射时不向产品报告有效零比例`() {
+        withSession(listOf("<p>正文一</p>", "<p>正文二</p>"), excludedChapters = setOf(0, 1)) { reader, book, measurer ->
+            reader.setViewport(IntSize(100, 50), measurer)
+            awaitPage(reader)
+            assertEquals(0L, book.progressIndex.totalWeight)
+            assertNotNull(reader.currentCfi)
+            assertNull(reader.readingPercent)
+            reader.jumpToChapter(1)
+            awaitNavigation(reader)
+            assertEquals(1, reader.currentChapterIndex)
+            val anchor = reader.currentCfi
+            assertNull(reader.readingPercent)
+            reader.seekToReadingPercent(0.0)
+            assertTrue(reader.navigationState is ReaderNavigationState.Failed)
+            assertEquals(anchor, reader.currentCfi)
+            reader.setViewport(IntSize(140, 80), measurer)
+            awaitPage(reader)
+            assertNull(reader.readingPercent)
+        }
+        val note = "epubcfi(/6/2[chapter0]!/4/4/1:1)"
+        withSession(listOf("<p>正文</p><aside epub:type=\"footnote\">注释</aside>"), initialCfi = note) { reader, book, measurer ->
+            reader.setViewport(IntSize(100, 50), measurer)
+            awaitPage(reader)
+            assertTrue(book.progressIndex.totalWeight > 0)
+            assertEquals(note, reader.currentCfi)
+            assertNull(reader.readingPercent)
+        }
+    }
+
+    private suspend fun awaitNavigation(reader: ReaderSession) {
+        withTimeout(5_000) { while (reader.navigationState is ReaderNavigationState.Loading) delay(1) }
+    }
+
     private fun withSession(
         bodies: List<String>,
         css: String = "",
         decodeImage: (ByteArray) -> ImageBitmap? = { null },
         initialCfi: String? = null,
         onPositionChanged: (String) -> Unit = {},
+        cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
+        bookFonts: BookFonts? = null,
+        fontFiles: Map<String, ByteArray> = emptyMap(),
+        afterJobsJoined: () -> Unit = {},
+        excludedChapters: Set<Int> = emptySet(),
         test: suspend (ReaderSession, EpubBook, TextMeasurer) -> Unit,
-    ) = withEpubBook(bookEntries(bodies, css)) { book ->
+    ) = withEpubBook(bookEntries(bodies, css, fontFiles, excludedChapters)) { book ->
         runBlocking {
             val job = Job(coroutineContext[Job])
-            val fonts = BookFonts { null }
+            val fonts = bookFonts ?: BookFonts { null }
             val resolver = createFontFamilyResolver()
             val reader = ReaderSession(book, decodeImage, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job),
-                initialCfi, onPositionChanged)
+                initialCfi, onPositionChanged, cacheBudget)
             try {
                 test(reader, book, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
             } finally {
                 // 与正式关书顺序相同：先等分页任务结束，再释放共享字体和 EPUB。
                 job.cancelAndJoin()
-                fonts.close()
+                try {
+                    afterJobsJoined()
+                } finally {
+                    fonts.close()
+                }
             }
         }
     }
@@ -375,7 +704,7 @@ class ReaderSessionTest {
         while (true) add(reader.pageAt(PageTarget(chapter, pageIndex++)) ?: break)
     }
 
-    private fun bookEntries(bodies: List<String>, css: String): Map<String, ByteArray> = buildMap {
+    private fun bookEntries(bodies: List<String>, css: String, fontFiles: Map<String, ByteArray>, excludedChapters: Set<Int>): Map<String, ByteArray> = buildMap {
         put("mimetype", "application/epub+zip".encodeToByteArray())
         put("META-INF/container.xml", """
             <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
@@ -384,8 +713,12 @@ class ReaderSessionTest {
         """.trimIndent().encodeToByteArray())
         val manifest = bodies.indices.joinToString("") {
             "<item id=\"chapter$it\" href=\"chapter$it.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        } + fontFiles.keys.mapIndexed { index, path ->
+            "<item id=\"font$index\" href=\"$path\" media-type=\"font/otf\"/>"
+        }.joinToString("")
+        val spine = bodies.indices.joinToString("") {
+            "<itemref idref=\"chapter$it\"${if (it in excludedChapters) " linear=\"no\"" else ""}/>"
         }
-        val spine = bodies.indices.joinToString("") { "<itemref idref=\"chapter$it\"/>" }
         put("OPS/book.opf", """
             <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
                 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>会话测试</dc:title></metadata>
@@ -400,5 +733,31 @@ class ReaderSessionTest {
                 ).encodeToByteArray())
             put("OPS/marker$index.png", byteArrayOf(index.toByte()))
         }
+        for ((path, bytes) in fontFiles) put("OPS/$path", bytes)
     }
+}
+
+/** 只替换平台字形组装；资源读取、CSS 选族、lease 与正式分页均走生产入口。 */
+private class SessionFontTracker {
+    val loads = AtomicInteger()
+    val releases = AtomicInteger()
+    val duplicateReleases = AtomicInteger()
+    val active: Int get() = loads.get() - releases.get()
+    val fonts = BookFonts({ FontFamily.Serif }) { request ->
+        val font = SessionFont(loads.incrementAndGet(), request.weight, request.style)
+        val released = AtomicBoolean(false)
+        LoadedBookFont(font) {
+            if (!released.compareAndSet(false, true)) duplicateReleases.incrementAndGet()
+            releases.incrementAndGet()
+        }
+    }
+}
+
+private data class SessionFont(val id: Int, override val weight: FontWeight, override val style: FontStyle) : Font
+
+/** 一张零长度表的合法 sfnt 目录，平台字形解析由上面的受控组装器替换。 */
+private fun testSfnt(): ByteArray = ByteArray(28).also {
+    it[1] = 1
+    it[5] = 1
+    it[23] = 28
 }

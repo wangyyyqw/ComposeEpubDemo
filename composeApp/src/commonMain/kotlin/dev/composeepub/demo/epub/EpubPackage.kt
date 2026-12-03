@@ -2,6 +2,7 @@ package dev.composeepub.demo.epub
 
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.parser.Parser
+import dev.composeepub.demo.position.BookProgressIndex
 import okio.FileSystem
 import okio.IOException
 import okio.Path.Companion.toPath
@@ -28,6 +29,7 @@ internal class EpubPackage(
     val documents: List<EpubSpineItem>,
     val author: String,
     val coverPath: String?,
+    val progressIndex: BookProgressIndex,
 )
 
 private class ManifestItem(
@@ -83,8 +85,15 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     val documents = spine + readManifestChapters(zip, manifest.values, includeNavigation = true)
         .filter { candidate -> spine.none { it.path == candidate.path } }
         .map { it.copy(index = -1) }
+    // 只读 ZIP 目录，不解压正文；下标与实际可读 chapters 对齐，CFI 仍用原 spine 序号。
+    val excluded = spine.indices.filterTo(mutableSetOf()) { index ->
+        !spine[index].linear || manifest.values.any {
+            it.isNavigation && (it.path == spine[index].declaredPath || it.path == spine[index].path)
+        }
+    }
+    val progress = BookProgressIndex.fromUncompressedSizes(spine.map { zip.findEpubEntry(it.path)?.second?.size }, excluded)
     return EpubPackage(bookMetadata.title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier),
-        documents, bookMetadata.author, bookMetadata.coverPath)
+        documents, bookMetadata.author, bookMetadata.coverPath, progress)
 }
 
 private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)

@@ -3,6 +3,7 @@ package dev.composeepub.demo.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +44,13 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 
 @Composable
-internal fun ReaderPaper(reader: ReaderSession, turn: PageTurn, modifier: Modifier) {
+internal fun ReaderPaper(
+    reader: ReaderSession,
+    turn: PageTurn,
+    modifier: Modifier,
+    onOpenMenu: (() -> Unit)? = null,
+    interactionEnabled: Boolean = true,
+) {
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
@@ -58,25 +66,33 @@ internal fun ReaderPaper(reader: ReaderSession, turn: PageTurn, modifier: Modifi
         turn.reset()
         reader.setViewport(viewport, measurer)
     }
-    PaperContent(reader, turn, inset, modifier.onSizeChanged { paperSize = it })
+    val menuCallback = rememberUpdatedState(onOpenMenu)
+    val paperModifier = modifier.onSizeChanged { paperSize = it }
+        .readerInteraction(reader, turn, interactionEnabled) { menuCallback.value?.invoke() }
+    PaperContent(reader, turn, inset, paperModifier)
 }
 
 @Composable
 private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, modifier: Modifier) {
     Box(
-        modifier.fillMaxSize().background(ReaderPaperColor).border(1.dp, Color(0xFFE3DED1))
-            .readerGestures(turn).semantics(mergeDescendants = true) {
-                paneTitle = reader.title
-                customActions = buildList {
-                    if (reader.adjacent(-1) != null) add(CustomAccessibilityAction("上一页") { turn.navigate(-1) })
-                    if (reader.adjacent(1) != null) add(CustomAccessibilityAction("下一页") { turn.navigate(1) })
-                }
-            },
+        modifier.fillMaxSize().background(ReaderPaperColor).border(1.dp, Color(0xFFE3DED1)),
     ) {
         ReaderPageCanvas(reader, turn, inset)
         ReaderStatus(reader, turn)
     }
 }
+
+private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean, onOpenMenu: () -> Unit) =
+    readerGestures(turn, enabled, onOpenMenu).semantics(mergeDescendants = true) {
+        paneTitle = reader.title
+        customActions = buildList {
+            if (enabled) {
+                add(CustomAccessibilityAction("打开阅读菜单") { onOpenMenu(); true })
+                if (reader.adjacent(-1) != null) add(CustomAccessibilityAction("上一页") { turn.navigate(-1) })
+                if (reader.adjacent(1) != null) add(CustomAccessibilityAction("下一页") { turn.navigate(1) })
+            }
+        }
+    }
 
 @Composable
 private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset) {
@@ -124,7 +140,8 @@ private fun TargetNotice(message: String, modifier: Modifier) {
     ReaderNotice(message, modifier.padding(8.dp).background(ReaderPaperColor).padding(horizontal = 12.dp, vertical = 6.dp))
 }
 
-private fun Modifier.readerGestures(turn: PageTurn): Modifier = this
+private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, onOpenMenu: () -> Unit): Modifier =
+    if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
             onDragStart = { turn.startDrag() },
@@ -135,12 +152,31 @@ private fun Modifier.readerGestures(turn: PageTurn): Modifier = this
     }
     .pointerInput(turn) {
         detectTapGestures { position ->
-            when {
-                position.x < size.width * 0.24f -> turn.navigate(-1)
-                position.x > size.width * 0.76f -> turn.navigate(1)
+            when (readerTapRegion(position.x / size.width)) {
+                ReaderTapRegion.Previous -> turn.navigate(-1)
+                ReaderTapRegion.Next -> turn.navigate(1)
+                ReaderTapRegion.Menu -> { turn.reset(); onOpenMenu() }
             }
         }
     }
+
+internal enum class ReaderTapRegion { Previous, Menu, Next }
+
+internal fun readerTapRegion(fraction: Float): ReaderTapRegion = when {
+    fraction < 0.24f -> ReaderTapRegion.Previous
+    fraction > 0.76f -> ReaderTapRegion.Next
+    else -> ReaderTapRegion.Menu
+}
+
+/** 浮层等待期间仍消费完整手势，避免触摸落到下面的正文翻页区。 */
+internal fun Modifier.consumeReaderTouches(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        do {
+            val event = awaitPointerEvent()
+            event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
+}
 
 private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset) {
     // 分页使用密度 1 的逻辑像素，绘制时只转换一次。

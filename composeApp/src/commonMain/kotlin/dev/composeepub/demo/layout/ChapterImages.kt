@@ -7,7 +7,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
-import dev.composeepub.demo.epub.resolveEpubPath
+import dev.composeepub.demo.epub.resolveEpubImageReference
 
 internal fun StyledElement.isImage(): Boolean = tag == "img" || tag == "image"
 
@@ -20,7 +20,7 @@ internal class ChapterImages(
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["href"] ?: node.attributes["xlink:href"]
-        val path = href?.takeIf(String::isNotBlank)?.let { resolveEpubPath(chapterPath, it) }
+        val path = href?.let { resolveEpubImageReference(chapterPath, it)?.key }
         val bitmap = path?.let(::load)
         val style = node.style.copy(
             width = node.style.width ?: attributeLength(node.attributes["width"]),

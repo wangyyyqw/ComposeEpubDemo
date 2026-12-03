@@ -71,15 +71,49 @@ internal class BookFontRequest(val bytes: ByteArray, val weight: FontWeight, val
     }
 }
 
-private data class FontSourceKey(val path: String, val weight: FontWeight, val style: FontStyle, val variable: Boolean)
+internal data class FontSourceKey(val path: String, val weight: FontWeight, val style: FontStyle, val variable: Boolean)
+
+private class FontSource(val loaded: LoadedBookFont?, val bytes: Long, var references: Int = 0)
 
 internal class BookFonts(
     private val buildChain: BookFontChainBuilder? = null,
     private val loadFont: (BookFontRequest) -> LoadedBookFont?,
 ) {
-    private val loaded = mutableMapOf<FontSourceKey, LoadedBookFont?>()
+    private val loaded = mutableMapOf<FontSourceKey, FontSource>()
+    private val legacySources = mutableSetOf<FontSourceKey>()
 
-    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? {
+    /** 兼容独立探针；此入口的字体保持到 close，正式会话使用可释放的章节 lease。 */
+    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? =
+        resolver(chapter) { acquire(it, legacySources, readFont) }
+
+    fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease = ChapterLease(chapter, readFont)
+
+    /** 与解析同在会话 worker 上调用；只登记实际请求过的完整来源 key。 */
+    inner class ChapterLease internal constructor(chapter: StyledChapter, readFont: (String) -> EpubFont?) {
+        private val sources = mutableSetOf<FontSourceKey>()
+        private var closed = false
+        val resolve: (List<String>) -> FontFamily? = resolver(chapter) {
+            check(!closed) { "章节字体已释放" }
+            acquire(it, sources, readFont)
+        }
+        val sourceBytes: Map<FontSourceKey, Long>
+            get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
+
+        fun close() {
+            if (closed) return
+            closed = true
+            for (key in sources) {
+                val source = loaded[key] ?: continue
+                if (--source.references == 0) {
+                    loaded.remove(key)
+                    source.loaded?.release?.invoke()
+                }
+            }
+            sources.clear()
+        }
+    }
+
+    private fun resolver(chapter: StyledChapter, resolve: (FontSourceKey) -> Font?): (List<String>) -> FontFamily? {
         if (chapter.fontFaces.isEmpty()) return { null }
         val faces = chapter.fontFaces.groupBy { it.family.lowercase() }
         val styles = chapter.root.fontStyles()
@@ -90,7 +124,7 @@ internal class BookFonts(
             val keys = names.map(String::lowercase)
             if (keys !in resolved) {
                 resolved[keys] = resolveFamily(keys, styles) { key ->
-                    if (key !in families) families[key] = faces[key]?.let { family(it, weights, readFont) }
+                    if (key !in families) families[key] = faces[key]?.let { family(it, weights, resolve) }
                     families[key]
                 }
             }
@@ -115,7 +149,7 @@ internal class BookFonts(
         return buildChain.invoke(BookFontChain(families, generic, styles)) ?: first
     }
 
-    private fun family(faces: List<CssFontFace>, weights: Set<Int>, readFont: (String) -> EpubFont?): List<Font>? {
+    private fun family(faces: List<CssFontFace>, weights: Set<Int>, resolve: (FontSourceKey) -> Font?): List<Font>? {
         val fonts = buildMap {
             for (face in faces.asReversed()) {
                 val style = if (face.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
@@ -127,7 +161,7 @@ internal class BookFonts(
                     if (variant in this) continue
                     val font = face.sources.firstNotNullOfOrNull { source ->
                         (source as? CssFontSource.Resource)?.let {
-                            resolve(FontSourceKey(it.path, weight, style, variable), readFont)
+                            resolve(FontSourceKey(it.path, weight, style, variable))
                         }
                     }
                     if (font != null) put(variant, font)
@@ -137,17 +171,22 @@ internal class BookFonts(
         return fonts.values.toList().takeIf { it.isNotEmpty() }
     }
 
-    private fun resolve(key: FontSourceKey, readFont: (String) -> EpubFont?): Font? {
-        if (key !in loaded) {
-            val source = readFont(key.path)?.takeIf { it.mediaType in nativeBookFontTypes }
-            loaded[key] = source?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
+    private fun acquire(key: FontSourceKey, owner: MutableSet<FontSourceKey>, readFont: (String) -> EpubFont?): Font? {
+        if (owner.add(key)) {
+            val source = loaded.getOrPut(key) {
+                val resource = readFont(key.path)?.takeIf { it.mediaType in nativeBookFontTypes }
+                val font = resource?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
+                FontSource(font, if (font == null) 0 else checkNotNull(resource).bytes.size.toLong())
+            }
+            source.references++
         }
-        return loaded[key]?.font
+        return loaded[key]?.loaded?.font
     }
 
     fun close() {
-        loaded.values.forEach { it?.release?.invoke() }
+        loaded.values.forEach { it.loaded?.release?.invoke() }
         loaded.clear()
+        legacySources.clear()
     }
 }
 

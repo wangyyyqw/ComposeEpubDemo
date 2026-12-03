@@ -1,6 +1,7 @@
 package dev.composeepub.demo.epub
 
 import dev.composeepub.demo.position.cfiMatchesChapterPackage
+import dev.composeepub.demo.position.BookProgressIndex
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -23,6 +24,8 @@ class EpubBook private constructor(
     val tocSource: EpubTocSource = publication.navigation.source
     val chapterTitles: Map<String, String> = publication.navigation.chapterTitles
     val chapters: List<EpubChapterRef> = spine.map { EpubChapterRef(it.path, chapterTitles[it.path]) }
+    /** 归档未压缩字节权重；不读取章节，不与书库字数统计混用。 */
+    val progressIndex: BookProgressIndex = publication.progressIndex
 
     /** 只按真实 spine 包路径匹配 [chapters] 下标；正文端点由目标章分页后验证。此方法不读取章节。 */
     fun chapterIndexForCfi(cfi: String): Int? = spine.indexOfFirst { item ->

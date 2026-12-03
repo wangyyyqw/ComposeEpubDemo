@@ -138,6 +138,71 @@ class BookFontsTest {
         assertFalse(tracker.loaded.isEmpty())
         assertEquals(0, builds)
     }
+
+    @Test
+    fun `章节 lease 只登记实际解析的族且共享来源最后引用才释放一次`() {
+        val tracker = FontTracker()
+        val fonts = BookFonts(loadFont = tracker::load)
+        val styled = chapter(face("正文", 1), face("未使用", 2))
+        val first = fonts.chapterLease(styled, ::readFont)
+        val second = fonts.chapterLease(styled, ::readFont)
+        assertTrue(first.sourceBytes.isEmpty())
+        assertNotNull(first.resolve(listOf("正文", "serif")))
+        assertNotNull(second.resolve(listOf("正文", "serif")))
+        assertEquals(listOf(1), tracker.loaded.map { it.id })
+        assertEquals(first.sourceBytes, second.sourceBytes)
+        assertEquals(mapOf(FontSourceKey("1", FontWeight.Normal, FontStyle.Normal, false) to 1L), first.sourceBytes)
+
+        first.close()
+        first.close()
+        assertTrue(tracker.released.isEmpty())
+        assertNotNull(second.resolve(listOf("正文")))
+        second.close()
+        fonts.close()
+        assertEquals(listOf(1), tracker.released.map { it.id })
+        assertTrue(first.sourceBytes.isEmpty())
+    }
+
+    @Test
+    fun `lease 完整来源 key 区分路径字重样式与可变轴`() {
+        val tracker = FontTracker()
+        val fonts = BookFonts(loadFont = tracker::load)
+        val lease = fonts.chapterLease(chapter(
+            face("常规", 1), face("粗体", 1, 700..700), face("斜体", 1, style = CssFontFaceStyle.Italic),
+            face("可变", 1, 300..800), face("另一文件", 2),
+        ), ::readFont)
+        for (name in listOf("常规", "粗体", "斜体", "可变", "另一文件")) assertNotNull(lease.resolve(listOf(name)))
+        assertEquals(5, lease.sourceBytes.size)
+        assertEquals(5, tracker.requests.size)
+        assertEquals(setOf("1", "2"), lease.sourceBytes.keys.mapTo(hashSetOf()) { it.path })
+        assertEquals(setOf(400, 700), lease.sourceBytes.keys.mapTo(hashSetOf()) { it.weight.weight })
+        assertTrue(lease.sourceBytes.keys.any { it.style == FontStyle.Italic })
+        assertEquals(1, lease.sourceBytes.keys.count { it.variable })
+        lease.close()
+        fonts.close()
+        assertEquals(5, tracker.released.size)
+    }
+
+    @Test
+    fun `失败来源在存活 lease 间复用且全部关闭后允许重新读取`() {
+        val tracker = FontTracker(rejected = setOf(0))
+        val fonts = BookFonts(loadFont = tracker::load)
+        val styled = chapter(face("损坏", 0))
+        val first = fonts.chapterLease(styled, ::readFont)
+        val second = fonts.chapterLease(styled, ::readFont)
+        assertNull(first.resolve(listOf("损坏")))
+        assertNull(second.resolve(listOf("损坏")))
+        assertEquals(1, tracker.requests.size)
+        assertTrue(first.sourceBytes.isEmpty())
+        first.close()
+        second.close()
+        val reloaded = fonts.chapterLease(styled, ::readFont)
+        assertNull(reloaded.resolve(listOf("损坏")))
+        assertEquals(2, tracker.requests.size)
+        reloaded.close()
+        fonts.close()
+        assertTrue(tracker.released.isEmpty())
+    }
 }
 
 private class FontTracker(private val rejected: Set<Int> = emptySet()) {
