@@ -44,7 +44,8 @@ internal fun readEpubLinks(chapter: EpubChapter): List<EpubLink> = buildList {
         } else null
         val direct = element.directNote()
         if (!href.isNullOrBlank() || direct != null) {
-            add(EpubLink(path, href?.trim(), element.noteText(includeBacklinks = true), element.referenceKind(direct), direct))
+            add(EpubLink(path, href?.trim(), element.noteText(includeBacklinks = true), element.referenceKind(direct),
+                direct?.let { it.text ?: it.imageSource }))
         }
         if (element.tag in ignoredNoteTags) return
         for ((index, child) in element.children.withIndex()) {
@@ -63,7 +64,7 @@ internal fun resolveEpubLink(book: EpubBook, source: EpubChapter, reference: Epu
     }
     val footnote = when {
         reference.kind == EpubLinkKind.Backlink -> null
-        reference.inlineNote != null -> directFootnote(reference, source.path)
+        reference.inlineNote != null -> directFootnote(reference, source)
         linked != null -> linkedFootnote(linked.first, linked.second, reference)
         else -> null
     }
@@ -89,11 +90,17 @@ private fun linkedFootnote(chapter: EpubChapter, fragment: String?, reference: E
     return EpubFootnote(kind, root.noteText(reference.label), root.noteImages(chapter.path), root, path.take(depth))
 }
 
-private fun directFootnote(reference: EpubLink, path: String): EpubFootnote {
-    val content = checkNotNull(reference.inlineNote)
-    val parsed = Parser.htmlParser().parseEpubMarkup("<body>$content</body>", path)
-    val root = checkNotNull(parsed.childNamed("html")?.childNamed("body")).toEpubElement(path, 1).withoutBacklinks()
-    return EpubFootnote(EpubLinkKind.Footnote, root.noteText(), root.noteImages(path), root, null)
+private fun directFootnote(reference: EpubLink, chapter: EpubChapter): EpubFootnote {
+    val direct = checkNotNull(chapter.root.elementChain(reference.sourcePath)?.last()?.directNote())
+    val parsed = Parser.htmlParser().parseEpubMarkup("<body>${direct.text.orEmpty()}</body>", chapter.path)
+    var root = checkNotNull(parsed.childNamed("html")?.childNamed("body"))
+        .toEpubElement(chapter.path, 1).withoutBacklinks()
+    direct.imageSource?.let { source ->
+        // 这些脚注属性中的 file: 表示相对包内资源，不是宿主文件系统路径。
+        val href = if (source.startsWith("file:", ignoreCase = true)) source.substring(5) else source
+        root = root.copy(children = root.children + EpubElement("img", mapOf("src" to href), emptyList()))
+    }
+    return EpubFootnote(EpubLinkKind.Footnote, root.noteText(), root.noteImages(chapter.path), root, null)
 }
 
 private fun EpubElement.elementChain(path: List<Int>): List<EpubElement>? {
@@ -106,7 +113,7 @@ private fun EpubElement.elementChain(path: List<Int>): List<EpubElement>? {
     return result
 }
 
-private fun EpubElement.referenceKind(direct: String?): EpubLinkKind = when {
+private fun EpubElement.referenceKind(direct: DirectNote?): EpubLinkKind = when {
     isBacklink() -> EpubLinkKind.Backlink
     hasSemantics("endnote", "rearnote", "doc-endnote") -> EpubLinkKind.Endnote
     direct != null || hasSemantics("noteref", "footnote", "doc-noteref", "doc-footnote") ||
@@ -137,15 +144,26 @@ private fun EpubElement.classTokens(): List<String> = attributes["class"].orEmpt
 private fun EpubElement.isBacklink(): Boolean = hasSemantics("backlink", "doc-backlink") ||
     classTokens().any { it in setOf("duokan-footnote-back", "footnote-backref") }
 
-private fun EpubElement.directNote(): String? {
+private data class DirectNote(val text: String?, val imageSource: String?)
+
+private fun EpubElement.directNote(): DirectNote? {
     if (isBacklink()) return null
     val attributes = attributes.mapKeys { it.key.lowercase() }
-    for (name in directNoteAttributes) attributes[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-    if (tag in setOf("img", "image") && classTokens().any { "footnote" in it }) {
-        return listOfNotNull(attributes["alt"], attributes["title"]).firstOrNull { it.isNotBlank() }?.trim()
+    val values = directNoteAttributes.mapNotNull { name ->
+        attributes[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { name to it }
     }
-    return null
+    val text = values.firstOrNull { (name, value) ->
+        name !in directImageAttributes || !value.isNoteImageSource()
+    }?.second
+        ?: if (tag in setOf("img", "image") && classTokens().any { "footnote" in it }) {
+            listOfNotNull(attributes["alt"], attributes["title"]).firstOrNull { it.isNotBlank() }?.trim()
+        } else null
+    val image = values.firstOrNull { it.first in directImageAttributes && it.second.isNoteImageSource() }?.second
+    return if (text != null || image != null) DirectNote(text, image) else null
 }
+
+private fun String.isNoteImageSource(): Boolean = startsWith("file:", ignoreCase = true) ||
+    (!whitespace.containsMatchIn(this) && noteImageExtension.containsMatchIn(this))
 
 private fun EpubElement.withoutBacklinks(): EpubElement = copy(children = children.mapNotNull { child ->
     when (child) {
@@ -192,6 +210,8 @@ private val noteBlockTags = setOf("p", "div", "li", "aside", "section", "blockqu
 private val directNoteAttributes = listOf(
     "data-wr-footernote", "reader_footer_note", "js_readerfooternote", "data-reeden-footnote-body", "zy-footnote",
 )
+private val directImageAttributes = setOf("data-wr-footernote", "reader_footer_note", "js_readerfooternote", "zy-footnote")
+private val noteImageExtension = Regex("\\.(?:apng|avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#].*)?$", RegexOption.IGNORE_CASE)
 private val definitionClasses = setOf(
     "duokan-footnote-content", "duokan-footnote-item", "reeden-footnote-content", "reeden-footnote-item",
     "qqreader-footnote", "zhangyue-footnote", "epub-footnote", "footnotes",

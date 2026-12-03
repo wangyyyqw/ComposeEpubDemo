@@ -57,6 +57,94 @@ class EpubLinksTest {
     }
 
     @Test
+    fun resolvesAttributeImagePathsFromEachSourceChapter() = withAttributeImageBook { book ->
+        val cases = listOf(
+            Triple(0, "[file]", "OPS/images/note card.svg"),
+            Triple(0, "[encoded]", "OPS/images/注 card.SVG"),
+            Triple(1, "[local]", "OPS/appendix/cards/local.svg"),
+        )
+        for ((chapterIndex, label, path) in cases) {
+            val chapter = book.loadChapter(chapterIndex)
+            val original = chapter.root
+            val reference = chapter.links.single { it.label == label }
+            val resolved = assertNotNull(book.resolveLink(chapter, reference.sourcePath))
+            val note = assertNotNull(resolved.footnote)
+            assertEquals(EpubLinkKind.Footnote, reference.kind)
+            assertEquals("", note.text)
+            assertEquals(listOf(path), note.imagePaths)
+            assertEquals(ATTRIBUTE_NOTE_SVG, book.readResource(path)?.decodeToString())
+            assertNull(resolved.destination)
+            assertNull(note.definitionPath)
+            val image = note.root.children.filterIsInstance<EpubElement>().single()
+            assertEquals("img", image.tag)
+            assertEquals(path, resolveEpubPath(chapter.path, assertNotNull(image.attributes["src"])))
+            assertEquals(original, chapter.root)
+        }
+    }
+
+    @Test
+    fun preservesCrossChapterDestinationCfiForAnAttributeImageNote() = withAttributeImageBook { book ->
+        val chapter = book.loadChapter(0)
+        val reference = chapter.links.single { it.label == "[cross]" }
+        val resolved = assertNotNull(book.resolveLink(chapter, reference.sourcePath))
+        val destination = assertNotNull(resolved.destination)
+        assertEquals("OPS/appendix/notes.xhtml", destination.path)
+        assertEquals("target", destination.fragment)
+        assertEquals(1, destination.chapterIndex)
+        val target = book.loadChapter(1)
+        assertEquals(target.resolveFragment("target"),
+            ChapterCfiIndex(target).resolve(assertNotNull(destination.cfi))?.sourcePath)
+        // 图片仍相对引用所在章解析，不能误用链接目标章的目录。
+        val note = assertNotNull(resolved.footnote)
+        assertEquals(listOf("OPS/images/note card.svg"), note.imagePaths)
+        assertEquals("", note.text)
+    }
+
+    @Test
+    fun retainsMissingAttributeImageAsAnUnloadedResource() = withAttributeImageBook { book ->
+        val chapter = book.loadChapter(0)
+        val reference = chapter.links.single { it.label == "[missing]" }
+        val resolved = assertNotNull(book.resolveLink(chapter, reference.sourcePath))
+        val note = assertNotNull(resolved.footnote)
+        assertEquals(listOf("OPS/images/missing.png"), note.imagePaths)
+        assertNull(book.readResource(note.imagePaths.single()))
+        assertEquals("", note.text)
+        assertNull(resolved.destination)
+    }
+
+    @Test
+    fun separatesAttributeTextAndMarkupFromImageSourcesAndIconAlt() = withAttributeImageBook { book ->
+        val chapter = book.loadChapter(0)
+        val original = chapter.root
+        val cases = listOf(
+            Triple("[text]", "这里提到 note.svg", emptyList()),
+            Triple("[html]", "HTML 正文", listOf("OPS/images/note card.svg")),
+            Triple("[mixed]", "组合正文", listOf("OPS/images/note card.svg")),
+            Triple("", "literal.svg", emptyList()),
+        )
+        for ((label, text, images) in cases) {
+            val reference = chapter.links.single { it.label == label }
+            val note = assertNotNull(book.resolveLink(chapter, reference.sourcePath)?.footnote)
+            assertEquals(EpubLinkKind.Footnote, reference.kind)
+            assertEquals(text, note.text, label)
+            assertEquals(images, note.imagePaths, label)
+        }
+        assertEquals(original, chapter.root)
+    }
+
+    @Test
+    fun preservesReedenTextWhenItResemblesAnImageSource() = withAttributeImageBook { book ->
+        val chapter = book.loadChapter(0)
+        for ((label, text) in listOf("[reeden-extension]" to "literal.svg", "[reeden-file]" to "file:../images/note.svg")) {
+            val reference = chapter.links.single { it.label == label }
+            val note = assertNotNull(book.resolveLink(chapter, reference.sourcePath)?.footnote)
+            assertEquals(text, reference.inlineNote)
+            assertEquals(text, note.text)
+            assertTrue(note.imagePaths.isEmpty())
+        }
+    }
+
+    @Test
     fun resolvesDefinitionSemanticsAndSelectsOneNoteFromAGroup() = withLinkedBook { book ->
         val chapter = book.loadChapter(0)
         val semantic = chapter.links.single { it.href == "notes.xhtml#inside" }
@@ -109,6 +197,46 @@ private fun withLinkedBook(test: (EpubBook) -> Unit) {
               <ol epub:type="endnotes"><li><span id="inside">一条尾注</span></li><li>另一条尾注</li></ol>
             </body></html>
         """.trimIndent(),
+    )
+    withEpubBook(entries.mapValues { it.value.encodeToByteArray() }, test = test)
+}
+
+private const val ATTRIBUTE_NOTE_SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>"
+
+private fun withAttributeImageBook(test: (EpubBook) -> Unit) {
+    val entries = mapOf(
+        "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+        "OPS/book.opf" to """
+            <package><manifest>
+              <item id="main" href="text/chapter.xhtml" media-type="application/xhtml+xml"/>
+              <item id="notes" href="appendix/notes.xhtml" media-type="application/xhtml+xml"/>
+              <item id="image" href="images/note%20card.svg" media-type="image/svg+xml"/>
+              <item id="encoded" href="images/%E6%B3%A8%20card.SVG" media-type="image/svg+xml"/>
+              <item id="local" href="appendix/cards/local.svg" media-type="image/svg+xml"/>
+            </manifest><spine><itemref idref="main"/><itemref idref="notes"/></spine></package>
+        """.trimIndent(),
+        "OPS/text/chapter.xhtml" to """
+            <html><body>
+              <span data-wr-footernote="file:../images/note card.svg">[file]</span>
+              <span reader_footer_note="../images/%E6%B3%A8%20card.SVG?version=1#crop">[encoded]</span>
+              <a data-wr-footernote="file:../images/note card.svg" href="../appendix/notes.xhtml#target">[cross]</a>
+              <span reader_footer_note="file:../images/missing.png">[missing]</span>
+              <span data-wr-footernote="这里提到 note.svg">[text]</span>
+              <span reader_footer_note="&lt;p&gt;HTML 正文&lt;img src='../images/note%20card.svg'/&gt;&lt;/p&gt;">[html]</span>
+              <span data-wr-footernote="../images/note%20card.svg" reader_footer_note="&lt;p&gt;组合正文&lt;/p&gt;">[mixed]</span>
+              <img class="duokan-footnote" alt="literal.svg" src="../images/icon.svg"/>
+              <span data-reeden-footnote-body="literal.svg">[reeden-extension]</span>
+              <span data-reeden-footnote-body="file:../images/note.svg">[reeden-file]</span>
+            </body></html>
+        """.trimIndent(),
+        "OPS/appendix/notes.xhtml" to """
+            <html><body><p id="target">目标原文</p>
+              <span reader_footer_note="FILE:cards/local.svg">[local]</span>
+            </body></html>
+        """.trimIndent(),
+        "OPS/images/note card.svg" to ATTRIBUTE_NOTE_SVG,
+        "OPS/images/注 card.SVG" to ATTRIBUTE_NOTE_SVG,
+        "OPS/appendix/cards/local.svg" to ATTRIBUTE_NOTE_SVG,
     )
     withEpubBook(entries.mapValues { it.value.encodeToByteArray() }, test = test)
 }
