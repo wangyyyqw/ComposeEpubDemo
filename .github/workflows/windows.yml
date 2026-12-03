@@ -26,11 +26,16 @@ jobs:
         run: |
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
           $tasks = ':composeApp:desktopTest', ':composeApp:packageMsi'
-          .\gradlew.bat --console=plain @tasks
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat --offline --console=plain @tasks
+          if ($LASTEXITCODE -ne 0) {
+            .\gradlew.bat --console=plain @tasks
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           $installer = Get-ChildItem composeApp/build/compose/binaries/main/msi -Filter *.msi
           if (!$installer) { throw '未找到 Windows MSI' }
-          Get-FileHash $installer.FullName -Algorithm SHA256
+          $installer | ForEach-Object {
+            "$($_.Name) $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))))"
+          }
       - name: 启动便携版并检查阅读窗口
         shell: pwsh
         run: |
