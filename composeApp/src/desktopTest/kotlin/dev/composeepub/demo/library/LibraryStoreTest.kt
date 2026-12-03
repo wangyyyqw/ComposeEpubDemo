@@ -143,7 +143,7 @@ class LibraryStoreTest {
         val directory = root / "library"
         FileSystem.SYSTEM.createDirectories(directory)
         val input = writeBook(root / "input.epub", "新书", "作者")
-        for (xml in listOf("<library version='1'><book>", "<library version='2'></library>")) {
+        for (xml in listOf("<library version='1'><book>", "<library version='5'></library>", "<library version='2'><shelf grid='错误'/></library>")) {
             FileSystem.SYSTEM.write(directory / "index.xml") { writeUtf8(xml) }
             val store = LibraryStore(directory)
             var cleaned = false
@@ -167,12 +167,502 @@ class LibraryStoreTest {
         EpubBook.open(restarted.bookPath(entry)).close()
     }
 
+    @Test
+    fun `v1升级v4保留SHA封面CFI与旧索引次序且不补造时间`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { 100 })
+        val a = store.importBook(writeBook(root / "a.epub", "旧书甲", "作者甲"))
+        val b = store.importBook(writeBook(root / "b.epub", "旧书乙", "作者乙"))
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        FileSystem.SYSTEM.write(directory / "index.xml") {
+            writeUtf8("""<library version="1">
+                <book id="${b.id}" cover="true"><title>旧书乙</title><author>作者乙</author></book>
+                <book id="${a.id}" cover="true"><title>旧书甲</title><author>作者甲</author><cfi>$cfi</cfi></book>
+                </library>""".trimIndent())
+        }
+        val migrated = LibraryStore(directory, now = { 999 })
+        val expected = listOf(b.copy(addedAt = null), a.copy(cfi = cfi, addedAt = null))
+        assertEquals(expected, migrated.books())
+        assertEquals(ShelfPreferences(), migrated.snapshot().preferences)
+        val preferences = migrated.updatePreferences { it.copy(grid = false, pinnedIds = listOf(a.id)) }
+        val restarted = LibraryStore(directory)
+        assertEquals(LibrarySnapshot(expected, preferences), restarted.snapshot())
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        for (entry in restarted.books()) {
+            assertTrue(FileSystem.SYSTEM.exists(restarted.bookPath(entry)))
+            assertContentEquals(cover, restarted.cover(entry))
+        }
+    }
+
+    @Test
+    fun `真实导入时间不被去重覆盖且只有显式会话事件更新时间`() = withDirectory { root ->
+        var time = 100L
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { time })
+        val input = writeBook(root / "a.epub", "时间示例", "作者")
+        val added = store.importBook(input)
+        assertEquals(100L, added.addedAt)
+        assertEquals(null, added.lastReadAt)
+        time = 200
+        assertEquals(added, store.importBook(input))
+        val first = "epubcfi(/6/2!/4/2/1:1)"
+        store.saveProgress(added.id, first, markRead = true)
+        assertEquals(200L, store.books().single().lastReadAt)
+        time = 300
+        val next = "epubcfi(/6/2!/4/2/1:2)"
+        store.saveProgress(added.id, next)
+        assertEquals(200L, store.books().single().lastReadAt)
+        time = 400
+        store.saveProgress(added.id, next, markRead = true)
+        assertEquals(added.copy(cfi = next, lastReadAt = 400), LibraryStore(directory).books().single())
+    }
+
+    @Test
+    fun `排序展示与有序置顶偏好重启保留且进度导入不覆盖偏好`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { 100 })
+        val first = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val second = store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        val preferences = ShelfPreferences(ShelfSort.Title, newBooksFirst = false, grid = false, showTitles = false,
+            pinnedIds = listOf(second.id, first.id))
+        assertEquals(preferences, store.updatePreferences { preferences })
+        store.saveProgress(first.id, "epubcfi(/6/2!/4/2/1:1)", markRead = true)
+        store.importBook(writeBook(root / "c.epub", "丙", "作者"))
+        val restarted = LibraryStore(directory)
+        assertEquals(preferences, restarted.snapshot().preferences)
+        assertEquals(store.books(), restarted.books())
+    }
+
+    @Test
+    fun `偏好写入失败不发布新内存或磁盘状态并清理临时索引`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟存储已满")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files, now = { 100 })
+        val book = store.importBook(writeBook(root / "a.epub", "原书", "作者"))
+        store.updatePreferences { it.togglePinned(book.id) }
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.updatePreferences { it.copy(grid = false, showTitles = false) } }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertFalse(FileSystem.SYSTEM.exists(directory / "index.xml.tmp"))
+    }
+
+    @Test
+    fun `v2三书迁移保留时间CFI封面偏好且分组后重启保留`() = withDirectory { root ->
+        val directory = root / "library"
+        val initial = LibraryStore(directory, now = { 100 })
+        val a = initial.importBook(writeBook(root / "a.epub", "甲", "作者甲"))
+        val b = initial.importBook(writeBook(root / "b.epub", "乙", "作者乙"))
+        val c = initial.importBook(writeBook(root / "c.epub", "丙", "作者丙"))
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        FileSystem.SYSTEM.write(directory / "index.xml") {
+            writeUtf8("""<library version="2">
+                <book id="${c.id}" cover="true" addedAt="100" lastReadAt="300"><title>丙</title><author>作者丙</author><cfi>$cfi</cfi></book>
+                <book id="${b.id}" cover="true"><title>乙</title><author>作者乙</author></book>
+                <book id="${a.id}" cover="true" addedAt="100" lastReadAt="200"><title>甲</title><author>作者甲</author><cfi>$cfi</cfi></book>
+                <shelf sort="title" newBooksFirst="false" grid="false" showTitles="false"><pin>${b.id}</pin><pin>${a.id}</pin></shelf>
+                </library>""".trimIndent())
+        }
+        val migrated = LibraryStore(directory, now = { 999 })
+        val expected = listOf(c.copy(cfi = cfi, lastReadAt = 300), b.copy(addedAt = null), a.copy(cfi = cfi, lastReadAt = 200))
+        val preferences = ShelfPreferences(ShelfSort.Title, false, false, false, listOf(b.id, a.id))
+        assertEquals(LibrarySnapshot(expected, preferences), migrated.snapshot())
+        val group = migrated.createGroup("新分组", b.id)
+        val restarted = LibraryStore(directory)
+        assertEquals(LibrarySnapshot(expected.map { if (it.id == b.id) it.copy(groupId = group.id) else it }, preferences, listOf(group)), restarted.snapshot())
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        for (book in restarted.books()) {
+            assertTrue(FileSystem.SYSTEM.exists(restarted.bookPath(book)))
+            assertContentEquals(cover, restarted.cover(book))
+        }
+    }
+
+    @Test
+    fun `分组创建重命名和单书移动保持唯一归属且重启保留`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { 100 })
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val b = store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        val first = store.createGroup("  小说  ")
+        val second = store.createGroup("散文", b.id)
+        assertEquals("小说", first.name)
+        assertEquals(second.id, store.books().first { it.id == b.id }.groupId)
+        store.moveBook(a.id, first.id)
+        store.moveBook(a.id, second.id)
+        assertTrue(store.books().all { it.groupId == second.id })
+        store.moveBook(a.id, null)
+        assertEquals(a, store.books().first { it.id == a.id })
+        store.renameGroup(first.id, "  读过 & 待读  ")
+        val restarted = LibraryStore(directory)
+        assertEquals(listOf(first.copy(name = "读过 & 待读"), second), restarted.snapshot().groups)
+        assertEquals(listOf(b.copy(groupId = second.id), a), restarted.books())
+        assertEquals(store.snapshot(), restarted.snapshot())
+    }
+
+    @Test
+    fun `分组边界拒绝空名精确重名及无效目标且不发布半组`() = withDirectory { root ->
+        val store = LibraryStore(root / "library")
+        val book = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val first = store.createGroup("Group")
+        val second = store.createGroup("group")
+        val previous = store.snapshot()
+        assertFailsWith<ShelfGroupException> { store.createGroup(" \t ") }
+        assertFailsWith<ShelfGroupException> { store.createGroup(" Group ") }
+        assertFailsWith<ShelfGroupException> { store.renameGroup(second.id, " Group ") }
+        assertFailsWith<ShelfGroupException> { store.renameGroup(first.id, " ") }
+        assertFailsWith<ShelfGroupException> { store.renameGroup("失效", "新名") }
+        assertFailsWith<ShelfGroupException> { store.moveBook(book.id, "失效") }
+        assertFailsWith<ShelfGroupException> { store.moveBook("失效书", first.id) }
+        assertFailsWith<ShelfGroupException> { store.createGroup("不能发布", "失效书") }
+        store.renameGroup(first.id, " Group ")
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(root / "library").snapshot())
+    }
+
+    @Test
+    fun `删除分组只解除归属保留原书封面CFI时间置顶和其他组`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { 100 })
+        val book = store.importBook(writeBook(root / "a.epub", "保留原书", "作者"))
+        val first = store.createGroup("待读", book.id)
+        val second = store.createGroup("空组")
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        store.saveProgress(book.id, cfi, markRead = true)
+        store.updatePreferences { it.togglePinned(book.id).copy(grid = false) }
+        store.setGroupOrder(listOf(first.id, second.id))
+        store.deleteGroup(first.id)
+        store.deleteGroup("失效组")
+        val restarted = LibraryStore(directory)
+        assertEquals(listOf(book.copy(cfi = cfi, lastReadAt = 100)), restarted.books())
+        assertEquals(listOf(second), restarted.snapshot().groups)
+        assertEquals(ShelfPreferences(grid = false, pinnedIds = listOf(book.id), groupOrder = listOf(second.id)), restarted.snapshot().preferences)
+        assertTrue(FileSystem.SYSTEM.exists(restarted.bookPath(book)))
+        assertContentEquals(cover, restarted.cover(book))
+        EpubBook.open(restarted.bookPath(book)).also { assertEquals(book.title, it.title) }.close()
+    }
+
+    @Test
+    fun `组序忽略重复失效ID并补齐新组且其他书库操作不覆盖分组`() = withDirectory { root ->
+        var time = 100L
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { time })
+        val input = writeBook(root / "a.epub", "甲", "作者")
+        val book = store.importBook(input)
+        val first = store.createGroup("第一组", book.id)
+        time = 200
+        val second = store.createGroup("第二组")
+        store.setGroupOrder(listOf("失效组", second.id, second.id))
+        assertEquals(listOf(second.id, first.id), store.snapshot().preferences.groupOrder)
+        time = 300
+        val third = store.createGroup("第三组")
+        store.saveProgress(book.id, "epubcfi(/6/2!/4/2/1:3)")
+        store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        FileSystem.SYSTEM.delete(store.bookPath(book))
+        val repaired = store.importBook(input)
+        assertEquals(first.id, repaired.groupId)
+        assertEquals(100L, repaired.addedAt)
+        assertEquals("epubcfi(/6/2!/4/2/1:3)", repaired.cfi)
+        val restarted = LibraryStore(directory)
+        assertEquals(store.snapshot(), restarted.snapshot())
+        assertEquals(listOf(second, first, third), orderedShelfGroups(restarted.snapshot().groups, restarted.snapshot().preferences.groupOrder))
+    }
+
+    @Test
+    fun `分组写入失败不改变内存磁盘书籍或分组且清理临时索引`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟存储已满")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files)
+        val book = store.importBook(writeBook(root / "a.epub", "原书", "作者"))
+        val first = store.createGroup("保留组", book.id)
+        val second = store.createGroup("空组")
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.createGroup("新组", book.id) }
+        assertFailsWith<IOException> { store.renameGroup(first.id, "新名") }
+        assertFailsWith<IOException> { store.deleteGroup(first.id) }
+        assertFailsWith<IOException> { store.moveBook(book.id, null) }
+        assertFailsWith<IOException> { store.setGroupOrder(listOf(second.id, first.id)) }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertFalse(FileSystem.SYSTEM.exists(directory / "index.xml.tmp"))
+        assertTrue(FileSystem.SYSTEM.exists(store.bookPath(book)))
+        assertContentEquals(cover, store.cover(book))
+    }
+
+    @Test
+    fun `v3三书迁移v4保全组序时间CFI封面及置顶`() = withDirectory { root ->
+        val directory = root / "library"
+        val initial = LibraryStore(directory, now = { 100 })
+        val a = initial.importBook(writeBook(root / "a.epub", "甲", "作者甲"))
+        val b = initial.importBook(writeBook(root / "b.epub", "乙", "作者乙"))
+        initial.importBook(writeBook(root / "c.epub", "丙", "作者丙"))
+        val first = initial.createGroup("第一组", a.id)
+        val second = initial.createGroup("空组")
+        initial.saveProgress(a.id, "epubcfi(/6/2!/4/2/1:7)", markRead = true)
+        initial.updatePreferences { it.copy(grid = false, showTitles = false, pinnedIds = listOf(b.id, a.id)) }
+        initial.setGroupOrder(listOf(second.id, first.id))
+        val previous = initial.snapshot()
+        val xml = FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }
+        FileSystem.SYSTEM.write(directory / "index.xml") { writeUtf8(xml.replace("version=\"4\"", "version=\"3\"")) }
+
+        val migrated = LibraryStore(directory, now = { 500 })
+        assertEquals(previous, migrated.snapshot())
+        migrated.removeBooks(setOf(b.id))
+        val expected = previous.copy(books = previous.books.map { if (it.id == b.id) it.copy(removedAt = 500) else it })
+        assertEquals(expected, LibraryStore(directory).snapshot())
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        for (book in expected.books) assertContentEquals(cover, migrated.cover(book))
+        assertTrue(FileSystem.SYSTEM.exists(migrated.bookPath(a)))
+    }
+
+    @Test
+    fun `批量软移除仅清原书且历史字段封面偏好重启保留`() = withDirectory { root ->
+        var time = 100L
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { time })
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者甲"))
+        val b = store.importBook(writeBook(root / "b.epub", "乙", "作者乙"))
+        val c = store.importBook(writeBook(root / "c.epub", "丙", "作者丙"))
+        val group = store.createGroup("保留组", setOf(a.id, b.id))
+        store.saveProgress(a.id, "epubcfi(/6/2!/4/2/1:7)", markRead = true)
+        store.updatePreferences { it.copy(pinnedIds = listOf(a.id, b.id)) }
+        store.setGroupOrder(listOf(group.id))
+        val previous = store.snapshot()
+        time = 200
+        assertEquals(BookRemovalResult(setOf(a.id, b.id), emptySet()), store.removeBooks(setOf(a.id, b.id, "失效")))
+        val expected = previous.copy(books = previous.books.map { if (it.id != c.id) it.copy(removedAt = 200) else it })
+        assertEquals(expected, store.snapshot())
+        assertEquals(listOf(c), store.books())
+        assertEquals(expected.books.filter { it.id != c.id }, store.retainedBooks())
+        assertEquals(expected, LibraryStore(directory).snapshot())
+        for (book in listOf(a, b)) {
+            assertFalse(FileSystem.SYSTEM.exists(store.bookPath(book)))
+            assertContentEquals(cover, store.cover(book))
+        }
+        time = 300
+        assertEquals(BookRemovalResult(emptySet(), emptySet()), store.removeBooks(setOf(a.id, "失效")))
+        assertEquals(expected, store.snapshot())
+        assertTrue(FileSystem.SYSTEM.exists(store.bookPath(c)))
+    }
+
+    @Test
+    fun `同SHA重导入恢复原序字段和旧封面且不同SHA不合并`() = withDirectory { root ->
+        var time = 100L
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { time })
+        val input = writeBook(root / "a.epub", "同名书", "同作者")
+        val a = store.importBook(input)
+        val b = store.importBook(writeBook(root / "b.epub", "第二本", "作者"))
+        store.createGroup("原分组", a.id)
+        store.saveProgress(a.id, "epubcfi(/6/2!/4/2/1:7)", markRead = true)
+        store.updatePreferences { it.copy(pinnedIds = listOf(a.id), grid = false) }
+        val previous = store.snapshot()
+        store.removeBooks(setOf(a.id))
+        val retainedCover = byteArrayOf(1, 3, 5, 7)
+        FileSystem.SYSTEM.write(directory / a.id / "cover") { write(retainedCover) }
+        time = 500
+        var released = false
+        val restored = store.importBook(input, cleanup = { released = true })
+        assertTrue(released)
+        assertEquals(previous.books.single { it.id == a.id }, restored)
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertContentEquals(retainedCover, store.cover(restored))
+        assertTrue(FileSystem.SYSTEM.exists(store.bookPath(restored)))
+        assertTrue(store.retainedBooks().isEmpty())
+
+        val changed = writeBook(root / "changed.epub", "同名书", "同作者", "修订正文")
+        val revision = store.importBook(changed)
+        assertTrue(revision.id != a.id)
+        assertEquals(listOf(revision.id, b.id, a.id), store.books().map { it.id })
+        assertEquals(null, revision.cfi)
+        assertEquals(null, revision.groupId)
+    }
+
+    @Test
+    fun `软移除索引失败前不删除原书也不发布半状态`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        var originalDeletes = 0
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟索引发布失败")
+                super.atomicMove(source, target)
+            }
+            override fun delete(path: Path, mustExist: Boolean) {
+                if (path.name == "source.epub") originalDeletes++
+                super.delete(path, mustExist)
+            }
+        }
+        val store = LibraryStore(directory, files)
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val b = store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.removeBooks(setOf(a.id, b.id)) }
+        assertEquals(0, originalDeletes)
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertTrue(store.pendingRemovalIds.isEmpty())
+        for (book in listOf(a, b)) assertTrue(FileSystem.SYSTEM.exists(store.bookPath(book)))
+        assertFalse(FileSystem.SYSTEM.exists(directory / "index.xml.tmp"))
+    }
+
+    @Test
+    fun `清理失败可诊断且重启重试只删原书`() = withDirectory { root ->
+        val directory = root / "library"
+        var failCleanup = true
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun delete(path: Path, mustExist: Boolean) {
+                if (failCleanup && path.name == "source.epub") throw IOException("模拟原书被占用")
+                super.delete(path, mustExist)
+            }
+        }
+        val store = LibraryStore(directory, files, now = { 100 })
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        assertEquals(BookRemovalResult(setOf(a.id), setOf(a.id)), store.removeBooks(setOf(a.id)))
+        assertEquals(setOf(a.id), store.pendingRemovalIds)
+        assertTrue(store.books().isEmpty())
+        assertTrue(FileSystem.SYSTEM.exists(store.bookPath(a)))
+        val blockedRestart = LibraryStore(directory, files)
+        assertEquals(listOf(a.copy(removedAt = 100)), blockedRestart.retainedBooks())
+        assertEquals(setOf(a.id), blockedRestart.pendingRemovalIds)
+        failCleanup = false
+        val restarted = LibraryStore(directory, files)
+        assertEquals(store.snapshot(), restarted.snapshot())
+        assertTrue(restarted.pendingRemovalIds.isEmpty())
+        assertFalse(FileSystem.SYSTEM.exists(restarted.bookPath(a)))
+        assertContentEquals(cover, restarted.cover(a))
+    }
+
+    @Test
+    fun `恢复发布失败保留墓碑旧封面且不留下新原书`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟索引发布失败")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files, now = { 100 })
+        val input = writeBook(root / "a.epub", "甲", "作者")
+        val a = store.importBook(input)
+        store.removeBooks(setOf(a.id))
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.importBook(input) }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertFalse(FileSystem.SYSTEM.exists(store.bookPath(a)))
+        assertContentEquals(cover, store.cover(a))
+        assertEquals(setOf(a.id, "index.xml"), FileSystem.SYSTEM.list(directory).map { it.name }.toSet())
+        failPublish = false
+        assertEquals(a, store.importBook(input))
+    }
+
+    @Test
+    fun `清理失败后的同SHA恢复原书在索引失败时仍保留`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟索引发布失败")
+                super.atomicMove(source, target)
+            }
+            override fun delete(path: Path, mustExist: Boolean) {
+                if (path.name == "source.epub") throw IOException("模拟原书被占用")
+                super.delete(path, mustExist)
+            }
+        }
+        val store = LibraryStore(directory, files, now = { 100 })
+        val input = writeBook(root / "a.epub", "甲", "作者")
+        val a = store.importBook(input)
+        store.removeBooks(setOf(a.id))
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.importBook(input) }
+        assertEquals(previous, store.snapshot())
+        assertTrue(FileSystem.SYSTEM.exists(store.bookPath(a)))
+        assertContentEquals(cover, store.cover(a))
+        assertEquals(setOf(a.id), store.pendingRemovalIds)
+        failPublish = false
+        assertEquals(a, store.importBook(input))
+        assertTrue(store.pendingRemovalIds.isEmpty())
+    }
+
+    @Test
+    fun `批量移组和新建并移组同次发布且拒绝失效或已移除书籍`() = withDirectory { root ->
+        val directory = root / "library"
+        var publications = 0
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (target == directory / "index.xml") publications++
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files)
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val b = store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        val c = store.importBook(writeBook(root / "c.epub", "丙", "作者"))
+        publications = 0
+        val group = store.createGroup("批量新组", setOf(a.id, b.id))
+        assertEquals(1, publications)
+        assertTrue(store.books().filter { it.id != c.id }.all { it.groupId == group.id })
+        store.moveBooks(setOf(a.id, b.id), null)
+        assertEquals(2, publications)
+        assertTrue(store.books().all { it.groupId == null })
+        store.removeBooks(setOf(c.id))
+        val previous = store.snapshot()
+        for (invalid in listOf("失效", c.id)) {
+            assertFailsWith<ShelfGroupException> { store.moveBooks(setOf(a.id, invalid), group.id) }
+            assertFailsWith<ShelfGroupException> { store.createGroup("不能发布", setOf(b.id, invalid)) }
+        }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+    }
+
+    @Test
+    fun `批量分组原子发布失败保留全部书籍归属且不留下新组`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟索引发布失败")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files)
+        val a = store.importBook(writeBook(root / "a.epub", "甲", "作者"))
+        val b = store.importBook(writeBook(root / "b.epub", "乙", "作者"))
+        val group = store.createGroup("原组", a.id)
+        val previous = store.snapshot()
+        failPublish = true
+        assertFailsWith<IOException> { store.moveBooks(setOf(a.id, b.id), group.id) }
+        assertFailsWith<IOException> { store.createGroup("不能发布", setOf(a.id, b.id)) }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertFalse(FileSystem.SYSTEM.exists(directory / "index.xml.tmp"))
+    }
+
     private fun withDirectory(test: suspend kotlinx.coroutines.CoroutineScope.(Path) -> Unit) = runBlocking {
         val root = Files.createTempDirectory("reader-library-test-").toString().toPath()
         try { test(root) } finally { FileSystem.SYSTEM.deleteRecursively(root) }
     }
 
-    private fun writeBook(path: Path, title: String, author: String): Path {
+    private fun writeBook(path: Path, title: String, author: String, text: String = "真正的正文"): Path {
         val entries = mapOf(
             "OPS/book.opf" to """
                 <package xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -182,7 +672,7 @@ class LibraryStoreTest {
                   <spine><itemref idref="chapter"/></spine>
                 </package>
             """.trimIndent().encodeToByteArray(),
-            "OPS/chapter.xhtml" to "<html><body><p>真正的正文</p></body></html>".encodeToByteArray(),
+            "OPS/chapter.xhtml" to "<html><body><p>$text</p></body></html>".encodeToByteArray(),
             "OPS/cover.png" to cover,
         )
         ZipOutputStream(java.io.File(path.toString()).outputStream()).use { zip ->

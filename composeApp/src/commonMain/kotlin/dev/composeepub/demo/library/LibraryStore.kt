@@ -1,11 +1,14 @@
 package dev.composeepub.demo.library
 
 import com.fleeksoft.ksoup.parser.Parser
+import com.fleeksoft.ksoup.nodes.Element
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.isExplicitlyClosedTree
 import kotlin.random.Random
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
@@ -24,17 +27,110 @@ import okio.buffer
 import okio.use
 
 /** 单个应用实例串行维护版本化 XML 索引；原书先验证，再以目录和索引原子替换发布。 */
+@OptIn(ExperimentalTime::class)
 internal class LibraryStore(
     private val directory: Path,
     private val files: FileSystem = FileSystem.SYSTEM,
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val mutex = Mutex()
-    private var cached: List<BookEntry>? = null
+    private var cached: LibrarySnapshot? = null
+    var pendingRemovalIds: Set<String> = emptySet()
+        private set
 
     fun bookPath(book: BookEntry): Path = directory / book.id / "source.epub"
 
-    suspend fun books(): List<BookEntry> = withContext(Dispatchers.IO) {
+    suspend fun books(): List<BookEntry> = snapshot().books.filter { it.removedAt == null }
+
+    suspend fun retainedBooks(): List<BookEntry> = snapshot().books.filter { it.removedAt != null }
+
+    suspend fun snapshot(): LibrarySnapshot = withContext(Dispatchers.IO) {
         mutex.withLock { load() }
+    }
+
+    suspend fun updatePreferences(change: (ShelfPreferences) -> ShelfPreferences): ShelfPreferences = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val preferences = change(current.preferences)
+            if (preferences != current.preferences) publish(current.copy(preferences = preferences))
+            preferences
+        }
+    }
+
+    suspend fun createGroup(name: String, bookId: String? = null): ShelfGroup = createGroup(name, setOfNotNull(bookId))
+
+    suspend fun createGroup(name: String, bookIds: Set<String>): ShelfGroup = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val normalized = groupName(name, current.groups)
+            requireActiveBooks(current, bookIds)
+            val createdAt = now()
+            val group = ShelfGroup("group-$createdAt-${Random.nextLong().toULong().toString(16)}", normalized, createdAt)
+            val books = current.books.map { if (it.id in bookIds) it.copy(groupId = group.id) else it }
+            publish(current.copy(books = books, groups = current.groups + group))
+            group
+        }
+    }
+
+    suspend fun renameGroup(id: String, name: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val group = current.groups.firstOrNull { it.id == id } ?: throw ShelfGroupException("分组不存在")
+            val normalized = groupName(name, current.groups, id)
+            if (group.name != normalized) {
+                publish(current.copy(groups = current.groups.map { if (it.id == id) it.copy(name = normalized) else it }))
+            }
+        }
+    }
+
+    /** 只移除组和归属，原书、封面、进度及其他偏好保持不变。 */
+    suspend fun deleteGroup(id: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            if (current.groups.none { it.id == id }) return@withLock
+            publish(current.copy(
+                books = current.books.map { if (it.groupId == id) it.copy(groupId = null) else it },
+                groups = current.groups.filterNot { it.id == id },
+                preferences = current.preferences.copy(groupOrder = current.preferences.groupOrder.filterNot { it == id }),
+            ))
+        }
+    }
+
+    suspend fun moveBook(id: String, groupId: String?) = moveBooks(setOf(id), groupId)
+
+    suspend fun moveBooks(ids: Set<String>, groupId: String?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            if (groupId != null && current.groups.none { it.id == groupId }) throw ShelfGroupException("分组不存在")
+            requireActiveBooks(current, ids)
+            if (current.books.any { it.id in ids && it.groupId != groupId }) {
+                publish(current.copy(books = current.books.map { if (it.id in ids) it.copy(groupId = groupId) else it }))
+            }
+        }
+    }
+
+    suspend fun removeBooks(ids: Set<String>): BookRemovalResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val removed = current.books.filter { it.id in ids && it.removedAt == null }.map { it.id }.toSet()
+            val time = now()
+            val updated = current.copy(books = current.books.map { if (it.id in removed) it.copy(removedAt = time) else it })
+            currentCoroutineContext().ensureActive()
+            if (removed.isNotEmpty()) publish(updated)
+            withContext(NonCancellable) {
+                val pending = cleanupRemoved(updated.books.filter { it.id in ids })
+                pendingRemovalIds = (pendingRemovalIds - ids) + pending
+                BookRemovalResult(removed, pending)
+            }
+        }
+    }
+
+    suspend fun setGroupOrder(ids: List<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val order = orderedShelfGroups(current.groups, ids).map { it.id }
+            if (order != current.preferences.groupOrder) publish(current.copy(preferences = current.preferences.copy(groupOrder = order)))
+        }
     }
 
     suspend fun cover(book: BookEntry): ByteArray? = withContext(Dispatchers.IO) {
@@ -56,16 +152,17 @@ internal class LibraryStore(
         }
     }
 
-    suspend fun saveProgress(id: String, cfi: String) = withContext(Dispatchers.IO) {
+    suspend fun saveProgress(id: String, cfi: String, markRead: Boolean = false) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = load()
-            val entry = current.firstOrNull { it.id == id } ?: return@withLock
-            if (entry.cfi == cfi) return@withLock
-            publish(current.map { if (it.id == id) it.copy(cfi = cfi) else it })
+            val entry = current.books.firstOrNull { it.id == id } ?: return@withLock
+            val updated = entry.copy(cfi = cfi, lastReadAt = if (markRead) now() else entry.lastReadAt)
+            if (entry == updated) return@withLock
+            publish(current.copy(books = current.books.map { if (it.id == id) updated else it }))
         }
     }
 
-    private fun load(): List<BookEntry> {
+    private fun load(): LibrarySnapshot {
         cached?.let { return it }
         files.createDirectories(directory)
         files.list(directory).filter { it.name.startsWith(".import-") }.forEach { files.deleteRecursively(it) }
@@ -74,10 +171,20 @@ internal class LibraryStore(
             val size = files.metadata(index).size ?: throw IOException("无法读取书库索引")
             if (size > 4L * 1024 * 1024) throw IOException("书库索引过大")
             parseLibraryIndex(files.read(index) { readUtf8() })
-        } else emptyList()
+        } else LibrarySnapshot()
         cached = loaded
+        pendingRemovalIds = cleanupRemoved(loaded.books)
         return loaded
     }
+
+    private fun cleanupRemoved(books: List<BookEntry>): Set<String> = books.filter { it.removedAt != null }.mapNotNull { book ->
+        try {
+            files.delete(bookPath(book), mustExist = false)
+            null
+        } catch (_: IOException) {
+            book.id
+        }
+    }.toSet()
 
     private suspend fun import(source: Path, displayName: String): BookEntry {
         val current = load()
@@ -90,13 +197,15 @@ internal class LibraryStore(
             files.createDirectory(inputDirectory)
             val input = inputDirectory / name
             val id = copyAndHash(source, input)
-            val existing = current.firstOrNull { it.id == id }
-            if (existing != null && files.exists(bookPath(existing))) return existing
-            val entry = inspect(input, id, staging).copy(cfi = existing?.cfi)
+            val existing = current.books.firstOrNull { it.id == id }
+            if (existing != null && existing.removedAt == null && files.exists(bookPath(existing))) return existing
+            val inspected = inspect(input, id, staging)
+            val entry = existing?.copy(removedAt = null) ?: inspected.copy(addedAt = now())
             val original = staging / "source.epub"
             files.atomicMove(input, original)
             files.delete(inputDirectory)
             currentCoroutineContext().ensureActive()
+            if (existing != null) return restore(staging, entry, current)
             install(staging, entry, current)
             return entry
         } finally {
@@ -135,59 +244,166 @@ internal class LibraryStore(
         }
     }
 
-    private suspend fun install(staging: Path, entry: BookEntry, current: List<BookEntry>) = withContext(NonCancellable) {
+    private suspend fun install(staging: Path, entry: BookEntry, current: LibrarySnapshot) = withContext(NonCancellable) {
         val destination = directory / entry.id
         // 上次进程若在目录发布后、索引发布前退出，重导入可替换未入索引的孤立目录。
         files.deleteRecursively(destination, mustExist = false)
         files.atomicMove(staging, destination)
         try {
-            publish(listOf(entry) + current.filterNot { it.id == entry.id })
+            publish(current.copy(books = listOf(entry) + current.books.filterNot { it.id == entry.id }))
         } catch (error: Exception) {
             files.deleteRecursively(destination, mustExist = false)
             throw error
         }
     }
 
-    private fun publish(entries: List<BookEntry>) {
+    /** 已有条目只补原书，旧封面不覆盖；发布失败时恢复原来的历史状态。 */
+    private suspend fun restore(staging: Path, entry: BookEntry, current: LibrarySnapshot): BookEntry = withContext(NonCancellable) {
+        val destination = directory / entry.id
+        val source = bookPath(entry)
+        val cover = destination / "cover"
+        val hadSource = files.exists(source)
+        val hadCover = files.exists(cover)
+        var addedCover = false
+        files.createDirectories(destination)
+        try {
+            files.atomicMove(staging / "source.epub", source)
+            if (!hadCover && files.exists(staging / "cover")) {
+                files.atomicMove(staging / "cover", cover)
+                addedCover = true
+            }
+            val restored = entry.copy(hasCover = hadCover || addedCover)
+            publish(current.copy(books = current.books.map { if (it.id == entry.id) restored else it }))
+            pendingRemovalIds = pendingRemovalIds - entry.id
+            restored
+        } catch (error: Exception) {
+            if (!hadSource) files.delete(source, mustExist = false)
+            if (addedCover) files.delete(cover, mustExist = false)
+            throw error
+        }
+    }
+
+    private fun publish(snapshot: LibrarySnapshot) {
         val temporary = directory / "index.xml.tmp"
         try {
-            files.write(temporary) { writeUtf8(libraryIndex(entries)) }
+            files.write(temporary) { writeUtf8(libraryIndex(snapshot)) }
             files.atomicMove(temporary, directory / "index.xml")
-            cached = entries
+            cached = snapshot
         } finally {
             files.delete(temporary, mustExist = false)
         }
     }
 }
 
-private fun parseLibraryIndex(xml: String): List<BookEntry> {
+private fun requireActiveBooks(snapshot: LibrarySnapshot, ids: Set<String>) {
+    val active = snapshot.books.filter { it.removedAt == null }.map { it.id }.toSet()
+    if (!active.containsAll(ids)) throw ShelfGroupException("书籍不存在")
+}
+
+private fun groupName(name: String, groups: List<ShelfGroup>, exceptId: String? = null): String {
+    val normalized = name.trim()
+    if (normalized.isEmpty()) throw ShelfGroupException("分组名称不能为空")
+    if (groups.any { it.id != exceptId && it.name == normalized }) throw ShelfGroupException("分组名称已存在")
+    return normalized
+}
+
+private fun parseLibraryIndex(xml: String): LibrarySnapshot {
     val document = Parser.xmlParser().setTrackPosition(true).parseInput(xml, "")
     val root = document.children().singleOrNull()
-    if (root == null || root.normalName() != "library" || root.attr("version") != "1" || !root.isExplicitlyClosedTree(xml)) {
+    if (root == null || root.normalName() != "library" || root.attr("version") !in setOf("1", "2", "3", "4") || !root.isExplicitlyClosedTree(xml)) {
         throw IOException("书库索引损坏或版本不受支持")
     }
     val ids = mutableSetOf<String>()
-    return root.children().map { element ->
+    val version = root.attr("version").toInt()
+    val settings = root.children().filter { it.normalName() == "shelf" }
+    val allowed = setOfNotNull("book", "shelf".takeIf { version >= 2 }, "group".takeIf { version >= 3 })
+    if (settings.size > 1 || root.children().any { it.normalName() !in allowed }) {
+        throw IOException("书库索引结构损坏")
+    }
+    val groups = parseGroups(root)
+    val books = root.children().filter { it.normalName() == "book" }.map { parseBook(it, ids, version) }
+    if (books.any { book -> book.groupId != null && groups.none { it.id == book.groupId } }) throw IOException("书籍分组不存在")
+    return LibrarySnapshot(books, settings.singleOrNull()?.let { parsePreferences(it, version) } ?: ShelfPreferences(), groups)
+}
+
+private fun parseGroups(root: Element): List<ShelfGroup> {
+    val ids = mutableSetOf<String>()
+    val names = mutableSetOf<String>()
+    return root.children().filter { it.normalName() == "group" }.map { element ->
         val id = element.attr("id")
-        val title = element.children().firstOrNull { it.normalName() == "title" }?.wholeText()
-        val author = element.children().firstOrNull { it.normalName() == "author" }?.wholeText()
-        if (element.normalName() != "book" || !id.matches(Regex("[0-9a-f]{64}")) || !ids.add(id) || title.isNullOrBlank() || author == null) {
-            throw IOException("书库条目损坏")
+        val name = element.children().singleOrNull { it.normalName() == "name" }?.wholeText()?.trim()
+        val createdAt = element.attr("createdAt").toLongOrNull()
+        if (!id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) || !ids.add(id) || name.isNullOrEmpty() || !names.add(name) || createdAt == null) {
+            throw IOException("书架分组损坏")
         }
-        BookEntry(id, title, author, element.attr("cover") == "true",
-            element.children().firstOrNull { it.normalName() == "cfi" }?.wholeText()?.takeIf(String::isNotBlank))
+        ShelfGroup(id, name, createdAt)
     }
 }
 
-private fun libraryIndex(entries: List<BookEntry>): String = buildString {
-    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><library version=\"1\">")
-    for (book in entries) {
-        append("<book id=\"").append(book.id).append("\" cover=\"").append(book.hasCover).append("\">")
-        append("<title>").append(book.title.xmlText()).append("</title><author>").append(book.author.xmlText()).append("</author>")
-        book.cfi?.let { append("<cfi>").append(it.xmlText()).append("</cfi>") }
-        append("</book>")
+private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): BookEntry {
+    val id = element.attr("id")
+    val title = element.children().firstOrNull { it.normalName() == "title" }?.wholeText()
+    val author = element.children().firstOrNull { it.normalName() == "author" }?.wholeText()
+    if (!id.matches(Regex("[0-9a-f]{64}")) || !ids.add(id) || title.isNullOrBlank() || author == null) {
+        throw IOException("书库条目损坏")
     }
+    return BookEntry(id, title, author, element.attr("cover") == "true",
+        element.children().firstOrNull { it.normalName() == "cfi" }?.wholeText()?.takeIf(String::isNotBlank),
+        addedAt = if (version >= 2) element.optionalTime("addedAt") else null,
+        lastReadAt = if (version >= 2) element.optionalTime("lastReadAt") else null,
+        groupId = if (version >= 3) element.attr("group").takeIf(String::isNotEmpty) else null,
+        removedAt = if (version >= 4) element.optionalTime("removedAt") else null)
+}
+
+private fun Element.optionalTime(name: String): Long? {
+    if (!hasAttr(name)) return null
+    return attr(name).toLongOrNull() ?: throw IOException("书库时间损坏")
+}
+
+private fun parsePreferences(element: Element, version: Int): ShelfPreferences {
+    if (element.children().any { it.normalName() != "pin" && !(version >= 3 && it.normalName() == "group-ref") }) {
+        throw IOException("书架设置损坏")
+    }
+    return ShelfPreferences(
+        sort = ShelfSort.fromValue(element.attr("sort")),
+        newBooksFirst = element.booleanAttribute("newBooksFirst"),
+        grid = element.booleanAttribute("grid"),
+        showTitles = element.booleanAttribute("showTitles"),
+        pinnedIds = element.children().filter { it.normalName() == "pin" }.map { it.wholeText() }.distinct(),
+        groupOrder = element.children().filter { it.normalName() == "group-ref" }.map { it.wholeText() }.distinct(),
+    )
+}
+
+private fun Element.booleanAttribute(name: String): Boolean =
+    if (!hasAttr(name)) true else attr(name).toBooleanStrictOrNull() ?: throw IOException("书架设置损坏")
+
+private fun libraryIndex(snapshot: LibrarySnapshot): String = buildString {
+    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><library version=\"4\">")
+    snapshot.books.forEach { appendBook(it) }
+    snapshot.groups.forEach { group ->
+        append("<group id=\"").append(group.id).append("\" createdAt=\"").append(group.createdAt).append("\"><name>")
+        append(group.name.xmlText()).append("</name></group>")
+    }
+    val preferences = snapshot.preferences
+    append("<shelf sort=\"").append(preferences.sort.value)
+    append("\" newBooksFirst=\"").append(preferences.newBooksFirst)
+    append("\" grid=\"").append(preferences.grid).append("\" showTitles=\"").append(preferences.showTitles).append("\">")
+    preferences.pinnedIds.forEach { append("<pin>").append(it.xmlText()).append("</pin>") }
+    preferences.groupOrder.forEach { append("<group-ref>").append(it.xmlText()).append("</group-ref>") }
+    append("</shelf>")
     append("</library>")
+}
+
+private fun StringBuilder.appendBook(book: BookEntry) {
+    append("<book id=\"").append(book.id).append("\" cover=\"").append(book.hasCover).append('"')
+    book.addedAt?.let { append(" addedAt=\"").append(it).append('"') }
+    book.lastReadAt?.let { append(" lastReadAt=\"").append(it).append('"') }
+    book.groupId?.let { append(" group=\"").append(it).append('"') }
+    book.removedAt?.let { append(" removedAt=\"").append(it).append('"') }
+    append('>')
+    append("<title>").append(book.title.xmlText()).append("</title><author>").append(book.author.xmlText()).append("</author>")
+    book.cfi?.let { append("<cfi>").append(it.xmlText()).append("</cfi>") }
+    append("</book>")
 }
 
 private fun String.xmlText(): String = replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

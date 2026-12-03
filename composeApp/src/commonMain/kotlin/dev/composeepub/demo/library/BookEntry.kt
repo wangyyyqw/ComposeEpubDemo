@@ -7,4 +7,12 @@ internal data class BookEntry(
     val author: String,
     val hasCover: Boolean,
     val cfi: String? = null,
+    /** UTC 毫秒；v1 索引没有历史时间，迁移后继续保留 null。 */
+    val addedAt: Long? = null,
+    val lastReadAt: Long? = null,
+    val groupId: String? = null,
+    /** 软移除时间；保留身份、封面和阅读数据，重导入同 SHA 原书时清空。 */
+    val removedAt: Long? = null,
 )
+
+internal data class BookRemovalResult(val removedIds: Set<String>, val cleanupPendingIds: Set<String>)

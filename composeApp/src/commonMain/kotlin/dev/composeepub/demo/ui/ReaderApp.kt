@@ -2,18 +2,12 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,23 +18,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.LibraryStore
+import dev.composeepub.demo.library.ShelfPreferences
+import dev.composeepub.demo.library.ShelfGroupException
+import dev.composeepub.demo.library.shelfGroupIds
+import dev.composeepub.demo.library.projectShelf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,6 +44,20 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
 
 data class PickedBook(val path: Path, val displayName: String = path.name, val cleanup: () -> Unit = {})
 
@@ -81,7 +85,7 @@ fun ReaderApp(
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
-    onBack?.invoke(session != null || picker.shelf.loading != null, picker::leave)
+    onBack?.invoke(session != null || picker.shelf.loading != null || picker.shelf.selection.active, picker::leave)
 
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
@@ -91,10 +95,16 @@ fun ReaderApp(
             if (session == null) {
                 BookshelfScreen(
                     picker.shelf,
-                    onImport = { picker.importBook(pickBook) },
-                    onOpen = { picker.open(it, fontPlatform) },
-                    onRetry = picker::loadLibrary,
-                    onCancel = picker::leave,
+                    BookshelfActions(
+                        onImport = { picker.importBook(pickBook) },
+                        onOpen = { picker.open(it, fontPlatform) },
+                        onRetry = picker::loadLibrary,
+                        onCancel = picker::leave,
+                        onPreferencesChange = picker::changePreferences,
+                    ),
+                    onQueryChange = picker::search,
+                    groups = ShelfGroupActions(picker::selectGroup, picker::saveGroup, picker::deleteGroup, picker::moveBooks, picker::reorderGroups),
+                    selection = ShelfSelectionActions(picker::toggleSelection, picker::selectAll, picker::removeSelected),
                 )
             } else {
                 ReadingScreen(session, picker::leave)
@@ -123,14 +133,79 @@ private class ReaderPicker(
     fun importBook(pickBook: suspend () -> PickedBook?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {
         val selected = pickBook() ?: return@run
         try {
-            library.importBook(selected.path, selected.displayName, selected.cleanup)
+            val entry = library.importBook(selected.path, selected.displayName, selected.cleanup)
+            if (shelf.books.none { it.id == entry.id }) shelf = shelf.copy(query = "", activeGroupId = entry.groupId)
         } finally {
             withContext(NonCancellable) { refresh() }
         }
     }
 
-    fun open(entry: BookEntry, fontPlatform: ReaderFontPlatform) = run("正在打开 EPUB…", "无法打开 EPUB，请检查书籍文件后重试。") {
-        read(entry, fontPlatform)
+    fun open(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
+        if (shelf.loading != null) return
+        if (shelf.selection.active) shelf = shelf.copy(selection = shelf.selection.toggle(entry.id))
+        else run("正在打开 EPUB…", "无法打开 EPUB，请检查书籍文件后重试。") { read(entry, fontPlatform) }
+    }
+
+    fun changePreferences(change: (ShelfPreferences) -> ShelfPreferences) = run("正在保存书架设置…", "书架设置保存失败，请检查设备存储空间。") {
+        try {
+            library.updatePreferences(change)
+        } finally {
+            // 原子替换已完成后才收到取消时，仍以已发布快照更新界面。
+            withContext(NonCancellable) { shelf = shelf.copy(preferences = library.snapshot().preferences) }
+        }
+    }
+
+    fun search(query: String) { shelf = shelf.copy(query = query) }
+
+    fun selectGroup(id: String?) { shelf = shelf.copy(activeGroupId = id) }
+
+    fun toggleSelection() {
+        if (shelf.loading == null) shelf = shelf.copy(selection = shelf.selection.toggleMode())
+    }
+
+    fun selectAll() {
+        if (shelf.loading != null) return
+        val visible = projectShelf(shelf.books, shelf.preferences, shelf.query, shelf.activeGroupId)
+        shelf = shelf.copy(selection = shelf.selection.toggleAll(visible))
+    }
+
+    fun removeSelected(onRemoved: () -> Unit) = run("正在移除书籍…", "书籍移除失败，请检查设备存储空间。") {
+        try {
+            library.removeBooks(shelf.selection.ids)
+            shelf = shelf.copy(selection = ShelfSelection())
+            onRemoved()
+        } finally {
+            withContext(NonCancellable) { refresh() }
+        }
+    }
+
+    fun saveGroup(id: String?, name: String, bookIds: Set<String>, onSaved: () -> Unit) = groupEdit {
+        if (id == null) {
+            val group = library.createGroup(name, bookIds)
+            shelf = shelf.copy(activeGroupId = group.id, query = "", selection = ShelfSelection())
+        } else library.renameGroup(id, name)
+        onSaved()
+    }
+
+    fun deleteGroup(id: String, onDeleted: () -> Unit) = groupEdit {
+        library.deleteGroup(id)
+        onDeleted()
+    }
+
+    fun moveBooks(ids: Set<String>, groupId: String?, onMoved: () -> Unit) = groupEdit {
+        library.moveBooks(ids, groupId)
+        shelf = shelf.copy(activeGroupId = groupId, query = "", selection = ShelfSelection())
+        onMoved()
+    }
+
+    fun reorderGroups(ids: List<String>) = groupEdit { library.setGroupOrder(ids) }
+
+    private fun groupEdit(action: suspend () -> Unit) = run("正在保存分组…", "分组保存失败，请检查设备存储空间。") {
+        try {
+            action()
+        } finally {
+            withContext(NonCancellable) { refresh() }
+        }
     }
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
@@ -142,9 +217,9 @@ private class ReaderPicker(
                 action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 ensureActive()
-                shelf = shelf.copy(error = failure)
+                shelf = shelf.copy(error = if (error is ShelfGroupException) error.message else failure)
             } finally {
                 session = null
                 shelf = shelf.copy(loading = null)
@@ -155,7 +230,11 @@ private class ReaderPicker(
     }
 
     fun leave() {
-        val job = operation ?: return
+        val job = operation
+        if (job == null) {
+            if (shelf.selection.active) shelf = shelf.copy(selection = ShelfSelection())
+            return
+        }
         val reading = session != null
         session = null
         shelf = shelf.copy(loading = if (reading) "正在关闭 EPUB…" else "正在取消…")
@@ -163,7 +242,8 @@ private class ReaderPicker(
     }
 
     private suspend fun refresh() {
-        val books = library.books()
+        val snapshot = library.snapshot()
+        val books = snapshot.books.filter { it.removedAt == null }
         val covers = withContext(Dispatchers.IO) {
             buildMap {
                 for (book in books) {
@@ -176,20 +256,23 @@ private class ReaderPicker(
                 }
             }
         }
-        shelf = shelf.copy(books = books, covers = covers)
+        val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
+        val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
+        shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
+            activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
     }
 
-    private fun savePosition(entry: BookEntry, cfi: String) {
+    private fun savePosition(entry: BookEntry, cfi: String, markRead: Boolean) {
         val previous = progressSave
         progressSave = scope.launch {
             previous?.join()
-            persistPosition(entry.id, cfi)
+            persistPosition(entry.id, cfi, markRead)
         }
     }
 
-    private suspend fun persistPosition(id: String, cfi: String) {
+    private suspend fun persistPosition(id: String, cfi: String, markRead: Boolean = false) {
         try {
-            library.saveProgress(id, cfi)
+            library.saveProgress(id, cfi, markRead)
             shelf = shelf.copy(books = library.books())
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -203,19 +286,24 @@ private class ReaderPicker(
         val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
         var opened: EpubBook? = null
         var reader: ReaderSession? = null
+        var firstPosition = true
         try {
             val book = withContext(Dispatchers.IO) { EpubBook.open(library.bookPath(entry)).also { opened = it } }
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             coroutineScope {
                 reader = ReaderSession(book, decodeImage, fonts, fontResolver, this,
-                    initialCfi = entry.cfi, onPositionChanged = { savePosition(entry, it) })
+                    initialCfi = entry.cfi, onPositionChanged = {
+                        val markRead = firstPosition
+                        firstPosition = false
+                        savePosition(entry, it, markRead)
+                    })
                 session = reader
                 awaitCancellation()
             }
         } finally {
             withContext(NonCancellable) {
                 progressSave?.join()
-                reader?.currentCfi?.let { persistPosition(entry.id, it) }
+                reader?.currentCfi?.let { persistPosition(entry.id, it, markRead = true) }
             }
             withContext(NonCancellable + Dispatchers.IO) {
                 try {
