@@ -42,6 +42,7 @@ internal class ParagraphLayout(
     private val fontFamilyFor: (List<String>) -> FontFamily?,
 ) {
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
+    private val justification = CjkJustification(measurer)
 
     fun span(css: CssStyle, background: UInt?) = InlineStyle(
         css.toSpanStyle(background, family(css)), css.lineHeight,
@@ -76,7 +77,7 @@ internal class ParagraphLayout(
         )
         val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges)
-        return LineSources(paragraph, cfi, metrics).lines(result, left)
+        return justification.apply(LineSources(paragraph, cfi, metrics).lines(result, left), css, width)
     }
 }
 
@@ -214,7 +215,7 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
     )
 }
 
-private fun TextLayoutResult.lineRect(index: Int, x: Float): Rect {
+internal fun TextLayoutResult.lineRect(index: Int, x: Float): Rect {
     val start = getLineStart(index)
     val end = getLineEnd(index, visibleEnd = true)
     var left = Float.POSITIVE_INFINITY
