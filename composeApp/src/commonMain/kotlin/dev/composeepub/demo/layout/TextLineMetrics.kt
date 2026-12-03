@@ -60,12 +60,13 @@ internal class TextLineMetrics(
         line: ReaderLine,
         runs: List<AnnotatedString.Range<InlineStyle>>,
         images: List<MeasuredInlineImage>,
+        hasRuby: Boolean,
     ): LineBox {
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         var used = strut
         var content = FontExtents(0f, 0f)
-        var canTrim = trimTextEdges && (start until end).any { text.text[it] != '\uFFFC' && !text.text[it].isWhitespace() }
+        var canTrim = trimTextEdges && !hasRuby && (start until end).any { text.text[it] != '\uFFFC' && !text.text[it].isWhitespace() }
         for (run in runs) {
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)

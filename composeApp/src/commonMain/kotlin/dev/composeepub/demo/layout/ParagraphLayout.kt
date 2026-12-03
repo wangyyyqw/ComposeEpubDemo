@@ -158,7 +158,12 @@ private class LineSources(
         )
         val sourceText = paragraph.sourceText.substring(offset - paragraph.firstOffset, endOffset - paragraph.firstOffset)
         offset = endOffset
-        val box = metrics.box(line, stylesInLine(start, end), images)
+        // 续行可能没有注音绘制对象，裁边资格仍须检查原始基文范围。
+        val hasRuby = paragraph.rubies.any {
+            checkCancellation()
+            it.end > start && it.start < end
+        }
+        val box = metrics.box(line, stylesInLine(start, end), images, hasRuby)
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box)
     }
 
