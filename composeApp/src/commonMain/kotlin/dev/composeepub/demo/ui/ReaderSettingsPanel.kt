@@ -51,7 +51,9 @@ internal fun ReaderSettingsPanel(
         HorizontalDivider()
         Text("正文边距", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         ReaderMarginSliders(draft, { draft = it }, commit, enabled)
-        TextButton(onClick = { draft = ReaderPreferences(); onChange(draft) }, enabled = enabled) { Text("恢复默认排版") }
+        TextButton(onClick = { draft = draft.resetTypography(); onChange(draft) }, enabled = enabled) { Text("恢复默认排版") }
+        HorizontalDivider()
+        ReaderAppearancePanel(draft.appearance, { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
     }
 }
 

@@ -22,6 +22,7 @@ internal class PageComposer(
     private val height: Int,
     private val cfi: ChapterCfiIndex,
     private val trimTextEdges: Boolean,
+    val authorPageBackground: Color? = null,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -274,6 +275,7 @@ internal class PageComposer(
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
+            authorPageBackground,
         )
         draft = PageDraft(offset)
         used = 0f

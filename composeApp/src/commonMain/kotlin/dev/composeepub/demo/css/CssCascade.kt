@@ -51,6 +51,11 @@ internal class CssCascade {
         return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author && winner.locallyScoped
     }
 
+    fun hasExplicitColorWinner(): Boolean {
+        val winner = winningCandidate(Color, null) ?: return false
+        return winner.origin != CssOrigin.UserAgent && !winner.declaration.inherits(Color)
+    }
+
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
@@ -95,6 +100,7 @@ internal class CssStyleComputer(
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             color = color,
+            hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),
             fontSize = fontSize,
             fontWeight = fontWeight(),

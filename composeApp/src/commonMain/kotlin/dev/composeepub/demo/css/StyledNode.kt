@@ -61,6 +61,8 @@ data class CssStyle(
     val maxHeight: CssLength? = null,
     /** 组内放得下一整页时，分页器应尽量保持元素完整。 */
     val breakInsideAvoid: Boolean = false,
+    /** 真正获胜的非 UA 文字色沿祖先链保留，供绘制主题判断；不参与几何。 */
+    val hasExplicitTextColor: Boolean = false,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

@@ -73,7 +73,7 @@ internal fun ReadingScreenWithMenu(
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
     bookmarks: ReaderBookmarkController? = null,
     search: ReaderSearchController? = null,
-) {
+) = ReaderAppearanceTheme(settings.preferences.appearance) {
     val scope = rememberCoroutineScope()
     val turn = remember(reader, scope) { PageTurn(reader, scope) }
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
@@ -320,7 +320,7 @@ private fun NavigationFailure(state: ReaderNavigationState, actions: ReaderMenuA
 
 @Composable
 private fun NavigationLoading(cancel: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(ReaderPaperColor.copy(alpha = 0.9f)).consumeReaderTouches(),
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)).consumeReaderTouches(),
         contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             ReaderNotice("正在跳转…")

@@ -27,6 +27,8 @@ class ReaderPage internal constructor(
     internal val backgrounds: List<ReaderBackground>,
     internal val textSlices: List<ReaderTextSlice>,
     internal val borders: List<ReaderBorder> = emptyList(),
+    /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
+    internal val authorPageBackground: Color? = null,
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -100,26 +102,29 @@ internal data class ReaderTextSlice(
 )
 
 /** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
-fun DrawScope.drawReaderPage(page: ReaderPage) {
+fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
+
+internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?, paintAuthorBackground: Boolean = true) {
     clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+        if (paintAuthorBackground) page.authorPageBackground?.let { drawRect(it, size = androidx.compose.ui.geometry.Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) }
         for (background in page.backgrounds) {
             drawRect(background.color, background.rect.topLeft, background.rect.size)
         }
         for (border in page.borders) drawReaderBorder(border)
         for (slice in page.textSlices) {
             clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
-                drawText(slice.layout, topLeft = slice.origin)
+                drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
             }
         }
-        for (image in page.images) drawReaderImage(image)
+        for (image in page.images) drawReaderImage(image, paint?.palette)
     }
 }
 
-private fun DrawScope.drawReaderImage(image: ReaderImage) {
+private fun DrawScope.drawReaderImage(image: ReaderImage, palette: ReaderPaintPalette?) {
     val rect = image.rect
     val bitmap = image.bitmap
     if (bitmap == null) {
-        drawRect(Color(0x18000000), rect.topLeft, rect.size)
+        drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
     } else {
         withTransform({
             translate(rect.left, rect.top)

@@ -170,6 +170,61 @@ class ReaderPreferencesTest {
         }
     }
 
+    @Test
+    fun `主题模式颜色对和转义名称在旧v1格式完整往返`() = withDirectory { directory ->
+        val theme = ReaderColorTheme("custom:night", "纸 & \"墨\" <夜>", 0xFF10151Fu, 0xFFE7E1D7u)
+        val appearance = ReaderAppearance().saveCustom(theme, false)
+        val preferences = ReaderPreferences(appearance = appearance)
+        val store = ReaderPreferencesStore(directory)
+        store.save(preferences)
+        assertEquals(ReaderPreferencesSnapshot(preferences), ReaderPreferencesStore(directory).load())
+        val xml = FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() }
+        assertTrue(xml.contains("version=\"1\""))
+        assertTrue(xml.contains("&amp;"))
+        assertTrue(xml.contains("&quot;"))
+    }
+
+    @Test
+    fun `旧v1无外观读冻结默认且主题损坏不静默重写`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        FileSystem.SYSTEM.write(path) { writeUtf8(preferencesXml()) }
+        assertEquals(ReaderAppearance(), ReaderPreferencesStore(directory).load().preferences.appearance)
+        assertEquals(preferencesXml(), FileSystem.SYSTEM.read(path) { readUtf8() })
+        val valid = """<appearance mode="system" theme="white" day="white" night="black"/>"""
+        val custom = """<theme id="custom:a" name="甲" background="#FFFFFFFF" text="#FF222222"/>"""
+        val bad = listOf(valid.replace("system", "unknown"), valid.replace("theme=\"white\"", "theme=\"missing\""),
+            valid.replace("day=\"white\"", "day=\"black\""), valid.replace("/>", ">$custom$custom</appearance>"),
+            valid.replace("/>", ">${custom.replace("#FFFFFFFF", "#XYZ")}</appearance>"))
+        for (appearance in bad) {
+            val xml = preferencesXml().replace("/>", ">$appearance</reader-preferences>")
+            FileSystem.SYSTEM.write(path) { writeUtf8(xml) }
+            val snapshot = ReaderPreferencesStore(directory).load()
+            assertNotNull(snapshot.error)
+            assertEquals(ReaderPreferences(), snapshot.preferences)
+            assertEquals(xml, FileSystem.SYSTEM.read(path) { readUtf8() })
+        }
+    }
+
+    @Test
+    fun `外观原子提交失败不发布主题选择或覆盖原文件`() = withDirectory { directory ->
+        var fail = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (fail) throw IOException("模拟原子替换失败")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = ReaderPreferencesStore(directory, files)
+        val before = ReaderPreferences(appearance = ReaderAppearance().select("sepia", false))
+        store.save(before)
+        val original = FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() }
+        fail = true
+        assertFailsWith<IOException> { store.save(before.copy(appearance = before.appearance.select("warm", false))) }
+        assertEquals(ReaderPreferencesSnapshot(before), store.load())
+        assertEquals(original, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+        assertFalse(FileSystem.SYSTEM.exists(directory / "reader-preferences.xml.tmp"))
+    }
+
     private fun withDirectory(test: suspend kotlinx.coroutines.CoroutineScope.(Path) -> Unit) = runBlocking {
         val directory = Files.createTempDirectory("reader-preferences-test-").toString().toPath()
         try { test(directory) } finally { FileSystem.SYSTEM.deleteRecursively(directory) }

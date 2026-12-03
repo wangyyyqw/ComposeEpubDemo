@@ -45,14 +45,16 @@ fun paginateChapter(
 ): List<ReaderPage> {
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
-    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges)
+    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
+        styledRoot.authorBodyBackground()?.let { Color(it.toInt()) })
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images).block(styledRoot, rootBox)
     return pages.finish()
 }
 
-internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean)
+internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
+    val paintBackground: UInt? = null)
 
 private class ChapterFlow(
     private val pages: PageComposer,
@@ -74,7 +76,7 @@ private class ChapterFlow(
         val box = BlockBox(node, parent, image)
         val visible = style.visibility == CssVisibility.Visible
         val band = PageBand(
-            style.backgroundColor?.takeIf { visible }?.let { Color(it.toInt()) },
+            style.backgroundColor?.takeIf { visible && !(node.tag == "body" && pages.authorPageBackground != null) }?.let { Color(it.toInt()) },
             box.borderLeft, box.borderWidth, style.border.takeIf { visible },
         )
         val start = pages.beginBlock(band, box.insetTop)
@@ -96,7 +98,7 @@ private class ChapterFlow(
         fun visit(node: StyledNode, owner: StyledElement, background: UInt?, last: Boolean) {
             when (node) {
                 is StyledText -> inline().addText(
-                    node.text, paragraphs.span(owner.style, background), owner.style.whiteSpace, node.sourcePath,
+                    node.text, paragraphs.span(owner.style, background, box.paintBackground), owner.style.whiteSpace, node.sourcePath,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, last)
             }
@@ -118,7 +120,7 @@ private class ChapterFlow(
             if (style.display == CssDisplay.None) return
             val background = style.backgroundColor ?: inheritedBackground
             when {
-                node.tag == "br" -> inline().addBreak(paragraphs.span(style, background), node.sourcePath)
+                node.tag == "br" -> inline().addBreak(paragraphs.span(style, background, box.paintBackground), node.sourcePath)
                 style.display != CssDisplay.Inline && style.display != CssDisplay.InlineBlock -> {
                     flush()
                     block(node, box, if (last) trailing else 0f)
@@ -126,7 +128,7 @@ private class ChapterFlow(
                 node.isImage() -> {
                     val image = images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
-                        inline().addImage(image, paragraphs.span(style, background), node.sourcePath, style.imageAlignment(parent))
+                        inline().addImage(image, paragraphs.span(style, background, box.paintBackground), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
                 else -> {
@@ -146,6 +148,14 @@ private fun StyledElement.lastFlowChild(): Int = children.indexOfLast { child ->
         is StyledText -> style.whiteSpace != CssWhiteSpace.Normal && style.whiteSpace != CssWhiteSpace.NoWrap ||
             child.text.any { it != ' ' && it != '\t' && it != '\n' && it != '\r' && it != '\u000C' }
     }
+}
+
+private fun StyledElement.authorBodyBackground(): UInt? {
+    if (style.display == CssDisplay.None) return null
+    if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
+        return style.backgroundColor?.takeIf { it shr 24 != 0u && style.visibility == CssVisibility.Visible }
+    }
+    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorBodyBackground() }
 }
 
 private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
@@ -178,6 +188,7 @@ private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImag
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
         parent.trimTextEdges && style.allowsTextEdgeTrim() && style.border.horizontal + style.border.vertical == 0f &&
             style.minHeight == null && style.maxHeight == null,
+        readerPaintBackground(parent.paintBackground, style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible }),
     )
 
     fun resolveHeight(measured: Float): Float = if (replaced) measured else

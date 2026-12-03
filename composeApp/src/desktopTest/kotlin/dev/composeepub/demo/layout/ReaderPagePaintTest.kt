@@ -1,0 +1,197 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
+import dev.composeepub.demo.position.hitTest
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class ReaderPagePaintTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val night = ReaderPaintPalette(Color.Black, Color(0xFFBABDB7))
+
+    @Test
+    fun `真实重测改变字形像素且原页来源几何命中不变`() {
+        val chapter = chapter("", paragraph(EpubText("ABCD")))
+        val page = pages(chapter).single()
+        val original = page.textSlices.single().layout
+        val before = page.lines.map { it.rect to it.baseline }
+        val paint = prepareReaderPagePaint(page, night)
+        val painted = paint.layoutFor(original)
+        assertNotSame(original.multiParagraph, painted.multiParagraph)
+        assertGeometry(original, painted)
+        assertEquals(before, page.lines.map { it.rect to it.baseline })
+        assertEquals("ABCD", page.sourceText)
+        assertTrue(pixels(paint(page, paint), Color(0xFFE6E6E6)) > 0)
+        val index = ChapterCfiIndex(chapter)
+        for (offset in page.sourceText.indices) {
+            val rect = page.boundsForRange(offset, offset + 1).single()
+            assertEquals(offset, assertNotNull(page.hitTest(rect.center, index)).offset)
+        }
+        assertNotNull(index.resolve(assertNotNull(page.firstCfi)))
+        assertNotNull(index.resolve(assertNotNull(page.endCfi)))
+    }
+
+    @Test
+    fun `显式红色保留同底色兜底透明和隐藏文字不复活`() {
+        val chapter = chapter("", paragraph(span("color: red", "R"), span("color: black", "B"),
+            span("color: transparent", "T"), span("visibility: hidden", "H")))
+        val page = pages(chapter).single()
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        assertTrue(pixels(image, Color.Red) > 0)
+        assertTrue(pixels(image, Color(0xFFE6E6E6)) > 0)
+        for (offset in 2..3) {
+            val rect = page.boundsForRange(offset, offset + 1).single()
+            for (y in rect.top.toInt() until rect.bottom.toInt()) {
+                for (x in rect.left.toInt() until rect.right.toInt()) assertEquals(Color.Black.toArgb(), image.getRGB(x, y))
+            }
+        }
+        for (layout in page.textSlices.map { it.layout }) assertGeometry(layout, prepareReaderPagePaint(page, night).layoutFor(layout))
+    }
+
+    @Test
+    fun `真实body页底启用显式色保留块背景与用户纸底不能冒充`() {
+        val body = chapter("body { background: black }", paragraph(span("color: black", "B")))
+        val page = pages(body).single()
+        assertEquals(Color.Black, page.authorPageBackground)
+        val palette = ReaderPaintPalette(Color.White, Color(0xFFCCCCCC))
+        val bodyPaint = prepareReaderPagePaint(page, palette)
+        assertSame(page.textSlices.single().layout, bodyPaint.layoutFor(page.textSlices.single().layout))
+        assertEquals(0, pixels(paint(page, bodyPaint), palette.text))
+        val block = pages(chapter("p { background: black }", paragraph(span("color: black", "B")))).single()
+        assertNull(block.authorPageBackground)
+        assertTrue(pixels(paint(block, prepareReaderPagePaint(block, palette)), Color(0xFFE6E6E6)) > 0)
+        val plain = pages(chapter("", paragraph(EpubText("A")))).single()
+        assertNull(plain.authorPageBackground)
+        assertTrue(pixels(paint(plain, prepareReaderPagePaint(plain, palette)), palette.text) > 0)
+    }
+
+    @Test
+    fun `生成内容跨页切片以及作者浅字暗卡保留有效背景来源`() {
+        val content = EpubText("ABCD ".repeat(30).trimEnd())
+        val chapter = chapter("p::before { content: '引'; color: red } p { background: #111 }", paragraph(content))
+        val bookPages = pages(chapter, height = 64)
+        assertTrue(bookPages.size > 1)
+        assertEquals(content.text, bookPages.joinToString("") { it.sourceText })
+        for (page in bookPages) {
+            val paint = prepareReaderPagePaint(page, night)
+            for (slice in page.textSlices) assertGeometry(slice.layout, paint.layoutFor(slice.layout))
+            assertTrue(pixels(paint(page, paint), Color(0xFFE6E6E6)) > 0)
+        }
+        assertTrue(pixels(paint(bookPages.first(), prepareReaderPagePaint(bookPages.first(), night)), Color.Red) > 0)
+        val card = pages(chapter("p { background: #111; color: white }", paragraph(EpubText("ABC")))).single()
+        assertTrue(pixels(paint(card, prepareReaderPagePaint(card, night)), Color.White) > 0)
+    }
+
+    @Test
+    fun `CJK最终单行参数正负缩进及RTL复杂span逐码元几何严格等值`() {
+        val cases = listOf(
+            "p { text-align: justify; text-indent: 36px }" to paragraph(EpubText("山川一夜落寒雪，石阶前后映晨光。".repeat(4))),
+            "p { text-align: justify; text-indent: -18px }" to paragraph(EpubText("山川一夜落寒雪，石阶前后映晨光。".repeat(4))),
+            "p { direction: rtl; text-align: right }" to paragraph(EpubText("אבג ABC דהו")),
+            "" to paragraph(EpubText("AB "), span("font-weight:bold;font-style:italic", "Bold"), span("vertical-align:super", "2"), EpubText(" 😀C")),
+            "" to paragraph(EpubText("of"), span("color:#24211e", "fi"), EpubText("ce")),
+            "" to paragraph(EpubText("A"), EpubElement("img", mapOf("src" to "marker.png",
+                "style" to "width:22px;height:12px"), emptyList()), EpubText("B")),
+            "p { white-space: pre-wrap }" to paragraph(EpubText("AB  \n\nCD  ")),
+        )
+        for ((css, node) in cases) {
+            for (page in pages(chapter(css, node))) {
+                val paint = prepareReaderPagePaint(page, night)
+                for (slice in page.textSlices) assertGeometry(slice.layout, paint.layoutFor(slice.layout))
+            }
+        }
+    }
+
+    @Test
+    fun `作者底色透明或隐藏不触发整页策略且父背景保持合成`() {
+        for (css in listOf("body { background: transparent }", "body { background: red; visibility: hidden }")) {
+            assertNull(pages(chapter(css, paragraph(EpubText("ABC")))).single().authorPageBackground)
+        }
+        val page = pages(chapter("p { background: blue }", paragraph(span("background: rgba(255,0,0,.5)", "ABC")))).single()
+        val source = ReaderPaintStyle.decode(page.textSlices.single().layout.layoutInput.text
+            .getStringAnnotations(ReaderPaintAnnotation, 0, 1).single().item)
+        assertEquals(readerPaintBackground(0xFF0000FFu, 0x80FF0000u), source.background)
+        assertFalse(source.explicit)
+    }
+
+    private fun assertGeometry(original: TextLayoutResult, painted: TextLayoutResult) {
+        val a = original.layoutInput
+        val b = painted.layoutInput
+        assertEquals(a.text.text, b.text.text)
+        assertEquals(a.style, b.style)
+        assertEquals(a.constraints, b.constraints)
+        assertEquals(a.placeholders, b.placeholders)
+        assertEquals(a.softWrap, b.softWrap)
+        assertEquals(a.maxLines, b.maxLines)
+        assertEquals(a.overflow, b.overflow)
+        assertEquals(a.density, b.density)
+        assertEquals(a.layoutDirection, b.layoutDirection)
+        assertSame(a.fontFamilyResolver, b.fontFamilyResolver)
+        assertEquals(original.size, painted.size)
+        assertEquals(original.placeholderRects, painted.placeholderRects)
+        assertEquals(original.lineCount, painted.lineCount)
+        for (line in 0 until original.lineCount) {
+            assertEquals(original.getLineStart(line), painted.getLineStart(line))
+            assertEquals(original.getLineEnd(line), painted.getLineEnd(line))
+            assertEquals(original.getLineEnd(line, true), painted.getLineEnd(line, true))
+            assertEquals(original.getLineBaseline(line), painted.getLineBaseline(line))
+        }
+        for (offset in a.text.indices) assertEquals(original.getBoundingBox(offset), painted.getBoundingBox(offset), "offset=$offset")
+    }
+
+    private fun pages(chapter: EpubChapter, height: Int = 320) = paginateChapter(
+        chapter, styleChapter(chapter), 240, height, measurer, trimTextEdges = false,
+    )
+
+    private fun chapter(css: String, vararg nodes: EpubNode): EpubChapter {
+        val path = "EPUB/appearance.xhtml"
+        return EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), nodes.toList()))),
+            listOf(EpubStyleSheet(path, "body { margin:0 } p { margin:0; font-size:24px; font-family:monospace; line-height:32px } $css")))
+    }
+
+    private fun paragraph(vararg children: EpubNode) = EpubElement("p", emptyMap(), children.toList())
+    private fun span(style: String, text: String) = EpubElement("span", mapOf("style" to style), listOf(EpubText(text)))
+
+    private fun paint(page: ReaderPage, paint: ReaderPagePaint): BufferedImage =
+        Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
+                drawRect(paint.palette.background)
+                drawReaderPage(page, paint)
+            }
+            surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+
+    private fun pixels(image: BufferedImage, color: Color): Int = (0 until image.height).sumOf { y ->
+        (0 until image.width).count { x -> image.getRGB(x, y) == color.toArgb() }
+    }
+}

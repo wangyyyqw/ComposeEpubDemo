@@ -26,6 +26,7 @@ internal data class ReaderPreferences(
     val lineHeightMultiplier: Float = 1.6f,
     val margins: ReaderContentMargins = ReaderContentMargins(),
     val paragraphSpacingPx: Float = DefaultParagraphSpacing,
+    val appearance: ReaderAppearance = ReaderAppearance(),
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")
@@ -39,6 +40,9 @@ internal data class ReaderPreferences(
         val FontSizeRange = 12f..32f
         val LineHeightRange = 1.2f..3f
     }
+
+    fun resetTypography(): ReaderPreferences = copy(fontSizePx = 17f, lineHeightMultiplier = 1.6f,
+        margins = ReaderContentMargins(), paragraphSpacingPx = DefaultParagraphSpacing)
 }
 
 private fun Float.requireWithin(range: ClosedFloatingPointRange<Float>, label: String) {

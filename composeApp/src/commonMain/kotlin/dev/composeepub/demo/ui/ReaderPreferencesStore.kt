@@ -71,7 +71,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     if (root.attr("version") != "1") throw IOException("阅读设置版本不受支持；原文件已保留。")
     val attributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
     if (root.attributes().asList().map { it.key }.toSet() - "paragraph-spacing" != attributes ||
-        root.children().isNotEmpty() || document.text().isNotBlank()) {
+        root.children().any { it.normalName() != "appearance" } || root.children().size > 1 || document.text().isNotBlank()) {
         throw IOException("阅读设置结构不完整；原文件已保留。")
     }
     return ReaderPreferences(
@@ -80,11 +80,44 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         margins = ReaderContentMargins(root.number("left"), root.number("top"), root.number("right"), root.number("bottom")),
         paragraphSpacingPx = if (root.hasAttr("paragraph-spacing")) root.number("paragraph-spacing")
             else ReaderPreferences.DefaultParagraphSpacing,
+        appearance = root.children().singleOrNull()?.let(::parseAppearance) ?: ReaderAppearance(),
     )
 }
 
 private fun Element.number(name: String): Float = attr(name).toFloatOrNull()
     ?: throw IOException("阅读设置「$name」不是数值；原文件已保留。")
 
-private fun ReaderPreferences.toXml(): String = """<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}"/>
-"""
+private fun parseAppearance(element: Element): ReaderAppearance {
+    element.requireAttributes(setOf("mode", "theme", "day", "night"))
+    if (element.text().isNotBlank()) throw IOException("主题内容无效；原文件已保留。")
+    val mode = ReaderColorMode.entries.firstOrNull { it.name.lowercase() == element.attr("mode") }
+        ?: throw IOException("阅读颜色模式无效；原文件已保留。")
+    val themes = element.children().map { theme ->
+        if (theme.normalName() != "theme" || theme.children().isNotEmpty()) throw IOException("自定义主题结构无效。")
+        theme.requireAttributes(setOf("id", "name", "background", "text"))
+        ReaderColorTheme(theme.attr("id"), theme.attr("name"), theme.color("background"), theme.color("text"))
+    }
+    return ReaderAppearance(mode, element.attr("theme"), element.attr("day"), element.attr("night"), themes)
+}
+
+private fun Element.requireAttributes(expected: Set<String>) {
+    if (attributes().asList().map { it.key }.toSet() != expected) throw IOException("主题属性不完整；原文件已保留。")
+}
+
+private fun Element.color(name: String): UInt {
+    val value = attr(name)
+    if (!value.matches(Regex("#[0-9a-fA-F]{8}"))) throw IOException("主题颜色无效；原文件已保留。")
+    return value.drop(1).toUInt(16)
+}
+
+private fun ReaderPreferences.toXml(): String = buildString {
+    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}">""")
+    append("""<appearance mode="${appearance.mode.name.lowercase()}" theme="${appearance.themeId.xml()}" day="${appearance.dayThemeId.xml()}" night="${appearance.nightThemeId.xml()}">""")
+    for (theme in appearance.customThemes) {
+        append("""<theme id="${theme.id.xml()}" name="${theme.name.xml()}" background="${theme.background.hex()}" text="${theme.text.hex()}"/>""")
+    }
+    append("</appearance></reader-preferences>\n")
+}
+
+private fun String.xml(): String = replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+private fun UInt.hex(): String = "#${toString(16).padStart(8, '0')}"

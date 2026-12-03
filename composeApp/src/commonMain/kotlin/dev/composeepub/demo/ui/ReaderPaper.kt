@@ -3,6 +3,8 @@ package dev.composeepub.demo.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -42,6 +44,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.layout.ReaderPagePaint
+import dev.composeepub.demo.layout.ReaderPaintPalette
+import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 
@@ -81,15 +86,16 @@ internal fun ReaderPaper(
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val paperModifier = modifier.onSizeChanged { paperSize = it }
         .readerInteraction(reader, turn, interaction.enabled) { menuCallback.value() }
-    PaperContent(reader, turn, geometry.contentOrigin, paperModifier)
+    val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
+    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette)
 }
 
 @Composable
-private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, modifier: Modifier) {
+private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, modifier: Modifier, palette: ReaderPaintPalette) {
     Box(
-        modifier.fillMaxSize().background(ReaderPaperColor).border(1.dp, Color(0xFFE3DED1)),
+        modifier.fillMaxSize().background(palette.background).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        ReaderPageCanvas(reader, turn, inset)
+        ReaderPageCanvas(reader, turn, inset, palette)
         ReaderStatus(reader, turn)
     }
 }
@@ -107,7 +113,12 @@ private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, en
     }
 
 @Composable
-private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset) {
+private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette) {
+    val current = reader.currentPage
+    val adjacent = turn.target?.let(reader::pageAt)
+    // 缓存只属于当前/过渡两页；最终 TLR 和 resolver 换代时重新派生真实绘制段落。
+    val currentPaint = remember(current, palette, reader.fontResolver) { current?.let { prepareReaderPagePaint(it, palette) } }
+    val adjacentPaint = remember(adjacent, palette, reader.fontResolver) { adjacent?.let { prepareReaderPagePaint(it, palette) } }
     Canvas(Modifier.fillMaxSize().semantics {
         val lines = reader.currentPage?.lines.orEmpty()
         if (lines.isNotEmpty()) {
@@ -116,14 +127,13 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
             })
         }
     }) {
-        val page = reader.currentPage ?: return@Canvas
+        val page = current ?: return@Canvas
         val shift = turn.offset * size.width
-        val adjacent = turn.target?.let(reader::pageAt)
         clipRect {
-            drawPaperPage(page, shift, inset, reader.searchHighlightRects)
+            drawPaperPage(page, shift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
             if (adjacent != null) {
                 val step = if (shift < 0f) size.width else -size.width
-                drawPaperPage(adjacent, shift + step, inset)
+                drawPaperPage(adjacent, shift + step, inset, checkNotNull(adjacentPaint))
             }
         }
     }
@@ -149,7 +159,7 @@ private fun BoxScope.ReaderStatus(reader: ReaderSession, turn: PageTurn) {
 
 @Composable
 private fun TargetNotice(message: String, modifier: Modifier) {
-    ReaderNotice(message, modifier.padding(8.dp).background(ReaderPaperColor).padding(horizontal = 12.dp, vertical = 6.dp))
+    ReaderNotice(message, modifier.padding(8.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp, vertical = 6.dp))
 }
 
 private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, onOpenMenu: () -> Unit): Modifier =
@@ -190,13 +200,18 @@ internal fun Modifier.consumeReaderTouches(): Modifier = pointerInput(Unit) {
     }
 }
 
-private fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset, highlights: List<Rect> = emptyList()) {
-    // 分页使用密度 1 的逻辑像素，正文与高亮共用同一视口裁剪和一次缩放。
-    translate(shift + inset.x, inset.y) {
-        scale(density, pivot = Offset.Zero) {
-            clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-                drawReaderPage(page)
-                for (rect in highlights) drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), rect.topLeft, rect.size)
+internal fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset, paint: ReaderPagePaint, highlights: List<Rect> = emptyList()) {
+    // 整纸底色先合成一次；真实 body 背景也覆盖正文边距，用户配色不伪装成作者背景。
+    translate(shift) {
+        drawRect(paint.palette.background)
+        page.authorPageBackground?.let { drawRect(it) }
+        translate(inset.x, inset.y) {
+            // 分页使用密度 1 的逻辑像素，正文与搜索高亮共用同一视口裁剪和一次缩放。
+            scale(density, pivot = Offset.Zero) {
+                clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+                    drawReaderPage(page, paint, paintAuthorBackground = false)
+                    for (rect in highlights) drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), rect.topLeft, rect.size)
+                }
             }
         }
     }

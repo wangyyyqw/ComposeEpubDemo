@@ -1,0 +1,81 @@
+package dev.composeepub.demo.ui
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ReaderAppearanceTest {
+    @Test
+    fun `冻结默认跟随系统并保持内置色值和排序`() {
+        val appearance = ReaderAppearance()
+        assertEquals(ReaderColorMode.System, appearance.mode)
+        assertEquals("white", appearance.resolve(false).id)
+        assertEquals("black", appearance.resolve(true).id)
+        assertEquals(listOf("white", "sepia", "pink", "green", "paper", "bamboo", "mist"), ReaderColorThemes.day.map { it.id })
+        assertEquals(listOf("black", "warm", "inkblue", "moss", "plum"), ReaderColorThemes.night.map { it.id })
+        assertEquals(0xFFFDF2E3u, ReaderColorThemes.day[1].background)
+        assertEquals(0xFFBABDB7u, ReaderColorThemes.night[0].text)
+        assertTrue(ReaderColorThemes.day.none { it.isDark })
+        assertTrue(ReaderColorThemes.night.all { it.isDark })
+    }
+
+    @Test
+    fun `同亮度保留系统模式跨亮度切换且日夜分别记忆`() {
+        val appearance = ReaderAppearance().select("sepia", false)
+        assertEquals(ReaderColorMode.System, appearance.mode)
+        assertEquals("black", appearance.resolve(true).id)
+        val night = appearance.select("warm", false)
+        assertEquals(ReaderColorMode.Dark, night.mode)
+        assertEquals("warm", night.resolve(false).id)
+        val day = night.copy(mode = ReaderColorMode.Light)
+        assertEquals("sepia", day.resolve(true).id)
+        assertEquals("warm", day.copy(mode = ReaderColorMode.Dark).resolve(false).id)
+    }
+
+    @Test
+    fun `自定义编辑跨亮度原子修复日夜引用并保持列表追加顺序`() {
+        val first = ReaderColorTheme("custom:first", "浅色", 0xFFFFFFFFu, 0xFF222222u)
+        val second = first.copy(id = "custom:second", name = "第二个")
+        val appearance = ReaderAppearance().saveCustom(first, false).saveCustom(second, false)
+        val dark = appearance.saveCustom(first.copy(background = 0xFF000000u), false)
+        assertEquals(listOf("custom:second", "custom:first"), dark.customThemes.map { it.id })
+        assertEquals("custom:first", dark.nightThemeId)
+        assertEquals("custom:second", dark.dayThemeId)
+        assertEquals(ReaderColorMode.Dark, dark.mode)
+        val light = dark.saveCustom(first, false)
+        assertEquals("black", light.nightThemeId)
+        assertEquals("custom:first", light.dayThemeId)
+        assertEquals(ReaderColorMode.Light, light.mode)
+        assertEquals("white", light.deleteCustom(first.id, false).resolve(false).id)
+    }
+
+    @Test
+    fun `损坏标识引用和重复主题在模型边界拒绝`() {
+        val theme = ReaderColorTheme("custom:a", "甲", 0xFFFFFFFFu, 0xFF333333u)
+        assertFailsWith<IllegalArgumentException> { theme.copy(id = "bad id") }
+        assertFailsWith<IllegalArgumentException> { theme.copy(name = "\n") }
+        assertFailsWith<IllegalArgumentException> { ReaderAppearance(themeId = "missing") }
+        assertFailsWith<IllegalArgumentException> { ReaderAppearance(dayThemeId = "black") }
+        assertFailsWith<IllegalArgumentException> { ReaderAppearance(customThemes = listOf(theme, theme)) }
+        assertFailsWith<IllegalArgumentException> { ReaderAppearance(customThemes = listOf(theme.copy(id = "white"))) }
+        assertEquals(0xFFAABBCCu, parseReaderRgb("#aabbcc"))
+        assertEquals(null, parseReaderRgb("#abc"))
+    }
+
+    @Test
+    fun `排版默认恢复保留外观系统变化不改变CSS与纸面几何`() {
+        val appearance = ReaderAppearance().select("warm", false)
+        val preferences = ReaderPreferences(fontSizePx = 24f, paragraphSpacingPx = 20f, appearance = appearance)
+        assertEquals(ReaderPreferences(appearance = appearance), preferences.resetTypography())
+        val system = preferences.copy(appearance = ReaderAppearance())
+        assertEquals(preferences.readerStyle(), system.readerStyle())
+        assertEquals(preferences.margins, system.margins)
+        val day = system.appearance.resolve(false).materialColors()
+        val night = system.appearance.resolve(true).materialColors()
+        assertFalse(day.surface == night.surface)
+        assertEquals(ReaderColorThemes.day.first().palette.background, day.surface)
+        assertEquals(ReaderColorThemes.night.first().palette.background, night.surface)
+    }
+}

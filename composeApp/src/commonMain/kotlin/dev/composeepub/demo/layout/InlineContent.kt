@@ -29,6 +29,7 @@ internal data class InlineStyle(
     val lineHeight: Float? = null,
     val trimTextEdges: Boolean = true,
     val isImage: Boolean = false,
+    val paint: ReaderPaintStyle? = null,
 )
 
 internal data class InlineParagraph(
@@ -53,6 +54,9 @@ internal class InlineContent(private val firstOffset: Int) {
     private var pendingSpace: PendingSpace? = null
     private var currentStyle: InlineStyle? = null
     private var spanStart = 0
+    private val paintSpans = mutableListOf<AnnotatedString.Range<ReaderPaintStyle>>()
+    private var currentPaint: ReaderPaintStyle? = null
+    private var paintStart = 0
 
     val isEmpty: Boolean get() = text.isEmpty()
 
@@ -98,7 +102,10 @@ internal class InlineContent(private val firstOffset: Int) {
 
     fun finish(): InlineParagraph {
         closeSpan()
-        val measuredText = AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) })
+        closePaint()
+        val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
+        for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
+        val measuredText = builder.toAnnotatedString()
         if (hasSourceText) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans,
         )
@@ -142,10 +149,15 @@ internal class InlineContent(private val firstOffset: Int) {
 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         val index = text.length
-        if (currentStyle != style) {
+        if (!style.sameLayoutStyle(currentStyle)) {
             closeSpan()
             currentStyle = style
             spanStart = index
+        }
+        if (currentPaint != style.paint) {
+            closePaint()
+            currentPaint = style.paint
+            paintStart = index
         }
         text.append(ch)
         if (path == null) return
@@ -165,7 +177,15 @@ internal class InlineContent(private val firstOffset: Int) {
         val style = currentStyle ?: return
         spans += AnnotatedString.Range(style, spanStart, text.length)
     }
+
+    private fun closePaint() {
+        val paint = currentPaint ?: return
+        if (paintStart < text.length) paintSpans += AnnotatedString.Range(paint, paintStart, text.length)
+    }
 }
+
+private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
+    span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage
 
 private class PendingSpace(val style: InlineStyle) {
     val sources = mutableListOf<ReaderSourceAlias>()
