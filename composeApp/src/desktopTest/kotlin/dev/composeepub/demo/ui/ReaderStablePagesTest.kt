@@ -183,6 +183,24 @@ class ReaderStablePagesTest {
     }
 
     @Test
+    fun `首前缀位置回调关书后不扩充已交付页面且归还lease`() = withReader(cancelOnFirstPosition = true) { f ->
+        f.reader.setViewport(IntSize(100, 40), f.measurer)
+        awaitCondition { f.positions.isNotEmpty() }
+        val first = assertNotNull(f.reader.pageAt(PageTarget(0, 0)))
+        val positions = f.positions.toList()
+        f.gate.release.countDown()
+        f.job.join()
+        assertNull(f.reader.currentPage)
+        assertSame(first, f.reader.pageAt(PageTarget(0, 0)))
+        assertNull(f.reader.pageAt(PageTarget(0, 1)), "已取消任务不能扩充旧 Ready 共享的页面列表")
+        assertNull(f.reader.pageAt(PageTarget(0, null)))
+        assertEquals(positions, f.positions)
+        assertEquals(1, positions.size)
+        assertEquals(0, f.active)
+        assertEquals(0, f.duplicateReleases.get())
+    }
+
+    @Test
     fun `搜索跨未发布后页范围随批次补全且成功收层后不重启三秒高亮`() = withReader { f ->
         val query = "Prefix\n" + "后文 abcd ".repeat(100).trimEnd()
         val hit = f.reader.searchChapter(0, query).single()
@@ -215,10 +233,14 @@ class ReaderStablePagesTest {
         } finally { controller.close() }
     }
 
-    private fun withReader(initial: (EpubBook) -> String? = { null }, test: suspend (StableFixture) -> Unit) =
+    private fun withReader(
+        initial: (EpubBook) -> String? = { null },
+        cancelOnFirstPosition: Boolean = false,
+        test: suspend (StableFixture) -> Unit,
+    ) =
         withEpubBook(stableEntries()) { book ->
             runBlocking {
-                val f = StableFixture(book, CoroutineScope(coroutineContext + Job(coroutineContext[Job])), initial(book))
+                val f = StableFixture(book, CoroutineScope(coroutineContext + Job(coroutineContext[Job])), initial(book), cancelOnFirstPosition)
                 try { test(f) }
                 finally {
                     f.gate.release.countDown()
@@ -246,7 +268,7 @@ private class StableGate {
     }
 }
 
-private class StableFixture(val book: EpubBook, val scope: CoroutineScope, initial: String?) {
+private class StableFixture(val book: EpubBook, val scope: CoroutineScope, initial: String?, cancelOnFirstPosition: Boolean) {
     val job = checkNotNull(scope.coroutineContext[Job])
     var gate = StableGate()
         private set
@@ -267,7 +289,7 @@ private class StableFixture(val book: EpubBook, val scope: CoroutineScope, initi
     val positions = mutableListOf<String>()
     val measurer = TextMeasurer(createFontFamilyResolver(), Density(1f), LayoutDirection.Ltr)
     val reader = ReaderSession(book, { error("纯文字不解图") }, fonts, lazyOf(createFontFamilyResolver()), scope,
-        initial, positions::add)
+        initial, { cfi -> positions += cfi; if (cancelOnFirstPosition) job.cancel() })
 
     fun arm() { gate = StableGate(); nextGate.set(gate) }
     suspend fun awaitGate() { withTimeout(5_000) { gate.started.await() }; delay(5) }

@@ -386,8 +386,8 @@ internal class ReaderSession(
                     paginate(index, request, { lease = it }) { batch ->
                         ensureActive()
                         if (pagination !== request || jobs[index] !== owner) throw CancellationException("分页代次已失效")
+                        batch.content.index.append(batch.pages) { ensureActive() }
                         delivered.addAll(batch.pages)
-                        batch.content.index.append(batch.pages)
                         val result = ChapterPages.Ready(delivered, batch.content.index, batch.content.coordinates,
                             batch.content.tocIndex, batch.estimate, batch.complete)
                         acceptPages(index, result)

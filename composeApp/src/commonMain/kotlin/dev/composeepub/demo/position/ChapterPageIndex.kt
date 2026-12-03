@@ -15,24 +15,37 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private val spineIndex = chapter.spineIndex
     private val chapterPath = chapter.path
     private val pages = mutableListOf<ReaderPage>()
-    private val anchors = mutableListOf<PageSourceAnchor>()
+    private var anchors = mutableListOf<PageSourceAnchor>()
 
     init { append(pages) }
 
     /** 仅供同一分页任务在主 scope 追加稳定批次；不重新解析 DOM，也不替换既有页实例。 */
-    internal fun append(batch: List<ReaderPage>) {
-        require(batch.all { it.spineIndex == spineIndex && it.chapterPath == chapterPath }) {
-            "分页结果必须属于同一章节"
+    internal fun append(batch: List<ReaderPage>, checkCancellation: () -> Unit = {}) {
+        checkCancellation()
+        val order = Comparator<PageSourceAnchor> { first, last ->
+            checkCancellation()
+            first.start.sourceOrder(last.start)
         }
-        val additions = batch.flatMapIndexed { index, page -> page.sourceAnchors(pages.size + index) }
-            .sortedWith { first, last -> first.start.sourceOrder(last.start) }
-        pages.addAll(batch)
+        val additions = batch.flatMapIndexed { index, page ->
+            checkCancellation()
+            require(page.spineIndex == spineIndex && page.chapterPath == chapterPath) {
+                "分页结果必须属于同一章节"
+            }
+            page.sourceAnchors(pages.size + index, checkCancellation)
+        }.sortedWith(order)
         val previous = anchors.lastOrNull()
-        anchors.addAll(additions)
         // 正常 DOM 顺序只追加；别名来源等交错情况才合并排序，不能用聚合 offset 推断。
-        if (previous != null && additions.firstOrNull()?.let { previous.start.sourceOrder(it.start) > 0 } == true) {
-            anchors.sortWith { first, last -> first.start.sourceOrder(last.start) }
-        }
+        val merged = if (previous != null && additions.firstOrNull()?.let { order.compare(previous, it) > 0 } == true) {
+            ArrayList<PageSourceAnchor>(anchors.size + additions.size).apply {
+                addAll(anchors)
+                addAll(additions)
+                sortWith(order)
+            }
+        } else null
+        // 取消只能发生在局部准备阶段；已交付页面和来源一起提交，不能留下半批索引。
+        checkCancellation()
+        pages.addAll(batch)
+        if (merged != null) anchors = merged else anchors.addAll(additions)
     }
 
     /** 返回章内零基页号。无显示来源的有效点向后定位，章尾则回到最后一个来源页。 */
@@ -102,17 +115,23 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
 
 private data class PageSourceAnchor(val pageIndex: Int, val start: DocumentPoint, val end: DocumentPoint)
 
-private fun ReaderPage.sourceAnchors(pageIndex: Int): List<PageSourceAnchor> = buildList {
+private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
     for (line in lines) {
+        checkCancellation()
         for (run in line.sourceRuns) {
+            checkCancellation()
             add(PageSourceAnchor(
                 pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd),
             ))
-            for (alias in run.aliases) add(PageSourceAnchor(
-                pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd),
-            ))
+            for (alias in run.aliases) {
+                checkCancellation()
+                add(PageSourceAnchor(
+                    pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd),
+                ))
+            }
         }
         for (marker in line.sourceMarkers) {
+            checkCancellation()
             val path = marker.domPath ?: continue
             if (marker.kind == ReaderSourceMarkerKind.HardBreak) add(PageSourceAnchor(
                 pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd),
@@ -120,6 +139,7 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int): List<PageSourceAnchor> = b
         }
     }
     for (image in images) {
+        checkCancellation()
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: continue
         add(PageSourceAnchor(pageIndex, point, point))
     }
