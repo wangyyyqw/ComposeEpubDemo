@@ -40,36 +40,47 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
+
+internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
+
+/** 输入已是安全区及纸外框内部尺寸；四侧正文边距仅在这里各扣一次。 */
+internal fun readerPaperGeometry(size: IntSize, density: Float, margins: ReaderContentMargins): ReaderPaperGeometry =
+    ReaderPaperGeometry(
+        IntSize(
+            (size.width / density - margins.left - margins.right).toInt().coerceAtLeast(0),
+            (size.height / density - margins.top - margins.bottom).toInt().coerceAtLeast(0),
+        ),
+        Offset(margins.left * density, margins.top * density),
+    )
+
+internal data class ReaderPaperInteraction(val onOpenMenu: () -> Unit, val enabled: Boolean)
 
 @Composable
 internal fun ReaderPaper(
     reader: ReaderSession,
     turn: PageTurn,
     modifier: Modifier,
-    onOpenMenu: (() -> Unit)? = null,
-    interactionEnabled: Boolean = true,
+    preferences: ReaderPreferences,
+    interaction: ReaderPaperInteraction,
 ) {
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
-    val inset = with(density) {
-        val narrow = paperSize.width.toDp() < 480.dp
-        Offset((if (narrow) 20.dp else 40.dp).toPx(), (if (narrow) 24.dp else 32.dp).toPx())
+    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins)
+    val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier) {
+        CssReaderStyle(fontSize = preferences.fontSizePx, lineHeightMultiplier = preferences.lineHeightMultiplier)
     }
-    val viewport = IntSize(
-        ((paperSize.width - inset.x * 2) / density.density).toInt().coerceAtLeast(0),
-        ((paperSize.height - inset.y * 2) / density.density).toInt().coerceAtLeast(0),
-    )
-    LaunchedEffect(reader, viewport, measurer) {
+    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle) {
         turn.reset()
-        reader.setViewport(viewport, measurer)
+        reader.setViewport(geometry.viewport, measurer, readerStyle)
     }
-    val menuCallback = rememberUpdatedState(onOpenMenu)
+    val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val paperModifier = modifier.onSizeChanged { paperSize = it }
-        .readerInteraction(reader, turn, interactionEnabled) { menuCallback.value?.invoke() }
-    PaperContent(reader, turn, inset, paperModifier)
+        .readerInteraction(reader, turn, interaction.enabled) { menuCallback.value() }
+    PaperContent(reader, turn, geometry.contentOrigin, paperModifier)
 }
 
 @Composable

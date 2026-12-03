@@ -80,6 +80,27 @@ class ReaderMenuStateTest {
     }
 
     @Test
+    fun `排版返回菜单再返回正文且不提交滑杆或改变目录展开`() {
+        val menu = ReaderMenuState(entries)
+        menu.showContents(listOf(0, 0, 0))
+        val expanded = menu.expanded
+        menu.back()
+        menu.previewSeek(0.8)
+        menu.showSettings()
+        assertEquals(ReaderMenuLayer.Settings, menu.layer)
+        assertFalse(menu.navigationPending)
+        val seeks = mutableListOf<Double>()
+        menu.finishSeek(0.1, seeks::add)
+        assertTrue(seeks.isEmpty())
+        assertEquals(expanded, menu.expanded)
+        assertTrue(menu.back())
+        assertEquals(ReaderMenuLayer.Menu, menu.layer)
+        assertTrue(menu.back())
+        assertEquals(ReaderMenuLayer.Reading, menu.layer)
+        assertFalse(menu.back())
+    }
+
+    @Test
     fun `中央菜单区保留左右各百分之二十四翻页区`() {
         assertEquals(ReaderTapRegion.Previous, readerTapRegion(0f))
         assertEquals(ReaderTapRegion.Previous, readerTapRegion(0.239f))

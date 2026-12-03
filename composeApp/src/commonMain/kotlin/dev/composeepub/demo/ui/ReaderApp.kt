@@ -67,7 +67,9 @@ fun ReaderApp(
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val picker = remember(libraryDirectory) { ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images") }
+    val picker = remember(libraryDirectory) {
+        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory))
+    }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
@@ -80,7 +82,7 @@ fun ReaderApp(
         ) {
             if (session == null) {
                 BookshelfScreen(
-                    picker.shelf,
+                    picker.shelf.copy(error = picker.shelf.error ?: picker.readerPreferencesError),
                     BookshelfActions(
                         onImport = { picker.importBook(pickBook) },
                         onOpen = { picker.open(it, fontPlatform) },
@@ -93,28 +95,63 @@ fun ReaderApp(
                     selection = ShelfSelectionActions(picker::toggleSelection, picker::selectAll, picker::removeSelected),
                 )
             } else {
-                ReadingScreenWithMenu(session, picker::leave, onBack)
+                ReadingScreenWithMenu(session, picker::leave,
+                    ReaderSettingsUi(picker.readerPreferences, picker::saveReaderPreferences,
+                        picker.savingReaderPreferences, picker.readerPreferencesError), onBack)
             }
         }
     }
 }
 
-private class ReaderPicker(
+internal class ReaderPicker(
     private val scope: CoroutineScope,
     private val library: LibraryStore,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
     private val imageCacheDirectory: Path,
+    private val preferencesStore: ReaderPreferencesStore,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
     var shelf by mutableStateOf(BookshelfState())
         private set
+    var readerPreferences by mutableStateOf(ReaderPreferences())
+        private set
+    var readerPreferencesError by mutableStateOf<String?>(null)
+        private set
+    var savingReaderPreferences by mutableStateOf(false)
+        private set
     private var operation: Job? = null
     private var progressSave: Job? = null
+    private var preferencesSave: Job? = null
 
     fun loadLibrary() = run("正在载入书架…", "无法载入书架，请重试。") {
+        val settings = preferencesStore.load()
+        readerPreferences = settings.preferences
+        readerPreferencesError = settings.error
         refresh()
         shelf = shelf.copy(ready = true)
+    }
+
+    /** 不复用开书 operation；保存失败保留已发布设置，也不结束正在阅读的会话。 */
+    fun saveReaderPreferences(preferences: ReaderPreferences) {
+        if (preferencesSave?.isActive == true) return
+        savingReaderPreferences = true
+        readerPreferencesError = null
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val saved = preferencesStore.save(preferences)
+                ensureActive()
+                readerPreferences = saved
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                readerPreferencesError = "排版设置保存失败，已保留原设置。请检查设备存储空间后重试。"
+            } finally {
+                savingReaderPreferences = false
+                preferencesSave = null
+            }
+        }
+        preferencesSave = job.takeIf { it.isActive }
     }
 
     fun importBook(pickBook: suspend () -> PickedBook?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {

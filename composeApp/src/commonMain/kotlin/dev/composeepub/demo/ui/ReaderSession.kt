@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
@@ -36,7 +37,7 @@ import kotlinx.coroutines.withContext
 
 internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
-private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer)
+private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?)
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
@@ -100,8 +101,8 @@ internal class ReaderSession(
     val cacheUsage: ChapterCacheUsage
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
-    fun setViewport(viewport: IntSize, measurer: TextMeasurer) {
-        val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer) else null
+    fun setViewport(viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null) {
+        val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer, readerStyle) else null
         if (pagination == request) return
         pagination = request
         navigationVersion++
@@ -345,20 +346,7 @@ internal class ReaderSession(
         request: Pagination,
         acquired: (BookFonts.ChapterLease) -> Unit,
     ): ChapterPages.Ready = withContext(Dispatchers.IO) {
-        val (chapter, styled, coordinates, lease) = worker.withLock {
-            ensureActive()
-            val chapter = book.loadChapter(index)
-            val styled = prepareChapterStyles(chapter) { path ->
-                ensureActive()
-                book.readResource(path)
-            }
-            val coordinates = ChapterTextCoordinates(chapter, styled.root)
-            val lease = fonts.chapterLease(styled) { path ->
-                ensureActive()
-                book.readFont(path)
-            }.also(acquired)
-            ChapterPreparation(chapter, styled, coordinates, lease)
-        }
+        val (chapter, styled, coordinates, lease) = prepareChapterResources(index, request.readerStyle, acquired)
         // 网络和解码不占 ZIP／字体 worker；取消后由章节任务回收 lease。
         val images = imageResources?.prepare(chapter.path, styled) { path ->
             worker.withLock {
@@ -378,5 +366,23 @@ internal class ReaderSession(
             ChapterPages.Ready(pages, ChapterPageIndex(chapter, pages), coordinates, ChapterTocIndex(chapter, book.toc, index),
                 estimateChapterPayload(chapter, pages, lease.sourceBytes, coordinates.estimatedBytes))
         }
+    }
+
+    private suspend fun prepareChapterResources(
+        index: Int,
+        readerStyle: CssReaderStyle?,
+        acquired: (BookFonts.ChapterLease) -> Unit,
+    ): ChapterPreparation = worker.withLock {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val chapter = book.loadChapter(index)
+        val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
+        // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。
+        val styled = readerStyle?.let {
+            prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null, readerStyle = it, loadResource = loadResource)
+        } ?: prepareChapterStyles(chapter, loadResource = loadResource)
+        val coordinates = ChapterTextCoordinates(chapter, styled.root)
+        val lease = fonts.chapterLease(styled) { context.ensureActive(); book.readFont(it) }.also(acquired)
+        ChapterPreparation(chapter, styled, coordinates, lease)
     }
 }

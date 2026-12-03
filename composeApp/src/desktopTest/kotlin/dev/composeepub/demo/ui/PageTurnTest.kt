@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
@@ -86,6 +87,25 @@ class PageTurnTest {
             } finally {
                 release.countDown()
             }
+        }
+    }
+
+    @Test
+    fun `相同视口改变阅读样式立即废弃旧翻页动画`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            val initial = assertNotNull(reader.currentCfi)
+            assertTrue(turn.navigate(1))
+            await { turn.offset != 0f }
+            val measurer = TextMeasurer(reader.fontResolver, Density(1f), LayoutDirection.Ltr)
+            reader.setViewport(IntSize(80, 50), measurer, CssReaderStyle(fontSize = 24f))
+            assertEquals(0f, turn.offset)
+            assertNull(turn.target)
+            clock.resume()
+            await { reader.currentPage != null }
+            repeat(40) { yield() }
+            assertEquals(initial, reader.currentCfi)
+            assertEquals(listOf(initial), positions)
         }
     }
 

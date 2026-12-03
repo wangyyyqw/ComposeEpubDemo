@@ -1,0 +1,103 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/** 滑动时只更新面板草稿，结束后回调真实设置；保存期间由宿主禁用，成功后再重排。 */
+@Composable
+internal fun ReaderSettingsPanel(
+    preferences: ReaderPreferences,
+    onChange: (ReaderPreferences) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    error: String? = null,
+) {
+    var draft by remember(preferences) { mutableStateOf(preferences) }
+    LaunchedEffect(preferences, enabled, error) { if (enabled) draft = preferences }
+    val commit = { onChange(draft) }
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("排版设置", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        ReaderSettingSlider(SettingSlider("字号", draft.fontSizePx, ReaderPreferences.FontSizeRange, 19, "px"),
+            { draft = draft.copy(fontSizePx = it) }, commit, enabled)
+        ReaderSettingSlider(SettingSlider("行高", draft.lineHeightMultiplier, ReaderPreferences.LineHeightRange, 17, "倍"),
+            { draft = draft.copy(lineHeightMultiplier = it) }, commit, enabled)
+        HorizontalDivider()
+        Text("正文边距", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        ReaderMarginSliders(draft, { draft = it }, commit, enabled)
+        TextButton(onClick = { draft = ReaderPreferences(); onChange(draft) }, enabled = enabled) { Text("恢复默认排版") }
+    }
+}
+
+@Composable
+private fun ReaderMarginSliders(
+    preferences: ReaderPreferences,
+    onChange: (ReaderPreferences) -> Unit,
+    onFinished: () -> Unit,
+    enabled: Boolean,
+) {
+    val margins = preferences.margins
+    ReaderSettingSlider(SettingSlider("左边距", margins.left, ReaderContentMargins.HorizontalRange, 47, "px"),
+        { onChange(preferences.copy(margins = margins.copy(left = it))) }, onFinished, enabled)
+    ReaderSettingSlider(SettingSlider("右边距", margins.right, ReaderContentMargins.HorizontalRange, 47, "px"),
+        { onChange(preferences.copy(margins = margins.copy(right = it))) }, onFinished, enabled)
+    ReaderSettingSlider(SettingSlider("上边距", margins.top, ReaderContentMargins.VerticalRange, 59, "px"),
+        { onChange(preferences.copy(margins = margins.copy(top = it))) }, onFinished, enabled)
+    ReaderSettingSlider(SettingSlider("下边距", margins.bottom, ReaderContentMargins.VerticalRange, 59, "px"),
+        { onChange(preferences.copy(margins = margins.copy(bottom = it))) }, onFinished, enabled)
+}
+
+private data class SettingSlider(
+    val label: String,
+    val value: Float,
+    val range: ClosedFloatingPointRange<Float>,
+    val steps: Int,
+    val unit: String,
+)
+
+@Composable
+private fun ReaderSettingSlider(
+    setting: SettingSlider,
+    onChange: (Float) -> Unit,
+    onFinished: () -> Unit,
+    enabled: Boolean,
+) {
+    val displayValue = (setting.value * 100f).roundToInt() / 100f
+    val valueLabel = "${displayValue.toString().removeSuffix(".0")} ${setting.unit}"
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(setting.label, style = MaterialTheme.typography.bodyMedium)
+            Text(valueLabel, style = MaterialTheme.typography.bodyMedium)
+        }
+        Slider(value = setting.value, onValueChange = onChange, onValueChangeFinished = onFinished,
+            valueRange = setting.range, steps = setting.steps, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = setting.label
+                stateDescription = valueLabel
+            })
+    }
+}

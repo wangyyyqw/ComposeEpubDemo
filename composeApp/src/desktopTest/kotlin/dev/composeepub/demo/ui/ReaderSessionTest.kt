@@ -10,6 +10,9 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.withEpubBook
@@ -42,6 +45,116 @@ import kotlin.test.assertTrue
 
 /** 从正式 EPUB 打开和会话入口验证位置提交、重排、预取及取消，不读取会话私有状态。 */
 class ReaderSessionTest {
+    @Test
+    fun `阅读字号行高及四边距重排保留稳定原文CFI比例且不重复保存`() {
+        val positions = mutableListOf<String>()
+        withSession(listOf("<p>${"原文段落 abcd ".repeat(150)}</p>"), "p { text-align: left; }",
+            onPositionChanged = positions::add) { reader, book, measurer ->
+            val initial = ReaderPreferences()
+            val paper = IntSize(200, 130)
+            val viewport = readerPaperGeometry(paper, 1f, initial.margins).viewport
+            reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = initial.fontSizePx))
+            awaitPage(reader)
+            reader.commit(PageTarget(0, 3))
+            val anchor = assertNotNull(reader.currentCfi)
+            val percent = assertNotNull(reader.readingPercent)
+            val saved = positions.toList()
+            val choices = listOf(ReaderPreferences(24f, 2f, ReaderContentMargins(3f, 6f, 31f, 9f)), initial)
+            for (preferences in choices) {
+                val geometry = readerPaperGeometry(paper, 1f, preferences.margins)
+                val style = CssReaderStyle(fontSize = preferences.fontSizePx, lineHeightMultiplier = preferences.lineHeightMultiplier)
+                reader.setViewport(geometry.viewport, measurer, style)
+                val page = awaitPage(reader)
+                assertEquals(geometry.viewport.width, page.viewportWidth)
+                assertEquals(geometry.viewport.height, page.viewportHeight)
+                assertEquals(preferences.fontSizePx.sp, page.lines.first().textLayout.layoutInput.style.fontSize)
+                assertEquals((preferences.fontSizePx * preferences.lineHeightMultiplier).sp,
+                    page.lines.first().textLayout.layoutInput.style.lineHeight)
+                val pages = chapterPages(reader, 0)
+                assertSame(page, pages[assertNotNull(ChapterPageIndex(book.loadChapter(0), pages).pageForCfi(anchor))])
+                assertEquals(anchor, reader.currentCfi)
+                assertEquals(percent, reader.readingPercent)
+                assertEquals(saved, positions)
+                val version = reader.navigationVersion
+                reader.setViewport(geometry.viewport, measurer, style.copy())
+                assertSame(page, reader.currentPage)
+                assertEquals(version, reader.navigationVersion)
+            }
+        }
+    }
+
+    @Test
+    fun `相同视口只改阅读样式也会重排且作者rem仍以16解算`() = withSession(
+        listOf("<p>正文 abc</p><img src=\"marker0.png\"/>"),
+        "p { text-align: left; } img { display: block; width: 1rem; height: 1rem; }",
+    ) { reader, _, measurer ->
+        val viewport = IntSize(200, 150)
+        reader.setViewport(viewport, measurer)
+        val legacy = awaitPage(reader)
+        assertEquals(18f, legacy.images.single().rect.width)
+        assertEquals(16.sp, legacy.lines.first().textLayout.layoutInput.style.fontSize)
+        reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 17f))
+        val first = awaitPage(reader)
+        assertEquals(16f, first.images.single().rect.width)
+        assertEquals(17.sp, first.lines.first().textLayout.layoutInput.style.fontSize)
+        val cfi = reader.currentCfi
+        val version = reader.navigationVersion
+        reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 22.5f, lineHeightMultiplier = 1.8f))
+        val second = awaitPage(reader)
+        assertEquals(version + 1, reader.navigationVersion)
+        assertEquals(22.5.sp, second.lines.first().textLayout.layoutInput.style.fontSize)
+        assertEquals(40.5.sp, second.lines.first().textLayout.layoutInput.style.lineHeight)
+        assertEquals(cfi, reader.currentCfi)
+        assertEquals(first.sourceText, second.sourceText)
+    }
+
+    @Test
+    fun `正式阅读作者阶段normal不被正文阅读倍率灌入预格式组件`() = withSession(
+        listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"), "pre { margin: 0; } p { text-align: left; }",
+    ) { reader, _, measurer ->
+        reader.setViewport(IntSize(200, 150), measurer)
+        val legacy = awaitPage(reader)
+        assertEquals((18f * 1.6f).sp, legacy.lines.first().textLayout.layoutInput.style.lineHeight)
+        reader.setViewport(IntSize(200, 150), measurer, CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 2f))
+        val page = awaitPage(reader)
+        assertEquals(TextUnit.Unspecified, page.lines.first().textLayout.layoutInput.style.lineHeight)
+        assertEquals(17.sp, page.lines.first().textLayout.layoutInput.style.fontSize)
+        assertEquals(34.sp, page.lines.last().textLayout.layoutInput.style.lineHeight)
+    }
+
+    @Test
+    fun `旧样式正在解码时新设置取消旧结果并仅发布最新阅读样式`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val decodes = AtomicInteger()
+        val positions = mutableListOf<String>()
+        withSession(listOf("<p>稳定原文 abc</p><img src=\"marker0.png\"/>"),
+            "p { text-align: left; } img { display: block; width: 8px; height: 8px; }",
+            decodeImage = {
+                if (decodes.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS)) { "测试未释放旧样式解码" }
+                }
+                null
+            }, onPositionChanged = positions::add) { reader, _, measurer ->
+            try {
+                val viewport = IntSize(200, 140)
+                reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 17f))
+                withTimeout(5_000) { started.await() }
+                reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 25f, lineHeightMultiplier = 2f))
+                assertNull(reader.currentPage)
+                assertTrue(positions.isEmpty())
+                release.countDown()
+                val page = awaitPage(reader)
+                assertEquals(25.sp, page.lines.first().textLayout.layoutInput.style.fontSize)
+                assertEquals(50.sp, page.lines.first().textLayout.layoutInput.style.lineHeight)
+                assertEquals("稳定原文 abc", page.lines.single().textLayout.layoutInput.text.text)
+                assertEquals(listOf(reader.currentCfi), positions)
+                assertNotNull(page.images.single().cfi)
+            } finally { release.countDown() }
+        }
+    }
+
     @Test
     fun `零长度纯图页在连续视口变化后保留已提交图片`() = withSession(
         listOf((0..2).joinToString("") { "<img id=\"image$it\" src=\"marker0.png\"/>" }),

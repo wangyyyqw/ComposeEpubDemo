@@ -57,11 +57,19 @@ private data class ReaderMenuActions(
     val cancelNavigation: () -> Unit,
 )
 
+internal data class ReaderSettingsUi(
+    val preferences: ReaderPreferences,
+    val onChange: (ReaderPreferences) -> Unit,
+    val saving: Boolean = false,
+    val error: String? = null,
+)
+
 /** 宿主只需转交返回注册器；菜单覆盖同一张纸面，不参与正文尺寸和分页计算。 */
 @Composable
 internal fun ReadingScreenWithMenu(
     reader: ReaderSession,
     leave: () -> Unit,
+    settings: ReaderSettingsUi,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -86,9 +94,9 @@ internal fun ReadingScreenWithMenu(
                 }
             }.focusRequester(focus).focusable(),
     ) {
-        ReaderPaper(reader, turn, Modifier.fillMaxSize(), onOpenMenu = menu::open,
-            interactionEnabled = menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading)
-        ReaderMenu(reader, menu, actions)
+        ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences,
+            ReaderPaperInteraction(menu::open, menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading))
+        ReaderMenu(reader, menu, actions, settings)
     }
 }
 
@@ -109,7 +117,7 @@ private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: Page
 }
 
 @Composable
-private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions) {
+private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, settings: ReaderSettingsUi) {
     if (menu.layer != ReaderMenuLayer.Reading) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)).clickable(onClick = actions.back))
         when (menu.layer) {
@@ -118,6 +126,7 @@ private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: Re
                 MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter))
             }
             ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions)
+            ReaderMenuLayer.Settings -> ReaderSettings(settings, actions.back)
             ReaderMenuLayer.Reading -> Unit
         }
     }
@@ -160,9 +169,25 @@ private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: 
                 TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex - 1)) },
                     enabled = reader.currentChapterIndex > 0) { Text("上一章") }
                 TextButton(onClick = { menu.showContents(reader.activeTocPath) }) { Text("目录") }
+                TextButton(onClick = menu::showSettings) { Text("排版") }
                 TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex + 1)) },
                     enabled = reader.currentChapterIndex + 1 < reader.chapterCount) { Text("下一章") }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReaderSettings(settings: ReaderSettingsUi, back: () -> Unit) {
+    Surface(Modifier.fillMaxSize().blockPanelTaps().semantics { paneTitle = "排版设置" }, tonalElevation = 3.dp) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (settings.saving) ReaderNotice("正在保存排版…", Modifier.weight(1f))
+                else Box(Modifier.weight(1f))
+                TextButton(onClick = back) { Text("返回菜单") }
+            }
+            ReaderSettingsPanel(settings.preferences, settings.onChange, Modifier.weight(1f),
+                enabled = !settings.saving, error = settings.error)
         }
     }
 }
