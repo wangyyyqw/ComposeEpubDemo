@@ -6,24 +6,24 @@ import dev.composeepub.demo.epub.EpubText
 
 /**
  * 计算章节样式并保留 EPUB 原始节点和子节点下标。布局遍历应在 display: none 处跳过子树。
- * baseFontSize 为 CSS px，baseLineHeight 为无单位的行高倍率。作者声明可覆盖这些初始值。
+ * baseFontSize 为 CSS px，baseLineHeight 为无单位的行高倍率，null 表示 normal。作者声明可覆盖这些初始值。
  */
 fun styleChapter(
     chapter: EpubChapter,
     baseFontSize: Float = DEFAULT_FONT_SIZE,
-    baseLineHeight: Float = DEFAULT_LINE_HEIGHT,
+    baseLineHeight: Float? = DEFAULT_LINE_HEIGHT,
     loadResource: (String) -> ByteArray? = { null },
 ): StyledElement = prepareChapterStyles(chapter, baseFontSize, baseLineHeight, loadResource = loadResource).root
 
 fun styleChapter(chapter: EpubChapter, loadResource: (String) -> ByteArray?): StyledElement =
     styleChapter(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, loadResource)
 
-/** 传入阅读预设计算排版用样式，基础字号仍用于作者级联。 */
+/** 传入阅读预设计算排版用样式，baseFontSize 作为作者样式的初始字号。 */
 fun styleChapter(
     chapter: EpubChapter,
     readerStyle: CssReaderStyle,
     baseFontSize: Float = DEFAULT_FONT_SIZE,
-    baseLineHeight: Float = DEFAULT_LINE_HEIGHT,
+    baseLineHeight: Float? = DEFAULT_LINE_HEIGHT,
     loadResource: (String) -> ByteArray? = { null },
 ): StyledElement = prepareChapterStyles(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource).root
 
@@ -33,7 +33,7 @@ data class StyledChapter(val root: StyledElement, val fontFaces: List<CssFontFac
 fun prepareChapterStyles(
     chapter: EpubChapter,
     baseFontSize: Float = DEFAULT_FONT_SIZE,
-    baseLineHeight: Float = DEFAULT_LINE_HEIGHT,
+    baseLineHeight: Float? = DEFAULT_LINE_HEIGHT,
     readerStyle: CssReaderStyle? = null,
     loadResource: (String) -> ByteArray? = { null },
 ): StyledChapter {
@@ -41,13 +41,13 @@ fun prepareChapterStyles(
     val defaults = ComputedCss(
         CssStyle(
             fontSize = baseFontSize,
-            lineHeight = baseFontSize * baseLineHeight,
+            lineHeight = baseLineHeight?.let { baseFontSize * it },
             fontFamilies = readerStyle?.defaultFontFamilies.orEmpty(),
         ),
-        CssLineHeight(baseLineHeight, proportional = true),
+        baseLineHeight?.let { CssLineHeight(it, proportional = true) },
     )
     val styler = ChapterStyler(UA_RULES + author.rules, baseFontSize, readerStyle)
-    val root = styler.style(CssElementContext(chapter.root), emptyList(), defaults)
+    val root = styler.styleRoot(chapter.root, defaults)
     return StyledChapter(root, author.fontFaces)
 }
 
@@ -56,7 +56,14 @@ private class ChapterStyler(
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
 ) {
-    fun style(
+    private val readerTextStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, CssReaderTextStyle>()
+
+    fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
+        val styled = style(CssElementContext(root), emptyList(), defaults)
+        return if (readerStyle == null) styled else resolveReaderLineHeight(styled, defaults.lineHeight, defaults.lineHeight, emptyList())
+    }
+
+    private fun style(
         context: CssElementContext,
         path: List<Int>,
         parent: ComputedCss,
@@ -73,17 +80,58 @@ private class ChapterStyler(
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize).compute()
         val readerScope = readerStyle?.let { CssReaderScope(context, computed, cascade, readerParent, it) }
         val rootFont = chapterRootFont ?: computed.style.fontSize
+        fun pseudo(source: StyledElementSource): StyledElement? {
+            val rules = matched[source] ?: return null
+            val result = CssStyleComputer(rules, computed, rootFont, baseFontSize).compute()
+            val content = result.content ?: return null
+            if (result.style.display == CssDisplay.None) return null
+            val style = readerScope?.generatedStyle(result, rules)?.rememberLineHeight(path, source) ?: result.style
+            return generated(source, context, content, style)
+        }
         val children = buildList {
             if (computed.style.display != CssDisplay.None) {
-                generated(matched[StyledElementSource.Before], context, computed, rootFont, StyledElementSource.Before)?.let(::add)
+                pseudo(StyledElementSource.Before)?.let(::add)
             }
             addAll(styleChildren(context, path, computed, rootFont, readerScope))
             if (computed.style.display != CssDisplay.None) {
-                generated(matched[StyledElementSource.After], context, computed, rootFont, StyledElementSource.After)?.let(::add)
+                pseudo(StyledElementSource.After)?.let(::add)
             }
         }
-        val usedStyle = readerScope?.textStyle(children) ?: computed.style
+        val usedStyle = readerScope?.textStyle(children)?.rememberLineHeight(path, StyledElementSource.Document) ?: computed.style
         return StyledElement(context.element.tag, context.element.attributes, usedStyle, children, sourcePath = path)
+    }
+
+    private fun CssReaderTextStyle.rememberLineHeight(path: List<Int>, source: StyledElementSource): CssStyle {
+        if (localLineHeight != null || lineHeightMultiplier != null) readerTextStyles[path to source] = this
+        return style
+    }
+
+    // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。
+    private fun resolveReaderLineHeight(
+        node: StyledElement,
+        authoredParent: CssLineHeight?,
+        usedParent: CssLineHeight?,
+        ownerPath: List<Int>,
+    ): StyledElement {
+        val path = node.sourcePath ?: ownerPath
+        val text = readerTextStyles[path to node.source]
+        val local = text?.localLineHeight
+        val authored = if (local == null) authoredParent else local.value
+        val used = when {
+            text?.lineHeightMultiplier != null -> CssLineHeight(text.lineHeightMultiplier, proportional = true)
+            local == null && node.inheritsInlineLineHeight() -> usedParent
+            else -> authored
+        }
+        val pixels = used?.resolve(node.style.fontSize)
+        var childrenChanged = false
+        val children = node.children.map { child ->
+            val resolved = if (child is StyledElement) resolveReaderLineHeight(child, authored, used, path) else child
+            if (resolved !== child) childrenChanged = true
+            resolved
+        }
+        if (!childrenChanged && pixels == node.style.lineHeight) return node
+        val style = if (pixels == node.style.lineHeight) node.style else node.style.copy(lineHeight = pixels)
+        return node.copy(style = style, children = if (childrenChanged) children else node.children)
     }
 
     private fun matchRules(context: CssElementContext): Map<StyledElementSource, CssCascade> {
@@ -119,15 +167,11 @@ private class ChapterStyler(
     }
 
     private fun generated(
-        cascade: CssCascade?,
-        context: CssElementContext,
-        parent: ComputedCss,
-        rootFont: Float,
         source: StyledElementSource,
-    ): StyledElement? {
-        val computed = CssStyleComputer(cascade ?: return null, parent, rootFont, baseFontSize).compute()
-        val content = computed.content ?: return null
-        if (computed.style.display == CssDisplay.None) return null
+        context: CssElementContext,
+        content: List<CssContentPart>,
+        style: CssStyle,
+    ): StyledElement {
         val text = buildString {
             for (part in content) append(when (part) {
                 is CssContentPart.Text -> part.text
@@ -135,9 +179,12 @@ private class ChapterStyler(
             })
         }
         val tag = if (source == StyledElementSource.Before) "::before" else "::after"
-        return StyledElement(tag, emptyMap(), computed.style, listOf(StyledText(text)), source = source)
+        return StyledElement(tag, emptyMap(), style, listOf(StyledText(text)), source = source)
     }
 }
+
+private fun StyledElement.inheritsInlineLineHeight(): Boolean = source != StyledElementSource.Document ||
+    style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock
 
 private val SIZE_ATTRIBUTES = setOf("img", "svg", "video", "canvas", "object", "embed", "iframe", "input", "table", "td", "th")
 private val ALIGN_ATTRIBUTES = setOf("p", "div", "table", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6")

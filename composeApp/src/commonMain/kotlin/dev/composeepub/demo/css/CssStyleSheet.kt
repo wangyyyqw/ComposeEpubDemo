@@ -22,7 +22,9 @@ internal class CssStyleSheets(private val loadResource: (String) -> ByteArray?) 
     private var remainingBytes = MAX_IMPORTED_TOTAL_BYTES
 
     fun readAuthor(sheets: List<EpubStyleSheet>): CssAuthorStyles {
-        for (sheet in sheets) collect(sheet.path, sheet.text)
+        for (sheet in sheets) {
+            if (matchesReadingMedia(sheet.media)) collect(sheet.path, sheet.text)
+        }
         return CssAuthorStyles(rules.toList(), fontFaces.toList())
     }
 
@@ -87,7 +89,9 @@ private fun readRules(
                 val block = cursor.group('{', '}') ?: break
                 importsAllowed = false
                 when (atRule) {
-                    "media" -> if (matchesReadingMedia(prelude)) readRules(CssCursor(block), origin, null, rules, fontFace)
+                    "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude)) {
+                        readRules(CssCursor(block), origin, null, rules, fontFace)
+                    }
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
                     null -> if (next != '@') addRule(prelude, block, origin, rules)
                 }
@@ -113,10 +117,13 @@ private fun parseImport(source: String): String? {
     return href?.takeIf { it.isNotEmpty() && matchesReadingMedia(cursor.remainder) }
 }
 
-private fun matchesReadingMedia(value: String): Boolean = value.cssSplit(",").any { query ->
-    when (query.lowercase().cssWords().joinToString(" ")) {
-        "", "all", "screen", "only all", "only screen", "not print", "not speech" -> true
-        else -> false
+private fun matchesReadingMedia(value: String): Boolean {
+    if (value.cssTrim().isEmpty()) return true
+    return value.cssSplit(",").any { query ->
+        when (query.lowercase().cssWords().joinToString(" ")) {
+            "all", "screen", "only all", "only screen", "not print", "not speech" -> true
+            else -> false
+        }
     }
 }
 
@@ -136,7 +143,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         dd { margin-inline-start: 40px }
         table { display: table }
         thead, tbody, tfoot, tr, td, th, caption { display: block }
-        td, th { padding: 1px }
+        td, th { padding: 1px; vertical-align: middle }
         caption, th, center { text-align: center }
         th, b, strong, dt { font-weight: bolder }
         i, em, cite, dfn, var, address { font-style: italic }
@@ -144,7 +151,14 @@ internal val UA_RULES: List<CssRule> = buildList {
         pre { white-space: pre }
         nobr { white-space: nowrap }
         mark { color: black; background-color: yellow }
-        small, sub, sup { font-size: smaller }
+        small { font-size: smaller }
+        sub, sup { font-size: .83em }
+        sub { vertical-align: sub }
+        sup { vertical-align: super }
+        u, ins { text-decoration: underline }
+        del, s, strike { text-decoration: line-through }
+        abbr[title] { text-decoration: dotted underline }
+        rt { font-size: 50%; text-indent: 0 }
         big { font-size: larger }
         h1, h2, h3, h4, h5, h6 { font-weight: bold }
         h1 { font-size: 2em; margin-block: .67em }

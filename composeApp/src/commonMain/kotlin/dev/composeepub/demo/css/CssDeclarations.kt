@@ -24,7 +24,8 @@ internal fun parseCssDeclarations(source: String): List<CssDeclaration> =
 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
     property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
-} + mapOf("page-break-before" to BreakBefore, "page-break-after" to BreakAfter, "duokan-text-indent" to TextIndent)
+} + mapOf("page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
+    "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent)
 
 private val GLOBAL_KEYWORDS = mapOf(
     "inherit" to CssKeyword.Inherit, "initial" to CssKeyword.Initial,
@@ -41,6 +42,7 @@ private val BOXES = mapOf(
 )
 
 private val FONT = listOf(FontStyle, FontWeight, FontSize, LineHeight, FontFamily)
+private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor)
 
 private fun expandDeclaration(name: String, value: String, important: Boolean): List<CssDeclaration> {
     val lower = value.lowercase()
@@ -50,14 +52,17 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
         val parsed = keyword ?: parseLonghand(longhand, value, lower) ?: return emptyList()
         return listOf(CssDeclaration(longhand, parsed, important))
     }
+    expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
     val properties = BOXES[name] ?: when (name) {
         "font" -> FONT
         "background" -> listOf(BackgroundColor)
+        "text-decoration" -> DECORATION
         else -> return emptyList()
     }
     val values = if (keyword != null) List(properties.size) { keyword } else when (name) {
         "font" -> parseFont(value) ?: return emptyList()
         "background" -> listOf(parseBackground(lower) ?: return emptyList())
+        "text-decoration" -> parseTextDecoration(lower) ?: return emptyList()
         else -> parseBox(properties, lower) ?: return emptyList()
     }
     return properties.zip(values) { property, parsed -> CssDeclaration(property, parsed, important) }
@@ -65,24 +70,68 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
 
 private fun parseLonghand(property: CssProperty, value: String, lower: String): Any? = when (property) {
     Display -> cssDisplay(lower)
-    Color, BackgroundColor -> cssColor(lower)
+    Color, BackgroundColor, TextDecorationColor -> cssColor(lower)
     FontSize -> cssFontSize(lower)
     FontWeight -> cssFontWeight(lower)
     FontStyle -> cssItalic(lower)
     LineHeight -> parseLineHeight(lower)
     FontFamily -> cssFontFamilies(value)
-    LetterSpacing -> if (lower == "normal") CssMeasure(0f, CssUnit.Px) else cssMeasure(lower)?.takeUnless { it.unit == CssUnit.Percent }
+    LetterSpacing, WordSpacing -> parseSpacing(lower)
     TextIndent -> cssMeasure(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)
     WritingMode -> cssWritingMode(lower)
+    Visibility -> cssVisibility(lower)
+    VerticalAlign -> cssVerticalAlign(lower)
+    TextDecorationLine -> parseDecorationLines(lower.cssWords())
+    TextDecorationStyle -> cssTextDecorationStyle(lower)
+    TextOrientation -> cssTextOrientation(lower)
+    RubyPosition -> cssRubyPosition(lower)
     BreakBefore, BreakAfter -> parseBreak(lower)
+    BreakInside -> when (lower) {
+        "avoid", "avoid-page" -> true
+        "auto", "avoid-column", "avoid-region" -> false
+        else -> null
+    }
+    BoxSizing -> when (lower) {
+        "content-box" -> CssBoxSizing.ContentBox
+        "border-box" -> CssBoxSizing.BorderBox
+        else -> null
+    }
     Content -> when (lower) {
         "normal", "none" -> CssKeyword.None
         else -> cssContent(value)
     }
+    in BorderTopWidth..BorderInlineEndColor -> parseBorderLonghand(property, lower)
     else -> parseBoxLength(property, lower)
+}
+
+private fun parseSpacing(value: String): CssMeasure? = if (value == "normal") CssMeasure(0f, CssUnit.Px) else
+    cssMeasure(value)?.takeUnless { it.unit == CssUnit.Percent }
+
+private fun parseDecorationLines(tokens: List<String>): Set<CssTextDecorationLine>? {
+    if (tokens == listOf("none")) return emptySet()
+    if (tokens.isEmpty()) return null
+    val lines = tokens.map { cssTextDecorationLine(it) ?: return null }.toSet()
+    return lines.takeIf { it.size == tokens.size }
+}
+
+private fun parseTextDecoration(value: String): List<Any>? {
+    val lineTokens = mutableListOf<String>()
+    var style: CssTextDecorationStyle? = null
+    var color: Any? = null
+    for (token in value.cssWords()) {
+        val candidateStyle = cssTextDecorationStyle(token)
+        when {
+            token == "none" || cssTextDecorationLine(token) != null -> lineTokens.add(token)
+            candidateStyle != null && style == null -> style = candidateStyle
+            color == null -> color = cssColor(token) ?: return null
+            else -> return null
+        }
+    }
+    val lines = if (lineTokens.isEmpty()) emptySet() else parseDecorationLines(lineTokens) ?: return null
+    return listOf(lines, style ?: CssTextDecorationStyle.Solid, color ?: CssKeyword.CurrentColor)
 }
 
 private fun parseLineHeight(value: String): Any? = if (value == "normal") CssKeyword.Normal else
@@ -96,8 +145,10 @@ private fun parseBreak(value: String): Boolean? = when (value) {
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
     val margin = property in MarginTop..MarginInlineEnd
-    val size = property in Width..BlockSize
-    if ((margin || size) && value == "auto") return CssKeyword.Auto
+    val size = property in Width..BlockSize || property in MinWidth..MaxBlockSize
+    val maximum = property in setOf(MaxWidth, MaxHeight, MaxInlineSize, MaxBlockSize)
+    if ((margin || size && !maximum) && value == "auto") return CssKeyword.Auto
+    if (maximum && value == "none") return CssKeyword.None
     return cssMeasure(value)?.takeIf { margin || it.value >= 0f }
 }
 

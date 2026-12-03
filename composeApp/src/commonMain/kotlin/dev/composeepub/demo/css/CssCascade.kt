@@ -33,11 +33,20 @@ internal class CssCascade {
         }
     }
 
-    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
+    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
+        winningCandidate(property, logical)?.declaration
+
+    fun hasScopedAuthorWinner(property: CssProperty): Boolean {
+        val winner = winningCandidate(property, null) ?: return false
+        return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author &&
+            (winner.specificity.ids > 0 || winner.specificity.classes > 0)
+    }
+
+    private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
-        if (authored?.declaration?.value != CssKeyword.Revert) return authored?.declaration
+        if (authored?.declaration?.value != CssKeyword.Revert) return authored
         val ua = best(uaWinners[property.ordinal], logical?.let { uaWinners[it.ordinal] })
-        return ua?.declaration?.takeUnless { it.value == CssKeyword.Revert }
+        return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
     }
 
     private fun best(first: CssCandidate?, second: CssCandidate?): CssCandidate? = when {
@@ -96,9 +105,18 @@ internal class CssStyleComputer(
             breakAfter = computed(BreakAfter, inherited.breakAfter, false),
             writingMode = writingMode,
             textIndentLength = indent,
+            visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),
+            wordSpacing = length(WordSpacing, parentLength = { CssLength(inherited.wordSpacing) })?.value ?: 0f,
+            verticalAlign = computed(VerticalAlign, inherited.verticalAlign, CssVerticalAlign.Baseline),
+            verticalAlignOffset = length(VerticalAlign, parentLength = { inherited.verticalAlignOffset }),
+            textDecorationLines = computed(TextDecorationLine, inherited.textDecorationLines, emptySet()),
+            textDecorationStyle = computed(TextDecorationStyle, inherited.textDecorationStyle, CssTextDecorationStyle.Solid),
+            textDecorationColor = computed(TextDecorationColor, inherited.textDecorationColor, null),
+            textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed),
+            rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
         )
         val content = computed(Content, parent.content, null)
-        return ComputedCss(style, lineHeight, content)
+        return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)
     }
 
     private fun fontSize(root: Float): Float {
@@ -188,7 +206,7 @@ internal class CssStyleComputer(
     }
 }
 
-private fun CssDeclaration?.inherits(property: CssProperty): Boolean = when (this?.value) {
+internal fun CssDeclaration?.inherits(property: CssProperty): Boolean = when (this?.value) {
     CssKeyword.Inherit -> true
     null, CssKeyword.Unset -> property.inherited
     else -> false
@@ -204,7 +222,7 @@ private val PADDINGS = InsetGroup(
     listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
 )
 
-private class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
+internal class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
     val vertical = writingMode != CssWritingMode.HorizontalTb
     private val reversed = direction == CssDirection.Rtl
     private val blockStart = when (writingMode) {

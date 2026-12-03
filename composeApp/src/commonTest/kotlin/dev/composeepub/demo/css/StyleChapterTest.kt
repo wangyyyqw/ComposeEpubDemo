@@ -52,9 +52,14 @@ class StyleChapterTest {
             @import 'late.css';
             @media screen { p { text-align: justify } }
             @media print { p { display: none !important } }
+            @media print, { p { display: none !important } }
             """.trimIndent(),
             EpubElement("p", emptyMap(), listOf(EpubText("正文"))),
-        )
+        ).let { chapter ->
+            chapter.copy(styleSheets = chapter.styleSheets + EpubStyleSheet(
+                "OPS/css/print.css", "p { display: none !important }", media = "print",
+            ))
+        }
         val resources = mapOf(
             "OPS/css/theme.css" to "@import '../shared/type.css'; p { color: red; font-weight: bold }",
             "OPS/shared/type.css" to "@import '../css/book.css'; @import '../css/theme.css'; p { font-family: '书内 字体', serif }",
@@ -210,6 +215,24 @@ class StyleChapterTest {
     }
 
     @Test
+    fun normalBaseLineHeightRemainsDistinctFromReadingOverride() {
+        val chapter = chapter(
+            "pre { line-height: normal } code { line-height: 36px }",
+            EpubElement("p", emptyMap(), listOf(EpubText("正文"))),
+            EpubElement("pre", emptyMap(), listOf(EpubText("预格式"))),
+            EpubElement("code", emptyMap(), listOf(EpubText("代码"))),
+        )
+        val authored = styleChapter(chapter, baseFontSize = 16f, baseLineHeight = null)
+        assertNull(authored.style.lineHeight)
+        assertNull(authored.element(0).element(0).style.lineHeight)
+        val reader = styleChapter(chapter, CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f),
+            baseFontSize = 16f, baseLineHeight = null).element(0)
+        assertEquals(28.8f, reader.element(0).style.lineHeight!!, 0.001f)
+        assertNull(reader.element(1).style.lineHeight)
+        assertEquals(36f, reader.element(2).style.lineHeight)
+    }
+
+    @Test
     fun readerStyleAppliesToProseWhilePreservingBookTypography() {
         val chapter = chapter(
             """
@@ -243,6 +266,58 @@ class StyleChapterTest {
         assertEquals(CssTextAlign.Start, poem.textAlign)
         assertEquals(19.8f, assertNotNull(poem.lineHeight), 0.001f)
         assertEquals(CssTextAlign.Start, styleChapter(chapter).element(0).element(2).style.textAlign)
+    }
+
+    @Test
+    fun readerLineHeightReachesInlineRunsAndGeneratedText() {
+        val chapter = chapter(
+            """
+            body { line-height: 36px }
+            p::before { content: '前'; line-height: inherit }
+            p::after { content: '后'; line-height: 26px }
+            b { font-size: .75em; line-height: unset }
+            .local { font-size: 1.25em; line-height: 120% }
+            .normal { line-height: normal }
+            """.trimIndent(),
+            node("p", EpubText("正文"), node("em", node("b", EpubText("强调"))),
+                node("span", node("small", EpubText("局部")), attributes = mapOf("class" to "local")),
+                node("span", node("em", EpubText("默认")), attributes = mapOf("class" to "normal"))),
+        )
+        val authored = styleChapter(chapter, baseFontSize = 16f).element(0).element(0)
+        assertEquals(36f, authored.element(2).element(0).style.lineHeight)
+        assertEquals(24f, authored.element(3).element(0).style.lineHeight)
+
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+        val paragraph = styleChapter(chapter, reader, baseFontSize = 16f).element(0).element(0)
+        assertEquals(32f, paragraph.style.lineHeight)
+        assertEquals(32f, paragraph.element(0).style.lineHeight)
+        assertEquals(32f, paragraph.element(2).style.lineHeight)
+        assertEquals(24f, paragraph.element(2).element(0).style.lineHeight)
+        assertEquals(30f, assertNotNull(paragraph.element(3).style.lineHeight), 0.001f)
+        assertEquals(30f, assertNotNull(paragraph.element(3).element(0).style.lineHeight), 0.001f)
+        assertNull(paragraph.element(4).element(0).style.lineHeight)
+        assertEquals(26f, paragraph.element(5).style.lineHeight)
+        assertNull(paragraph.element(0).sourcePath)
+        assertEquals(StyledText("强调", listOf(0, 0, 1, 0, 0)), paragraph.element(2).element(0).children.single())
+
+        val lineHeightOnly = styleChapter(chapter, reader.copy(fontSize = null), baseFontSize = 16f).element(0).element(0)
+        assertEquals(19.2f, assertNotNull(lineHeightOnly.element(2).element(0).style.lineHeight), 0.001f)
+    }
+
+    @Test
+    fun readerLineHeightKeepsIndependentStructuredBlockMetrics() {
+        val chapter = chapter(
+            "body { line-height: 36px } .poem p::before { content: '前' }",
+            node("div", EpubText("正文"), node("em", EpubText("强调")),
+                node("section", node("p", node("i", EpubText("诗行"))), attributes = mapOf("class" to "poem"))),
+        )
+        val prose = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0).element(0)
+        assertEquals(32f, prose.style.lineHeight)
+        assertEquals(32f, prose.element(1).style.lineHeight)
+        val poem = prose.element(2).element(0)
+        assertEquals(36f, poem.style.lineHeight)
+        assertEquals(36f, poem.element(0).style.lineHeight)
+        assertEquals(36f, poem.element(1).style.lineHeight)
     }
 
     @Test
@@ -285,9 +360,214 @@ class StyleChapterTest {
         assertEquals(listOf("OPS/theme/missing.ttf", "OPS/theme/corrupt.ttf", "OPS/theme/Face Regular.ttf"), requests)
     }
 
-    private fun chapter(css: String, vararg children: EpubNode) = EpubChapter(
+    @Test
+    fun visibilityCanBeRestoredInsideAHiddenElement() {
+        val body = styleChapter(chapter(
+            """
+            section { visibility: hidden }
+            section::before { content: '隐藏' }
+            section::after { content: '可见'; visibility: visible }
+            .show { visibility: visible !important }
+            .collapse { visibility: collapse }
+            """.trimIndent(),
+            node("section", node("span", EpubText("继承")),
+                node("span", EpubText("恢复"), attributes = mapOf("class" to "show", "style" to "visibility: hidden")),
+                node("span", EpubText("初始"), attributes = mapOf("style" to "visibility: initial"))),
+            node("div", node("span", EpubText("折叠"), attributes = mapOf("style" to "visibility: unset")),
+                attributes = mapOf("class" to "collapse")),
+        )).element(0)
+        val section = body.element(0)
+        assertEquals(CssDisplay.Block, section.style.display)
+        assertEquals(CssVisibility.Hidden, section.style.visibility)
+        assertEquals(CssVisibility.Hidden, section.element(0).style.visibility)
+        assertEquals(CssVisibility.Hidden, section.element(1).style.visibility)
+        assertEquals(CssVisibility.Visible, section.element(2).style.visibility)
+        assertEquals(StyledText("恢复", listOf(0, 0, 1, 0)), section.element(2).children.single())
+        assertEquals(CssVisibility.Visible, section.element(3).style.visibility)
+        assertEquals(CssVisibility.Visible, section.element(4).style.visibility)
+        assertEquals(CssVisibility.Collapse, body.element(1).element(0).style.visibility)
+    }
+
+    @Test
+    fun decorationShorthandResetsLonghandsAndPreservesCascade() {
+        val paragraph = styleChapter(chapter(
+            """
+            p { color: #456; text-decoration: underline line-through dotted rgb(17 34 51);
+                text-decoration-style: wavy !important; text-decoration: underline underline; }
+            .inherit { text-decoration: inherit }
+            u { text-decoration-style: dashed; text-decoration-color: green; text-decoration: overline; }
+            """.trimIndent(),
+            node("p", node("span", EpubText("普通")), node("span", EpubText("继承"), attributes = mapOf("class" to "inherit")),
+                node("u", EpubText("上划线")), node("del", EpubText("删除")),
+                node("abbr", EpubText("缩写"), attributes = mapOf("title" to "缩写说明"))),
+        )).element(0).element(0)
+        val style = paragraph.style
+        assertEquals(setOf(CssTextDecorationLine.Underline, CssTextDecorationLine.LineThrough), style.textDecorationLines)
+        assertEquals(CssTextDecorationStyle.Wavy, style.textDecorationStyle)
+        assertEquals(0xFF112233u, style.textDecorationColor)
+        assertEquals(emptySet(), paragraph.element(0).style.textDecorationLines)
+        assertEquals(style.textDecorationLines, paragraph.element(1).style.textDecorationLines)
+        assertEquals(style.textDecorationStyle, paragraph.element(1).style.textDecorationStyle)
+        assertEquals(style.textDecorationColor, paragraph.element(1).style.textDecorationColor)
+        val overline = paragraph.element(2).style
+        assertEquals(setOf(CssTextDecorationLine.Overline), overline.textDecorationLines)
+        assertEquals(CssTextDecorationStyle.Solid, overline.textDecorationStyle)
+        assertNull(overline.textDecorationColor)
+        assertEquals(setOf(CssTextDecorationLine.LineThrough), paragraph.element(3).style.textDecorationLines)
+        assertEquals(CssTextDecorationStyle.Dotted, paragraph.element(4).style.textDecorationStyle)
+    }
+
+    @Test
+    fun wordSpacingAndVerticalAlignUseTheirOwnFontReferences() {
+        val paragraph = styleChapter(chapter(
+            """
+            p { font-size: 17px; line-height: 1.6; word-spacing: -.25em }
+            sup { font-size: .7em }
+            sub { font-size: 2em }
+            .percent { vertical-align: 10%; word-spacing: 10% }
+            .half { font-size: 20px; vertical-align: -.5em; word-spacing: .5rem }
+            .top { vertical-align: text-top; word-spacing: normal }
+            """.trimIndent(),
+            node("p", node("sup", node("em", EpubText("上标"))), node("sub", EpubText("下标")),
+                node("span", EpubText("百分比"), attributes = mapOf("class" to "percent")),
+                node("span", EpubText("长度"), attributes = mapOf("class" to "half")),
+                node("span", EpubText("顶部"), attributes = mapOf("class" to "top"))),
+        ), baseFontSize = 16f).element(0).element(0)
+        val sup = paragraph.element(0)
+        val sub = paragraph.element(1).style
+        val percent = paragraph.element(2).style
+        val length = paragraph.element(3).style
+        assertEquals(-4.25f, paragraph.style.wordSpacing)
+        assertEquals(-4.25f, sub.wordSpacing)
+        assertEquals(-4.25f, percent.wordSpacing)
+        assertEquals(8f, length.wordSpacing)
+        assertEquals(0f, paragraph.element(4).style.wordSpacing)
+        assertEquals(CssVerticalAlign.Superscript, sup.style.verticalAlign)
+        assertEquals(-6.6667f, sup.style.verticalAlignShift(17f, 19.04f), 0.001f)
+        assertEquals(CssVerticalAlign.Baseline, sup.element(0).style.verticalAlign)
+        assertEquals(CssVerticalAlign.Subscript, sub.verticalAlign)
+        assertEquals(4.4f, sub.verticalAlignShift(17f, 54.4f), 0.001f)
+        assertEquals(CssLength(10f, CssLengthUnit.Percent), percent.verticalAlignOffset)
+        assertEquals(-2.72f, percent.verticalAlignShift(17f, assertNotNull(percent.lineHeight)), 0.001f)
+        assertEquals(10f, length.verticalAlignShift(17f, 32f))
+        assertEquals(CssVerticalAlign.Top, paragraph.element(4).style.verticalAlign)
+    }
+
+    @Test
+    fun verticalRubyUsesAuthoredOrientationAndRelativeAnnotationSize() {
+        val paragraph = styleChapter(chapter(
+            """
+            html, body { writing-mode: vertical-rl; text-orientation: upright }
+            p { inline-size: 10em; block-size: 45%; text-indent: 2em }
+            ruby { ruby-position: over }
+            .under { ruby-position: under; text-orientation: sideways !important }
+            .sample rt { font-size: .55em; text-orientation: unset }
+            rt span { ruby-position: initial; text-orientation: initial }
+            """.trimIndent(),
+            node("p", node("ruby", EpubText("山"), node("rt", EpubText("shān"))),
+                node("ruby", EpubText("川"), node("rt", node("span", EpubText("chuān"))),
+                    attributes = mapOf("class" to "sample under", "style" to "text-orientation: upright"))),
+        )).element(0).element(0)
+        val first = paragraph.element(0).element(1).style
+        val second = paragraph.element(1).element(1)
+        assertEquals(CssLength(180f), paragraph.style.height)
+        assertEquals(CssLength(45f, CssLengthUnit.Percent), paragraph.style.width)
+        assertEquals(CssWritingMode.VerticalRl, first.writingMode)
+        assertEquals(CssTextOrientation.Upright, first.textOrientation)
+        assertEquals(CssRubyPosition.Over, first.rubyPosition)
+        assertEquals(9f, first.fontSize)
+        assertEquals(0f, first.textIndent)
+        assertEquals(CssTextOrientation.Sideways, second.style.textOrientation)
+        assertEquals(CssRubyPosition.Under, second.style.rubyPosition)
+        assertEquals(9.9f, second.style.fontSize, 0.001f)
+        assertEquals(CssTextOrientation.Mixed, second.element(0).style.textOrientation)
+        assertEquals(CssRubyPosition.Over, second.element(0).style.rubyPosition)
+    }
+
+    @Test
+    fun readerSizeScalesNestedEmAndInlineTextOnceAtEachSize() {
+        val chapter = chapter(
+            """
+            body.page { font-size: .75em; }
+            .panel { font-size: .9em; width: 70%; padding: 2em 1.3em; }
+            h1 { font-size: 1.2em; text-align: center; }
+            p { margin: 0; line-height: 130%; } .tips { font-size: .7em; }
+            .tips::after { content: '!'; font-size: .5em; }
+            """.trimIndent(),
+            node("div", node("h1", EpubText("制作说明")),
+                node("p", EpubText("正文"), node("b", EpubText("加粗"), attributes = mapOf("style" to "font-size: 1.1em"))),
+                node("p", EpubText("提示"), attributes = mapOf("class" to "tips")), attributes = mapOf("class" to "panel")),
+            bodyAttributes = mapOf("class" to "page"),
+        )
+        for (target in listOf(21f, 25f, 21f, null)) {
+            val reader = CssReaderStyle(fontSize = target)
+            val panel = styleChapter(chapter, reader, baseFontSize = 16f).element(0).element(0)
+            val proseSize = (target ?: 16f) * .75f * .9f
+            assertEquals(proseSize * 1.2f, panel.element(0).style.fontSize, 0.001f)
+            assertEquals(proseSize, panel.element(1).style.fontSize, 0.001f)
+            assertEquals(proseSize * 1.1f, panel.element(1).element(1).style.fontSize, 0.001f)
+            assertEquals(proseSize * .7f, panel.element(2).style.fontSize, 0.001f)
+            val generated = panel.element(2).element(1)
+            assertEquals(proseSize * .7f * .5f, generated.style.fontSize, 0.001f)
+            assertEquals(StyledElementSource.After, generated.source)
+            assertNull(generated.sourcePath)
+            assertEquals(10.8f, panel.style.fontSize, 0.001f)
+            assertEquals(21.6f, panel.style.padding.top.value, 0.001f)
+            assertEquals(14.04f, panel.style.padding.left.value, 0.001f)
+            assertEquals(CssLength(70f, CssLengthUnit.Percent), panel.style.width)
+        }
+    }
+
+    @Test
+    fun readerRemUsesTargetWhileBoxRemUsesAuthoredRoot() {
+        val chapter = chapter(
+            """
+            html { font-size: 20px; } body { font-size: 14px; }
+            p { margin: .5em 0; text-indent: 2em; }
+            .panel { font-size: 75%; padding: .5rem 1em; width: 12em; }
+            .root { font-size: .8rem; }
+            """.trimIndent(),
+            node("h1", EpubText("标题"), attributes = mapOf("style" to "font-size: 1.4em")),
+            node("p", EpubText("普通正文")),
+            node("div", node("p", EpubText("继承说明")),
+                node("p", EpubText("根字号"), node("b", EpubText("小"), attributes = mapOf("style" to "font-size:.5em")),
+                    attributes = mapOf("class" to "root")),
+                node("div", node("p", EpubText("继承根字号")),
+                    node("p", EpubText("根内相对字号"), attributes = mapOf("style" to "font-size: .5em")),
+                    attributes = mapOf("class" to "root")), attributes = mapOf("class" to "panel")),
+        )
+        for (target in listOf(16f, 18f, 22f)) {
+            val body = styleChapter(chapter, CssReaderStyle(fontSize = target), baseFontSize = 16f).element(0)
+            val heading = body.element(0).style
+            val prose = body.element(1).style
+            val panel = body.element(2)
+            assertEquals(target * 1.4f, heading.fontSize, 0.001f)
+            assertEquals(target * 1.4f * 1.6f, assertNotNull(heading.lineHeight), 0.001f)
+            assertEquals(target, prose.fontSize)
+            assertEquals(target * 1.6f, assertNotNull(prose.lineHeight), 0.001f)
+            assertEquals(target * 2f, prose.textIndent, 0.001f)
+            assertEquals(7f, prose.margin.top.value, 0.001f)
+            assertEquals(10f, panel.style.padding.top.value, 0.001f)
+            assertEquals(10.5f, panel.style.padding.left.value, 0.001f)
+            assertEquals(CssLength(126f), panel.style.width)
+            assertEquals(target * .75f, panel.element(0).style.fontSize, 0.001f)
+            assertEquals(target * .8f, panel.element(1).style.fontSize, 0.001f)
+            assertEquals(target * .8f * .5f, panel.element(1).element(1).style.fontSize, 0.001f)
+            assertEquals(target * .8f, panel.element(2).element(0).style.fontSize, 0.001f)
+            assertEquals(target * .8f * .5f, panel.element(2).element(1).style.fontSize, 0.001f)
+        }
+    }
+
+    private fun node(tag: String, vararg children: EpubNode, attributes: Map<String, String> = emptyMap()) =
+        EpubElement(tag, attributes, children.toList())
+
+    private fun chapter(
+        css: String,
+        vararg children: EpubNode,
+        bodyAttributes: Map<String, String> = emptyMap(),
+    ) = EpubChapter(
         0, "OPS/chapter.xhtml",
-        EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), children.toList()))),
+        EpubElement("html", emptyMap(), listOf(node("body", *children, attributes = bodyAttributes))),
         listOf(EpubStyleSheet("OPS/css/book.css", css)),
     )
 

@@ -40,7 +40,36 @@ data class CssStyle(
     val writingMode: CssWritingMode = CssWritingMode.HorizontalTb,
     /** 包含块行内尺寸已知后，可用 resolve 解析百分比缩进。 */
     val textIndentLength: CssLength = CssLength(textIndent),
-)
+    val visibility: CssVisibility = CssVisibility.Visible,
+    /** 已求解的额外词间距，单位为 CSS px，可为负数。 */
+    val wordSpacing: Float = 0f,
+    val verticalAlign: CssVerticalAlign = CssVerticalAlign.Baseline,
+    /** CSS 正值向上，百分比相对本元素的行高。 */
+    val verticalAlignOffset: CssLength? = null,
+    /** 此元素发起的装饰线。绘制时沿文本流传播祖先发起的装饰。 */
+    val textDecorationLines: Set<CssTextDecorationLine> = emptySet(),
+    val textDecorationStyle: CssTextDecorationStyle = CssTextDecorationStyle.Solid,
+    /** ARGB，null 跟随发起装饰元素的文字色。 */
+    val textDecorationColor: UInt? = null,
+    val textOrientation: CssTextOrientation = CssTextOrientation.Mixed,
+    val rubyPosition: CssRubyPosition = CssRubyPosition.Over,
+    val border: CssBorders = CssBorders(),
+    val boxSizing: CssBoxSizing = CssBoxSizing.ContentBox,
+    val minWidth: CssLength? = null,
+    val maxWidth: CssLength? = null,
+    val minHeight: CssLength? = null,
+    val maxHeight: CssLength? = null,
+    /** 组内放得下一整页时，分页器应尽量保持元素完整。 */
+    val breakInsideAvoid: Boolean = false,
+) {
+    /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
+    fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
+        verticalAlignOffset?.let { -it.resolve(lineHeight) } ?: when (verticalAlign) {
+            CssVerticalAlign.Subscript -> parentFontSize / 5f + 1f
+            CssVerticalAlign.Superscript -> -(parentFontSize / 3f + 1f)
+            else -> 0f
+        }
+}
 
 enum class CssDisplay { Inline, Block, None, InlineBlock, ListItem, Table, Flex }
 
@@ -51,6 +80,19 @@ enum class CssDirection { Ltr, Rtl }
 enum class CssWhiteSpace { Normal, Pre, PreWrap, PreLine, NoWrap }
 
 enum class CssWritingMode { HorizontalTb, VerticalRl, VerticalLr }
+
+/** Hidden 隐藏本元素的绘制，后代仍可显式设为 Visible。 */
+enum class CssVisibility { Visible, Hidden, Collapse }
+
+enum class CssVerticalAlign { Baseline, Subscript, Superscript, Middle, Top, Bottom }
+
+enum class CssTextDecorationLine { Underline, LineThrough, Overline }
+
+enum class CssTextDecorationStyle { Solid, Double, Dotted, Dashed, Wavy }
+
+enum class CssTextOrientation { Mixed, Upright, Sideways }
+
+enum class CssRubyPosition { Over, Under }
 
 enum class CssLengthUnit { Px, Percent }
 

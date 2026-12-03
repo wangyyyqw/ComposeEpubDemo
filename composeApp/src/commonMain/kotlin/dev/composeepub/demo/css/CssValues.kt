@@ -5,12 +5,22 @@ import kotlin.math.roundToInt
 internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Color(true), BackgroundColor, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
-    Direction(true), WhiteSpace(true), WritingMode(true),
+    Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
+    VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
+    TextOrientation(true), RubyPosition(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
     PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd,
-    Width, Height, InlineSize, BlockSize, BreakBefore, BreakAfter, Content,
+    Width, Height, InlineSize, BlockSize,
+    MinWidth, MaxWidth, MinHeight, MaxHeight, MinInlineSize, MaxInlineSize, MinBlockSize, MaxBlockSize, BoxSizing,
+    BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
+    BorderBlockStartWidth, BorderBlockEndWidth, BorderInlineStartWidth, BorderInlineEndWidth,
+    BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle,
+    BorderBlockStartStyle, BorderBlockEndStyle, BorderInlineStartStyle, BorderInlineEndStyle,
+    BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor,
+    BorderBlockStartColor, BorderBlockEndColor, BorderInlineStartColor, BorderInlineEndColor,
+    BreakBefore, BreakAfter, BreakInside, Content,
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
@@ -152,5 +162,51 @@ internal fun cssWritingMode(value: String): CssWritingMode? = when (value) {
     "horizontal-tb", "lr", "lr-tb" -> CssWritingMode.HorizontalTb
     "vertical-rl", "tb", "tb-rl" -> CssWritingMode.VerticalRl
     "vertical-lr" -> CssWritingMode.VerticalLr
+    else -> null
+}
+
+internal fun cssVisibility(value: String): CssVisibility? = when (value) {
+    "visible" -> CssVisibility.Visible
+    "hidden" -> CssVisibility.Hidden
+    "collapse" -> CssVisibility.Collapse
+    else -> null
+}
+
+internal fun cssVerticalAlign(value: String): Any? = when (value) {
+    "baseline" -> CssVerticalAlign.Baseline
+    "sub" -> CssVerticalAlign.Subscript
+    "super" -> CssVerticalAlign.Superscript
+    "middle" -> CssVerticalAlign.Middle
+    "top", "text-top" -> CssVerticalAlign.Top
+    "bottom", "text-bottom" -> CssVerticalAlign.Bottom
+    else -> cssMeasure(value)
+}
+
+internal fun cssTextDecorationLine(value: String): CssTextDecorationLine? = when (value) {
+    "underline" -> CssTextDecorationLine.Underline
+    "line-through" -> CssTextDecorationLine.LineThrough
+    "overline" -> CssTextDecorationLine.Overline
+    else -> null
+}
+
+internal fun cssTextDecorationStyle(value: String): CssTextDecorationStyle? = when (value) {
+    "solid" -> CssTextDecorationStyle.Solid
+    "double" -> CssTextDecorationStyle.Double
+    "dotted" -> CssTextDecorationStyle.Dotted
+    "dashed" -> CssTextDecorationStyle.Dashed
+    "wavy" -> CssTextDecorationStyle.Wavy
+    else -> null
+}
+
+internal fun cssTextOrientation(value: String): CssTextOrientation? = when (value) {
+    "mixed" -> CssTextOrientation.Mixed
+    "upright" -> CssTextOrientation.Upright
+    "sideways", "sideways-right", "sideways-left" -> CssTextOrientation.Sideways
+    else -> null
+}
+
+internal fun cssRubyPosition(value: String): CssRubyPosition? = when (value) {
+    "over" -> CssRubyPosition.Over
+    "under" -> CssRubyPosition.Under
     else -> null
 }

@@ -7,7 +7,18 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
+    /** 正文目标字号，单位为 CSS px。作者盒尺寸仍按章节基础字号计算。 */
+    val fontSize: Float? = null,
 )
+
+internal data class CssReaderTextStyle(
+    val style: CssStyle,
+    val localLineHeight: CssLocalLineHeight?,
+    val lineHeightMultiplier: Float? = null,
+)
+
+// 缺少局部值时继承父级，局部值为 null 时使用字体度量（normal）。
+internal data class CssLocalLineHeight(val value: CssLineHeight?)
 
 internal class CssReaderScope(
     context: CssElementContext,
@@ -19,29 +30,60 @@ internal class CssReaderScope(
     private val tag = context.tag
     private val css = authored.style
     private val heading = tag in HEADINGS
+    private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
     private val alignmentSpecified: Boolean = parent?.alignmentSpecified == true || cascade.winner(CssProperty.TextAlign) != null
     private val componentLineHeight: Boolean = parent?.componentLineHeight == true ||
-        (tag != "html" && tag != "body" && cascade.winner(CssProperty.LineHeight) != null)
+        (tag != "html" && tag != "body" && lineHeightDeclaration != null)
     private val tightAncestor: Boolean = parent?.let { it.tightAncestor || it.hasTightLineHeight() } == true
     private val preserveLayout: Boolean = parent?.preserveLayout == true || css.display in COMPONENT_DISPLAYS ||
         tag in COMPONENT_TAGS || context.element.hasTextLayoutSemantics()
     private val proseExcluded: Boolean = parent?.proseExcluded == true || tag in NON_PROSE_TAGS
     private val compact = parent != null && tightAncestor && css.fontSize < parent.css.fontSize * 0.9f
+    private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
+    private val fontMeasure = sizeDeclaration?.value as? CssMeasure
+    private val proseBase = (tag == "html" || tag == "body" || tag == "p" && !preserveLayout && !compact) &&
+        !cascade.hasScopedAuthorWinner(CssProperty.FontSize)
+    private val hasLocalRelativeSize: Boolean = when {
+        fontMeasure == null -> parent?.hasLocalRelativeSize == true && sizeDeclaration.inherits(CssProperty.FontSize)
+        fontMeasure.unit == CssUnit.Px -> false
+        else -> !proseBase || tag == "p" && parent?.hasLocalRelativeSize == true
+    }
+    private val readingFontSize: Float = reader.fontSize?.let { target ->
+        if (proseBase && fontMeasure != null && !hasLocalRelativeSize) target
+        else resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
+    } ?: css.fontSize
+    private val readingIndent: CssLength = if (reader.fontSize == null) css.textIndentLength else {
+        resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize)
+    }
 
-    fun textStyle(children: List<StyledNode>): CssStyle {
-        if (preserveLayout || compact || css.display !in TEXT_BLOCK_DISPLAYS || children.isEmpty()) return css
+    fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
+        val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
+        if (css.display !in TEXT_BLOCK_DISPLAYS) return resolved(used)
+        if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
         val flow = InlineFlow().apply { append(children, css.whiteSpace) }
-        if (flow.text.isBlank()) return css
+        if (flow.text.isBlank()) return resolved(css)
+        if (preserveLayout || compact) return resolved(used)
         val structured = !flow.hasImage && flow.text.trim().length <= 40 &&
             (css.textAlign == CssTextAlign.Center || css.padding.left.value > 0f || css.padding.right.value > 0f)
         val applyHeight = if (heading) !componentLineHeight else !structured
-        val height = if (applyHeight) {
-            reader.lineHeightMultiplier?.times(css.fontSize) ?: css.lineHeight
-        } else css.lineHeight
-        val align = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
-            CssTextAlign.Justify
-        } else css.textAlign
-        return if (height == css.lineHeight && align == css.textAlign) css else css.copy(lineHeight = height, textAlign = align)
+        val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
+            used.copy(textAlign = CssTextAlign.Justify)
+        } else used
+        return resolved(style, reader.lineHeightMultiplier.takeIf { applyHeight })
+    }
+
+    private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle = CssReaderTextStyle(
+        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize), multiplier,
+    )
+
+    fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
+        val css = computed.style
+        val style = reader.fontSize?.let { target ->
+            val size = resolveReadingFontSize(cascade.winner(CssProperty.FontSize), css.fontSize, readingFontSize, target)
+            val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size)
+            css.withReadingFont(size, indent)
+        } ?: css
+        return CssReaderTextStyle(style, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize))
     }
 
     private fun hasTightLineHeight(): Boolean = authored.lineHeight?.let {
@@ -53,6 +95,45 @@ internal class CssReaderScope(
         css.whiteSpace == CssWhiteSpace.Normal && css.writingMode == CssWritingMode.HorizontalTb &&
         css.direction == CssDirection.Ltr
 }
+
+private fun resolveReadingIndent(
+    style: CssStyle,
+    declaration: CssDeclaration?,
+    inherited: CssLength?,
+    size: Float,
+): CssLength {
+    val measure = declaration?.value as? CssMeasure
+    if (measure?.unit == CssUnit.Em) return CssLength(measure.value * size)
+    if (declaration.inherits(CssProperty.TextIndent) && inherited != null) return inherited
+    return style.textIndentLength
+}
+
+private fun resolveReadingFontSize(declaration: CssDeclaration?, authoredSize: Float, parent: Float, root: Float): Float {
+    val measure = declaration?.value as? CssMeasure
+    return when (measure?.unit) {
+        null -> if (declaration.inherits(CssProperty.FontSize)) parent else root
+        CssUnit.Px -> authoredSize
+        CssUnit.Number -> measure.value * root
+        else -> measure.length(parent, root).resolve(parent)
+    }
+}
+
+private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?, size: Float): CssLocalLineHeight? {
+    if (declaration.inherits(CssProperty.LineHeight)) return null
+    val measure = declaration?.value as? CssMeasure
+    val height = when (measure?.unit) {
+        CssUnit.Em -> CssLineHeight(measure.value * size, proportional = false)
+        CssUnit.Percent -> CssLineHeight(measure.value / 100f * size, proportional = false)
+        else -> lineHeight
+    }
+    return CssLocalLineHeight(height)
+}
+
+private fun CssStyle.withReadingFont(size: Float, indent: CssLength): CssStyle = copy(
+    fontSize = size,
+    textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
+    textIndentLength = indent,
+)
 
 private class InlineFlow {
     val text = StringBuilder()
