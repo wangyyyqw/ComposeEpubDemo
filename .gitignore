@@ -2,6 +2,8 @@
 .gradle/
 .kotlin/
 .idea/
+__pycache__/
+*.pyc
 **/build/
 **/DerivedData/
 **/xcuserdata/
