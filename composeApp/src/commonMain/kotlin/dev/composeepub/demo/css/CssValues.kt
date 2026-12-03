@@ -7,7 +7,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
-    TextOrientation(true), RubyPosition(true),
+    TextOrientation(true), RubyPosition(true), RubyAlign(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
@@ -208,5 +208,13 @@ internal fun cssTextOrientation(value: String): CssTextOrientation? = when (valu
 internal fun cssRubyPosition(value: String): CssRubyPosition? = when (value) {
     "over" -> CssRubyPosition.Over
     "under" -> CssRubyPosition.Under
+    else -> null
+}
+
+internal fun cssRubyAlign(value: String): CssRubyAlign? = when (value) {
+    "start" -> CssRubyAlign.Start
+    "center" -> CssRubyAlign.Center
+    "space-between" -> CssRubyAlign.SpaceBetween
+    "space-around" -> CssRubyAlign.SpaceAround
     else -> null
 }

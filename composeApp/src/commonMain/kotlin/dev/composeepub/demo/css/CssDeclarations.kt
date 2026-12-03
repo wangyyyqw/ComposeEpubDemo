@@ -88,6 +88,7 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     TextDecorationStyle -> cssTextDecorationStyle(lower)
     TextOrientation -> cssTextOrientation(lower)
     RubyPosition -> cssRubyPosition(lower)
+    RubyAlign -> cssRubyAlign(lower)
     BreakBefore, BreakAfter -> parseBreak(lower)
     BreakInside -> when (lower) {
         "avoid", "avoid-page" -> true

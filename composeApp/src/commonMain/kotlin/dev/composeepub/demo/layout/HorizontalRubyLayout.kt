@@ -1,0 +1,87 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssRubyAlign
+import dev.composeepub.demo.css.CssRubyPosition
+import dev.composeepub.demo.css.CssWritingMode
+
+/** 基文范围属于最终宿主 TLR；注音不占正文码元、宽度或行高。 */
+internal data class MeasuredRuby(
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val baseStart: Int,
+    val baseEnd: Int,
+)
+
+internal class HorizontalRubyLayout(private val measurer: TextMeasurer, private val metrics: TextLineMetrics) {
+    fun apply(
+        paragraph: InlineParagraph,
+        original: List<MeasuredLine>,
+        final: List<MeasuredLine>,
+        writingMode: CssWritingMode,
+    ): List<MeasuredLine> {
+        if (paragraph.rubies.isEmpty() || writingMode != CssWritingMode.HorizontalTb) return final
+        return final.mapIndexed { index, measured ->
+            val host = original[index].line
+            val rubies = paragraph.rubies.filter { it.start >= host.layoutStart && it.start < host.layoutEnd }
+                .mapNotNull { place(it, paragraph, host, measured.line) }
+            measured.copy(rubies = rubies)
+        }
+    }
+
+    private fun place(ruby: InlineRuby, paragraph: InlineParagraph, host: ReaderLine, final: ReaderLine): MeasuredRuby? {
+        val end = minOf(ruby.end, host.layoutEnd - if (host.hardBreak) 1 else 0)
+        if (end <= ruby.start) return null
+        val from = final.layoutStart + ruby.start - host.layoutStart
+        val until = final.layoutStart + end - host.layoutStart
+        val extents = metrics.contentExtents(ruby.start, end, paragraph.styles) ?: return null
+        val bounds = final.textLayout.rangeHorizontalBounds(from, until) ?: return null
+        val base = Rect(bounds.first + final.layoutOrigin.x, final.baseline - extents.ascent,
+            bounds.second + final.layoutOrigin.x, final.baseline + extents.descent)
+        val layout = measure(ruby, final.textLayout.layoutInput)
+        val natural = layout.naturalFontExtents()
+        val top = layout.firstBaseline - natural.ascent
+        val bottom = layout.lastBaseline + natural.descent
+        val slack = base.width - layout.multiParagraph.width
+        val dx = if (ruby.style.align != CssRubyAlign.Start) slack / 2f
+            else if (ruby.style.direction == CssDirection.Rtl) slack else 0f
+        val y = if (ruby.style.position == CssRubyPosition.Under) base.bottom - top else base.top - bottom
+        return MeasuredRuby(layout, Offset(base.left + dx, y), from, until)
+    }
+
+    private fun measure(ruby: InlineRuby, input: TextLayoutInput): TextLayoutResult {
+        val builder = AnnotatedString.Builder(ruby.text)
+        ruby.style.inline.paint?.let { builder.addReaderPaint(it, 0, ruby.text.length) }
+        return measurer.measure(
+            // 注音的有效字号直接成为根 Sp，不再添加会被 Android 取整的冗余字号跨度。
+            text = builder.toAnnotatedString(),
+            style = input.style.merge(ruby.style.inline.span).copy(
+                lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Left,
+            ),
+            overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection,
+            density = input.density, fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
+        )
+    }
+}
+
+private fun TextLayoutResult.rangeHorizontalBounds(start: Int, end: Int): Pair<Float, Float>? {
+    var left = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    for (offset in start until end) {
+        val bounds = getBoundingBox(offset)
+        if (bounds.width <= 0f) continue
+        left = minOf(left, bounds.left)
+        right = maxOf(right, bounds.right)
+    }
+    return if (left.isFinite()) left to right else null
+}

@@ -64,6 +64,8 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
             bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
             bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
             page.textSlices.forEach { addLayout(it.layout) }
+            bytes += page.rubies.size * 64L
+            page.rubies.forEach { addLayout(it.layout) }
             for (line in page.lines) {
                 addLayout(line.textLayout)
                 bytes += 192L + (line.firstCfi.orEmpty().length + line.endCfi.orEmpty().length) * 2L

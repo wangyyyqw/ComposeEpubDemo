@@ -6,6 +6,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
+import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssRubyAlign
+import dev.composeepub.demo.css.CssRubyPosition
 
 internal data class InlineImage(
     val layoutOffset: Int,
@@ -32,6 +35,15 @@ internal data class InlineStyle(
     val paint: ReaderPaintStyle? = null,
 )
 
+internal data class RubyStyle(
+    val inline: InlineStyle,
+    val position: CssRubyPosition,
+    val align: CssRubyAlign,
+    val direction: CssDirection,
+)
+
+internal data class InlineRuby(val start: Int, val end: Int, val text: String, val style: RubyStyle)
+
 internal data class InlineParagraph(
     val text: AnnotatedString,
     val firstOffset: Int,
@@ -40,6 +52,7 @@ internal data class InlineParagraph(
     val sourceMarkers: List<ReaderSourceMarker>,
     val images: List<InlineImage>,
     val styles: List<AnnotatedString.Range<InlineStyle>>,
+    val rubies: List<InlineRuby> = emptyList(),
 )
 
 internal class InlineContent(private val firstOffset: Int) {
@@ -57,8 +70,32 @@ internal class InlineContent(private val firstOffset: Int) {
     private val paintSpans = mutableListOf<AnnotatedString.Range<ReaderPaintStyle>>()
     private var currentPaint: ReaderPaintStyle? = null
     private var paintStart = 0
+    private val rubies = mutableListOf<InlineRuby>()
+    private val rubyStack = mutableListOf<RubyCapture>()
 
     val isEmpty: Boolean get() = text.isEmpty()
+
+    fun openRuby() {
+        rubyStack.lastOrNull()?.nested = true
+        // 不提前输出空格，继续让 ruby 内外空白合并；起点越过最终可能输出的前导空格。
+        rubyStack += RubyCapture(text.length + if (pendingSpace != null) 1 else 0)
+    }
+
+    fun captureRubyText(raw: String, style: RubyStyle) {
+        val capture = rubyStack.lastOrNull() ?: return
+        val value = raw.trim().takeIf { it.isNotEmpty() } ?: return
+        if (capture.parts.isEmpty()) capture.style = style
+        capture.parts += value
+    }
+
+    fun closeRuby() {
+        val capture = rubyStack.removeLast()
+        val style = capture.style ?: return
+        // 首段只支持 flat ruby；嵌套仍保留基文，但不冒充多级注音。
+        if (rubyStack.isEmpty() && !capture.nested && text.length > capture.start) {
+            rubies += InlineRuby(capture.start, text.length, capture.parts.joinToString(" "), style)
+        }
+    }
 
     fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?) {
         val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
@@ -107,12 +144,12 @@ internal class InlineContent(private val firstOffset: Int) {
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText) return InlineParagraph(
-            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans,
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(),
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, spans)
+            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList())
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
@@ -182,6 +219,12 @@ internal class InlineContent(private val firstOffset: Int) {
         val paint = currentPaint ?: return
         if (paintStart < text.length) paintSpans += AnnotatedString.Range(paint, paintStart, text.length)
     }
+}
+
+private class RubyCapture(val start: Int) {
+    val parts = mutableListOf<String>()
+    var style: RubyStyle? = null
+    var nested = false
 }
 
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&

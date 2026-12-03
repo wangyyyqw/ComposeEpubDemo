@@ -82,7 +82,9 @@ internal class ParagraphLayout(
         )
         val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges)
-        return justification.apply(LineSources(paragraph, cfi, metrics).lines(result, left), css, width)
+        val original = LineSources(paragraph, cfi, metrics).lines(result, left)
+        val justified = justification.apply(original, css, width, paragraph.rubies)
+        return HorizontalRubyLayout(measurer, metrics).apply(paragraph, original, justified, css.writingMode)
     }
 }
 
@@ -101,6 +103,7 @@ internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedSt
 
 internal data class MeasuredLine(
     val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
+    val rubies: List<MeasuredRuby> = emptyList(),
 )
 
 private class LineSources(

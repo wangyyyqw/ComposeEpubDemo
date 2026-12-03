@@ -53,6 +53,7 @@ data class CssStyle(
     val textDecorationColor: UInt? = null,
     val textOrientation: CssTextOrientation = CssTextOrientation.Mixed,
     val rubyPosition: CssRubyPosition = CssRubyPosition.Over,
+    val rubyAlign: CssRubyAlign = CssRubyAlign.SpaceAround,
     val border: CssBorders = CssBorders(),
     val boxSizing: CssBoxSizing = CssBoxSizing.ContentBox,
     val minWidth: CssLength? = null,
@@ -95,6 +96,8 @@ enum class CssTextDecorationStyle { Solid, Double, Dotted, Dashed, Wavy }
 enum class CssTextOrientation { Mixed, Upright, Sideways }
 
 enum class CssRubyPosition { Over, Under }
+
+enum class CssRubyAlign { Start, Center, SpaceBetween, SpaceAround }
 
 enum class CssLengthUnit { Px, Percent }
 

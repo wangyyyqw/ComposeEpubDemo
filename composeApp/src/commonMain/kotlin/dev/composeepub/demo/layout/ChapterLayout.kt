@@ -151,6 +151,8 @@ private class ChapterFlow(
             val background = style.backgroundColor ?: inheritedBackground
             when {
                 node.tag == "br" -> inline().addBreak(paragraphs.span(style, background, box.paintBackground), node.sourcePath)
+                // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
+                node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, last)
                 style.display != CssDisplay.Inline && style.display != CssDisplay.InlineBlock -> {
                     flush()
                     block(node, box, if (last) trailing else 0f)
@@ -161,15 +163,48 @@ private class ChapterFlow(
                         inline().addImage(image, paragraphs.span(style, background, box.paintBackground), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
-                else -> {
-                    val end = node.lastFlowChild(checkCancellation)
-                    node.children.forEachIndexed { index, child -> visit(child, node, background, last && index == end) }
-                }
+                else -> if (!visitRuby(node, background, last)) visitChildren(node, background, last)
             }
+        }
+
+        private fun visitRuby(node: StyledElement, background: UInt?, last: Boolean): Boolean {
+            val style = node.style
+            when (node.tag) {
+                "rp" -> Unit
+                "rt", "rtc" -> inline().captureRubyText(node.rubyText(checkCancellation), RubyStyle(
+                    paragraphs.span(style, background, box.paintBackground), style.rubyPosition, style.rubyAlign, style.direction,
+                ))
+                "ruby" -> {
+                    val capture = inline()
+                    capture.openRuby()
+                    visitChildren(node, background, last)
+                    capture.closeRuby()
+                }
+                else -> return false
+            }
+            return true
+        }
+
+        private fun visitChildren(node: StyledElement, background: UInt?, last: Boolean) {
+            val end = node.lastFlowChild(checkCancellation)
+            node.children.forEachIndexed { index, child -> visit(child, node, background, last && index == end) }
         }
 
         private fun inline(): InlineContent = content ?: InlineContent(pages.offset).also { content = it }
     }
+}
+
+/** rtc 作为整体捕获，内部 rt 直接连接；独立 rt 之间的空格由 InlineContent 添加。 */
+private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
+    fun appendNode(node: StyledNode) {
+        checkCancellation()
+        when (node) {
+            is StyledText -> append(node.text)
+            is StyledElement -> if (node.style.display != CssDisplay.None &&
+                node.source == dev.composeepub.demo.css.StyledElementSource.Document) node.children.forEach(::appendNode)
+        }
+    }
+    appendNode(this@rubyText)
 }
 
 private fun StyledElement.lastFlowChild(checkCancellation: () -> Unit): Int = children.indexOfLast { child ->

@@ -129,6 +129,7 @@ internal class CssStyleComputer(
             textDecorationColor = computed(TextDecorationColor, inherited.textDecorationColor, null),
             textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
+            rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)

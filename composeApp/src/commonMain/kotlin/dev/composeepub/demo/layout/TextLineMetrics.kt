@@ -39,6 +39,19 @@ internal class TextLineMetrics(
     )
     private val strut by lazy { natural(AnnotatedString("x")).withLeading(css.lineHeight) }
 
+    /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
+    fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
+        var result: FontExtents? = null
+        for (run in runs) {
+            val from = maxOf(start, run.start)
+            val until = minOf(end, run.end)
+            if (from >= until || run.item.isImage) continue
+            val raw = natural(text.subSequence(from, until))
+            result = result?.merge(raw) ?: raw
+        }
+        return result?.let { NaturalFontExtents(it.ascent, it.descent) }
+    }
+
     fun box(
         line: ReaderLine,
         runs: List<AnnotatedString.Range<InlineStyle>>,
@@ -85,12 +98,16 @@ internal class TextLineMetrics(
             text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
         )
-        val raw = platformNaturalFontExtents(layout.layoutInput)
-        if (raw != null) return FontExtents(raw.ascent, raw.descent)
-        // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
-        val bounds = layout.getCursorRect(0)
-        return FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+        val raw = layout.naturalFontExtents()
+        return FontExtents(raw.ascent, raw.descent)
     }
+}
+
+internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
+    platformNaturalFontExtents(layoutInput)?.let { return it }
+    // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
+    val bounds = getCursorRect(0)
+    return NaturalFontExtents(firstBaseline - bounds.top, bounds.bottom - firstBaseline)
 }
 
 private data class FontExtents(val ascent: Float, val descent: Float) {

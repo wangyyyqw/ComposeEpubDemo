@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderRuby
+import dev.composeepub.demo.position.ChapterCfiIndex
 import java.util.Locale
 
 internal fun captureChapter(
@@ -17,10 +19,11 @@ internal fun captureChapter(
     pages: List<ReaderPage>,
     paint: (ReaderPage, String) -> Unit,
 ): CaptureJson {
+    val cfi = ChapterCfiIndex(chapter)
     val records = pages.mapIndexed { index, page ->
         val name = String.format(Locale.ROOT, "s%03d-p%03d.png", chapter.spineIndex, index)
         paint(page, name)
-        capturePage(page, index, name)
+        capturePage(page, index, name, cfi)
     }
     val original = pages.joinToString("") { it.sourceText }
     return mapOf(
@@ -33,7 +36,7 @@ internal fun captureChapter(
     )
 }
 
-private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson {
+private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex): CaptureJson {
     val images = page.images.groupBy { it.resourcePath }
     return mapOf(
         "index" to index,
@@ -44,7 +47,7 @@ private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson 
         "objects" to page.images.map { image ->
             mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
                 "ref" to image.resourcePath, "rect" to image.rect.values())
-        },
+        } + page.rubies.map { captureRuby(it, page.lines[it.lineIndex], cfi) },
         "images" to images.map { (path, placements) ->
             mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
         },
@@ -52,6 +55,34 @@ private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson 
             if (placements.none { it.bitmap != null }) "W_CAPTURE_IMAGE_UNAVAILABLE: ${path ?: "无有效资源路径"}" else null
         },
         "png" to png,
+    )
+}
+
+private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex): CaptureJson {
+    val layout = ruby.layout
+    val text = layout.layoutInput.text
+    check(text.isNotEmpty()) { "正式 ruby 注音不可为空" }
+    val boxes = text.indices.map(layout::getBoundingBox)
+    val bounds = Rect(boxes.minOf { it.left }, boxes.minOf { it.top }, boxes.maxOf { it.right }, boxes.maxOf { it.bottom })
+    val sources = line.sourceRuns.filter { it.layoutStart < ruby.baseEnd && it.layoutEnd > ruby.baseStart }
+    val first = sources.firstOrNull()
+    val last = sources.lastOrNull()
+    val start = first?.let { cfi.pointAt(it.domPath, it.domStart + (ruby.baseStart - it.layoutStart).coerceAtLeast(0)) }
+    val end = last?.let {
+        cfi.pointAt(it.domPath, if (ruby.baseEnd >= it.layoutEnd) it.domEnd else it.domStart + ruby.baseEnd - it.layoutStart)
+    }
+    return mapOf(
+        "kind" to "ruby", "text" to text.text, "cfi" to start, "endCfi" to end,
+        "lineIndex" to ruby.lineIndex, "baseLayoutRange" to listOf(ruby.baseStart, ruby.baseEnd),
+        // rect 是注音真实 TLR 字符框，不是字形墨迹；baseLineRect 另记宿主行框。
+        "rect" to bounds.translate(ruby.origin).values(), "baseLineRect" to line.rect.values(),
+        "baseline" to ruby.origin.y + layout.firstBaseline,
+        "layoutOrigin" to listOf(ruby.origin.x, ruby.origin.y),
+        "style" to measuredStyle(layout.layoutInput.style),
+        "runs" to text.spanStyles.map { span ->
+            mapOf("displayRange" to listOf(span.start, span.end),
+                "style" to measuredSpan(span.item, layout.layoutInput.style.fontSize.cssPx()))
+        },
     )
 }
 

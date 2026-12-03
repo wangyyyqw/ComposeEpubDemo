@@ -29,6 +29,7 @@ class ReaderPage internal constructor(
     internal val borders: List<ReaderBorder> = emptyList(),
     /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
     internal val authorPageBackground: Color? = null,
+    internal val rubies: List<ReaderRuby> = emptyList(),
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -101,6 +102,15 @@ internal data class ReaderTextSlice(
     val bottom: Float,
 )
 
+/** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
+internal data class ReaderRuby(
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val baseStart: Int,
+    val baseEnd: Int,
+    val lineIndex: Int,
+)
+
 /** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
 fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
 
@@ -116,6 +126,8 @@ internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?,
                 drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
             }
         }
+        // 注音不受正文单行裁片限制，仍与正文共用整页 viewport 裁切。
+        for (ruby in page.rubies) drawText(paint?.layoutFor(ruby.layout) ?: ruby.layout, topLeft = ruby.origin)
         for (image in page.images) drawReaderImage(image, paint?.palette)
     }
 }

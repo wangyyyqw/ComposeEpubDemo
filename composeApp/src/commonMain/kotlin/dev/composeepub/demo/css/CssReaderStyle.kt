@@ -187,6 +187,7 @@ private class InlineFlow {
                 is StyledElement -> when {
                     node.style.display == CssDisplay.None || node.source != StyledElementSource.Document -> Unit
                     node.tag == "br" -> hasBreak = true
+                    node.tag in setOf("rt", "rtc", "rp") -> Unit
                     node.style.display !in INLINE_DISPLAYS -> hasBlock = true
                     node.tag in REPLACED_TAGS -> hasImage = true
                     else -> append(node.children, node.style.whiteSpace)

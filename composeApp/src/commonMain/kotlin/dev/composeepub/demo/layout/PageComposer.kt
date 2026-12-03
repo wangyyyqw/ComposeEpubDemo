@@ -152,6 +152,9 @@ internal class PageComposer(
         val origin = line.layoutOrigin + delta
         val rect = line.rect.copy(left = line.rect.left + left, top = top, right = line.rect.right + left, bottom = used)
         draft.lines += line.copy(rect = rect, baseline = baseline, layoutOrigin = origin)
+        for (ruby in measured.rubies) draft.rubies += ReaderRuby(
+            ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex,
+        )
         draft.bottomTrim = box.trimBottom
         val imageDelta = Offset(origin.x, delta.y)
         for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(imageDelta))
@@ -321,6 +324,7 @@ internal class PageComposer(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
             authorPageBackground,
+            draft.rubies,
         )
         draft = PageDraft(offset)
         used = 0f
@@ -337,6 +341,7 @@ private class PageDraft(val firstOffset: Int) {
     val lines = mutableListOf<ReaderLine>()
     val images = mutableListOf<ReaderImage>()
     val slices = mutableListOf<ReaderTextSlice>()
+    val rubies = mutableListOf<ReaderRuby>()
     val bands = linkedMapOf<PageBand, BandRange>()
     val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || bands.isNotEmpty()
 
@@ -353,6 +358,7 @@ private class PageDraft(val firstOffset: Int) {
         result.lines.addAll(lines)
         result.images.addAll(images)
         result.slices.addAll(slices)
+        result.rubies.addAll(rubies)
         result.bands.putAll(bands)
     }
 }

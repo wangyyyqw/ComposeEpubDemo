@@ -24,24 +24,32 @@ import dev.composeepub.demo.css.CssWritingMode
  * 不同样式的跨度保持原生结果，不能把逐码元字距推广到未知塑形规则。
  */
 internal class CjkJustification(private val measurer: TextMeasurer) {
-    fun apply(lines: List<MeasuredLine>, css: CssStyle, width: Float): List<MeasuredLine> {
+    fun apply(lines: List<MeasuredLine>, css: CssStyle, width: Float, rubies: List<InlineRuby> = emptyList()): List<MeasuredLine> {
         if (!css.canJustifyCjk()) return lines
         return lines.mapIndexed { index, measured ->
             if (index == lines.lastIndex || measured.line.hardBreak || measured.images.isNotEmpty()) measured
-            else justify(measured, width)
+            else justify(measured, width, rubies)
         }
     }
 
-    private fun justify(measured: MeasuredLine, width: Float): MeasuredLine {
+    private fun justify(measured: MeasuredLine, width: Float, rubies: List<InlineRuby>): MeasuredLine {
         val line = measured.line
         val input = line.textLayout.layoutInput
         val text = input.text.subSequence(line.layoutStart, line.layoutEnd)
         if (!text.canJustifyCjk()) return measured
-        val naturalWidth = measureLine(text, input).lineRect(0, 0f).width
+        val natural = measureLine(text, input)
+        val naturalWidth = natural.lineRect(0, 0f).width
+        // 冻结引擎锁住 ruby 内及两侧的 cluster 结束边界，不把基文拆散拉伸。
+        val gaps = (0 until text.length - 1).filter { offset ->
+            rubies.none { line.layoutStart + offset + 1 in it.start..it.end }
+        }
         // 沿用实际首字位置，既不重复施加正缩进，也不钳掉合法负缩进。
         val targetWidth = width - line.rect.left
-        if (targetWidth <= naturalWidth) return measured
-        val layout = stretch(text, input, naturalWidth, targetWidth) ?: return measured
+        val layout = when {
+            gaps.isEmpty() -> natural
+            targetWidth <= naturalWidth -> return measured
+            else -> stretch(text, input, naturalWidth, targetWidth, gaps) ?: return measured
+        }
         val bounds = layout.lineRect(0, 0f)
         val origin = Offset(line.rect.left - bounds.left, 0f)
         return measured.copy(line = line.withLayout(layout, origin))
@@ -52,14 +60,15 @@ internal class CjkJustification(private val measurer: TextMeasurer) {
         input: TextLayoutInput,
         naturalWidth: Float,
         targetWidth: Float,
+        gaps: List<Int>,
     ): TextLayoutResult? {
         val extra = targetWidth - naturalWidth
-        val spacing = extra / (text.length - 1)
-        val first = measureLine(text.withGapSpacing(spacing), input)
+        val spacing = extra / gaps.size
+        val first = measureLine(text.withGapSpacing(spacing, gaps), input)
         val growth = first.lineRect(0, 0f).width - naturalWidth
         if (growth <= 0f) return null
         // 平台对字距跨度首尾的裁切不同，以真实 TLR 的增量换算，不补固定像素。
-        return measureLine(text.withGapSpacing(spacing * extra / growth), input)
+        return measureLine(text.withGapSpacing(spacing * extra / growth, gaps), input)
     }
 
     internal fun measureLine(text: AnnotatedString, input: TextLayoutInput): TextLayoutResult = measurer.measure(
@@ -89,10 +98,10 @@ private fun Char.isSimpleCjk(): Boolean =
 
 private fun Char.isSimpleHan(): Boolean = this in '\u3400'..'\u4dbf' || this in '\u4e00'..'\u9fff'
 
-private fun AnnotatedString.withGapSpacing(spacing: Float): AnnotatedString {
+private fun AnnotatedString.withGapSpacing(spacing: Float, gaps: List<Int>): AnnotatedString {
     val builder = AnnotatedString.Builder(this)
     // 当前快路径每个字符都是完整 BMP 字簇；只给间隙左侧字符添加字距，末字除外。
-    for (offset in 0 until length - 1) builder.addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
+    for (offset in gaps) builder.addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
     return builder.toAnnotatedString()
 }
 
