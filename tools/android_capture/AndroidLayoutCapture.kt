@@ -20,11 +20,12 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.ui.ReaderImageResources
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -137,14 +138,24 @@ private fun captureChapters(
     viewport: Viewport,
     fonts: CaptureFonts,
     measurer: TextMeasurer,
-): List<CaptureJson> = book.chapters.indices.map { index ->
-    val chapter = book.loadChapter(index)
-    val styled = styleChapter(chapter, viewport.readerStyle, BASE_SIZE, null, book::readResource)
-    val pages = paginateChapter(
-        chapter, styled, viewport.width, viewport.height, measurer,
-        fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES,
-    ) { path -> book.readResource(path)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
-    captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) }
+): List<CaptureJson> = runBlocking {
+    val resources = ReaderImageResources(File(root, "reader-image-cache").absolutePath.toPath(), { bytes ->
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    })
+    try {
+        book.chapters.indices.map { index ->
+            val chapter = book.loadChapter(index)
+            val styled = prepareChapterStyles(chapter, BASE_SIZE, null, viewport.readerStyle, book::readResource)
+            val images = resources.prepare(chapter.path, styled, book::readResource)
+            val pages = paginateChapter(
+                chapter, styled.root, viewport.width, viewport.height, measurer,
+                fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES, imageFor = images::get,
+            )
+            captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) }
+        }
+    } finally {
+        resources.close()
+    }
 }
 
 private fun paintPng(page: ReaderPage, size: Size, output: File) {

@@ -5,6 +5,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubImageReference
+import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageReference
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -61,7 +62,7 @@ internal class ReaderImageResources(
     private val flights = mutableMapOf<String, ImageFlight>()
     private val cache = ReaderImageDiskCache(directory, files, policy)
 
-    /** ZIP 回调仅读取单个包内资源；调用方在回调内短期持有 worker，网络不经过它。 */
+    /** ZIP 回调仅读取单个包内资源；调用方在回调内短期持有 worker，网络与内嵌图不经过它。 */
     suspend fun prepare(
         chapterPath: String,
         chapter: StyledChapter,
@@ -101,6 +102,11 @@ internal class ReaderImageResources(
     private suspend fun load(reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?): ImageBitmap? {
         if (reference is EpubImageReference.Archive) {
             val bytes = readArchive(reference.key) ?: return null
+            return decode(bytes)
+        }
+        if (reference is EpubImageReference.Inline) {
+            currentCoroutineContext().ensureActive()
+            val bytes = decodeEpubDataImage(reference.key, policy.maxImageBytes) ?: return null
             return decode(bytes)
         }
         cache.read(reference.key)?.let { bytes ->

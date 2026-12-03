@@ -19,9 +19,19 @@ class EpubImageReferenceTest {
             EpubImageReference.Archive("OPS/Images/封面+1.png"),
             resolveEpubImageReference("OPS/Text/a.xhtml", "../Images/%E5%B0%81%E9%9D%A2+1.png?x=1#crop"),
         )
-        for (href in listOf("", "//example.org/a", "data:image/png,x", "file:/a", "ftp://example.org/a", "../../../a", "../%ff.png")) {
+        for (href in listOf("", "//example.org/a", "file:/a", "ftp://example.org/a", "../../../a", "../%ff.png")) {
             assertNull(resolveEpubImageReference("OPS/Text/a.xhtml", href), href)
         }
+    }
+
+    @Test
+    fun `内嵌来源保留完整载荷且只接受冻结入口的小写scheme`() {
+        val key = "data:image/png,a+%ff?x=1#字面片段 "
+        assertEquals(EpubImageReference.Inline(key), resolveEpubImageReference("OPS/a.xhtml", key))
+        assertEquals(EpubImageReference.Inline("data:broken"), resolveEpubImageReference("OPS/a.xhtml", "data:broken"))
+        assertNull(resolveEpubImageReference("OPS/a.xhtml", "DATA:image/png,x"))
+        assertNull(resolveEpubImageReference("OPS/a.xhtml", " data:image/png,x"))
+        assertNull(resolveEpubPath("OPS/a.xhtml", key))
     }
 
     @Test
