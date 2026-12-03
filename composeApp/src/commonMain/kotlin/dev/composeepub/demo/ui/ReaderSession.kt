@@ -6,8 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
-import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.paginateChapter
@@ -35,9 +36,12 @@ private sealed interface ChapterPages {
 internal class ReaderSession(
     private val book: EpubBook,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
+    private val fonts: BookFonts,
+    fontResolver: Lazy<FontFamily.Resolver>,
     private val scope: CoroutineScope,
 ) {
     val title: String = book.title
+    val fontResolver by fontResolver
 
     private val worker = Mutex()
     private val jobs = mutableMapOf<Int, Job>()
@@ -125,11 +129,18 @@ internal class ReaderSession(
         worker.withLock {
             ensureActive()
             val chapter = book.loadChapter(index)
-            val styled = styleChapter(chapter, { path ->
+            val styled = prepareChapterStyles(chapter) { path ->
                 ensureActive()
                 book.readResource(path)
-            })
-            paginateChapter(chapter, styled, request.viewport.width, request.viewport.height, request.measurer) { path ->
+            }
+            val fontFamilyFor = fonts.chapterResolver(styled) { path ->
+                ensureActive()
+                book.readFont(path)
+            }
+            paginateChapter(
+                chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
+                fontFamilyFor = fontFamilyFor,
+            ) { path ->
                 ensureActive()
                 book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }

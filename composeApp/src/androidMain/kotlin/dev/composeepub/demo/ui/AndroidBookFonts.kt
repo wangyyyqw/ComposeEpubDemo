@@ -1,0 +1,31 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import java.io.File
+
+@Composable
+internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform {
+    val context = LocalContext.current.applicationContext
+    return remember(context) {
+        ReaderFontPlatform({ createFontFamilyResolver(context) }) { request ->
+            cacheBookFont(context.cacheDir, request.bytes) { file ->
+                Font(file, request.weight, request.style, request.variations)
+            }
+        }
+    }
+}
+
+internal fun cacheBookFont(cacheDir: File, bytes: ByteArray, createFont: (File) -> Font): LoadedBookFont {
+    val file = File.createTempFile("reader-font-", ".sfnt", cacheDir)
+    try {
+        file.writeBytes(bytes)
+        return LoadedBookFont(createFont(file)) { file.delete() }
+    } catch (error: Exception) {
+        file.delete()
+        throw error
+    }
+}

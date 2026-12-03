@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.epub.EpubBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -76,8 +77,9 @@ fun ReaderApp(
 ) {
     val scope = rememberCoroutineScope()
     val picker = remember { ReaderPicker(scope) }
+    val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
-    onBack?.invoke(session != null, picker::leave)
+    onBack?.invoke(session != null || picker.loading != null, picker::leave)
 
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
@@ -85,7 +87,7 @@ fun ReaderApp(
             contentAlignment = Alignment.Center,
         ) {
             if (session == null) {
-                PickBookScreen(picker.loading, picker.error) { picker.open(pickBook, decodeImage) }
+                PickBookScreen(picker.loading, picker.error) { picker.open(pickBook, decodeImage, fontPlatform) }
             } else {
                 ReadingScreen(session, picker::leave)
             }
@@ -102,14 +104,15 @@ private class ReaderPicker(private val scope: CoroutineScope) {
         private set
     private var operation: Job? = null
 
-    fun open(pickBook: suspend () -> PickedBook?, decodeImage: (ByteArray) -> ImageBitmap?) {
+    fun open(pickBook: suspend () -> PickedBook?, decodeImage: (ByteArray) -> ImageBitmap?, fontPlatform: ReaderFontPlatform) {
         if (loading != null) return
         loading = "正在打开 EPUB…"
         error = null
-        operation = scope.launch {
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
+                ensureActive()
                 val selected = pickBook() ?: return@launch
-                read(selected, decodeImage)
+                read(selected, decodeImage, fontPlatform)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -121,30 +124,37 @@ private class ReaderPicker(private val scope: CoroutineScope) {
                 operation = null
             }
         }
+        operation = job.takeIf { it.isActive }
     }
 
     fun leave() {
-        if (session == null) return
+        val job = operation ?: return
         session = null
         loading = "正在关闭 EPUB…"
-        operation?.cancel()
+        job.cancel()
     }
 
-    private suspend fun read(selected: PickedBook, decodeImage: (ByteArray) -> ImageBitmap?) {
+    private suspend fun read(selected: PickedBook, decodeImage: (ByteArray) -> ImageBitmap?, fontPlatform: ReaderFontPlatform) {
+        val fontResolver = lazy(fontPlatform.createResolver)
+        val fonts = BookFonts { fontPlatform.load(it, fontResolver.value) }
         var opened: EpubBook? = null
         try {
             val book = withContext(Dispatchers.IO) { EpubBook.open(selected.path).also { opened = it } }
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             coroutineScope {
-                session = ReaderSession(book, decodeImage, this)
+                session = ReaderSession(book, decodeImage, fonts, fontResolver, this)
                 awaitCancellation()
             }
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
                 try {
-                    opened?.close()
+                    fonts.close()
                 } finally {
-                    selected.cleanup()
+                    try {
+                        opened?.close()
+                    } finally {
+                        selected.cleanup()
+                    }
                 }
             }
         }
