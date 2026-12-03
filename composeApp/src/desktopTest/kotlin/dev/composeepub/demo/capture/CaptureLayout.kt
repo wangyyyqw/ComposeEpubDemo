@@ -1,7 +1,12 @@
 package dev.composeepub.demo.capture
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
@@ -29,6 +34,7 @@ internal fun captureChapter(
 }
 
 private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson {
+    val images = page.images.groupBy { it.resourcePath }
     return mapOf(
         "index" to index,
         "startCfi" to page.firstCfi,
@@ -39,8 +45,11 @@ private fun capturePage(page: ReaderPage, index: Int, png: String): CaptureJson 
             mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
                 "ref" to image.resourcePath, "rect" to image.rect.values())
         },
-        "images" to page.images.groupBy { it.resourcePath }.map { (path, placements) ->
+        "images" to images.map { (path, placements) ->
             mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
+        },
+        "warnings" to images.mapNotNull { (path, placements) ->
+            if (placements.none { it.bitmap != null }) "W_CAPTURE_IMAGE_UNAVAILABLE: ${path ?: "无有效资源路径"}" else null
         },
         "png" to png,
     )
@@ -68,11 +77,38 @@ private fun captureLine(line: ReaderLine): CaptureJson {
         "writingMode" to "horizontalTb",
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
         "generated" to generated,
+        "style" to measuredStyle(input.style),
+        "runs" to input.text.spanStyles.mapNotNull { span ->
+            val start = maxOf(span.start, line.layoutStart)
+            val end = minOf(span.end, line.layoutEnd)
+            if (start >= end) null else mapOf(
+                "displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
+                "style" to measuredSpan(span.item),
+            )
+        },
         "sourceMarkers" to line.sourceMarkers.map { marker ->
             mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))
         },
     )
 }
+
+private fun measuredStyle(style: TextStyle): CaptureJson = measuredSpan(style.toSpanStyle()) + mapOf(
+    "lineHeight" to style.lineHeight.cssPx(),
+    "textAlign" to style.textAlign.toString().replaceFirstChar { it.lowercaseChar() },
+    "direction" to if (style.textDirection == TextDirection.Rtl) "rtl" else "ltr",
+    "textIndent" to style.textIndent?.firstLine?.cssPx(),
+)
+
+private fun measuredSpan(span: SpanStyle): CaptureJson = mapOf(
+    "usedFontSize" to span.fontSize.cssPx(),
+    "fontWeight" to span.fontWeight?.weight,
+    "fontStyle" to span.fontStyle?.toString()?.lowercase(Locale.ROOT),
+    "letterSpacing" to span.letterSpacing.cssPx(),
+    "colorArgb" to span.color.takeIf { it.isSpecified }?.toArgb()?.toUInt()?.toLong(),
+    "backgroundArgb" to span.background.takeIf { it.isSpecified }?.toArgb()?.toUInt()?.toLong(),
+)
+
+private fun TextUnit.cssPx(): Float? = if (isSp) value else null
 
 private fun sourceRanges(line: ReaderLine): List<List<Int>> {
     val ranges = mutableListOf<IntRange>()

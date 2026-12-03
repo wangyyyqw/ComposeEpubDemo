@@ -20,11 +20,12 @@ SCHEMA = """布局 JSON v1 的核心字段
   半开区间数组，保留原文间隙。图片占位可在锚点串中保留 U+FFFC，图叶另有对象位置。
   generated 记录 {at, text, kind}，at 为行内显示串 UTF-16 偏移。
   页首尾 CFI 取页内首个和最后一个可定位边界。文本终点为排他端点，图片叶自身可充当两端。
-  CFI 使用 epubcfi(...) 字符串，无可定位边界时为 null。
+  CFI 使用 epubcfi(...) 字符串，无可定位边界时为 null。含原文区间的行或页必须有首尾 CFI 才能通过。
   rect 为正文区原点下的 [x, y, width, height]，单位为 CSS px。
   config 记录实际视口、内缩、DPR、字体、回退顺序和阅读覆盖。
   --compare-config diagnose 列出全部配置差异，再报告首处布局差异。
   输入 SHA-256 必须一致。配置不符时，诊断结果仍返回配置不符。
+  --checks 逐项报告章节原文、区间、行框、行及页 CFI 和页数，保留总体退出码。
   --details 追加显示串、方向、基线、计算样式及样式区间、对象与解码和告警数据。
   退出码 0 为一致，1 为布局差异，2 为输入或 schema 错误，3 为配置不符。"""
 
@@ -37,6 +38,15 @@ LINE_FIELDS = ("sourceRanges", "startCfi", "endCfi", "hardBreak", "rect", "gener
 LINE_DETAILS = ("displayText", "baseline", "writingMode", "rtl", "style", "runs")
 PAGE_DETAILS = ("objects", "images", "warnings")
 GEOMETRY_FIELDS = {"rect", "baseLineRect", "baseline", "baselineShift"}
+CFI_FIELDS = ("startCfi", "endCfi")
+CHECKS = (
+    ("章节路径与可见原文", "chapter", ("sourceText",)),
+    ("逐行 UTF-16 区间与硬换行", "line", ("sourceRanges", "hardBreak")),
+    ("行框", "line", ("rect",)),
+    ("行首尾 CFI", "line", CFI_FIELDS),
+    ("页首尾 CFI", "page", CFI_FIELDS),
+    ("逐章页数", "chapter", ("pageCount",)),
+)
 
 
 class Difference(Exception):
@@ -49,7 +59,7 @@ def require(condition, message):
 
 
 def validate_cfis(record):
-    for field in ("startCfi", "endCfi"):
+    for field in CFI_FIELDS:
         value = record[field]
         require(value is None or isinstance(value, str) and re.fullmatch(r"epubcfi\(.+\)", value),
                 f"{field} 须为 EPUB CFI 或 null")
@@ -115,7 +125,7 @@ def read_layout(path, details):
         config = layout["config"]
         require(isinstance(config, dict) and all(field in config for field in CONFIG_FIELDS), "config 缺少排版配置字段，见 --help")
         chapters = layout["chapters"]
-        require(isinstance(chapters, list), "chapters 须为数组")
+        require(isinstance(chapters, list) and chapters, "chapters 须为非空数组")
         if details:
             require(isinstance(layout["book"], dict), "book 须为对象")
         previous = -1
@@ -162,6 +172,13 @@ def compare_fields(expected, actual, fields, location, tolerance):
         compare_value(expected[field], actual[field], f"{location} {field}", tolerance, field in GEOMETRY_FIELDS)
 
 
+def require_text_cfis(record, has_text, location):
+    if has_text:
+        for field in CFI_FIELDS:
+            if record[field] is None:
+                raise Difference(f"{location} {field} 两份布局均缺原文 CFI")
+
+
 def compare_source(expected, actual, location):
     if expected["sourceText"] == actual["sourceText"]:
         return
@@ -178,37 +195,86 @@ def compare_source(expected, actual, location):
     raise Difference(f"{location} sourceText 原文 UTF-16 偏移 {offset}，基线 {short(old)}，对照 {short(new)}")
 
 
-def compare_page(expected, actual, location, tolerance, details):
+def compare_lines(expected, actual, location, tolerance, fields):
     left, right = expected["lines"], actual["lines"]
     for index, (old, new) in enumerate(zip(left, right)):
         context = f"{location} 行 {index} 原文 {old['sourceRanges']}"
-        fields = LINE_FIELDS + (LINE_DETAILS if details else ())
         compare_fields(old, new, fields, context, tolerance)
+        if "startCfi" in fields:
+            require_text_cfis(old, old["sourceRanges"] or new["sourceRanges"], context)
     if len(left) != len(right):
         raise Difference(f"{location} 行 {min(len(left), len(right))} 行数基线 {len(left)}，对照 {len(right)}")
-    compare_fields(expected, actual, ("startCfi", "endCfi"), location, 0)
+
+
+def compare_page(expected, actual, location, tolerance, details):
+    compare_lines(expected, actual, location, tolerance, LINE_FIELDS + (LINE_DETAILS if details else ()))
+    compare_page_cfis(expected, actual, location)
     if details:
         compare_fields(expected, actual, PAGE_DETAILS, location, tolerance)
 
 
-def compare_layout(expected, actual, tolerance, details):
+def compare_page_cfis(expected, actual, location):
+    compare_fields(expected, actual, CFI_FIELDS, location, 0)
+    has_text = any(line["sourceRanges"] for page in (expected, actual) for line in page["lines"])
+    require_text_cfis(expected, has_text, location)
+
+
+def chapter_pairs(expected, actual):
     left, right = expected["chapters"], actual["chapters"]
     for old, new in zip(left, right):
         location = f"章节 {old['index']} {old['path']}"
         compare_fields(old, new, ("index", "path"), location, 0)
-        compare_source(old, new, location)
-        for o, n in zip(old["pages"], new["pages"]):
-            compare_page(o, n, f"{location} 页 {o['index']}", tolerance, details)
-        a, b = old["pageCount"], new["pageCount"]
-        if a != b:
-            raise Difference(f"{location} 页 {min(a, b)} 页数基线 {a}，对照 {b}")
-        if details:
-            compare_fields(old, new, ("warnings",), location, 0)
+        yield old, new, location
     if len(left) != len(right):
         missing = (left if len(left) > len(right) else right)[min(len(left), len(right))]
         raise Difference(f"章节 {missing['index']} {missing['path']} 章节数基线 {len(left)}，对照 {len(right)}")
+
+
+def page_pairs(expected, actual, location):
+    for old, new in zip(expected["pages"], actual["pages"]):
+        yield old, new, f"{location} 页 {old['index']}"
+    left, right = expected["pageCount"], actual["pageCount"]
+    if left != right:
+        raise Difference(f"{location} 页 {min(left, right)} 页数基线 {left}，对照 {right}")
+
+
+def compare_layout(expected, actual, tolerance, details):
+    for old, new, location in chapter_pairs(expected, actual):
+        compare_source(old, new, location)
+        for left, right, context in page_pairs(old, new, location):
+            compare_page(left, right, context, tolerance, details)
+        if details:
+            compare_fields(old, new, ("warnings",), location, 0)
     if details:
         compare_value(expected["book"], actual["book"], "book")
+
+
+def compare_check(expected, actual, scope, fields, tolerance):
+    for old, new, location in chapter_pairs(expected, actual):
+        if fields == ("sourceText",):
+            compare_source(old, new, location)
+        elif scope == "chapter":
+            compare_fields(old, new, fields, location, tolerance)
+        else:
+            for left, right, context in page_pairs(old, new, location):
+                if scope == "line":
+                    compare_lines(left, right, context, tolerance, fields)
+                else:
+                    compare_page_cfis(left, right, context)
+
+
+def print_checks(expected, actual, tolerance, diagnostic):
+    scope = "逐项诊断（配置不符）" if diagnostic else "逐项检查"
+    print(f"{scope}，几何容差 {tolerance:g} CSS px")
+    for title, level, fields in CHECKS:
+        try:
+            compare_check(expected, actual, level, fields, tolerance)
+        except Difference as exc:
+            print(f"  {title}：不同，{exc}")
+        else:
+            print(f"  {title}：一致")
+    old, new = ([chapter["pageCount"] for chapter in data["chapters"]] for data in (expected, actual))
+    print(f"  实际逐章页数（按采集顺序）基线 {old}，对照 {new}")
 
 
 def config_differences(expected, actual, path="config"):
@@ -232,11 +298,23 @@ def config_differences(expected, actual, path="config"):
         yield str(exc)
 
 
+def print_font_requests(title, layout):
+    print(f"{title}实际字体请求（不推测平台最终字形选择）")
+    requests = layout.get("engine", {}).get("fontRequests")
+    if not isinstance(requests, list) or not requests:
+        print("  当前采集未记录实际请求，请重采")
+        return
+    for request in requests:
+        print("  " + json.dumps(request, ensure_ascii=False))
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, epilog=SCHEMA, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("baseline", type=Path, help="Flutter 基线 layout.json")
     parser.add_argument("candidate", type=Path, help="对照 layout.json")
     parser.add_argument("--tolerance", type=float, default=0.5, help="几何的绝对容差，单位为 CSS px，默认 0.5")
+    parser.add_argument("--checks", action="store_true", help="分别报告章节原文、区间、行框、行及页 CFI、页数")
+    parser.add_argument("--font-requests", action="store_true", help="打印两端实际交给文字引擎的字体请求，退出码仍保留配置失败")
     parser.add_argument("--details", action="store_true", help="同时比较样式、对象、资源、目录和告警等字段")
     parser.add_argument("--compare-config", choices=("strict", "diagnose"), default="strict",
                         help="默认严格检查。diagnose 在配置不符时继续诊断布局")
@@ -254,6 +332,9 @@ def main():
     except ValueError as exc:
         print(f"无法比较：{exc}", file=sys.stderr)
         return 2
+    if args.font_requests:
+        print_font_requests("基线", expected)
+        print_font_requests("对照", actual)
     settings = list(config_differences(expected["config"], actual["config"]))
     if settings:
         print(f"配置不符，共 {len(settings)} 项")
@@ -265,11 +346,15 @@ def main():
         compare_layout(expected, actual, args.tolerance, args.details)
     except Difference as exc:
         print(f"{'诊断首处差异' if settings else '首处差异'}：{exc}")
+        if args.checks:
+            print_checks(expected, actual, args.tolerance, bool(settings))
         return 3 if settings else 1
     pages = sum(chapter["pageCount"] for chapter in expected["chapters"])
     scope = "布局及扩展字段" if args.details else "核心布局字段"
     prefix = "诊断范围内" if settings else ""
     print(f"{prefix}{scope}一致，{len(expected['chapters'])} 章 {pages} 页，几何容差 {args.tolerance:g} CSS px")
+    if args.checks:
+        print_checks(expected, actual, args.tolerance, bool(settings))
     return 3 if settings else 0
 
 

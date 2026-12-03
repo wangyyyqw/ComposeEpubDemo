@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用 Compose 正式桌面排版和绘制入口采集 snapshot 配置。"""
+"""用 Compose 正式桌面排版和绘制入口采集 EPUB 布局及页面。"""
 
 import argparse
 from hashlib import sha256
@@ -9,18 +9,28 @@ import subprocess
 import sys
 import tempfile
 
+from capture_presets import PRESETS
+from capture_validation import validate_capture
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "dev.composeepub.demo.capture.DesktopLayoutCaptureTest"
 
 
-def source_digest():
-    sources = sorted((ROOT / "composeApp/src/commonMain").rglob("*.kt"))
+def source_digest(sources):
     digest = sha256()
-    for source in sources:
+    for source in sorted(sources):
         digest.update(source.relative_to(ROOT).as_posix().encode("utf-8") + b"\0")
         digest.update(sha256(source.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def source_digests():
+    desktop_tests = ROOT / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture"
+    production = (ROOT / "composeApp/src/commonMain").rglob("*.kt")
+    capture_sources = [*desktop_tests.rglob("*.kt"), Path(__file__).resolve(),
+                       *(ROOT / "tools" / name for name in ("capture_presets.py", "capture_validation.py", "compare_layout.py"))]
+    return source_digest(production), source_digest(capture_sources)
 
 
 def capture(args):
@@ -34,7 +44,8 @@ def capture(args):
         raise ValueError("--out 须为工程外尚不存在的目录")
     fonts = args.fonts.resolve(strict=True)
     head = subprocess.check_output(["git", "--no-optional-locks", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    digest = source_digest()
+    digest, capture_digest = source_digests()
+    width, height, font_size = PRESETS[args.preset]
     out.parent.mkdir(parents=True, exist_ok=True)
     env = dict(
         os.environ,
@@ -42,6 +53,10 @@ def capture(args):
         COMPOSE_EPUB_CAPTURE_FONTS=str(fonts),
         COMPOSE_EPUB_CAPTURE_HEAD=head,
         COMPOSE_EPUB_CAPTURE_SOURCE_SHA256=digest,
+        COMPOSE_EPUB_CAPTURE_TOOL_SHA256=capture_digest,
+        COMPOSE_EPUB_CAPTURE_WIDTH=str(width),
+        COMPOSE_EPUB_CAPTURE_HEIGHT=str(height),
+        COMPOSE_EPUB_CAPTURE_FONT_SIZE=str(font_size),
     )
     gradle = [str(ROOT / "gradlew"), "--console=plain"]
     if not args.online:
@@ -51,11 +66,10 @@ def capture(args):
         staged.mkdir()
         env["COMPOSE_EPUB_CAPTURE_OUT"] = str(staged)
         subprocess.run([*gradle, ":composeApp:desktopTest", "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True)
-        if source_digest() != digest:
-            raise ValueError("采集期间公共源码发生变化，请在源码稳定后复采")
+        if source_digests() != (digest, capture_digest):
+            raise ValueError("采集期间公共源码或采集源码发生变化，请在源码稳定后复采")
         for path in inputs:
-            if not (staged / path.stem / "layout.json").is_file():
-                raise ValueError(f"采集未生成 {path.stem}/layout.json")
+            validate_capture(staged / path.stem, path)
         staged.rename(out)
     for path in inputs:
         print(f"已生成 {out / path.stem / 'layout.json'} 和页面 PNG")
@@ -65,6 +79,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--epub", type=Path, action="append", required=True, help="本地 EPUB，可重复指定")
     parser.add_argument("--fonts", type=Path, required=True, help="冻结基线的四个 SourceHan OTF 所在目录")
+    parser.add_argument("--preset", choices=PRESETS, default="snapshot", help="正文区视口与阅读字号，默认 snapshot")
     parser.add_argument("--out", type=Path, required=True, help="工程外尚不存在的证据目录")
     parser.add_argument("--online", action="store_true", help="本地 Gradle 缓存缺少依赖时允许联网获取")
     try:

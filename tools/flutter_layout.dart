@@ -17,6 +17,29 @@ import 'package:reader_core/position/location_anchor.dart';
 typedef Json = Map<String, Object?>;
 typedef _PointRange = ({String start, String end});
 
+// 只汇总已排版行和区间真正交给文字引擎的请求，不推测平台最终选中的字形字体。
+List<Json> capturedFontRequests(List<Json> chapters) {
+  final requests = <String, Json>{};
+  void visit(Object? value) {
+    if (value is Map) {
+      if (value.containsKey('fontFallback')) {
+        final request = <String, Object?>{
+          'declared': value['fontFamilies'],
+          'primary': value['fontFamily'],
+          'fallback': [...(value['fontFallback'] as List), 'platform'],
+        };
+        requests[jsonEncode(request)] = request;
+      } else {
+        value.values.forEach(visit);
+      }
+    } else if (value is List) {
+      value.forEach(visit);
+    }
+  }
+  visit(chapters);
+  return requests.values.toList();
+}
+
 String resourceRef(String url) => url.startsWith('data:')
     ? 'data:sha256:${sha256.convert(utf8.encode(url))}'
     : url;

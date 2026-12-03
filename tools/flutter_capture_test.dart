@@ -108,6 +108,7 @@ class _Capture {
         'osVersion': Platform.operatingSystemVersion,
         'dartRuntime': Platform.version,
         'anchorSemanticVersion': currentAnchorSemanticVersion,
+        'fontRequests': capturedFontRequests(chapters),
       },
       'input': {'name': request['epubName'], 'sha256': digest},
       'config': _config(fonts),
@@ -136,7 +137,13 @@ class _Capture {
     'trimTextEdges': source.trimTextEdges,
     'baseFontSize': source.baseStyle.fontSize,
     'baseFontFamilies': source.baseStyle.fontFamilies,
-    'overrides': {'fontSize': fontSize, 'lineHeight': _lineHeight},
+    'baseLineHeight': source.baseStyle.lineHeightFactor,
+    'overrides': {
+      'fontSize': source.overrides.fontSize,
+      'lineHeight': source.overrides.lineHeight,
+      // 正式入口的 proseSpacingDefaults 为未指定对齐的正文启用此行为。
+      'justifyUnspecifiedProse': true,
+    },
     'fonts': fonts,
     'defaultFallback': FontFamilyAliases.defaultChain,
     'sansFallback': FontFamilyAliases.sansChain,

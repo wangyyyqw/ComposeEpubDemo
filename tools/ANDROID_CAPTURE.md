@@ -1,0 +1,72 @@
+# Android 真机 EPUB 对照采集
+
+先用 `basic.epub` 验证正式入口和逐项比较。用 `mixed.epub` 检查多页章节、补充平面字符、中西混排、RTL、硬换行及行内图。复采直接复用已有样本，不重新打包 EPUB。`build_mixed_epub.py` 只用于明确需要另建样本的场合。
+
+下列命令在 ComposeEpubDemo 工程内执行。样本、字体和证据使用工程外路径。Flutter 基线为 `9da4dc26870cc849df83b3e770aa829e7a96ba65`。采集器从显式传入的 Flutter 仓库导出该提交，在临时目录用 `EpubFormatOpener.openFile`、`loadChapter`、`loadAnchorChapter` 和 `PagePainter` 运行。
+
+```sh
+m0="$PWD/../ComposeEpubDemo验收/M0"
+flutter_repo="$PWD/../Spectacular"
+flutter_bin="$(command -v flutter)"
+baseline=9da4dc26870cc849df83b3e770aa829e7a96ba65
+fixture="$m0/samples/basic.epub"
+font_export=$(mktemp -d)
+git -C "$flutter_repo" archive "$baseline" test_fonts | tar -xf - -C "$font_export"
+
+python3 -B tools/capture_flutter.py --flutter-checkout "$flutter_repo" \
+  --flutter "$flutter_bin" --baseline "$baseline" --epub "$fixture" \
+  --pub-lock "$m0/flutter/basic-run-1/pubspec.lock" --preset snapshot \
+  --out "$m0/flutter/basic-retest"
+
+adb devices -l
+printf '请输入 adb devices 所列真机序列号\n'
+read -r capture_serial
+python3 -B tools/capture_android.py --serial "$capture_serial" \
+  --epub "$fixture" --fonts "$font_export/test_fonts" --preset snapshot \
+  --manual-install --out "$m0/android/layout-basic-retest"
+
+python3 -B tools/compare_layout.py "$m0/flutter/basic-retest/layout.json" \
+  "$m0/android/layout-basic-retest/layout.json" \
+  --compare-config diagnose --checks --font-requests
+```
+
+每次采集请用一个新输出目录。真机允许 ADB 安装时可省略 `--manual-install`，脚本即可从构建到采集自动执行；`--manual-install` 是显式人工安装模式，不能在无人值守环境使用。魅族 MEIZU 20 实测需将脚本打印的 APK 传到手机，在系统安装器完成安装，再按回车。手动安装后，采集脚本核对设备端 APK 的非空 SHA-256 签名证书，使用独立包名并在采集结束时卸载。Android 构建默认使用 Gradle 本地缓存，依赖缺失时可用 `--online` 补齐。设备排版与绘制默认 600 秒超时，可用 `--capture-timeout 900` 显式增加；超时或卸载失败均返回采集失败，已有的原始错误不会被清理失败覆盖。
+
+Android 探针在真机使用 Android `TextMeasurer`、`EpubBook`、`styleChapter`、`paginateChapter` 和 `drawReaderPage`。`snapshot` 为 358×812 CSS px 正文区、四边各 16 px、阅读字号 18、行高 1.6、裁边开启、离屏 DPR 3 和文字缩放 1。JSON 单列系统实际密度与字体缩放。固定视口 PNG 来自真机离屏绘制。手势、跨章交互和改宽后的定位需由阅读器宿主实测。
+
+基础样式与阅读覆盖分开记录：两端基础字号均为 16、基础字体为 `serif`，基础行高为 `normal`（`baseLineHeight: null`）；阅读字号为预设值、阅读行高为 1.6。Compose 采集将 `null` 实际传入 `styleChapter`，默认客户端的基础行高未改变。Flutter 从正式 `source.baseStyle` 和 `source.overrides` 读取导出值，普通正文默认两端对齐来自正式入口的 `proseSpacingDefaults`。四款指定字体为 SourceHanSerifSC 与 SourceHanSansSC 的 Regular/Bold OTF，分别实际加载为 `builtin_song`/`builtin_hei`，每个文件记录 SHA-256。
+
+## 当前字体链阻断与真实诊断
+
+冻结基线 `css/font_face.dart` 的 `FontFamilyAliases.defaultChain` 为 `builtin_song → builtin_hei → Noto Serif CJK SC → Noto Sans CJK SC`；`sansChain` 为 `PingFang SC → Heiti SC → Noto Sans CJK SC → Source Han Sans SC → Microsoft YaHei → builtin_hei`。`layout/line_breaker.dart` 的 `TextLayoutEngine.textStyleFor/_fallbackChain` 在声明族之后追加该固定链，并去掉与主字体重复的项；`_scriptFamilies` 也消费该链。`ReaderOpenOptions.style` 只提供基础 `ComputedStyle`，不能移除自动追加的链。因此向 Flutter 注入基础字体列表不能使当前 Compose 的回退实现与之等价。
+
+当前 Compose 采集的 `CaptureFonts.resolve` 将声明的首族映射到 `builtin_song` 或 `builtin_hei`；未映射时沿正式 `ParagraphLayout.composeFamily` 选择平台通用字体。之后由平台缺字回退，没有向平台传入上述 Flutter 有序尾链。因此保留真实的 `defaultFallback: [builtin_song, platform]`、`sansFallback: [builtin_hei, platform]`，配置比较仍应失败。不能把 macOS 中存在、Android 中缺失的同名字族认作同一字体，也不能把相同 OTF 改名注册为另一字族来制造通过。
+
+新采集的 `engine.fontRequests` 只记录已参与排版的实际请求：Flutter 从已排版行/区间的正式 `TextStyle` 汇总 `declared/primary/fallback`；Compose 在实际 resolver 调用时记录相同三项。`platform` 表示随后由平台继续回退，不代表已经识别最终字形字体。`--font-requests` 会打印两端请求；旧产物未含此诊断时明确要求复采。下一步需先实现并验证 Compose 的真实有序缺字回退适配，或统一两端采集平台及可加载字体映射，再复采；当前不能宣称 M0 配置验收通过。
+
+## 工具回归与其他采集入口
+
+无需手机、Flutter 或 Gradle 的行为回归：
+
+```sh
+python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+```
+
+三个采集器发布输出前共用 `capture_validation.py`：校验布局 schema、实际 EPUB SHA-256、完整 spine 下标（Flutter 显式按章采集除外）、实际基础行高字段、逐页确定性 PNG 名称、PNG 块完整性/CRC 和与配置/DPR 相符的像素尺寸。缺文件、越界路径或损坏页面均不能发布成功目录。Compose/Flutter 同时记录采集工具源码摘要，采集期间工具源码变化会中止发布。
+
+复采 `mixed.epub` 时，将上述 `fixture` 改为 `$m0/samples/mixed.epub`，并将两个输出目录分别改为 `mixed-retest` 和 `layout-mixed-retest`。使用同一组 `--preset snapshot`；`--pub-lock` 可继续沿用已存在的 `$m0/flutter/basic-run-1/pubspec.lock`，字体仍取同一冻结提交。
+
+需要桌面排版对照时，可复用上文已导出的字体：
+
+```sh
+python3 -B tools/capture_compose.py --epub "$fixture" \
+  --fonts "$font_export/test_fonts" --preset snapshot \
+  --out "$m0/Compose/basic-retest"
+python3 -B tools/compare_layout.py "$m0/flutter/basic-retest/layout.json" \
+  "$m0/Compose/basic-retest/basic/layout.json" \
+  --compare-config diagnose --checks --font-requests
+```
+
+`layout.json` 为 schema v1。章节记录 ZIP 路径、可见原文及其 UTF-16 长度和实际页数。页和行记录首尾 CFI，行另有原文 UTF-16 半开区间、硬换行和 `[x, y, width, height]`。比较器要求两份输入 SHA-256 相同，逐项核对章节路径和原文、行区间、行框、行及页 CFI 和逐章页数。默认几何容差是 0.5 CSS px。带原文区间的行和页必须有首尾 CFI 才能通过。
+
+`--compare-config diagnose --checks` 打印配置差异、总体首差和逐项首差。逐项结果对应导出字段，CFI 按字符串核对。图叶 CFI、DOM 落点解析和往返需另行验证。退出码 `0` 表示配置和核心布局一致，`1` 表示布局不同，`2` 表示输入或 schema 错误，`3` 表示配置不同。配置不同的诊断应保留 `3`。

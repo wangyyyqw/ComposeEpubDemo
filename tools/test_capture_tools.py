@@ -1,0 +1,189 @@
+"""无需 Flutter、Gradle 或手机的采集与比较行为回归。"""
+
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from hashlib import sha256
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zlib
+
+import capture_android
+from capture_validation import validate_capture
+import compare_layout
+
+
+def png(width=2, height=3):
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    image = zlib.compress((b"\0" + b"\xff" * width * 4) * height)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", image) + chunk(b"IEND", b"")
+
+
+def layout(digest):
+    cfi = "epubcfi(/6/2!/4/2/1:0)"
+    config = dict.fromkeys(compare_layout.CONFIG_FIELDS)
+    config.update(pageWidth=2, pageHeight=3, dpr=1, baseLineHeight=None)
+    return {
+        "schemaVersion": 1, "sourceCoordinates": "chapter-anchor-utf16",
+        "input": {"sha256": digest}, "config": config, "book": {"spineCount": 1},
+        "chapters": [{"index": 0, "path": "OPS/chapter.xhtml", "sourceText": "甲📖乙", "utf16Length": 4,
+                      "pageCount": 1, "pages": [{"index": 0, "startCfi": cfi, "endCfi": cfi,
+                          "png": "s000-p000.png", "lines": [{"sourceRanges": [[0, 4]], "startCfi": cfi,
+                              "endCfi": cfi, "hardBreak": False, "rect": [0, 0, 2, 3], "generated": []}]}]}],
+    }
+
+
+class CaptureValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.epub = self.root / "input.epub"
+        self.epub.write_bytes("同一份 EPUB".encode())
+        self.data = layout(sha256(self.epub.read_bytes()).hexdigest())
+        self.path = self.root / "layout.json"
+        (self.root / "s000-p000.png").write_bytes(png())
+
+    def save(self, data=None, name="layout.json"):
+        path = self.root / name
+        path.write_text(json.dumps(self.data if data is None else data), encoding="utf-8")
+        return path
+
+    def validate(self):
+        self.save()
+        return validate_capture(self.root, self.epub)
+
+    def compare(self, candidate, *flags):
+        baseline = self.save(name="baseline.json")
+        other = self.save(candidate, "candidate.json")
+        with patch.object(sys, "argv", ["compare_layout.py", str(baseline), str(other), *flags]), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return compare_layout.main()
+
+    def test_complete_capture_is_accepted(self):
+        self.assertEqual(self.data, self.validate())
+
+    def test_different_epub_is_rejected(self):
+        self.data["input"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.validate()
+
+    def test_missing_png_is_rejected(self):
+        (self.root / "s000-p000.png").unlink()
+        with self.assertRaisesRegex(ValueError, "页面不完整"):
+            self.validate()
+
+    def test_png_path_cannot_escape_capture_directory(self):
+        self.data["chapters"][0]["pages"][0]["png"] = "../s000-p000.png"
+        with self.assertRaisesRegex(ValueError, "PNG 文件名"):
+            self.validate()
+
+    def test_png_must_match_chapter_and_page(self):
+        self.data["chapters"][0]["pages"][0]["png"] = "s001-p000.png"
+        with self.assertRaisesRegex(ValueError, "PNG 文件名"):
+            self.validate()
+
+    def test_png_dimensions_match_actual_config(self):
+        (self.root / "s000-p000.png").write_bytes(png(3, 3))
+        with self.assertRaisesRegex(ValueError, "PNG 尺寸"):
+            self.validate()
+
+    def test_png_crc_and_truncation_are_rejected(self):
+        complete = png()
+        for invalid in (complete[:-1], complete[:20] + bytes([complete[20] ^ 1]) + complete[21:]):
+            with self.subTest(invalid=invalid):
+                (self.root / "s000-p000.png").write_bytes(invalid)
+                with self.assertRaisesRegex(ValueError, "PNG"):
+                    self.validate()
+
+    def test_complete_spine_requires_all_indexes(self):
+        self.data["book"]["spineCount"] = 2
+        with self.assertRaisesRegex(ValueError, "spine"):
+            self.validate()
+        self.save()
+        validate_capture(self.root, self.epub, complete_spine=False)
+
+    def test_base_line_height_must_be_reported(self):
+        del self.data["config"]["baseLineHeight"]
+        with self.assertRaisesRegex(ValueError, "baseLineHeight"):
+            self.validate()
+
+    def test_utf16_surrogate_cannot_be_split(self):
+        self.data["chapters"][0]["pages"][0]["lines"][0]["sourceRanges"] = [[0, 2]]
+        with self.assertRaisesRegex(ValueError, "代理对"):
+            self.validate()
+
+    def test_config_mismatch_remains_failure_in_diagnostic_mode(self):
+        candidate = deepcopy(self.data)
+        candidate["config"]["defaultFallback"] = ["不同的真实链"]
+        for mode in ("strict", "diagnose"):
+            self.assertEqual(3, self.compare(candidate, "--compare-config", mode, "--checks", "--font-requests"))
+        candidate["chapters"][0]["pages"][0]["lines"][0]["rect"][0] = 42
+        self.assertEqual(3, self.compare(candidate, "--compare-config", "diagnose"))
+
+    def test_missing_cfi_on_both_sides_cannot_pass(self):
+        line = self.data["chapters"][0]["pages"][0]["lines"][0]
+        line["startCfi"] = None
+        self.assertEqual(1, self.compare(deepcopy(self.data)))
+
+    def test_matching_layout_passes_and_input_mismatch_fails(self):
+        self.assertEqual(0, self.compare(deepcopy(self.data)))
+        candidate = deepcopy(self.data)
+        candidate["input"]["sha256"] = "0" * 64
+        self.assertEqual(2, self.compare(candidate))
+
+
+class AndroidCaptureFailureTest(unittest.TestCase):
+    def test_empty_signer_output_cannot_verify_two_unsigned_apks(self):
+        with patch.object(capture_android.subprocess, "check_output", return_value="Verified\n"):
+            with self.assertRaisesRegex(ValueError, "签名证书"):
+                capture_android.apk_signers("apksigner", "capture.apk")
+
+    def test_signer_digest_is_complete_and_case_normalized(self):
+        with patch.object(capture_android.subprocess, "check_output", return_value=
+                          "Signer #1 certificate SHA-256 digest: " + "AB" * 32 + "\n"):
+            self.assertEqual(("ab" * 32,), capture_android.apk_signers("apksigner", "capture.apk"))
+
+    def run_device(self, output, uninstall_fails=False):
+        request = SimpleNamespace(manual_install=False, capture_timeout=7,
+                                  epub=SimpleNamespace(read_bytes=lambda: b"epub"), fonts=Path("fonts"))
+        with patch.object(capture_android, "install_probe"), patch.object(capture_android, "upload"), \
+                patch.object(Path, "read_bytes", return_value=b"font"), \
+                patch.object(capture_android.subprocess, "check_output", side_effect=output) as instrument, \
+                patch.object(capture_android, "pull_layout"), \
+                patch.object(capture_android, "uninstall_probe", side_effect=ValueError("卸载失败") if uninstall_fails else None) as uninstall, \
+                patch.object(capture_android.subprocess, "run"), redirect_stdout(io.StringIO()):
+            capture_android.device_capture(["adb"], Path("capture.apk"), request, {}, Path("capture"))
+            self.assertEqual(7, instrument.call_args.kwargs["timeout"])
+            uninstall.assert_called_once_with(["adb"], required=True)
+
+    def test_successful_instrumentation_still_reports_cleanup_failure(self):
+        with self.assertRaisesRegex(ValueError, "卸载失败"):
+            self.run_device(["INSTRUMENTATION_CODE: -1\n"], uninstall_fails=True)
+
+    def test_instrumentation_failure_is_reported(self):
+        with self.assertRaisesRegex(ValueError, "未成功结束"):
+            self.run_device(["INSTRUMENTATION_CODE: 0\n"])
+
+    def test_instrumentation_timeout_is_reported(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_device(subprocess.TimeoutExpired("instrument", 7))
+
+    def test_cleanup_failure_does_not_replace_original_error(self):
+        with patch.object(capture_android.subprocess, "run", side_effect=OSError("设备离线")), redirect_stderr(io.StringIO()):
+            capture_android.uninstall_probe(["adb"], required=False)
+            with self.assertRaisesRegex(ValueError, "未能卸载"):
+                capture_android.uninstall_probe(["adb"], required=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

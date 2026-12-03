@@ -15,11 +15,14 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.layout.composeFamily
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -30,13 +33,22 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 
-private const val WIDTH = 358
-private const val HEIGHT = 812
 private const val INSET = 16
 private const val DPR = 3
-private const val FONT_SIZE = 18f
+private const val BASE_FONT_SIZE = 16f
 private const val LINE_HEIGHT = 1.6f
+private const val TRIM_TEXT_EDGES = true
 private val cssDensity = Density(1f, 1f)
+
+private class CaptureViewport {
+    val width = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_WIDTH")).toInt()
+    val height = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_HEIGHT")).toInt()
+    val readerStyle = CssReaderStyle(
+        fontSize = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_FONT_SIZE")).toFloat(),
+        lineHeightMultiplier = LINE_HEIGHT,
+    )
+    val pageSize = Size((width + INSET * 2).toFloat(), (height + INSET * 2).toFloat())
+}
 
 class DesktopLayoutCaptureTest {
     @Test
@@ -44,6 +56,7 @@ class DesktopLayoutCaptureTest {
         val inputs = System.getenv("COMPOSE_EPUB_CAPTURE_INPUTS") ?: return
         val output = File(checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_OUT")))
         val fonts = CaptureFonts(File(checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_FONTS"))))
+        val viewport = CaptureViewport()
         val originalLocale = Locale.getDefault()
         try {
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
@@ -52,7 +65,7 @@ class DesktopLayoutCaptureTest {
             val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
             for (input in inputs.lineSequence()) {
                 val file = File(input)
-                captureBook(file, File(output, file.nameWithoutExtension), fonts, measurer)
+                captureBook(file, File(output, file.nameWithoutExtension), fonts, measurer, viewport)
             }
         } finally {
             Locale.setDefault(originalLocale)
@@ -60,57 +73,101 @@ class DesktopLayoutCaptureTest {
     }
 }
 
-private fun captureBook(input: File, output: File, fonts: CaptureFonts, measurer: TextMeasurer) {
+private fun captureBook(input: File, output: File, fonts: CaptureFonts, measurer: TextMeasurer, viewport: CaptureViewport) {
     check(output.mkdir()) { "无法创建采集目录 $output" }
     val book = EpubBook.open(input.absolutePath.toPath())
-    val chapters = try {
-        book.chapters.indices.map { index ->
-            val chapter = book.loadChapter(index)
-            val styled = styleChapter(chapter, FONT_SIZE, LINE_HEIGHT, book::readResource)
-            val pages = paginateChapter(chapter, styled, WIDTH, HEIGHT, measurer, fonts::resolve) { path ->
-                book.readResource(path)?.let { bytes ->
-                    runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
-                }
-            }
-            captureChapter(chapter, pages) { page, name -> paintPng(page, File(output, name)) }
-        }
+    val layout = try {
+        bookLayout(input, book, viewport, fonts, captureChapters(book, output, fonts, measurer, viewport))
     } finally {
         book.close()
     }
-    val layout = mapOf(
+    File(output, "layout.json").writeText(encodeJson(layout) + "\n")
+}
+
+private fun captureChapters(
+    book: EpubBook,
+    output: File,
+    fonts: CaptureFonts,
+    measurer: TextMeasurer,
+    viewport: CaptureViewport,
+): List<CaptureJson> = book.chapters.indices.map { index ->
+    val chapter = book.loadChapter(index)
+    val styled = styleChapter(
+        chapter, readerStyle = viewport.readerStyle, baseFontSize = BASE_FONT_SIZE,
+        baseLineHeight = null, loadResource = book::readResource,
+    )
+    val pages = paginateChapter(
+        chapter, styled, viewport.width, viewport.height, measurer,
+        fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_TEXT_EDGES,
+    ) { path ->
+        book.readResource(path)?.let { bytes ->
+            runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+        }
+    }
+    captureChapter(chapter, pages) { page, name -> paintPng(page, File(output, name), viewport.pageSize) }
+}
+
+private fun bookLayout(
+    input: File,
+    book: EpubBook,
+    viewport: CaptureViewport,
+    fonts: CaptureFonts,
+    chapters: List<CaptureJson>,
+): CaptureJson {
+    val spineIndexes = chapters.map { it.getValue("index") as Int }
+    return mapOf(
         "schemaVersion" to 1,
         "sourceCoordinates" to "chapter-anchor-utf16",
         "engine" to mapOf(
             "runner" to "compose-desktop-skia",
             "checkoutHead" to System.getenv("COMPOSE_EPUB_CAPTURE_HEAD"),
             "productionSourceSha256" to System.getenv("COMPOSE_EPUB_CAPTURE_SOURCE_SHA256"),
+            "captureSourceSha256" to System.getenv("COMPOSE_EPUB_CAPTURE_TOOL_SHA256"),
             "javaRuntime" to System.getProperty("java.runtime.version"),
             "os" to System.getProperty("os.name"),
             "osVersion" to System.getProperty("os.version"),
             "arch" to System.getProperty("os.arch"),
+            "fontRequests" to fonts.requests.values.toList(),
         ),
         "input" to mapOf("name" to input.name, "sha256" to input.sha256()),
-        "config" to captureConfig(fonts.records),
+        "config" to captureConfig(viewport, fonts.records),
+        "book" to mapOf(
+            "title" to book.title,
+            "spineCount" to book.chapters.size,
+            "tocSource" to book.tocSource.name.lowercase(Locale.ROOT),
+            "toc" to book.toc.map { tocEntry(it, spineIndexes) },
+            "chapterRefs" to book.chapters.map { chapter -> mapOf("path" to chapter.path, "title" to chapter.title) },
+        ),
         "chapters" to chapters,
     )
-    File(output, "layout.json").writeText(encodeJson(layout) + "\n")
 }
 
-private fun captureConfig(fonts: List<CaptureJson>): CaptureJson = mapOf(
-    "pageWidth" to WIDTH + INSET * 2,
-    "pageHeight" to HEIGHT + INSET * 2,
-    "contentWidth" to WIDTH,
-    "contentHeight" to HEIGHT,
+private fun tocEntry(entry: EpubTocEntry, spineIndexes: List<Int>): CaptureJson = mapOf(
+    "title" to entry.title,
+    "spine" to entry.target?.chapterIndex?.let(spineIndexes::get),
+    "fragment" to entry.target?.fragment,
+    "children" to entry.children.map { tocEntry(it, spineIndexes) },
+)
+
+private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): CaptureJson = mapOf(
+    "pageWidth" to viewport.pageSize.width,
+    "pageHeight" to viewport.pageSize.height,
+    "contentWidth" to viewport.width,
+    "contentHeight" to viewport.height,
     "insets" to List(4) { INSET },
     "dpr" to DPR,
     "textScale" to 1,
     "locale" to "zh-CN",
-    "orientation" to "portrait",
-    "trimTextEdges" to false,
-    "baseFontSize" to FONT_SIZE,
-    "baseFontFamilies" to emptyList<String>(),
-    "baseLineHeight" to LINE_HEIGHT,
-    "overrides" to emptyMap<String, Float>(),
+    "orientation" to if (viewport.width > viewport.height) "landscape" else "portrait",
+    "trimTextEdges" to TRIM_TEXT_EDGES,
+    "baseFontSize" to BASE_FONT_SIZE,
+    "baseFontFamilies" to viewport.readerStyle.defaultFontFamilies,
+    "baseLineHeight" to null,
+    "overrides" to mapOf(
+        "fontSize" to viewport.readerStyle.fontSize,
+        "lineHeight" to viewport.readerStyle.lineHeightMultiplier,
+        "justifyUnspecifiedProse" to viewport.readerStyle.justifyUnspecifiedProse,
+    ),
     "fonts" to fonts,
     "defaultFallback" to listOf("builtin_song", "platform"),
     "sansFallback" to listOf("builtin_hei", "platform"),
@@ -118,6 +175,7 @@ private fun captureConfig(fonts: List<CaptureJson>): CaptureJson = mapOf(
 )
 
 private class CaptureFonts(directory: File) {
+    val requests = linkedMapOf<List<String>, CaptureJson>()
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
         .flatMap { (family, stem) ->
             listOf(FontWeight.Normal to "Regular", FontWeight.Bold to "Bold").map { (weight, face) ->
@@ -135,18 +193,23 @@ private class CaptureFonts(directory: File) {
 
     fun resolve(names: List<String>): FontFamily? {
         val family = names.firstOrNull()?.lowercase(Locale.ROOT)
-        return when (family) {
-            null, "serif", "builtin_song", "source han serif sc", "sourcehanserifsc" -> families.getValue("builtin_song")
-            "sans-serif", "system-ui", "builtin_hei", "source han sans sc", "sourcehansanssc" -> families.getValue("builtin_hei")
+        val registered = when (family) {
+            null, "serif", "builtin_song", "source han serif sc", "sourcehanserifsc" -> "builtin_song"
+            "sans-serif", "system-ui", "builtin_hei", "source han sans sc", "sourcehansanssc" -> "builtin_hei"
             else -> null
         }
+        val resolved = registered?.let(families::getValue) ?: names.composeFamily()
+        requests[names.toList()] = mapOf(
+            "declared" to names, "primary" to (registered ?: resolved.toString()),
+            "fallback" to listOf("platform"),
+        )
+        return resolved
     }
 
     private data class Face(val family: String, val weight: FontWeight, val file: File)
 }
 
-private fun paintPng(page: ReaderPage, output: File) {
-    val size = Size((WIDTH + INSET * 2).toFloat(), (HEIGHT + INSET * 2).toFloat())
+private fun paintPng(page: ReaderPage, output: File, size: Size) {
     Surface.makeRasterN32Premul(size.width.toInt() * DPR, size.height.toInt() * DPR).use { surface ->
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {

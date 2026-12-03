@@ -11,24 +11,20 @@ import subprocess
 import sys
 import tempfile
 
+from capture_presets import PRESETS
+from capture_validation import validate_capture
+
 
 TOOLS = Path(__file__).resolve().parent
 BASELINE = "9da4dc26870cc849df83b3e770aa829e7a96ba65"
 CORE = "packages/reader_core"
 CAPTURE_FILES = ("flutter_capture_test.dart", "flutter_layout.dart")
-# 正文区宽、高和阅读覆盖字号。整页在四边各加 16 CSS px。
-PRESETS = {
-    "snapshot": (358, 812, 18),
-    "default": (320, 480, 16),
-    "portrait": (360, 600, 18),
-    "landscape": (600, 360, 22),
-}
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--flutter-checkout", required=True, type=Path, help="只读 Flutter 项目 Git 根目录")
-    parser.add_argument("--baseline", default=BASELINE, help="从 checkout 读取的提交，默认使用冻结基线")
+    parser.add_argument("--baseline", default=BASELINE, help="从指定检出目录读取的提交，默认使用冻结基线")
     parser.add_argument("--epub", required=True, type=Path, help="本地 EPUB 文件")
     parser.add_argument("--out", required=True, type=Path, help="仓库外尚不存在的输出目录")
     parser.add_argument("--preset", choices=PRESETS, default="snapshot", help="视口和字号，默认 snapshot")
@@ -74,6 +70,7 @@ def resolve_dependencies(args, core, run_flutter, checkout, commit):
 
 
 def run_capture(args, checkout, out, scratch):
+    tool_digest = capture_digest()
     commit = git(checkout, "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}").decode().strip()
     head = git(checkout, "rev-parse", "--verify", "HEAD").decode().strip()
     flutter = shutil.which(args.flutter)
@@ -102,29 +99,41 @@ def run_capture(args, checkout, out, scratch):
         "contentWidth": width, "contentHeight": height, "fontSize": size,
         "engine": {
             "baselineCommit": commit, "flutterCheckoutHead": head,
+            "captureSourceSha256": tool_digest,
             **{key: version[key] for key in ("frameworkVersion", "frameworkRevision", "engineRevision", "dartSdkVersion")},
             **dependencies,
         },
     }
     request_path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
     run_flutter("test", "--no-pub", "--reporter", "expanded", f"test/{CAPTURE_FILES[0]}")
+    if capture_digest() != tool_digest:
+        raise ValueError("采集期间采集工具源码发生变化，请在源码稳定后复采")
+    validate_capture(output, args.epub, complete_spine=not args.chapter)
     shutil.copyfile(core / "pubspec.lock", output / "pubspec.lock")
     shutil.copytree(output, out)
+
+
+def capture_digest():
+    result = hashlib.sha256()
+    for name in sorted((*CAPTURE_FILES, "capture_flutter.py", "capture_presets.py", "capture_validation.py", "compare_layout.py")):
+        result.update(name.encode() + b"\0" + hashlib.sha256((TOOLS / name).read_bytes()).digest())
+    return result.hexdigest()
 
 
 def main():
     args = parse_args()
     try:
-        checkout = args.flutter_checkout.resolve(strict=True)
-        if Path(os.fsdecode(git(checkout, "rev-parse", "--show-toplevel").strip())).resolve() != checkout:
+        flutter_root = args.flutter_checkout.resolve(strict=True)
+        repo_root = Path(os.fsdecode(git(flutter_root, "rev-parse", "--show-toplevel").strip())).resolve()
+        if repo_root != flutter_root:
             raise ValueError("--flutter-checkout 须指向 Flutter 项目 Git 根目录")
         out = args.out.resolve()
-        if out.exists() or any(out.is_relative_to(root) for root in (checkout, TOOLS.parent)):
+        if out.exists() or any(out.is_relative_to(root) for root in (flutter_root, TOOLS.parent)):
             raise ValueError("--out 须为两个工程外尚不存在的目录，建议位于临时目录")
         if any(index < 0 for index in args.chapter or []):
             raise ValueError("--chapter 须为非负整数")
         with tempfile.TemporaryDirectory(prefix="compose-epub-flutter-") as scratch:
-            run_capture(args, checkout, out, Path(scratch))
+            run_capture(args, flutter_root, out, Path(scratch))
         print(f"已生成 {out / 'layout.json'}、页面 PNG 和 pubspec.lock")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"采集失败：{exc}", file=sys.stderr)
