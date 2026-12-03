@@ -31,6 +31,7 @@ internal class TextLineMetrics(
     layout: TextLayoutResult,
     private val css: CssStyle,
     private val trimTextEdges: Boolean,
+    private val checkCancellation: () -> Unit = {},
 ) {
     private val input = layout.layoutInput
     private val text = input.text
@@ -43,6 +44,7 @@ internal class TextLineMetrics(
     fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
         var result: FontExtents? = null
         for (run in runs) {
+            checkCancellation()
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)
             if (from >= until || run.item.isImage) continue
@@ -94,11 +96,14 @@ internal class TextLineMetrics(
     }
 
     private fun natural(text: AnnotatedString): FontExtents {
+        checkCancellation()
         val layout = measurer.measure(
             text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
         )
+        checkCancellation()
         val raw = layout.naturalFontExtents()
+        checkCancellation()
         return FontExtents(raw.ascent, raw.descent)
     }
 }

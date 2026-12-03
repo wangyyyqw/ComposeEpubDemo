@@ -49,7 +49,7 @@ fun paginateChapter(
 
 /**
  * 同步分页的协作取消入口；可选观察者只接收不会回退的新增封页及最终完成事件。
- * 单次原生段落测量及其内部来源计算仍需完成，随后才响应取消。
+ * 单次原生测量仍需完成；段落、自然框与注音在测量间及字符框遍历中协作取消。
  */
 internal fun paginateChapterWithCancellation(
     chapter: EpubChapter,
@@ -71,7 +71,8 @@ internal fun paginateChapterWithCancellation(
         styledRoot.authorBodyBackground(checkCancellation)?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
-    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images, checkCancellation).block(styledRoot, rootBox)
+    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation)
+        .block(styledRoot, rootBox)
     return pages.finish()
 }
 

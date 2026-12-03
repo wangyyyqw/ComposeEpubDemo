@@ -23,7 +23,11 @@ internal data class MeasuredRuby(
     val baseEnd: Int,
 )
 
-internal class HorizontalRubyLayout(private val measurer: TextMeasurer, private val metrics: TextLineMetrics) {
+internal class HorizontalRubyLayout(
+    private val measurer: TextMeasurer,
+    private val metrics: TextLineMetrics,
+    private val checkCancellation: () -> Unit = {},
+) {
     fun apply(
         paragraph: InlineParagraph,
         original: List<MeasuredLine>,
@@ -32,24 +36,31 @@ internal class HorizontalRubyLayout(private val measurer: TextMeasurer, private 
     ): List<MeasuredLine> {
         if (paragraph.rubies.isEmpty() || writingMode != CssWritingMode.HorizontalTb) return final
         return final.mapIndexed { index, measured ->
+            checkCancellation()
             val host = original[index].line
-            val rubies = paragraph.rubies.filter { it.start >= host.layoutStart && it.start < host.layoutEnd }
+            val rubies = paragraph.rubies.filter {
+                checkCancellation()
+                it.start >= host.layoutStart && it.start < host.layoutEnd
+            }
                 .mapNotNull { place(it, paragraph, host, measured.line) }
             measured.copy(rubies = rubies)
         }
     }
 
     private fun place(ruby: InlineRuby, paragraph: InlineParagraph, host: ReaderLine, final: ReaderLine): MeasuredRuby? {
+        checkCancellation()
         val end = minOf(ruby.end, host.layoutEnd - if (host.hardBreak) 1 else 0)
         if (end <= ruby.start) return null
         val from = final.layoutStart + ruby.start - host.layoutStart
         val until = final.layoutStart + end - host.layoutStart
         val extents = metrics.contentExtents(ruby.start, end, paragraph.styles) ?: return null
-        val bounds = final.textLayout.rangeHorizontalBounds(from, until) ?: return null
+        checkCancellation()
+        val bounds = final.textLayout.rangeHorizontalBounds(from, until, checkCancellation) ?: return null
         val base = Rect(bounds.first + final.layoutOrigin.x, final.baseline - extents.ascent,
             bounds.second + final.layoutOrigin.x, final.baseline + extents.descent)
         val layout = measure(ruby, final.textLayout.layoutInput)
         val natural = layout.naturalFontExtents()
+        checkCancellation()
         val top = layout.firstBaseline - natural.ascent
         val bottom = layout.lastBaseline + natural.descent
         val slack = base.width - layout.multiParagraph.width
@@ -62,6 +73,7 @@ internal class HorizontalRubyLayout(private val measurer: TextMeasurer, private 
     private fun measure(ruby: InlineRuby, input: TextLayoutInput): TextLayoutResult {
         val builder = AnnotatedString.Builder(ruby.text)
         ruby.style.inline.paint?.let { builder.addReaderPaint(it, 0, ruby.text.length) }
+        checkCancellation()
         return measurer.measure(
             // 注音的有效字号直接成为根 Sp，不再添加会被 Android 取整的冗余字号跨度。
             text = builder.toAnnotatedString(),
@@ -70,14 +82,15 @@ internal class HorizontalRubyLayout(private val measurer: TextMeasurer, private 
             ),
             overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection,
             density = input.density, fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-        )
+        ).also { checkCancellation() }
     }
 }
 
-private fun TextLayoutResult.rangeHorizontalBounds(start: Int, end: Int): Pair<Float, Float>? {
+private fun TextLayoutResult.rangeHorizontalBounds(start: Int, end: Int, checkCancellation: () -> Unit): Pair<Float, Float>? {
     var left = Float.POSITIVE_INFINITY
     var right = Float.NEGATIVE_INFINITY
     for (offset in start until end) {
+        checkCancellation()
         val bounds = getBoundingBox(offset)
         if (bounds.width <= 0f) continue
         left = minOf(left, bounds.left)

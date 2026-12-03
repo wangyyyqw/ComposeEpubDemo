@@ -23,7 +23,7 @@ class ChapterCancellationTest {
     fun `未取消时新旧同步入口的文本几何来源图片与盒分片完全等值`() {
         val body = """
             <p id="lead">Lead</p>
-            <div id="keep"><p>A<span> </span><b>  😀B</b><br/>Next</p><p>Tail</p></div>
+            <div id="keep"><p>A<span> </span><b>  😀B</b><ruby>𠮷山<rt style="font-size:9.2px">yoshi</rt></ruby><br/>Next</p><p>Tail</p></div>
             <div id="tall"></div><img src="mark.png" width="12" height="8"/><p>End</p>
         """.trimIndent()
         withEpubBook(progressBookEntries(listOf(body), baseCss + """
@@ -39,6 +39,7 @@ class ChapterCancellationTest {
             val checked = paginateChapterWithCancellation(chapter, styled, 180, 100, measurer,
                 checkCancellation = { checks++ }, imageFor = { bitmap })
             assertTrue(checks > checked.sumOf { it.lines.size })
+            assertEquals(1, checked.sumOf { it.rubies.size })
             assertEquals(legacy.map(::snapshot), checked.map(::snapshot))
             // 兼容原有最后一个 imageFor 位置参数与尾 lambda，不将它误当取消回调。
             val positional = paginateChapter(chapter, styled, 180, 100, measurer, { null }, true, { bitmap })
@@ -113,6 +114,11 @@ class ChapterCancellationTest {
             (line.layoutStart until line.layoutEnd).map(line.textLayout::getBoundingBox),
         ) },
         page.textSlices.map { listOf(it.origin, it.top, it.bottom, it.layout.layoutInput, it.layout.size) },
+        page.rubies.map { ruby -> listOf(
+            ruby.origin, ruby.baseStart, ruby.baseEnd, ruby.lineIndex, ruby.layout.layoutInput, ruby.layout.size,
+            ruby.layout.firstBaseline, ruby.layout.lastBaseline,
+            ruby.layout.layoutInput.text.indices.map(ruby.layout::getBoundingBox),
+        ) },
     )
 
     private val baseCss = "html,body,p { margin:0; padding:0 } body { font-size:16px; line-height:20px } "

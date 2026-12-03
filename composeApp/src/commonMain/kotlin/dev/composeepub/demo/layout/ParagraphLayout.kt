@@ -41,6 +41,7 @@ internal class ParagraphLayout(
     private val measurer: TextMeasurer,
     private val cfi: ChapterCfiIndex,
     private val fontFamilyFor: (List<String>) -> FontFamily?,
+    private val checkCancellation: () -> Unit = {},
 ) {
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
     private val justification = CjkJustification(measurer)
@@ -64,6 +65,7 @@ internal class ParagraphLayout(
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = floor(width).toInt().coerceAtLeast(1)
+        checkCancellation()
         val result = measurer.measure(
             text = paragraph.text.relativeFontSizes(css.fontSize),
             style = css.toTextStyle(width, family(css)),
@@ -80,11 +82,14 @@ internal class ParagraphLayout(
             density = cssDensity,
             skipCache = true,
         )
+        checkCancellation()
         val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
-        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges)
-        val original = LineSources(paragraph, cfi, metrics).lines(result, left)
+        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
+        val original = LineSources(paragraph, cfi, metrics, checkCancellation).lines(result, left)
+        checkCancellation()
         val justified = justification.apply(original, css, width, paragraph.rubies)
-        return HorizontalRubyLayout(measurer, metrics).apply(paragraph, original, justified, css.writingMode)
+        checkCancellation()
+        return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
     }
 }
 
@@ -110,6 +115,7 @@ private class LineSources(
     private val paragraph: InlineParagraph,
     private val cfi: ChapterCfiIndex,
     private val metrics: TextLineMetrics,
+    private val checkCancellation: () -> Unit,
 ) {
     private var runIndex = 0
     private var imageIndex = 0
@@ -123,6 +129,7 @@ private class LineSources(
             paragraph.text.text.endsWith('\n')
         val count = if (trailingEmpty) last else layout.lineCount
         return List(count) { index ->
+            checkCancellation()
             val end = if (index + 1 < count) layout.getLineStart(index + 1) else paragraph.text.length
             line(layout, index, end, left)
         }
@@ -137,7 +144,7 @@ private class LineSources(
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
-            rect = layout.lineRect(index, left),
+            rect = layout.lineRect(index, left, checkCancellation),
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
@@ -236,7 +243,7 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
     )
 }
 
-internal fun TextLayoutResult.lineRect(index: Int, x: Float): Rect {
+internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: () -> Unit = {}): Rect {
     val start = getLineStart(index)
     val end = getLineEnd(index, visibleEnd = true)
     var left = Float.POSITIVE_INFINITY
@@ -244,6 +251,7 @@ internal fun TextLayoutResult.lineRect(index: Int, x: Float): Rect {
     // 原生行左右沿不一定包含首行缩进；字符框与绘制、命中使用同一套实际位置。
     // 合并整行可见字符，避免混合双向文本仅取逻辑首尾时漏掉视觉边缘。
     for (offset in start until end) {
+        checkCancellation()
         val bounds = getBoundingBox(offset)
         if (bounds.width <= 0f) continue
         left = minOf(left, bounds.left)
