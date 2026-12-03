@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class InlineContentTest {
-    private val style = SpanStyle()
+    private val style = InlineStyle(SpanStyle())
     private val image = ResolvedImage("EPUB/signal.png", null, Size(18f, 12f))
 
     @Test

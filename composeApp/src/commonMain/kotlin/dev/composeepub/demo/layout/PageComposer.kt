@@ -17,6 +17,7 @@ internal class PageComposer(
     private val width: Int,
     private val height: Int,
     private val cfi: ChapterCfiIndex,
+    private val trimTextEdges: Boolean,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<PageBand>()
@@ -45,6 +46,7 @@ internal class PageComposer(
             val top = (used + leading + pendingMargin).coerceAtLeast(0f)
             used = (top + trailing).coerceAtMost(height.toFloat())
             paintBands(top, used)
+            draft.bottomTrim = 0f
             leading = 0f
             clearMargin()
         }
@@ -58,15 +60,17 @@ internal class PageComposer(
 
     fun line(measured: MeasuredLine, left: Float) {
         val line = measured.line
-        val top = place(line.rect.height)
-        val delta = Offset(left, top - line.rect.top)
+        val box = measured.box
+        val (top, topTrim) = place(box)
+        val baseline = top + box.ascent - topTrim
+        val delta = Offset(left, baseline - line.baseline)
         val origin = line.layoutOrigin + delta
-        draft.lines += line.copy(
-            rect = line.rect.translate(delta), baseline = line.baseline + delta.y, layoutOrigin = origin,
-        )
+        val rect = line.rect.copy(left = line.rect.left + left, top = top, right = line.rect.right + left, bottom = used)
+        draft.lines += line.copy(rect = rect, baseline = baseline, layoutOrigin = origin)
+        draft.bottomTrim = box.trimBottom
         val imageDelta = Offset(origin.x, delta.y)
         for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(imageDelta))
-        addTextSlice(line, origin, top)
+        addTextSlice(line, origin, delta.y)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
@@ -74,7 +78,8 @@ internal class PageComposer(
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        val top = place(image.size.height)
+        val (top) = place(LineBox(0f, image.size.height))
+        draft.bottomTrim = 0f
         val free = box.width - image.size.width
         val rtl = node.style.direction == CssDirection.Rtl
         val x = box.left + when (node.style.textAlign) {
@@ -100,19 +105,25 @@ internal class PageComposer(
         return pages
     }
 
-    private fun place(extent: Float): Float {
-        var top = (used + leading + pendingMargin).coerceAtLeast(0f)
-        if (top + extent > height && draft.hasContent) {
+    private fun place(box: LineBox): Pair<Float, Float> {
+        if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom > height) {
             writePage()
-            top = leading.coerceAtLeast(0f)
+            if (!trimTextEdges) clearMargin()
         }
-        if (!draft.hasContent) top = top.coerceAtMost((height - extent).coerceAtLeast(0f))
+        val first = !draft.hasContent
+        val trim = if (first) box.trimTop else 0f
+        val extent = box.height - trim
+        var top = flowTop(trimMargin = first && box.trimMargin)
+        if (first) top = top.coerceAtMost((height - extent + box.trimBottom).coerceAtLeast(0f))
         used = top + extent
         paintBands((top - maxOf(leading, 0f)).coerceAtLeast(0f), used)
         leading = 0f
         clearMargin()
-        return top
+        return top to trim
     }
+
+    private fun flowTop(trimMargin: Boolean): Float =
+        (used + leading + if (trimMargin) negativeMargin else pendingMargin).coerceAtLeast(0f)
 
     private fun paintBands(top: Float, bottom: Float) {
         if (bottom <= top) return
@@ -122,14 +133,17 @@ internal class PageComposer(
         }
     }
 
-    private fun addTextSlice(line: ReaderLine, origin: Offset, top: Float) {
+    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float) {
+        // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
+        val top = line.rect.top + dy
+        val bottom = line.rect.bottom + dy
         val last = draft.slices.lastOrNull()
         if (last?.layout === line.textLayout && last.origin.x == origin.x &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
         ) {
-            draft.slices[draft.slices.lastIndex] = last.copy(bottom = used)
+            draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
         } else {
-            draft.slices += ReaderTextSlice(line.textLayout, origin, top, used)
+            draft.slices += ReaderTextSlice(line.textLayout, origin, top, bottom)
         }
     }
 
@@ -139,6 +153,10 @@ internal class PageComposer(
     }
 
     private fun writePage() {
+        if (draft.bottomTrim > 0f) {
+            val last = draft.lines.last()
+            draft.lines[draft.lines.lastIndex] = last.copy(rect = last.rect.copy(bottom = last.rect.bottom - draft.bottomTrim))
+        }
         val backgrounds = draft.bands.map { (band, range) ->
             ReaderBackground(band.color, Rect(band.left, range.first, band.left + band.width, range.second))
         }
@@ -153,6 +171,7 @@ internal class PageComposer(
 
 private class PageDraft(val firstOffset: Int) {
     val sourceText = StringBuilder()
+    var bottomTrim = 0f
     var firstCfi: String? = null
         private set
     var endCfi: String? = null

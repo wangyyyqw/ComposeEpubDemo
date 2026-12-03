@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 
 internal data class InlineImage(
@@ -11,9 +12,24 @@ internal data class InlineImage(
     val anchorOffset: Int,
     val domPath: List<Int>?,
     val image: ResolvedImage,
+    val alignment: InlineImageAlignment,
 )
 
+internal data class InlineImageAlignment(
+    val align: CssVerticalAlign = CssVerticalAlign.Baseline,
+    val shift: Float = 0f,
+) {
+    fun ascent(height: Float): Float = (if (align == CssVerticalAlign.Middle) height / 2f else height) - shift
+}
+
 internal data class ResolvedImage(val path: String?, val bitmap: ImageBitmap?, val size: Size)
+
+internal data class InlineStyle(
+    val span: SpanStyle,
+    val lineHeight: Float? = null,
+    val trimTextEdges: Boolean = true,
+    val isImage: Boolean = false,
+)
 
 internal data class InlineParagraph(
     val text: AnnotatedString,
@@ -22,24 +38,25 @@ internal data class InlineParagraph(
     val sourceRuns: List<ReaderSourceRun>,
     val sourceMarkers: List<ReaderSourceMarker>,
     val images: List<InlineImage>,
+    val styles: List<AnnotatedString.Range<InlineStyle>>,
 )
 
 internal class InlineContent(private val firstOffset: Int) {
     private val text = StringBuilder()
     private val sourceText = StringBuilder()
-    private val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+    private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
     private val sourceRuns = mutableListOf<SourceRun>()
     private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
     private val images = mutableListOf<InlineImage>()
     private val sourceOffset get() = firstOffset + sourceText.length
     private var hasSourceText = false
     private var pendingSpace: PendingSpace? = null
-    private var currentStyle: SpanStyle? = null
+    private var currentStyle: InlineStyle? = null
     private var spanStart = 0
 
     val isEmpty: Boolean get() = text.isEmpty()
 
-    fun addText(raw: String, style: SpanStyle, whiteSpace: CssWhiteSpace, path: List<Int>?) {
+    fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?) {
         val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
         var start = 0
         while (start < raw.length) {
@@ -63,30 +80,35 @@ internal class InlineContent(private val firstOffset: Int) {
         }
     }
 
-    fun addBreak(style: SpanStyle, path: List<Int>?) {
+    fun addBreak(style: InlineStyle, path: List<Int>?) {
         pendingSpace = null
         marker('\n', style, path)
     }
 
-    fun addImage(image: ResolvedImage, style: SpanStyle, path: List<Int>?) {
+    fun addImage(
+        image: ResolvedImage,
+        style: InlineStyle,
+        path: List<Int>?,
+        alignment: InlineImageAlignment = InlineImageAlignment(),
+    ) {
         emitSpace()
-        images += InlineImage(text.length, sourceOffset, path, image)
-        marker('\uFFFC', style, path)
+        images += InlineImage(text.length, sourceOffset, path, image, alignment)
+        marker('\uFFFC', style.copy(isImage = true), path)
     }
 
     fun finish(): InlineParagraph {
         closeSpan()
-        val measuredText = AnnotatedString(text.toString(), spans)
+        val measuredText = AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) })
         if (hasSourceText) return InlineParagraph(
-            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images,
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans,
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) })
+            images.map { it.copy(anchorOffset = firstOffset) }, spans)
     }
 
-    private fun marker(ch: Char, style: SpanStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
+    private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
         val kind = if (ch == '\n') ReaderSourceMarkerKind.HardBreak else ReaderSourceMarkerKind.Image
         val layoutOffset = text.length
         val offset = sourceOffset
@@ -98,7 +120,7 @@ internal class InlineContent(private val firstOffset: Int) {
         append(ch, style, null, 0, 0)
     }
 
-    private fun queueSpace(style: SpanStyle, path: List<Int>?, start: Int, end: Int) {
+    private fun queueSpace(style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         if (isEmpty || text.last() == '\n') return
         val pending = pendingSpace
         when {
@@ -114,7 +136,7 @@ internal class InlineContent(private val firstOffset: Int) {
         pendingSpace = null
     }
 
-    private fun append(ch: Char, style: SpanStyle, path: List<Int>?, start: Int, end: Int) {
+    private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         val index = text.length
         if (currentStyle != style) {
             closeSpan()
@@ -141,7 +163,7 @@ internal class InlineContent(private val firstOffset: Int) {
     }
 }
 
-private class PendingSpace(val style: SpanStyle, val path: List<Int>?, val start: Int, var end: Int)
+private class PendingSpace(val style: InlineStyle, val path: List<Int>?, val start: Int, var end: Int)
 
 private class SourceRun(
     val layoutStart: Int,

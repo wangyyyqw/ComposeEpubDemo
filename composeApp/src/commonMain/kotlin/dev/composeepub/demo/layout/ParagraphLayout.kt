@@ -14,7 +14,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.floor
@@ -39,13 +42,18 @@ internal class ParagraphLayout(
 ) {
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
 
-    fun span(css: CssStyle, background: UInt?): SpanStyle = css.toSpanStyle(background, family(css))
+    fun span(css: CssStyle, background: UInt?) = InlineStyle(
+        css.toSpanStyle(background, family(css)), css.lineHeight,
+        css.allowsTextEdgeTrim() && (background?.shr(24) ?: 0u) == 0u &&
+            css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
+    )
 
     private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
         fontFamilyFor(css.fontFamilies) ?: css.fontFamilies.composeFamily()
     }
 
-    fun measure(paragraph: InlineParagraph, css: CssStyle, width: Float): List<MeasuredLine> {
+    fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
+        val width = box.width
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = floor(width).toInt().coerceAtLeast(1)
@@ -65,17 +73,25 @@ internal class ParagraphLayout(
             density = cssDensity,
             skipCache = true,
         )
-        val left = (minOf(width - result.multiParagraph.width, 0f)) * css.alignmentFraction(rtl)
-        return LineSources(paragraph, cfi).lines(result, left)
+        val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
+        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges)
+        return LineSources(paragraph, cfi, metrics).lines(result, left)
     }
 }
 
-internal data class MeasuredLine(val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String)
+internal data class MeasuredLine(
+    val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
+)
 
-private class LineSources(private val paragraph: InlineParagraph, private val cfi: ChapterCfiIndex) {
+private class LineSources(
+    private val paragraph: InlineParagraph,
+    private val cfi: ChapterCfiIndex,
+    private val metrics: TextLineMetrics,
+) {
     private var runIndex = 0
     private var imageIndex = 0
     private var markerIndex = 0
+    private var styleIndex = 0
     private var offset = paragraph.firstOffset
 
     fun lines(layout: TextLayoutResult, left: Float): List<MeasuredLine> {
@@ -94,13 +110,7 @@ private class LineSources(private val paragraph: InlineParagraph, private val cf
         val runs = runsInLine(start, end)
         val images = imagesInLine(layout, end)
         val markers = markersInLine(end)
-        val head = runs.firstOrNull()?.let { cfi.pointAt(it.domPath, it.domStart) }
-        val tail = runs.lastOrNull()?.let { cfi.pointAt(it.domPath, it.domEnd) }
-        val firstCfi = if (images.firstOrNull()?.anchorOffset == offset) images.first().cfi ?: head else head
-        val lastTextOffset = runs.lastOrNull()?.endOffset ?: offset
-        val endOffset = maxOf(lastTextOffset, markers.lastOrNull()?.endOffset ?: offset)
-        val lastImage = images.lastOrNull()?.takeIf { it.anchorOffset >= lastTextOffset }
-        val endCfi = lastImage?.cfi ?: tail
+        val endOffset = maxOf(runs.lastOrNull()?.endOffset ?: offset, markers.lastOrNull()?.endOffset ?: offset)
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
@@ -109,8 +119,8 @@ private class LineSources(private val paragraph: InlineParagraph, private val cf
             sourceRuns = runs,
             sourceMarkers = markers,
             hardBreak = paragraph.text.text.getOrNull(end - 1) == '\n' && end > start,
-            firstCfi = firstCfi,
-            endCfi = endCfi,
+            firstCfi = firstAnchor(runs, markers),
+            endCfi = endAnchor(runs, markers),
             layoutStart = start,
             layoutEnd = end,
             textLayout = layout,
@@ -118,7 +128,32 @@ private class LineSources(private val paragraph: InlineParagraph, private val cf
         )
         val sourceText = paragraph.sourceText.substring(offset - paragraph.firstOffset, endOffset - paragraph.firstOffset)
         offset = endOffset
-        return MeasuredLine(line, images, sourceText)
+        val box = metrics.box(line, stylesInLine(start, end), images)
+        return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box)
+    }
+
+    private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>): String? {
+        val text = runs.firstOrNull()
+        val objectMarker = markers.firstOrNull { it.isImageAnchor && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE) }
+        return objectMarker?.let(::imageAnchor) ?: text?.let { cfi.pointAt(it.domPath, it.domStart) }
+    }
+
+    private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>): String? {
+        val text = runs.lastOrNull()
+        val objectMarker = markers.lastOrNull { it.isImageAnchor && it.layoutOffset >= (text?.layoutEnd ?: 0) }
+        return objectMarker?.let(::imageAnchor) ?: text?.let { cfi.pointAt(it.domPath, it.domEnd) }
+    }
+
+    private fun imageAnchor(marker: ReaderSourceMarker): String? = marker.domPath?.let { cfi.pointAt(it) }
+
+    private val ReaderSourceMarker.isImageAnchor get() = kind == ReaderSourceMarkerKind.Image && domPath != null
+
+    private fun stylesInLine(start: Int, end: Int): List<AnnotatedString.Range<InlineStyle>> {
+        val styles = paragraph.styles
+        while (styleIndex < styles.size && styles[styleIndex].end <= start) styleIndex++
+        var limit = styleIndex
+        while (limit < styles.size && styles[limit].start < end) limit++
+        return styles.subList(styleIndex, limit)
     }
 
     private fun markersInLine(end: Int): List<ReaderSourceMarker> = buildList {
@@ -137,15 +172,28 @@ private class LineSources(private val paragraph: InlineParagraph, private val cf
         }
     }
 
-    private fun imagesInLine(layout: TextLayoutResult, end: Int): List<ReaderImage> = buildList {
+    private fun imagesInLine(layout: TextLayoutResult, end: Int): List<MeasuredInlineImage> = buildList {
         while (imageIndex < paragraph.images.size && paragraph.images[imageIndex].layoutOffset < end) {
             val image = paragraph.images[imageIndex]
             val rect = layout.placeholderRects[imageIndex++] ?: continue
-            add(ReaderImage(
-                image.anchorOffset, image.domPath, image.domPath?.let { cfi.pointAt(it) },
-                image.image.path, rect, image.image.bitmap,
-            ))
+            add(MeasuredInlineImage(image, rect.left))
         }
+    }
+}
+
+internal data class MeasuredInlineImage(val item: InlineImage, val left: Float) {
+    val height get() = item.image.size.height
+
+    fun place(baseline: Float, line: LineBox, cfi: ChapterCfiIndex): ReaderImage {
+        val top = when (item.alignment.align) {
+            CssVerticalAlign.Top -> baseline - line.ascent
+            CssVerticalAlign.Bottom -> baseline - line.ascent + line.height - height
+            else -> baseline - item.alignment.ascent(height)
+        }
+        return ReaderImage(
+            item.anchorOffset, item.domPath, item.domPath?.let { cfi.pointAt(it) },
+            item.image.path, Rect(Offset(left, top), item.image.size), item.image.bitmap,
+        )
     }
 }
 
@@ -175,14 +223,31 @@ private fun InlineImage.placeholder() = AnnotatedString.Range(
 )
 
 internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily) = SpanStyle(
-    color = color?.let { Color(it.toInt()) } ?: Color(0xff24211e),
-    background = background?.let { Color(it.toInt()) } ?: Color.Unspecified,
+    color = (color?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {
+        if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) it else it.copy(alpha = 0f)
+    },
+    background = if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) {
+        background?.let { Color(it.toInt()) } ?: Color.Unspecified
+    } else Color.Transparent,
     fontSize = fontSize.sp,
     fontWeight = FontWeight(fontWeight),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
     letterSpacing = letterSpacing.sp,
+    baselineShift = if (verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null) null else {
+        BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / fontSize)
+    },
+    textDecoration = textDecorationLines.toComposeDecoration(),
 )
+
+private fun Set<dev.composeepub.demo.css.CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {
+    val decorations = buildList<TextDecoration> {
+        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.Underline)) add(TextDecoration.Underline)
+        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.LineThrough)) add(TextDecoration.LineThrough)
+        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.Overline)) add(TextDecoration.Underline)
+    }
+    return decorations.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) }
+}
 
 private fun CssStyle.toTextStyle(width: Float, family: FontFamily) = TextStyle(
     fontSize = fontSize.sp,

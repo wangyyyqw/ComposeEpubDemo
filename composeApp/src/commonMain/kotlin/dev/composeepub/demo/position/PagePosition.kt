@@ -1,0 +1,76 @@
+package dev.composeepub.demo.position
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderSourceMarkerKind
+
+/** 页内命中对应的章节 UTF-16 偏移、原文节点和实际绘制区域。 */
+data class ReaderPageHit(
+    val offset: Int,
+    val point: DocumentPoint,
+    val cfi: String?,
+    val rect: Rect,
+)
+
+/** [position] 以正文区左上角为原点，单位为 CSS px。 */
+fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit? {
+    if (!viewport.contains(position)) return null
+    for (image in images.asReversed()) {
+        val path = image.domPath ?: continue
+        if (image.rect.contains(position)) {
+            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.rect.intersect(viewport))
+        }
+    }
+    for (line in lines.asReversed()) {
+        if (!line.rect.contains(position)) continue
+        val glyph = line.sourceGlyphs(line.firstOffset, line.endOffset)
+            .firstOrNull { it.rect.contains(position) } ?: continue
+        return ReaderPageHit(glyph.offset, glyph.point, index.pointAt(glyph.point.sourcePath, glyph.point.offset),
+            glyph.rect.intersect(viewport))
+    }
+    return null
+}
+
+/** 取得章内 UTF-16 半开区间覆盖的字形和行内图片框，按原文顺序返回。 */
+fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
+    if (start >= end || start >= endOffset || end <= firstOffset) return emptyList()
+    val viewport = viewport
+    val text = lines.asSequence().filter { it.firstOffset < end && it.endOffset > start }
+        .flatMap { it.sourceGlyphs(start, end) }
+        .map { it.offset to it.rect }
+    val imageOffsets = lines.asSequence().flatMap { it.sourceMarkers.asSequence() }
+        .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
+        .mapNotNull { it.domPath }.toSet()
+    val objects = images.asSequence().filter { it.domPath in imageOffsets }.map { it.anchorOffset to it.rect }
+    return (text + objects).sortedBy { it.first }.mapNotNull { (_, bounds) ->
+        bounds.intersect(viewport).takeUnless(Rect::isEmpty)
+    }.toList()
+}
+
+private val ReaderPage.viewport: Rect get() = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+
+private data class SourceGlyph(val offset: Int, val point: DocumentPoint, val rect: Rect)
+
+private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph> = sequence {
+    val text = textLayout.layoutInput.text.text
+    for (run in sourceRuns) {
+        val first = maxOf(start, run.firstOffset)
+        val last = minOf(end, run.endOffset)
+        if (first >= last) continue
+
+        val layoutEnd = run.layoutStart + last - run.firstOffset
+        var layoutOffset = run.layoutStart + first - run.firstOffset
+        if (layoutOffset > run.layoutStart && text[layoutOffset].isLowSurrogate()) layoutOffset--
+        while (layoutOffset < layoutEnd) {
+            val delta = layoutOffset - run.layoutStart
+            val point = DocumentPoint(run.domPath, run.domStart + delta)
+            val bounds = textLayout.getBoundingBox(layoutOffset).translate(layoutOrigin).intersect(rect)
+            if (!bounds.isEmpty) yield(SourceGlyph(run.firstOffset + delta, point, bounds))
+            val surrogatePair = text[layoutOffset].isHighSurrogate() &&
+                text.getOrNull(layoutOffset + 1)?.isLowSurrogate() == true
+            layoutOffset += if (surrogatePair) 2 else 1
+        }
+    }
+}

@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
@@ -20,10 +22,13 @@ fun paginateChapter(
     textMeasurer: TextMeasurer,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> = paginateChapter(
-    chapter, styledRoot, viewportWidth, viewportHeight, textMeasurer, { null }, imageFor,
+    chapter, styledRoot, viewportWidth, viewportHeight, textMeasurer, imageFor = imageFor, fontFamilyFor = { null },
 )
 
-/** [fontFamilyFor] 接收按作者声明排列的字体族列表。 */
+/**
+ * [fontFamilyFor] 接收按作者声明排列的字体族列表。
+ * [trimTextEdges] 回收页边普通文字的行距留白及页首正段距。
+ */
 fun paginateChapter(
     chapter: EpubChapter,
     styledRoot: StyledElement,
@@ -31,18 +36,19 @@ fun paginateChapter(
     viewportHeight: Int,
     textMeasurer: TextMeasurer,
     fontFamilyFor: (List<String>) -> FontFamily? = { null },
+    trimTextEdges: Boolean = true,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
-    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi)
+    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
-    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor), images).block(styledRoot, rootBox)
     return pages.finish()
 }
 
-internal data class FlowBox(val left: Float, val width: Float, val height: Float)
+internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean)
 
 private class ChapterFlow(
     private val pages: PageComposer,
@@ -55,7 +61,7 @@ private class ChapterFlow(
         if (style.breakBefore) pages.breakPage()
         pages.margin(style.margin.top.resolve(parent.width))
         val box = BlockBox(node, parent)
-        val background = style.backgroundColor?.let { color ->
+        val background = style.backgroundColor?.takeIf { style.visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let { color ->
             PageBand(Color(color.toInt()), box.borderLeft, box.borderWidth)
         }
         val start = pages.position
@@ -80,17 +86,17 @@ private class ChapterFlow(
                 is StyledText -> inline().addText(
                     node.text, paragraphs.span(owner.style, background), owner.style.whiteSpace, node.sourcePath,
                 )
-                is StyledElement -> visitElement(node, background)
+                is StyledElement -> visitElement(node, owner.style, background)
             }
         }
 
         fun flush() {
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
             content = null
-            if (paragraph != null) paragraphs.measure(paragraph, block.style, box.width).forEach { pages.line(it, box.left) }
+            if (paragraph != null) paragraphs.measure(paragraph, block.style, box).forEach { pages.line(it, box.left) }
         }
 
-        private fun visitElement(node: StyledElement, inheritedBackground: UInt?) {
+        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?) {
             val style = node.style
             if (style.display == CssDisplay.None) return
             val background = style.backgroundColor ?: inheritedBackground
@@ -103,7 +109,7 @@ private class ChapterFlow(
                 node.isImage() -> {
                     val image = images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
-                        inline().addImage(image, paragraphs.span(style, background), node.sourcePath)
+                        inline().addImage(image, paragraphs.span(style, background), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
                 else -> node.children.forEach { visit(it, node, background) }
@@ -112,6 +118,17 @@ private class ChapterFlow(
 
         private fun inline(): InlineContent = content ?: InlineContent(pages.offset).also { content = it }
     }
+}
+
+private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
+    val align = if (verticalAlignOffset != null) CssVerticalAlign.Baseline else verticalAlign
+    val shift = if (align == CssVerticalAlign.Middle) {
+        // 缺少引擎的 x-height 时，使用父字号的一半估算 x-height。
+        -parent.fontSize / 4f
+    } else {
+        verticalAlignShift(parent.fontSize, lineHeight ?: fontSize)
+    }
+    return InlineImageAlignment(align, shift)
 }
 
 private class BlockBox(node: StyledElement, parent: FlowBox) {
@@ -129,5 +146,8 @@ private class BlockBox(node: StyledElement, parent: FlowBox) {
     val borderLeft = parent.left + marginLeft
     val borderWidth = paddingLeft + contentWidth + paddingRight
     val minimumHeight = if (node.isImage()) 0f else specifiedHeight ?: 0f
-    val content = FlowBox(borderLeft + paddingLeft, contentWidth, specifiedHeight ?: parent.height)
+    val content = FlowBox(
+        borderLeft + paddingLeft, contentWidth, specifiedHeight ?: parent.height,
+        parent.trimTextEdges && style.allowsTextEdgeTrim(),
+    )
 }
