@@ -21,9 +21,11 @@ internal data class LineBox(
     val trimMargin: Boolean = false,
 )
 
-internal fun CssStyle.allowsTextEdgeTrim(): Boolean =
+/** 只有已提升为整纸背景的真实 body 可以忽略背景；其他装饰条件不变。 */
+internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boolean =
     writingMode == CssWritingMode.HorizontalTb && height == null &&
-        (backgroundColor?.shr(24) ?: 0u) == 0u && padding.top.value == 0f && padding.bottom.value == 0f &&
+        (ignoreBackground || (backgroundColor?.shr(24) ?: 0u) == 0u) &&
+        padding.top.value == 0f && padding.bottom.value == 0f &&
         display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex
 
 internal class TextLineMetrics(

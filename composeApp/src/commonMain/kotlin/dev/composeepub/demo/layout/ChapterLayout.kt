@@ -67,11 +67,12 @@ internal fun paginateChapterWithCancellation(
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
+    val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
-        styledRoot.authorBodyBackground(checkCancellation)?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
+        backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
-    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation)
+    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation, backgroundRoot)
         .block(styledRoot, rootBox)
     return pages.finish()
 }
@@ -84,6 +85,7 @@ private class ChapterFlow(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
+    private val backgroundRoot: StyledElement?,
 ) {
     fun block(node: StyledElement, parent: FlowBox, trailing: Float = 0f) {
         checkCancellation()
@@ -98,10 +100,10 @@ private class ChapterFlow(
         val style = node.style
         pages.margin(style.margin.top.resolve(parent.width))
         val image = if (node.isImage()) images.resolve(node, parent) else null
-        val box = BlockBox(node, parent, image)
+        val box = BlockBox(node, parent, image, node === backgroundRoot)
         val visible = style.visibility == CssVisibility.Visible
         val band = PageBand(
-            style.backgroundColor?.takeIf { visible && !(node.tag == "body" && pages.authorPageBackground != null) }?.let { Color(it.toInt()) },
+            style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
             box.borderLeft, box.borderWidth, style.border.takeIf { visible },
         )
         val start = pages.beginBlock(band, box.insetTop)
@@ -124,7 +126,8 @@ private class ChapterFlow(
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
-                    node.text, paragraphs.span(owner.style, background, box.paintBackground), owner.style.whiteSpace, node.sourcePath,
+                    node.text, paragraphs.span(owner.style, background, box.paintBackground, owner === backgroundRoot),
+                    owner.style.whiteSpace, node.sourcePath,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, last)
             }
@@ -217,13 +220,13 @@ private fun StyledElement.lastFlowChild(checkCancellation: () -> Unit): Int = ch
     }
 }
 
-private fun StyledElement.authorBodyBackground(checkCancellation: () -> Unit): UInt? {
+private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {
     checkCancellation()
     if (style.display == CssDisplay.None) return null
     if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
-        return style.backgroundColor?.takeIf { it shr 24 != 0u && style.visibility == CssVisibility.Visible }
+        return takeIf { (style.backgroundColor?.shr(24) ?: 0u) != 0u && style.visibility == CssVisibility.Visible }
     }
-    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorBodyBackground(checkCancellation) }
+    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
 }
 
 private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
@@ -237,7 +240,7 @@ private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
     return InlineImageAlignment(align, shift)
 }
 
-private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImage?) {
+private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImage?, pageBackground: Boolean) {
     private val style = node.style
     private val containingWidth = parent.width
     private val containingHeight = parent.height
@@ -254,7 +257,8 @@ private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImag
     val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val content = FlowBox(
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
-        parent.trimTextEdges && style.allowsTextEdgeTrim() && style.border.horizontal + style.border.vertical == 0f &&
+        parent.trimTextEdges && style.allowsTextEdgeTrim(ignoreBackground = pageBackground) &&
+            style.border.horizontal + style.border.vertical == 0f &&
             style.minHeight == null && style.maxHeight == null,
         readerPaintBackground(parent.paintBackground, style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible }),
     )

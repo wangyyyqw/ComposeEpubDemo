@@ -46,9 +46,9 @@ internal class ParagraphLayout(
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
     private val justification = CjkJustification(measurer)
 
-    fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null) = InlineStyle(
+    fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false) = InlineStyle(
         css.toSpanStyle(background, family(css)), css.lineHeight,
-        css.allowsTextEdgeTrim() && (background?.shr(24) ?: 0u) == 0u &&
+        css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
             css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
         paint = ReaderPaintStyle(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
