@@ -3,6 +3,7 @@ package dev.composeepub.demo.capture
 import android.os.Build
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
@@ -80,10 +81,50 @@ private class NaturalMetricsProbe(private val measurer: TextMeasurer) {
         val row = line.textLayout.getLineForOffset(line.layoutStart)
         val drawingBaseline = line.textLayout.getLineBaseline(row) + line.layoutOrigin.y
         verifyMetricValue("${fixture.name} 绘制 baseline", line.baseline, drawingBaseline)
+        val fractionalRuns = if (fixture.name == "mixed-fractional-sizes") verifyFractionalRuns(line) else emptyList()
         return MetricCheck(metricLineRecord(line, runs) + mapOf(
             "expectedRawBaseline" to predictedRaw, "expectedCursorBaseline" to predictedCursor,
             "expectedRawHeight" to predictedHeight, "drawingBaseline" to drawingBaseline,
+            "withoutFontSpanEqual" to verifyWithoutFontSpan(line.textLayout), "fractionalRuns" to fractionalRuns,
         ), fixture.fallbackText == null && abs(predictedRaw - predictedCursor) > METRICS_EPSILON)
+    }
+
+    private fun verifyFractionalRuns(line: ReaderLine): List<CaptureJson> {
+        val input = line.textLayout.layoutInput
+        val expectedSizes = listOf(18.4f, 25.2f, 12.75f, 18.4f)
+        check(input.text.spanStyles.size == expectedSizes.size) { "混合小数字号缺少最终 CSS run" }
+        return input.text.spanStyles.mapIndexed { index, span ->
+            val sample = measure(input, input.text.subSequence(span.start, span.end))
+            val effective = checkNotNull(sample.input.uniformNaturalFontStyle())
+            verifyMetricValue("混合 run 有效字号", expectedSizes[index], effective.fontSizePx)
+            val actual = line.textLayout.getBoundingBox(span.end - 1).right - line.textLayout.getBoundingBox(span.start).left
+            val reference = sample.layout.getBoundingBox(span.end - span.start - 1).right - sample.layout.getBoundingBox(0).left
+            verifyMetricValue("混合 run 正式 advance", reference, actual)
+            mapOf("displayRange" to listOf(span.start, span.end), "effectiveFontSizePx" to effective.fontSizePx,
+                "actualAdvance" to actual, "withoutFontSpanAdvance" to reference,
+                "withoutFontSpanEqual" to verifyWithoutFontSpan(sample.layout))
+        }
+    }
+
+    private fun verifyWithoutFontSpan(layout: TextLayoutResult): Boolean? {
+        val input = layout.layoutInput
+        val uniform = input.uniformNaturalFontStyle() ?: return null
+        val reference = measurer.measure(
+            AnnotatedString(input.text.text), input.style.merge(uniform.style.copy(
+                fontSize = with(input.density) { uniform.fontSizePx.toSp() })),
+            overflow = input.overflow, softWrap = input.softWrap, maxLines = input.maxLines,
+            constraints = input.constraints, layoutDirection = input.layoutDirection,
+            density = input.density, fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
+        )
+        check(reference.lineCount == layout.lineCount) { "省略字号跨度改变行数" }
+        for (row in 0 until layout.lineCount) {
+            check(reference.getLineEnd(row) == layout.getLineEnd(row) &&
+                reference.getLineBaseline(row) == layout.getLineBaseline(row)) { "省略字号跨度改变断点或 baseline" }
+        }
+        for (offset in input.text.indices) {
+            check(reference.getBoundingBox(offset) == layout.getBoundingBox(offset)) { "省略字号跨度改变第 $offset 码元几何" }
+        }
+        return true
     }
 
     private fun measuredRuns(line: ReaderLine, height: Float?): List<MetricRun> {
@@ -108,13 +149,15 @@ private class NaturalMetricsProbe(private val measurer: TextMeasurer) {
             overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection, density = input.density,
         )
         val cursor = natural.getCursorRect(0)
-        return MetricSample(natural.layoutInput, platformNaturalFontExtents(natural.layoutInput),
+        return MetricSample(natural, platformNaturalFontExtents(natural.layoutInput),
             NaturalFontExtents(natural.firstBaseline - cursor.top, cursor.bottom - natural.firstBaseline))
     }
 }
 
 private data class MetricCheck(val record: CaptureJson, val distinguished: Boolean)
-private data class MetricSample(val input: TextLayoutInput, val raw: NaturalFontExtents?, val cursor: NaturalFontExtents)
+private data class MetricSample(val layout: TextLayoutResult, val raw: NaturalFontExtents?, val cursor: NaturalFontExtents) {
+    val input get() = layout.layoutInput
+}
 private data class MetricRun(val sample: MetricSample, val height: Float?)
 
 private data class MetricFixture(
@@ -139,6 +182,12 @@ private fun metricFixtures(): List<MetricFixture> = buildList {
         add(MetricFixture("explicit-$size", size, 40.75f, listOf(EpubText("Alpha\nAlpha\nAlpha"))))
         add(MetricFixture("normal-$size", size, null, listOf(EpubText("Alpha\nAlpha"))))
     }
+    add(MetricFixture("homogeneous-fractional-size", 25.2f, null, listOf(EpubText("HHHH"))))
+    add(MetricFixture("mixed-fractional-sizes", 18.4f, null, listOf(
+        EpubText("HH"), EpubElement("span", mapOf("style" to "font-size:25.2px"), listOf(EpubText("HH"))),
+        EpubElement("span", mapOf("style" to "font-size:12.75px;font-weight:bold;font-style:italic"), listOf(EpubText("HH"))),
+        EpubText("HH"),
+    )))
     add(MetricFixture("fallback-bold-italic", 18.4f, null, listOf(EpubElement("span",
         mapOf("style" to "font-weight:700; font-style:italic"), listOf(EpubText("A 漢字 אבג العربية Z"))))))
     add(MetricFixture("baseline-shift-fallback", 18.4f, 40.75f, listOf(
@@ -171,7 +220,12 @@ private fun MetricSample.record(): CaptureJson = mapOf(
     "effectiveStyle" to input.uniformNaturalFontStyle()?.style?.fontStyle?.toString(),
     "rawSupported" to (raw != null), "rawAscent" to raw?.ascent, "rawDescent" to raw?.descent,
     "cursorAscent" to cursor.ascent, "cursorDescent" to cursor.descent,
-    "spanFontSizesSp" to input.text.spanStyles.map { it.item.fontSize.value },
+    "spanFontSizesSp" to input.text.spanStyles.map { it.item.fontSize.takeIf { size -> size.isSp }?.value },
+    "spanFontSizes" to input.text.spanStyles.map { range ->
+        val size = range.item.fontSize
+        mapOf("unit" to when { size.isSp -> "sp"; size.isEm -> "em"; else -> "inherited" },
+            "value" to size.takeIf { it.isSp || it.isEm }?.value)
+    },
 )
 
 private fun metricPageRecord(page: ReaderPage): CaptureJson = mapOf(

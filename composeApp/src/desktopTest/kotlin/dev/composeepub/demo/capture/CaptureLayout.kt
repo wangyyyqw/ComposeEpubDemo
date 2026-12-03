@@ -83,7 +83,7 @@ private fun captureLine(line: ReaderLine): CaptureJson {
             val end = minOf(span.end, line.layoutEnd)
             if (start >= end) null else mapOf(
                 "displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
-                "style" to measuredSpan(span.item),
+                "style" to measuredSpan(span.item, input.style.fontSize.cssPx()),
             )
         },
         "sourceMarkers" to line.sourceMarkers.map { marker ->
@@ -99,8 +99,12 @@ private fun measuredStyle(style: TextStyle): CaptureJson = measuredSpan(style.to
     "textIndent" to style.textIndent?.firstLine?.cssPx(),
 )
 
-private fun measuredSpan(span: SpanStyle): CaptureJson = mapOf(
-    "usedFontSize" to span.fontSize.cssPx(),
+private fun measuredSpan(span: SpanStyle, baseFontSize: Float? = null): CaptureJson = mapOf(
+    "usedFontSize" to when {
+        span.fontSize.isSp -> span.fontSize.value
+        span.fontSize.isEm -> baseFontSize?.times(span.fontSize.value)
+        else -> baseFontSize
+    },
     "fontWeight" to span.fontWeight?.weight,
     "fontStyle" to span.fontStyle?.toString()?.lowercase(Locale.ROOT),
     "letterSpacing" to span.letterSpacing.cssPx(),

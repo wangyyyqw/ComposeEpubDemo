@@ -45,9 +45,11 @@ internal fun TextLayoutInput.uniformNaturalFontStyle(): UniformNaturalFontStyle?
     var size = with(density) { merged.fontSize.toPx() }
     for (range in text.spanStyles) {
         if (range.start != 0 || range.end != text.length || !range.item.supportsNaturalFontMetrics()) return null
-        // 镜像 Compose 1.9.4 的 AbsoluteSizeSpan，而非改用作者声明的小数字号。
-        if (range.item.fontSize.type == TextUnitType.Sp) {
-            size = with(density) { range.item.fontSize.toPx() }.roundToInt().toFloat()
+        // 镜像 Compose 1.9.4：Sp 为整数 AbsoluteSizeSpan，Em 为保留小数的 RelativeSizeSpan。
+        size = when (range.item.fontSize.type) {
+            TextUnitType.Sp -> with(density) { range.item.fontSize.toPx() }.roundToInt().toFloat()
+            TextUnitType.Em -> size * range.item.fontSize.value
+            else -> size
         }
         merged = merged.merge(range.item)
     }
@@ -55,8 +57,7 @@ internal fun TextLayoutInput.uniformNaturalFontStyle(): UniformNaturalFontStyle?
 }
 
 private fun SpanStyle.supportsNaturalFontMetrics(): Boolean =
-    (fontSize.type == TextUnitType.Unspecified || fontSize.type == TextUnitType.Sp) &&
-        (baselineShift == null || baselineShift == BaselineShift.None) &&
+    (baselineShift == null || baselineShift == BaselineShift.None) &&
         (textGeometricTransform == null || textGeometricTransform == TextGeometricTransform())
 
 @TargetApi(31)

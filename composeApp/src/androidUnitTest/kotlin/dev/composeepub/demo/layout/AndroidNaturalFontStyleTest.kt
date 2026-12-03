@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.test.Test
@@ -44,6 +45,21 @@ class AndroidNaturalFontStyleTest {
     }
 
     @Test
+    fun `继承与Em字号镜像实际相对跨度且不重复乘段落基准`() {
+        assertEquals(18.4f, assertNotNull(input(styled(SpanStyle(fontSize = TextUnit.Unspecified)))
+            .uniformNaturalFontStyle()).fontSizePx)
+        val text = styled(SpanStyle(fontSize = (25.2f / 18.4f).em))
+        assertEquals(25.2f, assertNotNull(input(text).uniformNaturalFontStyle()).fontSizePx, 0.00001f)
+        assertEquals(37.8f, assertNotNull(input(text, density = Density(1.5f))
+            .uniformNaturalFontStyle()).fontSizePx, 0.00001f)
+        val chained = AnnotatedString("AB", listOf(
+            AnnotatedString.Range(SpanStyle(fontSize = 22.8.sp), 0, 2),
+            AnnotatedString.Range(SpanStyle(fontSize = 1.25.em), 0, 2),
+        ))
+        assertEquals(28.75f, assertNotNull(input(chained).uniformNaturalFontStyle()).fontSizePx)
+    }
+
+    @Test
     fun `同质跨度保留字体粗斜体合成语言与字距设置`() {
         val span = SpanStyle(
             fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
@@ -62,11 +78,11 @@ class AndroidNaturalFontStyleTest {
     }
 
     @Test
-    fun `不等价局部跨度与相对字号基线位移变形均回退`() {
+    fun `不等价局部跨度与基线位移变形均回退`() {
         val partial = AnnotatedString("AB", listOf(AnnotatedString.Range(SpanStyle(fontSize = 22.sp), 1, 2)))
         assertNull(input(partial).uniformNaturalFontStyle())
         for (span in listOf(
-            SpanStyle(fontSize = 1.2.em), SpanStyle(baselineShift = BaselineShift.Superscript),
+            SpanStyle(baselineShift = BaselineShift.Superscript),
             SpanStyle(textGeometricTransform = TextGeometricTransform(scaleX = 1.1f)),
         )) assertNull(input(styled(span)).uniformNaturalFontStyle())
         assertNull(input(style = baseStyle.copy(baselineShift = BaselineShift.Subscript)).uniformNaturalFontStyle())

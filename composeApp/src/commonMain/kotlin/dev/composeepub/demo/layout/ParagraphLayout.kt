@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssStyle
@@ -64,7 +65,7 @@ internal class ParagraphLayout(
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = floor(width).toInt().coerceAtLeast(1)
         val result = measurer.measure(
-            text = paragraph.text,
+            text = paragraph.text.relativeFontSizes(css.fontSize),
             style = css.toTextStyle(width, family(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
@@ -82,6 +83,19 @@ internal class ParagraphLayout(
         val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges)
         return justification.apply(LineSources(paragraph, cfi, metrics).lines(result, left), css, width)
+    }
+}
+
+/** CSS run 已扁平化；保留根 Sp 的精度，避免 Android 的 AbsoluteSizeSpan 把局部字号取整。 */
+internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedString {
+    // font-size:0 合法，正字号子元素无法相对零基准表达，继续保留原 Sp 测量语义。
+    if (baseFontSize <= 0f) return this
+    return mapAnnotations { range ->
+        val span = range.item as? SpanStyle
+        if (span == null || !span.fontSize.isSp) range else {
+            val size = if (span.fontSize.value == baseFontSize) TextUnit.Unspecified else (span.fontSize.value / baseFontSize).em
+            AnnotatedString.Range(span.copy(fontSize = size), range.start, range.end, range.tag)
+        }
     }
 }
 
