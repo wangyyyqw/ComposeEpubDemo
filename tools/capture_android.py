@@ -52,7 +52,7 @@ def copy_project(project):
 def add_probe(project):
     sources_dir = project / MODULE / "src/androidMain"
     shared = ROOT / MODULE / "src/desktopTest" / TEST_SOURCE
-    sources = [shared / "CaptureJson.kt", shared / "CaptureLayout.kt", TOOLS / "android_capture/AndroidLayoutCapture.kt"]
+    sources = [shared / "CaptureJson.kt", shared / "CaptureLayout.kt", *sorted((TOOLS / "android_capture").glob("*.kt"))]
     capture_sources = {path.relative_to(ROOT): path.read_bytes() for path in sources}
     target = sources_dir / TEST_SOURCE
     target.mkdir(parents=True, exist_ok=True)

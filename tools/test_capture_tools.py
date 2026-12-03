@@ -185,5 +185,50 @@ class AndroidCaptureFailureTest(unittest.TestCase):
                 capture_android.uninstall_probe(["adb"], required=True)
 
 
+class AndroidProbeSourcesTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.tools = self.root / "tools"
+        shared = self.root / capture_android.MODULE / "src/desktopTest" / capture_android.TEST_SOURCE
+        shared.mkdir(parents=True)
+        (shared / "CaptureJson.kt").write_text("// 共享 JSON\n", encoding="utf-8")
+        (shared / "CaptureLayout.kt").write_text("// 共享布局\n", encoding="utf-8")
+        native = self.tools / "android_capture"
+        native.mkdir(parents=True)
+        for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt"):
+            (native / name).write_text(f"// {name}\n", encoding="utf-8")
+        (native / "不应复制.txt").write_text("说明", encoding="utf-8")
+        for name in ("capture_android.py", "capture_presets.py", "capture_validation.py", "compare_layout.py"):
+            (self.tools / name).write_text(f"# {name}\n", encoding="utf-8")
+        self.enterContext(patch.multiple(capture_android, ROOT=self.root, TOOLS=self.tools,
+                                         __file__=str(self.tools / "capture_android.py")))
+
+    def project(self, name):
+        project = self.root / name
+        android = project / capture_android.MODULE / "src/androidMain"
+        android.mkdir(parents=True)
+        (android / "AndroidManifest.xml").write_text('<manifest><application /></manifest>', encoding="utf-8")
+        (project / capture_android.MODULE / "build.gradle.kts").write_text("// 隔离构建\n", encoding="utf-8")
+        return project
+
+    def test_all_android_probe_sources_are_staged_with_original_bytes(self):
+        project = self.project("first")
+        capture_android.add_probe(project)
+        target = project / capture_android.MODULE / "src/androidMain" / capture_android.TEST_SOURCE
+        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt"},
+                         {path.name for path in target.iterdir()})
+        for source in (self.tools / "android_capture").glob("*.kt"):
+            self.assertEqual(source.read_bytes(), (target / source.name).read_bytes())
+
+    def test_native_source_changes_are_part_of_capture_digest(self):
+        first = capture_android.add_probe(self.project("first"))
+        self.assertEqual(first, capture_android.add_probe(self.project("same")))
+        source = self.tools / "android_capture/NativeCaptureFonts.kt"
+        source.write_text("// 有序字体链真实变更\n", encoding="utf-8")
+        self.assertNotEqual(first, capture_android.add_probe(self.project("changed")))
+
+
 if __name__ == "__main__":
     unittest.main()

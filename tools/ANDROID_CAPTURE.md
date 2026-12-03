@@ -40,9 +40,15 @@ Android 探针在真机使用 Android `TextMeasurer`、`EpubBook`、`styleChapte
 
 冻结基线 `css/font_face.dart` 的 `FontFamilyAliases.defaultChain` 为 `builtin_song → builtin_hei → Noto Serif CJK SC → Noto Sans CJK SC`；`sansChain` 为 `PingFang SC → Heiti SC → Noto Sans CJK SC → Source Han Sans SC → Microsoft YaHei → builtin_hei`。`layout/line_breaker.dart` 的 `TextLayoutEngine.textStyleFor/_fallbackChain` 在声明族之后追加该固定链，并去掉与主字体重复的项；`_scriptFamilies` 也消费该链。`ReaderOpenOptions.style` 只提供基础 `ComputedStyle`，不能移除自动追加的链。因此向 Flutter 注入基础字体列表不能使当前 Compose 的回退实现与之等价。
 
-当前 Compose 采集的 `CaptureFonts.resolve` 将声明的首族映射到 `builtin_song` 或 `builtin_hei`；未映射时沿正式 `ParagraphLayout.composeFamily` 选择平台通用字体。之后由平台缺字回退，没有向平台传入上述 Flutter 有序尾链。因此保留真实的 `defaultFallback: [builtin_song, platform]`、`sansFallback: [builtin_hei, platform]`，配置比较仍应失败。不能把 macOS 中存在、Android 中缺失的同名字族认作同一字体，也不能把相同 OTF 改名注册为另一字族来制造通过。
+Android API 29+ 的采集专用 `CaptureFonts` 先按冻结规则映射声明族、追加固定尾链，然后将其中已装载的 `builtin_song`/`builtin_hei` 按序接入 `Typeface.CustomFallbackBuilder`。每个 native family 同时含真实 Regular 400、Bold 700 upright OTF；Compose `AndroidFont` 注册 100–900 字重 × Normal/Italic 描述符，loader 将所选 weight/style 传入 native `setStyle`。这使黑体实际接续宋体缺字，而不是仅在 JSON 中列出黑体。未提供斜体字体文件，斜体由 native 样式匹配/合成，`assetStyles` 如实为 `normal`。平台尾链显式使用 `sans-serif`，不推测最终平台字形字体。
 
-新采集的 `engine.fontRequests` 只记录已参与排版的实际请求：Flutter 从已排版行/区间的正式 `TextStyle` 汇总 `declared/primary/fallback`；Compose 在实际 resolver 调用时记录相同三项。`platform` 表示随后由平台继续回退，不代表已经识别最终字形字体。`--font-requests` 会打印两端请求；旧产物未含此诊断时明确要求复采。下一步需先实现并验证 Compose 的真实有序缺字回退适配，或统一两端采集平台及可加载字体映射，再复采；当前不能宣称 M0 配置验收通过。
+探针只将确有资产的规范名解析到 native family，不把追加尾链再次 alias 映射。默认链中的 `Noto Serif CJK SC`、`Noto Sans CJK SC`，黑体尾链中的 `PingFang SC`、`Heiti SC`、`Noto Sans CJK SC`、`Source Han Sans SC`、`Microsoft YaHei` 均为 `unresolved`：当前未通过公开接口证实这些名称能按指定顺序加载，不等于断言系统没有相应字体。不得用 `Typeface.create` 静默回落的默认字体冒充解析成功，也不得把同一 OTF 改名注册成这些字族。因此 API 29+ 的真实配置仍是 `defaultFallback: [builtin_song, builtin_hei, platform]`、`sansFallback: [builtin_hei, platform]`，与冻结 Flutter 请求链不等价，配置比较继续返回 `3`。本段不实现 Flutter `_scriptFamilies` 的分段选择，也不改生产客户端字体路径。
+
+API 24–28 保留原有 Compose 首族/平台回退路径，`defaultFallback: [builtin_song, platform]`、`sansFallback: [builtin_hei, platform]`；`engine.fontAdapter.mode` 为 `legacy-primary-platform`，`orderedFallback: false`，不能宣称有序链已生效。API 29–30 可建立真实链，但没有公开的 `TextRunShaper` 最终字形选择检查，`glyphProbe.status` 为 `unsupported`。
+
+API 31+ 采集发布前通过真实 Compose `FontFamily.Resolver` → `TextRunShaper` 自检：普通/粗体 × 正体/斜体请求都必须使“甲”选中宋体、“炷”选中黑体，且实际选择的文件、400/700 字重、非零 glyph ID 均正确，否则整次采集失败。冻结宋体 Regular/Bold 均不含“炷”，冻结黑体两款均包含它，此检查验证实际缺字消费。`engine.fontAdapter.glyphProbe.checks` 记录八条选择结果；`requestPolicyProbe` 同时检查冻结 alias、声明回退、去重与不做包含匹配的规则。Android 16 应输出 `glyphProbe.status: passed`，仍不代表跨平台 M0 已通过。
+
+新采集的 `engine.fontRequests` 只记录已参与排版的实际请求：Flutter 从已排版行/区间的正式 `TextStyle` 汇总 `declared/primary/fallback`；Compose 在实际 resolver 调用时记录相同三项，API 29+ 另外列出冻结 `requestedPrimary/requestedFallback` 与尚未接入的 `unresolved`。`primary/fallback` 只列实际交给 native 的链；自检不会混入书籍的请求汇总。`platform` 表示随后由平台继续回退，不代表已经识别最终字形字体。`--font-requests` 会打印两端请求；旧产物未含此诊断时明确要求复采。
 
 ## 工具回归与其他采集入口
 
