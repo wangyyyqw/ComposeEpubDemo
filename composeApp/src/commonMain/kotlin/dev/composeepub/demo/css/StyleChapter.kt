@@ -56,11 +56,13 @@ private class ChapterStyler(
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
 ) {
-    private val readerTextStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, CssReaderTextStyle>()
+    private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
         val styled = style(CssElementContext(root), emptyList(), defaults)
-        return if (readerStyle == null) styled else resolveReaderLineHeight(styled, defaults.lineHeight, defaults.lineHeight, emptyList())
+        val reader = readerStyle ?: return styled
+        val reading = resolveReaderStyle(styled, reader)
+        return resolveReaderLineHeight(reading, defaults.lineHeight, defaults.lineHeight, emptyList())
     }
 
     private fun style(
@@ -68,7 +70,6 @@ private class ChapterStyler(
         path: List<Int>,
         parent: ComputedCss,
         chapterRootFont: Float? = null,
-        readerParent: CssReaderScope? = null,
     ): StyledElement {
         val matched = matchRules(context)
         val cascade = matched.getValue(StyledElementSource.Document)
@@ -78,32 +79,49 @@ private class ChapterStyler(
             cascade.add(parseCssDeclarations(CssCursor(inline).withoutComments()), CssOrigin.Inline)
         }
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize).compute()
-        val readerScope = readerStyle?.let { CssReaderScope(context, computed, cascade, readerParent, it) }
+        rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
         val rootFont = chapterRootFont ?: computed.style.fontSize
         fun pseudo(source: StyledElementSource): StyledElement? {
             val rules = matched[source] ?: return null
             val result = CssStyleComputer(rules, computed, rootFont, baseFontSize).compute()
             val content = result.content ?: return null
             if (result.style.display == CssDisplay.None) return null
-            val style = readerScope?.generatedStyle(result, rules)?.rememberLineHeight(path, source) ?: result.style
-            return generated(source, context, content, style)
+            rememberReaderInput(path, source, result, rules)
+            return generated(source, context, content, result.style)
         }
         val children = buildList {
             if (computed.style.display != CssDisplay.None) {
                 pseudo(StyledElementSource.Before)?.let(::add)
             }
-            addAll(styleChildren(context, path, computed, rootFont, readerScope))
+            addAll(styleChildren(context, path, computed, rootFont))
             if (computed.style.display != CssDisplay.None) {
                 pseudo(StyledElementSource.After)?.let(::add)
             }
         }
-        val usedStyle = readerScope?.textStyle(children)?.rememberLineHeight(path, StyledElementSource.Document) ?: computed.style
-        return StyledElement(context.element.tag, context.element.attributes, usedStyle, children, sourcePath = path)
+        return StyledElement(context.element.tag, context.element.attributes, computed.style, children, sourcePath = path)
     }
 
-    private fun CssReaderTextStyle.rememberLineHeight(path: List<Int>, source: StyledElementSource): CssStyle {
-        if (localLineHeight != null || lineHeightMultiplier != null) readerTextStyles[path to source] = this
-        return style
+    private fun rememberReaderInput(
+        path: List<Int>, source: StyledElementSource, computed: ComputedCss, cascade: CssCascade,
+    ) {
+        if (readerStyle != null) readerStyles[path to source] = ReaderStyleEntry(computed, cascade)
+    }
+
+    // 作者树只算一次。以完整作者流判定正文资格，再自顶向下应用阅读字号，盒模型不重新解算。
+    private fun resolveReaderStyle(
+        node: StyledElement, reader: CssReaderStyle, parent: CssReaderScope? = null, ownerPath: List<Int> = emptyList(),
+    ): StyledElement {
+        val path = node.sourcePath ?: ownerPath
+        val entry = readerStyles.getValue(path to node.source)
+        val scope = if (node.source == StyledElementSource.Document) {
+            CssReaderScope(node, entry.computed, entry.cascade, parent, reader)
+        } else null
+        val text = scope?.textStyle(node.children) ?: checkNotNull(parent).generatedStyle(entry.computed, entry.cascade)
+        entry.text = text
+        val children = if (scope == null) node.children else node.children.map { child ->
+            if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
+        }
+        return node.copy(style = text.style, children = children)
     }
 
     // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。
@@ -114,7 +132,7 @@ private class ChapterStyler(
         ownerPath: List<Int>,
     ): StyledElement {
         val path = node.sourcePath ?: ownerPath
-        val text = readerTextStyles[path to node.source]
+        val text = readerStyles[path to node.source]?.text
         val local = text?.localLineHeight
         val authored = if (local == null) authoredParent else local.value
         val used = when {
@@ -150,7 +168,6 @@ private class ChapterStyler(
         path: List<Int>,
         parent: ComputedCss,
         rootFont: Float,
-        readerParent: CssReaderScope?,
     ): List<StyledNode> {
         val raw = context.element.children
         val siblingCount = raw.count { it is EpubElement }
@@ -162,7 +179,7 @@ private class ChapterStyler(
                 is EpubElement -> {
                     val childContext = CssElementContext(child, context, previous, siblingCount)
                     previous = childContext
-                    style(childContext, childPath, parent, rootFont, readerParent)
+                    style(childContext, childPath, parent, rootFont)
                 }
             }
         }
@@ -182,6 +199,10 @@ private class ChapterStyler(
         }
         val tag = if (source == StyledElementSource.Before) "::before" else "::after"
         return StyledElement(tag, emptyMap(), style, listOf(StyledText(text)), source = source)
+    }
+
+    private class ReaderStyleEntry(val computed: ComputedCss, val cascade: CssCascade) {
+        var text: CssReaderTextStyle? = null
     }
 }
 

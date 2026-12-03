@@ -1,0 +1,121 @@
+package dev.composeepub.demo.css
+
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class CssReaderFontSizeTest {
+    @Test
+    fun ordinaryAbsoluteSizesYieldToReadingSizeRegardlessOfScope() {
+        val chapter = chapter(
+            "p { font-size:18.4px } .local { font-size:19.4px } #local { font-size:20.4px !important }",
+            text(), text(mapOf("class" to "local")), text(mapOf("id" to "local")),
+            text(mapOf("style" to "font-size:21.4px !important")),
+            text(mapOf("style" to "font:normal 22.4px serif")),
+            node("div", text(mapOf("style" to "font-size:inherit")), attributes = mapOf("style" to "font-size:22px")),
+            node("div", text(mapOf("style" to "font-size:18.4px")), attributes = mapOf("style" to "font-size:.8em")),
+        )
+        val body = reading(chapter)
+        assertEquals(List(5) { 18f }, body.children.take(5).map { (it as StyledElement).style.fontSize })
+        assertEquals(18f, body.element(5).element(0).style.fontSize)
+        assertEquals(18f, body.element(6).element(0).style.fontSize)
+    }
+
+    @Test
+    fun finalBlockSizePrecedesInlineAndGeneratedInheritanceWithoutChangingBoxes() {
+        val chapter = chapter(
+            """
+            p.local { font-size:18.4px; width:10em; margin:1em; text-indent:2em }
+            p::before { content:'前' } p::after { content:'后'; font-size:.5em }
+            """.trimIndent(),
+            node("p", node("span", EpubText("继承")),
+                node("span", EpubText("相对"), attributes = mapOf("style" to "font-size:1.1em")),
+                node("span", EpubText("根"), attributes = mapOf("style" to "font-size:.5rem")),
+                node("span", EpubText("大"), attributes = mapOf("style" to "font-size:25.2px")),
+                node("span", EpubText("小"), attributes = mapOf("style" to "font-size:12.75px")),
+                attributes = mapOf("class" to "local")),
+        )
+        val paragraph = reading(chapter).element(0)
+        assertEquals(18f, paragraph.style.fontSize)
+        val expected = listOf(18f, 18f, 19.8f, 9f, 25.2f, 12.75f, 9f)
+        expected.forEachIndexed { index, size -> assertEquals(size, paragraph.element(index).style.fontSize, .00001f) }
+        assertEquals(36f, paragraph.style.textIndent)
+        assertEquals(CssLength(184f), paragraph.style.width)
+        assertEquals(18.4f, paragraph.style.margin.top.value)
+        assertEquals(listOf(0, 0, 0), paragraph.element(1).sourcePath)
+        assertEquals(StyledElementSource.Before, paragraph.element(0).source)
+        assertEquals(StyledElementSource.After, paragraph.element(6).source)
+    }
+
+    @Test
+    fun structuredHeadingAndComponentAbsoluteSizesRemainAuthored() {
+        val chapter = chapter(
+            """
+            .absolute { font-size:18.4px } .center { text-align:center } .padded { padding:1px }
+            .tight { line-height:1 } .compact { font-size:12.75px }
+            """.trimIndent(),
+            text(mapOf("class" to "absolute center")), text(mapOf("class" to "absolute padded")),
+            node("h1", EpubText("标题"), attributes = mapOf("class" to "absolute")),
+            node("pre", EpubText("代码"), attributes = mapOf("class" to "absolute")),
+            node("section", text(mapOf("class" to "absolute")), attributes = mapOf("class" to "poem")),
+            node("div", text(mapOf("class" to "compact")), attributes = mapOf("class" to "tight")),
+        )
+        val body = reading(chapter)
+        for (index in 0..3) assertEquals(18.4f, body.element(index).style.fontSize)
+        assertEquals(18.4f, body.element(4).element(0).style.fontSize)
+        assertEquals(12.75f, body.element(5).element(0).style.fontSize)
+        val unscoped = reading(chapter("p { font-size:18.4px } .center { text-align:center } .padded { padding:1px }",
+            text(mapOf("class" to "center")), text(mapOf("class" to "padded"))))
+        assertEquals(18.4f, unscoped.element(0).style.fontSize)
+        assertEquals(18.4f, unscoped.element(1).style.fontSize)
+    }
+
+    @Test
+    fun scopedRelativeSizesAndTheirInlineSuffixKeepReadingRatios() {
+        val chapter = chapter(
+            ".em { font-size:.8em } .rem { font-size:.7rem } .percent { font-size:75% } .panel { font-size:.9em }",
+            text(mapOf("class" to "em")), text(mapOf("class" to "rem")), text(mapOf("class" to "percent")),
+            node("div", node("p", node("span", EpubText("继承"))), attributes = mapOf("class" to "panel")),
+        )
+        val body = reading(chapter)
+        listOf(14.4f, 12.6f, 13.5f).forEachIndexed { index, size ->
+            assertEquals(size, body.element(index).style.fontSize, .00001f)
+        }
+        assertEquals(16.2f, body.element(3).element(0).style.fontSize, .00001f)
+        assertEquals(16.2f, body.element(3).element(0).element(0).style.fontSize, .00001f)
+    }
+
+    @Test
+    fun absentReadingSizePreservesAbsoluteBlockAndSuffixSizes() {
+        val chapter = chapter(
+            "p { font-size:18.4px } p::before { content:'前' }",
+            node("p", node("span", EpubText("继承")),
+                node("b", EpubText("局部"), attributes = mapOf("style" to "font-size:25.2px"))),
+        )
+        val authored = styleChapter(chapter, baseFontSize = 16f).element(0).element(0)
+        val reading = styleChapter(chapter, CssReaderStyle(fontSize = null), baseFontSize = 16f).element(0).element(0)
+        assertEquals(authored.style.fontSize, reading.style.fontSize)
+        assertEquals(authored.style.margin, reading.style.margin)
+        assertEquals(listOf(18.4f, 18.4f, 25.2f), reading.children.map { (it as StyledElement).style.fontSize })
+        assertEquals(authored.children.map { (it as StyledElement).style.fontSize },
+            reading.children.map { (it as StyledElement).style.fontSize })
+    }
+
+    private fun reading(chapter: EpubChapter) =
+        styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
+
+    private fun text(attributes: Map<String, String> = emptyMap()) = node("p", EpubText("正文"), attributes = attributes)
+
+    private fun node(tag: String, vararg children: EpubNode, attributes: Map<String, String> = emptyMap()) =
+        EpubElement(tag, attributes, children.toList())
+
+    private fun chapter(css: String, vararg children: EpubNode) = EpubChapter(
+        0, "OPS/chapter.xhtml", node("html", node("body", *children)), listOf(EpubStyleSheet("OPS/book.css", css)),
+    )
+
+    private fun StyledElement.element(index: Int) = children[index] as StyledElement
+}

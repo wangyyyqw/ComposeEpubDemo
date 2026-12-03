@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -27,6 +28,33 @@ import kotlin.test.assertTrue
 /** 正式分页输出的小数字号必须同时用于绘制、自然范围和来源命中。 */
 class FractionalFontSizeTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `阅读覆盖只替换普通段落基准且保留局部小数字号真实宽度与来源`() {
+        val content = arrayOf<EpubNode>(
+            EpubElement("span", mapOf("style" to "font-size:25.2px"), listOf(EpubText("25.2：海潮"))),
+            EpubElement("span", mapOf("style" to "font-size:12.75px"), listOf(EpubText("12.75：归帆"))),
+            EpubElement("span", emptyMap(), listOf(EpubText("，18.4正文。"))),
+        )
+        val chapter = chapter(18.4f, *content, paragraphClass = "fractional")
+        val style = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = null, justifyUnspecifiedProse = false)
+        val actual = paginateChapter(chapter, styleChapter(chapter, style, baseLineHeight = null),
+            600, 200, measurer, trimTextEdges = false).single()
+        val referenceChapter = chapter(18f, *content)
+        val reference = paginateChapter(referenceChapter, styleChapter(referenceChapter, baseLineHeight = null),
+            600, 200, measurer, trimTextEdges = false).single()
+        val line = actual.lines.single()
+        val layout = line.textLayout
+        assertEquals(18.sp, layout.layoutInput.style.fontSize)
+        assertEquals(reference.lines.single().textLayout.layoutInput.text, layout.layoutInput.text)
+        assertEquals(reference.lines.single().rect.width, line.rect.width)
+        for (offset in layout.layoutInput.text.indices) {
+            assertEquals(reference.lines.single().textLayout.getBoundingBox(offset), layout.getBoundingBox(offset))
+        }
+        assertEquals(reference.firstCfi, actual.firstCfi)
+        assertEquals(reference.endCfi, actual.endCfi)
+        assertSourceHits(chapter, listOf(actual), "25.2：海潮12.75：归帆，18.4正文。")
+    }
 
     @Test
     fun `同质任意小数字号与无字号跨度的真实测量严格一致`() {
@@ -152,10 +180,12 @@ class FractionalFontSizeTest {
         chapter, styleChapter(chapter, baseLineHeight = null), 320, height, measurer, trimTextEdges = false,
     )
 
-    private fun chapter(size: Float, vararg content: EpubNode): EpubChapter {
+    private fun chapter(size: Float, vararg content: EpubNode, paragraphClass: String? = null): EpubChapter {
         val path = "EPUB/fractional-font.xhtml"
-        val body = EpubElement("body", emptyMap(), listOf(EpubElement("p", emptyMap(), content.toList())))
+        val attributes = paragraphClass?.let { mapOf("class" to it) }.orEmpty()
+        val body = EpubElement("body", emptyMap(), listOf(EpubElement("p", attributes, content.toList())))
         return EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(body)), listOf(EpubStyleSheet(path,
-            "html,body,p { margin:0;padding:0 } p { font-family:monospace;font-size:${size}px;line-height:normal }")), "/6/2")
+            "html,body,p { margin:0;padding:0 } p { font-family:monospace;font-size:${size}px;line-height:normal } " +
+                ".fractional { font-size:${size}px }")), "/6/2")
     }
 }

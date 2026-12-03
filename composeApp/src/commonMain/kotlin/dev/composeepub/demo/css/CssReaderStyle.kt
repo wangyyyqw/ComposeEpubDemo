@@ -1,7 +1,5 @@
 package dev.composeepub.demo.css
 
-import dev.composeepub.demo.epub.EpubElement
-
 /** 阅读排版预设。默认字体参与继承，行高倍率作用于普通文本块。 */
 data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
@@ -23,13 +21,13 @@ internal data class CssReaderTextStyle(
 internal data class CssLocalLineHeight(val value: CssLineHeight?)
 
 internal class CssReaderScope(
-    context: CssElementContext,
+    element: StyledElement,
     private val authored: ComputedCss,
     private val cascade: CssCascade,
     parent: CssReaderScope?,
     private val reader: CssReaderStyle,
 ) {
-    private val tag = context.tag
+    private val tag = element.tag
     private val css = authored.style
     private val heading = tag in HEADINGS
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
@@ -39,15 +37,22 @@ internal class CssReaderScope(
         (tag != "html" && tag != "body" && lineHeightDeclaration != null)
     private val tightAncestor: Boolean = parent?.let { it.tightAncestor || it.hasTightLineHeight() } == true
     private val preserveLayout: Boolean = parent?.preserveLayout == true || css.display in COMPONENT_DISPLAYS ||
-        tag in COMPONENT_TAGS || context.element.hasTextLayoutSemantics()
+        tag in COMPONENT_TAGS || element.attributes.hasTextLayoutSemantics()
     private val proseExcluded: Boolean = parent?.proseExcluded == true || tag in NON_PROSE_TAGS
     private val compact = parent != null && tightAncestor && css.fontSize < parent.css.fontSize * 0.9f
+    private val flow = if (css.display in TEXT_BLOCK_DISPLAYS) {
+        InlineFlow().apply { append(element.children, css.whiteSpace) }
+    } else null
+    private val structured = flow?.let {
+        !it.hasImage && it.text.trim().length <= 40 &&
+            (css.textAlign == CssTextAlign.Center || css.padding.left.value > 0f || css.padding.right.value > 0f)
+    } == true
     private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
     private val hasRelativeAncestor: Boolean = parent?.let {
         it.hasRelativeAncestor || it.tag != "html" && it.fontMeasure != null && it.fontMeasure.unit != CssUnit.Px
     } == true
-    private val proseBase = (tag == "html" || tag == "body" || tag == "p" && !preserveLayout && !compact) &&
+    private val proseBase = (tag == "html" || tag == "body" || tag == "p" && !preserveLayout && !compact && !structured) &&
         !cascade.hasScopedAuthorWinner(CssProperty.FontSize)
     private val hasLocalRelativeSize: Boolean = when {
         fontMeasure == null -> parent?.hasLocalRelativeSize == true && sizeDeclaration.inherits(CssProperty.FontSize)
@@ -55,8 +60,13 @@ internal class CssReaderScope(
         else -> !proseBase || tag == "p" && parent?.hasLocalRelativeSize == true
     }
     private val readingFontSize: Float = reader.fontSize?.let { target ->
-        if (proseBase && fontMeasure != null && !hasLocalRelativeSize) target
-        else resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
+        when {
+            // 绝对块字号不产生相对比例豁免；结构和组件则保留作者的绝对字号。
+            flow != null && fontMeasure?.unit == CssUnit.Px ->
+                if (heading || structured || preserveLayout || compact) css.fontSize else target
+            proseBase && fontMeasure != null && !hasLocalRelativeSize -> target
+            else -> resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
+        }
     } ?: css.fontSize
     private val readingIndent: CssLength = if (reader.fontSize == null) css.textIndentLength else {
         resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize)
@@ -64,14 +74,12 @@ internal class CssReaderScope(
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-        if (css.display !in TEXT_BLOCK_DISPLAYS) return resolved(used)
+        val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
-        val flow = InlineFlow().apply { append(children, css.whiteSpace) }
         if (flow.text.isBlank()) return resolved(css)
         if (preserveLayout || compact) return resolved(used.withReadingMargins())
-        val structured = !flow.hasImage && flow.text.trim().length <= 40 &&
-            (css.textAlign == CssTextAlign.Center || css.padding.left.value > 0f || css.padding.right.value > 0f)
-        val blockStyle = if (heading || structured || hasLocalRelativeSize || hasRelativeAncestor) used.withReadingMargins() else used
+        val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
+        val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
         val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
             blockStyle.copy(textAlign = CssTextAlign.Justify)
@@ -217,9 +225,9 @@ private val COMPONENT_SEMANTICS = setOf(
     "toc", "nav", "doc-toc", "doc-subtitle", "doc-pageheader", "doc-pagefooter", "doc-footnote", "doc-endnote",
 )
 
-private fun EpubElement.hasTextLayoutSemantics(): Boolean =
+private fun Map<String, String>.hasTextLayoutSemantics(): Boolean =
     listOf("epub:type", "role", "class").any { name ->
-        attributes[name]?.split(' ', '\t', '\n', '\r', '\u000C')?.any { token ->
+        this[name]?.split(' ', '\t', '\n', '\r', '\u000C')?.any { token ->
             val value = token.lowercase()
             value in COMPONENT_SEMANTICS || value.substringAfterLast(':') in COMPONENT_SEMANTICS
         } == true
