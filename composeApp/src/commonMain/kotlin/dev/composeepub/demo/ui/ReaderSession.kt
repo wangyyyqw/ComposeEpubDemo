@@ -151,7 +151,7 @@ internal class ReaderSession(
         worker.withLock {
             val context = currentCoroutineContext()
             context.ensureActive()
-            val chapter = book.loadChapter(index)
+            val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
             val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
             val title = book.chapters[index].title ?: "第 ${index + 1} 章"
             ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
@@ -166,7 +166,7 @@ internal class ReaderSession(
                 val context = currentCoroutineContext()
                 context.ensureActive()
                 if (hit.chapterIndex !in book.chapters.indices) return@withLock null
-                val chapter = book.loadChapter(hit.chapterIndex)
+                val chapter = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
                 val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withLock null
                 val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withLock null
                 val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
@@ -590,7 +590,7 @@ internal class ReaderSession(
     ): ChapterPreparation = worker.withLock {
         val context = currentCoroutineContext()
         context.ensureActive()
-        val chapter = book.loadChapter(index)
+        val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
         context.ensureActive()
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。

@@ -64,26 +64,36 @@ data class EpubElement(
 /** [path] 是表内相对引用的基准，内联样式使用章节路径。 */
 data class EpubStyleSheet(val path: String, val text: String, val media: String = "")
 
-internal fun readEpubChapter(zip: FileSystem, item: EpubSpineItem, text: String): EpubChapter {
-    val source = readChapterRoot(item, text)
-    val root = source.toEpubElement(item.path, depth = 1)
+internal fun readEpubChapter(
+    zip: FileSystem,
+    item: EpubSpineItem,
+    text: String,
+    checkCancellation: () -> Unit = {},
+): EpubChapter {
+    val source = readChapterRoot(item, text, checkCancellation)
+    val root = source.toEpubElement(item.path, depth = 1, checkCancellation = checkCancellation)
     val html = if (root.tag == "html") root else EpubElement(
         "html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(root))),
     )
-    return EpubChapter(item.index, item.path, html, readStyleSheets(zip, source, item.path), item.packageCfiPath)
+    val sheets = readStyleSheets(zip, source, item.path, checkCancellation)
+    checkCancellation()
+    return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath)
 }
 
-private fun readChapterRoot(item: EpubSpineItem, text: String): Element {
+private fun readChapterRoot(item: EpubSpineItem, text: String, checkCancellation: () -> Unit): Element {
+    checkCancellation()
     val source = text.normalizeMarkupNewlines()
+    checkCancellation()
     if (item.mediaType != "text/html") {
-        val document = Parser.xmlParser().setTrackPosition(true).parseEpubMarkup(source, item.path)
+        val document = Parser.xmlParser().setTrackPosition(true).parseEpubMarkup(source, item.path, checkCancellation)
         val root = document.children().singleOrNull()
-        if (root != null && root.isExplicitlyClosedTree(source)) {
+        checkCancellation()
+        if (root != null && root.isExplicitlyClosedTree(source, checkCancellation)) {
             val name = root.localName()
             if (name == "svg" || (name == "html" && root.childNamed("body") != null)) return root
         }
     }
-    return checkNotNull(Parser.htmlParser().parseEpubMarkup(source, item.path).childNamed("html")) {
+    return checkNotNull(Parser.htmlParser().parseEpubMarkup(source, item.path, checkCancellation).childNamed("html")) {
         "无法解析 EPUB 章节「${item.path}」"
     }
 }
@@ -91,53 +101,76 @@ private fun readChapterRoot(item: EpubSpineItem, text: String): Element {
 // 先转换字面换行，保证 XML 实体引用产生的回车仍计入 UTF-16 偏移。
 internal fun String.normalizeMarkupNewlines(): String = replace("\r\n", "\n").replace('\r', '\n')
 
-internal fun Parser.parseEpubMarkup(text: String, path: String): Document {
+internal fun Parser.parseEpubMarkup(text: String, path: String, checkCancellation: () -> Unit = {}): Document {
+    checkCancellation()
     val builder = getTreeBuilder()
     var nodes = 0
     builder.nodeListener { _, depth ->
+        checkCancellation()
         if (depth > MAX_DOM_DEPTH) throw IOException("EPUB 文档嵌套超过 $MAX_DOM_DEPTH 层：$path")
         if (++nodes > MAX_DOM_NODES) throw IOException("EPUB 文档节点数超过 $MAX_DOM_NODES：$path")
     }
     try {
-        return parseInput(text, "")
-    } catch (error: IOException) {
-        builder.completeParse()
-        throw error
+        val document = parseInput(text, "")
+        checkCancellation()
+        return document
     } finally {
         builder.nodeListener(null)
+        // 正常解析已清理；重复关闭不会重复归还缓冲，异常退出也必须释放 reader。
+        builder.completeParse()
     }
 }
 
-internal fun Element.isExplicitlyClosedTree(source: String): Boolean =
-    nodeStream().filterIsInstance<Element>().all { element ->
-        val start = element.sourceRange()
-        val end = element.endSourceRange()
+internal fun Element.isExplicitlyClosedTree(source: String, checkCancellation: () -> Unit = {}): Boolean {
+    for (node in nodeStream()) {
+        checkCancellation()
+        if (node !is Element) continue
+        val start = node.sourceRange()
+        val end = node.endSourceRange()
         val selfClosing = source.getOrNull(start.endPos() - 2) == '/'
-        selfClosing || (end.isTracked() && !end.isImplicit() && end.startPos() >= start.endPos())
+        if (!selfClosing && !(end.isTracked() && !end.isImplicit() && end.startPos() >= start.endPos())) return false
     }
+    checkCancellation()
+    return true
+}
 
-internal fun Element.toEpubElement(path: String, depth: Int): EpubElement {
+internal fun Element.toEpubElement(path: String, depth: Int, checkCancellation: () -> Unit = {}): EpubElement {
+    checkCancellation()
     if (depth > MAX_DOM_DEPTH) throw IOException("EPUB 文档嵌套超过 $MAX_DOM_DEPTH 层：$path")
     val tag = when (tag().namespace()) {
         Parser.NamespaceSvg, Parser.NamespaceMathml -> tagName().substringAfterLast(':')
         else -> localName()
     }
-    val attributes = attributes().asList().associate { it.key to it.value }
-    val children = childNodes().mapNotNull { node ->
+    val rawAttributes = attributes().asList()
+    checkCancellation()
+    val attributes = rawAttributes.associate { checkCancellation(); it.key to it.value }
+    val rawChildren = childNodes()
+    checkCancellation()
+    val children = rawChildren.mapNotNull { node ->
+        checkCancellation()
         when (node) {
-            is Element -> node.toEpubElement(path, depth + 1)
+            is Element -> node.toEpubElement(path, depth + 1, checkCancellation)
             // 保留文本节点边界、空白与 UTF-16 字符序列，供原文定位使用。
             is TextNode -> EpubText(node.getWholeText())
             is DataNode -> EpubText(node.getWholeData())
             else -> null
         }
     }
+    checkCancellation()
     return EpubElement(tag, attributes, children)
 }
 
-private fun readStyleSheets(zip: FileSystem, root: Element, path: String): List<EpubStyleSheet> = buildList {
+private fun readStyleSheets(
+    zip: FileSystem,
+    root: Element,
+    path: String,
+    checkCancellation: () -> Unit,
+): List<EpubStyleSheet> = buildList {
     var remaining = MAX_CHAPTER_STYLE_BYTES
-    for (element in root.nodeStream().filterIsInstance<Element>()) {
+    for (node in root.nodeStream()) {
+        checkCancellation()
+        if (node !is Element) continue
+        val element = node
         if (size == MAX_CHAPTER_STYLESHEETS || remaining == 0L) break
         val type = element.attr("type").trim()
         if (type.isNotEmpty() && !type.equals("text/css", ignoreCase = true)) continue
@@ -146,8 +179,10 @@ private fun readStyleSheets(zip: FileSystem, root: Element, path: String): List<
         val sheet = when (element.localName()) {
             "style" -> {
                 if (!matchesReadingMedia(element.attr("media"))) continue
-                val css = element.inlineStyleText()
+                val css = element.inlineStyleText(checkCancellation)
+                checkCancellation()
                 val bytes = css.encodeToByteArray().size.toLong()
+                checkCancellation()
                 if (bytes > limit) continue
                 remaining -= bytes
                 EpubStyleSheet(path, css, media)
@@ -157,14 +192,19 @@ private fun readStyleSheets(zip: FileSystem, root: Element, path: String): List<
                 if (!matchesReadingMedia(element.attr("media"))) continue
                 val href = element.attr("href").takeIf(String::isNotBlank) ?: continue
                 val target = resolveEpubPath(path, href) ?: continue
+                checkCancellation()
                 val bytes = zip.readOptionalEpubEntry(target, limit) ?: continue
+                checkCancellation()
                 remaining -= bytes.size
-                EpubStyleSheet(target, bytes.decodeEpubText(), media)
+                val css = bytes.decodeEpubText()
+                checkCancellation()
+                EpubStyleSheet(target, css, media)
             }
             else -> continue
         }
         add(sheet)
     }
+    checkCancellation()
 }
 
 private fun matchesReadingMedia(value: String): Boolean {
@@ -177,11 +217,16 @@ private fun matchesReadingMedia(value: String): Boolean {
     }
 }
 
-private fun Element.inlineStyleText(): String = buildString {
-    for (node in this@inlineStyleText.childNodes()) {
+private fun Element.inlineStyleText(checkCancellation: () -> Unit): String = buildString {
+    checkCancellation()
+    val children = this@inlineStyleText.childNodes()
+    checkCancellation()
+    for (node in children) {
+        checkCancellation()
         when (node) {
             is DataNode -> append(node.getWholeData())
             is TextNode -> append(node.getWholeText())
         }
     }
+    checkCancellation()
 }

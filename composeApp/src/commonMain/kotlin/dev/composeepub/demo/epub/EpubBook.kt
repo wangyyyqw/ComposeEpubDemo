@@ -60,12 +60,19 @@ class EpubBook private constructor(
     val fonts: List<EpubFontRef> get() = embeddedFonts.refs
 
     /** [index] 是 [chapters] 的下标。章节的 spineIndex 是原 OPF 中从零开始的序号。 */
-    fun loadChapter(index: Int): EpubChapter {
+    fun loadChapter(index: Int): EpubChapter = loadChapterWithCancellation(index) {}
+
+    /** 取消回调仅用于本次章节准备，不存入返回的 DOM 或延迟链接。 */
+    internal fun loadChapterWithCancellation(index: Int, checkCancellation: () -> Unit): EpubChapter {
+        checkCancellation()
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("章节索引超出范围：$index")
         val bytes = zip.readEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES)
             ?: throw IOException("找不到 EPUB 章节「${item.path}」")
-        return readEpubChapter(zip, item, bytes.decodeEpubText())
+        checkCancellation()
+        val text = bytes.decodeEpubText()
+        checkCancellation()
+        return readEpubChapter(zip, item, text, checkCancellation)
     }
 
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */
