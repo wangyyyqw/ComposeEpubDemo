@@ -126,6 +126,31 @@ internal fun cfiMatchesChapterPackage(cfi: String, packageCfiPath: String, spine
     }
 }
 
+/**
+ * 比较本引擎支持的点 CFI 数值位置，不读 DOM；范围或语法无效时返回空值。
+ * 断言只用于真实端点核验，不参与位置排序；同位置不同断言仍由存储层按完整 CFI 去重。
+ */
+internal fun comparePointCfis(first: String, second: String): Int? {
+    val left = parseComparablePointCfi(first) ?: return null
+    val right = parseComparablePointCfi(second) ?: return null
+    val packageOrder = DocumentPoint(left.packageSteps.map { it.number }, null)
+        .compareTo(DocumentPoint(right.packageSteps.map { it.number }, null))
+    return if (packageOrder != 0) packageOrder else left.compareTo(right)
+}
+
+private fun parseComparablePointCfi(cfi: String): ParsedChapterCfi? {
+    val parsed = parseChapterCfi(cfi) ?: return null
+    if (parsed.packageSteps.any { it.number % 2 != 0 } ||
+        parsed.contentSteps.dropLast(1).any { it.number % 2 != 0 }
+    ) return null
+    val last = parsed.contentSteps.last()
+    if (last.number % 2 != 0 && last.assertion != null) return null
+    if (parsed.offset != null && (last.number % 2 == 0 ||
+            cfi.substringAfterLast(':').dropLast(1).any { it !in '0'..'9' })
+    ) return null
+    return parsed
+}
+
 private fun EpubElement.identifier(): String? =
     attributes["id"]?.takeIf { it.isNotEmpty() } ?: attributes["xml:id"]?.takeIf { it.isNotEmpty() }
 

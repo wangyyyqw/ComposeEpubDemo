@@ -6,6 +6,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.isExplicitlyClosedTree
+import dev.composeepub.demo.position.comparePointCfis
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -46,6 +47,46 @@ internal class LibraryStore(
 
     suspend fun snapshot(): LibrarySnapshot = withContext(Dispatchers.IO) {
         mutex.withLock { load() }
+    }
+
+    suspend fun bookmarks(bookId: String): List<ReaderBookmark> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            requireBookmarkBook(bookId)
+            readBookmarks(files, bookmarkPath(bookId), bookId)
+        }
+    }
+
+    /** 同书同完整 CFI 不重复添加；真实章节和字符端点留给 Session 导航验证。 */
+    suspend fun addBookmark(bookId: String, cfi: String, chapterIndex: Int, label: String): ReaderBookmark? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            requireBookmarkBook(bookId)
+            require(chapterIndex >= 0 && comparePointCfis(cfi, cfi) != null) { "书签需要非负章号和合法点 CFI" }
+            val current = readBookmarks(files, bookmarkPath(bookId), bookId)
+            if (current.any { it.cfi == cfi }) return@withLock null
+            val time = now()
+            val bookmark = ReaderBookmark("bookmark-$time-${Random.nextLong().toULong().toString(16)}", cfi, chapterIndex, label, time)
+            currentCoroutineContext().ensureActive()
+            writeBookmarks(files, bookmarkPath(bookId), bookId, (current + bookmark).sortedWith(readerBookmarkOrder))
+            bookmark
+        }
+    }
+
+    suspend fun removeBookmark(bookId: String, bookmarkId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            requireBookmarkBook(bookId)
+            val current = readBookmarks(files, bookmarkPath(bookId), bookId)
+            val remaining = current.filterNot { it.id == bookmarkId }
+            if (remaining.size != current.size) {
+                currentCoroutineContext().ensureActive()
+                writeBookmarks(files, bookmarkPath(bookId), bookId, remaining)
+            }
+        }
+    }
+
+    private fun bookmarkPath(bookId: String): Path = directory / bookId / "bookmarks.xml"
+
+    private fun requireBookmarkBook(bookId: String) {
+        if (load().books.none { it.id == bookId && it.removedAt == null }) throw ReaderBookmarkException("书籍不存在或已移除")
     }
 
     suspend fun updatePreferences(change: (ShelfPreferences) -> ShelfPreferences): ShelfPreferences = withContext(Dispatchers.IO) {
