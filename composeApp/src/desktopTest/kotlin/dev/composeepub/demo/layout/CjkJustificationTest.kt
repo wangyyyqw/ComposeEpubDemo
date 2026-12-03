@@ -1,9 +1,15 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -13,6 +19,7 @@ import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -23,6 +30,7 @@ import kotlin.test.assertTrue
 class CjkJustificationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val prose = "清晨的雾还没有散，石阶从村口一直铺到半山，像一条被谁轻轻放下的灰带子。"
+    private val diagnosticsRequested = System.getenv("COMPOSE_EPUB_CJK_DIAGNOSTICS") == "1"
 
     @Test
     fun `正负首行缩进和续行填满小数版心而段末不拉伸`() {
@@ -35,13 +43,20 @@ class CjkJustificationTest {
             assertTrue(lines.size >= 3)
             assertEquals(40f + indent, lines.first().rect.left, 0.001f)
             assertEquals(40f, lines[1].rect.left, 0.001f)
-            lines.dropLast(1).forEach { line ->
-                assertEquals(280.6f, line.rect.right, 0.001f)
-                assertEquals(0, line.layoutStart)
-                assertEquals(1, line.textLayout.lineCount)
-                assertFinalLayout(page, line)
-                assertHit(page, line, chapter, line.layoutStart)
-                assertHit(page, line, chapter, line.layoutEnd - 1)
+            lines.dropLast(1).forEachIndexed { row, line ->
+                val diagnostic = if (diagnosticsRequested) {
+                    justificationDiagnostic(indent, row, line, reference.lines[row]).also(::println)
+                } else null
+                try {
+                    assertEquals(280.6f, line.rect.right, 0.001f)
+                    assertEquals(0, line.layoutStart)
+                    assertEquals(1, line.textLayout.lineCount)
+                    assertFinalLayout(page, line)
+                    assertHit(page, line, chapter, line.layoutStart)
+                    assertHit(page, line, chapter, line.layoutEnd - 1)
+                } catch (failure: AssertionError) {
+                    throw AssertionError("${failure.message}\n${diagnostic ?: justificationDiagnostic(indent, row, line, reference.lines[row])}", failure)
+                }
             }
             assertTrue(lines.last().rect.right < 280.6f)
             assertEquals(reference.lines.last().rect.width, lines.last().rect.width, 0.001f)
@@ -123,6 +138,84 @@ class CjkJustificationTest {
         assertTrue(actual.size > 1)
         assertUnchangedSource(reference, actual, text)
         actual.forEach { page -> page.lines.forEach { assertFinalLayout(page, it) } }
+    }
+
+    /** 只在失败或显式采样时重放真实测量，不改变生产字距、行框或断言。 */
+    private fun justificationDiagnostic(indent: Int, row: Int, line: ReaderLine, reference: ReaderLine): String {
+        val input = line.textLayout.layoutInput
+        val text = reference.textLayout.layoutInput.text.subSequence(reference.layoutStart, reference.layoutEnd)
+        val natural = diagnosticMeasure(text, input)
+        val naturalWidth = natural.lineRect(0, 0f).width
+        // 这两个值来自本测试 chapter() 的 CSS 版心，参考行给出补齐前的局部首字位置。
+        val targetWidth = 240.6f - (reference.rect.left - 40f)
+        val extra = targetWidth - naturalWidth
+        val s0 = extra / (text.length - 1)
+        val first = diagnosticMeasure(text, input, s0)
+        val w0 = first.lineRect(0, 0f).width
+        val s1 = if (w0 > naturalWidth) s0 * extra / (w0 - naturalWidth) else null
+        val second = s1?.let { diagnosticMeasure(text, input, it) }
+        return buildString {
+            appendLine("CJK 真实测量诊断：os=${System.getProperty("os.name")} ${System.getProperty("os.version")}, java=${System.getProperty("java.runtime.version")}")
+            appendLine("indent=$indent, row=$row（零基）, source=[${line.firstOffset},${line.endOffset}), layout=[${line.layoutStart},${line.layoutEnd}), text=${input.text.text}")
+            appendLine("sourceRuns=${line.sourceRuns}, firstCfi=${line.firstCfi}, endCfi=${line.endCfi}")
+            appendLine("referenceSource=[${reference.firstOffset},${reference.endOffset}), referenceLayout=[${reference.layoutStart},${reference.layoutEnd}), sameText=${text.text == input.text.text}")
+            appendLine("naturalWidth=$naturalWidth, targetWidth=$targetWidth, s0=$s0, w0=$w0, s1=$s1, w1=${second?.lineRect(0, 0f)?.width}, residual(w1-target)=${second?.lineRect(0, 0f)?.width?.minus(targetWidth)}")
+            appendLine("finalBbox=${line.rect}, finalOrigin=${line.layoutOrigin}, localBbox=${line.textLayout.lineRect(0, 0f)}, rightResidual=${line.rect.right - 280.6f}")
+            appendLine("replayMatchesFinal=${second?.layoutInput?.text == input.text}, replayWidthResidual=${second?.lineRect(0, 0f)?.width?.minus(line.rect.width)}")
+            appendLine(layoutDiagnostic("原段参考", reference.textLayout, reference.layoutStart until reference.layoutEnd))
+            appendLine(layoutDiagnostic("natural", natural))
+            appendLine(layoutDiagnostic("s0", first))
+            if (second != null) appendLine(layoutDiagnostic("s1", second))
+            appendLine(layoutDiagnostic("final", line.textLayout))
+            appendLine("finalPageBboxes=" + (line.layoutStart until line.layoutEnd).joinToString { offset ->
+                "$offset:${line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin)}"
+            })
+            if (s1 != null) appendLine(spacingNeighborhood(text, input, s1, targetWidth))
+        }
+    }
+
+    /** 与 CjkJustification.measure 的参数及逐间隙跨度一致，不套用参考段落的左对齐样式。 */
+    private fun diagnosticMeasure(text: AnnotatedString, input: TextLayoutInput, spacing: Float? = null): TextLayoutResult {
+        val spaced = if (spacing == null) text else AnnotatedString.Builder(text).apply {
+            for (offset in 0 until text.length - 1) addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
+        }.toAnnotatedString()
+        return measurer.measure(
+            text = spaced, style = input.style, overflow = TextOverflow.Visible, softWrap = false,
+            maxLines = 1, layoutDirection = input.layoutDirection, density = input.density, skipCache = true,
+        )
+    }
+
+    private fun layoutDiagnostic(
+        name: String,
+        layout: TextLayoutResult,
+        offsets: IntRange = 0 until layout.layoutInput.text.length,
+    ): String = buildString {
+        val input = layout.layoutInput
+        appendLine("$name constraints=${input.constraints}, size=${layout.size}, multiParagraphWidth=${layout.multiParagraph.width}, lineCount=${layout.lineCount}")
+        appendLine("$name style=${input.style}, density=${input.density}, direction=${input.layoutDirection}, overflow=${input.overflow}, softWrap=${input.softWrap}, maxLines=${input.maxLines}")
+        appendLine("$name spanStyles=${input.text.spanStyles}, paragraphStyles=${input.text.paragraphStyles}")
+        appendLine("$name lines=" + offsets.map(layout::getLineForOffset).distinct().joinToString { row ->
+            "$row:[${layout.getLineStart(row)},${layout.getLineEnd(row)}), left=${layout.getLineLeft(row)}, right=${layout.getLineRight(row)}"
+        })
+        append("$name charBboxes=" + offsets.joinToString { offset ->
+            "$offset:${input.text.text[offset]}=${layout.getBoundingBox(offset)}"
+        })
+    }
+
+    /** 有命中才证明采样可达；有限邻域未命中不能证明平台不存在可用字距。 */
+    private fun spacingNeighborhood(text: AnnotatedString, input: TextLayoutInput, center: Float, target: Float): String {
+        val deltas = listOf(-0.1f, -0.05f, -0.025f, -0.01f, -0.005f, -0.001f, 0f, 0.001f, 0.005f, 0.01f, 0.025f, 0.05f, 0.1f)
+        val samples = deltas.map { delta ->
+            val spacing = center + delta
+            val layout = diagnosticMeasure(text, input, spacing)
+            spacing to layout.lineRect(0, 0f).width
+        }
+        val nearest = samples.minBy { abs(it.second - target) }
+        return buildString {
+            appendLine("字距邻域（不改变实际布局）：target=$target, sampledToleranceHit=${samples.any { abs(it.second - target) <= 0.001f }}, nearest=$nearest")
+            for ((spacing, width) in samples) appendLine("spacing=$spacing, width=$width, residual(width-target)=${width - target}")
+            append("仅报告以上采样，未命中不证明目标不可达。")
+        }
     }
 
     private fun assertFinalLayout(page: ReaderPage, line: ReaderLine) {
