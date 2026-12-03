@@ -164,7 +164,8 @@ private fun paintPng(page: ReaderPage, size: Size, output: File) {
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, Canvas(bitmap.asImageBitmap()), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
                 drawRect(Color.White)
-                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page) }
+                page.authorPageBackground?.let { drawRect(it) }
+                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, null, paintAuthorBackground = false) }
             }
         }
         output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }

@@ -1,6 +1,7 @@
 package dev.composeepub.demo.capture
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -19,6 +20,7 @@ import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubTocEntry
+import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
@@ -26,7 +28,9 @@ import dev.composeepub.demo.layout.composeFamily
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
+import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import org.jetbrains.skia.EncodedImageFormat
@@ -51,6 +55,36 @@ private class CaptureViewport {
 }
 
 class DesktopLayoutCaptureTest {
+    @Test
+    fun `采集整纸作者底色覆盖边距且半透明背景只合成一次`() {
+        val output = File.createTempFile("epub-capture-paper-", ".png")
+        try {
+            for ((background, expected) in listOf(
+                null to 0xFFFFFFFF.toInt(),
+                Color(0xFF123456) to 0xFF123456.toInt(),
+                Color(0x80FF0000) to 0xFFFF7F7F.toInt(),
+            )) {
+                val page = ReaderPage(
+                    spineIndex = 0, chapterPath = "paper.xhtml", viewportWidth = 40, viewportHeight = 30,
+                    firstOffset = 0, endOffset = 0, sourceText = "", firstCfi = null, endCfi = null,
+                    lines = emptyList(), images = emptyList(), textSlices = emptyList(),
+                    backgrounds = listOf(ReaderBackground(Color.Green, Rect(4f, 4f, 8f, 8f))),
+                    authorPageBackground = background,
+                )
+                paintPng(page, output, Size(72f, 62f))
+                val image = checkNotNull(ImageIO.read(output))
+                assertEquals(216, image.width)
+                assertEquals(186, image.height)
+                for ((x, y) in listOf(0 to 0, 215 to 0, 0 to 185, 215 to 185, 108 to 93)) {
+                    assertEquals(expected, image.getRGB(x, y), "作者背景 $background，像素 ($x,$y)")
+                }
+                assertEquals(0xFF00FF00.toInt(), image.getRGB(66, 66), "内容背景仍覆盖纸底")
+            }
+        } finally {
+            output.delete()
+        }
+    }
+
     @Test
     fun capture() {
         val inputs = System.getenv("COMPOSE_EPUB_CAPTURE_INPUTS") ?: return
@@ -214,7 +248,8 @@ private fun paintPng(page: ReaderPage, output: File, size: Size) {
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
                 drawRect(Color.White)
-                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page) }
+                page.authorPageBackground?.let { drawRect(it) }
+                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, null, paintAuthorBackground = false) }
             }
         }
         surface.makeImageSnapshot().use { image ->
