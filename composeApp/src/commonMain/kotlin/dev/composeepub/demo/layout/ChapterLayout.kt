@@ -6,6 +6,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.firstStopColor
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -72,7 +73,8 @@ internal fun paginateChapterWithCancellation(
     checkCancellation()
     val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
-        backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
+        backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
+        backgroundRoot?.style?.backgroundGradient, checkCancellation, onStablePages)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
@@ -146,6 +148,7 @@ private class ChapterFlow(
         val visible = style.visibility == CssVisibility.Visible
         val band = PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
+            style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
@@ -220,7 +223,7 @@ private class ChapterFlow(
             val previousDecorations = textDecorationLines
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
                 else previousDecorations + style.textDecorationLines
-            val background = style.backgroundColor ?: inheritedBackground
+            val background = style.backgroundColor ?: style.backgroundGradient?.firstStopColor() ?: inheritedBackground
             when {
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
@@ -287,7 +290,10 @@ private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit
     checkCancellation()
     if (style.display == CssDisplay.None) return null
     if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
-        return takeIf { (style.backgroundColor?.shr(24) ?: 0u) != 0u && style.visibility == CssVisibility.Visible }
+        return takeIf {
+            style.visibility == CssVisibility.Visible &&
+                ((style.backgroundColor?.shr(24) ?: 0u) != 0u || style.backgroundGradient != null)
+        }
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
 }
@@ -329,7 +335,10 @@ private class BlockBox(
         parent.trimTextEdges && style.allowsTextEdgeTrim(ignoreBackground = pageBackground) &&
             style.border.horizontal + style.border.vertical == 0f &&
             style.minHeight == null && style.maxHeight == null,
-        readerPaintBackground(parent.paintBackground, style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible }),
+        readerPaintBackground(
+            parent.paintBackground,
+            (style.backgroundColor ?: style.backgroundGradient?.firstStopColor()).takeIf { style.visibility == CssVisibility.Visible },
+        ),
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {

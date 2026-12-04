@@ -21,6 +21,7 @@ data class CssStyle(
     val display: CssDisplay = CssDisplay.Inline,
     val color: UInt? = null,
     val backgroundColor: UInt? = null,
+    val backgroundGradient: CssGradient? = null,
     val fontSize: Float = DEFAULT_FONT_SIZE,
     val fontWeight: Int = 400,
     val italic: Boolean = false,

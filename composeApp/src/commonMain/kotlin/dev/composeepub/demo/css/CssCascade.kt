@@ -106,6 +106,7 @@ internal class CssStyleComputer(
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),
+            backgroundGradient = backgroundGradient(),
             fontSize = fontSize,
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
@@ -276,6 +277,12 @@ internal class CssStyleComputer(
         CssKeyword.Inherit -> inherited.backgroundColor
         CssKeyword.CurrentColor -> textColor ?: 0xFF000000u
         else -> value as? UInt
+    }
+
+    private fun backgroundGradient(): CssGradient? = when (val value = cascade.winner(BackgroundImage)?.value) {
+        CssKeyword.Inherit -> inherited.backgroundGradient
+        is CssGradient -> value
+        else -> null
     }
 
     private fun textEmphasis(): Pair<CssTextEmphasisStyle, String?> {

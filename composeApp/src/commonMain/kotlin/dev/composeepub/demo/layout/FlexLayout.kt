@@ -149,7 +149,7 @@ internal class FlexLayout(
                 )
             }
         }
-        val paintStyle = style.copy(backgroundColor = null, border = CssBorders(), margin = CssInsets())
+        val paintStyle = style.copy(backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets())
         val tableElement = element.copy(style = paintStyle)
         val rowsMeasured = rows.mapIndexed { index, _ ->
             MeasuredTableRow(paintStyle, rowTops[index], rowHeights[index])
@@ -273,7 +273,7 @@ internal class FlexLayout(
                 lines, item.content.startOffset, item.content.endOffset, item.content.paragraphs.isEmpty(),
             )
         }
-        val paintStyle = style.copy(backgroundColor = null, border = CssBorders(), margin = CssInsets())
+        val paintStyle = style.copy(backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets())
         val tableElement = element.copy(style = paintStyle)
         val rows = items.indices.map { index ->
             MeasuredTableRow(paintStyle, rowTops[index], outerHeights[index])

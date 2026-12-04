@@ -12,14 +12,27 @@ import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
 import kotlin.math.min
 
-internal class PageBand(val color: Color?, val left: Float, val width: Float, val border: CssBorders?) {
+internal class PageBand(
+    val color: Color?,
+    val gradient: dev.composeepub.demo.css.CssGradient?,
+    val left: Float,
+    val width: Float,
+    val border: CssBorders?,
+) {
     var container: RetainedContainer? = null
+}
+
+/** 作者块背景：纯色与渐变可叠加，渐变绘制在颜色之上。 */
+private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
+    if (visibility != CssVisibility.Visible || (backgroundColor == null && backgroundGradient == null)) return null
+    return ReaderBackground(backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient)
 }
 
 private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false) {
@@ -50,6 +63,7 @@ internal class PageComposer(
     private val cfi: ChapterCfiIndex,
     private val trimTextEdges: Boolean,
     val authorPageBackground: Color? = null,
+    private val authorPageGradient: dev.composeepub.demo.css.CssGradient? = null,
     private val checkCancellation: () -> Unit = {},
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
 ) {
@@ -459,9 +473,7 @@ internal class PageComposer(
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
         draft.images += ReaderImage(offset, path, anchor, image.path, rect, image.bitmap)
-        style.backgroundColor?.takeIf { style.visibility == CssVisibility.Visible }?.let {
-            draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), rect)
-        }
+        style.readerBackground(rect)?.let { draft.tableBackgrounds += it }
         if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
             draft.tableBorders += ReaderBorder(style.border, rect, starts = true, ends = true)
         }
@@ -577,9 +589,7 @@ internal class PageComposer(
                 .sumOf { it.box.height.toDouble() }.toFloat()
             val rect = Rect(left, contentTop, left + geometry.columnWidth, contentBottom)
             if (style.visibility == CssVisibility.Visible) {
-                style.backgroundColor?.let {
-                    draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), rect)
-                }
+                style.readerBackground(rect)?.let { draft.tableBackgrounds += it }
                 if (style.border.horizontal + style.border.vertical > 0f && rect.height > 0f) {
                     draft.tableBorders += ReaderBorder(
                         style.border, rect, starts = piece.start == 0, ends = piece.end == item.lines.size,
@@ -779,12 +789,9 @@ internal class PageComposer(
             for (row in 0 until headerRows) {
                 checkCancellation()
                 val rowTop = bodyOriginY + table.rows[row].top
-                if (table.rows[row].style.backgroundColor != null) {
-                    draft.tableBackgrounds += ReaderBackground(
-                        Color(requireNotNull(table.rows[row].style.backgroundColor).toInt()),
-                        Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-                    )
-                }
+                table.rows[row].style.readerBackground(
+                    Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
+                )?.let { draft.tableBackgrounds += it }
                 for (cell in table.cells.filter { it.row == row }) {
                     addTableCell(
                         table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
@@ -796,13 +803,10 @@ internal class PageComposer(
         for (row in startRow until endRow) {
             checkCancellation()
             val style = table.rows[row].style
-            if (style.backgroundColor != null) {
-                val rowTop = bodyOriginY + table.rows[row].top - bodyTop + headerOffset
-                draft.tableBackgrounds += ReaderBackground(
-                    Color(style.backgroundColor.toInt()),
-                    Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-                )
-            }
+            val rowTop = bodyOriginY + table.rows[row].top - bodyTop + headerOffset
+            style.readerBackground(
+                Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
+            )?.let { draft.tableBackgrounds += it }
         }
         for (cell in table.cells) {
             checkCancellation()
@@ -826,9 +830,7 @@ internal class PageComposer(
         val visible = rect.intersect(clip)
         if (visible.width <= 0f || visible.height <= 0f) return
         if (caption.style.visibility == CssVisibility.Visible) {
-            caption.style.backgroundColor?.let {
-                draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), visible)
-            }
+            caption.style.readerBackground(visible)?.let { draft.tableBackgrounds += it }
             if (caption.style.border.horizontal + caption.style.border.vertical > 0f) {
                 draft.tableBorders += ReaderBorder(caption.style.border, visible, starts = true, ends = true)
             }
@@ -868,9 +870,7 @@ internal class PageComposer(
         val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
-            style.backgroundColor?.takeIf {
-                style.visibility == CssVisibility.Visible
-            }?.let { draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), visible) }
+            style.readerBackground(visible)?.let { draft.tableBackgrounds += it }
             if (style.border.horizontal + style.border.vertical > 0f &&
                 style.visibility == CssVisibility.Visible
             ) {
@@ -1074,7 +1074,8 @@ internal class PageComposer(
             }
         }
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
-            band.color?.let { ReaderBackground(it, band.rect(range)) }
+            if (band.color == null && band.gradient == null) null
+            else ReaderBackground(band.color, band.rect(range), band.gradient)
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
             band.border?.takeIf { it.horizontal + it.vertical > 0f }?.let {
@@ -1084,7 +1085,7 @@ internal class PageComposer(
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
-            authorPageBackground,
+            authorPageBackground, authorPageGradient,
             draft.rubies,
             draft.tableLines,
         )

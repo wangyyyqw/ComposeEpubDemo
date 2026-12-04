@@ -6,6 +6,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.firstStopColor
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
@@ -95,7 +96,7 @@ internal class TableCellContentBuilder(
     ) {
         val style = node.style
         if (style.display == CssDisplay.None || node.source != StyledElementSource.Document) return
-        val background = style.backgroundColor ?: inheritedBackground
+        val background = style.backgroundColor ?: style.backgroundGradient?.firstStopColor() ?: inheritedBackground
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
             node.tag in setOf("rt", "rtc", "rp") -> visitRuby(
@@ -123,7 +124,7 @@ internal class TableCellContentBuilder(
     private fun visitBlock(node: StyledElement, style: CssStyle, box: FlowBox) {
         flush()
         val first = paragraphs.size
-        visitChildren(node, style, style.backgroundColor, 0, box, style)
+        visitChildren(node, style, style.backgroundColor ?: style.backgroundGradient?.firstStopColor(), 0, box, style)
         flush()
         if (paragraphs.size == first) return
         paragraphs[first] = paragraphs[first].copy(marginTop = style.margin.top)

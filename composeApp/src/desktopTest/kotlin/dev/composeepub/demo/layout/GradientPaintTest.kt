@@ -1,0 +1,117 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssLinearGradient
+import dev.composeepub.demo.css.CssRadialGradient
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+
+class GradientPaintTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `块背景线性渐变进入页面并保留几何`() {
+        val page = pages(
+            ".box { height: 200px; background-image: linear-gradient(to right, #ff0000, #0000ff) }",
+        ).single()
+        val background = page.backgrounds.single()
+        assertNotNull(background.gradient as? CssLinearGradient)
+        assertEquals(200f, background.rect.height, .01f)
+        assertTrue(background.color == null)
+        val image = paint(page)
+        val left = Color(image.getRGB(8, 100))
+        val right = Color(image.getRGB(232, 100))
+        assertTrue(left.red > .9f && left.blue < .1f, "左端应接近红色：$left")
+        assertTrue(right.blue > .9f && right.red < .1f, "右端应接近蓝色：$right")
+        val middle = Color(image.getRGB(120, 100))
+        assertTrue(abs(middle.red - middle.blue) < .15f, "中点应为红蓝混合：$middle")
+    }
+
+    @Test
+    fun `径向渐变中心与边缘颜色不同`() {
+        val page = pages(
+            ".box { height: 240px; background-image: radial-gradient(circle at center, #ffffff, #000000) }",
+        ).single()
+        assertNotNull(page.backgrounds.single().gradient as? CssRadialGradient)
+        val image = paint(page)
+        val center = Color(image.getRGB(120, 120))
+        val corner = Color(image.getRGB(2, 2))
+        assertTrue(center.red > .8f, "中心应接近白色：$center")
+        assertTrue(corner.red < .3f, "角落应接近黑色：$corner")
+    }
+
+    @Test
+    fun `body 渐变作为整页作者背景`() {
+        val chapter = chapter(
+            "body { margin: 0; background-image: linear-gradient(to bottom, #ff0000, #0000ff) }",
+            EpubElement("p", emptyMap(), listOf(EpubText("正文"))),
+        )
+        val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
+        assertNotNull(page.authorPageGradient as? CssLinearGradient)
+        val image = paint(page)
+        val top = Color(image.getRGB(120, 4))
+        val bottom = Color(image.getRGB(120, 316))
+        assertTrue(top.red > .9f && top.blue < .1f, "顶部应接近红色：$top")
+        assertTrue(bottom.blue > .9f && bottom.red < .1f, "底部应接近蓝色：$bottom")
+    }
+
+    @Test
+    fun `渐变不改变原文与页 CFI`() {
+        val chapter = chapter(
+            ".box { background-image: linear-gradient(45deg, red 10%, blue 90%) }",
+            EpubElement("div", mapOf("class" to "box"), listOf(EpubText("渐变中的正文"))),
+        )
+        val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
+        assertEquals("渐变中的正文", page.sourceText)
+        assertNotNull(page.firstCfi)
+        assertNotNull(page.endCfi)
+        assertNotNull(page.backgrounds.single().gradient)
+    }
+
+    private fun pages(css: String): List<ReaderPage> {
+        val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("渐变块正文"))))
+        return paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false)
+    }
+
+    private fun chapter(css: String, vararg nodes: dev.composeepub.demo.epub.EpubNode): EpubChapter {
+        val path = "EPUB/gradient.xhtml"
+        return EpubChapter(
+            0, path,
+            EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), nodes.toList()))),
+            listOf(EpubStyleSheet(path, "body { margin:0 } p { margin:0; font-size:18px; line-height:28px } $css")),
+        )
+    }
+
+    private fun paint(page: ReaderPage): BufferedImage =
+        Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
+            CanvasDrawScope().draw(
+                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat()),
+            ) {
+                drawRect(Color.White)
+                drawReaderPage(page, null)
+            }
+            surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+}

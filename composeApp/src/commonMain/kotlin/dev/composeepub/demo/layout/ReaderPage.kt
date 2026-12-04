@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
+import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssWritingMode
 
 /** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
@@ -31,6 +32,8 @@ class ReaderPage internal constructor(
     internal val borders: List<ReaderBorder> = emptyList(),
     /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
     internal val authorPageBackground: Color? = null,
+    /** 仅来自书籍真实 body 的渐变背景。 */
+    internal val authorPageGradient: CssGradient? = null,
     internal val rubies: List<ReaderRuby> = emptyList(),
     /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
     internal val tableLines: List<ReaderLine> = emptyList(),
@@ -131,7 +134,7 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
 )
 
-internal data class ReaderBackground(val color: Color, val rect: Rect)
+internal data class ReaderBackground(val color: Color?, val rect: Rect, val gradient: CssGradient? = null)
 
 internal data class ReaderTextSlice(
     val layout: TextLayoutResult,
@@ -154,9 +157,10 @@ fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
 
 internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?, paintAuthorBackground: Boolean = true) {
     clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-        if (paintAuthorBackground) page.authorPageBackground?.let { drawRect(it, size = androidx.compose.ui.geometry.Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) }
+        if (paintAuthorBackground) drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient)
         for (background in page.backgrounds) {
-            drawRect(background.color, background.rect.topLeft, background.rect.size)
+            background.color?.let { drawRect(it, background.rect.topLeft, background.rect.size) }
+            background.gradient?.let { drawReaderGradient(it, background.rect) }
         }
         for (border in page.borders) drawReaderBorder(border)
         for (slice in page.textSlices) {

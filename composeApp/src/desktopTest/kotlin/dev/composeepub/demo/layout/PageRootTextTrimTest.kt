@@ -42,7 +42,7 @@ class PageRootTextTrimTest {
             val actual = pages(chapter("body { background:$background }", content))
             assertEquals(snapshot(expected), snapshot(actual), background)
             assertEquals(color, actual.single().authorPageBackground)
-            assertTrue(actual.single().backgrounds.none { it.color.alpha > 0f })
+            assertTrue(actual.single().backgrounds.none { (it.color?.alpha ?: 0f) > 0f })
         }
         assertNotEquals(snapshot(pages(chapter("", content), trim = false)), snapshot(expected))
     }
@@ -110,7 +110,7 @@ class PageRootTextTrimTest {
             assertSource(chapter, actual, text)
             actual.forEach { page ->
                 assertEquals(color, page.authorPageBackground)
-                assertTrue(page.backgrounds.none { it.color.alpha > 0f })
+                assertTrue(page.backgrounds.none { (it.color?.alpha ?: 0f) > 0f })
                 val paper = color?.compositeOver(Color.White) ?: Color.White
                 assertEquals(paper.toArgb(), paint(page).getRGB(page.viewportWidth - 1, page.viewportHeight - 1))
             }

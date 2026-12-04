@@ -3,7 +3,7 @@ package dev.composeepub.demo.css
 import kotlin.math.roundToInt
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Color(true), BackgroundColor, FontSize(true), FontWeight(true), FontStyle(true),
+    Display, Color(true), BackgroundColor, BackgroundImage, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     FloatFlow, Clear, InitialLetter,
@@ -519,3 +519,32 @@ internal fun cssRubyAlign(value: String): CssRubyAlign? = when (value) {
     "space-around" -> CssRubyAlign.SpaceAround
     else -> null
 }
+
+/** 背景渐变色标；百分比位置存 [position]，像素位置存 [positionPx]。 */
+data class CssGradientStop(val color: UInt, val position: Float? = null, val positionPx: Float? = null)
+
+/** `background-image` 的渐变结果；首版只支持单层线性／径向渐变。 */
+sealed interface CssGradient {
+    val stops: List<CssGradientStop>
+    val repeating: Boolean
+}
+
+/** CSS 角度：0deg 向上、90deg 向右、顺时针；未声明方向时为 180deg。 */
+data class CssLinearGradient(
+    val angleDegrees: Float = 180f,
+    override val stops: List<CssGradientStop>,
+    override val repeating: Boolean = false,
+) : CssGradient
+
+enum class CssRadialShape { Circle, Ellipse }
+
+/** 径向渐变中心默认 50%／50%；形状默认 ellipse。 */
+data class CssRadialGradient(
+    val shape: CssRadialShape = CssRadialShape.Ellipse,
+    val centerX: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val centerY: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    override val stops: List<CssGradientStop>,
+    override val repeating: Boolean = false,
+) : CssGradient
+
+internal fun CssGradient.firstStopColor(): UInt = stops.first().color
