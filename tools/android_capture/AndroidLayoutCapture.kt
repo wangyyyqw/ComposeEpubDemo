@@ -25,6 +25,7 @@ import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
+import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.ui.ReaderImageResources
@@ -173,7 +174,7 @@ private fun paintPng(page: ReaderPage, size: Size, output: File) {
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, Canvas(bitmap.asImageBitmap()), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
                 drawRect(Color.White)
-                page.authorPageBackground?.let { drawRect(it) }
+                drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient)
                 translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, null, paintAuthorBackground = false) }
             }
         }
