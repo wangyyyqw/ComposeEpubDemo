@@ -162,7 +162,8 @@ private class VerticalColumnLayout(
         val size = style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
         val advance = ((if (upright) size else layout.verticalTextBounds().width) + extraLetterSpacing(style)).coerceAtLeast(0f)
         return ReaderVerticalGlyph(start, end, Rect(0f, 0f, 0f, advance), layout, Offset.Zero,
-            if (upright) 0f else 90f, combined = combined, decoration = style.span.textDecoration)
+            if (upright) 0f else 90f, combined = combined, decoration = style.span.textDecoration,
+            emphasis = style.emphasis)
     }
 
     private fun measureText(text: AnnotatedString, run: InlineStyle): TextLayoutResult {

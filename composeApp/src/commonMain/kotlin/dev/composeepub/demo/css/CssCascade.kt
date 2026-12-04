@@ -91,12 +91,14 @@ internal class CssStyleComputer(
     private val rootFont = chapterRootFont ?: fontSize
     private val direction = computed(Direction, inherited.direction, CssDirection.Ltr)
     private val writingMode = computed(WritingMode, inherited.writingMode, CssWritingMode.HorizontalTb)
+    private val textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed)
     private val axes = CssAxes(direction, writingMode)
 
     fun compute(): ComputedCss {
         val color = color()
         val lineHeight = lineHeight()
         val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
+        val (emphasisStyle, emphasisString) = textEmphasis()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             color = color,
@@ -127,8 +129,12 @@ internal class CssStyleComputer(
             textDecorationLines = computed(TextDecorationLine, inherited.textDecorationLines, emptySet()),
             textDecorationStyle = computed(TextDecorationStyle, inherited.textDecorationStyle, CssTextDecorationStyle.Solid),
             textDecorationColor = computed(TextDecorationColor, inherited.textDecorationColor, null),
-            textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed),
+            textOrientation = textOrientation,
             textCombineUpright = computed(TextCombineUpright, inherited.textCombineUpright, CssTextCombineUpright.None),
+            textEmphasisStyle = emphasisStyle,
+            textEmphasisString = emphasisString,
+            textEmphasisColor = computed(TextEmphasisColor, inherited.textEmphasisColor, null),
+            textEmphasisPosition = computed(TextEmphasisPosition, inherited.textEmphasisPosition, CssTextEmphasisPosition.Over),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
             boxDecorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak),
@@ -192,6 +198,16 @@ internal class CssStyleComputer(
         CssKeyword.Inherit -> inherited.backgroundColor
         CssKeyword.CurrentColor -> textColor ?: 0xFF000000u
         else -> value as? UInt
+    }
+
+    private fun textEmphasis(): Pair<CssTextEmphasisStyle, String?> {
+        val declaration = cascade.winner(TextEmphasisStyle)
+        val spec = declaration?.value as? CssTextEmphasisSpec
+        return when {
+            spec != null -> spec.resolve(axes.vertical && textOrientation != CssTextOrientation.Sideways) to spec.custom
+            declaration.inherits(TextEmphasisStyle) -> inherited.textEmphasisStyle to inherited.textEmphasisString
+            else -> CssTextEmphasisStyle.None to null
+        }
     }
 
     private inline fun <reified T> computed(property: CssProperty, inheritedValue: T, initialValue: T): T {

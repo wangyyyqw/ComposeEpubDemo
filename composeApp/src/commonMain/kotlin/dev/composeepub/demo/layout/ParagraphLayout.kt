@@ -45,18 +45,69 @@ internal class ParagraphLayout(
     private val checkCancellation: () -> Unit = {},
 ) {
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
+    private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
     private val justification = CjkJustification(measurer, checkCancellation)
 
-    fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false) = InlineStyle(
-        css.toSpanStyle(background, family(css)), css.lineHeight,
-        css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
-            css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
-        paint = ReaderPaintStyle(
+    fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
+        val paint = ReaderPaintStyle(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
             readerPaintBackground(blockBackground, background), css.hasExplicitTextColor,
-        ),
-        textOrientation = css.textOrientation,
-        textCombineUpright = css.textCombineUpright,
+        )
+        return InlineStyle(
+            css.toSpanStyle(background, family(css)), css.lineHeight,
+            css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
+                css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
+            paint = paint,
+            textOrientation = css.textOrientation,
+            textCombineUpright = css.textCombineUpright,
+            emphasis = emphasis(css, paint, family(css)),
+        )
+    }
+
+    private fun emphasis(css: CssStyle, paint: ReaderPaintStyle, family: FontFamily): ReaderTextEmphasis? {
+        if (css.visibility != dev.composeepub.demo.css.CssVisibility.Visible) return null
+        val source = css.readerTextEmphasis() ?: return null
+        val glyph = source.glyphText() ?: return null
+        val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
+        val key = EmphasisMarkKey(css.fontSize, css.fontWeight, css.italic, css.fontFamilies, glyph, markPaint)
+        val mark = emphasisMarks.getOrPut(key) {
+            val baseStyle = TextStyle(
+                fontSize = css.fontSize.sp,
+                fontWeight = FontWeight(css.fontWeight),
+                fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
+                fontFamily = family,
+                color = Color(markPaint.color.toInt()),
+            )
+            val probe = measurer.measure(
+                text = AnnotatedString("国Hg"), style = baseStyle, overflow = TextOverflow.Visible,
+                softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
+            )
+            val extents = probe.naturalFontExtents()
+            val half = css.fontSize / 2f
+            val builder = AnnotatedString.Builder(glyph)
+            builder.addReaderPaint(markPaint, 0, glyph.length)
+            val layout = measurer.measure(
+                text = builder.toAnnotatedString(),
+                style = baseStyle.copy(
+                    fontSize = half.sp, lineHeight = half.sp,
+                    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+                    fontFeatureSettings = "ruby",
+                ),
+                overflow = TextOverflow.Visible, softWrap = false,
+                layoutDirection = LayoutDirection.Ltr, density = cssDensity,
+            )
+            ReaderEmphasisMark(layout, extents.ascent, extents.descent, css.fontSize)
+        }
+        return source.copy(mark = mark)
+    }
+
+    private data class EmphasisMarkKey(
+        val fontSize: Float,
+        val fontWeight: Int,
+        val italic: Boolean,
+        val families: List<String>,
+        val glyph: String,
+        val paint: ReaderPaintStyle,
     )
 
     private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
@@ -79,7 +130,7 @@ internal class ParagraphLayout(
         val result = layout(paragraph, css, box.width)
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
-        val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb)
+        val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         return sources.lines(result, left) to metrics
     }
 
@@ -133,6 +184,7 @@ private class LineSources(
     private val metrics: TextLineMetrics,
     private val checkCancellation: () -> Unit,
     private val vertical: Boolean,
+    private val css: CssStyle,
 ) {
     private var runIndex = 0
     private var imageIndex = 0
@@ -148,16 +200,17 @@ private class LineSources(
         return List(count) { index ->
             checkCancellation()
             val end = if (index + 1 < count) layout.getLineStart(index + 1) else paragraph.text.length
-            line(layout, index, end, left)
+            line(layout, index, end, left, index == count - 1)
         }
     }
 
-    private fun line(layout: TextLayoutResult, index: Int, end: Int, left: Float): MeasuredLine {
+    private fun line(layout: TextLayoutResult, index: Int, end: Int, left: Float, last: Boolean): MeasuredLine {
         val start = layout.getLineStart(index)
         val runs = runsInLine(start, end)
         val images = imagesInLine(layout, end)
         val markers = markersInLine(end)
         val endOffset = maxOf(runs.lastOrNull()?.endOffset ?: offset, markers.lastOrNull()?.endOffset ?: offset)
+        val styles = stylesInLine(start, end)
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
@@ -172,6 +225,11 @@ private class LineSources(
             layoutEnd = end,
             textLayout = layout,
             layoutOrigin = Offset(left, 0f),
+            emphasisRuns = styles.mapNotNull { range ->
+                range.item.emphasis?.let {
+                    AnnotatedString.Range(it, maxOf(range.start, start), minOf(range.end, end))
+                }
+            },
         )
         val sourceText = paragraph.sourceText.substring(offset - paragraph.firstOffset, endOffset - paragraph.firstOffset)
         offset = endOffset
@@ -180,7 +238,12 @@ private class LineSources(
             checkCancellation()
             it.end > start && it.start < end
         }
-        val box = metrics.box(line, stylesInLine(start, end), images, hasRuby)
+        val box = metrics.box(line, styles, images, hasRuby).let { base ->
+            if (vertical || !last) base else {
+                val under = css.readerTextEmphasis()?.position?.isUnder == true
+                base.copy(height = base.height + if (under) css.fontSize * .12f else 0f)
+            }
+        }
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box)
     }
 

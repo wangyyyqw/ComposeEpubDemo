@@ -52,6 +52,7 @@ data class ReaderLine internal constructor(
     val writingMode: CssWritingMode = CssWritingMode.HorizontalTb,
     val verticalGlyphs: List<ReaderVerticalGlyph> = emptyList(),
     val verticalRubies: List<ReaderVerticalRuby> = emptyList(),
+    internal val emphasisRuns: List<androidx.compose.ui.text.AnnotatedString.Range<ReaderTextEmphasis>> = emptyList(),
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
@@ -65,6 +66,7 @@ data class ReaderVerticalGlyph internal constructor(
     val scale: Float = 1f,
     val combined: Boolean = false,
     val decoration: TextDecoration? = null,
+    internal val emphasis: ReaderTextEmphasis? = null,
 )
 
 /** 注音范围属于宿主段落；[glyphs] 的 UTF-16 位置只属于注音串，不构造正文来源。 */
@@ -160,6 +162,7 @@ internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?,
                 drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
             }
         }
+        drawReaderTextEmphasis(page, paint)
         for (line in page.lines) for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
         // 注音不受正文单行裁片限制，仍与正文共用整页 viewport 裁切。
         for (ruby in page.rubies) drawText(paint?.layoutFor(ruby.layout) ?: ruby.layout, topLeft = ruby.origin)
@@ -177,6 +180,7 @@ private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint:
         rotate(glyph.rotationDegrees, pivot = Offset.Zero)
         scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
     }) { drawText(layout, topLeft = Offset.Zero) }
+    if (glyph.emphasis != null) drawReaderVerticalEmphasis(glyph, paint)
     val decoration = glyph.decoration ?: return
     val rect = glyph.rect
     val color = layout.layoutInput.text.spanStyles.lastOrNull {

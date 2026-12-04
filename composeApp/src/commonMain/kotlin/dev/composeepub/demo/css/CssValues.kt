@@ -8,6 +8,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
+    TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
@@ -210,6 +211,80 @@ internal fun cssTextCombineUpright(value: String): CssTextCombineUpright? = when
     "all" -> CssTextCombineUpright.All
     "digits" -> CssTextCombineUpright.Digits
     else -> null
+}
+
+/** 省略的形状保留到计算样式时，才能采用当前元素的书写模式与文字方向。 */
+internal data class CssTextEmphasisSpec(
+    val open: Boolean = false,
+    val shape: CssTextEmphasisStyle? = null,
+    val custom: String? = null,
+) {
+    fun resolve(vertical: Boolean): CssTextEmphasisStyle {
+        if (custom != null) return CssTextEmphasisStyle.Custom
+        val resolved = shape ?: if (vertical) CssTextEmphasisStyle.Sesame else CssTextEmphasisStyle.Circle
+        if (!open) return resolved
+        return when (resolved) {
+            CssTextEmphasisStyle.Dot -> CssTextEmphasisStyle.OpenDot
+            CssTextEmphasisStyle.Circle -> CssTextEmphasisStyle.OpenCircle
+            CssTextEmphasisStyle.DoubleCircle -> CssTextEmphasisStyle.OpenDoubleCircle
+            CssTextEmphasisStyle.Triangle -> CssTextEmphasisStyle.OpenTriangle
+            CssTextEmphasisStyle.Sesame -> CssTextEmphasisStyle.OpenSesame
+            else -> resolved
+        }
+    }
+}
+
+internal fun cssTextEmphasisStyle(value: String): CssTextEmphasisSpec? {
+    val trimmed = value.cssTrim()
+    val cursor = CssCursor(trimmed)
+    if (cursor.next == '\'' || cursor.next == '"') {
+        val custom = cursor.string() ?: return null
+        return if (cursor.next == null) CssTextEmphasisSpec(custom = custom) else null
+    }
+    return parseEmphasisKeywords(trimmed.lowercase().cssWords())
+}
+
+private val EMPHASIS_SHAPES = mapOf(
+    "dot" to CssTextEmphasisStyle.Dot,
+    "circle" to CssTextEmphasisStyle.Circle,
+    "double-circle" to CssTextEmphasisStyle.DoubleCircle,
+    "triangle" to CssTextEmphasisStyle.Triangle,
+    "sesame" to CssTextEmphasisStyle.Sesame,
+)
+
+private fun parseEmphasisKeywords(tokens: List<String>): CssTextEmphasisSpec? {
+    if (tokens == listOf("none")) return CssTextEmphasisSpec(shape = CssTextEmphasisStyle.None)
+    if (tokens.isEmpty()) return null
+    var open: Boolean? = null
+    var shape: CssTextEmphasisStyle? = null
+    for (token in tokens) {
+        if (token == "filled" || token == "open") {
+            if (open != null) return null
+            open = token == "open"
+        } else {
+            if (shape != null) return null
+            shape = EMPHASIS_SHAPES[token] ?: return null
+        }
+    }
+    return CssTextEmphasisSpec(open = open ?: false, shape = shape)
+}
+
+private val EMPHASIS_POSITIONS = mapOf(
+    setOf("over") to CssTextEmphasisPosition.Over,
+    setOf("right") to CssTextEmphasisPosition.Over,
+    setOf("over", "right") to CssTextEmphasisPosition.Over,
+    setOf("under") to CssTextEmphasisPosition.Under,
+    setOf("under", "right") to CssTextEmphasisPosition.Under,
+    setOf("left") to CssTextEmphasisPosition.OverLeft,
+    setOf("over", "left") to CssTextEmphasisPosition.OverLeft,
+    setOf("under", "left") to CssTextEmphasisPosition.UnderLeft,
+)
+
+internal fun cssTextEmphasisPosition(value: String): CssTextEmphasisPosition? {
+    val tokens = value.cssWords()
+    val words = tokens.toSet()
+    if (words.size != tokens.size) return null
+    return EMPHASIS_POSITIONS[words]
 }
 
 internal fun cssRubyPosition(value: String): CssRubyPosition? = when (value) {

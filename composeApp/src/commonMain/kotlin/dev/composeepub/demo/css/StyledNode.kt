@@ -68,6 +68,11 @@ data class CssStyle(
     val boxDecorationBreak: CssBoxDecorationBreak? = null,
     val webkitBoxDecorationBreak: CssBoxDecorationBreak? = null,
     val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
+    val textEmphasisStyle: CssTextEmphasisStyle = CssTextEmphasisStyle.None,
+    val textEmphasisString: String? = null,
+    /** ARGB，null 跟随当前元素的文字色。 */
+    val textEmphasisColor: UInt? = null,
+    val textEmphasisPosition: CssTextEmphasisPosition = CssTextEmphasisPosition.Over,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -101,6 +106,20 @@ enum class CssTextOrientation { Mixed, Upright, Sideways }
 
 /** 固定引擎的 All 与 Digits 均只合并连续 2–4 位半角数字；这里保留作者声明。 */
 enum class CssTextCombineUpright { None, All, Digits }
+
+enum class CssTextEmphasisStyle {
+    None, Dot, OpenDot, Circle, OpenCircle, DoubleCircle, OpenDoubleCircle,
+    Triangle, OpenTriangle, Sesame, OpenSesame, Custom,
+}
+
+/** 横排取 isUnder，竖排取 isVerticalLeft；Over 对应默认的 over right。 */
+enum class CssTextEmphasisPosition {
+    Over, Under, OverLeft, UnderLeft;
+
+    val isOver: Boolean get() = this == Over || this == OverLeft
+    val isUnder: Boolean get() = this == Under || this == UnderLeft
+    val isVerticalLeft: Boolean get() = this == OverLeft || this == UnderLeft
+}
 
 enum class CssRubyPosition { Over, Under }
 

@@ -50,6 +50,7 @@ private val BOXES = mapOf(
 
 private val FONT = listOf(FontStyle, FontWeight, FontSize, LineHeight, FontFamily)
 private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor)
+private val EMPHASIS = listOf(TextEmphasisStyle, TextEmphasisColor)
 
 private fun expandDeclaration(name: String, value: String, important: Boolean): List<CssDeclaration> {
     val lower = value.lowercase()
@@ -74,12 +75,14 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
         "font" -> FONT
         "background" -> listOf(BackgroundColor)
         "text-decoration" -> DECORATION
+        "text-emphasis" -> EMPHASIS
         else -> return emptyList()
     }
     val values = if (keyword != null) List(properties.size) { keyword } else when (name) {
         "font" -> parseFont(value) ?: return emptyList()
         "background" -> listOf(parseBackground(lower) ?: return emptyList())
         "text-decoration" -> parseTextDecoration(lower) ?: return emptyList()
+        "text-emphasis" -> parseTextEmphasis(value) ?: return emptyList()
         else -> parseBox(properties, lower) ?: return emptyList()
     }
     return properties.zip(values) { property, parsed -> CssDeclaration(property, parsed, important) }
@@ -87,7 +90,7 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
 
 private fun parseLonghand(property: CssProperty, value: String, lower: String): Any? = when (property) {
     Display -> cssDisplay(lower)
-    Color, BackgroundColor, TextDecorationColor -> cssColor(lower)
+    Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     FontSize -> cssFontSize(lower)
     FontWeight -> cssFontWeight(lower)
     FontStyle -> cssItalic(lower)
@@ -105,6 +108,8 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     TextDecorationStyle -> cssTextDecorationStyle(lower)
     TextOrientation -> cssTextOrientation(lower)
     TextCombineUpright -> cssTextCombineUpright(lower)
+    TextEmphasisStyle -> cssTextEmphasisStyle(value)
+    TextEmphasisPosition -> cssTextEmphasisPosition(lower)
     RubyPosition -> cssRubyPosition(lower)
     RubyAlign -> cssRubyAlign(lower)
     BreakBefore, BreakAfter -> parseBreak(lower)
@@ -151,6 +156,22 @@ private fun parseTextDecoration(value: String): List<Any>? {
     }
     val lines = if (lineTokens.isEmpty()) emptySet() else parseDecorationLines(lineTokens) ?: return null
     return listOf(lines, style ?: CssTextDecorationStyle.Solid, color ?: CssKeyword.CurrentColor)
+}
+
+private fun parseTextEmphasis(value: String): List<Any>? {
+    val styles = mutableListOf<String>()
+    var color: Any? = null
+    for (token in value.cssWords()) {
+        val parsedColor = cssColor(token.lowercase())
+        if (parsedColor == null) styles.add(token)
+        else {
+            if (color != null) return null
+            color = parsedColor
+        }
+    }
+    if (styles.isEmpty() && color == null) return null
+    val style = cssTextEmphasisStyle(if (styles.isEmpty()) "none" else styles.joinToString(" ")) ?: return null
+    return listOf(style, color ?: CssKeyword.CurrentColor)
 }
 
 private fun parseLineHeight(value: String): Any? = if (value == "normal") CssKeyword.Normal else

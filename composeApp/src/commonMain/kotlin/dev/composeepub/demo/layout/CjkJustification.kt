@@ -137,5 +137,10 @@ private fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, chec
             )
         },
         sourceMarkers = sourceMarkers.map { checkCancellation(); it.copy(layoutOffset = it.layoutOffset - start) },
+        emphasisRuns = emphasisRuns.mapNotNull { range ->
+            val from = maxOf(range.start, start) - start
+            val until = minOf(range.end, layoutEnd) - start
+            if (from < until) AnnotatedString.Range(range.item, from, until) else null
+        },
     )
 }
