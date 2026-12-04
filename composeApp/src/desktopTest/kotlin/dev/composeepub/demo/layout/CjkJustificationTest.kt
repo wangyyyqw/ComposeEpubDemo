@@ -1,11 +1,16 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
@@ -20,6 +25,11 @@ import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,6 +42,112 @@ class CjkJustificationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val prose = "清晨的雾还没有散，石阶从村口一直铺到半山，像一条被谁轻轻放下的灰带子。"
     private val diagnosticsRequested = System.getenv("COMPOSE_EPUB_CJK_DIAGNOSTICS") == "1"
+
+    @Test
+    fun `ASCII词尾跨度使用真实TLR核对词内宽度`() {
+        for (word in listOf("00", "01", "AV", "AVATAR!00,01", "office")) {
+            val page = pages(chapter("text-align:left", EpubText("山${word}雾"))).single()
+            val input = page.lines.single().textLayout.layoutInput
+            val text = input.text
+            val natural = CjkJustification(measurer).measureLine(text, input)
+            val spaced = AnnotatedString.Builder(text).apply {
+                addStyle(SpanStyle(letterSpacing = 2.sp), word.length, word.length + 1)
+            }.toAnnotatedString()
+            val layout = CjkJustification(measurer).measureLine(spaced, input)
+            for (offset in 1..word.length) {
+                assertEquals(natural.getBoundingBox(offset).left, layout.getBoundingBox(offset).left)
+                val extra = if (offset == word.length) 2f else 0f
+                assertEquals(natural.getBoundingBox(offset).width + extra, layout.getBoundingBox(offset).width, 0.001f)
+            }
+            assertEquals(natural.getBoundingBox(text.lastIndex).left + 2f, layout.getBoundingBox(text.lastIndex).left)
+            val before = raster(natural)
+            val after = raster(layout)
+            for (y in 0 until before.height) {
+                for (x in natural.getBoundingBox(1).left.toInt() until natural.getBoundingBox(word.length).right.toInt()) {
+                    assertEquals(before.getRGB(x, y), after.getRGB(x, y), "ASCII段尾字距不得改变词内像素：$word@($x,$y)")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `数字和ASCII词标点连续段只在段外拉伸且保留缩进和命中`() {
+        val text = ("尾段00甲AVATAR!00,01 雾office：" + prose).repeat(3)
+        for (indent in listOf(36, -20)) {
+            val css = "text-indent:${indent}px"
+            val chapter = chapter(css, EpubText(text))
+            val actual = pages(chapter, 96)
+            val reference = pages(chapter("text-align:left;$css", EpubText(text)), 96)
+            assertTrue(actual.size > 1)
+            assertEquals(40f + indent, actual.first().lines.first().rect.left, 0.001f)
+            val lines = actual.flatMap { it.lines }
+            val oldLines = reference.flatMap { it.lines }
+            lines.dropLast(1).zip(oldLines).forEach { (line, old) ->
+                assertEquals(1, line.textLayout.lineCount)
+                assertEquals(280.6f, line.rect.right, 0.001f)
+                val natural = CjkJustification(measurer).measureLine(
+                    old.textLayout.layoutInput.text.subSequence(old.layoutStart, old.layoutEnd), old.textLayout.layoutInput)
+                assertAsciiRunSpacing(line, natural)
+            }
+            actual.forEach { page -> page.lines.forEach { line ->
+                assertFinalLayout(page, line)
+                (line.layoutStart until line.textLayout.getLineEnd(line.textLayout.getLineForOffset(line.layoutStart), true))
+                    .forEach { assertHit(page, line, chapter, it) }
+            } }
+            assertEquals(oldLines.last().rect.width, lines.last().rect.width, 0.001f)
+            assertUnchangedSource(reference, actual, text)
+        }
+    }
+
+    @Test
+    fun `ASCII混排硬换行和段末保持原生宽度且稳定页身份及来源不变`() {
+        val text = ("尾段01山AV,00 海$prose".repeat(2) + "\n尾段00山01。").repeat(3)
+        val chapter = chapter("white-space:pre-wrap", EpubText(text))
+        val delivered = mutableListOf<ReaderPage>()
+        val snapshots = mutableListOf<List<Pair<String, List<Rect>>>>()
+        var completions = 0
+        val actual = paginateChapterWithCancellation(chapter, styleChapter(chapter, baseLineHeight = null),
+            320, 96, measurer, trimTextEdges = false, checkCancellation = {}, onStablePages = { added, complete ->
+                delivered.addAll(added)
+                snapshots += delivered.map { it.sourceText to it.lines.map(ReaderLine::rect) }
+                if (complete) completions++
+            })
+        val reference = pages(chapter("white-space:pre-wrap;text-align:left", EpubText(text)), 96)
+        assertEquals(1, completions)
+        assertEquals(actual.size, delivered.size)
+        actual.indices.forEach { assertSame(actual[it], delivered[it]) }
+        snapshots.forEach { snapshot ->
+            assertEquals(snapshot, actual.take(snapshot.size).map { it.sourceText to it.lines.map(ReaderLine::rect) })
+        }
+        val old = reference.flatMap { it.lines }
+        actual.flatMap { it.lines }.forEachIndexed { index, line ->
+            if (line.hardBreak || index == old.lastIndex) assertEquals(old[index].rect.width, line.rect.width, 0.001f)
+        }
+        assertUnchangedSource(reference, actual, text)
+    }
+
+    @Test
+    fun `ASCII混排继续锁住ruby内部与两侧间隙`() {
+        val ruby = EpubElement("ruby", emptyMap(), listOf(EpubText("川00寒"),
+            EpubElement("rt", emptyMap(), listOf(EpubText("note")))))
+        val chapter = chapter("", EpubText("山"), ruby, EpubText("雪01石階前後映晨光".repeat(3)))
+        val actual = pages(chapter)
+        val page = actual.first()
+        val note = page.rubies.single()
+        val host = page.lines[note.lineIndex]
+        val spacing = host.textLayout.layoutInput.text.spanStyles.filter { it.item.letterSpacing.value > 0f }
+        assertEquals(1, host.textLayout.lineCount)
+        assertTrue(spacing.isNotEmpty())
+        assertTrue(spacing.none { it.start in note.baseStart - 1 until note.baseEnd })
+        val text = host.textLayout.layoutInput.text
+        // 参考输入只移除本快路径新增的字距，保留实际 ruby 基文跨度。
+        assertAsciiRunSpacing(host, CjkJustification(measurer).measureLine(
+            AnnotatedString(text.text, text.spanStyles.filter { it.item.letterSpacing.value <= 0f }), host.textLayout.layoutInput))
+        actual.forEach { result -> result.lines.forEach { line ->
+            (line.layoutStart until line.textLayout.getLineEnd(line.textLayout.getLineForOffset(line.layoutStart), true))
+                .forEach { assertHit(result, line, chapter, it) }
+        } }
+    }
 
     @Test
     fun `正负首行缩进和续行填满小数版心而段末不拉伸`() {
@@ -93,11 +209,13 @@ class CjkJustificationTest {
     }
 
     @Test
-    fun `代理对混合脚本及复杂跨度保留原生排版`() {
+    fun `代理对不支持脚本及复杂跨度保留原生排版`() {
         val cases = listOf(
             listOf(EpubText("山😀$prose$prose")),
             listOf(EpubText("山䷀$prose$prose")),
-            listOf(EpubText("山ABC$prose$prose")),
+            listOf(EpubText("山e\u0301$prose$prose")),
+            listOf(EpubText("山é$prose$prose")),
+            listOf(EpubText("AVATAR!00,01 office ".repeat(6).trimEnd())),
             listOf(EpubText("清晨"), EpubElement("em", emptyMap(), listOf(EpubText("的雾"))), EpubText(prose.repeat(2))),
         )
         for (content in cases) {
@@ -262,11 +380,42 @@ class CjkJustificationTest {
         val run = line.sourceRuns.single { offset in it.layoutStart until it.layoutEnd }
         val source = run.firstOffset + offset - run.layoutStart
         val bounds = line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin).intersect(line.rect)
+            .intersect(Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat()))
         assertEquals(listOf(bounds), page.boundsForRange(source, source + 1))
         val hit = assertNotNull(page.hitTest(bounds.center, ChapterCfiIndex(chapter)))
         assertEquals(source, hit.offset)
         assertEquals(bounds, hit.rect)
-        assertNotNull(hit.cfi)
+        val point = assertNotNull(ChapterCfiIndex(chapter).resolve(assertNotNull(hit.cfi)))
+        assertEquals(run.domPath, point.sourcePath)
+        assertEquals(run.domStart + offset - run.layoutStart, point.offset)
+    }
+
+    private fun assertAsciiRunSpacing(line: ReaderLine, natural: TextLayoutResult) {
+        val layout = line.textLayout
+        val text = layout.layoutInput.text.text
+        val spacing = layout.layoutInput.text.spanStyles.filter { it.item.letterSpacing.value > 0f }
+        val end = text.trimEnd().length
+        val expected = (0 until end - 1).filter { !(text[it] in '!'..'~' && text[it + 1] in '!'..'~') }
+        if (line.sourceRuns.size == 1) assertEquals(expected, spacing.map { it.start })
+        for (offset in 0 until text.length - 1) {
+            if (text[offset] !in '!'..'~' || text[offset + 1] !in '!'..'~') continue
+            assertTrue(spacing.none { it.start == offset }, "ASCII段内不得添加字距：$text@$offset")
+            val before = natural.getBoundingBox(offset)
+            val after = layout.getBoundingBox(offset)
+            assertEquals(before.width, after.width, 0.001f, "ASCII段内字符宽：$text@$offset")
+            assertEquals(natural.getBoundingBox(offset + 1).left - before.left,
+                layout.getBoundingBox(offset + 1).left - after.left, 0.001f, "ASCII段内位置：$text@$offset")
+        }
+    }
+
+    private fun raster(layout: TextLayoutResult): BufferedImage {
+        val surface = Surface.makeRasterN32Premul(256, 64)
+        CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(256f, 64f)) {
+            drawRect(Color.White)
+            drawText(layout)
+        }
+        val data = checkNotNull(surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG))
+        return ImageIO.read(ByteArrayInputStream(data.bytes)).also { surface.close() }
     }
 
     private fun assertUnchangedSource(expected: List<ReaderPage>, actual: List<ReaderPage>, text: String) {

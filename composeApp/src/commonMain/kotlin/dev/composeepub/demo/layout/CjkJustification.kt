@@ -20,8 +20,8 @@ import dev.composeepub.demo.css.CssWritingMode
 
 /**
  * 在原生断点和自然行框确定之后补齐 CJK 间隙。最终单行排版同时用于绘制和位置查询。
- * 本段只接收同质、正体的 BMP 汉字与明确列出的全角标点；混合脚本、字簇、图片和
- * 不同样式的跨度保持原生结果，不能把逐码元字距推广到未知塑形规则。
+ * 本段只接收同质、正体的 BMP 汉字、明确列出的全角标点和可打印 ASCII；ASCII
+ * 连续段内部不拆字距，其他脚本、复杂字簇、图片和不同样式的跨度保持原生结果。
  */
 internal class CjkJustification(
     private val measurer: TextMeasurer,
@@ -45,9 +45,9 @@ internal class CjkJustification(
         val natural = measureLine(text, input)
         val naturalWidth = natural.lineRect(0, 0f, checkCancellation).width
         // 冻结引擎锁住 ruby 内及两侧的 cluster 结束边界，不把基文拆散拉伸。
-        val gaps = (0 until text.length - 1).filter { offset ->
+        val gaps = (0 until text.text.trimEnd().length - 1).filter { offset ->
             checkCancellation()
-            rubies.none {
+            !(text[offset].isAsciiWordPart() && text[offset + 1].isAsciiWordPart()) && rubies.none {
                 checkCancellation()
                 line.layoutStart + offset + 1 in it.start..it.end
             }
@@ -98,7 +98,7 @@ private fun CssStyle.canJustifyCjk(): Boolean =
         whiteSpace != CssWhiteSpace.Pre && whiteSpace != CssWhiteSpace.NoWrap
 
 private fun AnnotatedString.canJustifyCjk(checkCancellation: () -> Unit): Boolean {
-    if (length < 2 || !text.all { checkCancellation(); it.isSimpleCjk() } ||
+    if (length < 2 || !text.all { checkCancellation(); it.isSimpleCjk() || it in ' '..'~' } ||
         text.none { checkCancellation(); it.isSimpleHan() }) return false
     val style = spanStyles.firstOrNull()?.item ?: return false
     return spanStyles.all { checkCancellation(); it.item == style } && style.baselineShift == null &&
@@ -111,9 +111,12 @@ private fun Char.isSimpleCjk(): Boolean =
 
 private fun Char.isSimpleHan(): Boolean = this in '\u3400'..'\u4dbf' || this in '\u4e00'..'\u9fff'
 
+/** 冻结 auto 规则把 ASCII 标点也视作连续词的一部分，空格仍提供可拉伸边界。 */
+private fun Char.isAsciiWordPart(): Boolean = this in '!'..'~'
+
 private fun AnnotatedString.withGapSpacing(spacing: Float, gaps: List<Int>, checkCancellation: () -> Unit): AnnotatedString {
     val builder = AnnotatedString.Builder(this)
-    // 当前快路径每个字符都是完整 BMP 字簇；只给间隙左侧字符添加字距，末字除外。
+    // 当前快路径每个字符都是完整 BMP 字簇；仅在允许的边界左侧加字距，词内及末字之后不加。
     for (offset in gaps) {
         checkCancellation()
         builder.addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
