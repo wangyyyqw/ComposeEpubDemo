@@ -61,6 +61,7 @@ internal class ParagraphLayout(
             textOrientation = css.textOrientation,
             textCombineUpright = css.textCombineUpright,
             emphasis = emphasis(css, paint, family(css)),
+            wordSpacing = css.wordSpacing,
         )
     }
 

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssDirection
@@ -38,6 +39,7 @@ internal data class InlineStyle(
     val textOrientation: CssTextOrientation = CssTextOrientation.Mixed,
     val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
     val emphasis: ReaderTextEmphasis? = null,
+    val wordSpacing: Float = 0f,
 )
 
 internal data class RubyStyle(
@@ -190,15 +192,16 @@ internal class InlineContent(private val firstOffset: Int) {
     }
 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
+        val layoutStyle = if (ch.isWordSeparator() && style.wordSpacing != 0f) style.withWordSpacing() else style
         val index = text.length
-        if (!style.sameLayoutStyle(currentStyle)) {
+        if (!layoutStyle.sameLayoutStyle(currentStyle)) {
             closeSpan()
-            currentStyle = style
+            currentStyle = layoutStyle
             spanStart = index
         }
-        if (currentPaint != style.paint) {
+        if (currentPaint != layoutStyle.paint) {
             closePaint()
-            currentPaint = style.paint
+            currentPaint = layoutStyle.paint
             paintStart = index
         }
         text.append(ch)
@@ -235,7 +238,14 @@ private class RubyCapture(val start: Int) {
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
-    emphasis == other.emphasis
+    emphasis == other.emphasis && wordSpacing == other.wordSpacing
+
+private fun Char.isWordSeparator(): Boolean = this == ' '
+
+private fun InlineStyle.withWordSpacing(): InlineStyle {
+    val current = span.letterSpacing.takeIf { it.isSp }?.value ?: 0f
+    return copy(span = span.copy(letterSpacing = (current + wordSpacing).sp), wordSpacing = 0f)
+}
 
 private class PendingSpace(val style: InlineStyle) {
     val sources = mutableListOf<ReaderSourceAlias>()
