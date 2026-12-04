@@ -1,0 +1,334 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssBorderCollapse
+import dev.composeepub.demo.css.CssCaptionSide
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.resolveBoxHeight
+import kotlin.math.max
+
+internal data class MeasuredTableRow(
+    val style: CssStyle,
+    val top: Float,
+    val height: Float,
+)
+
+internal data class MeasuredTableCell(
+    val row: Int,
+    val cellIndex: Int,
+    val colspan: Int,
+    val rowspan: Int,
+    val rect: Rect,
+    val style: CssStyle,
+    val lines: List<TableCellLine>,
+    val startOffset: Int,
+    val endOffset: Int,
+    val empty: Boolean,
+)
+
+internal data class MeasuredTable(
+    val element: StyledElement,
+    val width: Float,
+    val height: Float,
+    val columnXs: List<Float>,
+    val rowYs: List<Float>,
+    val rowHeights: List<Float>,
+    val rows: List<MeasuredTableRow>,
+    val cells: List<MeasuredTableCell>,
+    val caption: MeasuredTableCaption? = null,
+    val headerRowCount: Int,
+    val headerHeight: Float,
+    val startOffset: Int,
+    val endOffset: Int,
+)
+
+internal data class MeasuredTableCaption(
+    val style: CssStyle,
+    val rect: Rect,
+    val lines: List<TableCellLine>,
+    val bottom: Boolean,
+    val empty: Boolean,
+)
+
+/** 表格结构、两遍列宽、单元格行高与最终格位；分页和绘制只消费结果。 */
+internal class TableLayout(
+    private val paragraphs: ParagraphLayout,
+    private val images: ChapterImages,
+    private val checkCancellation: () -> Unit,
+) {
+    fun measure(table: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable {
+        var offset = startOffset
+        val captionNode = table.children.filterIsInstance<StyledElement>().firstOrNull {
+            it.tag == "caption" || it.style.display == CssDisplay.TableCaption
+        }
+        val captionContent = captionNode?.let {
+            TableCellContentBuilder(offset, images, paragraphs, checkCancellation).build(it, box).also { content ->
+                offset = content.endOffset
+            }
+        }
+        val rows = table.tableRows()
+        if (rows.isEmpty()) return emptyTable(table, startOffset, captionContent)
+        val slotInputs = rows.map { row -> row.cells.map { TableSlotInput(it.colspan, it.rowspan) } }
+        val occupancyColumns = max(1, rows.sumOf { row -> row.cells.sumOf { max(1, it.colspan) } })
+        val provisional = tableSlots(rows.size, occupancyColumns, slotInputs, checkCancellation)
+        val columnCount = provisional.flatten().maxOfOrNull { it.endColumn } ?: 0
+        if (columnCount == 0) return emptyTable(table, startOffset, captionContent)
+        val slots = tableSlots(rows.size, columnCount, slotInputs, checkCancellation)
+        val rowByIndex = rows
+        val cellBuilders = mutableMapOf<Pair<Int, Int>, TableCellPrepared>()
+        for ((rowIndex, row) in rowByIndex.withIndex()) {
+            for ((cellIndex, cell) in row.cells.withIndex()) {
+                checkCancellation()
+                val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation).build(cell.node, box)
+                offset = content.endOffset
+                val style = cell.node.style
+                val inset = cellInsets(style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
+                val intrinsic = cellIntrinsicWidths(content)
+                cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
+                    content, intrinsic.maximum + inset.horizontal, intrinsic.minimum + inset.horizontal,
+                    inset.horizontal, inset.vertical, inset.left, inset.top,
+                )
+            }
+        }
+        val gridRows = rows.mapIndexed { rowIndex, row ->
+            row.cells.mapIndexed { cellIndex, cell ->
+                val prepared = cellBuilders.getValue(rowIndex to cellIndex)
+                TableCellInput(
+                    naturalWidth = prepared.naturalWidth,
+                    minWidth = prepared.minWidth,
+                    colspan = cell.colspan,
+                    rowspan = cell.rowspan,
+                ) { width -> prepared.cellHeight(width, paragraphs, checkCancellation) }
+            }
+        }
+        val tableWidth = tableWidthDeclaration(table.style)
+        val tableWidthPx = tableWidth?.takeIf { it.first }?.second
+        val tableWidthPercent = tableWidth?.takeIf { !it.first }?.second
+        val grid = measureTableGrid(
+            rows = gridRows,
+            columnSpecified = columnWidths(table, columnCount, box.width),
+            tableWidthPx = tableWidthPx,
+            tableWidthPercent = tableWidthPercent,
+            containerWidth = box.width,
+            borderSpacingX = table.spacingX(box.width),
+            borderSpacingY = table.spacingY(box.width),
+            checkCancellation = checkCancellation,
+        )
+        val measuredCells = mutableListOf<MeasuredTableCell>()
+        for ((rowIndex, rowSlots) in grid.slots.withIndex()) {
+            for (slot in rowSlots) {
+                checkCancellation()
+                val prepared = cellBuilders.getValue(slot.row to slot.cellIndex)
+                val contentWidth = (slot.width - prepared.horizontalInset).coerceAtLeast(1f)
+                val content = prepared.layout(contentWidth, paragraphs, checkCancellation)
+                val free = (slot.height - prepared.verticalInset - content.height).coerceAtLeast(0f)
+                val verticalAlign = rows[slot.row].cells[slot.cellIndex].node.style.verticalAlign
+                val align = when (verticalAlign) {
+                    dev.composeepub.demo.css.CssVerticalAlign.Middle -> free / 2f
+                    dev.composeepub.demo.css.CssVerticalAlign.Bottom -> free
+                    else -> 0f
+                }
+                val delta = Offset(
+                    slot.rect.left + prepared.contentLeft,
+                    slot.rect.top + prepared.contentTop + align,
+                )
+                measuredCells += MeasuredTableCell(
+                    slot.row, slot.cellIndex, slot.colspan, slot.rowspan, slot.rect,
+                    rows[slot.row].cells[slot.cellIndex].node.style,
+                    content.lines.map { line ->
+                        TableCellLine(
+                            line.line.translated(delta),
+                            line.images.map { image -> image.copy(rect = image.rect.translate(delta)) },
+                            line.sourceText,
+                        )
+                    },
+                    prepared.content.startOffset, prepared.content.endOffset,
+                    prepared.content.paragraphs.isEmpty(),
+                )
+            }
+        }
+        val caption = captionContent?.let { content ->
+            val inset = cellInsets(content.cell.style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
+            val contentWidth = (grid.tableWidth - inset.horizontal).coerceAtLeast(1f)
+            val layout = measureTableCellContent(content, contentWidth, paragraphs, checkCancellation)
+            val delta = Offset(inset.left, inset.top)
+            MeasuredTableCaption(
+                content.cell.style,
+                Rect(0f, 0f, grid.tableWidth, layout.height + inset.vertical),
+                layout.lines.map { line ->
+                    TableCellLine(
+                        line.line.translated(delta),
+                        line.images.map { image -> image.copy(rect = image.rect.translate(delta)) },
+                        line.sourceText,
+                    )
+                },
+                content.cell.style.captionSide == CssCaptionSide.Bottom,
+                content.paragraphs.isEmpty(),
+            )
+        }
+        val headerRows = rowByIndex.takeWhile { it.header }.size
+        val headerHeight = grid.rowYs.getOrNull(headerRows) ?: 0f
+        return MeasuredTable(
+            table, grid.tableWidth, (grid.rowYs.lastOrNull() ?: 0f) + (caption?.rect?.height ?: 0f),
+            grid.columnXs, grid.rowYs, grid.rowHeights,
+            rowByIndex.mapIndexed { index, row ->
+                MeasuredTableRow(row.node.style, grid.rowYs[index], grid.rowHeights[index])
+            },
+            measuredCells, caption, headerRows, headerHeight, startOffset, offset,
+        )
+    }
+
+    private fun emptyTable(
+        table: StyledElement,
+        startOffset: Int,
+        caption: TableCellContent?,
+    ) = MeasuredTable(
+        table, 0f, 0f, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+        caption = caption?.let {
+            MeasuredTableCaption(
+                it.cell.style, Rect.Zero, emptyList(),
+                it.cell.style.captionSide == CssCaptionSide.Bottom, it.paragraphs.isEmpty(),
+            )
+        },
+        headerRowCount = 0, headerHeight = 0f, startOffset = startOffset, endOffset = caption?.endOffset ?: startOffset,
+    )
+
+    private fun cellIntrinsicWidths(content: TableCellContent): IntrinsicWidths {
+        var minimum = 0f
+        var maximum = 0f
+        for (paragraph in content.paragraphs) {
+            checkCancellation()
+            val widths = paragraphs.intrinsicWidths(paragraph.paragraph, paragraph.style)
+            minimum = max(minimum, widths.minimum)
+            maximum = max(maximum, widths.maximum)
+        }
+        return IntrinsicWidths(minimum, maximum)
+    }
+}
+
+private data class TableRowSource(val node: StyledElement, val cells: List<TableCellSource>, val header: Boolean)
+private data class TableCellSource(
+    val node: StyledElement,
+    val colspan: Int,
+    val rowspan: Int,
+)
+
+private data class CellInset(
+    val horizontal: Float,
+    val vertical: Float,
+    val left: Float,
+    val top: Float,
+)
+
+private class TableCellPrepared(
+    val content: TableCellContent,
+    val naturalWidth: Float,
+    val minWidth: Float,
+    val horizontalInset: Float,
+    val verticalInset: Float,
+    val contentLeft: Float,
+    val contentTop: Float,
+) {
+    private var lastWidth = Float.NaN
+    private var lastLayout: TableCellContentLayout? = null
+
+    fun layout(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): TableCellContentLayout {
+        if (width == lastWidth) return requireNotNull(lastLayout)
+        val result = measureTableCellContent(content, width, paragraphs, checkCancellation)
+        lastWidth = width
+        lastLayout = result
+        return result
+    }
+
+    fun cellHeight(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): Float {
+        val contentWidth = (width - horizontalInset).coerceAtLeast(1f)
+        val measured = layout(contentWidth, paragraphs, checkCancellation).height
+        val resolved = content.cell.style.resolveBoxHeight(width, measured)
+        return resolved + verticalInset
+    }
+}
+
+private fun StyledElement.tableRows(): List<TableRowSource> = buildList {
+    for (child in children.filterIsInstance<StyledElement>()) {
+        if (child.style.display == CssDisplay.None) continue
+        when {
+            child.tag == "caption" || child.style.display == CssDisplay.TableCaption -> Unit
+            child.tag == "tr" || child.style.display == CssDisplay.TableRow -> add(row(child, header = false))
+            child.tag in setOf("thead", "tbody", "tfoot") ||
+                child.style.display in setOf(
+                    CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup, CssDisplay.TableFooterGroup,
+                ) -> {
+                val header = child.tag == "thead" || child.style.display == CssDisplay.TableHeaderGroup
+                for (row in child.children.filterIsInstance<StyledElement>()) {
+                    if (row.style.display == CssDisplay.None) continue
+                    if (row.tag == "tr" || row.style.display == CssDisplay.TableRow) add(row(row, header))
+                }
+            }
+        }
+    }
+}
+
+private fun row(node: StyledElement, header: Boolean): TableRowSource = TableRowSource(
+    node,
+    node.children.filterIsInstance<StyledElement>().mapNotNull { cell ->
+        if (cell.style.display == CssDisplay.None) return@mapNotNull null
+        if (cell.tag !in setOf("td", "th") && cell.style.display != CssDisplay.TableCell) return@mapNotNull null
+        TableCellSource(cell, cell.spanAttribute("colspan"), cell.spanAttribute("rowspan"))
+    },
+    header,
+)
+
+private fun StyledElement.spanAttribute(name: String): Int =
+    attributes[name]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
+private fun cellInsets(style: CssStyle, collapse: Boolean, reference: Float): CellInset {
+    fun side(width: Float) = if (collapse) width / 2f else width
+    val left = style.padding.left.resolve(reference) + side(style.border.left.effectiveWidth)
+    val right = style.padding.right.resolve(reference) + side(style.border.right.effectiveWidth)
+    val top = style.padding.top.resolve(reference) + side(style.border.top.effectiveWidth)
+    val bottom = style.padding.bottom.resolve(reference) + side(style.border.bottom.effectiveWidth)
+    return CellInset(left + right, top + bottom, left, top)
+}
+
+private fun StyledElement.spacingX(reference: Float): Float =
+    if (style.borderCollapse == CssBorderCollapse.Collapse) 0f
+    else style.borderSpacing.horizontal.resolve(reference).coerceAtLeast(0f)
+
+private fun StyledElement.spacingY(reference: Float): Float =
+    if (style.borderCollapse == CssBorderCollapse.Collapse) 0f
+    else style.borderSpacing.vertical.resolve(reference).coerceAtLeast(0f)
+
+/** 返回 pair(是否为 px, 数值)；百分比值保留 0~1 比例。 */
+private fun tableWidthDeclaration(style: CssStyle): Pair<Boolean, Float>? =
+    style.width?.let { width ->
+        if (width.unit == dev.composeepub.demo.css.CssLengthUnit.Percent) false to width.value / 100f
+        else true to width.value
+    }
+
+private fun columnWidths(table: StyledElement, columnCount: Int, reference: Float): List<Float?> {
+    val widths = MutableList<Float?>(columnCount) { null }
+    var column = 0
+    for (child in table.children.filterIsInstance<StyledElement>()) {
+        if (child.tag !in setOf("col", "colgroup")) continue
+        val cols = if (child.tag == "col") listOf(child) else child.children.filterIsInstance<StyledElement>()
+            .filter { it.tag == "col" }
+        for (col in cols) {
+            val span = col.attributes["span"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            val width = col.style.width?.resolve(reference) ?: attributeWidth(col.attributes["width"], reference)
+            repeat(span) {
+                if (column < columnCount) widths[column++] = width
+            }
+        }
+    }
+    return widths
+}
+
+private fun attributeWidth(raw: String?, reference: Float): Float? {
+    val text = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val percent = text.endsWith("%")
+    val value = text.removeSuffix("%").removeSuffix("px").toFloatOrNull() ?: return null
+    return if (percent) reference * value / 100f else value
+}

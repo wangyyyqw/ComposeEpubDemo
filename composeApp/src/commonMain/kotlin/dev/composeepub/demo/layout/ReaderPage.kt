@@ -32,6 +32,8 @@ class ReaderPage internal constructor(
     /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
     internal val authorPageBackground: Color? = null,
     internal val rubies: List<ReaderRuby> = emptyList(),
+    /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
+    internal val tableLines: List<ReaderLine> = emptyList(),
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */

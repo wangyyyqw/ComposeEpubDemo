@@ -162,10 +162,14 @@ internal val UA_RULES: List<CssRule> = buildList {
         ul, ol, menu { padding-inline-start: 40px }
         li { display: list-item }
         dd { margin-inline-start: 40px }
-        table { display: table }
-        thead, tbody, tfoot, tr, td, th, caption { display: block }
-        td, th { padding: 1px; vertical-align: middle }
-        caption, th, center { text-align: center }
+        table { display: table; border-spacing: 2px; border-collapse: separate }
+        thead { display: table-header-group }
+        tbody { display: table-row-group }
+        tfoot { display: table-footer-group }
+        tr { display: table-row }
+        td, th { display: table-cell; padding: 1px; vertical-align: middle }
+        caption { display: table-caption; text-align: center }
+        th, center { text-align: center }
         th, b, strong, dt { font-weight: bolder }
         i, em, cite, dfn, var, address { font-style: italic }
         pre, code, kbd, samp, tt { font-family: monospace }

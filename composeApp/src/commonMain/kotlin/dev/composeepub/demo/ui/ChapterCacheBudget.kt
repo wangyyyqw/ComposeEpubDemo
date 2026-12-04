@@ -73,6 +73,19 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
             bytes += page.rubies.size * 64L
             page.rubies.forEach { addLayout(it.layout) }
             for (line in page.lines) {
+                addLine(line)
+            }
+            for (line in page.tableLines) {
+                addLine(line)
+            }
+            for (image in page.images) {
+                bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
+                image.bitmap?.let { if (bitmaps.add(Identity(it))) bytes += it.width.toLong() * it.height * 4L }
+            }
+        }
+    }
+
+    private fun addLine(line: dev.composeepub.demo.layout.ReaderLine) {
                 addLayout(line.textLayout)
                 addVerticalGlyphs(line.verticalGlyphs)
                 addVerticalRubies(line.verticalRubies)
@@ -83,12 +96,6 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
                     bytes += 160L + run.domPath.size * 4L
                     bytes += run.aliases.sumOf { 128L + it.domPath.size * 4L }
                 }
-            }
-            for (image in page.images) {
-                bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
-                image.bitmap?.let { if (bitmaps.add(Identity(it))) bytes += it.width.toLong() * it.height * 4L }
-            }
-        }
     }
 
     // 同段多行、跨页切片共享同一布局；字形缓冲按每码元 24 字节另加每行 64 字节估算。

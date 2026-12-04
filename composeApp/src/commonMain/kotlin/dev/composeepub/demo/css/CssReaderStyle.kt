@@ -222,7 +222,10 @@ private val READER_LOGICAL_MARGINS = listOf(
 )
 private val TEXT_BLOCK_DISPLAYS = setOf(CssDisplay.Block, CssDisplay.ListItem)
 private val INLINE_DISPLAYS = setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
-private val COMPONENT_DISPLAYS = setOf(CssDisplay.Flex, CssDisplay.Table)
+private val COMPONENT_DISPLAYS = setOf(
+    CssDisplay.Flex, CssDisplay.Table, CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup,
+    CssDisplay.TableFooterGroup, CssDisplay.TableRow, CssDisplay.TableCell, CssDisplay.TableCaption,
+)
 private val COMPONENT_TAGS = setOf("pre", "code", "kbd", "samp", "table", "math", "svg")
 private val NON_PROSE_TAGS = HEADINGS + setOf("ul", "ol", "li", "dl", "dt", "dd", "nav", "header", "footer", "figcaption")
 private val REPLACED_TAGS = setOf("img", "image", "svg", "math")

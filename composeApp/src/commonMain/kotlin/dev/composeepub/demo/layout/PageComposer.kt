@@ -3,14 +3,18 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import dev.composeepub.demo.css.CssBorderCollapse
+import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
+import kotlin.math.min
 
 internal class PageBand(val color: Color?, val left: Float, val width: Float, val border: CssBorders?) {
     var container: RetainedContainer? = null
@@ -297,6 +301,233 @@ internal class PageComposer(
         publishStable()
     }
 
+    fun table(table: MeasuredTable, box: FlowBox, endings: List<PreparedBox>) {
+        checkCancellation()
+        if (table.rowHeights.isEmpty() || table.width <= 0f || table.height <= 0f) return
+        advanceLeading()
+        val rowCount = table.rowHeights.size
+        val headerRows = min(table.headerRowCount, rowCount)
+        val topCaptionHeight = table.caption?.takeIf { !it.bottom }?.rect?.height ?: 0f
+        val bottomCaptionHeight = table.caption?.takeIf { it.bottom }?.rect?.height ?: 0f
+        var startRow = 0
+        while (startRow < rowCount) {
+            checkCancellation()
+            val repeatsHeader = headerRows > 0 && startRow >= headerRows
+            val headerOffset = if (repeatsHeader) table.headerHeight else 0f
+            val minimumEnd = when {
+                startRow == 0 && headerRows in 1 until rowCount -> headerRows + 1
+                else -> startRow + 1
+            }.coerceAtMost(rowCount)
+            var endRow = startRow
+            var pieceHeight = 0f
+            var candidate = minimumEnd
+            while (candidate <= rowCount) {
+                checkCancellation()
+                val bodyHeight = table.rowYs[candidate] - table.rowYs[startRow]
+                val extent = (if (startRow == 0) topCaptionHeight else 0f) + headerOffset + bodyHeight +
+                    (if (candidate == rowCount) bottomCaptionHeight else 0f)
+                val tail = if (candidate == rowCount) tailExtent(extent, endings) + cloneBottom(endings) else 0f
+                val fits = flowTop(trimMargin = false) + extent + tail <= height + fitPolicy.tolerance
+                if (fits) {
+                    endRow = candidate
+                    pieceHeight = extent
+                    candidate++
+                } else if (endRow == startRow && !draft.hasContent && candidate == minimumEnd) {
+                    endRow = candidate
+                    pieceHeight = extent
+                    break
+                } else {
+                    break
+                }
+            }
+            if (endRow == startRow) {
+                if (draft.hasContent) {
+                    writePage()
+                    continue
+                }
+                endRow = minimumEnd
+                pieceHeight = (if (startRow == 0) topCaptionHeight else 0f) + headerOffset +
+                    table.rowYs[endRow] - table.rowYs[startRow] +
+                    (if (endRow == rowCount) bottomCaptionHeight else 0f)
+            }
+            val pieceEndings = if (endRow == rowCount) endings else emptyList()
+            val (top) = place(LineBox(0f, pieceHeight), pieceEndings)
+            addTablePiece(table, box, startRow, endRow, headerRows, headerOffset, top)
+            startRow = endRow
+            if (startRow < rowCount) writePage()
+        }
+        publishStable()
+    }
+
+    private fun addTablePiece(
+        table: MeasuredTable,
+        box: FlowBox,
+        startRow: Int,
+        endRow: Int,
+        headerRows: Int,
+        headerOffset: Float,
+        top: Float,
+    ) {
+        val tableLeft = box.left +
+            table.element.style.margin.left.resolve(box.width)
+        val bodyTop = table.rowYs[startRow]
+        val caption = table.caption
+        val topCaptionHeight = if (startRow == 0 && caption != null && !caption.bottom) caption.rect.height else 0f
+        val bottomCaptionHeight = if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
+            caption.rect.height
+        } else {
+            0f
+        }
+        val bodyOriginY = top + topCaptionHeight
+        val pieceHeight = topCaptionHeight + headerOffset + table.rowYs[endRow] - bodyTop + bottomCaptionHeight
+        val pieceRect = Rect(tableLeft, top, tableLeft + table.width, top + pieceHeight)
+        val bodyVisible = Rect(
+            tableLeft, bodyOriginY + headerOffset, tableLeft + table.width, top + pieceHeight - bottomCaptionHeight,
+        )
+        val repeatsHeader = headerRows > 0 && startRow >= headerRows
+        val headerVisible = Rect(tableLeft, bodyOriginY, tableLeft + table.width, bodyOriginY + headerOffset)
+
+        if (startRow == 0 && caption != null && !caption.bottom) {
+            addTableCaption(caption, Offset(tableLeft, top), pieceRect)
+        }
+        if (repeatsHeader) {
+            for (row in 0 until headerRows) {
+                checkCancellation()
+                val rowTop = bodyOriginY + table.rows[row].top
+                if (table.rows[row].style.backgroundColor != null) {
+                    draft.tableBackgrounds += ReaderBackground(
+                        Color(requireNotNull(table.rows[row].style.backgroundColor).toInt()),
+                        Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
+                    )
+                }
+                for (cell in table.cells.filter { it.row == row }) {
+                    addTableCell(
+                        table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
+                        body = false, starts = true, ends = true,
+                    )
+                }
+            }
+        }
+        for (row in startRow until endRow) {
+            checkCancellation()
+            val style = table.rows[row].style
+            if (style.backgroundColor != null) {
+                val rowTop = bodyOriginY + table.rows[row].top - bodyTop + headerOffset
+                draft.tableBackgrounds += ReaderBackground(
+                    Color(style.backgroundColor.toInt()),
+                    Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
+                )
+            }
+        }
+        for (cell in table.cells) {
+            checkCancellation()
+            if (cell.row >= endRow || cell.row + cell.rowspan <= startRow) continue
+            val startsHere = cell.row >= startRow
+            addTableCell(
+                table, cell, Offset(tableLeft, bodyOriginY - bodyTop + headerOffset), bodyVisible,
+                body = startsHere,
+                starts = startsHere,
+                ends = cell.row + cell.rowspan <= endRow,
+            )
+        }
+        if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
+            addTableCaption(caption, Offset(tableLeft, top + pieceHeight - bottomCaptionHeight), pieceRect)
+        }
+        draft.bottomTrim = 0f
+    }
+
+    private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect) {
+        val rect = caption.rect.translate(origin)
+        val visible = rect.intersect(clip)
+        if (visible.width <= 0f || visible.height <= 0f) return
+        if (caption.style.visibility == CssVisibility.Visible) {
+            caption.style.backgroundColor?.let {
+                draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), visible)
+            }
+            if (caption.style.border.horizontal + caption.style.border.vertical > 0f) {
+                draft.tableBorders += ReaderBorder(caption.style.border, visible, starts = true, ends = true)
+            }
+        }
+        for (line in caption.lines) {
+            checkCancellation()
+            val pageLine = line.line.translated(origin)
+            if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
+            draft.tableLines += pageLine
+            line.images.forEach { image ->
+                val imageRect = image.rect.translate(origin)
+                if (imageRect.bottom > clip.top && imageRect.top < clip.bottom) {
+                    draft.images += image.copy(rect = imageRect.intersect(clip))
+                }
+            }
+            addTableSlice(pageLine, clip)
+            draft.sourceText.append(line.sourceText)
+            draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
+            // 底置 caption 的原文顺序在表体之前；更新流偏移时不得倒退。
+            offset = maxOf(offset, pageLine.endOffset)
+        }
+    }
+
+    private fun addTableCell(
+        table: MeasuredTable,
+        cell: MeasuredTableCell,
+        origin: Offset,
+        clip: Rect,
+        body: Boolean,
+        starts: Boolean,
+        ends: Boolean,
+    ) {
+        val cellRect = cell.rect.translate(origin)
+        val visible = cellRect.intersect(clip)
+        if (visible.width <= 0f || visible.height <= 0f) return
+        val style = cell.style
+        val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
+            style.borderCollapse == CssBorderCollapse.Separate
+        if (!hidden) {
+            style.backgroundColor?.takeIf {
+                style.visibility == CssVisibility.Visible
+            }?.let { draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), visible) }
+            if (style.border.horizontal + style.border.vertical > 0f &&
+                style.visibility == CssVisibility.Visible
+            ) {
+                draft.tableBorders += ReaderBorder(style.border, visible, starts, ends)
+            }
+        }
+        for (line in cell.lines) {
+            checkCancellation()
+            val pageLine = line.line.translated(origin)
+            if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
+            if (!body) {
+                addTableSlice(pageLine, clip)
+                continue
+            }
+            draft.tableLines += pageLine
+            line.images.forEach { image ->
+                val rect = image.rect.translate(origin)
+                if (rect.bottom > clip.top && rect.top < clip.bottom) {
+                    draft.images += image.copy(rect = rect.intersect(clip))
+                }
+            }
+            addTableSlice(pageLine, clip)
+            draft.sourceText.append(line.sourceText)
+            draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
+            offset = pageLine.endOffset
+        }
+    }
+
+    private fun addTableSlice(line: ReaderLine, clip: Rect) {
+        val top = maxOf(line.rect.top, clip.top)
+        val bottom = minOf(line.rect.bottom, clip.bottom)
+        if (bottom <= top) return
+        val last = draft.slices.lastOrNull()
+        if (last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
+            abs(last.bottom - top) < 0.01f
+        ) {
+            draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
+        } else {
+            draft.slices += ReaderTextSlice(line.textLayout, line.layoutOrigin, top, bottom)
+        }
+    }
+
     fun breakPage() {
         checkCancellation()
         if (draft.hasContent) writePage()
@@ -457,17 +688,18 @@ internal class PageComposer(
         }
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             band.color?.let { ReaderBackground(it, band.rect(range)) }
-        }
+        } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
             band.border?.takeIf { it.horizontal + it.vertical > 0f }?.let {
                 ReaderBorder(it, band.rect(range), range.starts, range.ends, band.container?.clone == true)
             }
-        }
+        } + draft.tableBorders
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
             authorPageBackground,
             draft.rubies,
+            draft.tableLines,
         )
         draft = PageDraft(offset)
         used = 0f
@@ -489,8 +721,12 @@ private class PageDraft(val firstOffset: Int) {
     val images = mutableListOf<ReaderImage>()
     val slices = mutableListOf<ReaderTextSlice>()
     val rubies = mutableListOf<ReaderRuby>()
+    val tableLines = mutableListOf<ReaderLine>()
     val bands = linkedMapOf<PageBand, BandRange>()
-    val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || bands.isNotEmpty()
+    val tableBackgrounds = mutableListOf<ReaderBackground>()
+    val tableBorders = mutableListOf<ReaderBorder>()
+    val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() || bands.isNotEmpty() ||
+        tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty()
 
     fun recordAnchors(first: String?, end: String?) {
         firstCfi = firstCfi ?: first
@@ -506,7 +742,10 @@ private class PageDraft(val firstOffset: Int) {
         result.images.addAll(images)
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)
+        result.tableLines.addAll(tableLines)
         result.bands.putAll(bands)
+        result.tableBackgrounds.addAll(tableBackgrounds)
+        result.tableBorders.addAll(tableBorders)
     }
 }
 

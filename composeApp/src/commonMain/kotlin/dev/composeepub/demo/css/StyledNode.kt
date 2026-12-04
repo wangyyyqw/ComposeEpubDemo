@@ -73,6 +73,11 @@ data class CssStyle(
     /** ARGB，null 跟随当前元素的文字色。 */
     val textEmphasisColor: UInt? = null,
     val textEmphasisPosition: CssTextEmphasisPosition = CssTextEmphasisPosition.Over,
+    val borderCollapse: CssBorderCollapse = CssBorderCollapse.Separate,
+    val borderSpacing: CssBorderSpacing = CssBorderSpacing(),
+    val tableLayout: CssTableLayout = CssTableLayout.Auto,
+    val captionSide: CssCaptionSide = CssCaptionSide.Top,
+    val emptyCells: CssEmptyCells = CssEmptyCells.Show,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -83,7 +88,10 @@ data class CssStyle(
         }
 }
 
-enum class CssDisplay { Inline, Block, None, InlineBlock, ListItem, Table, Flex }
+enum class CssDisplay {
+    Inline, Block, None, InlineBlock, ListItem, Table, Flex,
+    TableRowGroup, TableHeaderGroup, TableFooterGroup, TableRow, TableCell, TableCaption,
+}
 
 enum class CssTextAlign { Start, End, Left, Right, Center, Justify }
 
@@ -127,6 +135,20 @@ enum class CssRubyAlign { Start, Center, SpaceBetween, SpaceAround }
 
 /** Other 保留非 slice/clone 的获胜声明，避免误用前缀值。 */
 enum class CssBoxDecorationBreak { Slice, Clone, Other }
+
+enum class CssBorderCollapse { Separate, Collapse }
+
+enum class CssTableLayout { Auto, Fixed }
+
+enum class CssCaptionSide { Top, Bottom }
+
+enum class CssEmptyCells { Show, Hide }
+
+/** 计算后的水平／垂直边框间距；百分比不是合法 border-spacing。 */
+data class CssBorderSpacing(
+    val horizontal: CssLength = CssLength(0f),
+    val vertical: CssLength = CssLength(0f),
+)
 
 enum class CssLengthUnit { Px, Percent }
 

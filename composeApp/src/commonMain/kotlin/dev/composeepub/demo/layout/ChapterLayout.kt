@@ -100,6 +100,7 @@ private class ChapterFlow(
     private val backgroundRoot: StyledElement?,
 ) {
     private var textDecorationLines = emptySet<CssTextDecorationLine>()
+    private val tables = TableLayout(paragraphs, images, checkCancellation)
 
     fun block(node: StyledElement, parent: FlowBox, promoted: Boolean = false) {
         checkCancellation()
@@ -117,17 +118,26 @@ private class ChapterFlow(
         val style = node.style
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot)
+        val table = if (style.display == CssDisplay.Table) tables.measure(node, box.content, prepared.offset) else null
+        val activeBox = if (table != null) {
+            BlockBox(node, parent, image, node === backgroundRoot,
+                table.width + style.padding.left.resolve(parent.width) + style.padding.right.resolve(parent.width))
+        } else {
+            box
+        }
         val visible = style.visibility == CssVisibility.Visible
         val band = PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
-            box.borderLeft, box.borderWidth, style.border.takeIf { visible },
+            activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
         )
-        prepared.block(PreparedBox(node, band, box.insetTop, box.insetBottom, box::resolveHeight, promoted,
+        prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {
-            if (image != null) {
-                prepared.image(node, image, box.content)
+            if (table != null) {
+                prepared.table(table, activeBox.content)
+            } else if (image != null) {
+                prepared.image(node, image, activeBox.content)
             } else {
-                val flow = BlockContent(node, box.content)
+                val flow = BlockContent(node, activeBox.content)
                 node.children.forEach { child -> flow.visit(child, node, null) }
                 flow.flush()
             }
@@ -258,7 +268,13 @@ private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
     return InlineImageAlignment(align, shift)
 }
 
-private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImage?, pageBackground: Boolean) {
+private class BlockBox(
+    node: StyledElement,
+    parent: FlowBox,
+    image: ResolvedImage?,
+    pageBackground: Boolean,
+    forcedContentWidth: Float? = null,
+) {
     private val style = node.style
     private val containingWidth = parent.width
     private val containingHeight = parent.height
@@ -266,7 +282,7 @@ private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImag
     private val marginLeft = style.margin.left.resolve(parent.width)
     private val paddingLeft = style.padding.left.resolve(parent.width)
     private val paddingRight = style.padding.right.resolve(parent.width)
-    private val contentWidth = image?.size?.width ?: style.resolveBoxWidth(parent.width)
+    private val contentWidth = forcedContentWidth ?: image?.size?.width ?: style.resolveBoxWidth(parent.width)
     private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
 
     val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth

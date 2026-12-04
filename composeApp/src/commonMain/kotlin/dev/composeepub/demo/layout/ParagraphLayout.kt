@@ -133,6 +133,47 @@ internal class ParagraphLayout(
         return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
     }
 
+    /** 表格列宽第一遍测量：不换行宽度与逐字可断的最小内容宽。 */
+    fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
+        val family = family(css)
+        val text = paragraph.text.relativeFontSizes(css.fontSize)
+        val placeholders = paragraph.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) }
+        val natural = measurer.measure(
+            text = text,
+            style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
+            overflow = TextOverflow.Visible,
+            softWrap = false,
+            placeholders = placeholders,
+            constraints = Constraints.fitPrioritizingWidth(
+                minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = Constraints.Infinity,
+            ),
+            layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            density = cssDensity,
+            skipCache = true,
+        )
+        checkCancellation()
+        val minimum = measurer.measure(
+            text = text,
+            style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
+            overflow = TextOverflow.Visible,
+            softWrap = true,
+            placeholders = placeholders,
+            constraints = Constraints.fitPrioritizingWidth(
+                minWidth = 1, maxWidth = 1, minHeight = 0, maxHeight = Constraints.Infinity,
+            ),
+            layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            density = cssDensity,
+            skipCache = true,
+        )
+        checkCancellation()
+        var minimumWidth = 0f
+        for (line in 0 until minimum.lineCount) {
+            checkCancellation()
+            minimumWidth = maxOf(minimumWidth, minimum.lineRect(line, 0f, checkCancellation).width)
+        }
+        return IntrinsicWidths(minimumWidth, natural.size.width.toFloat())
+    }
+
     fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox) = MeasuredVerticalParagraph(
         paragraph, css, box, VerticalParagraphLayout(measurer, checkCancellation),
     ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
@@ -170,6 +211,8 @@ internal class ParagraphLayout(
         return result
     }
 }
+
+internal data class IntrinsicWidths(val minimum: Float, val maximum: Float)
 
 /** CSS run 已扁平化；保留根 Sp 的精度，避免 Android 的 AbsoluteSizeSpan 把局部字号取整。 */
 internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedString {

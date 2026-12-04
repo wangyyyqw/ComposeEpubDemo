@@ -26,7 +26,7 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
             return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.rect.intersect(viewport))
         }
     }
-    for (line in lines.asReversed()) {
+    for (line in (lines + this.tableLines).asReversed()) {
         if (!line.rect.contains(position)) continue
         val glyph = line.sourceGlyphs(line.firstOffset, line.endOffset)
             .firstOrNull { it.rect.contains(position) } ?: continue
@@ -40,10 +40,10 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
 fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     if (start >= end || start >= endOffset || end <= firstOffset) return emptyList()
     val viewport = viewport
-    val text = lines.asSequence().filter { it.firstOffset < end && it.endOffset > start }
+    val text = (lines + tableLines).asSequence().filter { it.firstOffset < end && it.endOffset > start }
         .flatMap { it.sourceGlyphs(start, end) }
         .map { it.offset to it.rect }
-    val imageOffsets = lines.asSequence().flatMap { it.sourceMarkers.asSequence() }
+    val imageOffsets = (lines + tableLines).asSequence().flatMap { it.sourceMarkers.asSequence() }
         .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
         .mapNotNull { it.domPath }.toSet()
     val objects = images.asSequence().filter { it.domPath in imageOffsets }.map { it.anchorOffset to it.rect }
@@ -54,7 +54,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
-    val text = lines.asSequence().flatMap { it.sourceGlyphs(it.firstOffset, it.endOffset) }
+    val text = (lines + tableLines).asSequence().flatMap { it.sourceGlyphs(it.firstOffset, it.endOffset) }
         .filter { glyph ->
             // 逐片段判交，不能用跨节点包围区间覆盖中间隐藏内容。
             (glyph.point.sourceOrder(range.end) < 0 && range.start.sourceOrder(glyph.endPoint) < 0) ||

@@ -99,6 +99,7 @@ internal class CssStyleComputer(
         val lineHeight = lineHeight()
         val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
         val (emphasisStyle, emphasisString) = textEmphasis()
+        val borderSpacing = computedBorderSpacing()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             color = color,
@@ -139,6 +140,11 @@ internal class CssStyleComputer(
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
             boxDecorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak),
             webkitBoxDecorationBreak = boxDecorationBreak(WebkitBoxDecorationBreak, inherited.webkitBoxDecorationBreak),
+            borderCollapse = computed(BorderCollapse, inherited.borderCollapse, CssBorderCollapse.Separate),
+            borderSpacing = borderSpacing,
+            tableLayout = computed(TableLayout, inherited.tableLayout, CssTableLayout.Auto),
+            captionSide = computed(CaptionSide, inherited.captionSide, CssCaptionSide.Top),
+            emptyCells = computed(EmptyCells, inherited.emptyCells, CssEmptyCells.Show),
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)
@@ -207,6 +213,19 @@ internal class CssStyleComputer(
             spec != null -> spec.resolve(axes.vertical && textOrientation != CssTextOrientation.Sideways) to spec.custom
             declaration.inherits(TextEmphasisStyle) -> inherited.textEmphasisStyle to inherited.textEmphasisString
             else -> CssTextEmphasisStyle.None to null
+        }
+    }
+
+    private fun computedBorderSpacing(): CssBorderSpacing {
+        val declaration = cascade.winner(BorderSpacing)
+        val spec = declaration?.value as? CssBorderSpacingSpec
+        return when {
+            spec != null -> CssBorderSpacing(
+                spec.horizontal.length(fontSize, rootFont),
+                spec.vertical.length(fontSize, rootFont),
+            )
+            declaration.inherits(BorderSpacing) -> inherited.borderSpacing
+            else -> CssBorderSpacing()
         }
     }
 

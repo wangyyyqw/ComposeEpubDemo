@@ -9,6 +9,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
+    BorderCollapse(true), BorderSpacing(true), TableLayout, CaptionSide(true), EmptyCells(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
@@ -124,14 +125,57 @@ internal fun cssContent(value: String): List<CssContentPart>? = buildList {
 
 internal fun cssDisplay(value: String): CssDisplay? = when (value.cssWords().joinToString(" ")) {
     "inline", "inline flow" -> CssDisplay.Inline
-    "block", "block flow", "flow-root", "block flow-root", "table-row", "table-row-group",
-    "table-header-group", "table-footer-group", "table-cell", "table-caption" -> CssDisplay.Block
+    "block", "block flow", "flow-root", "block flow-root" -> CssDisplay.Block
     "none" -> CssDisplay.None
     "inline-block", "inline flow-root" -> CssDisplay.InlineBlock
     "list-item", "block list-item", "list-item block" -> CssDisplay.ListItem
     "table", "block table", "inline-table" -> CssDisplay.Table
     "flex", "block flex", "inline-flex", "inline flex" -> CssDisplay.Flex
+    "table-row-group" -> CssDisplay.TableRowGroup
+    "table-header-group" -> CssDisplay.TableHeaderGroup
+    "table-footer-group" -> CssDisplay.TableFooterGroup
+    "table-row" -> CssDisplay.TableRow
+    "table-cell" -> CssDisplay.TableCell
+    "table-caption" -> CssDisplay.TableCaption
     else -> null
+}
+
+internal fun cssBorderCollapse(value: String): CssBorderCollapse? = when (value) {
+    "separate" -> CssBorderCollapse.Separate
+    "collapse" -> CssBorderCollapse.Collapse
+    else -> null
+}
+
+internal fun cssTableLayout(value: String): CssTableLayout? = when (value) {
+    "auto" -> CssTableLayout.Auto
+    "fixed" -> CssTableLayout.Fixed
+    else -> null
+}
+
+internal fun cssCaptionSide(value: String): CssCaptionSide? = when (value) {
+    "top" -> CssCaptionSide.Top
+    "bottom" -> CssCaptionSide.Bottom
+    else -> null
+}
+
+internal fun cssEmptyCells(value: String): CssEmptyCells? = when (value) {
+    "show" -> CssEmptyCells.Show
+    "hide" -> CssEmptyCells.Hide
+    else -> null
+}
+
+internal data class CssBorderSpacingSpec(val horizontal: CssMeasure, val vertical: CssMeasure)
+
+/** 一个值同时作用于横纵轴；两个值依次为水平、垂直，均不得为负或百分比。 */
+internal fun cssBorderSpacing(value: String): CssBorderSpacingSpec? {
+    val words = value.cssWords()
+    if (words.size !in 1..2) return null
+    fun length(word: String): CssMeasure? = cssMeasure(word)?.takeIf {
+        it.value >= 0f && it.unit != CssUnit.Percent && it.unit != CssUnit.Number
+    }
+    val horizontal = length(words[0]) ?: return null
+    val vertical = if (words.size == 2) length(words[1]) ?: return null else horizontal
+    return CssBorderSpacingSpec(horizontal, vertical)
 }
 
 internal fun cssWhiteSpace(value: String): CssWhiteSpace? = when (value) {

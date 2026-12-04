@@ -79,6 +79,10 @@ internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, 
     override fun consume(pages: PageComposer) = pages.image(node, image, box, endings)
 }
 
+internal class PreparedTable(val table: MeasuredTable, val box: FlowBox) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.table(table, box, endings)
+}
+
 private class PreparedBegin(val box: PreparedBox) : PreparedEvent {
     override fun consume(pages: PageComposer) = pages.beginBlock(box)
 }
@@ -175,6 +179,11 @@ internal class PreparedChapterFlow(
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box))
+    }
+
+    fun table(table: MeasuredTable, box: FlowBox) {
+        offset = table.endOffset
+        if (table.cells.isNotEmpty()) emitContent(PreparedTable(table, box))
     }
 
     private fun emitContent(event: PreparedContent) {
@@ -326,6 +335,17 @@ private class PreparedReferenceMeter {
     }
 
     private fun resources(event: PreparedEvent, delta: Int) {
+        if (event is PreparedTable) {
+            for (cell in event.table.cells) {
+                for (tableLine in cell.lines) {
+                    layout(tableLine.line.textLayout, delta)
+                    tableLine.line.verticalGlyphs.forEach { layout(it.layout, delta) }
+                    tableLine.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
+                    tableLine.images.forEach { image -> image.bitmap?.let { bitmap(it, delta) } }
+                }
+            }
+            return
+        }
         val lines = when (event) {
             is PreparedLine -> listOf(event.measured)
             is PreparedVertical -> event.measured.initialColumns
@@ -354,6 +374,9 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedLine -> measured.preparedBytes()
     is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
+    is PreparedTable -> 512L + table.cells.sumOf { cell ->
+        128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
+    }
     is PreparedGroup -> 48L + events.size * 8L
     else -> 64L
 }

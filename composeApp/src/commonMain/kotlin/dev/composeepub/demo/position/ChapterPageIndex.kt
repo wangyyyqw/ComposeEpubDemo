@@ -116,7 +116,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
 private data class PageSourceAnchor(val pageIndex: Int, val start: DocumentPoint, val end: DocumentPoint)
 
 private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
-    for (line in lines) {
+    for (line in lines + tableLines) {
         checkCancellation()
         for (run in line.sourceRuns) {
             checkCancellation()
