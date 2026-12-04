@@ -50,7 +50,8 @@ internal class CaptureFonts(directory: File) {
             "glyphProbe" to mapOf("status" to "unsupported", "minimumSdk" to 31),
         )
         return adapter + mapOf("requestPolicyProbe" to verifyFrozenFontRequests(),
-            "productionBookFontsProbe" to productionBookFontsProbe(context, faces))
+            "productionBookFontsProbe" to productionBookFontsProbe(context, faces),
+            "genericTailCompanionProbe" to genericTailCompanionProbe(context, faces))
     }
 
     private fun effectiveChain(names: List<String>): List<String> = if (native == null) {
