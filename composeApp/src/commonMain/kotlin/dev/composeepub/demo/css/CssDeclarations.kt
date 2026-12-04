@@ -389,7 +389,19 @@ private fun parseBackground(value: String): ParsedBackground? {
             else -> return null
         }
     }
-    val size = slash.getOrNull(1)?.let { parseBackgroundSizeWords(it.cssWords()) } ?: CssBackgroundSize.Auto
+    val sizeWords = mutableListOf<String>()
+    for (token in slash.getOrNull(1)?.cssWords().orEmpty()) {
+        val lowerToken = token.lowercase()
+        val parsedRepeat = parseBackgroundRepeat(lowerToken)
+        if (parsedRepeat != null) {
+            if (repeat != null) return null
+            repeat = parsedRepeat
+        } else {
+            sizeWords += lowerToken
+        }
+    }
+    val size = if (sizeWords.isEmpty()) CssBackgroundSize.Auto
+    else parseBackgroundSizeWords(sizeWords) ?: return null
     val position = parseBackgroundPositionWords(positionWords) ?: CssBackgroundPosition()
     val image: Any = when {
         url != null && gradient != null -> return null

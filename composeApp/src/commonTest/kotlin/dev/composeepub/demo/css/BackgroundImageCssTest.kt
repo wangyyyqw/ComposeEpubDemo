@@ -36,6 +36,18 @@ class BackgroundImageCssTest {
     }
 
     @Test
+    fun `background 简写允许尺寸后跟重复关键字`() {
+        val style = styled(
+            ".box { background: #ffffff url(bg.png) center / cover no-repeat }",
+        ).find("div").style
+        assertEquals("bg.png", style.backgroundImageUrl)
+        assertEquals(CssBackgroundRepeat.NoRepeat, style.backgroundRepeat)
+        assertEquals(CssBackgroundSize.Cover, style.backgroundSize)
+        assertEquals(50f, style.backgroundPosition.x.value)
+        assertEquals(50f, style.backgroundPosition.y.value)
+    }
+
+    @Test
     fun `background-repeat 与 background-size 长属性`() {
         val style = styled(
             ".box { background-image: url(a.png); background-repeat: repeat-x; " +
