@@ -15,8 +15,8 @@ import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.max
 
 /**
- * 横向 Flex 的子项按行分配宽度后复用表格格位绘制载荷。
- * 首版只处理直接元素子项、row/row-reverse 与 nowrap/wrap；column 回退普通块流。
+ * Flex 子项测量后复用表格格位绘制载荷。
+ * 横向按行分配宽度与换行；纵向按主轴高度分配并在交叉轴对齐。
  */
 internal class FlexLayout(
     private val paragraphs: ParagraphLayout,
@@ -25,15 +25,20 @@ internal class FlexLayout(
 ) {
     fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
-        if (style.flexDirection != CssFlexDirection.Row &&
-            style.flexDirection != CssFlexDirection.RowReverse
-        ) {
-            return null
-        }
         // 直接文本没有匿名 Flex 子项；回退普通块流，避免静默丢失原文。
         if (element.children.any { it is dev.composeepub.demo.css.StyledText && it.text.isNotBlank() }) {
             return null
         }
+        return when (style.flexDirection) {
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, startOffset)
+            CssFlexDirection.Column -> measureColumn(element, box, startOffset)
+            // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
+            CssFlexDirection.ColumnReverse -> null
+        }
+    }
+
+    private fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+        val style = element.style
         val nodes = element.children.filterIsInstance<StyledElement>()
             .filter { it.style.display != dev.composeepub.demo.css.CssDisplay.None && it.source != dev.composeepub.demo.css.StyledElementSource.Before && it.source != dev.composeepub.demo.css.StyledElementSource.After }
         if (nodes.isEmpty()) return null
@@ -151,9 +156,157 @@ internal class FlexLayout(
         }
         return MeasuredTable(
             tableElement, box.width, layoutHeight,
-            listOf(0f), rowTops + rowEnd,
+            listOf(0f), listOf(0f) + rowTops.drop(1) + rowEnd,
             rowHeights, rowsMeasured, cells, null, 0, 0f, startOffset, offset,
         )
+    }
+
+    private fun measureColumn(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+        val style = element.style
+        val nodes = element.children.filterIsInstance<StyledElement>()
+            .filter {
+                it.style.display != dev.composeepub.demo.css.CssDisplay.None &&
+                    it.source != dev.composeepub.demo.css.StyledElementSource.Before &&
+                    it.source != dev.composeepub.demo.css.StyledElementSource.After
+            }
+        if (nodes.isEmpty()) return null
+        var offset = startOffset
+        val items = nodes.map { item ->
+            checkCancellation()
+            val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
+                .build(item, box)
+            offset = content.endOffset
+            val widths = content.paragraphs.fold(0f to 0f) { acc, paragraph ->
+                val intrinsic = paragraphs.intrinsicWidths(paragraph.paragraph, paragraph.style)
+                max(acc.first, intrinsic.minimum) to max(acc.second, intrinsic.maximum)
+            }
+            FlexItem(item, content, widths.second, measureInsets(item.style, box.width), box.width, box.height)
+        }
+        val gap = style.rowGap.coerceAtLeast(0f)
+        val widths = items.map { item -> columnItemWidth(item, style, box.width) }
+        val measuredHeights = items.mapIndexed { index, item ->
+            measureFlexCellContent(item.content, widths[index], paragraphs, checkCancellation).height
+        }.toMutableList()
+        val outerHeights = items.indices.map { index ->
+            val basis = flexBasisHeight(items[index])
+            val contentHeight = items[index].element.style.resolveBoxHeight(
+                items[index].containerWidth, measuredHeights[index], items[index].containerHeight,
+            )
+            (basis ?: contentHeight) + items[index].inset.top + items[index].inset.bottom +
+                items[index].marginTop + items[index].marginBottom
+        }.toMutableList()
+        val naturalHeight = outerHeights.sumOf { it.toDouble() }.toFloat() + gap * (items.size - 1).coerceAtLeast(0)
+        // 页面根 body 的纵向 flex 使用页高作为可用主轴，复刻封面类居中布局。
+        val declaredHeight = if (element.tag == "body" || element.tag == "html") box.height
+        else style.resolveBoxHeight(box.width, naturalHeight, box.height)
+        val layoutHeight = maxOf(naturalHeight, declaredHeight)
+        val free = layoutHeight - naturalHeight
+        if (free > 0f) {
+            val grow = items.sumOf { it.element.style.flexGrow.toDouble() }.toFloat()
+            if (grow > 0f) {
+                for (index in outerHeights.indices) {
+                    outerHeights[index] += free * items[index].element.style.flexGrow / grow
+                }
+            }
+        } else if (free < 0f) {
+            val shrinkTotal = items.indices.sumOf {
+                (items[it].element.style.flexShrink * outerHeights[it]).toDouble()
+            }.toFloat()
+            if (shrinkTotal > 0f) {
+                for (index in outerHeights.indices) {
+                    outerHeights[index] = (outerHeights[index] +
+                        free * (items[index].element.style.flexShrink * outerHeights[index]) / shrinkTotal)
+                        .coerceAtLeast(0f)
+                }
+            }
+        }
+        val distribution = mainDistribution(style.justifyContent, max(0f, layoutHeight - outerHeights.sum()), items.size)
+        val ordered = if (style.flexDirection == CssFlexDirection.ColumnReverse) {
+            items.indices.reversed().toList()
+        } else {
+            items.indices.toList()
+        }
+        val tops = mutableMapOf<Int, Float>()
+        var cursor = distribution.first
+        for (index in ordered) {
+            checkCancellation()
+            tops[index] = cursor
+            cursor += outerHeights[index] + gap + distribution.second
+        }
+        val cells = mutableListOf<MeasuredTableCell>()
+        val rowTops = mutableListOf<Float>()
+        for (index in items.indices) {
+            checkCancellation()
+            val item = items[index]
+            val width = widths[index]
+            val top = tops.getValue(index)
+            rowTops += top
+            val outerWidth = width + item.inset.left + item.inset.right + item.marginLeft + item.marginRight
+            val left = when (style.alignItems) {
+                CssAlignItems.FlexEnd -> (box.width - item.marginRight - outerWidth + item.marginLeft)
+                CssAlignItems.Center -> ((box.width - outerWidth) / 2f + item.marginLeft)
+                else -> item.marginLeft
+            }.coerceAtLeast(0f)
+            val cellHeight = outerHeights[index] - item.marginTop - item.marginBottom
+            val rect = Rect(
+                left, top + item.marginTop,
+                left + width + item.inset.left + item.inset.right,
+                top + item.marginTop + cellHeight,
+            )
+            val lines = measureFlexCellContent(item.content, width, paragraphs, checkCancellation).lines.map { line ->
+                TableCellLine(
+                    line.line.translated(androidx.compose.ui.geometry.Offset(
+                        rect.left + item.inset.left,
+                        rect.top + item.inset.top,
+                    )),
+                    line.images.map { image ->
+                        image.copy(rect = image.rect.translate(androidx.compose.ui.geometry.Offset(
+                            rect.left + item.inset.left,
+                            rect.top + item.inset.top,
+                        )))
+                    },
+                    line.sourceText,
+                )
+            }
+            cells += MeasuredTableCell(
+                index, 0, 1, 1, rect, item.element.style,
+                lines, item.content.startOffset, item.content.endOffset, item.content.paragraphs.isEmpty(),
+            )
+        }
+        val paintStyle = style.copy(backgroundColor = null, border = CssBorders(), margin = CssInsets())
+        val tableElement = element.copy(style = paintStyle)
+        val rows = items.indices.map { index ->
+            MeasuredTableRow(paintStyle, rowTops[index], outerHeights[index])
+        }
+        return MeasuredTable(
+            tableElement, box.width, layoutHeight,
+            listOf(0f), listOf(0f) + rowTops.drop(1) + layoutHeight,
+            outerHeights, rows, cells, null, 0, 0f, startOffset, offset,
+        )
+    }
+
+    private fun columnItemWidth(item: FlexItem, style: CssStyle, container: Float): Float {
+        val css = item.element.style
+        val available = (container - item.marginLeft - item.marginRight -
+            item.inset.left - item.inset.right).coerceAtLeast(0f)
+        val width = when {
+            style.alignItems == CssAlignItems.Stretch -> available
+            css.width != null -> css.resolveBoxWidth(container)
+            else -> item.maxWidth
+        }
+        val minimum = css.minWidth?.resolve(container) ?: 0f
+        val maximum = css.maxWidth?.resolve(container) ?: Float.MAX_VALUE
+        return width.coerceIn(minimum, maximum)
+    }
+
+    private fun flexBasisHeight(item: FlexItem): Float? {
+        val basis = item.element.style.flexBasis?.resolve(item.containerHeight) ?: return null
+        val inset = item.inset.top + item.inset.bottom
+        return if (item.element.style.boxSizing == dev.composeepub.demo.css.CssBoxSizing.BorderBox) {
+            (basis - inset).coerceAtLeast(0f)
+        } else {
+            basis
+        }
     }
 
     private fun flexRows(

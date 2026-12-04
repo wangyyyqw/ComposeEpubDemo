@@ -60,13 +60,55 @@ class FlexPaginationTest {
     @Test
     fun `flex-direction column 回退普通块流`() {
         val chapter = chapter(
-            ".row { display: flex; flex-direction: column }",
-            "A", "B",
+            ".row { display: flex; flex-direction: column; height: 200px; justify-content: space-between }" +
+                " .item { flex: none; height: 20px; background: #eee }",
+            "", "",
         )
         val page = pages(chapter).single()
-        val lines = page.lines.sortedBy { it.rect.top }
+        val boxes = page.backgrounds.sortedBy { it.rect.top }
+        assertEquals(2, boxes.size)
+        assertEquals(0f, boxes[0].rect.top, .01f)
+        assertEquals(180f, boxes[1].rect.top, .01f)
+        assertEquals("", page.sourceText)
+    }
+
+    @Test
+    fun `纵向 flex 支持交叉轴居中与反向顺序`() {
+        val center = chapter(
+            ".row { display: flex; flex-direction: column; align-items: center }" +
+                " .item { flex: none; width: 100px; height: 20px; background: #eee }",
+            "", "",
+        )
+        val centerPage = pages(center).single()
+        assertEquals(listOf(110f, 110f), centerPage.backgrounds.map { it.rect.left })
+        val reverse = chapter(
+            ".row { display: flex; flex-direction: column-reverse }" +
+                " .item { flex: none; height: 20px; background: #eee }",
+            "A", "B",
+        )
+        val reversePage = pages(reverse).single()
+        val lines = reversePage.lines.sortedBy { it.rect.top }
         assertEquals(2, lines.size)
         assertTrue(lines[0].rect.top < lines[1].rect.top)
+    }
+
+    @Test
+    fun `页面根纵向 flex 按页高居中`() {
+        val path = "OPS/flex.xhtml"
+        val items = listOf(
+            EpubElement("div", mapOf("class" to "item"), listOf(EpubText("A"))),
+            EpubElement("div", mapOf("class" to "item"), listOf(EpubText("B"))),
+        )
+        val body = EpubElement("body", emptyMap(), items)
+        val css = "html, body { margin: 0; padding: 0 }" +
+            " body { display: flex; flex-direction: column; justify-content: center }" +
+            " body { font-size: 16px; line-height: 20px } .item { flex: none; height: 20px }"
+        val chapter = EpubChapter(
+            0, path, EpubElement("html", emptyMap(), listOf(body)),
+            listOf(EpubStyleSheet(path, css)),
+        )
+        val page = pages(chapter).single()
+        assertEquals(130f, page.tableLines.first().rect.top, .01f)
         assertEquals("AB", page.sourceText)
     }
 
