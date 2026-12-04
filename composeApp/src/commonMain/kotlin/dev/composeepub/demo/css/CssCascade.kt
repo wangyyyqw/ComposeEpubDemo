@@ -127,6 +127,17 @@ internal class CssStyleComputer(
             visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),
             float = computed(FloatFlow, CssFloat.None, CssFloat.None),
             clear = computed(Clear, CssClear.None, CssClear.None),
+            flexDirection = computed(FlexDirection, CssFlexDirection.Row, CssFlexDirection.Row),
+            flexWrap = computed(FlexWrap, CssFlexWrap.NoWrap, CssFlexWrap.NoWrap),
+            justifyContent = computed(JustifyContent, CssJustifyContent.FlexStart, CssJustifyContent.FlexStart),
+            alignItems = computed(AlignItems, CssAlignItems.Stretch, CssAlignItems.Stretch),
+            alignContent = computed(AlignContent, CssAlignContent.Stretch, CssAlignContent.Stretch),
+            flexGrow = (computed(FlexGrow, inherited.flexGrow, 0f) as? Number)?.toFloat() ?: 0f,
+            flexShrink = (computed(FlexShrink, inherited.flexShrink, 1f) as? Number)?.toFloat() ?: 1f,
+            flexBasis = flexBasis(),
+            flexBasisContent = flexBasisContent(),
+            rowGap = gap(RowGap, inherited.rowGap),
+            columnGap = gap(ColumnGap, inherited.columnGap),
             wordSpacing = length(WordSpacing, parentLength = { CssLength(inherited.wordSpacing) })?.value ?: 0f,
             verticalAlign = computed(VerticalAlign, inherited.verticalAlign, CssVerticalAlign.Baseline),
             verticalAlignOffset = length(VerticalAlign, parentLength = { inherited.verticalAlignOffset }),
@@ -151,6 +162,26 @@ internal class CssStyleComputer(
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)
+    }
+
+    private fun flexBasis(): CssLength? {
+        val declaration = cascade.winner(FlexBasis)
+        if (declaration.inherits(FlexBasis)) return inherited.flexBasis
+        val basis = declaration?.value as? CssFlexBasis ?: return null
+        return basis.measure?.length(fontSize, rootFont)
+    }
+
+    private fun flexBasisContent(): Boolean {
+        val declaration = cascade.winner(FlexBasis)
+        if (declaration.inherits(FlexBasis)) return inherited.flexBasisContent
+        return (declaration?.value as? CssFlexBasis)?.content == true
+    }
+
+    private fun gap(property: CssProperty, inheritedValue: Float): Float {
+        val declaration = cascade.winner(property)
+        if (declaration.inherits(property)) return inheritedValue
+        val measure = declaration?.value as? CssMeasure ?: return 0f
+        return measure.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
     }
 
     private fun fontSize(root: Float): Float {

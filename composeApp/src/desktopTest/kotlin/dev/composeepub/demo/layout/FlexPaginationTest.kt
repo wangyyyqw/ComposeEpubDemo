@@ -1,0 +1,140 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.position.ChapterCfiIndex
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class FlexPaginationTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `横向 flex 三个等分项并排且原文连续`() {
+        val chapter = chapter(
+            ".row { display: flex; gap: 10px } .item { flex: 1 1 0; min-width: 0 }",
+            "A", "B", "C",
+        )
+        val page = pages(chapter).single()
+        assertEquals("ABC", page.sourceText)
+        assertEquals(listOf(0f, 110f, 220f), page.textSlices.map { it.origin.x })
+        assertEquals(3, page.tableLines.size)
+        val index = ChapterCfiIndex(chapter)
+        assertNotNull(index.resolve(assertNotNull(page.firstCfi)))
+        assertNotNull(index.resolve(assertNotNull(page.endCfi)))
+    }
+
+    @Test
+    fun `justify-content center 将固定宽项整体居中`() {
+        val chapter = chapter(
+            ".row { display: flex; justify-content: center } .item { flex: none; width: 50px }",
+            "A", "B",
+        )
+        val page = pages(chapter).single()
+        assertEquals(listOf(110f, 160f), page.textSlices.map { it.origin.x })
+        assertEquals("AB", page.sourceText)
+    }
+
+    @Test
+    fun `flex-wrap 在容器宽度不足时换行`() {
+        val chapter = chapter(
+            ".row { display: flex; flex-wrap: wrap; gap: 0 } .item { flex: none; width: 180px }",
+            "A", "B",
+        )
+        val page = pages(chapter).single()
+        val lines = page.textSlices.sortedBy { it.origin.y }
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].origin.y < lines[1].origin.y)
+        assertEquals("AB", page.sourceText)
+    }
+
+    @Test
+    fun `flex-direction column 回退普通块流`() {
+        val chapter = chapter(
+            ".row { display: flex; flex-direction: column }",
+            "A", "B",
+        )
+        val page = pages(chapter).single()
+        val lines = page.lines.sortedBy { it.rect.top }
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].rect.top < lines[1].rect.top)
+        assertEquals("AB", page.sourceText)
+    }
+
+    @Test
+    fun `容器高度参与交叉轴居中与 stretch`() {
+        val chapter = chapterWithItems(
+            ".row { display: flex; height: 60px; justify-content: center; align-items: center }" +
+                " .a { flex: none; width: 36px; height: 16px; border: 2px solid #000; background: #eee }" +
+                " .b { flex: none; width: 66px; height: 26px; border: 2px solid #000; background: #eee }",
+            EpubElement("div", mapOf("class" to "item a"), emptyList()),
+            EpubElement("div", mapOf("class" to "item b"), emptyList()),
+        )
+        val page = pages(chapter).single()
+        val boxes = page.backgrounds.sortedBy { it.rect.left }
+        assertEquals(2, boxes.size)
+        assertEquals(105f, boxes[0].rect.left, .01f)
+        assertEquals(145f, boxes[1].rect.left, .01f)
+        assertEquals(20f, boxes[0].rect.top, .01f)
+        assertEquals(15f, boxes[1].rect.top, .01f)
+    }
+
+    @Test
+    fun `flex-wrap 的 align-content 在容器余高内分布行`() {
+        val chapter = chapterWithItems(
+            ".row { display: flex; flex-wrap: wrap; align-content: space-between;" +
+                " width: 242px; height: 162px; gap: 10px 12px }" +
+                " .item { flex: none; width: 110px; height: 40px; box-sizing: border-box; background: #eee }",
+            *Array(5) { EpubElement("div", mapOf("class" to "item"), emptyList()) },
+        )
+        val page = pages(chapter).single()
+        val tops = page.backgrounds.map { it.rect.top }.distinct().sorted()
+        assertEquals(3, tops.size)
+        assertEquals(0f, tops[0], .01f)
+        assertEquals(61f, tops[1], .01f)
+        assertEquals(122f, tops[2], .01f)
+    }
+
+    @Test
+    fun `flex 子项内的标题与段落都进入正式格位`() {
+        val card = EpubElement("div", mapOf("class" to "card"), listOf(
+            EpubElement("h2", emptyMap(), listOf(EpubText("甲"))),
+            EpubElement("p", emptyMap(), listOf(EpubText("第一张卡片正文"))),
+        ))
+        val chapter = chapterWithItems(
+            ".card { flex: 1 1 0; min-width: 0; padding: 12px; background: #eef3f8 }" +
+                " h2 { font-size: 18px; margin: 0 0 8px } p { margin: 0 }",
+            card,
+        )
+        val page = pages(chapter).single()
+        assertEquals("甲第一张卡片正文", page.sourceText)
+        assertEquals(2, page.textSlices.size)
+        assertTrue(page.textSlices[0].origin.y < page.textSlices[1].origin.y)
+    }
+
+    private fun pages(chapter: EpubChapter): List<ReaderPage> =
+        paginateChapter(chapter, styleChapter(chapter), 320, 300, measurer, trimTextEdges = false)
+
+    private fun chapter(css: String, vararg texts: String): EpubChapter {
+        val items = texts.map { EpubElement("div", mapOf("class" to "item"), listOf(EpubText(it))) }
+        return chapterWithItems(css, *items.toTypedArray())
+    }
+
+    private fun chapterWithItems(css: String, vararg items: EpubNode): EpubChapter {
+        val path = "OPS/flex.xhtml"
+        val row = EpubElement("div", mapOf("class" to "row"), items.toList())
+        val body = EpubElement("body", emptyMap(), listOf(row))
+        val base = "html, body { margin: 0; padding: 0 } body { font-size: 16px; line-height: 20px } div { margin: 0 }"
+        return EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(body)),
+            listOf(EpubStyleSheet(path, base + css)))
+    }
+}

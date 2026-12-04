@@ -71,6 +71,36 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
         return listOf(CssDeclaration(longhand, parsed, important))
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
+    if (name == "flex") {
+        val (grow, shrink, basis) = cssFlexShorthand(value) ?: return emptyList()
+        return listOf(
+            CssDeclaration(FlexGrow, grow, important),
+            CssDeclaration(FlexShrink, shrink, important),
+            CssDeclaration(FlexBasis, basis, important),
+        )
+    }
+    if (name == "flex-flow") {
+        val words = value.cssWords()
+        if (words.isEmpty() || words.size > 2) return emptyList()
+        var direction: CssFlexDirection? = null
+        var wrap: CssFlexWrap? = null
+        for (word in words) {
+            cssFlexDirection(word)?.let { if (direction != null) return emptyList(); direction = it }
+            cssFlexWrap(word)?.let { if (wrap != null) return emptyList(); wrap = it }
+        }
+        if (direction == null && wrap == null) return emptyList()
+        return buildList {
+            direction?.let { add(CssDeclaration(FlexDirection, it, important)) }
+            wrap?.let { add(CssDeclaration(FlexWrap, it, important)) }
+        }
+    }
+    if (name == "gap") {
+        val values = parseBox(listOf(RowGap, ColumnGap), lower) ?: return emptyList()
+        return listOf(
+            CssDeclaration(RowGap, values[0], important),
+            CssDeclaration(ColumnGap, values[1], important),
+        )
+    }
     val properties = BOXES[name] ?: when (name) {
         "font" -> FONT
         "background" -> listOf(BackgroundColor)
@@ -101,6 +131,14 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     InitialLetter -> cssInitialLetter(lower)
+    FlexDirection -> cssFlexDirection(lower)
+    FlexWrap -> cssFlexWrap(lower)
+    JustifyContent -> cssJustifyContent(lower)
+    AlignItems -> cssAlignItems(lower)
+    AlignContent -> cssAlignContent(lower)
+    FlexGrow, FlexShrink -> cssFlexFactor(lower)
+    FlexBasis -> cssFlexBasis(lower)
+    RowGap, ColumnGap -> parseSpacing(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)

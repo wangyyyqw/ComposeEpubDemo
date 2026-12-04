@@ -46,6 +46,7 @@ internal class TableCellContentBuilder(
     private val images: ChapterImages,
     private val layout: ParagraphLayout,
     private val checkCancellation: () -> Unit,
+    private val blockAtRoot: Boolean = true,
 ) {
     private val paragraphs = mutableListOf<TableCellParagraph>()
     private var current: InlineContent? = null
@@ -100,7 +101,7 @@ internal class TableCellContentBuilder(
             node.tag in setOf("rt", "rtc", "rp") -> visitRuby(
                 node, style, background, inlineDepth, box, paragraphStyle,
             )
-            !style.display.inlineForTable(inlineDepth) -> {
+            !style.display.inlineForTable(inlineDepth, blockAtRoot) -> {
                 flush()
                 visitBlock(node, style, box)
             }
@@ -190,9 +191,9 @@ internal class TableCellContentBuilder(
     }
 }
 
-private fun CssDisplay.inlineForTable(inlineDepth: Int): Boolean = when (this) {
+private fun CssDisplay.inlineForTable(inlineDepth: Int, blockAtRoot: Boolean): Boolean = when (this) {
     CssDisplay.Inline, CssDisplay.InlineBlock -> true
-    CssDisplay.Block -> inlineDepth == 0
+    CssDisplay.Block -> blockAtRoot && inlineDepth == 0
     else -> false
 }
 

@@ -45,6 +45,18 @@ data class CssStyle(
     val visibility: CssVisibility = CssVisibility.Visible,
     val float: CssFloat = CssFloat.None,
     val clear: CssClear = CssClear.None,
+    val flexDirection: CssFlexDirection = CssFlexDirection.Row,
+    val flexWrap: CssFlexWrap = CssFlexWrap.NoWrap,
+    val justifyContent: CssJustifyContent = CssJustifyContent.FlexStart,
+    val alignItems: CssAlignItems = CssAlignItems.Stretch,
+    val alignContent: CssAlignContent = CssAlignContent.Stretch,
+    val flexGrow: Float = 0f,
+    val flexShrink: Float = 1f,
+    /** 已解算的 flex-basis；null 表示 auto。 */
+    val flexBasis: CssLength? = null,
+    val flexBasisContent: Boolean = false,
+    val rowGap: Float = 0f,
+    val columnGap: Float = 0f,
     /** 已求解的额外词间距，单位为 CSS px，可为负数。 */
     val wordSpacing: Float = 0f,
     val verticalAlign: CssVerticalAlign = CssVerticalAlign.Baseline,

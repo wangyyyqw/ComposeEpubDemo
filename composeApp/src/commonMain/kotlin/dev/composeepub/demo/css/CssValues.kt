@@ -7,6 +7,8 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     FloatFlow, Clear, InitialLetter,
+    FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
+    FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
@@ -31,6 +33,104 @@ internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, 
 enum class CssFloat { None, Left, Right }
 
 enum class CssClear { None, Left, Right, Both }
+
+enum class CssFlexDirection { Row, RowReverse, Column, ColumnReverse }
+
+enum class CssFlexWrap { NoWrap, Wrap, WrapReverse }
+
+enum class CssJustifyContent { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly }
+
+enum class CssAlignItems { Stretch, FlexStart, FlexEnd, Center, Baseline }
+
+enum class CssAlignContent { Stretch, FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly }
+
+internal fun cssFlexDirection(value: String): CssFlexDirection? = when (value.trim().lowercase()) {
+    "row" -> CssFlexDirection.Row
+    "row-reverse" -> CssFlexDirection.RowReverse
+    "column" -> CssFlexDirection.Column
+    "column-reverse" -> CssFlexDirection.ColumnReverse
+    else -> null
+}
+
+internal fun cssFlexWrap(value: String): CssFlexWrap? = when (value.trim().lowercase()) {
+    "nowrap" -> CssFlexWrap.NoWrap
+    "wrap" -> CssFlexWrap.Wrap
+    "wrap-reverse" -> CssFlexWrap.WrapReverse
+    else -> null
+}
+
+internal fun cssJustifyContent(value: String): CssJustifyContent? = when (value.trim().lowercase()) {
+    "flex-start", "start", "left" -> CssJustifyContent.FlexStart
+    "flex-end", "end", "right" -> CssJustifyContent.FlexEnd
+    "center" -> CssJustifyContent.Center
+    "space-between" -> CssJustifyContent.SpaceBetween
+    "space-around" -> CssJustifyContent.SpaceAround
+    "space-evenly" -> CssJustifyContent.SpaceEvenly
+    else -> null
+}
+
+internal fun cssAlignItems(value: String): CssAlignItems? = when (value.trim().lowercase()) {
+    "stretch", "normal" -> CssAlignItems.Stretch
+    "flex-start", "start", "self-start" -> CssAlignItems.FlexStart
+    "flex-end", "end", "self-end" -> CssAlignItems.FlexEnd
+    "center" -> CssAlignItems.Center
+    "baseline" -> CssAlignItems.Baseline
+    else -> null
+}
+
+internal fun cssAlignContent(value: String): CssAlignContent? = when (value.trim().lowercase()) {
+    "stretch", "normal" -> CssAlignContent.Stretch
+    "flex-start", "start" -> CssAlignContent.FlexStart
+    "flex-end", "end" -> CssAlignContent.FlexEnd
+    "center" -> CssAlignContent.Center
+    "space-between" -> CssAlignContent.SpaceBetween
+    "space-around" -> CssAlignContent.SpaceAround
+    "space-evenly" -> CssAlignContent.SpaceEvenly
+    else -> null
+}
+
+internal fun cssFlexFactor(value: String): Float? =
+    value.trim().toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+
+/** `flex-basis` 的 auto、content 与长度三态。 */
+internal data class CssFlexBasis(val measure: CssMeasure? = null, val content: Boolean = false)
+
+internal fun cssFlexBasis(value: String): CssFlexBasis? {
+    val token = value.trim().lowercase()
+    if (token == "auto") return CssFlexBasis()
+    if (token == "content") return CssFlexBasis(content = true)
+    return cssMeasure(token)?.let { CssFlexBasis(it) }
+}
+
+/** `flex` 简写展开为 grow／shrink／basis；返回 null 时丢弃整条声明。 */
+internal fun cssFlexShorthand(value: String): Triple<Float, Float, CssFlexBasis>? {
+    val words = value.cssWords()
+    if (words.isEmpty() || words.size > 3) return null
+    if (words.size == 1) {
+        when (words[0].lowercase()) {
+            "none" -> return Triple(0f, 0f, CssFlexBasis())
+            "auto" -> return Triple(1f, 1f, CssFlexBasis())
+            "initial" -> return Triple(0f, 1f, CssFlexBasis())
+        }
+    }
+    // 单值数字省略 basis 时取 0%；单值尺寸等价于 1 1 <basis>。
+    val first = cssFlexFactor(words[0])
+    if (words.size == 1) {
+        return first?.let { Triple(it, 1f, zeroBasis()) }
+            ?: cssFlexBasis(words[0])?.let { Triple(1f, 1f, it) }
+    }
+    val grow = first ?: return null
+    val second = cssFlexFactor(words[1])
+    if (words.size == 2) {
+        return second?.let { Triple(grow, it, zeroBasis()) }
+            ?: cssFlexBasis(words[1])?.let { Triple(grow, 1f, it) }
+    }
+    val shrink = second ?: return null
+    val basis = cssFlexBasis(words[2]) ?: return null
+    return Triple(grow, shrink, basis)
+}
+
+private fun zeroBasis(): CssFlexBasis = CssFlexBasis(cssMeasure("0%"))
 
 internal fun cssFloat(value: String): CssFloat? = when (value.trim().lowercase()) {
     "none" -> CssFloat.None
