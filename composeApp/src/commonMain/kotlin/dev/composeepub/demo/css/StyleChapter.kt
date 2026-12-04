@@ -62,7 +62,7 @@ internal fun prepareChapterStylesWithCancellation(
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, checkCancellation)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter.path, checkCancellation)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces)
@@ -72,6 +72,7 @@ private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
+    private val chapterPath: String,
     private val checkCancellation: () -> Unit,
 ) {
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
@@ -98,7 +99,7 @@ private class ChapterStyler(
         val inline = context.element.attributes["style"]
         if (!inline.isNullOrBlank()) {
             checkCancellation()
-            val declarations = parseCssDeclarations(CssCursor(inline).withoutComments())
+            val declarations = parseCssDeclarations(CssCursor(inline).withoutComments(), basePath = chapterPath)
             checkCancellation()
             cascade.add(declarations, CssOrigin.Inline)
         }

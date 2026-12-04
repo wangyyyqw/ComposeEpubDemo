@@ -20,10 +20,14 @@ internal fun rawCssDeclarations(source: String, checkCancellation: () -> Unit = 
     }
 }
 
-internal fun parseCssDeclarations(source: String, checkCancellation: () -> Unit = {}): List<CssDeclaration> =
+internal fun parseCssDeclarations(
+    source: String,
+    checkCancellation: () -> Unit = {},
+    basePath: String? = null,
+): List<CssDeclaration> =
     rawCssDeclarations(source, checkCancellation).flatMap {
         checkCancellation()
-        val expanded = expandDeclaration(it.name, it.value, it.important)
+        val expanded = expandDeclaration(it.name, it.value, it.important, basePath)
         checkCancellation()
         expanded
     }
@@ -31,8 +35,11 @@ internal fun parseCssDeclarations(source: String, checkCancellation: () -> Unit 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
     (if (property == WebkitBoxDecorationBreak) "-" else "") +
         property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
-} + mapOf("float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
-    "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent)
+} + mapOf(
+    "float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
+    "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent,
+    "border-image-source" to BorderImage,
+)
 
 private val GLOBAL_KEYWORDS = mapOf(
     "inherit" to CssKeyword.Inherit, "initial" to CssKeyword.Initial,
@@ -52,7 +59,12 @@ private val FONT = listOf(FontStyle, FontWeight, FontSize, LineHeight, FontFamil
 private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor)
 private val EMPHASIS = listOf(TextEmphasisStyle, TextEmphasisColor)
 
-private fun expandDeclaration(name: String, value: String, important: Boolean): List<CssDeclaration> {
+private fun expandDeclaration(
+    name: String,
+    value: String,
+    important: Boolean,
+    basePath: String? = null,
+): List<CssDeclaration> {
     val lower = value.lowercase()
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
@@ -67,7 +79,7 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
             }
             return listOf(CssDeclaration(longhand, parsed, important))
         }
-        val parsed = keyword ?: parseLonghand(longhand, value, lower) ?: return emptyList()
+        val parsed = keyword ?: parseLonghand(longhand, value, lower, basePath) ?: return emptyList()
         return listOf(CssDeclaration(longhand, parsed, important))
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
@@ -161,7 +173,12 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
     return properties.zip(values) { property, parsed -> CssDeclaration(property, parsed, important) }
 }
 
-private fun parseLonghand(property: CssProperty, value: String, lower: String): Any? = when (property) {
+private fun parseLonghand(
+    property: CssProperty,
+    value: String,
+    lower: String,
+    basePath: String? = null,
+): Any? = when (property) {
     Display -> cssDisplay(lower)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value)
@@ -227,6 +244,7 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
         "normal", "none" -> CssKeyword.None
         else -> cssContent(value)
     }
+    BorderImage -> if (lower == "none") CssKeyword.None else cssBorderImage(value, basePath)
     in BorderTopWidth..BorderInlineEndColor -> parseBorderLonghand(property, lower)
     else -> parseBoxLength(property, lower)
 }

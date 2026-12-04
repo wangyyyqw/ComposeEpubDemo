@@ -153,6 +153,7 @@ private class ChapterFlow(
             style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
             images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
+            images.borderImage(style)?.takeIf { visible },
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {

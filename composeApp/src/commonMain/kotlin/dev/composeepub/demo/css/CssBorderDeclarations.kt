@@ -1,5 +1,6 @@
 package dev.composeepub.demo.css
 
+import dev.composeepub.demo.epub.resolveEpubPath
 import dev.composeepub.demo.css.CssProperty.*
 
 internal val BORDER_WIDTHS = listOf(BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth)
@@ -28,6 +29,82 @@ private fun borderWidth(value: String): CssMeasure? = when (value) {
 }
 
 internal fun parseColumnRuleWidth(value: String): CssMeasure? = borderWidth(value)
+
+/**
+ * 解析 `border-image` / `border-image-source` 简写（冻结引擎语义）。
+ *
+ * 支持 `url(...) [<n>|<n>%]{1,4} [/ <border-width>] [stretch|repeat|round|space]
+ * [fill]`；长属性不单独解析。缺 url 或切割量时返回 null。`/ border-width`
+ * 之后的值只用于识别 repeat/fill，不改变边框宽度。
+ */
+internal fun cssBorderImage(value: String, basePath: String?): CssBorderImage? {
+    val text = value.trim()
+    if (text.isEmpty() || text.equals("none", ignoreCase = true) || text.equals("initial", ignoreCase = true)) return null
+    if (text.equals("inherit", ignoreCase = true) || text.equals("unset", ignoreCase = true) ||
+        text.equals("revert", ignoreCase = true)
+    ) return null
+    val urlMatch = Regex(
+        """url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""",
+        RegexOption.IGNORE_CASE,
+    ).find(text) ?: return null
+    val rawUrl = (1..3).map { urlMatch.groupValues[it] }.firstOrNull(String::isNotEmpty)?.trim()
+        ?.takeIf(String::isNotEmpty) ?: return null
+    val url = absolutizeBorderImageUrl(rawUrl, basePath)
+    val rest = text.replaceRange(urlMatch.range, " ")
+    val tokens = rest.replace("/", " / ").split(Regex("\\s+")).filter(String::isNotEmpty).map(String::lowercase)
+    var fill = false
+    var repeat = CssBorderImageRepeat.Stretch
+    val sliceTokens = mutableListOf<String>()
+    var inSlice = true
+    for (token in tokens) {
+        if (token == "/") {
+            inSlice = false
+            continue
+        }
+        when (token) {
+            "fill" -> fill = true
+            "stretch" -> repeat = CssBorderImageRepeat.Stretch
+            "repeat" -> repeat = CssBorderImageRepeat.Repeat
+            "round" -> repeat = CssBorderImageRepeat.Round
+            "space" -> repeat = CssBorderImageRepeat.Space
+            else -> if (inSlice) sliceTokens += token
+        }
+    }
+    if (sliceTokens.isEmpty()) return null
+    val percent = sliceTokens.first().endsWith("%")
+    fun parse(token: String): Float {
+        val number = token.removeSuffix("%").toFloatOrNull() ?: return 1f
+        return if (percent) (number / 100f).coerceIn(0f, 1f) else number
+    }
+    val expanded = expandFour(sliceTokens)
+    val slices = List(4) { parse(expanded[it]) }
+    return CssBorderImage(
+        url = url,
+        sliceTop = slices[0],
+        sliceRight = slices[1],
+        sliceBottom = slices[2],
+        sliceLeft = slices[3],
+        slicePercent = percent,
+        repeat = repeat,
+        fill = fill,
+    )
+}
+
+private fun expandFour(values: List<String>): List<String> = when (values.size) {
+    1 -> List(4) { values[0] }
+    2 -> listOf(values[0], values[1], values[0], values[1])
+    3 -> listOf(values[0], values[1], values[2], values[1])
+    else -> values.take(4)
+}
+
+/** 保留 data/远程地址；包内相对地址按 CSS 表所在目录解算并标记为包内绝对路径。 */
+private fun absolutizeBorderImageUrl(raw: String, basePath: String?): String {
+    val lower = raw.lowercase()
+    if (lower.startsWith("data:") || lower.startsWith("http://") || lower.startsWith("https://")) return raw
+    val base = basePath ?: return raw
+    val resolved = resolveEpubPath(base, raw) ?: return raw
+    return "/$resolved"
+}
 
 /** `column-rule` 简写：省略项回到 medium／none／currentColor；none 只关闭线型。 */
 internal fun cssColumnRule(value: String): Triple<Any, Any, Any>? {

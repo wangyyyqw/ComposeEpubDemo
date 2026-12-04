@@ -3,20 +3,45 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import dev.composeepub.demo.css.CssBorderSide
+import dev.composeepub.demo.css.CssBorderImage
+import dev.composeepub.demo.css.CssBorderImageRepeat
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
+import kotlin.math.ceil
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** 保留真实首末身份；clone 的续页上下边与分页占位共用同一矩形。 */
-internal data class ReaderBorder(val sides: CssBorders, val rect: Rect, val starts: Boolean, val ends: Boolean, val clone: Boolean = false)
+internal data class ReaderBorder(
+    val sides: CssBorders,
+    val rect: Rect,
+    val starts: Boolean,
+    val ends: Boolean,
+    val clone: Boolean = false,
+    val borderImage: ReaderBorderImage? = null,
+)
+
+/** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
+internal data class ReaderBorderImage(val spec: CssBorderImage, val bitmap: ImageBitmap?)
 
 internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
     val box = border.rect
     if (box.width <= 0f || box.height <= 0f) return
+    val borderImage = border.borderImage
+    if (borderImage != null) {
+        // 冻结引擎：边图只画完整块或 clone 续框；slice 跨页不画，也不回退普通边框。
+        val complete = border.clone || border.starts && border.ends
+        if (complete) borderImage.bitmap?.let { drawReaderBorderImage(borderImage.spec, it, box, border.sides) }
+        return
+    }
     val sides = border.sides
     val widths = listOf(
         if (border.starts || border.clone) sides.top.effectiveWidth else 0f, sides.right.effectiveWidth,
@@ -38,6 +63,182 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
             close()
         }
         clipPath(clip) { drawBorderSide(side, box, index) }
+    }
+}
+
+/** 画 `border-image` 九宫格：四角拉伸，四边 repeat/round/space 或 stretch，fill 补中心。 */
+private fun DrawScope.drawReaderBorderImage(
+    spec: CssBorderImage,
+    bitmap: ImageBitmap,
+    box: Rect,
+    sides: CssBorders,
+) {
+    val left = sides.left.effectiveWidth
+    val top = sides.top.effectiveWidth
+    val right = sides.right.effectiveWidth
+    val bottom = sides.bottom.effectiveWidth
+    if (left + right + top + bottom <= 0f) return
+    val imageWidth = bitmap.width.toFloat()
+    val imageHeight = bitmap.height.toFloat()
+    if (imageWidth <= 0f || imageHeight <= 0f) return
+    fun slice(value: Float, extent: Float) = if (spec.slicePercent) value * extent else value
+    val sliceLeft = slice(spec.sliceLeft, imageWidth).coerceIn(0f, imageWidth)
+    val sliceRight = slice(spec.sliceRight, imageWidth).coerceIn(0f, imageWidth)
+    val sliceTop = slice(spec.sliceTop, imageHeight).coerceIn(0f, imageHeight)
+    val sliceBottom = slice(spec.sliceBottom, imageHeight).coerceIn(0f, imageHeight)
+
+    // 四角：源图四角 → 边框四角。
+    drawImagePart(
+        bitmap,
+        Rect(0f, 0f, sliceLeft, sliceTop),
+        Rect(box.left, box.top, box.left + left, box.top + top),
+    )
+    drawImagePart(
+        bitmap,
+        Rect(imageWidth - sliceRight, 0f, imageWidth, sliceTop),
+        Rect(box.right - right, box.top, box.right, box.top + top),
+    )
+    drawImagePart(
+        bitmap,
+        Rect(0f, imageHeight - sliceBottom, sliceLeft, imageHeight),
+        Rect(box.left, box.bottom - bottom, box.left + left, box.bottom),
+    )
+    drawImagePart(
+        bitmap,
+        Rect(imageWidth - sliceRight, imageHeight - sliceBottom, imageWidth, imageHeight),
+        Rect(box.right - right, box.bottom - bottom, box.right, box.bottom),
+    )
+
+    val centerWidth = (imageWidth - sliceLeft - sliceRight).coerceAtLeast(0f)
+    val centerHeight = (imageHeight - sliceTop - sliceBottom).coerceAtLeast(0f)
+    val topSrc = Rect(sliceLeft, 0f, sliceLeft + centerWidth, sliceTop)
+    val bottomSrc = Rect(sliceLeft, imageHeight - sliceBottom, sliceLeft + centerWidth, imageHeight)
+    val leftSrc = Rect(0f, sliceTop, sliceLeft, sliceTop + centerHeight)
+    val rightSrc = Rect(imageWidth - sliceRight, sliceTop, imageWidth, sliceTop + centerHeight)
+
+    drawBorderImageEdge(
+        bitmap, topSrc,
+        Rect(box.left + left, box.top, box.right - right, box.top + top),
+        spec.repeat, horizontal = true,
+    )
+    drawBorderImageEdge(
+        bitmap, bottomSrc,
+        Rect(box.left + left, box.bottom - bottom, box.right - right, box.bottom),
+        spec.repeat, horizontal = true,
+    )
+    drawBorderImageEdge(
+        bitmap, leftSrc,
+        Rect(box.left, box.top + top, box.left + left, box.bottom - bottom),
+        spec.repeat, horizontal = false,
+    )
+    drawBorderImageEdge(
+        bitmap, rightSrc,
+        Rect(box.right - right, box.top + top, box.right, box.bottom - bottom),
+        spec.repeat, horizontal = false,
+    )
+
+    if (spec.fill && centerWidth > 0f && centerHeight > 0f) {
+        val dst = Rect(
+            box.left + left,
+            box.top + top,
+            box.right - right,
+            box.bottom - bottom,
+        )
+        val naturalWidth = if (left > 0f && sliceLeft > 0f) centerWidth * left / sliceLeft else centerWidth
+        val naturalHeight = if (top > 0f && sliceTop > 0f) centerHeight * top / sliceTop else centerHeight
+        drawBorderImageFill(
+            bitmap, Rect(sliceLeft, sliceTop, sliceLeft + centerWidth, sliceTop + centerHeight),
+            dst, spec.repeat, naturalWidth, naturalHeight,
+        )
+    }
+}
+
+private fun DrawScope.drawBorderImageEdge(
+    bitmap: ImageBitmap,
+    src: Rect,
+    dst: Rect,
+    repeat: CssBorderImageRepeat,
+    horizontal: Boolean,
+) {
+    if (src.width <= 0f || src.height <= 0f || dst.width <= 0f || dst.height <= 0f) return
+    if (repeat == CssBorderImageRepeat.Stretch) {
+        drawImagePart(bitmap, src, dst)
+        return
+    }
+    val natural = if (horizontal) src.width * dst.height / src.height else src.height * dst.width / src.width
+    val target = if (horizontal) dst.width else dst.height
+    if (natural <= 0f || target <= 0f) return
+    val count = if (repeat == CssBorderImageRepeat.Round) {
+        maxOf(1, (target / natural).roundToInt())
+    } else {
+        maxOf(1, ceil(target / natural).toInt())
+    }
+    val piece = target / count
+    clipRect(dst.left, dst.top, dst.right, dst.bottom) {
+        for (index in 0 until count) {
+            val part = if (horizontal) {
+                Rect(dst.left + piece * index, dst.top, dst.left + piece * (index + 1), dst.bottom)
+            } else {
+                Rect(dst.left, dst.top + piece * index, dst.right, dst.top + piece * (index + 1))
+            }
+            drawImagePart(bitmap, src, part)
+        }
+    }
+}
+
+private fun DrawScope.drawBorderImageFill(
+    bitmap: ImageBitmap,
+    src: Rect,
+    dst: Rect,
+    repeat: CssBorderImageRepeat,
+    naturalWidth: Float,
+    naturalHeight: Float,
+) {
+    if (src.width <= 0f || src.height <= 0f || dst.width <= 0f || dst.height <= 0f) return
+    if (repeat == CssBorderImageRepeat.Stretch) {
+        drawImagePart(bitmap, src, dst)
+        return
+    }
+    val countX = if (repeat == CssBorderImageRepeat.Round) {
+        maxOf(1, (dst.width / naturalWidth).roundToInt())
+    } else {
+        maxOf(1, ceil(dst.width / naturalWidth).toInt())
+    }
+    val countY = if (repeat == CssBorderImageRepeat.Round) {
+        maxOf(1, (dst.height / naturalHeight).roundToInt())
+    } else {
+        maxOf(1, ceil(dst.height / naturalHeight).toInt())
+    }
+    val pieceWidth = if (repeat == CssBorderImageRepeat.Round) dst.width / countX else naturalWidth
+    val pieceHeight = if (repeat == CssBorderImageRepeat.Round) dst.height / countY else naturalHeight
+    clipRect(dst.left, dst.top, dst.right, dst.bottom) {
+        for (y in 0 until countY) {
+            for (x in 0 until countX) {
+                drawImagePart(
+                    bitmap, src,
+                    Rect(
+                        dst.left + pieceWidth * x,
+                        dst.top + pieceHeight * y,
+                        dst.left + pieceWidth * (x + 1),
+                        dst.top + pieceHeight * (y + 1),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawImagePart(bitmap: ImageBitmap, src: Rect, dst: Rect) {
+    if (src.width <= 0f || src.height <= 0f || dst.width <= 0f || dst.height <= 0f) return
+    val scaleX = dst.width / src.width
+    val scaleY = dst.height / src.height
+    clipRect(dst.left, dst.top, dst.right, dst.bottom) {
+        withTransform({
+            translate(dst.left - src.left * scaleX, dst.top - src.top * scaleY)
+            scale(scaleX, scaleY, pivot = Offset.Zero)
+        }) {
+            drawImage(bitmap, filterQuality = FilterQuality.High)
+        }
     }
 }
 

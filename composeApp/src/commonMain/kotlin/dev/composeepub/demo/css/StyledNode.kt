@@ -84,6 +84,8 @@ data class CssStyle(
     val rubyPosition: CssRubyPosition = CssRubyPosition.Over,
     val rubyAlign: CssRubyAlign = CssRubyAlign.SpaceAround,
     val border: CssBorders = CssBorders(),
+    /** 九宫格边图；未声明为 null。绘制时替代普通边框色。 */
+    val borderImage: CssBorderImage? = null,
     val boxSizing: CssBoxSizing = CssBoxSizing.ContentBox,
     val minWidth: CssLength? = null,
     val maxWidth: CssLength? = null,

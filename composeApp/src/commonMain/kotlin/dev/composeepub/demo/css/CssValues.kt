@@ -27,6 +27,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BorderBlockStartStyle, BorderBlockEndStyle, BorderInlineStartStyle, BorderInlineEndStyle,
     BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor,
     BorderBlockStartColor, BorderBlockEndColor, BorderInlineStartColor, BorderInlineEndColor,
+    BorderImage,
     BreakBefore, BreakAfter, BreakInside, Content, BoxDecorationBreak, WebkitBoxDecorationBreak,
 }
 

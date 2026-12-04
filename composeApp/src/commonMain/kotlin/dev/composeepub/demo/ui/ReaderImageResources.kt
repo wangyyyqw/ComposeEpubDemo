@@ -152,6 +152,7 @@ private fun imageReferences(chapterPath: String, chapter: StyledChapter): List<E
             add(href)
         }
         add(node.style.backgroundImageUrl)
+        add(node.style.borderImage?.url)
         node.children.filterIsInstance<StyledElement>().forEach(::visit)
     }
     visit(chapter.root)

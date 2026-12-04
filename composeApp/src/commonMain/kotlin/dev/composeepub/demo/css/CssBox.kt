@@ -4,6 +4,27 @@ enum class CssBoxSizing { ContentBox, BorderBox }
 
 enum class CssBorderStyle { None, Hidden, Solid, Double, Dotted, Dashed, Groove, Ridge, Inset, Outset }
 
+/** `border-image-repeat` 的边条填充方式（CSS Backgrounds §6.3）。 */
+enum class CssBorderImageRepeat { Stretch, Repeat, Round, Space }
+
+/**
+ * `border-image` 的九宫格边图。
+ *
+ * 真书常见 `border: 20px solid transparent; border-image: url(frame.png)
+ * 50 repeat` 做章首花纹框。切割量为像素；[slicePercent] 为 true 时是 0..1
+ * 的图片尺寸比例。
+ */
+data class CssBorderImage(
+    val url: String,
+    val sliceTop: Float,
+    val sliceRight: Float,
+    val sliceBottom: Float,
+    val sliceLeft: Float,
+    val slicePercent: Boolean = false,
+    val repeat: CssBorderImageRepeat = CssBorderImageRepeat.Stretch,
+    val fill: Boolean = false,
+)
+
 data class CssBorderSide(
     val width: Float = 3f,
     val style: CssBorderStyle = CssBorderStyle.None,

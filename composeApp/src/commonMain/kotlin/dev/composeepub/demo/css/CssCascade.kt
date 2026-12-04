@@ -108,6 +108,7 @@ internal class CssStyleComputer(
             backgroundColor = backgroundColor(color),
             backgroundGradient = backgroundGradient(),
             backgroundImageUrl = backgroundImageUrl(),
+            borderImage = borderImage(),
             backgroundRepeat = backgroundRepeat(),
             backgroundSize = backgroundSize(),
             backgroundPosition = CssBackgroundPosition(
@@ -295,6 +296,12 @@ internal class CssStyleComputer(
     private fun backgroundImageUrl(): String? = when (val value = cascade.winner(BackgroundImage)?.value) {
         CssKeyword.Inherit -> inherited.backgroundImageUrl
         is CssBackgroundImage -> value.url
+        else -> null
+    }
+
+    private fun borderImage(): CssBorderImage? = when (val value = cascade.winner(BorderImage)?.value) {
+        CssKeyword.Inherit -> inherited.borderImage
+        is CssBorderImage -> value
         else -> null
     }
 

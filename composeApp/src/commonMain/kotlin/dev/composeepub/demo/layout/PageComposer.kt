@@ -26,6 +26,7 @@ internal class PageBand(
     val left: Float,
     val width: Float,
     val border: CssBorders?,
+    val borderImage: ReaderBorderImage? = null,
 ) {
     var container: RetainedContainer? = null
 }
@@ -1080,9 +1081,13 @@ internal class PageComposer(
             else ReaderBackground(band.color, band.rect(range), band.gradient, band.backgroundImage)
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
-            band.border?.takeIf { it.horizontal + it.vertical > 0f }?.let {
-                ReaderBorder(it, band.rect(range), range.starts, range.ends, band.container?.clone == true)
-            }
+            val sides = band.border
+            val hasSides = sides != null && sides.horizontal + sides.vertical > 0f
+            if (!hasSides && band.borderImage == null) return@mapNotNull null
+            ReaderBorder(
+                sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
+                band.container?.clone == true, band.borderImage,
+            )
         } + draft.tableBorders
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,

@@ -50,6 +50,11 @@ internal class ChapterImages(
         return load(path)
     }
 
+    fun borderImage(style: dev.composeepub.demo.css.CssStyle): ReaderBorderImage? {
+        val spec = style.borderImage ?: return null
+        return ReaderBorderImage(spec, background(spec.url))
+    }
+
     private fun load(path: String): ImageBitmap? {
         if (path !in resources) resources[path] = imageFor(path)
         return resources[path]

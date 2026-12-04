@@ -35,7 +35,7 @@ internal class CssStyleSheets(private val loadResource: (String) -> ByteArray?) 
     private fun collect(path: String, text: String, checkCancellation: () -> Unit) {
         checkCancellation()
         activePaths.add(path)
-        readSheet(CssCursor(text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) }, rules) { block ->
+        readSheet(CssCursor(text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) }, rules, path) { block ->
             parseFontFace(path, block, checkCancellation)?.let(fontFaces::add)
         }
         activePaths.remove(path)
@@ -64,12 +64,13 @@ private fun readSheet(
     origin: CssOrigin,
     importSheet: ((String) -> Unit)?,
     rules: MutableList<CssRule>,
+    basePath: String? = null,
     fontFace: ((String) -> Unit)? = null,
 ) {
     source.checkCancellation()
     val text = CssCursor(source.text.removePrefix("\uFEFF"), source.checkCancellation).withoutComments()
     val cursor = CssCursor(text, source.checkCancellation)
-    readRules(cursor, origin, importSheet, rules, fontFace)
+    readRules(cursor, origin, importSheet, rules, basePath, fontFace)
 }
 
 private fun readRules(
@@ -77,6 +78,7 @@ private fun readRules(
     origin: CssOrigin,
     importSheet: ((String) -> Unit)?,
     rules: MutableList<CssRule>,
+    basePath: String? = null,
     fontFace: ((String) -> Unit)?,
 ) {
     var importsAllowed = importSheet != null
@@ -104,10 +106,10 @@ private fun readRules(
                 importsAllowed = false
                 when (atRule) {
                     "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude, cursor.checkCancellation)) {
-                        readRules(CssCursor(block, cursor.checkCancellation), origin, null, rules, fontFace)
+                        readRules(CssCursor(block, cursor.checkCancellation), origin, null, rules, basePath, fontFace)
                     }
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
-                    null -> if (next != '@') addRule(prelude, block, origin, rules, cursor.checkCancellation)
+                    null -> if (next != '@') addRule(prelude, block, origin, rules, basePath, cursor.checkCancellation)
                 }
             }
             else -> break
@@ -116,10 +118,15 @@ private fun readRules(
 }
 
 private fun addRule(
-    prelude: String, block: String, origin: CssOrigin, rules: MutableList<CssRule>, checkCancellation: () -> Unit,
+    prelude: String,
+    block: String,
+    origin: CssOrigin,
+    rules: MutableList<CssRule>,
+    basePath: String?,
+    checkCancellation: () -> Unit,
 ) {
     val selectors = parseCssSelectors(prelude, checkCancellation) ?: return
-    val declarations = parseCssDeclarations(block, checkCancellation)
+    val declarations = parseCssDeclarations(block, checkCancellation, basePath)
     if (declarations.isEmpty()) return
     selectors.forEach {
         checkCancellation()
