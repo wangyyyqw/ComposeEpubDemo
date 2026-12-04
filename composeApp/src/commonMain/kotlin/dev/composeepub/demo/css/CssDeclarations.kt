@@ -355,6 +355,9 @@ private val GRADIENT_PATTERN = Regex(
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
+/** 渐变位置在声明解析期用 CSS 初始字号换算 em/rem，元素字号差异留作已知缺口。 */
+private const val GRADIENT_ROOT_FONT = 16f
+
 private fun parseBackgroundImage(value: String): Any? = when {
     value == "none" -> CssKeyword.None
     value.startsWith("url(") -> CssKeyword.None
@@ -397,7 +400,7 @@ private fun parseGradientStops(text: String): List<CssGradientStop> {
             continue
         }
         val measure = cssMeasure(token) ?: continue
-        val px = measure.length(DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE).value
+        val px = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value
         positions += CssGradientStop(color, positionPx = px)
     }
     if (positions.isEmpty()) return listOf(CssGradientStop(color))
@@ -484,7 +487,7 @@ private fun gradientPosition(token: String): CssLength? = when (token) {
         val measure = cssMeasure(token) ?: return null
         when (measure.unit) {
             CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
-            else -> CssLength(measure.length(DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE).value)
+            else -> CssLength(measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value)
         }
     }
 }
