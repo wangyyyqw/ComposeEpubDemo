@@ -140,6 +140,26 @@ class ReaderImageResourcesTest {
     }
 
     @Test
+    fun `章节背景图随正文资源预取并用于分页`() = withFixture { fixture ->
+        withEpubBook(backgroundImageBook(fixture.png)) { book ->
+            runBlocking {
+                val chapter = book.loadChapter(0)
+                val styled = prepareChapterStyles(chapter)
+                val reads = mutableListOf<String>()
+                val resources = fixture.resources()
+                val images = resources.prepare(chapter.path, styled) { reads.add(it); book.readResource(it) }
+                val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+                val page = paginateChapter(chapter, styled.root, 200, 100, measurer, imageFor = images::get).single()
+                assertEquals(listOf("OPS/paper.png"), reads)
+                assertNotNull(page.authorPageBackgroundImage)
+                assertEquals(2, page.authorPageBackgroundImage.bitmap.width)
+                assertEquals(1, page.authorPageBackgroundImage.bitmap.height)
+                resources.close()
+            }
+        }
+    }
+
+    @Test
     fun `重定向按原URL散列落盘且查询参数隔离片段共享`() = withFixture { fixture ->
         fixture.http.respond("/image", fixture.png)
         fixture.http.redirect("/redirect", "/image?size=2")
@@ -441,6 +461,17 @@ private fun imageBook(url: String, png: ByteArray): Map<String, ByteArray> = map
         <img src="local.png" style="display:block"/></body></html>
     """.trimIndent().encodeToByteArray(),
     "OPS/local.png" to png,
+)
+
+private fun backgroundImageBook(png: ByteArray): Map<String, ByteArray> = mapOf(
+    "OPS/book.opf" to """
+        <package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest>
+          <spine><itemref idref="a"/></spine></package>
+    """.trimIndent().encodeToByteArray(),
+    "OPS/a.xhtml" to """
+        <html><body style="background-image:url('paper.png')"><p>A</p></body></html>
+    """.trimIndent().encodeToByteArray(),
+    "OPS/paper.png" to png,
 )
 
 private fun paint(page: ReaderPage): BufferedImage = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->

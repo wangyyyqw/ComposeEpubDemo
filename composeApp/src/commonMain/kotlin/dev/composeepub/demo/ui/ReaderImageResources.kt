@@ -142,12 +142,16 @@ private class ImageFlight(val result: Deferred<ImageBitmap?>, var waiters: Int =
 
 private fun imageReferences(chapterPath: String, chapter: StyledChapter): List<EpubImageReference> {
     val references = linkedMapOf<String, EpubImageReference>()
+    fun add(reference: String?) {
+        reference?.let { resolveEpubImageReference(chapterPath, it) }?.let { references[it.key] = it }
+    }
     fun visit(node: StyledElement) {
         if (node.style.display == CssDisplay.None) return
         if (node.tag == "img" || node.tag == "image") {
             val href = node.attributes["src"] ?: node.attributes["href"] ?: node.attributes["xlink:href"]
-            href?.let { resolveEpubImageReference(chapterPath, it) }?.let { references[it.key] = it }
+            add(href)
         }
+        add(node.style.backgroundImageUrl)
         node.children.filterIsInstance<StyledElement>().forEach(::visit)
     }
     visit(chapter.root)
