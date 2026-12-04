@@ -4,7 +4,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
@@ -39,6 +41,18 @@ class ReaderPage internal constructor(
     internal val rubies: List<ReaderRuby> = emptyList(),
     /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
     internal val tableLines: List<ReaderLine> = emptyList(),
+    /** 本页按元素分组的合成层；组按 [ReaderPaintGroup.order] 参与前景绘制。 */
+    internal val paintGroups: List<ReaderPaintGroup> = emptyList(),
+    /** 真实 body 的组不透明度；仅作者整页背景使用，正文由 body 的 PageBand 组处理。 */
+    internal val authorPageOpacity: Float = 1f,
+)
+
+/** 同页同元素片段的合成组；子组嵌套在父组 saveLayer 内。 */
+internal data class ReaderPaintGroup(
+    val id: Int,
+    val parentId: Int?,
+    val opacity: Float,
+    val order: Int,
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -60,6 +74,8 @@ data class ReaderLine internal constructor(
     val verticalGlyphs: List<ReaderVerticalGlyph> = emptyList(),
     val verticalRubies: List<ReaderVerticalRuby> = emptyList(),
     internal val emphasisRuns: List<androidx.compose.ui.text.AnnotatedString.Range<ReaderTextEmphasis>> = emptyList(),
+    internal val paintGroupId: Int? = null,
+    internal val paintOrder: Int = 0,
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
@@ -134,6 +150,8 @@ data class ReaderImage internal constructor(
     val resourcePath: String?,
     val rect: Rect,
     internal val bitmap: ImageBitmap?,
+    internal val paintGroupId: Int? = null,
+    internal val paintOrder: Int = 0,
 )
 
 internal data class ReaderBackground(
@@ -141,6 +159,8 @@ internal data class ReaderBackground(
     val rect: Rect,
     val gradient: CssGradient? = null,
     val image: ReaderBackgroundImage? = null,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
 )
 
 internal data class ReaderTextSlice(
@@ -148,6 +168,8 @@ internal data class ReaderTextSlice(
     val origin: Offset,
     val top: Float,
     val bottom: Float,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
 )
 
 /** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
@@ -165,27 +187,108 @@ fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
 internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?, paintAuthorBackground: Boolean = true) {
     clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
         if (paintAuthorBackground) {
-            drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage)
+            drawAuthorPageBackground(
+                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
+            )
         }
-        for (background in page.backgrounds) {
-            background.color?.let { drawRect(it, background.rect.topLeft, background.rect.size) }
-            background.image?.let { drawReaderBackgroundImage(it, background.rect) }
-            background.gradient?.let { drawReaderGradient(it, background.rect) }
+        drawReaderGroupContent(page, paint, null)
+    }
+}
+
+private sealed class ReaderPaintStep {
+    abstract val order: Int
+
+    data class Text(val slice: ReaderTextSlice) : ReaderPaintStep() {
+        override val order get() = slice.paintOrder
+    }
+
+    data class Line(val line: ReaderLine) : ReaderPaintStep() {
+        override val order get() = line.paintOrder
+    }
+
+    data class Ruby(val ruby: ReaderRuby, override val order: Int) : ReaderPaintStep()
+
+    data class Image(val image: ReaderImage) : ReaderPaintStep() {
+        override val order get() = image.paintOrder
+    }
+
+    data class Group(val group: ReaderPaintGroup) : ReaderPaintStep() {
+        override val order get() = group.order
+    }
+}
+
+private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?) {
+    for (background in page.backgrounds) {
+        if (background.paintGroupId != groupId) continue
+        background.color?.let { drawRect(it, background.rect.topLeft, background.rect.size) }
+        background.image?.let { drawReaderBackgroundImage(it, background.rect) }
+        background.gradient?.let { drawReaderGradient(it, background.rect) }
+    }
+    for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border)
+    val lines = page.lines + page.tableLines
+    val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
+    val steps = buildList {
+        for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
+        for (line in lines) {
+            if (line.paintGroupId == groupId &&
+                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty())
+            ) add(ReaderPaintStep.Line(line))
         }
-        for (border in page.borders) drawReaderBorder(border)
-        for (slice in page.textSlices) {
-            clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
-                drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
+        for (ruby in page.rubies) {
+            val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
+            if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
+        }
+        for (image in page.images) if (image.paintGroupId == groupId) add(ReaderPaintStep.Image(image))
+        for (group in page.paintGroups) {
+            val rootChild = group.parentId == null || group.parentId !in groupIds
+            if ((groupId == null && rootChild) || (groupId != null && group.parentId == groupId)) {
+                add(ReaderPaintStep.Group(group))
             }
         }
-        drawReaderTextEmphasis(page, paint)
-        for (line in page.lines) for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
-        // 注音不受正文单行裁片限制，仍与正文共用整页 viewport 裁切。
-        for (ruby in page.rubies) drawText(paint?.layoutFor(ruby.layout) ?: ruby.layout, topLeft = ruby.origin)
-        for (line in page.lines) for (ruby in line.verticalRubies) {
-            for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint)
+    }.sortedWith(compareBy<ReaderPaintStep>({ it.order }, {
+        when (it) {
+            is ReaderPaintStep.Text -> 0
+            is ReaderPaintStep.Line -> 1
+            is ReaderPaintStep.Ruby -> 2
+            is ReaderPaintStep.Image -> 3
+            is ReaderPaintStep.Group -> 4
         }
-        for (image in page.images) drawReaderImage(image, paint?.palette)
+    }))
+    for (step in steps) {
+        when (step) {
+            is ReaderPaintStep.Text -> drawReaderTextSlice(step.slice, page, paint)
+            is ReaderPaintStep.Line -> drawReaderLineDecorations(step.line, paint)
+            is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
+            is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
+            is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
+        }
+    }
+}
+
+private fun DrawScope.drawReaderTextSlice(slice: ReaderTextSlice, page: ReaderPage, paint: ReaderPagePaint?) {
+    clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
+        drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
+    }
+}
+
+private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderPagePaint?) {
+    drawReaderTextEmphasis(listOf(line), paint)
+    for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
+    for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint)
+}
+
+private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    if (group.opacity <= 0f) return
+    if (group.opacity >= 1f) {
+        drawReaderGroupContent(page, paint, group.id)
+        return
+    }
+    val bounds = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+    drawIntoCanvas { canvas -> canvas.saveLayer(bounds, Paint().apply { alpha = group.opacity }) }
+    try {
+        drawReaderGroupContent(page, paint, group.id)
+    } finally {
+        drawIntoCanvas { it.restore() }
     }
 }
 

@@ -60,8 +60,8 @@ internal fun ReaderTextEmphasis.glyphText(): String? = when (style) {
     }
 }
 
-internal fun DrawScope.drawReaderTextEmphasis(page: ReaderPage, paint: ReaderPagePaint?) {
-    for (line in page.lines + page.tableLines) {
+internal fun DrawScope.drawReaderTextEmphasis(lines: List<ReaderLine>, paint: ReaderPagePaint?) {
+    for (line in lines) {
         if (line.writingMode != CssWritingMode.HorizontalTb || line.emphasisRuns.isEmpty()) continue
         drawHorizontalTextEmphasis(line, paint)
     }

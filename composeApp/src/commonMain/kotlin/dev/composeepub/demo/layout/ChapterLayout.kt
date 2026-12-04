@@ -77,7 +77,8 @@ internal fun paginateChapterWithCancellation(
         ?.let { images.backgroundImage(it) }
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
-        backgroundRoot?.style?.backgroundGradient, backgroundImage, checkCancellation, onStablePages)
+        backgroundRoot?.style?.backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
+        checkCancellation, onStablePages)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
@@ -153,7 +154,7 @@ private class ChapterFlow(
             style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
             images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
-            images.borderImage(style)?.takeIf { visible },
+            images.borderImage(style)?.takeIf { visible }, style.opacity,
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {

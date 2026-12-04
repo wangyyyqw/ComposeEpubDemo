@@ -205,7 +205,9 @@ internal fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offs
     // 整纸底色先合成一次；真实 body 背景也覆盖正文边距，用户配色不伪装成作者背景。
     translate(shift) {
         drawRect(paint.palette.background)
-        drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage)
+        drawAuthorPageBackground(
+            page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
+        )
         translate(inset.x, inset.y) {
             // 分页使用密度 1 的逻辑像素，正文与搜索高亮共用同一视口裁剪和一次缩放。
             scale(density, pivot = Offset.Zero) {

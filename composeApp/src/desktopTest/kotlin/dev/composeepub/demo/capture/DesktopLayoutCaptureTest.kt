@@ -249,7 +249,10 @@ private fun paintPng(page: ReaderPage, output: File, size: Size) {
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
                 drawRect(Color.White)
-                drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage)
+                drawAuthorPageBackground(
+                    page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage,
+                    page.authorPageOpacity,
+                )
                 translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, null, paintAuthorBackground = false) }
             }
         }

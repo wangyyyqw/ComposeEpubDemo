@@ -7,9 +7,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -37,8 +39,32 @@ internal data class ReaderBackgroundImage(
 )
 
 /** 用作者整页背景覆盖当前画布范围；无作者背景时什么都不画。 */
-internal fun DrawScope.drawAuthorPageBackground(color: Color?, gradient: CssGradient?, image: ReaderBackgroundImage? = null) {
+internal fun DrawScope.drawAuthorPageBackground(
+    color: Color?,
+    gradient: CssGradient?,
+    image: ReaderBackgroundImage? = null,
+    opacity: Float = 1f,
+) {
+    if (opacity <= 0f) return
     val full = Rect(0f, 0f, size.width, size.height)
+    if (opacity >= 1f) {
+        drawAuthorPageBackground(full, color, gradient, image)
+        return
+    }
+    drawIntoCanvas { canvas -> canvas.saveLayer(full, Paint().apply { alpha = opacity }) }
+    try {
+        drawAuthorPageBackground(full, color, gradient, image)
+    } finally {
+        drawIntoCanvas { it.restore() }
+    }
+}
+
+private fun DrawScope.drawAuthorPageBackground(
+    full: Rect,
+    color: Color?,
+    gradient: CssGradient?,
+    image: ReaderBackgroundImage?,
+) {
     color?.let { drawRect(it, full.topLeft, full.size) }
     image?.let { drawReaderBackgroundImage(it, full) }
     gradient?.let { drawReaderGradient(it, full) }

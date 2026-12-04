@@ -180,6 +180,7 @@ private fun parseLonghand(
     basePath: String? = null,
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
+    Opacity -> cssOpacity(lower)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value)
     BackgroundRepeat -> parseBackgroundRepeat(lower)

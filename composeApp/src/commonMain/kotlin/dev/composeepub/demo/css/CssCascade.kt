@@ -103,6 +103,7 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
+            opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),

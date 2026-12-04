@@ -3,7 +3,7 @@ package dev.composeepub.demo.css
 import kotlin.math.roundToInt
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Display, Opacity, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
@@ -94,6 +94,10 @@ internal fun cssAlignContent(value: String): CssAlignContent? = when (value.trim
 
 internal fun cssFlexFactor(value: String): Float? =
     value.trim().toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+
+/** CSS opacity 接受数字并按规范钳制到 0..1；百分比与非法值不覆盖既有声明。 */
+internal fun cssOpacity(value: String): Float? =
+    value.trim().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
 
 /** `flex-basis` 的 auto、content 与长度三态。 */
 internal data class CssFlexBasis(val measure: CssMeasure? = null, val content: Boolean = false)

@@ -27,8 +27,16 @@ internal class PageBand(
     val width: Float,
     val border: CssBorders?,
     val borderImage: ReaderBorderImage? = null,
+    val opacity: Float = 1f,
 ) {
     var container: RetainedContainer? = null
+    /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
+    /** 仅当本元素自身 opacity 小于 1 时非空。 */
+    var effectGroupId: Int? = null
+    /** 最近效果组 id；非效果元素继承祖先组。 */
+    var ownerGroupId: Int? = null
+    /** 最近祖先效果组 id，用于构建嵌套合成层。 */
+    var parentGroupId: Int? = null
 }
 
 /** 作者块背景：纯色与渐变可叠加，渐变绘制在颜色之上。 */
@@ -40,7 +48,7 @@ private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
 private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false) {
     val band get() = box.band
 }
-private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false)
+private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false, val order: Int = 0)
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 private data class MulticolCursor(val item: Int = 0, val line: Int = 0, val started: Boolean = false)
 private data class MulticolPiece(
@@ -67,6 +75,7 @@ internal class PageComposer(
     val authorPageBackground: Color? = null,
     private val authorPageGradient: dev.composeepub.demo.css.CssGradient? = null,
     private val authorPageBackgroundImage: ReaderBackgroundImage? = null,
+    private val authorPageOpacity: Float = 1f,
     private val checkCancellation: () -> Unit = {},
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
 ) {
@@ -89,6 +98,7 @@ internal class PageComposer(
     var offset = 0
         private set
     private val position get() = flowPosition + leading + pendingMargin
+    private var nextPaintGroupId = 1
 
     fun setFitPolicy(policy: ChapterFitPolicy) {
         check(fitPolicy == ChapterFitPolicy.Pending && policy != ChapterFitPolicy.Pending)
@@ -103,6 +113,12 @@ internal class PageComposer(
             leading += pendingMargin + box.insetTop
             clearMargin()
         }
+        val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
+        if (box.band.opacity < 1f && box.band.effectGroupId == null) {
+            box.band.effectGroupId = nextPaintGroupId++
+        }
+        box.band.parentGroupId = parentGroup
+        box.band.ownerGroupId = box.band.effectGroupId ?: parentGroup
         activeBands += ActiveBand(box, position, startLeading)
     }
 
@@ -338,13 +354,20 @@ internal class PageComposer(
             right = line.rect.right + left,
             bottom = top + box.height - topTrim,
         )
-        draft.lines += line.copy(rect = rect, baseline = baseline, layoutOrigin = origin)
+        val groupId = currentPaintGroupId()
+        val order = draft.nextOrder()
+        draft.lines += line.copy(
+            rect = rect, baseline = baseline, layoutOrigin = origin,
+            paintGroupId = groupId, paintOrder = order,
+        )
         for (ruby in measured.rubies) draft.rubies += ReaderRuby(
             ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex,
         )
         val imageDelta = Offset(origin.x, delta.y)
-        for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(imageDelta))
-        addTextSlice(line, origin, delta.y)
+        for (image in measured.images) draft.images += image.copy(
+            rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
+        )
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
@@ -414,8 +437,12 @@ internal class PageComposer(
             val x = if (line.writingMode == CssWritingMode.VerticalRl)
                 box.left + box.width - cursor - line.rect.width else box.left + cursor
             val delta = Offset(x, top)
-            draft.lines += line.translated(delta)
-            for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(delta))
+            val groupId = currentPaintGroupId()
+            val order = draft.nextOrder()
+            draft.lines += line.translated(delta).copy(paintGroupId = groupId, paintOrder = order)
+            for (image in measured.images) draft.images += image.copy(
+                rect = image.rect.translate(delta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
+            )
             draft.sourceText.append(measured.sourceText)
             draft.recordAnchors(line.firstCfi, line.endCfi)
             offset = line.endOffset
@@ -440,7 +467,10 @@ internal class PageComposer(
         }
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
-        draft.images += ReaderImage(offset, path, anchor, image.path, Rect(Offset(x, top), image.size), image.bitmap)
+        draft.images += ReaderImage(
+            offset, path, anchor, image.path, Rect(Offset(x, top), image.size), image.bitmap,
+            currentPaintGroupId(), draft.nextOrder(),
+        )
         draft.recordAnchors(anchor, anchor)
         publishStable()
     }
@@ -475,10 +505,12 @@ internal class PageComposer(
         val rect = Rect(contentLeft, contentTop, contentLeft + image.size.width, contentTop + image.size.height)
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
-        draft.images += ReaderImage(offset, path, anchor, image.path, rect, image.bitmap)
-        style.readerBackground(rect)?.let { draft.tableBackgrounds += it }
+        draft.images += ReaderImage(
+            offset, path, anchor, image.path, rect, image.bitmap, currentPaintGroupId(), draft.nextOrder(),
+        )
+        addBackground(style.readerBackground(rect))
         if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
-            draft.tableBorders += ReaderBorder(style.border, rect, starts = true, ends = true)
+            addBorder(ReaderBorder(style.border, rect, starts = true, ends = true))
         }
         floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.recordAnchors(anchor, anchor)
@@ -592,11 +624,11 @@ internal class PageComposer(
                 .sumOf { it.box.height.toDouble() }.toFloat()
             val rect = Rect(left, contentTop, left + geometry.columnWidth, contentBottom)
             if (style.visibility == CssVisibility.Visible) {
-                style.readerBackground(rect)?.let { draft.tableBackgrounds += it }
+                addBackground(style.readerBackground(rect))
                 if (style.border.horizontal + style.border.vertical > 0f && rect.height > 0f) {
-                    draft.tableBorders += ReaderBorder(
+                    addBorder(ReaderBorder(
                         style.border, rect, starts = piece.start == 0, ends = piece.end == item.lines.size,
-                    )
+                    ))
                 }
             }
         }
@@ -605,12 +637,12 @@ internal class PageComposer(
             for (column in 1 until geometry.count) {
                 val center = box.left + geometry.leftOf(column) - geometry.gap / 2f
                 val x = center - rule.effectiveWidth / 2f
-                draft.tableBorders += ReaderBorder(
+                addBorder(ReaderBorder(
                     CssBorders(left = rule),
                     Rect(x, top, x + rule.effectiveWidth, top + fill.height),
                     starts = true,
                     ends = true,
-                )
+                ))
             }
         }
         draft.bottomTrim = 0f
@@ -792,9 +824,9 @@ internal class PageComposer(
             for (row in 0 until headerRows) {
                 checkCancellation()
                 val rowTop = bodyOriginY + table.rows[row].top
-                table.rows[row].style.readerBackground(
+                addBackground(table.rows[row].style.readerBackground(
                     Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-                )?.let { draft.tableBackgrounds += it }
+                ))
                 for (cell in table.cells.filter { it.row == row }) {
                     addTableCell(
                         table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
@@ -807,9 +839,9 @@ internal class PageComposer(
             checkCancellation()
             val style = table.rows[row].style
             val rowTop = bodyOriginY + table.rows[row].top - bodyTop + headerOffset
-            style.readerBackground(
+            addBackground(style.readerBackground(
                 Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-            )?.let { draft.tableBackgrounds += it }
+            ))
         }
         for (cell in table.cells) {
             checkCancellation()
@@ -833,20 +865,20 @@ internal class PageComposer(
         val visible = rect.intersect(clip)
         if (visible.width <= 0f || visible.height <= 0f) return
         if (caption.style.visibility == CssVisibility.Visible) {
-            caption.style.readerBackground(visible)?.let { draft.tableBackgrounds += it }
+            addBackground(caption.style.readerBackground(visible))
             if (caption.style.border.horizontal + caption.style.border.vertical > 0f) {
-                draft.tableBorders += ReaderBorder(caption.style.border, visible, starts = true, ends = true)
+                addBorder(ReaderBorder(caption.style.border, visible, starts = true, ends = true))
             }
         }
         for (line in caption.lines) {
             checkCancellation()
-            val pageLine = line.line.translated(origin)
+            val pageLine = ownedTableLine(line.line.translated(origin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             draft.tableLines += pageLine
             line.images.forEach { image ->
                 val imageRect = image.rect.translate(origin)
                 if (imageRect.bottom > clip.top && imageRect.top < clip.bottom) {
-                    draft.images += image.copy(rect = imageRect.intersect(clip))
+                    draft.images += ownedImage(image.copy(rect = imageRect.intersect(clip)))
                 }
             }
             addTableSlice(pageLine, clip)
@@ -873,16 +905,16 @@ internal class PageComposer(
         val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
-            style.readerBackground(visible)?.let { draft.tableBackgrounds += it }
+            addBackground(style.readerBackground(visible))
             if (style.border.horizontal + style.border.vertical > 0f &&
                 style.visibility == CssVisibility.Visible
             ) {
-                draft.tableBorders += ReaderBorder(style.border, visible, starts, ends)
+                addBorder(ReaderBorder(style.border, visible, starts, ends))
             }
         }
         for (line in cell.lines) {
             checkCancellation()
-            val pageLine = line.line.translated(origin)
+            val pageLine = ownedTableLine(line.line.translated(origin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             if (!body) {
                 addTableSlice(pageLine, clip)
@@ -892,7 +924,7 @@ internal class PageComposer(
             line.images.forEach { image ->
                 val rect = image.rect.translate(origin)
                 if (rect.bottom > clip.top && rect.top < clip.bottom) {
-                    draft.images += image.copy(rect = rect.intersect(clip))
+                    draft.images += ownedImage(image.copy(rect = rect.intersect(clip)))
                 }
             }
             addTableSlice(pageLine, clip)
@@ -912,7 +944,9 @@ internal class PageComposer(
         ) {
             draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
         } else {
-            draft.slices += ReaderTextSlice(line.textLayout, line.layoutOrigin, top, bottom)
+            draft.slices += ReaderTextSlice(
+                line.textLayout, line.layoutOrigin, top, bottom, line.paintGroupId, line.paintOrder,
+            )
         }
     }
 
@@ -996,7 +1030,7 @@ internal class PageComposer(
             val range = draft.bands[band]
             val start = if (active.continued) outerTop else (top - leading - pendingMargin + active.startLeading).coerceAtLeast(0f)
             if (range != null) draft.bands[band] = range.copy(bottom = maxOf(range.bottom, bottom))
-            else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued)
+            else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued, order = draft.nextOrder())
             if (active.continued) outerTop += band.container?.takeIf { it.clone }?.top ?: 0f
         }
     }
@@ -1042,6 +1076,29 @@ internal class PageComposer(
         floats.restore(state.floats)
     }
 
+    private fun currentPaintGroupId(): Int? =
+        activeBands.lastOrNull { it.band.ownerGroupId != null }?.band?.ownerGroupId
+
+    private fun addBackground(background: ReaderBackground?) {
+        if (background != null) draft.tableBackgrounds += background.copy(
+            paintGroupId = background.paintGroupId ?: currentPaintGroupId(),
+            paintOrder = if (background.paintOrder != 0) background.paintOrder else draft.nextOrder(),
+        )
+    }
+
+    private fun addBorder(border: ReaderBorder) {
+        draft.tableBorders += border.copy(
+            paintGroupId = border.paintGroupId ?: currentPaintGroupId(),
+            paintOrder = if (border.paintOrder != 0) border.paintOrder else draft.nextOrder(),
+        )
+    }
+
+    private fun ownedTableLine(line: ReaderLine): ReaderLine =
+        line.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
+
+    private fun ownedImage(image: ReaderImage): ReaderImage =
+        image.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
+
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float) {
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy
@@ -1052,7 +1109,9 @@ internal class PageComposer(
         ) {
             draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
         } else {
-            draft.slices += ReaderTextSlice(line.textLayout, origin, top, bottom)
+            draft.slices += ReaderTextSlice(
+                line.textLayout, origin, top, bottom, line.paintGroupId, line.paintOrder,
+            )
         }
     }
 
@@ -1078,7 +1137,10 @@ internal class PageComposer(
         }
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null) null
-            else ReaderBackground(band.color, band.rect(range), band.gradient, band.backgroundImage)
+            else ReaderBackground(
+                band.color, band.rect(range), band.gradient, band.backgroundImage,
+                band.ownerGroupId, range.order,
+            )
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
             val sides = band.border
@@ -1086,15 +1148,21 @@ internal class PageComposer(
             if (!hasSides && band.borderImage == null) return@mapNotNull null
             ReaderBorder(
                 sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
-                band.container?.clone == true, band.borderImage,
+                band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
             )
         } + draft.tableBorders
+        val paintGroups = draft.bands.mapNotNull { (band, range) ->
+            val id = band.effectGroupId ?: return@mapNotNull null
+            ReaderPaintGroup(id, band.parentGroupId, band.opacity, range.order)
+        }.distinctBy { it.id }
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
             authorPageBackground, authorPageGradient, authorPageBackgroundImage,
             draft.rubies,
             draft.tableLines,
+            paintGroups,
+            authorPageOpacity,
         )
         draft = PageDraft(offset)
         floats.clear()
@@ -1108,6 +1176,7 @@ internal class PageComposer(
 
 private class PageDraft(val firstOffset: Int) {
     val sourceText = StringBuilder()
+    var paintOrder = 0
     var bottomTrim = 0f
     var firstCfi: String? = null
         private set
@@ -1125,6 +1194,8 @@ private class PageDraft(val firstOffset: Int) {
         rubies.isNotEmpty() || tableLines.isNotEmpty() || bands.isNotEmpty() ||
         tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty()
 
+    fun nextOrder(): Int = paintOrder++
+
     fun recordAnchors(first: String?, end: String?) {
         firstCfi = firstCfi ?: first
         endCfi = end ?: endCfi
@@ -1132,6 +1203,7 @@ private class PageDraft(val firstOffset: Int) {
 
     fun copy() = PageDraft(firstOffset).also { result ->
         result.sourceText.append(sourceText)
+        result.paintOrder = paintOrder
         result.bottomTrim = bottomTrim
         result.firstCfi = firstCfi
         result.endCfi = endCfi
