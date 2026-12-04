@@ -62,6 +62,55 @@ class BookFontsTest {
     }
 
     @Test
+    fun `单书内族的尾generic与全部字重样式传给平台且缓存按请求复用`() {
+        val tracker = FontTracker()
+        val chains = mutableListOf<BookFontChain>()
+        val styles = listOf(400, 523, 700).flatMap { weight ->
+            listOf(FontStyle.Normal, FontStyle.Italic).map { FontWeight(weight) to it }
+        }.toSet()
+        val root = StyledElement("body", emptyMap(), CssStyle(), styles.map { (weight, style) ->
+            StyledElement("span", emptyMap(), CssStyle(fontWeight = weight.weight, italic = style == FontStyle.Italic), emptyList())
+        })
+        val styled = StyledChapter(root, listOf(face("正文", 1), face("正文", 2, 700..700),
+            face("正文", 3, style = CssFontFaceStyle.Italic)))
+        val fonts = BookFonts({ chains += it; FontFamily.Cursive }, tracker::load)
+        val resolver = fonts.chapterResolver(styled, ::readFont)
+
+        for (generic in listOf("serif", "sans-serif", "system-ui")) {
+            assertSame(FontFamily.Cursive, resolver(listOf("正文", generic)))
+            assertSame(FontFamily.Cursive, resolver(listOf("正文", generic.uppercase())))
+            val chain = chains.last()
+            assertEquals(listOf(listOf(3, 2, 1)), chain.sourceIds())
+            assertEquals(generic, chain.systemFallback)
+            assertEquals(styles, chain.styles)
+        }
+        assertEquals(3, chains.size)
+        assertEquals(listOf(3, 2, 1), tracker.loaded.map { it.id })
+        fonts.close()
+        assertEquals(tracker.loaded, tracker.released)
+    }
+
+    @Test
+    fun `单书内族尾generic组装失败缓存首族且失败来源不重复读取`() {
+        val tracker = FontTracker(rejected = setOf(0))
+        val chains = mutableListOf<BookFontChain>()
+        val fonts = BookFonts({ chains += it; null }, tracker::load)
+        val resolver = fonts.chapterResolver(chapter(face("正文", 1), face("失败", 0)), ::readFont)
+        val first = assertNotNull(resolver(listOf("正文")))
+
+        val fallback = assertNotNull(resolver(listOf("失败", "正文", "serif")))
+        assertEquals(first, fallback)
+        assertSame(fallback, resolver(listOf("失败", "正文", "SERIF")))
+        assertEquals(listOf(listOf(1)), chains.single().sourceIds())
+        assertEquals("serif", chains.single().systemFallback)
+        assertSame(FontFamily.SansSerif, resolver(listOf("失败", "sans-serif")))
+        assertEquals(1, chains.size)
+        assertEquals(listOf(1, 0), tracker.requests.map { it.bytes.single().toInt() })
+        fonts.close()
+        assertEquals(listOf(1), tracker.released.map { it.id })
+    }
+
+    @Test
     fun `generic 开头或中间沿用首个可解析族且不越过 generic`() {
         val tracker = FontTracker()
         var builds = 0
@@ -127,16 +176,18 @@ class BookFontsTest {
     }
 
     @Test
-    fun `没有书内声明或只有一个可加载族不构建原生链`() {
+    fun `无书内声明及失败族不组装且单族只在有尾generic时组装`() {
         val tracker = FontTracker(rejected = setOf(0))
         var builds = 0
         val fonts = BookFonts({ builds++; FontFamily.Cursive }, tracker::load)
         assertNull(fonts.chapterResolver(chapter(), ::readFont)(listOf("serif")))
         val resolver = fonts.chapterResolver(chapter(face("正文", 1), face("失败", 0)), ::readFont)
-        assertNotNull(resolver(listOf("正文", "失败", "serif")))
+        assertNotNull(resolver(listOf("正文", "失败")))
+        assertEquals(0, builds)
+        assertSame(FontFamily.Cursive, resolver(listOf("正文", "失败", "serif")))
         assertSame(FontFamily.Monospace, resolver(listOf("失败", "monospace")))
         assertFalse(tracker.loaded.isEmpty())
-        assertEquals(0, builds)
+        assertEquals(1, builds)
     }
 
     @Test

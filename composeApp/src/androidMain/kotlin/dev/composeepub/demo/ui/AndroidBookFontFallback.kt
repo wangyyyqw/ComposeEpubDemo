@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.Density
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
-/** 单族仍交给 Compose 原有文件加载器，只有多族请求才读取 native 字体。 */
+/** 单族无尾部 generic 时沿用 Compose 文件加载器，其余有序回退请求读取 native 字体。 */
 @TargetApi(29)
 internal class AndroidBookFont(private val file: File, request: BookFontRequest) :
     AndroidFont(FontLoadingStrategy.Blocking, Loader, request.variations) {

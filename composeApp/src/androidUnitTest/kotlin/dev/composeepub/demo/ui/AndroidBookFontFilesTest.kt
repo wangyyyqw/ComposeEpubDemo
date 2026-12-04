@@ -21,6 +21,66 @@ import kotlin.test.assertTrue
 
 class AndroidBookFontFilesTest {
     @Test
+    fun `单书内族尾generic的文件保持到最后章节lease关闭`() {
+        val directory = Files.createTempDirectory("epub-font-single-chain-test").toFile()
+        val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(
+            CssFontFace("正文", listOf(CssFontSource.Resource("0"), CssFontSource.Resource("1"))),
+            CssFontFace("正文", listOf(CssFontSource.Resource("2")), 700..700, CssFontFaceStyle.Italic),
+        ))
+        var builds = 0
+        val fonts = BookFonts({ chain ->
+            builds++
+            assertEquals(listOf(2), chain.families.map { it.size })
+            assertEquals("serif", chain.systemFallback)
+            FontFamily.Cursive
+        }) { request -> testFontFile(directory, request) }
+        try {
+            val read: (String) -> EpubFont? = { path -> EpubFont(path, "font/otf", byteArrayOf(path.toByte())) }
+            val first = fonts.chapterLease(chapter, read)
+            val second = fonts.chapterLease(chapter, read)
+            assertEquals(FontFamily.Cursive, first.resolve(listOf("正文", "serif")))
+            assertEquals(FontFamily.Cursive, first.resolve(listOf("正文", "serif")))
+            assertEquals(FontFamily.Cursive, second.resolve(listOf("正文", "serif")))
+            assertEquals(2, builds)
+            assertEquals(listOf(1, 2), directory.listFiles().orEmpty().map { it.readBytes().single().toInt() }.sorted())
+            assertEquals(2, first.sourceBytes.size)
+            assertEquals(first.sourceBytes, second.sourceBytes)
+            first.close()
+            assertTrue(first.sourceBytes.isEmpty())
+            assertEquals(2, directory.listFiles().orEmpty().size)
+            second.close()
+            second.close()
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            fonts.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `单书内族尾generic组装失败在关书时也清理文件`() {
+        val directory = Files.createTempDirectory("epub-font-single-chain-failure-test").toFile()
+        val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(
+            CssFontFace("正文", listOf(CssFontSource.Resource("0"), CssFontSource.Resource("1"))),
+        ))
+        var builds = 0
+        val fonts = BookFonts({ builds++; null }) { request -> testFontFile(directory, request) }
+        try {
+            val resolver = fonts.chapterResolver(chapter) { path -> EpubFont(path, "font/otf", byteArrayOf(path.toByte())) }
+            val family = assertNotNull(resolver(listOf("正文", "serif")))
+            assertEquals(family, resolver(listOf("正文", "SERIF")))
+            assertEquals(1, builds)
+            assertEquals(1, directory.listFiles().orEmpty().size)
+            fonts.close()
+            fonts.close()
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            fonts.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun closingMultiFamilyChainRemovesAllFacesAndFailedSourceFiles() {
         val directory = Files.createTempDirectory("epub-font-chain-test").toFile()
         val chapter = StyledChapter(

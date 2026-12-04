@@ -145,7 +145,7 @@ internal class BookFonts(
         val families = names.mapNotNull { name -> if (name.genericFamily() == null) fonts(name) else null }
         val generic = names.getOrNull(genericIndex)
         val first = families.firstOrNull()?.let(::FontFamily) ?: generic?.genericFamily()
-        if (families.distinct().size < 2) return first
+        if (families.isEmpty() || (families.distinct().size < 2 && generic == null)) return first
         return buildChain.invoke(BookFontChain(families, generic, styles)) ?: first
     }
 
