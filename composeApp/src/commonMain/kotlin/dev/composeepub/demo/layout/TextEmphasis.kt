@@ -21,6 +21,7 @@ internal data class ReaderTextEmphasis(
     val customGlyph: String? = null,
     val color: UInt? = null,
     val position: CssTextEmphasisPosition = CssTextEmphasisPosition.Over,
+    val visible: Boolean = true,
     val mark: ReaderEmphasisMark? = null,
 )
 
@@ -36,7 +37,10 @@ internal data class ReaderEmphasisMark(
 internal fun CssStyle.readerTextEmphasis(): ReaderTextEmphasis? {
     if (textEmphasisStyle == CssTextEmphasisStyle.None) return null
     if (textEmphasisStyle == CssTextEmphasisStyle.Custom && textEmphasisString.isNullOrEmpty()) return null
-    return ReaderTextEmphasis(textEmphasisStyle, textEmphasisString, textEmphasisColor, textEmphasisPosition)
+    return ReaderTextEmphasis(
+        textEmphasisStyle, textEmphasisString, textEmphasisColor, textEmphasisPosition,
+        visible = visibility == dev.composeepub.demo.css.CssVisibility.Visible,
+    )
 }
 
 internal fun ReaderTextEmphasis.glyphText(): String? = when (style) {
@@ -71,7 +75,7 @@ private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: Reader
     while (offset < limit) {
         val end = textEmphasisClusterEnd(text, offset, limit)
         val emphasis = line.emphasisAt(offset)
-        if (emphasis?.mark != null && receivesTextEmphasis(text, offset, end)) {
+        if (emphasis?.mark != null && emphasis.visible && receivesTextEmphasis(text, offset, end)) {
             val bounds = layout.getBoundingBox(offset)
             if (bounds.width > 0f && bounds.height > 0f) {
                 val mark = emphasis.mark

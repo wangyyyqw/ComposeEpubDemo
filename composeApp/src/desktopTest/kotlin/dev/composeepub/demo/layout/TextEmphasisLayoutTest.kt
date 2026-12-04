@@ -90,6 +90,15 @@ class TextEmphasisLayoutTest {
     }
 
     @Test
+    fun `横排隐藏文字保留强调区间但不绘制标记`() {
+        val body = "<p>甲<span style='visibility:hidden;text-emphasis:filled circle #ff0000'>乙</span>丙</p>"
+        val page = pages(body, "").single()
+        assertEquals("甲乙丙", page.sourceText)
+        assertTrue(page.lines.single().emphasisRuns.single().item.visible.not())
+        assertTrue(!hasRed(page, prepareReaderPagePaint(page, night)))
+    }
+
+    @Test
     fun `竖排左右侧别与合字数字保留每格一枚真实标记`() {
         for (mode in listOf("vertical-rl", "vertical-lr")) for ((value, expected) in listOf(
             "over right" to CssTextEmphasisPosition.Over,

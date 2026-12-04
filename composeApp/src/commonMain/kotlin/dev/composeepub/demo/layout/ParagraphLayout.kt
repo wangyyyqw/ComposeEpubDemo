@@ -65,7 +65,6 @@ internal class ParagraphLayout(
     }
 
     private fun emphasis(css: CssStyle, paint: ReaderPaintStyle, family: FontFamily): ReaderTextEmphasis? {
-        if (css.visibility != dev.composeepub.demo.css.CssVisibility.Visible) return null
         val source = css.readerTextEmphasis() ?: return null
         val glyph = source.glyphText() ?: return null
         val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
