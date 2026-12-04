@@ -107,6 +107,13 @@ internal class CssStyleComputer(
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),
             backgroundGradient = backgroundGradient(),
+            backgroundImageUrl = backgroundImageUrl(),
+            backgroundRepeat = backgroundRepeat(),
+            backgroundSize = backgroundSize(),
+            backgroundPosition = CssBackgroundPosition(
+                backgroundPositionAxis(BackgroundPositionX, inherited.backgroundPosition.x),
+                backgroundPositionAxis(BackgroundPositionY, inherited.backgroundPosition.y),
+            ),
             fontSize = fontSize,
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
@@ -281,9 +288,34 @@ internal class CssStyleComputer(
 
     private fun backgroundGradient(): CssGradient? = when (val value = cascade.winner(BackgroundImage)?.value) {
         CssKeyword.Inherit -> inherited.backgroundGradient
-        is CssGradient -> value
+        is CssBackgroundImage -> value.gradient
         else -> null
     }
+
+    private fun backgroundImageUrl(): String? = when (val value = cascade.winner(BackgroundImage)?.value) {
+        CssKeyword.Inherit -> inherited.backgroundImageUrl
+        is CssBackgroundImage -> value.url
+        else -> null
+    }
+
+    private fun backgroundRepeat(): CssBackgroundRepeat = when (val value = cascade.winner(BackgroundRepeat)?.value) {
+        CssKeyword.Inherit -> inherited.backgroundRepeat
+        is CssBackgroundRepeat -> value
+        else -> CssBackgroundRepeat.Repeat
+    }
+
+    private fun backgroundSize(): CssBackgroundSize = when (val value = cascade.winner(BackgroundSize)?.value) {
+        CssKeyword.Inherit -> inherited.backgroundSize
+        is CssBackgroundSize -> value
+        else -> CssBackgroundSize.Auto
+    }
+
+    private fun backgroundPositionAxis(property: CssProperty, inheritedValue: CssLength): CssLength =
+        when (val value = cascade.winner(property)?.value) {
+            CssKeyword.Inherit -> inheritedValue
+            is CssLength -> value
+            else -> CssLength(0f, CssLengthUnit.Percent)
+        }
 
     private fun textEmphasis(): Pair<CssTextEmphasisStyle, String?> {
         val declaration = cascade.winner(TextEmphasisStyle)

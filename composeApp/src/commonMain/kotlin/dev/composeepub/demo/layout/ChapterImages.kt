@@ -45,6 +45,11 @@ internal class ChapterImages(
         return ResolvedImage(path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)))
     }
 
+    fun background(url: String): ImageBitmap? {
+        val path = resolveEpubImageReference(chapterPath, url)?.key ?: return null
+        return load(path)
+    }
+
     private fun load(path: String): ImageBitmap? {
         if (path !in resources) resources[path] = imageFor(path)
         return resources[path]

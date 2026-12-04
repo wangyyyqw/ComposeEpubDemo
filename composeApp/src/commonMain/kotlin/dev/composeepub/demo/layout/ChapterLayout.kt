@@ -72,10 +72,12 @@ internal fun paginateChapterWithCancellation(
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
     val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
+    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
+    val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
+        ?.let { images.backgroundImage(it) }
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
-        backgroundRoot?.style?.backgroundGradient, checkCancellation, onStablePages)
-    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
+        backgroundRoot?.style?.backgroundGradient, backgroundImage, checkCancellation, onStablePages)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
@@ -149,6 +151,7 @@ private class ChapterFlow(
         val band = PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
             style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
+            images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
@@ -292,10 +295,17 @@ private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit
     if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
         return takeIf {
             style.visibility == CssVisibility.Visible &&
-                ((style.backgroundColor?.shr(24) ?: 0u) != 0u || style.backgroundGradient != null)
+                ((style.backgroundColor?.shr(24) ?: 0u) != 0u || style.backgroundGradient != null ||
+                    style.backgroundImageUrl != null)
         }
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
+}
+
+private fun ChapterImages.backgroundImage(style: CssStyle): ReaderBackgroundImage? {
+    val url = style.backgroundImageUrl ?: return null
+    val bitmap = background(url) ?: return null
+    return ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition)
 }
 
 private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {

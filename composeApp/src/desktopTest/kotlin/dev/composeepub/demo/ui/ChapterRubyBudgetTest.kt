@@ -45,6 +45,6 @@ class ChapterRubyBudgetTest {
     private fun copy(page: ReaderPage, rubies: List<ReaderRuby>): ReaderPage = ReaderPage(
         page.spineIndex, page.chapterPath, page.viewportWidth, page.viewportHeight, page.firstOffset, page.endOffset,
         page.sourceText, page.firstCfi, page.endCfi, page.lines, page.images, page.backgrounds, page.textSlices,
-        page.borders, page.authorPageBackground, page.authorPageGradient, rubies,
+        page.borders, page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, rubies,
     )
 }

@@ -2,13 +2,16 @@ package dev.composeepub.demo.css
 
 import kotlin.math.roundToInt
 
-/** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB。 */
-internal fun cssColor(value: String): Any? = when {
-    value == "transparent" -> 0u
-    value == "currentcolor" -> CssKeyword.CurrentColor
-    value.startsWith('#') -> hexColor(value.substring(1))
-    value.startsWith("rgb(") || value.startsWith("rgba(") -> rgbColor(value)
-    else -> NAMED_COLORS[value]
+/** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
+internal fun cssColor(value: String): Any? {
+    val text = value.trim().lowercase()
+    return when {
+        text == "transparent" -> 0u
+        text == "currentcolor" -> CssKeyword.CurrentColor
+        text.startsWith('#') -> hexColor(text.substring(1))
+        text.startsWith("rgb(") || text.startsWith("rgba(") -> rgbColor(text)
+        else -> NAMED_COLORS[text]
+    }
 }
 
 private fun hexColor(value: String): UInt? {

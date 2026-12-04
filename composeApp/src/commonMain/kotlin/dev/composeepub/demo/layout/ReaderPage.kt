@@ -34,6 +34,8 @@ class ReaderPage internal constructor(
     internal val authorPageBackground: Color? = null,
     /** 仅来自书籍真实 body 的渐变背景。 */
     internal val authorPageGradient: CssGradient? = null,
+    /** 仅来自书籍真实 body 的背景图。 */
+    internal val authorPageBackgroundImage: ReaderBackgroundImage? = null,
     internal val rubies: List<ReaderRuby> = emptyList(),
     /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
     internal val tableLines: List<ReaderLine> = emptyList(),
@@ -134,7 +136,12 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
 )
 
-internal data class ReaderBackground(val color: Color?, val rect: Rect, val gradient: CssGradient? = null)
+internal data class ReaderBackground(
+    val color: Color?,
+    val rect: Rect,
+    val gradient: CssGradient? = null,
+    val image: ReaderBackgroundImage? = null,
+)
 
 internal data class ReaderTextSlice(
     val layout: TextLayoutResult,
@@ -157,9 +164,12 @@ fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
 
 internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?, paintAuthorBackground: Boolean = true) {
     clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-        if (paintAuthorBackground) drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient)
+        if (paintAuthorBackground) {
+            drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage)
+        }
         for (background in page.backgrounds) {
             background.color?.let { drawRect(it, background.rect.topLeft, background.rect.size) }
+            background.image?.let { drawReaderBackgroundImage(it, background.rect) }
             background.gradient?.let { drawReaderGradient(it, background.rect) }
         }
         for (border in page.borders) drawReaderBorder(border)

@@ -22,6 +22,7 @@ import kotlin.math.min
 internal class PageBand(
     val color: Color?,
     val gradient: dev.composeepub.demo.css.CssGradient?,
+    val backgroundImage: ReaderBackgroundImage?,
     val left: Float,
     val width: Float,
     val border: CssBorders?,
@@ -64,6 +65,7 @@ internal class PageComposer(
     private val trimTextEdges: Boolean,
     val authorPageBackground: Color? = null,
     private val authorPageGradient: dev.composeepub.demo.css.CssGradient? = null,
+    private val authorPageBackgroundImage: ReaderBackgroundImage? = null,
     private val checkCancellation: () -> Unit = {},
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
 ) {
@@ -1074,8 +1076,8 @@ internal class PageComposer(
             }
         }
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
-            if (band.color == null && band.gradient == null) null
-            else ReaderBackground(band.color, band.rect(range), band.gradient)
+            if (band.color == null && band.gradient == null && band.backgroundImage == null) null
+            else ReaderBackground(band.color, band.rect(range), band.gradient, band.backgroundImage)
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
             band.border?.takeIf { it.horizontal + it.vertical > 0f }?.let {
@@ -1085,7 +1087,7 @@ internal class PageComposer(
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
-            authorPageBackground, authorPageGradient,
+            authorPageBackground, authorPageGradient, authorPageBackgroundImage,
             draft.rubies,
             draft.tableLines,
         )

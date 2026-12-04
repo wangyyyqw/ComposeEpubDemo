@@ -3,7 +3,8 @@ package dev.composeepub.demo.css
 import kotlin.math.roundToInt
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Color(true), BackgroundColor, BackgroundImage, FontSize(true), FontWeight(true), FontStyle(true),
+    Display, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     FloatFlow, Clear, InitialLetter,
@@ -548,3 +549,18 @@ data class CssRadialGradient(
 ) : CssGradient
 
 internal fun CssGradient.firstStopColor(): UInt = stops.first().color
+
+/** `background-image` 的图片层；url 与渐变互斥，同一层最多一个。 */
+data class CssBackgroundImage(val url: String? = null, val gradient: CssGradient? = null)
+
+enum class CssBackgroundRepeat { Repeat, RepeatX, RepeatY, NoRepeat }
+
+sealed interface CssBackgroundSize {
+    data object Auto : CssBackgroundSize
+    data object Cover : CssBackgroundSize
+    data object Contain : CssBackgroundSize
+    data class Explicit(val width: CssLength?, val height: CssLength?) : CssBackgroundSize
+}
+
+/** 背景定位；百分比相对「盒子减图片」的剩余空间，像素为左上偏移。 */
+data class CssBackgroundPosition(val x: CssLength = CssLength(0f), val y: CssLength = CssLength(0f))
