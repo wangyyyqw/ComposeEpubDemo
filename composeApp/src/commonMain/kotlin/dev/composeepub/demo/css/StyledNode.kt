@@ -28,6 +28,8 @@ data class CssStyle(
     val fontFamilies: List<String> = emptyList(),
     val letterSpacing: Float = 0f,
     val textIndent: Float = 0f,
+    /** 首字下沉的正文行数；null 表示 normal/未声明。首版只消费单码点首字。 */
+    val initialLetterLines: Int? = null,
     val textAlign: CssTextAlign = CssTextAlign.Start,
     val direction: CssDirection = CssDirection.Ltr,
     val whiteSpace: CssWhiteSpace = CssWhiteSpace.Normal,

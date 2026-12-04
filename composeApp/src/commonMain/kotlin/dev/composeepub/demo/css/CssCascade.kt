@@ -112,6 +112,7 @@ internal class CssStyleComputer(
             fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
             letterSpacing = length(LetterSpacing, parentLength = { CssLength(inherited.letterSpacing) })?.value ?: 0f,
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
+            initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
             direction = direction,
             whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
@@ -191,6 +192,16 @@ internal class CssStyleComputer(
             measure == null -> if (declaration.inherits(LineHeight)) parent.lineHeight else null
             measure.unit == CssUnit.Number -> CssLineHeight(measure.value, proportional = true)
             else -> CssLineHeight(measure.length(fontSize, rootFont).resolve(fontSize), proportional = false)
+        }
+    }
+
+    private fun initialLetter(): Int? {
+        val declaration = cascade.winner(InitialLetter) ?: return null
+        return when (val value = declaration.value) {
+            CssKeyword.Inherit -> inherited.initialLetterLines
+            CssKeyword.Initial, CssKeyword.Unset, CssKeyword.Revert -> null
+            is CssInitialLetter -> value.lines
+            else -> null
         }
     }
 

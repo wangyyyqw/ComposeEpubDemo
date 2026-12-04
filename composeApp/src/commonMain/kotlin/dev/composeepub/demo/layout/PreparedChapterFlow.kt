@@ -79,6 +79,10 @@ internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, 
     override fun consume(pages: PageComposer) = pages.image(node, image, box, endings)
 }
 
+internal class PreparedDropCap(val layout: DropCapLayout, val box: FlowBox) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.dropCap(layout, box, endings)
+}
+
 internal class PreparedTable(val table: MeasuredTable, val box: FlowBox) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.table(table, box, endings)
 }
@@ -167,6 +171,11 @@ internal class PreparedChapterFlow(
     fun line(line: MeasuredLine, left: Float) {
         offset = line.line.endOffset
         emitContent(PreparedLine(line, left))
+    }
+
+    fun dropCap(layout: DropCapLayout, box: FlowBox) {
+        offset = layout.firstLines.lastOrNull()?.line?.endOffset ?: layout.cap.line.endOffset
+        emitContent(PreparedDropCap(layout, box))
     }
 
     fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?) {

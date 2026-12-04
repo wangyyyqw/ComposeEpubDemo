@@ -6,6 +6,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Color(true), BackgroundColor, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
+    InitialLetter,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
@@ -26,6 +27,20 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+/** initial-letter 的首值跨行数；第二值按冻结实现忽略，normal/非法值用 null 表示。 */
+internal data class CssInitialLetter(val lines: Int?)
+
+/** 解析 initial-letter：normal → null；首个数值 token 大于零时取整，第二 token 忽略。 */
+internal fun cssInitialLetter(value: String): CssInitialLetter? {
+    val words = value.cssWords()
+    if (words.isEmpty()) return null
+    if (words.first().equals("normal", ignoreCase = true)) return CssInitialLetter(null)
+    if (words.size > 2) return null
+    val lines = words.first().toFloatOrNull()?.takeIf { it.isFinite() && it >= 1f && it == kotlin.math.floor(it) }
+        ?.roundToInt() ?: return null
+    return CssInitialLetter(lines)
+}
 
 internal enum class CssUnit { Px, Percent, Em, Rem, Number }
 

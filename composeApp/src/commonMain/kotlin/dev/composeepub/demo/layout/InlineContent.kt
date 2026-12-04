@@ -62,6 +62,68 @@ internal data class InlineParagraph(
     val rubies: List<InlineRuby> = emptyList(),
 )
 
+/** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
+internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
+    if (start == 0 && end == text.length) return this
+    val textEnd = end.coerceIn(start, text.length)
+    val builder = AnnotatedString.Builder()
+    for (range in text.spanStyles) {
+        val from = maxOf(range.start, start)
+        val until = minOf(range.end, textEnd)
+        if (from < until) builder.addStyle(range.item, from - start, until - start)
+    }
+    for (range in text.getStringAnnotations(ReaderPaintAnnotation, 0, text.length)) {
+        val from = maxOf(range.start, start)
+        val until = minOf(range.end, textEnd)
+        if (from < until) builder.addReaderPaint(ReaderPaintStyle.decode(range.item), from - start, until - start)
+    }
+    builder.append(text.text.substring(start, textEnd))
+    val sourceStart = minOf(start, sourceText.length)
+    val sourceEnd = minOf(textEnd, sourceText.length)
+    return InlineParagraph(
+        builder.toAnnotatedString(),
+        firstOffset + sourceStart,
+        sourceText.substring(sourceStart, sourceEnd),
+        sourceRuns.mapNotNull { it.intersectForSlice(start, textEnd) },
+        sourceMarkers.mapNotNull { marker ->
+            if (marker.layoutOffset !in start until textEnd) null
+            else marker.copy(layoutOffset = marker.layoutOffset - start)
+        },
+        images.mapNotNull { image ->
+            if (image.layoutOffset !in start until textEnd) null
+            else image.copy(layoutOffset = image.layoutOffset - start)
+        },
+        styles.mapNotNull { range ->
+            val from = maxOf(range.start, start)
+            val until = minOf(range.end, textEnd)
+            if (from < until) AnnotatedString.Range(range.item, from - start, until - start) else null
+        },
+        rubies.mapNotNull { ruby ->
+            val from = maxOf(ruby.start, start)
+            val until = minOf(ruby.end, textEnd)
+            if (from < until) ruby.copy(start = from - start, end = until - start) else null
+        },
+    )
+}
+
+private fun ReaderSourceRun.intersectForSlice(start: Int, end: Int): ReaderSourceRun? {
+    val from = maxOf(layoutStart, start)
+    val until = minOf(layoutEnd, end)
+    if (from >= until) return null
+    val trimStart = from - layoutStart
+    val trimEnd = layoutEnd - until
+    return copy(
+        layoutStart = from - start,
+        layoutEnd = until - start,
+        firstOffset = firstOffset + trimStart,
+        endOffset = endOffset - trimEnd,
+        domStart = domStart + trimStart,
+        domEnd = domEnd - trimEnd,
+        aliases = aliases.filter { it.layoutOffset >= from && it.layoutOffset < end }
+            .map { it.copy(layoutOffset = it.layoutOffset - start) },
+    )
+}
+
 internal class InlineContent(private val firstOffset: Int) {
     private val text = StringBuilder()
     private val sourceText = StringBuilder()

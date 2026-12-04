@@ -185,25 +185,52 @@ internal class PageComposer(
 
     fun line(measured: MeasuredLine, left: Float, endings: List<PreparedBox>) {
         checkCancellation()
+        val (top, topTrim) = place(measured.box, endings)
+        placeLine(measured, left, top, topTrim)
+        draft.bottomTrim = measured.box.trimBottom
+        publishStable()
+    }
+
+    /** 首字与正文前 N 行一次占位；首字只追加一次来源，后续行走普通 [line]。 */
+    fun dropCap(layout: DropCapLayout, box: FlowBox, endings: List<PreparedBox>) {
+        checkCancellation()
+        val bodyHeight = layout.firstLines.sumOf { it.box.height.toDouble() }.toFloat()
+        val groupHeight = maxOf(bodyHeight, layout.cap.line.rect.height)
+        if (groupHeight <= 0f) return
+        val (top, topTrim) = place(LineBox(0f, groupHeight), endings)
+        placeLine(layout.cap, box.left, top, 0f)
+        var cursor = top
+        for (measured in layout.firstLines) {
+            checkCancellation()
+            placeLine(measured, box.left, cursor, 0f)
+            cursor += measured.box.height
+        }
+        draft.bottomTrim = layout.firstLines.lastOrNull()?.box?.trimBottom ?: 0f
+        publishStable()
+    }
+
+    private fun placeLine(measured: MeasuredLine, left: Float, top: Float, topTrim: Float) {
         val line = measured.line
         val box = measured.box
-        val (top, topTrim) = place(box, endings)
         val baseline = top + box.ascent - topTrim
         val delta = Offset(left, baseline - line.baseline)
         val origin = line.layoutOrigin + delta
-        val rect = line.rect.copy(left = line.rect.left + left, top = top, right = line.rect.right + left, bottom = used)
+        val rect = line.rect.copy(
+            left = line.rect.left + left,
+            top = top,
+            right = line.rect.right + left,
+            bottom = top + box.height - topTrim,
+        )
         draft.lines += line.copy(rect = rect, baseline = baseline, layoutOrigin = origin)
         for (ruby in measured.rubies) draft.rubies += ReaderRuby(
             ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex,
         )
-        draft.bottomTrim = box.trimBottom
         val imageDelta = Offset(origin.x, delta.y)
         for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(imageDelta))
         addTextSlice(line, origin, delta.y)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
-        publishStable()
     }
 
     /** 列共用一个纵向流片段；只有列带超宽或列长超高时才按本页余高重排。 */

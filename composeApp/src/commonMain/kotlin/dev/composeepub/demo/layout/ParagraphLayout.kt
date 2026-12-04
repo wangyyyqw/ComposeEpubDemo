@@ -133,6 +133,93 @@ internal class ParagraphLayout(
         return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
     }
 
+    /**
+     * 首字下沉的最小实现：只处理横向、段首单码点、无 ruby／图片的首字。
+     * 前 [CssStyle.initialLetterLines] 行按首字宽度收窄，其余正文恢复全宽。
+     */
+    fun measureWithDropCap(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): DropCapLayout? {
+        val lines = css.initialLetterLines ?: return null
+        if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
+        val first = paragraph.text.text[0]
+        if (first.isWhitespace() || first == '\uFFFC' || first == '\n') return null
+        // 图片占位不进入 sourceText，切片会破坏后续字形的原文偏移；首版直接放弃下沉。
+        if (paragraph.images.isNotEmpty()) return null
+        if (paragraph.rubies.any { it.start == 0 && it.end > 0 }) return null
+        if (paragraph.sourceMarkers.any { it.layoutOffset == 0 && it.kind == ReaderSourceMarkerKind.Image }) return null
+        val capEnd = if (first.isHighSurrogate() && paragraph.text.text.getOrNull(1)?.isLowSurrogate() == true) 2 else 1
+        if (paragraph.text.length <= capEnd) return null
+        val style = paragraph.styles.firstOrNull { it.start == 0 && it.end >= capEnd }?.item ?: return null
+        val color = style.span.color
+        if (color != Color.Unspecified && color.alpha == 0f) return null
+        val run = paragraph.sourceRuns.firstOrNull { it.layoutStart == 0 && it.layoutEnd > 0 } ?: return null
+        val capText = paragraph.text.text.substring(0, capEnd)
+        val body = paragraph.slice(capEnd, paragraph.text.length)
+        if (body.text.isEmpty()) return null
+
+        val baseLines = measuredLines(body, css, box).first
+        if (baseLines.isEmpty()) return null
+        val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
+        val capHeight = firstLineHeight * lines
+        val capFontSize = style.span.fontSize.takeIf { it.isSp && it.value > 0f && kotlin.math.abs(it.value - css.fontSize) > 0.01f }
+            ?.value ?: (capHeight * 0.85f)
+        val capStyle = style.span.copy(fontSize = capFontSize.sp, baselineShift = null)
+        val capBuilder = AnnotatedString.Builder(capText)
+        capBuilder.addStyle(capStyle, 0, capText.length)
+        style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
+        val capLayout = measurer.measure(
+            text = capBuilder.toAnnotatedString(),
+            style = css.toTextStyle(box.width, family(css)).copy(textIndent = TextIndent.None),
+            overflow = TextOverflow.Visible,
+            softWrap = false,
+            layoutDirection = LayoutDirection.Ltr,
+            density = cssDensity,
+            skipCache = true,
+        )
+        checkCancellation()
+        val capWidth = capLayout.size.width.toFloat().coerceAtLeast(1f)
+        val gap = css.fontSize * 0.25f
+        val reducedWidth = (box.width - capWidth - gap).coerceAtLeast(1f)
+        val narrow = measuredLines(body, css, box.copy(width = reducedWidth)).first
+        val firstLines = if (narrow.size <= lines) narrow else narrow.take(lines)
+        val prefixEnd = firstLines.lastOrNull()?.line?.layoutEnd ?: 0
+        val rest = if (prefixEnd < body.text.length) {
+            measuredLines(
+                body.slice(prefixEnd, body.text.length),
+                css.copy(textIndent = 0f, textIndentLength = dev.composeepub.demo.css.CssLength(0f)),
+                box,
+            ).first
+        } else {
+            emptyList()
+        }
+        val shifted = firstLines.map { it.shiftX(capWidth + gap) }
+        val vertical = (capHeight - capLayout.size.height).coerceAtLeast(0f) / 2f
+        val capBaseline = vertical + capLayout.getLineBaseline(0)
+        val capRect = Rect(0f, 0f, capWidth, capHeight)
+        val capRun = run.trimToSource(capText.length)
+        val capLine = ReaderLine(
+            firstOffset = capRun.firstOffset,
+            endOffset = capRun.endOffset,
+            rect = capRect,
+            baseline = capBaseline,
+            sourceRuns = listOf(capRun),
+            sourceMarkers = emptyList(),
+            hardBreak = false,
+            firstCfi = cfi.pointAt(capRun.domPath, capRun.domStart),
+            endCfi = cfi.pointAt(capRun.domPath, capRun.domEnd),
+            layoutStart = 0,
+            layoutEnd = capText.length,
+            textLayout = capLayout,
+            layoutOrigin = Offset(0f, vertical),
+            emphasisRuns = emptyList(),
+        )
+        val capSource = paragraph.sourceText.substring(
+            (capRun.firstOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
+            (capRun.endOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
+        )
+        val capMeasured = MeasuredLine(capLine, emptyList(), capSource, LineBox(capBaseline, capHeight))
+        return DropCapLayout(capMeasured, shifted, rest, capWidth, gap)
+    }
+
     /** 表格列宽第一遍测量：不换行宽度与逐字可断的最小内容宽。 */
     fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
         val family = family(css)
@@ -213,6 +300,27 @@ internal class ParagraphLayout(
 }
 
 internal data class IntrinsicWidths(val minimum: Float, val maximum: Float)
+
+internal data class DropCapLayout(
+    val cap: MeasuredLine,
+    val firstLines: List<MeasuredLine>,
+    val rest: List<MeasuredLine>,
+    val capWidth: Float,
+    val gap: Float,
+)
+
+private fun ReaderSourceRun.trimToSource(length: Int): ReaderSourceRun = copy(
+    layoutEnd = layoutStart + length,
+    endOffset = firstOffset + length,
+    domEnd = domStart + length,
+    aliases = aliases.filter { it.layoutOffset < layoutStart + length },
+)
+
+private fun MeasuredLine.shiftX(dx: Float): MeasuredLine = copy(
+    line = line.translated(Offset(dx, 0f)),
+    images = images.map { it.copy(rect = it.rect.translate(dx, 0f)) },
+    rubies = rubies.map { it.copy(origin = it.origin + Offset(dx, 0f)) },
+)
 
 /** CSS run 已扁平化；保留根 Sp 的精度，避免 Android 的 AbsoluteSizeSpan 把局部字号取整。 */
 internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedString {

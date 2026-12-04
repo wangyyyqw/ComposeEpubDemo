@@ -98,6 +98,7 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     FontFamily -> cssFontFamilies(value)
     LetterSpacing, WordSpacing -> parseSpacing(lower)
     TextIndent -> cssMeasure(lower)
+    InitialLetter -> cssInitialLetter(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)

@@ -146,6 +146,7 @@ private class ChapterFlow(
 
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
         private var content: InlineContent? = null
+        private var firstParagraph = true
 
         fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
             checkCancellation()
@@ -165,10 +166,20 @@ private class ChapterFlow(
             content = null
             if (paragraph != null) {
                 checkCancellation()
+                val applyInitialLetter = firstParagraph
+                firstParagraph = false
                 if (block.style.writingMode != CssWritingMode.HorizontalTb) {
                     prepared.vertical(paragraphs.vertical(paragraph, block.style, box), box,
                         box.height.takeIf { block.style.height != null })
                     return
+                }
+                if (applyInitialLetter && block.style.initialLetterLines != null) {
+                    val dropCap = paragraphs.measureWithDropCap(paragraph, block.style, box)
+                    if (dropCap != null) {
+                        prepared.dropCap(dropCap, box)
+                        dropCap.rest.forEach { line -> prepared.line(line, box.left) }
+                        return
+                    }
                 }
                 val lines = paragraphs.measure(paragraph, block.style, box)
                 checkCancellation()
