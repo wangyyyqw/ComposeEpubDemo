@@ -128,6 +128,7 @@ internal class CssStyleComputer(
             textDecorationStyle = computed(TextDecorationStyle, inherited.textDecorationStyle, CssTextDecorationStyle.Solid),
             textDecorationColor = computed(TextDecorationColor, inherited.textDecorationColor, null),
             textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed),
+            textCombineUpright = computed(TextCombineUpright, inherited.textCombineUpright, CssTextCombineUpright.None),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
             boxDecorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak),

@@ -7,6 +7,8 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderVerticalGlyph
+import dev.composeepub.demo.layout.ReaderVerticalRuby
 import kotlin.math.abs
 
 /** 已准入章节的受管负载估算，不是 RSS、native 缓存或分页/同步解码峰值的硬上限。 */
@@ -57,6 +59,10 @@ internal fun estimateChapterPayload(
 internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long = 0L) {
     private val layouts = mutableSetOf<Identity<TextLayoutResult>>()
     private val bitmaps = mutableSetOf<Identity<ImageBitmap>>()
+    private val verticalGlyphLists = mutableSetOf<Identity<List<ReaderVerticalGlyph>>>()
+    private val verticalGlyphs = mutableSetOf<Identity<ReaderVerticalGlyph>>()
+    private val verticalRubyLists = mutableSetOf<Identity<List<ReaderVerticalRuby>>>()
+    private val verticalRubies = mutableSetOf<Identity<ReaderVerticalRuby>>()
     private var bytes = chapter.root.estimatedBytes() + coordinateBytes
 
     fun append(pages: List<ReaderPage>) {
@@ -68,6 +74,8 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
             page.rubies.forEach { addLayout(it.layout) }
             for (line in page.lines) {
                 addLayout(line.textLayout)
+                addVerticalGlyphs(line.verticalGlyphs)
+                addVerticalRubies(line.verticalRubies)
                 bytes += 192L + (line.firstCfi.orEmpty().length + line.endCfi.orEmpty().length) * 2L
                 bytes += line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L }
                 for (run in line.sourceRuns) {
@@ -86,6 +94,24 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
     // 同段多行、跨页切片共享同一布局；字形缓冲按每码元 24 字节另加每行 64 字节估算。
     private fun addLayout(layout: TextLayoutResult) {
         if (layouts.add(Identity(layout))) bytes += 128L + layout.layoutInput.text.length * 26L + layout.lineCount * 64L
+    }
+
+    private fun addVerticalGlyphs(glyphs: List<ReaderVerticalGlyph>) {
+        if (glyphs.isEmpty()) return
+        if (verticalGlyphLists.add(Identity(glyphs))) bytes += 24L + glyphs.size * 8L
+        for (glyph in glyphs) {
+            if (verticalGlyphs.add(Identity(glyph))) bytes += 96L
+            addLayout(glyph.layout)
+        }
+    }
+
+    private fun addVerticalRubies(rubies: List<ReaderVerticalRuby>) {
+        if (rubies.isEmpty()) return
+        if (verticalRubyLists.add(Identity(rubies))) bytes += 24L + rubies.size * 8L
+        for (ruby in rubies) {
+            if (verticalRubies.add(Identity(ruby))) bytes += 48L
+            addVerticalGlyphs(ruby.glyphs)
+        }
     }
 
     fun estimate(fontBytes: Map<FontSourceKey, Long>): ChapterPayloadEstimate = ChapterPayloadEstimate(bytes, fontBytes.toMap())

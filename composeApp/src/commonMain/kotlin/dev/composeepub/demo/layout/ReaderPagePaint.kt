@@ -14,7 +14,10 @@ internal class ReaderPagePaint(
 }
 
 internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
-    val layouts = (page.textSlices.map { it.layout } + page.rubies.map { it.layout }).distinct().associateWith { original ->
+    val originals = page.textSlices.map { it.layout } + page.rubies.map { it.layout } + page.lines.flatMap { line ->
+        line.verticalGlyphs.map { it.layout } + line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout } }
+    }
+    val layouts = originals.distinct().associateWith { original ->
         val input = original.layoutInput
         val text = input.text.paintText(palette, page.authorPageBackground != null)
         if (text == input.text) original else {

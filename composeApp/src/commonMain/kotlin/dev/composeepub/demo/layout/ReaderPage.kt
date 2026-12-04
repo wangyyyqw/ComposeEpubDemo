@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.style.TextDecoration
+import dev.composeepub.demo.css.CssWritingMode
 
 /** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
 class ReaderPage internal constructor(
@@ -47,7 +49,39 @@ data class ReaderLine internal constructor(
     val layoutEnd: Int,
     val textLayout: TextLayoutResult,
     val layoutOrigin: Offset,
+    val writingMode: CssWritingMode = CssWritingMode.HorizontalTb,
+    val verticalGlyphs: List<ReaderVerticalGlyph> = emptyList(),
+    val verticalRubies: List<ReaderVerticalRuby> = emptyList(),
 )
+
+/** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
+data class ReaderVerticalGlyph internal constructor(
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val rect: Rect,
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val rotationDegrees: Float,
+    val scale: Float = 1f,
+    val combined: Boolean = false,
+    val decoration: TextDecoration? = null,
+)
+
+/** 注音范围属于宿主段落；[glyphs] 的 UTF-16 位置只属于注音串，不构造正文来源。 */
+data class ReaderVerticalRuby internal constructor(
+    val baseStart: Int,
+    val baseEnd: Int,
+    val glyphs: List<ReaderVerticalGlyph>,
+)
+
+/** 翻页和试排只复制几何，真实 TLR 及来源保持共享。 */
+internal fun ReaderLine.translated(delta: Offset): ReaderLine = copy(
+    rect = rect.translate(delta), baseline = baseline + delta.y, layoutOrigin = layoutOrigin + delta,
+    verticalGlyphs = verticalGlyphs.map { it.translated(delta) },
+    verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(delta) }) },
+)
+
+private fun ReaderVerticalGlyph.translated(delta: Offset) = copy(rect = rect.translate(delta), origin = origin + delta)
 
 /** [domPath] 以 EPUB 根元素为起点，使用原始子节点的零基下标。折叠空格可覆盖多个原始码元。 */
 data class ReaderSourceRun internal constructor(
@@ -126,9 +160,35 @@ internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?,
                 drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
             }
         }
+        for (line in page.lines) for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
         // 注音不受正文单行裁片限制，仍与正文共用整页 viewport 裁切。
         for (ruby in page.rubies) drawText(paint?.layoutFor(ruby.layout) ?: ruby.layout, topLeft = ruby.origin)
+        for (line in page.lines) for (ruby in line.verticalRubies) {
+            for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint)
+        }
         for (image in page.images) drawReaderImage(image, paint?.palette)
+    }
+}
+
+private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?) {
+    val layout = paint?.layoutFor(glyph.layout) ?: glyph.layout
+    withTransform({
+        translate(glyph.origin.x, glyph.origin.y)
+        rotate(glyph.rotationDegrees, pivot = Offset.Zero)
+        scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
+    }) { drawText(layout, topLeft = Offset.Zero) }
+    val decoration = glyph.decoration ?: return
+    val rect = glyph.rect
+    val color = layout.layoutInput.text.spanStyles.lastOrNull {
+        it.start == 0 && it.end > 0 && it.item.color != Color.Unspecified
+    }?.item?.color ?: layout.layoutInput.style.color
+    val stroke = maxOf(1f, layout.layoutInput.style.fontSize.value / 16f)
+    if (decoration.contains(TextDecoration.Underline)) {
+        val x = rect.left + rect.width * .13f
+        drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
+    }
+    if (decoration.contains(TextDecoration.LineThrough)) {
+        drawLine(color, Offset(rect.center.x, rect.top), Offset(rect.center.x, rect.bottom), strokeWidth = stroke)
     }
 }
 

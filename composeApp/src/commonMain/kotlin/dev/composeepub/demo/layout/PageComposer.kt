@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssTextAlign
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
@@ -19,6 +20,7 @@ private data class ActiveBand(val box: PreparedBox, val start: Double, var start
     val band get() = box.band
 }
 private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false)
+private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 
 internal class PageComposer(
     private val chapter: EpubChapter,
@@ -200,6 +202,80 @@ internal class PageComposer(
         publishStable()
     }
 
+    /** 列共用一个纵向流片段；只有列带超宽或列长超高时才按本页余高重排。 */
+    fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>) {
+        checkCancellation()
+        advanceLeading()
+        if (draft.hasContent && flowTop(false) + cloneBottom(emptyList()) >= height) writePage()
+        var layout = verticalLayout(measured, box, specifiedHeight, endings)
+        if (layout.chunks.isEmpty()) return
+        if (draft.hasContent && flowTop(false) + layout.extent + tailExtent(layout.extent, endings) +
+            cloneBottom(endings) > height + fitPolicy.tolerance
+        ) {
+            writePage()
+            if (!trimTextEdges) clearMargin()
+            layout = verticalLayout(measured, box, specifiedHeight, endings)
+        }
+        for ((index, chunk) in layout.chunks.withIndex()) {
+            checkCancellation()
+            if (index > 0) writePage()
+            placeVerticalChunk(chunk, box, layout, if (index == layout.chunks.lastIndex) endings else emptyList())
+            publishStable()
+        }
+    }
+
+    private fun verticalLayout(
+        measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>,
+    ): VerticalPageLayout {
+        val tail = endings.sumOf { it.insetBottom.toDouble() }.toFloat() + cloneBottom(endings)
+        val available = (height - flowTop(false) - tail).coerceAtLeast(1f)
+        val initial = measured.initialColumns
+        val initialHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
+        val split = initialHeight > available + fitPolicy.tolerance ||
+            initial.sumOf { it.line.rect.width.toDouble() } > box.width + fitPolicy.tolerance
+        val columns = if (split) measured.measure(available) else initial
+        if (columns.isEmpty()) return VerticalPageLayout(emptyList(), 0f, split)
+        val longest = columns.maxOf { it.line.rect.height }
+        // 固定引擎重排列只推进真实最长列；作者高度已用于选列长，不再成为额外补白。
+        val extent = if (split) minOf(available, longest) else maxOf(longest, specifiedHeight ?: 0f)
+        return VerticalPageLayout(if (split) verticalChunks(columns, box.width) else listOf(columns), extent, split)
+    }
+
+    private fun verticalChunks(columns: List<MeasuredLine>, maxWidth: Float): List<List<MeasuredLine>> = buildList {
+        var start = 0
+        var usedWidth = 0f
+        for ((index, measured) in columns.withIndex()) {
+            checkCancellation()
+            val columnWidth = measured.line.rect.width
+            if (index > start && usedWidth + columnWidth > maxWidth) {
+                add(columns.subList(start, index))
+                start = index
+                usedWidth = 0f
+            }
+            usedWidth += columnWidth
+        }
+        if (start < columns.size) add(columns.subList(start, columns.size))
+    }
+
+    private fun placeVerticalChunk(columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>) {
+        val (top) = place(LineBox(0f, layout.extent), endings, omitLeading = layout.split)
+        var cursor = 0f
+        for (measured in columns) {
+            checkCancellation()
+            val line = measured.line
+            val x = if (line.writingMode == CssWritingMode.VerticalRl)
+                box.left + box.width - cursor - line.rect.width else box.left + cursor
+            val delta = Offset(x, top)
+            draft.lines += line.translated(delta)
+            for (image in measured.images) draft.images += image.copy(rect = image.rect.translate(delta))
+            draft.sourceText.append(measured.sourceText)
+            draft.recordAnchors(line.firstCfi, line.endCfi)
+            offset = line.endOffset
+            cursor += line.rect.width
+        }
+        draft.bottomTrim = 0f
+    }
+
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, endings: List<PreparedBox>) {
         checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
@@ -247,7 +323,7 @@ internal class PageComposer(
         }
     }
 
-    private fun place(box: LineBox, endings: List<PreparedBox>): Pair<Float, Float> {
+    private fun place(box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false): Pair<Float, Float> {
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
         if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom + trailing > height + fitPolicy.tolerance) {
             writePage()
@@ -261,6 +337,8 @@ internal class PageComposer(
         var top = flowTop(trimMargin = first && box.trimMargin)
         if (first) top = top.coerceAtMost(maxOf(leading + cloneLeading,
             (height + fitPolicy.tolerance - extent + box.trimBottom - trailing).coerceAtLeast(0f)))
+        // 固定引擎拆列片省略正文首内缩；流占高、背景和续框仍按完整 top 推进。
+        val contentTop = if (omitLeading) used else top
         flowPosition += top - used + extent - cloneLeading
         used = top + extent
         paintBands(top, used)
@@ -268,7 +346,7 @@ internal class PageComposer(
         cloneLeading = 0f
         acceptedEnds = endings.toSet()
         clearMargin()
-        return top to trim
+        return contentTop to trim
     }
 
     private fun flowTop(trimMargin: Boolean): Float =

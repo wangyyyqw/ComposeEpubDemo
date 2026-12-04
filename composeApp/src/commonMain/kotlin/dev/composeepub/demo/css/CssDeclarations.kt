@@ -104,6 +104,7 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     TextDecorationLine -> parseDecorationLines(lower.cssWords())
     TextDecorationStyle -> cssTextDecorationStyle(lower)
     TextOrientation -> cssTextOrientation(lower)
+    TextCombineUpright -> cssTextCombineUpright(lower)
     RubyPosition -> cssRubyPosition(lower)
     RubyAlign -> cssRubyAlign(lower)
     BreakBefore, BreakAfter -> parseBreak(lower)

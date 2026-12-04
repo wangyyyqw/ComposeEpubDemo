@@ -28,7 +28,7 @@ internal class PreparedBox(
     val band: PageBand,
     val insetTop: Float,
     val insetBottom: Float,
-    val resolveHeight: (Float) -> Float,
+    private val heightResolver: (Float, Boolean) -> Float,
     val promoted: Boolean,
     val marginTop: Float,
     val marginBottom: Float,
@@ -37,11 +37,18 @@ internal class PreparedBox(
     var hasPromotedChild = false
     var lastContent: PreparedContent? = null
     var hasContent = false
+    var verticalEvents = 0
     val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
     val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
         node.style.minHeight != null || node.style.maxHeight != null || node.style.breakInsideAvoid ||
         node.style.clonesDecoration()
     val retains get() = node.retainsFlowRole(promoted || hasPromotedChild)
+
+    fun resolveHeight(measured: Float): Float {
+        // 关闭盒后才确认：单个竖排事件已按声明高度选列，重排列后不再补回旧列长。
+        val verticalHeightResolved = verticalEvents == 1 && !hasBlockChild && (lastContent as? PreparedVertical)?.owner === this
+        return heightResolver(measured, verticalHeightResolved)
+    }
 }
 
 /** 身份由正式构流关闭的真实块产生，不能以 DOM 边框扫描代替。 */
@@ -57,6 +64,15 @@ internal sealed class PreparedContent : PreparedEvent {
 
 internal class PreparedLine(val measured: MeasuredLine, val left: Float) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.line(measured, left, endings)
+}
+
+internal class PreparedVertical(
+    val measured: MeasuredVerticalParagraph,
+    val box: FlowBox,
+    val specifiedHeight: Float?,
+    val owner: PreparedBox,
+) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.vertical(measured, box, specifiedHeight, endings)
 }
 
 internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, val box: FlowBox) : PreparedContent() {
@@ -147,6 +163,14 @@ internal class PreparedChapterFlow(
     fun line(line: MeasuredLine, left: Float) {
         offset = line.line.endOffset
         emitContent(PreparedLine(line, left))
+    }
+
+    fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?) {
+        offset = measured.endOffset
+        if (measured.initialColumns.isEmpty()) return
+        val owner = boxes.last()
+        owner.verticalEvents++
+        emitContent(PreparedVertical(measured, box, specifiedHeight, owner))
     }
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
@@ -302,9 +326,15 @@ private class PreparedReferenceMeter {
     }
 
     private fun resources(event: PreparedEvent, delta: Int) {
-        if (event is PreparedLine) {
-            val measured = event.measured
+        val lines = when (event) {
+            is PreparedLine -> listOf(event.measured)
+            is PreparedVertical -> event.measured.initialColumns
+            else -> emptyList()
+        }
+        for (measured in lines) {
             layout(measured.line.textLayout, delta)
+            measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
+            measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
             measured.rubies.forEach { layout(it.layout, delta) }
             measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
         }
@@ -321,13 +351,18 @@ private class PreparedReferenceMeter {
 }
 
 private fun PreparedEvent.ownBytes(): Long = when (this) {
-    is PreparedLine -> 192L + measured.sourceText.length * 2L + measured.line.sourceRuns.sumOf {
-        160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
-    } + measured.line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L }
+    is PreparedLine -> measured.preparedBytes()
+    is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedGroup -> 48L + events.size * 8L
     else -> 64L
 }
+
+private fun MeasuredLine.preparedBytes(): Long =
+    192L + sourceText.length * 2L + line.sourceRuns.sumOf {
+        160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
+    } + line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L } +
+        line.verticalGlyphs.size * 96L + line.verticalRubies.sumOf { 48L + it.glyphs.size * 96L }
 
 private fun <T : Any> reference(map: MutableMap<Identity<T>, Int>, value: T, delta: Int): Int {
     val key = Identity(value)

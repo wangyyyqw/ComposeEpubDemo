@@ -5,13 +5,18 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.TextUnit
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderRuby
+import dev.composeepub.demo.layout.ReaderVerticalGlyph
+import dev.composeepub.demo.layout.ReaderVerticalRuby
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.verticalPositionRect
 import java.util.Locale
 
 internal fun captureChapter(
@@ -33,6 +38,7 @@ internal fun captureChapter(
         "utf16Length" to original.length,
         "pageCount" to pages.size,
         "pages" to records,
+        "warnings" to pages.flatMap { it.imageWarnings() }.distinct(),
     )
 }
 
@@ -47,16 +53,21 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
         "objects" to page.images.map { image ->
             mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
                 "ref" to image.resourcePath, "rect" to image.rect.values())
-        } + page.rubies.map { captureRuby(it, page.lines[it.lineIndex], cfi) },
+        } + page.rubies.map { captureRuby(it, page.lines[it.lineIndex], cfi) } + page.lines.flatMapIndexed { lineIndex, line ->
+            line.verticalRubies.map { captureVerticalRuby(it, line, lineIndex, cfi) }
+        },
         "images" to images.map { (path, placements) ->
             mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
         },
-        "warnings" to images.mapNotNull { (path, placements) ->
-            if (placements.none { it.bitmap != null }) "W_CAPTURE_IMAGE_UNAVAILABLE: ${path ?: "无有效资源路径"}" else null
-        },
+        "warnings" to page.imageWarnings(),
         "png" to png,
     )
 }
+
+private fun ReaderPage.imageWarnings(): List<String> =
+    images.groupBy { it.resourcePath }.mapNotNull { (path, placements) ->
+        if (placements.none { it.bitmap != null }) "W_CAPTURE_IMAGE_UNAVAILABLE: ${path ?: "无有效资源路径"}" else null
+    }
 
 private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex): CaptureJson {
     val layout = ruby.layout
@@ -104,8 +115,8 @@ private fun captureLine(line: ReaderLine): CaptureJson {
         "endCfi" to line.endCfi,
         "hardBreak" to line.hardBreak,
         "rect" to line.rect.values(),
-        "baseline" to line.baseline,
-        "writingMode" to "horizontalTb",
+        "baseline" to line.baseline.takeIf { line.writingMode == CssWritingMode.HorizontalTb },
+        "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
         "generated" to generated,
         "style" to measuredStyle(input.style),
@@ -120,8 +131,72 @@ private fun captureLine(line: ReaderLine): CaptureJson {
         "sourceMarkers" to line.sourceMarkers.map { marker ->
             mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))
         },
+    ) + if (line.writingMode == CssWritingMode.HorizontalTb) emptyMap() else mapOf(
+        "columnRect" to line.rect.values(),
+        "glyphs" to line.verticalGlyphs.map { captureVerticalGlyph(it, text) },
     )
 }
+
+private fun captureVerticalRuby(ruby: ReaderVerticalRuby, line: ReaderLine, lineIndex: Int, cfi: ChapterCfiIndex): CaptureJson {
+    val first = line.sourceRuns.firstOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
+    val last = line.sourceRuns.lastOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
+    val start = first?.let { cfi.pointAt(it.domPath, it.domStart + (ruby.baseStart - it.layoutStart).coerceAtLeast(0)) }
+    val end = last?.let {
+        cfi.pointAt(it.domPath, if (ruby.baseEnd >= it.layoutEnd) it.domEnd else it.domStart + ruby.baseEnd - it.layoutStart)
+    }
+    return mapOf(
+        "kind" to "ruby", "text" to ruby.glyphs.joinToString("") { it.layout.layoutInput.text.text },
+        "cfi" to start, "endCfi" to end, "lineIndex" to lineIndex,
+        "baseLayoutRange" to listOf(ruby.baseStart, ruby.baseEnd),
+        "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
+        "rect" to enclosingRect(ruby.glyphs.map { it.rect }).values(), "baseLineRect" to line.rect.values(),
+        "drawBounds" to enclosingRect(ruby.glyphs.map(::verticalDrawBounds)).values(),
+        // 注音只有显示位置；不导出可被误当成正文来源的码元映射。
+        "glyphs" to ruby.glyphs.map { captureVerticalGlyph(it, null) },
+    )
+}
+
+private fun captureVerticalGlyph(glyph: ReaderVerticalGlyph, hostText: String?): CaptureJson {
+    val input = glyph.layout.layoutInput
+    val cells = mutableListOf<CaptureJson>()
+    if (hostText != null) {
+        var offset = glyph.layoutStart
+        while (offset < glyph.layoutEnd) {
+            val length = if (hostText[offset].isHighSurrogate() && hostText.getOrNull(offset + 1)?.isLowSurrogate() == true) 2 else 1
+            cells += mapOf("layoutRange" to listOf(offset, offset + length),
+                "rect" to glyph.verticalPositionRect(offset, hostText).values())
+            offset += length
+        }
+    }
+    return mapOf(
+        "text" to input.text.text, "layoutRange" to listOf(glyph.layoutStart, glyph.layoutEnd),
+        "rect" to glyph.rect.values(), "drawBounds" to verticalDrawBounds(glyph).values(),
+        "origin" to listOf(glyph.origin.x, glyph.origin.y),
+        "rotationDegrees" to glyph.rotationDegrees, "scale" to glyph.scale,
+        "combined" to glyph.combined,
+        "decoration" to glyph.decoration?.let { decoration -> listOfNotNull(
+            "underline".takeIf { decoration.contains(TextDecoration.Underline) },
+            "line-through".takeIf { decoration.contains(TextDecoration.LineThrough) },
+        ) },
+        "positionCells" to cells, "style" to measuredStyle(input.style),
+        "runs" to input.text.spanStyles.map { span ->
+            mapOf("displayRange" to listOf(span.start, span.end), "style" to measuredSpan(span.item, input.style.fontSize.cssPx()))
+        },
+    )
+}
+
+/** 与正式绘制同序：scale → 绕零点旋转 → origin 平移；这里记录 TLR 字符框而非墨迹。 */
+private fun verticalDrawBounds(glyph: ReaderVerticalGlyph): Rect {
+    val layout = glyph.layout
+    val bounds = enclosingRect(layout.layoutInput.text.indices.map(layout::getBoundingBox))
+    val scaled = Rect(bounds.left * glyph.scale, bounds.top * glyph.scale, bounds.right * glyph.scale, bounds.bottom * glyph.scale)
+    val rotated = if (glyph.rotationDegrees == 90f) Rect(-scaled.bottom, scaled.left, -scaled.top, scaled.right) else scaled
+    return rotated.translate(glyph.origin)
+}
+
+private fun enclosingRect(rects: List<Rect>): Rect = if (rects.isEmpty()) Rect.Zero else Rect(
+    rects.minOf { it.left }, rects.minOf { it.top }, rects.maxOf { it.right }, rects.maxOf { it.bottom },
+)
 
 private fun measuredStyle(style: TextStyle): CaptureJson = measuredSpan(style.toSpanStyle()) + mapOf(
     "lineHeight" to style.lineHeight.cssPx(),

@@ -84,3 +84,13 @@ python3 -B tools/compare_layout.py "$m0/flutter/basic-retest/layout.json" \
 `layout.json` 为 schema v1。章节记录 ZIP 路径、可见原文及其 UTF-16 长度和实际页数。页和行记录首尾 CFI，行另有原文 UTF-16 半开区间、硬换行和 `[x, y, width, height]`。比较器要求两份输入 SHA-256 相同，逐项核对章节路径和原文、行区间、行框、行及页 CFI 和逐章页数。默认几何容差是 0.5 CSS px。带原文区间的行和页必须有首尾 CFI 才能通过。
 
 `--compare-config diagnose --checks` 打印配置差异、总体首差和逐项首差。逐项结果对应导出字段，CFI 按字符串核对。图叶 CFI、DOM 落点解析和往返需另行验证。退出码 `0` 表示配置和核心布局一致，`1` 表示布局不同，`2` 表示输入或 schema 错误，`3` 表示配置不同。配置不同的诊断应保留 `3`。
+
+## 正式竖排样本与位置探针
+
+首次创建竖排样本可运行 `python3 -B tools/build_vertical_epub.py --out <仓外尚不存在的路径.epub>`；复采继续使用已冻结字节。生成器包含横→右起竖排→左起竖排→横排、三种字向、数字合并、补充平面字符、混字号、注音、图片、生成／隐藏内容和长列带跨页，使用前述四字体及 snapshot 配置运行两端正式入口。
+
+共用采集器从正式页读取 `writingMode`，竖排列另记 `columnRect`、逐字形真实 TLR 变换、占位格、绘制框和逐码点 `positionCells`。竖排 `baseline` 为 null；水平字段保持原语义。注音单列基文首尾 CFI 和显示几何，不产生正文来源；章与页的图片告警都由实际解码状态生成。
+
+Android 每章 `positionProbe` 逐 Unicode scalar 调用正式 `boundsForRange → hitTest → ChapterCfiIndex.resolve`，同时检查原文、代理对、图片、硬换行、生成内容和注音。最长多页竖排章另通过正式 `ReaderSession` 检查初始内部 CFI、改宽、改字号及恢复。会话使用系统 resolver 和空书内字体提供器，仅支持当前无书内 font-face 的竖排样本；它与采用冻结四字体的布局采集分别记录，不把两者当成同一字体环境。
+
+采集退出 0 表示结果已保存，验收还须读取各探针的 `passed`、`firstFailure` 与四个会话阶段。等待条件要求目标 CFI 可定位且章末页已经完整发布；会话进度只保存在隔离内存回调，结束时先取消并等待任务，再关闭字体。固定引擎的命中接口返回插入点，KMP 返回字符起点，比较时须先统一语义并保留原值；不能据数字合并组的原始命中偏移不同直接判定 CFI 或来源错误。

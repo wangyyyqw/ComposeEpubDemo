@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.floor
 
@@ -54,6 +55,8 @@ internal class ParagraphLayout(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
             readerPaintBackground(blockBackground, background), css.hasExplicitTextColor,
         ),
+        textOrientation = css.textOrientation,
+        textCombineUpright = css.textCombineUpright,
     )
 
     private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
@@ -61,7 +64,26 @@ internal class ParagraphLayout(
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        val width = box.width
+        val (original, metrics) = measuredLines(paragraph, css, box)
+        checkCancellation()
+        val justified = justification.apply(original, css, box.width, paragraph.rubies)
+        checkCancellation()
+        return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
+    }
+
+    fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox) = MeasuredVerticalParagraph(
+        paragraph, css, box, VerticalParagraphLayout(measurer, checkCancellation),
+    ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
+
+    private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): Pair<List<MeasuredLine>, TextLineMetrics> {
+        val result = layout(paragraph, css, box.width)
+        val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
+        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
+        val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb)
+        return sources.lines(result, left) to metrics
+    }
+
+    private fun layout(paragraph: InlineParagraph, css: CssStyle, width: Float): TextLayoutResult {
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = floor(width).toInt().coerceAtLeast(1)
@@ -71,7 +93,7 @@ internal class ParagraphLayout(
             style = css.toTextStyle(width, family(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
-            placeholders = paragraph.images.map(InlineImage::placeholder),
+            placeholders = paragraph.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) },
             constraints = Constraints.fitPrioritizingWidth(
                 minWidth = widthPixels,
                 maxWidth = if (wrapping) widthPixels else Constraints.Infinity,
@@ -83,13 +105,7 @@ internal class ParagraphLayout(
             skipCache = true,
         )
         checkCancellation()
-        val left = (width - result.multiParagraph.width) * css.alignmentFraction(rtl)
-        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
-        val original = LineSources(paragraph, cfi, metrics, checkCancellation).lines(result, left)
-        checkCancellation()
-        val justified = justification.apply(original, css, width, paragraph.rubies)
-        checkCancellation()
-        return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
+        return result
     }
 }
 
@@ -116,6 +132,7 @@ private class LineSources(
     private val cfi: ChapterCfiIndex,
     private val metrics: TextLineMetrics,
     private val checkCancellation: () -> Unit,
+    private val vertical: Boolean,
 ) {
     private var runIndex = 0
     private var imageIndex = 0
@@ -214,13 +231,12 @@ private class LineSources(
         while (imageIndex < paragraph.images.size && paragraph.images[imageIndex].layoutOffset < end) {
             val image = paragraph.images[imageIndex]
             val rect = layout.placeholderRects[imageIndex++] ?: continue
-            add(MeasuredInlineImage(image, rect.left))
+            add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.image.size.height))
         }
     }
 }
 
-internal data class MeasuredInlineImage(val item: InlineImage, val left: Float) {
-    val height get() = item.image.size.height
+internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, val height: Float = item.image.size.height) {
 
     fun place(baseline: Float, line: LineBox, cfi: ChapterCfiIndex): ReaderImage {
         val top = when (item.alignment.align) {
@@ -271,8 +287,9 @@ internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: 
     return Rect(x + left, top, x + right, bottom)
 }
 
-private fun InlineImage.placeholder() = AnnotatedString.Range(
-    Placeholder(image.size.width.sp, image.size.height.sp, PlaceholderVerticalAlign.AboveBaseline),
+private fun InlineImage.placeholder(vertical: Boolean) = AnnotatedString.Range(
+    Placeholder((if (vertical) image.size.height else image.size.width).sp,
+        (if (vertical) image.size.width else image.size.height).sp, PlaceholderVerticalAlign.AboveBaseline),
     layoutOffset, layoutOffset + 1,
 )
 

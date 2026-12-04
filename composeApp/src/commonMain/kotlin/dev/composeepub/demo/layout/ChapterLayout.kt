@@ -6,8 +6,10 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
@@ -97,13 +99,18 @@ private class ChapterFlow(
     private val checkCancellation: () -> Unit,
     private val backgroundRoot: StyledElement?,
 ) {
+    private var textDecorationLines = emptySet<CssTextDecorationLine>()
+
     fun block(node: StyledElement, parent: FlowBox, promoted: Boolean = false) {
         checkCancellation()
         val style = node.style
         if (style.display == CssDisplay.None) return
+        val previousDecorations = textDecorationLines
+        textDecorationLines = previousDecorations + style.textDecorationLines
         if (style.breakBefore) prepared.breakPage()
         placeBlock(node, parent, promoted)
         if (style.breakAfter) prepared.breakPage()
+        textDecorationLines = previousDecorations
     }
 
     private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean) {
@@ -134,7 +141,7 @@ private class ChapterFlow(
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
-                    node.text, paragraphs.span(owner.style, background, box.paintBackground, owner === backgroundRoot),
+                    node.text, span(owner.style, background, owner === backgroundRoot),
                     owner.style.whiteSpace, node.sourcePath,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
@@ -148,6 +155,11 @@ private class ChapterFlow(
             content = null
             if (paragraph != null) {
                 checkCancellation()
+                if (block.style.writingMode != CssWritingMode.HorizontalTb) {
+                    prepared.vertical(paragraphs.vertical(paragraph, block.style, box), box,
+                        box.height.takeIf { block.style.height != null })
+                    return
+                }
                 val lines = paragraphs.measure(paragraph, block.style, box)
                 checkCancellation()
                 lines.forEach { line ->
@@ -160,9 +172,12 @@ private class ChapterFlow(
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None) return
+            val previousDecorations = textDecorationLines
+            textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
+                else previousDecorations + style.textDecorationLines
             val background = style.backgroundColor ?: inheritedBackground
             when {
-                node.tag == "br" -> inline().addBreak(paragraphs.span(style, background, box.paintBackground), node.sourcePath)
+                node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
                 node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, inlineDepth)
                 node.flowRole(inlineDepth) != FlowRole.Inline -> {
@@ -172,11 +187,12 @@ private class ChapterFlow(
                 node.isImage() -> {
                     val image = images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
-                        inline().addImage(image, paragraphs.span(style, background, box.paintBackground), node.sourcePath, style.imageAlignment(parent))
+                        inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
+            textDecorationLines = previousDecorations
         }
 
         private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
@@ -184,7 +200,7 @@ private class ChapterFlow(
             when (node.tag) {
                 "rp" -> Unit
                 "rt", "rtc" -> inline().captureRubyText(node.rubyText(checkCancellation), RubyStyle(
-                    paragraphs.span(style, background, box.paintBackground), style.rubyPosition, style.rubyAlign, style.direction,
+                    span(style, background), style.rubyPosition, style.rubyAlign, style.direction,
                 ))
                 "ruby" -> {
                     val capture = inline()
@@ -200,6 +216,10 @@ private class ChapterFlow(
         private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
             node.children.forEach { child -> visit(child, node, background, inlineDepth + 1) }
         }
+
+        // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
+        private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle =
+            paragraphs.span(style.copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
         private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
     }
@@ -261,6 +281,9 @@ private class BlockBox(node: StyledElement, parent: FlowBox, image: ResolvedImag
         readerPaintBackground(parent.paintBackground, style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible }),
     )
 
-    fun resolveHeight(measured: Float): Float = if (replaced) measured else
-        style.resolveBoxHeight(containingWidth, measured, containingHeight)
+    fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {
+        if (replaced) return measured
+        val heightStyle = if (verticalHeightResolved) style.copy(height = null) else style
+        return heightStyle.resolveBoxHeight(containingWidth, measured, containingHeight)
+    }
 }

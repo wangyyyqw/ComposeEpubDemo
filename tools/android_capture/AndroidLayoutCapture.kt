@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
@@ -25,6 +26,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.ui.ReaderImageResources
 import java.io.File
 import java.security.MessageDigest
@@ -73,7 +75,7 @@ class AndroidLayoutCapture : Instrumentation() {
         val input = File(root, "input.epub")
         val book = EpubBook.open(input.absolutePath.toPath())
         return try {
-            val chapters = captureChapters(book, root, viewport, fonts, measurer)
+            val chapters = targetContext.captureChapters(book, root, viewport, fonts, measurer)
             mapOf(
                 "schemaVersion" to 1,
                 "sourceCoordinates" to "chapter-anchor-utf16",
@@ -132,7 +134,7 @@ private class Viewport(request: JSONObject) {
     )
 }
 
-private fun captureChapters(
+private fun android.content.Context.captureChapters(
     book: EpubBook,
     root: File,
     viewport: Viewport,
@@ -143,7 +145,8 @@ private fun captureChapters(
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
     })
     try {
-        book.chapters.indices.map { index ->
+        var sessionTarget: VerticalSessionTarget? = null
+        val records = book.chapters.indices.map { index ->
             val chapter = book.loadChapter(index)
             val styled = prepareChapterStyles(chapter, BASE_SIZE, null, viewport.readerStyle, book::readResource)
             val images = resources.prepare(chapter.path, styled, book::readResource)
@@ -151,8 +154,14 @@ private fun captureChapters(
                 chapter, styled.root, viewport.width, viewport.height, measurer,
                 fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES, imageFor = images::get,
             )
-            captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) }
+            val candidate = verticalSessionTarget(chapter, pages, styled.fontFaces.size)
+            if (candidate != null && candidate.sourceLength > (sessionTarget?.sourceLength ?: -1)) sessionTarget = candidate
+            captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) } + mapOf(
+                "positionProbe" to captureVerticalPositionProbe(chapter, pages, ChapterTextCoordinates(chapter, styled.root).text),
+            )
         }
+        attachVerticalReaderSession(book, sessionTarget, records,
+            IntSize(viewport.width, viewport.height) to viewport.readerStyle, this@captureChapters)
     } finally {
         resources.close()
     }

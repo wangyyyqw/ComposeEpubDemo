@@ -2,10 +2,12 @@ package dev.composeepub.demo.position
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceAlias
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
+import dev.composeepub.demo.layout.ReaderVerticalGlyph
 
 /** 页内命中对应的章节 UTF-16 偏移、原文节点和实际绘制区域。 */
 data class ReaderPageHit(
@@ -92,6 +94,7 @@ private data class SourceGlyph(
 
 private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph> = sequence {
     val text = textLayout.layoutInput.text.text
+    var verticalIndex = 0
     for (run in sourceRuns) {
         val first = maxOf(start, run.firstOffset)
         val last = minOf(end, run.endOffset)
@@ -103,7 +106,13 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
         while (layoutOffset < layoutEnd) {
             val delta = layoutOffset - run.layoutStart
             val point = DocumentPoint(run.domPath, run.domStart + delta)
-            val bounds = textLayout.getBoundingBox(layoutOffset).translate(layoutOrigin).intersect(rect)
+            val bounds = if (writingMode == CssWritingMode.HorizontalTb) {
+                textLayout.getBoundingBox(layoutOffset).translate(layoutOrigin)
+            } else {
+                while (verticalIndex < verticalGlyphs.size && verticalGlyphs[verticalIndex].layoutEnd <= layoutOffset) verticalIndex++
+                verticalGlyphs.getOrNull(verticalIndex)?.takeIf { layoutOffset >= it.layoutStart }
+                    ?.verticalPositionRect(layoutOffset, text) ?: Rect.Zero
+            }.intersect(rect)
             val surrogatePair = text[layoutOffset].isHighSurrogate() &&
                 text.getOrNull(layoutOffset + 1)?.isLowSurrogate() == true
             layoutOffset += if (surrogatePair) 2 else 1
@@ -115,4 +124,18 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
             ))
         }
     }
+}
+
+/** 合并数字共用一个 advance cell；内部按码点等分纵向位置，代理对始终占完整一格。 */
+internal fun ReaderVerticalGlyph.verticalPositionRect(offset: Int, text: String): Rect {
+    var cursor = layoutStart
+    var count = 0
+    var ordinal = 0
+    while (cursor < layoutEnd) {
+        if (cursor <= offset) ordinal = count
+        cursor += if (text[cursor].isHighSurrogate() && text.getOrNull(cursor + 1)?.isLowSurrogate() == true) 2 else 1
+        count++
+    }
+    if (count == 1) return rect
+    return Rect(rect.left, rect.top + rect.height * ordinal / count, rect.right, rect.top + rect.height * (ordinal + 1) / count)
 }

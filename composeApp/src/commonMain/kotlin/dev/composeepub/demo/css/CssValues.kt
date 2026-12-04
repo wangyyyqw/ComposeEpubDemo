@@ -7,7 +7,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
-    TextOrientation(true), RubyPosition(true), RubyAlign(true),
+    TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
@@ -202,6 +202,13 @@ internal fun cssTextOrientation(value: String): CssTextOrientation? = when (valu
     "mixed" -> CssTextOrientation.Mixed
     "upright" -> CssTextOrientation.Upright
     "sideways", "sideways-right", "sideways-left" -> CssTextOrientation.Sideways
+    else -> null
+}
+
+internal fun cssTextCombineUpright(value: String): CssTextCombineUpright? = when (value) {
+    "none" -> CssTextCombineUpright.None
+    "all" -> CssTextCombineUpright.All
+    "digits" -> CssTextCombineUpright.Digits
     else -> null
 }
 

@@ -9,6 +9,8 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssRubyAlign
 import dev.composeepub.demo.css.CssRubyPosition
+import dev.composeepub.demo.css.CssTextCombineUpright
+import dev.composeepub.demo.css.CssTextOrientation
 
 internal data class InlineImage(
     val layoutOffset: Int,
@@ -33,6 +35,8 @@ internal data class InlineStyle(
     val trimTextEdges: Boolean = true,
     val isImage: Boolean = false,
     val paint: ReaderPaintStyle? = null,
+    val textOrientation: CssTextOrientation = CssTextOrientation.Mixed,
+    val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
 )
 
 internal data class RubyStyle(
@@ -228,7 +232,8 @@ private class RubyCapture(val start: Int) {
 }
 
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
-    span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage
+    span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
+    textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright
 
 private class PendingSpace(val style: InlineStyle) {
     val sources = mutableListOf<ReaderSourceAlias>()

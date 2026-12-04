@@ -67,6 +67,7 @@ data class CssStyle(
     /** 标准与前缀键分别级联；实际容器优先消费标准键，null 表示未声明。 */
     val boxDecorationBreak: CssBoxDecorationBreak? = null,
     val webkitBoxDecorationBreak: CssBoxDecorationBreak? = null,
+    val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -97,6 +98,9 @@ enum class CssTextDecorationLine { Underline, LineThrough, Overline }
 enum class CssTextDecorationStyle { Solid, Double, Dotted, Dashed, Wavy }
 
 enum class CssTextOrientation { Mixed, Upright, Sideways }
+
+/** 固定引擎的 All 与 Digits 均只合并连续 2–4 位半角数字；这里保留作者声明。 */
+enum class CssTextCombineUpright { None, All, Digits }
 
 enum class CssRubyPosition { Over, Under }
 
