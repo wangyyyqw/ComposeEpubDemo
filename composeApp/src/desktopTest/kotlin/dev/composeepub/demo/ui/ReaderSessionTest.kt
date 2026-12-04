@@ -185,11 +185,12 @@ class ReaderSessionTest {
     ) { reader, book, measurer ->
         val narrow = IntSize(72, 44)
         reader.setViewport(narrow, measurer)
-        awaitPage(reader)
+        awaitPage(reader, PageTarget(0, 4))
         val originalPages = chapterPages(reader, 0)
         assertTrue(originalPages.size > 4)
         reader.commit(PageTarget(0, 3))
         val original = assertNotNull(reader.currentPage)
+        assertSame(originalPages[3], original)
         val anchor = assertNotNull(ChapterPageIndex(book.loadChapter(0), originalPages).cfiForPage(3))
         reader.prepareTarget(PageTarget(0, 4))
         reader.commit(PageTarget(0, -1))

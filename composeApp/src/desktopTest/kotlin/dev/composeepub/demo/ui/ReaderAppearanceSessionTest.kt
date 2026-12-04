@@ -38,8 +38,9 @@ class ReaderAppearanceSessionTest {
             try {
                 val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
                 reader.setViewport(IntSize(180, 100), measurer, ReaderPreferences().readerStyle())
-                withTimeout(5_000) { while (reader.currentPage == null) delay(1) }
+                withTimeout(5_000) { while (reader.pageAt(PageTarget(0, 3)) == null) delay(1) }
                 reader.commit(PageTarget(0, 2))
+                assertSame(reader.pageAt(PageTarget(0, 2)), reader.currentPage)
                 verifyPaintChanges(reader, measurer, positions, ReaderPreferencesStore(directory))
             } finally {
                 job.cancelAndJoin()
