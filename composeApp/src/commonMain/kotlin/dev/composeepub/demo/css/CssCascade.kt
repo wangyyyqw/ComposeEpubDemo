@@ -104,6 +104,7 @@ internal class CssStyleComputer(
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
+            clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),
@@ -275,6 +276,13 @@ internal class CssStyleComputer(
             else -> null
         }
     }
+
+    private fun clipPath(): CssClipPath? =
+        when (val value = cascade.winner(ClipPath)?.value) {
+            CssKeyword.Inherit -> inherited.clipPath
+            is CssClipPath -> value
+            else -> null
+        }
 
     private fun color(): UInt? {
         val declaration = cascade.winner(Color)

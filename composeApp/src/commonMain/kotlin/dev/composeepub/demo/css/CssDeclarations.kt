@@ -181,6 +181,7 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
+    ClipPath -> if (lower == "none") CssKeyword.None else cssClipPath(value)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value)
     BackgroundRepeat -> parseBackgroundRepeat(lower)

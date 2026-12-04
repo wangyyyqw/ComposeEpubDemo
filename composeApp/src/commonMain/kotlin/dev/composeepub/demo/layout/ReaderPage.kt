@@ -12,7 +12,10 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
+import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssGradient
+import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssWritingMode
 
 /** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
@@ -53,6 +56,11 @@ internal data class ReaderPaintGroup(
     val parentId: Int?,
     val opacity: Float,
     val order: Int,
+    val clipPath: CssClipPath? = null,
+    val borderBox: Rect = Rect.Zero,
+    val borders: CssBorders? = null,
+    val padding: CssInsets = CssInsets(),
+    val margin: CssInsets = CssInsets(),
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -279,6 +287,23 @@ private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderP
 
 private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     if (group.opacity <= 0f) return
+    val clip = group.clipPath
+    if (clip != null) {
+        val reference = clipReferenceBox(clip, group.borderBox, group.borders ?: CssBorders(), group.padding)
+        val path = clipPathFor(clip, reference) ?: return
+        drawIntoCanvas { it.save() }
+        try {
+            drawIntoCanvas { it.clipPath(path) }
+            drawReaderPaintGroupBody(page, group, paint)
+        } finally {
+            drawIntoCanvas { it.restore() }
+        }
+    } else {
+        drawReaderPaintGroupBody(page, group, paint)
+    }
+}
+
+private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     if (group.opacity >= 1f) {
         drawReaderGroupContent(page, paint, group.id)
         return

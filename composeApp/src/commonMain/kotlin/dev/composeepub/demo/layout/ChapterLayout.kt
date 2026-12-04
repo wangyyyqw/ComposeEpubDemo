@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
@@ -154,7 +155,9 @@ private class ChapterFlow(
             style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
             images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
-            images.borderImage(style)?.takeIf { visible }, style.opacity,
+            images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
+            Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
+            style.padding, style.margin,
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {

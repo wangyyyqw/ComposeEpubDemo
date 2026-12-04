@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderStyle
+import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
@@ -28,6 +29,10 @@ internal class PageBand(
     val border: CssBorders?,
     val borderImage: ReaderBorderImage? = null,
     val opacity: Float = 1f,
+    val clipPath: CssClipPath? = null,
+    val borderBox: Rect = Rect.Zero,
+    val padding: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
+    val margin: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
 ) {
     var container: RetainedContainer? = null
     /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
@@ -114,7 +119,7 @@ internal class PageComposer(
             clearMargin()
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
-        if (box.band.opacity < 1f && box.band.effectGroupId == null) {
+        if ((box.band.opacity < 1f || box.band.clipPath != null) && box.band.effectGroupId == null) {
             box.band.effectGroupId = nextPaintGroupId++
         }
         box.band.parentGroupId = parentGroup
@@ -1153,7 +1158,11 @@ internal class PageComposer(
         } + draft.tableBorders
         val paintGroups = draft.bands.mapNotNull { (band, range) ->
             val id = band.effectGroupId ?: return@mapNotNull null
-            ReaderPaintGroup(id, band.parentGroupId, band.opacity, range.order)
+            ReaderPaintGroup(
+                id, band.parentGroupId, band.opacity, range.order, band.clipPath,
+                band.borderBox.copy(top = range.top, bottom = range.bottom),
+                band.border, band.padding, band.margin,
+            )
         }.distinctBy { it.id }
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,

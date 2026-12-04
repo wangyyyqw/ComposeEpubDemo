@@ -3,7 +3,7 @@ package dev.composeepub.demo.css
 import kotlin.math.roundToInt
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Opacity, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Display, Opacity, ClipPath, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
@@ -32,6 +32,37 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+/** `clip-path` 的四种基本形状与参照盒。 */
+enum class CssClipPathKind { Inset, Circle, Ellipse, Polygon }
+
+enum class CssGeometryBox { MarginBox, BorderBox, PaddingBox, ContentBox }
+
+enum class CssClipRadiusExtent { ClosestSide, FarthestSide }
+
+/** 百分比分别相对参照盒宽、高；解析期已把 em/rem 等换算为像素。 */
+data class CssClipPoint(val x: CssLength, val y: CssLength)
+
+data class CssClipPath(
+    val kind: CssClipPathKind,
+    val insetTop: CssLength = CssLength(0f, CssLengthUnit.Percent),
+    val insetRight: CssLength = CssLength(0f, CssLengthUnit.Percent),
+    val insetBottom: CssLength = CssLength(0f, CssLengthUnit.Percent),
+    val insetLeft: CssLength = CssLength(0f, CssLengthUnit.Percent),
+    val insetRadiiX: List<CssLength> = emptyList(),
+    val insetRadiiY: List<CssLength> = emptyList(),
+    val circleRadius: CssLength? = null,
+    val circleExtent: CssClipRadiusExtent? = null,
+    val ellipseRadiusX: CssLength? = null,
+    val ellipseRadiusY: CssLength? = null,
+    val ellipseExtentX: CssClipRadiusExtent? = null,
+    val ellipseExtentY: CssClipRadiusExtent? = null,
+    val centerX: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val centerY: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val points: List<CssClipPoint> = emptyList(),
+    val evenOdd: Boolean = false,
+    val geometryBox: CssGeometryBox = CssGeometryBox.BorderBox,
+)
 
 enum class CssFloat { None, Left, Right }
 
@@ -98,6 +129,140 @@ internal fun cssFlexFactor(value: String): Float? =
 /** CSS opacity 接受数字并按规范钳制到 0..1；百分比与非法值不覆盖既有声明。 */
 internal fun cssOpacity(value: String): Float? =
     value.trim().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+
+/** 把 clip-path 的 token 转成计算期长度；em/rem 在声明期按根字号近似。 */
+private fun clipLength(value: String): CssLength? {
+    val measure = cssMeasure(value) ?: return null
+    return when (measure.unit) {
+        CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
+        else -> measure.length(16f, 16f)
+    }
+}
+
+/** 解析 `clip-path` 四种基本形状；不支持 SVG 引用与 calc，无效值返回 null。 */
+internal fun cssClipPath(value: String): CssClipPath? {
+    val text = value.trim()
+    val match = Regex("(?is)^(inset|circle|ellipse|polygon)\\((.*)\\)(?:\\s+([a-z-]+))?$").matchEntire(text)
+        ?: return null
+    val kind = match.groupValues[1].lowercase()
+    val geometryBox = when (match.groupValues[3].lowercase()) {
+        "" , "border-box" -> CssGeometryBox.BorderBox
+        "margin-box" -> CssGeometryBox.MarginBox
+        "padding-box" -> CssGeometryBox.PaddingBox
+        "content-box" -> CssGeometryBox.ContentBox
+        else -> return null
+    }
+    val inner = match.groupValues[2].trim()
+    if (kind == "inset") {
+        val round = Regex("(?i)\\s+round\\s+").find(inner)
+        val offsetsRaw = if (round == null) inner else inner.substring(0, round.range.first).trim()
+        val offsets = offsetsRaw.cssWords()
+        if (offsets.isEmpty() || offsets.size > 4) return null
+        val parsed = offsets.map { clipLength(it) ?: return null }.toMutableList()
+        while (parsed.size < 4) parsed += parsed[if (parsed.size <= 2) 0 else 1]
+        var radiiX = emptyList<CssLength>()
+        var radiiY = emptyList<CssLength>()
+        if (round != null) {
+            val roundRaw = inner.substring(round.range.last + 1).trim()
+            if (roundRaw.isEmpty()) return null
+            val halves = roundRaw.cssSplit("/").map(String::cssTrim)
+            if (halves.size > 2) return null
+            fun radii(source: String): List<CssLength>? {
+                val tokens = source.cssWords()
+                if (tokens.isEmpty() || tokens.size > 4) return null
+                return tokens.map { clipLength(it)?.takeIf { length -> length.value >= 0f } ?: return null }
+            }
+            radiiX = radii(halves[0]) ?: return null
+            if (halves.size == 2) radiiY = radii(halves[1]) ?: return null
+        }
+        return CssClipPath(
+            CssClipPathKind.Inset, parsed[0], parsed[1], parsed[2], parsed[3],
+            radiiX, radiiY, geometryBox = geometryBox,
+        )
+    }
+    if (kind == "polygon") {
+        val parts = inner.cssSplit(",").map(String::cssTrim)
+        var start = 0
+        var evenOdd = false
+        if (parts.firstOrNull()?.lowercase() in setOf("evenodd", "nonzero")) {
+            evenOdd = parts[0].equals("evenodd", ignoreCase = true)
+            start = 1
+        }
+        if (start >= parts.size) return null
+        val points = parts.drop(start).map { part ->
+            val tokens = part.cssWords()
+            if (tokens.size != 2) return null
+            CssClipPoint(clipLength(tokens[0]) ?: return null, clipLength(tokens[1]) ?: return null)
+        }
+        return CssClipPath(CssClipPathKind.Polygon, points = points, evenOdd = evenOdd, geometryBox = geometryBox)
+    }
+    val at = Regex("(?i)\\s+at\\s+").find(inner)
+    val radiusRaw = if (at == null) inner else inner.substring(0, at.range.first).trim()
+    val positionRaw = if (at == null) "" else inner.substring(at.range.last + 1).trim()
+    fun keyword(token: String): CssLength? = when (token.lowercase()) {
+        "left", "top" -> CssLength(0f, CssLengthUnit.Percent)
+        "right", "bottom" -> CssLength(100f, CssLengthUnit.Percent)
+        "center" -> CssLength(50f, CssLengthUnit.Percent)
+        else -> clipLength(token)
+    }
+    val positionTokens = positionRaw.cssWords()
+    val center = when {
+        positionTokens.isEmpty() -> CssLength(50f, CssLengthUnit.Percent) to CssLength(50f, CssLengthUnit.Percent)
+        positionTokens.size == 1 -> {
+            val token = positionTokens[0].lowercase()
+            val value = keyword(token) ?: return null
+            if (token == "top" || token == "bottom") CssLength(50f, CssLengthUnit.Percent) to value
+            else value to CssLength(50f, CssLengthUnit.Percent)
+        }
+        positionTokens.size == 2 -> {
+            var first = positionTokens[0]
+            var second = positionTokens[1]
+            if (first.lowercase() in setOf("top", "bottom") && second.lowercase() in setOf("left", "right", "center")) {
+                val swap = first
+                first = second
+                second = swap
+            }
+            (keyword(first) ?: return null) to (keyword(second) ?: return null)
+        }
+        else -> return null
+    }
+    if (kind == "circle") {
+        var radius: CssLength? = null
+        var extent: CssClipRadiusExtent? = null
+        if (radiusRaw.isNotEmpty()) {
+            when (radiusRaw.lowercase()) {
+                "closest-side" -> extent = CssClipRadiusExtent.ClosestSide
+                "farthest-side" -> extent = CssClipRadiusExtent.FarthestSide
+                else -> radius = clipLength(radiusRaw)?.takeIf { it.value >= 0f } ?: return null
+            }
+        } else extent = CssClipRadiusExtent.ClosestSide
+        return CssClipPath(
+            CssClipPathKind.Circle, circleRadius = radius, circleExtent = extent,
+            centerX = center.first, centerY = center.second, geometryBox = geometryBox,
+        )
+    }
+    if (radiusRaw.isEmpty()) return CssClipPath(
+        CssClipPathKind.Ellipse, ellipseExtentX = CssClipRadiusExtent.ClosestSide,
+        ellipseExtentY = CssClipRadiusExtent.ClosestSide,
+        centerX = center.first, centerY = center.second, geometryBox = geometryBox,
+    )
+    val radiiRaw = radiusRaw.cssWords()
+    if (radiiRaw.size != 2) return null
+    fun radius(token: String): Pair<CssLength?, CssClipRadiusExtent?>? {
+        return when (token.lowercase()) {
+            "closest-side" -> null to CssClipRadiusExtent.ClosestSide
+            "farthest-side" -> null to CssClipRadiusExtent.FarthestSide
+            else -> (clipLength(token)?.takeIf { it.value >= 0f } ?: return null) to null
+        }
+    }
+    val rx = radius(radiiRaw[0]) ?: return null
+    val ry = radius(radiiRaw[1]) ?: return null
+    return CssClipPath(
+        CssClipPathKind.Ellipse, ellipseRadiusX = rx.first, ellipseExtentX = rx.second,
+        ellipseRadiusY = ry.first, ellipseExtentY = ry.second,
+        centerX = center.first, centerY = center.second, geometryBox = geometryBox,
+    )
+}
 
 /** `flex-basis` 的 auto、content 与长度三态。 */
 internal data class CssFlexBasis(val measure: CssMeasure? = null, val content: Boolean = false)
