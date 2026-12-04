@@ -64,6 +64,9 @@ data class CssStyle(
     val breakInsideAvoid: Boolean = false,
     /** 真正获胜的非 UA 文字色沿祖先链保留，供绘制主题判断；不参与几何。 */
     val hasExplicitTextColor: Boolean = false,
+    /** 标准与前缀键分别级联；实际容器优先消费标准键，null 表示未声明。 */
+    val boxDecorationBreak: CssBoxDecorationBreak? = null,
+    val webkitBoxDecorationBreak: CssBoxDecorationBreak? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -98,6 +101,9 @@ enum class CssTextOrientation { Mixed, Upright, Sideways }
 enum class CssRubyPosition { Over, Under }
 
 enum class CssRubyAlign { Start, Center, SpaceBetween, SpaceAround }
+
+/** Other 保留非 slice/clone 的获胜声明，避免误用前缀值。 */
+enum class CssBoxDecorationBreak { Slice, Clone, Other }
 
 enum class CssLengthUnit { Px, Percent }
 

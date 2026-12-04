@@ -8,7 +8,6 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
-import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
@@ -61,6 +60,7 @@ internal fun paginateChapterWithCancellation(
     trimTextEdges: Boolean = true,
     checkCancellation: () -> Unit,
     onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
+    onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -72,33 +72,42 @@ internal fun paginateChapterWithCancellation(
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) }, checkCancellation, onStablePages)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
-    ChapterFlow(pages, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation, backgroundRoot)
-        .block(styledRoot, rootBox)
-    return pages.finish()
+    val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
+    var failure: Throwable? = null
+    try {
+        ChapterFlow(prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation, backgroundRoot)
+            .block(styledRoot, rootBox)
+        prepared.finish()
+        return pages.finish()
+    } catch (error: Throwable) {
+        failure = error
+        throw error
+    } finally {
+        try { prepared.clear() } catch (error: Throwable) { if (failure == null) throw error }
+    }
 }
 
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
     val paintBackground: UInt? = null)
 
 private class ChapterFlow(
-    private val pages: PageComposer,
+    private val prepared: PreparedChapterFlow,
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
     private val backgroundRoot: StyledElement?,
 ) {
-    fun block(node: StyledElement, parent: FlowBox, trailing: Float = 0f) {
+    fun block(node: StyledElement, parent: FlowBox, promoted: Boolean = false) {
         checkCancellation()
         val style = node.style
         if (style.display == CssDisplay.None) return
-        if (style.breakBefore) pages.breakPage()
-        pages.keepTogether(style.breakInsideAvoid) { placeBlock(node, parent, trailing) }
-        if (style.breakAfter) pages.breakPage()
+        if (style.breakBefore) prepared.breakPage()
+        placeBlock(node, parent, promoted)
+        if (style.breakAfter) prepared.breakPage()
     }
 
-    private fun placeBlock(node: StyledElement, parent: FlowBox, trailing: Float) {
+    private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean) {
         val style = node.style
-        pages.margin(style.margin.top.resolve(parent.width))
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot)
         val visible = style.visibility == CssVisibility.Visible
@@ -106,35 +115,34 @@ private class ChapterFlow(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
             box.borderLeft, box.borderWidth, style.border.takeIf { visible },
         )
-        val start = pages.beginBlock(band, box.insetTop)
-        if (image != null) {
-            pages.image(node, image, box.content, box.insetBottom + trailing)
-        } else {
-            val flow = BlockContent(node, box.content, box.insetBottom + trailing)
-            val last = node.lastFlowChild(checkCancellation)
-            node.children.forEachIndexed { index, child -> flow.visit(child, node, null, index == last) }
-            flow.flush(box.insetBottom + trailing)
+        prepared.block(PreparedBox(node, band, box.insetTop, box.insetBottom, box::resolveHeight, promoted,
+            style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {
+            if (image != null) {
+                prepared.image(node, image, box.content)
+            } else {
+                val flow = BlockContent(node, box.content)
+                node.children.forEach { child -> flow.visit(child, node, null) }
+                flow.flush()
+            }
         }
-        pages.endBlock(band, start, box::resolveHeight, box.insetBottom)
-        pages.margin(style.margin.bottom.resolve(parent.width))
     }
 
-    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox, private val trailing: Float) {
+    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
         private var content: InlineContent? = null
 
-        fun visit(node: StyledNode, owner: StyledElement, background: UInt?, last: Boolean) {
+        fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
                     node.text, paragraphs.span(owner.style, background, box.paintBackground, owner === backgroundRoot),
                     owner.style.whiteSpace, node.sourcePath,
                 )
-                is StyledElement -> visitElement(node, owner.style, background, last)
+                is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
             }
             checkCancellation()
         }
 
-        fun flush(trailing: Float = 0f) {
+        fun flush() {
             checkCancellation()
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
             content = null
@@ -142,24 +150,24 @@ private class ChapterFlow(
                 checkCancellation()
                 val lines = paragraphs.measure(paragraph, block.style, box)
                 checkCancellation()
-                lines.forEachIndexed { index, line ->
+                lines.forEach { line ->
                     checkCancellation()
-                    pages.line(line, box.left, if (index == lines.lastIndex) trailing else 0f)
+                    prepared.line(line, box.left)
                 }
             }
         }
 
-        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, last: Boolean) {
+        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None) return
             val background = style.backgroundColor ?: inheritedBackground
             when {
                 node.tag == "br" -> inline().addBreak(paragraphs.span(style, background, box.paintBackground), node.sourcePath)
                 // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
-                node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, last)
-                style.display != CssDisplay.Inline && style.display != CssDisplay.InlineBlock -> {
+                node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, inlineDepth)
+                node.flowRole(inlineDepth) != FlowRole.Inline -> {
                     flush()
-                    block(node, box, if (last) trailing else 0f)
+                    block(node, box, node.flowRole(inlineDepth) == FlowRole.PromotedBlock)
                 }
                 node.isImage() -> {
                     val image = images.resolve(node, box)
@@ -167,11 +175,11 @@ private class ChapterFlow(
                         inline().addImage(image, paragraphs.span(style, background, box.paintBackground), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
-                else -> if (!visitRuby(node, background, last)) visitChildren(node, background, last)
+                else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
         }
 
-        private fun visitRuby(node: StyledElement, background: UInt?, last: Boolean): Boolean {
+        private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
             val style = node.style
             when (node.tag) {
                 "rp" -> Unit
@@ -181,7 +189,7 @@ private class ChapterFlow(
                 "ruby" -> {
                     val capture = inline()
                     capture.openRuby()
-                    visitChildren(node, background, last)
+                    visitChildren(node, background, inlineDepth)
                     capture.closeRuby()
                 }
                 else -> return false
@@ -189,12 +197,11 @@ private class ChapterFlow(
             return true
         }
 
-        private fun visitChildren(node: StyledElement, background: UInt?, last: Boolean) {
-            val end = node.lastFlowChild(checkCancellation)
-            node.children.forEachIndexed { index, child -> visit(child, node, background, last && index == end) }
+        private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
+            node.children.forEach { child -> visit(child, node, background, inlineDepth + 1) }
         }
 
-        private fun inline(): InlineContent = content ?: InlineContent(pages.offset).also { content = it }
+        private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
     }
 }
 
@@ -209,15 +216,6 @@ private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buil
         }
     }
     appendNode(this@rubyText)
-}
-
-private fun StyledElement.lastFlowChild(checkCancellation: () -> Unit): Int = children.indexOfLast { child ->
-    checkCancellation()
-    when (child) {
-        is StyledElement -> child.style.display != CssDisplay.None
-        is StyledText -> style.whiteSpace != CssWhiteSpace.Normal && style.whiteSpace != CssWhiteSpace.NoWrap ||
-            child.text.any { it != ' ' && it != '\t' && it != '\n' && it != '\r' && it != '\u000C' }
-    }
 }
 
 private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {

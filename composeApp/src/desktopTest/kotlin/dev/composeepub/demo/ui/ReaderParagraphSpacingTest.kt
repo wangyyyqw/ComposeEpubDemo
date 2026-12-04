@@ -71,7 +71,7 @@ class ReaderParagraphSpacingTest {
             try {
                 val preferences = ReaderPreferences(paragraphSpacingPx = 0f)
                 reader.setViewport(IntSize(300, 100), measurer, preferences.readerStyle())
-                awaitPage(reader)
+                awaitChapter(reader)
                 reader.commit(PageTarget(0, 2))
                 val anchor = assertNotNull(reader.currentCfi)
                 val percent = assertNotNull(reader.readingPercent)
@@ -79,7 +79,7 @@ class ReaderParagraphSpacingTest {
                 val firstCount = chapterPages(reader).size
                 for (spacing in listOf(40f, 10f, 0f)) {
                     reader.setViewport(IntSize(300, 100), measurer, preferences.copy(paragraphSpacingPx = spacing).readerStyle())
-                    val page = awaitPage(reader)
+                    val page = awaitChapter(reader)
                     val pages = chapterPages(reader)
                     val index = ChapterPageIndex(book.loadChapter(0), pages)
                     assertSame(page, pages[assertNotNull(index.pageForCfi(anchor))])
@@ -95,9 +95,9 @@ class ReaderParagraphSpacingTest {
         }
     }
 
-    private suspend fun awaitPage(reader: ReaderSession): ReaderPage {
+    private suspend fun awaitChapter(reader: ReaderSession): ReaderPage {
         withTimeout(5_000) {
-            while (reader.currentPage == null) {
+            while (reader.pageAt(PageTarget(0, null)) == null) {
                 assertFalse(reader.currentChapterFailed)
                 delay(1)
             }

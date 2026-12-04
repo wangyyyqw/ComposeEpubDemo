@@ -1,0 +1,343 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextLayoutResult
+import dev.composeepub.demo.css.CssBoxDecorationBreak
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.StyledElement
+
+internal enum class ChapterFitPolicy(val tolerance: Float) {
+    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f),
+}
+
+/** 只估算调用期准备队列持有的引用及共享布局/位图，不是 RSS 或内存硬上限。 */
+internal data class PreparedFlowUsage(
+    val policy: ChapterFitPolicy,
+    val queuedEvents: Int,
+    val estimatedBytes: Long,
+    val peakQueuedEvents: Int,
+    val peakEstimatedBytes: Long,
+    val retainedContainers: Int,
+    val clonedContainers: Int,
+)
+
+internal class PreparedBox(
+    val node: StyledElement,
+    val band: PageBand,
+    val insetTop: Float,
+    val insetBottom: Float,
+    val resolveHeight: (Float) -> Float,
+    val promoted: Boolean,
+    val marginTop: Float,
+    val marginBottom: Float,
+) {
+    var hasBlockChild = false
+    var hasPromotedChild = false
+    var lastContent: PreparedContent? = null
+    var hasContent = false
+    val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
+    val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
+        node.style.minHeight != null || node.style.maxHeight != null || node.style.breakInsideAvoid ||
+        node.style.clonesDecoration()
+    val retains get() = node.retainsFlowRole(promoted || hasPromotedChild)
+}
+
+/** 身份由正式构流关闭的真实块产生，不能以 DOM 边框扫描代替。 */
+internal class RetainedContainer(val top: Float, val bottom: Float, val clone: Boolean)
+
+internal sealed interface PreparedEvent {
+    fun consume(pages: PageComposer)
+}
+
+internal sealed class PreparedContent : PreparedEvent {
+    val endings = mutableListOf<PreparedBox>()
+}
+
+internal class PreparedLine(val measured: MeasuredLine, val left: Float) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.line(measured, left, endings)
+}
+
+internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, val box: FlowBox) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.image(node, image, box, endings)
+}
+
+private class PreparedBegin(val box: PreparedBox) : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.beginBlock(box)
+}
+
+private class PreparedEnd(val box: PreparedBox) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.endBlock(box, endings)
+}
+
+private class PreparedMargin(val value: Float) : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.margin(value)
+}
+
+private class PreparedBreak : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.breakPage()
+}
+
+private class PreparedGroup(val events: List<PreparedEvent>, val avoid: Boolean) : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.keepTogether(avoid) { events.forEach { it.consume(pages) } }
+}
+
+/** 普通块立即消费；未决政策、装饰块及 avoid 只暂存正式测量结果，试排不再次加载资源。 */
+internal class PreparedChapterFlow(
+    root: StyledElement,
+    private val pages: PageComposer,
+    private val checkCancellation: () -> Unit,
+    private val observer: ((PreparedFlowUsage) -> Unit)?,
+) {
+    private val preflight = inspectFlow(root, checkCancellation)
+    private var policy = if (preflight.mayClone) ChapterFitPolicy.Pending else ChapterFitPolicy.NormalTolerance2
+    private val pending = ArrayDeque<PreparedEvent>()
+    private val captures = mutableListOf<MutableList<PreparedEvent>>()
+    private val boxes = mutableListOf<PreparedBox>()
+    private val meter = PreparedReferenceMeter()
+    private var retained = 0
+    private var cloned = 0
+    var offset = 0
+        private set
+
+    init {
+        if (policy != ChapterFitPolicy.Pending) pages.setFitPolicy(policy)
+    }
+
+    fun block(box: PreparedBox, content: () -> Unit) {
+        val capture = box.needsCapture
+        if (capture) captures.add(mutableListOf())
+        boxes += box
+        emit(PreparedMargin(box.marginTop))
+        emit(PreparedBegin(box))
+        content()
+        checkCancellation()
+        closeBox(box)
+        val end = PreparedEnd(box)
+        if (!box.hasContent && box.hasEmptyExtent) {
+            for (parent in boxes.dropLast(1)) parent.lastContent = end
+        }
+        emit(end)
+        emit(PreparedMargin(box.marginBottom))
+        boxes.removeLast()
+        if (box.hasContent || box.hasEmptyExtent) boxes.lastOrNull()?.let { parent ->
+            parent.hasBlockChild = true
+            parent.hasContent = true
+            if (box.promoted) parent.hasPromotedChild = true
+        }
+        if (capture) {
+            val events = captures.removeLast()
+            emit(PreparedGroup(events, box.node.style.breakInsideAvoid))
+        }
+    }
+
+    private fun closeBox(box: PreparedBox) {
+        box.lastContent?.endings?.add(box)
+        if (!box.hasBlockChild || !box.retains) return
+        val clone = box.node.style.clonesDecoration()
+        box.band.container = RetainedContainer(box.insetTop, box.insetBottom, clone)
+        retained++
+        if (clone) {
+            cloned++
+            if (policy == ChapterFitPolicy.Pending && preflight.horizontal) decide(ChapterFitPolicy.CloneStrict0)
+        }
+    }
+
+    fun line(line: MeasuredLine, left: Float) {
+        offset = line.line.endOffset
+        emitContent(PreparedLine(line, left))
+    }
+
+    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
+        if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box))
+    }
+
+    private fun emitContent(event: PreparedContent) {
+        for (box in boxes) {
+            box.lastContent = event
+            box.hasContent = true
+        }
+        emit(event)
+    }
+
+    fun breakPage() = emit(PreparedBreak())
+
+    fun finish() {
+        if (policy == ChapterFitPolicy.Pending) decide(
+            if (cloned > 0) ChapterFitPolicy.CloneStrict0 else ChapterFitPolicy.NormalTolerance2,
+        )
+        drain()
+    }
+
+    /** 取消、资源异常、稳定页观察者异常均走相同释放入口，且原异常不被诊断回调覆盖。 */
+    fun clear() {
+        pending.clear()
+        captures.clear()
+        boxes.clear()
+        meter.clear()
+        report()
+    }
+
+    private fun decide(value: ChapterFitPolicy) {
+        check(policy == ChapterFitPolicy.Pending)
+        policy = value
+        pages.setFitPolicy(value)
+    }
+
+    private fun emit(event: PreparedEvent) {
+        checkCancellation()
+        val capture = captures.lastOrNull()
+        if (capture != null) {
+            capture += event
+            meter.add(event)
+        } else if (policy == ChapterFitPolicy.Pending || pending.isNotEmpty()) {
+            pending += event
+            meter.add(event)
+            if (policy != ChapterFitPolicy.Pending) drain()
+        } else {
+            event.consume(pages)
+            meter.remove(event)
+        }
+        report()
+    }
+
+    private fun drain() {
+        while (pending.isNotEmpty()) {
+            checkCancellation()
+            val event = pending.first()
+            event.consume(pages)
+            pending.removeFirst()
+            meter.remove(event)
+        }
+        pending.clear()
+        report()
+    }
+
+    private fun report() = observer?.invoke(PreparedFlowUsage(
+        policy, meter.count, meter.bytes, meter.peakCount, meter.peakBytes, retained, cloned,
+    ))
+}
+
+internal enum class FlowRole { Inline, Block, PromotedBlock }
+
+/** 与正式 flush 分派相同；跨过行内祖先的是子块，行内前后文仍使用原段落。 */
+internal fun StyledElement.flowRole(inlineDepth: Int): FlowRole = when {
+    tag in setOf("br", "rt", "rtc", "rp") || style.display == CssDisplay.None ||
+        style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock -> FlowRole.Inline
+    inlineDepth > 0 || style.display == CssDisplay.Block && tag !in parsedBlockTags -> FlowRole.PromotedBlock
+    else -> FlowRole.Block
+}
+
+private fun StyledElement.retainsFlowRole(promoted: Boolean): Boolean =
+    style.writingMode == CssWritingMode.HorizontalTb && tag !in setOf("html", "body") &&
+        (tag in containerTags || promoted)
+
+private val containerTags = setOf("div", "section", "article", "aside", "main", "header", "footer", "blockquote", "figure", "h1", "h2", "h3", "h4", "h5", "h6")
+// 冻结 BlockBuilder 的默认块角色；CSS 把默认行内节点设为 block 后才产生提升事件。
+private val parsedBlockTags = containerTags + setOf("html", "body", "p", "pre", "nav", "ul", "ol", "li", "dl", "dt", "dd",
+    "figcaption", "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "hr", "form", "fieldset")
+
+private fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: webkitBoxDecorationBreak) {
+    CssBoxDecorationBreak.Slice -> false
+    CssBoxDecorationBreak.Clone -> true
+    else -> border.horizontal + border.vertical > 0f
+}
+
+private data class FlowPreflight(var mayClone: Boolean = false, var horizontal: Boolean = true)
+
+private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): FlowPreflight {
+    val result = FlowPreflight()
+    fun visit(node: StyledElement, parent: StyledElement?, inlineDepth: Int) {
+        checkCancellation()
+        if (node.style.display == CssDisplay.None || node.tag in setOf("rt", "rtc", "rp", "br")) return
+        if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
+        val role = node.flowRole(inlineDepth)
+        if (role != FlowRole.Inline && parent != null) {
+            if (parent.retainsFlowRole(role == FlowRole.PromotedBlock) && parent.style.clonesDecoration()) result.mayClone = true
+            // 提升盒自身可能包含实际块；这里只保持候选，不承诺形成片段。
+            if (role == FlowRole.PromotedBlock && node.style.clonesDecoration()) result.mayClone = true
+        }
+        val block = if (role == FlowRole.Inline) parent else node
+        val depth = if (role == FlowRole.Inline) inlineDepth + 1 else 0
+        node.children.filterIsInstance<StyledElement>().forEach { visit(it, block, depth) }
+    }
+    visit(root, null, 0)
+    return result
+}
+
+private class PreparedReferenceMeter {
+    private val events = mutableSetOf<Identity<PreparedEvent>>()
+    private val layouts = mutableMapOf<Identity<TextLayoutResult>, Int>()
+    private val bitmaps = mutableMapOf<Identity<ImageBitmap>, Int>()
+    var bytes = 0L
+        private set
+    var peakBytes = 0L
+        private set
+    var peakCount = 0
+        private set
+    val count get() = events.size
+
+    fun add(event: PreparedEvent) {
+        if (!events.add(Identity(event))) return
+        bytes += event.ownBytes()
+        resources(event, 1)
+        peakCount = maxOf(peakCount, count)
+        peakBytes = maxOf(peakBytes, bytes)
+    }
+
+    fun remove(event: PreparedEvent) {
+        if (events.remove(Identity(event))) {
+            bytes -= event.ownBytes()
+            resources(event, -1)
+        }
+        if (event is PreparedGroup) event.events.forEach(::remove)
+    }
+
+    fun clear() {
+        events.clear()
+        layouts.clear()
+        bitmaps.clear()
+        bytes = 0L
+    }
+
+    private fun resources(event: PreparedEvent, delta: Int) {
+        if (event is PreparedLine) {
+            val measured = event.measured
+            layout(measured.line.textLayout, delta)
+            measured.rubies.forEach { layout(it.layout, delta) }
+            measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
+        }
+        if (event is PreparedImage) event.image.bitmap?.let { bitmap(it, delta) }
+    }
+
+    private fun layout(value: TextLayoutResult, delta: Int) {
+        bytes += reference(layouts, value, delta) * (128L + value.layoutInput.text.length * 26L + value.lineCount * 64L)
+    }
+
+    private fun bitmap(value: ImageBitmap, delta: Int) {
+        bytes += reference(bitmaps, value, delta) * value.width.toLong() * value.height * 4L
+    }
+}
+
+private fun PreparedEvent.ownBytes(): Long = when (this) {
+    is PreparedLine -> 192L + measured.sourceText.length * 2L + measured.line.sourceRuns.sumOf {
+        160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
+    } + measured.line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L }
+    is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
+    is PreparedGroup -> 48L + events.size * 8L
+    else -> 64L
+}
+
+private fun <T : Any> reference(map: MutableMap<Identity<T>, Int>, value: T, delta: Int): Int {
+    val key = Identity(value)
+    val old = map[key] ?: 0
+    val next = old + delta
+    if (next == 0) map.remove(key) else map[key] = next
+    return if (old == 0) 1 else if (next == 0) -1 else 0
+}
+
+private class Identity<T : Any>(val value: T) {
+    override fun equals(other: Any?) = other is Identity<*> && value === other.value
+    override fun hashCode() = value.hashCode()
+}

@@ -29,7 +29,8 @@ internal fun parseCssDeclarations(source: String, checkCancellation: () -> Unit 
     }
 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
-    property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
+    (if (property == WebkitBoxDecorationBreak) "-" else "") +
+        property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
 } + mapOf("page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
     "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent)
 
@@ -55,6 +56,16 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
     if (longhand != null) {
+        if (longhand == BoxDecorationBreak || longhand == WebkitBoxDecorationBreak) {
+            // 固定引擎仅解析 inherit/initial/unset；revert 在这两个独立键中仍为普通值。
+            val parsed = when (lower) {
+                "inherit" -> CssKeyword.Inherit
+                "slice" -> CssBoxDecorationBreak.Slice
+                "clone" -> CssBoxDecorationBreak.Clone
+                else -> CssBoxDecorationBreak.Other
+            }
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         val parsed = keyword ?: parseLonghand(longhand, value, lower) ?: return emptyList()
         return listOf(CssDeclaration(longhand, parsed, important))
     }

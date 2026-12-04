@@ -11,16 +11,16 @@ import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
 import kotlin.math.pow
 
-/** slice 装饰：左右边逐页续绘，上下边仅在盒的真实首尾出现。 */
-internal data class ReaderBorder(val sides: CssBorders, val rect: Rect, val starts: Boolean, val ends: Boolean)
+/** 保留真实首末身份；clone 的续页上下边与分页占位共用同一矩形。 */
+internal data class ReaderBorder(val sides: CssBorders, val rect: Rect, val starts: Boolean, val ends: Boolean, val clone: Boolean = false)
 
 internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
     val box = border.rect
     if (box.width <= 0f || box.height <= 0f) return
     val sides = border.sides
     val widths = listOf(
-        if (border.starts) sides.top.effectiveWidth else 0f, sides.right.effectiveWidth,
-        if (border.ends) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
+        if (border.starts || border.clone) sides.top.effectiveWidth else 0f, sides.right.effectiveWidth,
+        if (border.ends || border.clone) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
     )
     val outer = listOf(box.topLeft, box.topRight, box.bottomRight, box.bottomLeft)
     val inner = listOf(

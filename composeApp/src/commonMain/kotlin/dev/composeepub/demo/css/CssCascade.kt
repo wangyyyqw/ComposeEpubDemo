@@ -130,6 +130,8 @@ internal class CssStyleComputer(
             textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
+            boxDecorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak),
+            webkitBoxDecorationBreak = boxDecorationBreak(WebkitBoxDecorationBreak, inherited.webkitBoxDecorationBreak),
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)
@@ -143,6 +145,13 @@ internal class CssStyleComputer(
         val reference = if (measure.unit == CssUnit.Number) baseFontSize else inherited.fontSize
         return measure.length(reference, root).resolve(reference)
     }
+
+    private fun boxDecorationBreak(property: CssProperty, parentValue: CssBoxDecorationBreak?): CssBoxDecorationBreak? =
+        when (val value = cascade.winner(property)?.value) {
+            null -> null
+            CssKeyword.Inherit -> parentValue ?: CssBoxDecorationBreak.Other
+            else -> value as CssBoxDecorationBreak
+        }
 
     private fun fontWeight(): Int {
         val declaration = cascade.winner(FontWeight)
