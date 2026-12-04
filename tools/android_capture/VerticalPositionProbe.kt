@@ -285,7 +285,7 @@ private class VerticalReaderSessionProbe(
 
     private fun stageSettings(stage: Int): Pair<IntSize, CssReaderStyle> {
         val (viewport, style) = settings
-        val wider = viewport.copy(width = viewport.width + maxOf(24, viewport.width / 5))
+        val wider = IntSize(viewport.width + maxOf(24, viewport.width / 5), viewport.height)
         return when (stage) {
             1 -> wider to style
             2 -> wider to style.copy(fontSize = (style.fontSize ?: 18f) + 2f)
