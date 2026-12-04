@@ -101,6 +101,34 @@ private fun expandDeclaration(name: String, value: String, important: Boolean): 
             CssDeclaration(ColumnGap, values[1], important),
         )
     }
+    if (name == "columns") {
+        if (keyword != null) {
+            return listOf(
+                CssDeclaration(ColumnCount, keyword, important),
+                CssDeclaration(ColumnWidth, keyword, important),
+            )
+        }
+        val (count, width) = cssColumnsShorthand(lower) ?: return emptyList()
+        return listOf(
+            CssDeclaration(ColumnCount, count ?: CssKeyword.Auto, important),
+            CssDeclaration(ColumnWidth, width ?: CssKeyword.Auto, important),
+        )
+    }
+    if (name == "column-rule") {
+        if (keyword != null) {
+            return listOf(
+                CssDeclaration(ColumnRuleWidth, keyword, important),
+                CssDeclaration(ColumnRuleStyle, keyword, important),
+                CssDeclaration(ColumnRuleColor, keyword, important),
+            )
+        }
+        val (width, style, color) = cssColumnRule(lower) ?: return emptyList()
+        return listOf(
+            CssDeclaration(ColumnRuleWidth, width, important),
+            CssDeclaration(ColumnRuleStyle, style, important),
+            CssDeclaration(ColumnRuleColor, color, important),
+        )
+    }
     val properties = BOXES[name] ?: when (name) {
         "font" -> FONT
         "background" -> listOf(BackgroundColor)
@@ -138,7 +166,13 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     AlignContent -> cssAlignContent(lower)
     FlexGrow, FlexShrink -> cssFlexFactor(lower)
     FlexBasis -> cssFlexBasis(lower)
-    RowGap, ColumnGap -> parseSpacing(lower)
+    RowGap -> parseSpacing(lower)
+    ColumnGap -> cssColumnGap(lower)
+    ColumnCount -> cssColumnCount(lower) ?: if (lower == "auto") CssKeyword.Auto else null
+    ColumnWidth -> cssColumnWidth(lower) ?: if (lower == "auto") CssKeyword.Auto else null
+    ColumnRuleWidth -> parseColumnRuleWidth(lower)
+    ColumnRuleStyle -> cssBorderStyle(lower)
+    ColumnRuleColor -> cssColor(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)
@@ -230,6 +264,7 @@ private fun parseBreak(value: String): Boolean? = when (value) {
 }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
+    if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal
     val margin = property in MarginTop..MarginInlineEnd
     val size = property in Width..BlockSize || property in MinWidth..MaxBlockSize
     val maximum = property in setOf(MaxWidth, MaxHeight, MaxInlineSize, MaxBlockSize)

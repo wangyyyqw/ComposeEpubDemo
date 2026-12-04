@@ -9,6 +9,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     FloatFlow, Clear, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
+    ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
@@ -94,6 +95,46 @@ internal fun cssFlexFactor(value: String): Float? =
 
 /** `flex-basis` 的 auto、content 与长度三态。 */
 internal data class CssFlexBasis(val measure: CssMeasure? = null, val content: Boolean = false)
+
+internal fun cssColumnCount(value: String): Int? = value.trim().toIntOrNull()?.takeIf { it >= 1 }
+
+internal fun cssColumnWidth(value: String): CssMeasure? =
+    cssMeasure(value)?.takeIf { it.value > 0f && it.unit != CssUnit.Percent }
+
+/** `column-gap: normal` 与显式长度在 flex 中共用数值，但多栏需要区分 1em 默认值。 */
+internal data class CssColumnGap(val measure: CssMeasure?, val normal: Boolean)
+
+internal fun cssColumnGap(value: String): CssColumnGap? {
+    val token = value.trim().lowercase()
+    if (token == "normal") return CssColumnGap(null, true)
+    return cssMeasure(token)?.takeIf { it.unit != CssUnit.Percent && it.value >= 0f }
+        ?.let { CssColumnGap(it, false) }
+}
+
+/** `columns: <count> || <width>`；两值可互换，省略项回到 auto。 */
+internal fun cssColumnsShorthand(value: String): Pair<Int?, CssMeasure?>? {
+    val words = value.cssWords()
+    if (words.isEmpty() || words.size > 2) return null
+    var count: Int? = null
+    var width: CssMeasure? = null
+    for (word in words) {
+        if (word.equals("auto", ignoreCase = true)) continue
+        val parsedCount = cssColumnCount(word)
+        if (parsedCount != null) {
+            if (count != null) return null
+            count = parsedCount
+            continue
+        }
+        val parsedWidth = cssColumnWidth(word)
+        if (parsedWidth != null) {
+            if (width != null) return null
+            width = parsedWidth
+            continue
+        }
+        return null
+    }
+    return count to width
+}
 
 internal fun cssFlexBasis(value: String): CssFlexBasis? {
     val token = value.trim().lowercase()

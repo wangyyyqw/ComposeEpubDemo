@@ -100,6 +100,7 @@ internal class CssStyleComputer(
         val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
         val (emphasisStyle, emphasisString) = textEmphasis()
         val borderSpacing = computedBorderSpacing()
+        val columnGapSpec = columnGap()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             color = color,
@@ -137,7 +138,10 @@ internal class CssStyleComputer(
             flexBasis = flexBasis(),
             flexBasisContent = flexBasisContent(),
             rowGap = gap(RowGap, inherited.rowGap),
-            columnGap = gap(ColumnGap, inherited.columnGap),
+            columnGap = columnGapSpec.first,
+            columnCount = columnCount(),
+            columnWidth = columnWidth(),
+            columnGapNormal = columnGapSpec.second,
             wordSpacing = length(WordSpacing, parentLength = { CssLength(inherited.wordSpacing) })?.value ?: 0f,
             verticalAlign = computed(VerticalAlign, inherited.verticalAlign, CssVerticalAlign.Baseline),
             verticalAlignOffset = length(VerticalAlign, parentLength = { inherited.verticalAlignOffset }),
@@ -182,6 +186,30 @@ internal class CssStyleComputer(
         if (declaration.inherits(property)) return inheritedValue
         val measure = declaration?.value as? CssMeasure ?: return 0f
         return measure.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
+    }
+
+    private fun columnGap(): Pair<Float, Boolean> {
+        val declaration = cascade.winner(ColumnGap)
+        val spec = declaration?.value as? CssColumnGap
+        val measure = declaration?.value as? CssMeasure
+        return when {
+            spec != null -> (spec.measure?.length(fontSize, rootFont)?.value ?: 0f) to spec.normal
+            measure != null -> measure.length(fontSize, rootFont).value to false
+            declaration.inherits(ColumnGap) -> inherited.columnGap to inherited.columnGapNormal
+            else -> 0f to true
+        }
+    }
+
+    private fun columnCount(): Int? {
+        val declaration = cascade.winner(ColumnCount)
+        if (declaration.inherits(ColumnCount)) return inherited.columnCount
+        return declaration?.value as? Int
+    }
+
+    private fun columnWidth(): CssLength? {
+        val declaration = cascade.winner(ColumnWidth)
+        if (declaration.inherits(ColumnWidth)) return inherited.columnWidth
+        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
     }
 
     private fun fontSize(root: Float): Float {

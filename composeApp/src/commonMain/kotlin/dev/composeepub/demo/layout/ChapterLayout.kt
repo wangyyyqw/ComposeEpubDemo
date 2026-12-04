@@ -103,6 +103,7 @@ private class ChapterFlow(
     private var textDecorationLines = emptySet<CssTextDecorationLine>()
     private val tables = TableLayout(paragraphs, images, checkCancellation)
     private val flexes = FlexLayout(paragraphs, images, checkCancellation)
+    private val multicols = MulticolLayout(paragraphs, images, checkCancellation)
 
     fun block(node: StyledElement, parent: FlowBox, promoted: Boolean = false) {
         checkCancellation()
@@ -127,6 +128,10 @@ private class ChapterFlow(
         }
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot)
+        val multicol = when (style.display) {
+            CssDisplay.Table, CssDisplay.Flex -> null
+            else -> multicols.measure(node, box.content, prepared.offset)
+        }
         val table = when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset)
@@ -145,7 +150,9 @@ private class ChapterFlow(
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {
-            if (table != null) {
+            if (multicol != null) {
+                prepared.multicol(multicol, activeBox.content)
+            } else if (table != null) {
                 prepared.table(table, activeBox.content)
             } else if (image != null) {
                 prepared.image(node, image, activeBox.content)

@@ -15,12 +15,35 @@ internal class CssBoxComputer(
         val sides = (0..3).map { side -> borderSide(side, axes, style.color) }
         return style.copy(
             border = CssBorders(sides[0], sides[1], sides[2], sides[3]),
+            columnRule = columnRule(style.color),
             boxSizing = value(BoxSizing, parent.boxSizing, CssBoxSizing.ContentBox),
             minWidth = dimension(MinWidth, if (axes.vertical) MinBlockSize else MinInlineSize),
             maxWidth = dimension(MaxWidth, if (axes.vertical) MaxBlockSize else MaxInlineSize),
             minHeight = dimension(MinHeight, if (axes.vertical) MinInlineSize else MinBlockSize),
             maxHeight = dimension(MaxHeight, if (axes.vertical) MaxInlineSize else MaxBlockSize),
             breakInsideAvoid = value(BreakInside, parent.breakInsideAvoid, false),
+        )
+    }
+
+    private fun columnRule(textColor: UInt?): CssBorderSide {
+        val width = cascade.winner(ColumnRuleWidth)
+        val lineStyle = cascade.winner(ColumnRuleStyle)
+        val color = cascade.winner(ColumnRuleColor)
+        val colorValue = color?.value
+        return CssBorderSide(
+            width = when {
+                width.inherits(ColumnRuleWidth) -> parent.columnRule.width
+                else -> (width?.value as? CssMeasure)?.length(fontSize, rootFont)?.value ?: 3f
+            },
+            style = when {
+                lineStyle.inherits(ColumnRuleStyle) -> parent.columnRule.style
+                else -> lineStyle?.value as? CssBorderStyle ?: CssBorderStyle.None
+            },
+            color = when {
+                color.inherits(ColumnRuleColor) -> parent.columnRule.color
+                colorValue is UInt -> colorValue
+                else -> textColor ?: 0xFF000000u
+            },
         )
     }
 

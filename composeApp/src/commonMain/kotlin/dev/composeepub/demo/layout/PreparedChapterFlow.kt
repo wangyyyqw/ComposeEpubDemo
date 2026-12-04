@@ -107,6 +107,10 @@ internal class PreparedTable(val table: MeasuredTable, val box: FlowBox) : Prepa
     override fun consume(pages: PageComposer) = pages.table(table, box, endings)
 }
 
+internal class PreparedMulticol(val multicol: MeasuredMulticol, val box: FlowBox) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.multicol(multicol, box, endings)
+}
+
 private class PreparedBegin(val box: PreparedBox) : PreparedEvent {
     override fun consume(pages: PageComposer) = pages.beginBlock(box)
 }
@@ -236,6 +240,15 @@ internal class PreparedChapterFlow(
     fun table(table: MeasuredTable, box: FlowBox) {
         offset = table.endOffset
         if (table.cells.isNotEmpty()) emitContent(PreparedTable(table, box))
+    }
+
+    fun multicol(multicol: MeasuredMulticol, box: FlowBox) {
+        offset = multicol.endOffset
+        if (multicol.items.isNotEmpty()) {
+            // 多栏片段跨页时按块级容器保留装饰，clone 边界才能续绘。
+            boxes.lastOrNull()?.hasBlockChild = true
+            emitContent(PreparedMulticol(multicol, box))
+        }
     }
 
     private fun emitContent(event: PreparedContent) {
@@ -398,6 +411,18 @@ private class PreparedReferenceMeter {
             }
             return
         }
+        if (event is PreparedMulticol) {
+            for (item in event.multicol.items) {
+                for (measured in item.lines) {
+                    layout(measured.line.textLayout, delta)
+                    measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
+                    measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
+                    measured.rubies.forEach { layout(it.layout, delta) }
+                    measured.images.forEach { image -> image.bitmap?.let { bitmap(it, delta) } }
+                }
+            }
+            return
+        }
         val lines = when (event) {
             is PreparedLine -> listOf(event.measured)
             is PreparedParagraph -> event.lines
@@ -432,6 +457,9 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedTable -> 512L + table.cells.sumOf { cell ->
         128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
+    }
+    is PreparedMulticol -> 512L + multicol.items.sumOf { item ->
+        128L + item.lines.sumOf { it.preparedBytes() }
     }
     is PreparedGroup -> 48L + events.size * 8L
     else -> 64L

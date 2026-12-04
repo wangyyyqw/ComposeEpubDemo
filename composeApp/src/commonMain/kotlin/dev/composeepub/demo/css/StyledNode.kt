@@ -57,6 +57,14 @@ data class CssStyle(
     val flexBasisContent: Boolean = false,
     val rowGap: Float = 0f,
     val columnGap: Float = 0f,
+    /** 多栏列数；null 表示 auto。 */
+    val columnCount: Int? = null,
+    /** 多栏声明列宽；null 表示 auto。 */
+    val columnWidth: CssLength? = null,
+    /** column-gap 为 normal；多栏按 1em 解算，flex 仍使用 [columnGap]。 */
+    val columnGapNormal: Boolean = true,
+    /** 列间分隔线；style 为 None 时不绘制。 */
+    val columnRule: CssBorderSide = CssBorderSide(),
     /** 已求解的额外词间距，单位为 CSS px，可为负数。 */
     val wordSpacing: Float = 0f,
     val verticalAlign: CssVerticalAlign = CssVerticalAlign.Baseline,

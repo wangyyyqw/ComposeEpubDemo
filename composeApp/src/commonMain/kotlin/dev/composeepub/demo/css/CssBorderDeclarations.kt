@@ -11,6 +11,8 @@ internal val LOGICAL_BORDER_COLORS = listOf(BorderBlockStartColor, BorderBlockEn
 
 private val BORDER_STYLE_NAMES = CssBorderStyle.entries.associateBy { it.name.lowercase() }
 
+internal fun cssBorderStyle(value: String): CssBorderStyle? = BORDER_STYLE_NAMES[value]
+
 internal fun parseBorderLonghand(property: CssProperty, value: String): Any? = when (property) {
     in BorderTopWidth..BorderInlineEndWidth -> borderWidth(value)
     in BorderTopStyle..BorderInlineEndStyle -> BORDER_STYLE_NAMES[value]
@@ -23,6 +25,31 @@ private fun borderWidth(value: String): CssMeasure? = when (value) {
     "medium" -> CssMeasure(3f, CssUnit.Px)
     "thick" -> CssMeasure(5f, CssUnit.Px)
     else -> cssMeasure(value)?.takeIf { it.value >= 0f && it.unit != CssUnit.Percent }
+}
+
+internal fun parseColumnRuleWidth(value: String): CssMeasure? = borderWidth(value)
+
+/** `column-rule` 简写：省略项回到 medium／none／currentColor；none 只关闭线型。 */
+internal fun cssColumnRule(value: String): Triple<Any, Any, Any>? {
+    var width: CssMeasure? = null
+    var style: CssBorderStyle? = null
+    var color: Any? = null
+    for (word in value.cssWords()) {
+        val parsedWidth = borderWidth(word)
+        val parsedStyle = cssBorderStyle(word)
+        when {
+            word == "none" -> if (style != null) return null else style = CssBorderStyle.None
+            parsedWidth != null && width == null -> width = parsedWidth
+            parsedStyle != null && style == null -> style = parsedStyle
+            color == null -> color = cssColor(word) ?: return null
+            else -> return null
+        }
+    }
+    return Triple(
+        width ?: CssMeasure(3f, CssUnit.Px),
+        style ?: CssBorderStyle.None,
+        color ?: CssKeyword.CurrentColor,
+    )
 }
 
 /** 简写先校验全部 token，再同时写入各长属性，非法简写不覆盖已层叠的有效值。 */
