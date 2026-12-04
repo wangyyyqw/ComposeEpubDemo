@@ -31,7 +31,7 @@ internal fun parseCssDeclarations(source: String, checkCancellation: () -> Unit 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
     (if (property == WebkitBoxDecorationBreak) "-" else "") +
         property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
-} + mapOf("page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
+} + mapOf("float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
     "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent)
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -98,6 +98,8 @@ private fun parseLonghand(property: CssProperty, value: String, lower: String): 
     FontFamily -> cssFontFamilies(value)
     LetterSpacing, WordSpacing -> parseSpacing(lower)
     TextIndent -> cssMeasure(lower)
+    FloatFlow -> cssFloat(lower)
+    Clear -> cssClear(lower)
     InitialLetter -> cssInitialLetter(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)

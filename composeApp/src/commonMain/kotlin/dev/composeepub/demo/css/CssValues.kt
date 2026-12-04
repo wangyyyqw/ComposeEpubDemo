@@ -6,7 +6,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Color(true), BackgroundColor, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
-    InitialLetter,
+    FloatFlow, Clear, InitialLetter,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
@@ -27,6 +27,25 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+enum class CssFloat { None, Left, Right }
+
+enum class CssClear { None, Left, Right, Both }
+
+internal fun cssFloat(value: String): CssFloat? = when (value.trim().lowercase()) {
+    "none" -> CssFloat.None
+    "left", "inline-start" -> CssFloat.Left
+    "right", "inline-end" -> CssFloat.Right
+    else -> null
+}
+
+internal fun cssClear(value: String): CssClear? = when (value.trim().lowercase()) {
+    "none" -> CssClear.None
+    "left", "inline-start" -> CssClear.Left
+    "right", "inline-end" -> CssClear.Right
+    "both" -> CssClear.Both
+    else -> null
+}
 
 /** initial-letter 的首值跨行数；第二值按冻结实现忽略，normal/非法值用 null 表示。 */
 internal data class CssInitialLetter(val lines: Int?)

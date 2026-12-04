@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import dev.composeepub.demo.css.CssBorderCollapse
+import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
@@ -38,6 +39,7 @@ internal class PageComposer(
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
+    private val floats = FloatOccupancy()
     private var draft = PageDraft(0)
     private var used = 0f
     private var flowPosition = 0.0
@@ -191,6 +193,88 @@ internal class PageComposer(
         publishStable()
     }
 
+    /**
+     * 无浮动时直接消费预测量行；有浮动时按当前页内占用逐行重测剩余正文。
+     * 浮动文字绕排只影响横向可用宽度，纵向流位置仍由 [line] 统一推进。
+     */
+    fun paragraph(paragraph: PreparedParagraph, endings: List<PreparedBox>) {
+        checkCancellation()
+        val textLength = paragraph.paragraph.text.length
+        val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
+        val top = flowTop(trimMargin = false)
+        if (!floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
+            paragraph.lines.forEachIndexed { index, measured ->
+                checkCancellation()
+                line(measured, paragraph.box.left, if (index == paragraph.lines.lastIndex) endings else emptyList())
+            }
+            return
+        }
+        var start = 0
+        var probeIndex = 0
+        while (start < textLength) {
+            checkCancellation()
+            while (probeIndex < paragraph.lines.lastIndex && start >= paragraph.lines[probeIndex].line.layoutEnd) {
+                probeIndex++
+            }
+            val probe = paragraph.lines.getOrNull(probeIndex) ?: paragraph.lines.last()
+            if (lineWouldBreak(
+                    probe.box.height,
+                    probe.box.trimBottom,
+                    if (probeIndex == paragraph.lines.lastIndex) endings else emptyList(),
+                )
+            ) {
+                writePage()
+            }
+            val lineTop = flowTop(trimMargin = false)
+            val lineBottom = lineTop + probe.box.height.coerceAtLeast(1f)
+            val left = floats.leftWidthAt(lineTop, lineBottom, paragraph.box.left)
+            val right = floats.rightWidthAt(lineTop, lineBottom, paragraph.box.left + paragraph.box.width)
+            val available = paragraph.box.width - left - right
+            if (available < 1f) {
+                val target = maxOf(floats.maxBottom(FloatSide.Left), floats.maxBottom(FloatSide.Right))
+                space((target - lineTop).coerceAtLeast(1f))
+                continue
+            }
+            val measured = paragraph.measureFrom(start, available)
+            if (measured.isEmpty()) break
+            val nextTop = floats.nextTopAbove(lineTop)
+            val fullWidth = available >= paragraph.box.width - 0.01f
+            val take = when {
+                fullWidth && nextTop == null -> measured
+                !fullWidth -> listOf(measured.first())
+                else -> buildList {
+                    add(measured.first())
+                    var cursor = lineTop + measured.first().box.height
+                    for (remaining in measured.drop(1)) {
+                        if (cursor + remaining.box.height > nextTop!! + fitPolicy.tolerance) break
+                        add(remaining)
+                        cursor += remaining.box.height
+                    }
+                }
+            }
+            var consumed = 0
+            for ((index, current) in take.withIndex()) {
+                checkCancellation()
+                val end = start + current.line.layoutEnd
+                line(
+                    current, paragraph.box.left + left,
+                    if (end >= textLength && index == take.lastIndex) endings else emptyList(),
+                )
+                if (current.line.layoutEnd <= 0) break
+                consumed += current.line.layoutEnd
+            }
+            if (consumed <= 0) break
+            start += consumed
+            if (take === measured) break
+        }
+    }
+
+    private fun lineWouldBreak(height: Float, trimBottom: Float, endings: List<PreparedBox>): Boolean {
+        if (!draft.hasContent) return false
+        val trailing = tailExtent(height, endings) + cloneBottom(endings)
+        return flowTop(trimMargin = false) + height - trimBottom + trailing > this.height + fitPolicy.tolerance
+    }
+
     /** 首字与正文前 N 行一次占位；首字只追加一次来源，后续行走普通 [line]。 */
     fun dropCap(layout: DropCapLayout, box: FlowBox, endings: List<PreparedBox>) {
         checkCancellation()
@@ -326,6 +410,65 @@ internal class PageComposer(
         draft.images += ReaderImage(offset, path, anchor, image.path, Rect(Offset(x, top), image.size), image.bitmap)
         draft.recordAnchors(anchor, anchor)
         publishStable()
+    }
+
+    /** 浮动图片不推进正文流；宽度含 margin，后续文字按页内占用绕排。 */
+    fun floatImage(
+        node: StyledElement,
+        image: ResolvedImage,
+        box: FlowBox,
+        side: FloatSide,
+        endings: List<PreparedBox>,
+    ) {
+        checkCancellation()
+        if (image.size.width <= 0f || image.size.height <= 0f) return
+        val style = node.style
+        val marginLeft = style.margin.left.resolve(box.width)
+        val marginRight = style.margin.right.resolve(box.width)
+        val marginTop = style.margin.top.resolve(box.width)
+        val marginBottom = style.margin.bottom.resolve(box.width)
+        val outerWidth = marginLeft + image.size.width + marginRight
+        val outerHeight = marginTop + image.size.height + marginBottom
+        var preferred = flowTop(trimMargin = false) + marginTop
+        if (preferred + outerHeight > height + fitPolicy.tolerance && draft.hasContent) {
+            writePage()
+            preferred = flowTop(trimMargin = false) + marginTop
+        }
+        val placement = floats.place(
+            preferred, outerWidth, outerHeight, side, box.left, box.left + box.width,
+        )
+        val contentLeft = placement.left + marginLeft
+        val contentTop = placement.top + marginTop
+        val rect = Rect(contentLeft, contentTop, contentLeft + image.size.width, contentTop + image.size.height)
+        val path = node.sourcePath
+        val anchor = path?.let { cfi.pointAt(it) }
+        draft.images += ReaderImage(offset, path, anchor, image.path, rect, image.bitmap)
+        style.backgroundColor?.takeIf { style.visibility == CssVisibility.Visible }?.let {
+            draft.tableBackgrounds += ReaderBackground(Color(it.toInt()), rect)
+        }
+        if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
+            draft.tableBorders += ReaderBorder(style.border, rect, starts = true, ends = true)
+        }
+        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        draft.recordAnchors(anchor, anchor)
+        publishStable()
+    }
+
+    fun clearFloat(clear: CssClear) {
+        if (clear == CssClear.None) return
+        checkCancellation()
+        val wantLeft = clear == CssClear.Left || clear == CssClear.Both
+        val wantRight = clear == CssClear.Right || clear == CssClear.Both
+        val top = flowTop(trimMargin = false)
+        val target = maxOf(
+            top,
+            if (wantLeft) floats.maxBottom(FloatSide.Left) else top,
+            if (wantRight) floats.maxBottom(FloatSide.Right) else top,
+        )
+        if (target > top + 0.01f) space(target - top)
+        val after = flowTop(trimMargin = false)
+        if (wantLeft) floats.removeSatisfiedBelow(after, FloatSide.Left)
+        if (wantRight) floats.removeSatisfiedBelow(after, FloatSide.Right)
     }
 
     fun table(table: MeasuredTable, box: FlowBox, endings: List<PreparedBox>) {
@@ -662,7 +805,8 @@ internal class PageComposer(
     }
 
     private fun checkpoint() = ComposerCheckpoint(
-        draft.copy(), used, flowPosition, leading, cloneLeading, acceptedEnds, positiveMargin, negativeMargin, offset, activeBands.map { it.copy() },
+        draft.copy(), used, flowPosition, leading, cloneLeading, acceptedEnds, positiveMargin, negativeMargin, offset,
+        activeBands.map { it.copy() }, floats.snapshot(),
     )
 
     private fun restore(state: ComposerCheckpoint) {
@@ -677,6 +821,7 @@ internal class PageComposer(
         offset = state.offset
         activeBands.clear()
         activeBands.addAll(state.bands.map { it.copy() })
+        floats.restore(state.floats)
     }
 
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float) {
@@ -729,6 +874,7 @@ internal class PageComposer(
             draft.tableLines,
         )
         draft = PageDraft(offset)
+        floats.clear()
         used = 0f
         acceptedEnds = emptySet()
         cloneLeading = if (repeatDecoration) activeBands.sumOf {
@@ -752,7 +898,8 @@ private class PageDraft(val firstOffset: Int) {
     val bands = linkedMapOf<PageBand, BandRange>()
     val tableBackgrounds = mutableListOf<ReaderBackground>()
     val tableBorders = mutableListOf<ReaderBorder>()
-    val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() || bands.isNotEmpty() ||
+    val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() ||
+        rubies.isNotEmpty() || tableLines.isNotEmpty() || bands.isNotEmpty() ||
         tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty()
 
     fun recordAnchors(first: String?, end: String?) {
@@ -789,4 +936,5 @@ private data class ComposerCheckpoint(
     val negativeMargin: Float,
     val offset: Int,
     val bands: List<ActiveBand>,
+    val floats: List<FloatBand>,
 )

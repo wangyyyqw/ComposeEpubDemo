@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -116,6 +117,13 @@ private class ChapterFlow(
 
     private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean) {
         val style = node.style
+        if (style.float != CssFloat.None && node.isImage()) {
+            val image = images.resolve(node, parent)
+            if (image.size.width > 0f && image.size.height > 0f) {
+                prepared.floatImage(node, image, parent)
+                return
+            }
+        }
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot)
         val table = if (style.display == CssDisplay.Table) tables.measure(node, box.content, prepared.offset) else null
@@ -183,9 +191,8 @@ private class ChapterFlow(
                 }
                 val lines = paragraphs.measure(paragraph, block.style, box)
                 checkCancellation()
-                lines.forEach { line ->
-                    checkCancellation()
-                    prepared.line(line, box.left)
+                prepared.paragraph(paragraph, block.style, box, lines) { start, width ->
+                    paragraphs.measureFrom(paragraph, block.style, box.copy(width = width), start)
                 }
             }
         }
@@ -193,6 +200,11 @@ private class ChapterFlow(
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None) return
+            if (style.float != CssFloat.None) {
+                flush()
+                block(node, box)
+                return
+            }
             val previousDecorations = textDecorationLines
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
                 else previousDecorations + style.textDecorationLines

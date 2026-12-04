@@ -125,6 +125,8 @@ internal class CssStyleComputer(
             writingMode = writingMode,
             textIndentLength = indent,
             visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),
+            float = computed(FloatFlow, CssFloat.None, CssFloat.None),
+            clear = computed(Clear, CssClear.None, CssClear.None),
             wordSpacing = length(WordSpacing, parentLength = { CssLength(inherited.wordSpacing) })?.value ?: 0f,
             verticalAlign = computed(VerticalAlign, inherited.verticalAlign, CssVerticalAlign.Baseline),
             verticalAlignOffset = length(VerticalAlign, parentLength = { inherited.verticalAlignOffset }),

@@ -43,6 +43,8 @@ data class CssStyle(
     /** 包含块行内尺寸已知后，可用 resolve 解析百分比缩进。 */
     val textIndentLength: CssLength = CssLength(textIndent),
     val visibility: CssVisibility = CssVisibility.Visible,
+    val float: CssFloat = CssFloat.None,
+    val clear: CssClear = CssClear.None,
     /** 已求解的额外词间距，单位为 CSS px，可为负数。 */
     val wordSpacing: Float = 0f,
     val verticalAlign: CssVerticalAlign = CssVerticalAlign.Baseline,

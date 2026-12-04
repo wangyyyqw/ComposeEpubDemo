@@ -133,6 +133,18 @@ internal class ParagraphLayout(
         return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
     }
 
+    /** 浮动绕排慢路径：从段内布局偏移 [start] 起重测剩余正文，续片取消首行缩进。 */
+    fun measureFrom(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, start: Int): List<MeasuredLine> {
+        if (start <= 0) return measure(paragraph, css, box)
+        if (start >= paragraph.text.text.length) return emptyList()
+        val sliced = paragraph.slice(start, paragraph.text.text.length)
+        val adjusted = css.copy(
+            textIndent = 0f,
+            textIndentLength = dev.composeepub.demo.css.CssLength(0f),
+        )
+        return measuredLines(sliced, adjusted, box).first
+    }
+
     /**
      * 首字下沉的最小实现：只处理横向、段首单码点、无 ruby／图片的首字。
      * 前 [CssStyle.initialLetterLines] 行按首字宽度收窄，其余正文恢复全宽。

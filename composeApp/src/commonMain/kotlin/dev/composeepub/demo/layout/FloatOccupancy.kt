@@ -28,6 +28,13 @@ internal class FloatOccupancy {
 
     fun clear() = bands.clear()
 
+    fun snapshot(): List<FloatBand> = bands.toList()
+
+    fun restore(value: List<FloatBand>) {
+        bands.clear()
+        bands.addAll(value)
+    }
+
     fun add(band: FloatBand) {
         if (band.right > band.left && band.bottom > band.top) bands += band
     }
@@ -54,6 +61,12 @@ internal class FloatOccupancy {
 
     fun maxBottom(side: FloatSide): Float =
         bands.filter { it.side == side }.maxOfOrNull(FloatBand::bottom) ?: 0f
+
+    fun hasBandIn(top: Float, bottom: Float): Boolean =
+        bands.any { it.bottom > top + 0.01f && it.top < bottom - 0.01f }
+
+    fun nextTopAbove(top: Float): Float? =
+        bands.mapNotNull { it.top.takeIf { candidate -> candidate > top + 0.01f } }.minOrNull()
 
     fun removeSatisfiedBelow(top: Float, side: FloatSide) {
         bands.removeAll { it.side == side && it.bottom <= top + 0.01f }

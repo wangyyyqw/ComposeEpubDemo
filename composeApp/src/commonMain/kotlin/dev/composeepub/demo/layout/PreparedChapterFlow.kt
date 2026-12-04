@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBoxDecorationBreak
+import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
@@ -66,6 +67,16 @@ internal class PreparedLine(val measured: MeasuredLine, val left: Float) : Prepa
     override fun consume(pages: PageComposer) = pages.line(measured, left, endings)
 }
 
+internal class PreparedParagraph(
+    val paragraph: InlineParagraph,
+    val css: CssStyle,
+    val box: FlowBox,
+    val lines: List<MeasuredLine>,
+    val measureFrom: (Int, Float) -> List<MeasuredLine>,
+) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.paragraph(this, endings)
+}
+
 internal class PreparedVertical(
     val measured: MeasuredVerticalParagraph,
     val box: FlowBox,
@@ -77,6 +88,15 @@ internal class PreparedVertical(
 
 internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, val box: FlowBox) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.image(node, image, box, endings)
+}
+
+internal class PreparedFloatImage(
+    val node: StyledElement,
+    val image: ResolvedImage,
+    val box: FlowBox,
+    val side: FloatSide,
+) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.floatImage(node, image, box, side, endings)
 }
 
 internal class PreparedDropCap(val layout: DropCapLayout, val box: FlowBox) : PreparedContent() {
@@ -101,6 +121,10 @@ private class PreparedMargin(val value: Float) : PreparedEvent {
 
 private class PreparedBreak : PreparedEvent {
     override fun consume(pages: PageComposer) = pages.breakPage()
+}
+
+private class PreparedClear(val clear: CssClear) : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.clearFloat(clear)
 }
 
 private class PreparedGroup(val events: List<PreparedEvent>, val avoid: Boolean) : PreparedEvent {
@@ -134,6 +158,7 @@ internal class PreparedChapterFlow(
         if (capture) captures.add(mutableListOf())
         boxes += box
         emit(PreparedMargin(box.marginTop))
+        if (box.node.style.clear != CssClear.None) emit(PreparedClear(box.node.style.clear))
         emit(PreparedBegin(box))
         content()
         checkCancellation()
@@ -173,6 +198,18 @@ internal class PreparedChapterFlow(
         emitContent(PreparedLine(line, left))
     }
 
+    fun paragraph(
+        paragraph: InlineParagraph,
+        css: CssStyle,
+        box: FlowBox,
+        lines: List<MeasuredLine>,
+        measureFrom: (Int, Float) -> List<MeasuredLine>,
+    ) {
+        if (lines.isEmpty()) return
+        offset = lines.last().line.endOffset
+        emitContent(PreparedParagraph(paragraph, css, box, lines, measureFrom))
+    }
+
     fun dropCap(layout: DropCapLayout, box: FlowBox) {
         offset = layout.firstLines.lastOrNull()?.line?.endOffset ?: layout.cap.line.endOffset
         emitContent(PreparedDropCap(layout, box))
@@ -188,6 +225,12 @@ internal class PreparedChapterFlow(
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box))
+    }
+
+    fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
+        if (image.size.width <= 0f || image.size.height <= 0f) return
+        val side = if (node.style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
+        emitContent(PreparedFloatImage(node, image, box, side))
     }
 
     fun table(table: MeasuredTable, box: FlowBox) {
@@ -357,6 +400,7 @@ private class PreparedReferenceMeter {
         }
         val lines = when (event) {
             is PreparedLine -> listOf(event.measured)
+            is PreparedParagraph -> event.lines
             is PreparedVertical -> event.measured.initialColumns
             else -> emptyList()
         }
@@ -368,6 +412,7 @@ private class PreparedReferenceMeter {
             measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
         }
         if (event is PreparedImage) event.image.bitmap?.let { bitmap(it, delta) }
+        if (event is PreparedFloatImage) event.image.bitmap?.let { bitmap(it, delta) }
     }
 
     private fun layout(value: TextLayoutResult, delta: Int) {
@@ -381,8 +426,10 @@ private class PreparedReferenceMeter {
 
 private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedLine -> measured.preparedBytes()
+    is PreparedParagraph -> 128L + lines.sumOf { it.preparedBytes() }
     is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
+    is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedTable -> 512L + table.cells.sumOf { cell ->
         128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
     }
