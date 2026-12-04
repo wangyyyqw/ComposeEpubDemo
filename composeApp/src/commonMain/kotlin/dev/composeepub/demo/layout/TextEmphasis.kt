@@ -30,6 +30,7 @@ internal data class ReaderEmphasisMark(
     val baseAscent: Float,
     val baseDescent: Float,
     val baseFontSize: Float,
+    val baseBaseline: Float,
 )
 
 internal fun CssStyle.readerTextEmphasis(): ReaderTextEmphasis? {
@@ -90,11 +91,15 @@ private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: Reader
                 val shift = spans.lastOrNull { it.item.baselineShift != null }?.item?.baselineShift
                     ?.let { it.multiplier * fontSize } ?: 0f
                 val letterSpacing = spans.lastOrNull { it.item.letterSpacing.isSp }?.item?.letterSpacing?.value ?: 0f
+                val shifted = layout.layoutInput.text.spanStyles.any {
+                    it.item.baselineShift != null && it.start < line.layoutEnd && it.end > line.layoutStart
+                }
+                val baselineY = if (shifted) line.rect.top + mark.baseBaseline else line.baseline
                 drawText(
                     markLayout,
                     topLeft = Offset(
                         line.layoutOrigin.x + (bounds.left + bounds.right - letterSpacing) / 2f - markLayout.size.width / 2f,
-                        line.baseline + shift + baselineOffset - markBaseline,
+                        baselineY + shift + baselineOffset - markBaseline,
                     ),
                 )
             }

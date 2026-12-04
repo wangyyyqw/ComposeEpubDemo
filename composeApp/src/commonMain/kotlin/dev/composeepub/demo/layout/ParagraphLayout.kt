@@ -69,7 +69,7 @@ internal class ParagraphLayout(
         val source = css.readerTextEmphasis() ?: return null
         val glyph = source.glyphText() ?: return null
         val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
-        val key = EmphasisMarkKey(css.fontSize, css.fontWeight, css.italic, css.fontFamilies, glyph, markPaint)
+        val key = EmphasisMarkKey(css.fontSize, css.fontWeight, css.italic, css.fontFamilies, css.lineHeight, glyph, markPaint)
         val mark = emphasisMarks.getOrPut(key) {
             val baseStyle = TextStyle(
                 fontSize = css.fontSize.sp,
@@ -79,10 +79,20 @@ internal class ParagraphLayout(
                 color = Color(markPaint.color.toInt()),
             )
             val probe = measurer.measure(
+                text = AnnotatedString("国Hg"),
+                style = baseStyle.copy(
+                    lineHeight = css.lineHeight?.sp ?: TextUnit.Unspecified,
+                    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+                ),
+                overflow = TextOverflow.Visible,
+                softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
+            )
+            val baseBaseline = probe.getLineBaseline(0)
+            val natural = measurer.measure(
                 text = AnnotatedString("国Hg"), style = baseStyle, overflow = TextOverflow.Visible,
                 softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
             )
-            val extents = probe.naturalFontExtents()
+            val extents = natural.naturalFontExtents()
             val half = css.fontSize / 2f
             val builder = AnnotatedString.Builder(glyph)
             builder.addReaderPaint(markPaint, 0, glyph.length)
@@ -96,7 +106,7 @@ internal class ParagraphLayout(
                 overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity,
             )
-            ReaderEmphasisMark(layout, extents.ascent, extents.descent, css.fontSize)
+            ReaderEmphasisMark(layout, extents.ascent, extents.descent, css.fontSize, baseBaseline)
         }
         return source.copy(mark = mark)
     }
@@ -106,6 +116,7 @@ internal class ParagraphLayout(
         val fontWeight: Int,
         val italic: Boolean,
         val families: List<String>,
+        val lineHeight: Float?,
         val glyph: String,
         val paint: ReaderPaintStyle,
     )
