@@ -37,22 +37,25 @@ data class EpubResolvedLink(
     val footnote: EpubFootnote?,
 )
 
-internal fun readEpubLinks(chapter: EpubChapter): List<EpubLink> = buildList {
+internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> = buildList {
     fun visit(element: EpubElement, path: List<Int>) {
+        checkCancellation()
         val href = if (element.tag in setOf("a", "area")) {
             element.attributes["href"] ?: element.attributes["xlink:href"]
         } else null
         val direct = element.directNote()
         if (!href.isNullOrBlank() || direct != null) {
-            add(EpubLink(path, href?.trim(), element.noteText(includeBacklinks = true), element.referenceKind(direct),
+            add(EpubLink(path, href?.trim(), element.noteText(includeBacklinks = true, checkCancellation = checkCancellation), element.referenceKind(direct),
                 direct?.let { it.text ?: it.imageSource }))
         }
         if (element.tag in ignoredNoteTags) return
         for ((index, child) in element.children.withIndex()) {
+            checkCancellation()
             if (child is EpubElement) visit(child, path + index)
         }
     }
     visit(chapter.root, emptyList())
+    checkCancellation()
 }
 
 internal fun resolveEpubLink(book: EpubBook, source: EpubChapter, reference: EpubLink): EpubResolvedLink {
@@ -172,11 +175,15 @@ private fun EpubElement.withoutBacklinks(): EpubElement = copy(children = childr
     }
 })
 
-private fun EpubElement.noteText(label: String = "", includeBacklinks: Boolean = false): String {
+private fun EpubElement.noteText(
+    label: String = "", includeBacklinks: Boolean = false, checkCancellation: () -> Unit = {},
+): String {
     val text = StringBuilder()
     fun visit(node: EpubNode) {
+        checkCancellation()
         if (node is EpubText) {
             text.append(node.text)
+            checkCancellation()
             return
         }
         node as EpubElement
@@ -187,9 +194,12 @@ private fun EpubElement.noteText(label: String = "", includeBacklinks: Boolean =
         if (node.tag in noteBlockTags) text.append('\n')
     }
     visit(this)
-    var result = text.toString().split('\n').map { it.trim().replace(whitespace, " ") }
-        .filter { it.isNotEmpty() }.joinToString("\n")
+    checkCancellation()
+    var result = text.toString().split('\n').map { checkCancellation(); it.trim().replace(whitespace, " ") }
+        .filter { checkCancellation(); it.isNotEmpty() }.joinToString("\n")
+    checkCancellation()
     if (label.isNotBlank() && result.startsWith(label)) result = result.removePrefix(label).trimStart()
+    checkCancellation()
     return result
 }
 

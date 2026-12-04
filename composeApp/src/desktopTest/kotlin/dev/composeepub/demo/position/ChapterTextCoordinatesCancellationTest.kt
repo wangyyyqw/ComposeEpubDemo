@@ -1,11 +1,14 @@
 package dev.composeepub.demo.position
 
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubChildReads
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.linkCancellationBookEntries
 import dev.composeepub.demo.epub.withEpubBook
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
@@ -17,6 +20,12 @@ import kotlin.test.assertTrue
 
 /** 从正式 EPUB 和作者样式准备坐标；取消阈值由输入规模或同输入完整工作量推导。 */
 class ChapterTextCoordinatesCancellationTest {
+    @Test
+    fun `不可见冷章节在首次链接预扫描中途取消而非完成后检查`() = assertColdLinkCancellation("html { display:none }")
+
+    @Test
+    fun `可见冷章节取消后重试的原文CFI比例估值与独立章节相同`() = assertColdLinkCancellation("")
+
     @Test
     fun `多来源空白与隐藏生成脚注表格重试后原文CFI和估值完全相同`() = withCoordinates(
         "<p id='p'>A" + (0 until 512).joinToString("") { "<span id='space$it'> &#9; </span>" } +
@@ -79,6 +88,40 @@ class ChapterTextCoordinatesCancellationTest {
             val chapter = book.loadChapter(0)
             test(CoordinateFixture(chapter, styleChapter(chapter)))
         }
+
+    private fun assertColdLinkCancellation(css: String) {
+        val count = 512
+        val body = "<p id='start'>A😀 B</p><div id='observed'>" + (0 until count).joinToString("") {
+            "<a epub:type='noteref' href='#n$it'><span>注$it</span></a>"
+        } + "</div><aside id='n0' epub:type='footnote'>定义</aside><p id='end'>结尾 C<br/>D</p>"
+        withEpubBook(linkCancellationBookEntries(body, css)) { book ->
+            val expectedChapter = book.loadChapter(0)
+            val expected = CoordinateFixture(expectedChapter, prepareChapterStyles(expectedChapter).root)
+            val cold = book.loadChapter(0)
+            val styled = prepareChapterStyles(cold).root
+            val reads = EpubChildReads(count / 2)
+            val chapter = reads.observe(cold, "observed")
+            val cancellation = CancellationException("首次坐标链接扫描停止")
+            var result: ChapterTextCoordinates? = null
+            assertSame(cancellation, assertFailsWith<CancellationException> {
+                result = ChapterTextCoordinates.prepareWithCancellation(chapter, styled) {
+                    if (reads.cancelled) throw cancellation
+                }
+            })
+            assertNull(result)
+            assertEquals(count / 2, reads.visits, "首轮必须在全部链接提取结束前停止")
+            assertTrue(reads.visits < count)
+            var completed = false
+            var checks = 0
+            val retried = ChapterTextCoordinates.prepareWithCancellation(chapter, styled) { check(!completed); checks++ }
+            completed = true
+            val beforeQueries = checks
+            expected.assertEquivalent(retried)
+            assertEquals(expectedChapter.links, chapter.links, "取消与重试不能把半列表发布到公开lazy")
+            expected.assertEquivalent(ChapterTextCoordinates(chapter, styled))
+            assertEquals(beforeQueries, checks, "完成坐标与公开lazy不能调用已结束的准备回调")
+        }
+    }
 }
 
 private class CoordinateFixture(val chapter: EpubChapter, private val styled: StyledElement) {
@@ -88,6 +131,8 @@ private class CoordinateFixture(val chapter: EpubChapter, private val styled: St
     private val fragments = mutableListOf<String?>(null, "missing")
 
     init { collectSources(chapter.root, emptyList()) }
+
+    fun assertEquivalent(actual: ChapterTextCoordinates) = assertEquals(snapshot(expected), snapshot(actual))
 
     fun cancelAndRetry(limits: (Int) -> List<Int>) {
         val before = snapshot(expected)

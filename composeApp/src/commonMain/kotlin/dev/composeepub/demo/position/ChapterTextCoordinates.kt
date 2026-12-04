@@ -10,6 +10,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.findFragmentPath
+import dev.composeepub.demo.epub.readEpubLinks
 import dev.composeepub.demo.epub.resolveEpubDocumentReference
 import kotlin.math.roundToInt
 
@@ -286,7 +287,7 @@ private fun noteDefinitions(chapter: EpubChapter, checkCancellation: () -> Unit)
     val hidden = mutableSetOf<List<Int>>()
     val targets = mutableSetOf<String>()
     checkCancellation()
-    val links = chapter.links
+    val links = readEpubLinks(chapter, checkCancellation)
     checkCancellation()
     for (link in links) {
         checkCancellation()
