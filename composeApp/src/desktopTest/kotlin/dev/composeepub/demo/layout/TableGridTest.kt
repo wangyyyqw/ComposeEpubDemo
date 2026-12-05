@@ -92,6 +92,104 @@ class TableGridTest {
     }
 
     @Test
+    fun `fixed 列声明优先于首行宽且按 colspan 起始列和间距分配`() {
+        val result = measureFixedTableColumns(
+            columnCount = 3,
+            columnSpecified = listOf(FixedTableColumnWidth(60f), null, null),
+            firstRow = listOf(
+                FixedTableCellWidth(2, FixedTableColumnWidth(120f), horizontalInset = 8f),
+                FixedTableCellWidth(1, FixedTableColumnWidth(100f, percent = true), horizontalInset = 4f),
+            ),
+            tableWidthPx = 300f,
+            containerWidth = 400f,
+            borderSpacingX = 5f,
+        )
+        assertEquals(listOf(68f, 138f, 74f), result.columnWidths)
+        assertEquals(300f, result.tableWidth, .01f)
+    }
+
+    @Test
+    fun `fixed 首行 colspan 声明只设置起始列其余 auto 列等分`() {
+        val result = measureFixedTableColumns(
+            columnCount = 3,
+            columnSpecified = listOf(null, null, null),
+            firstRow = listOf(
+                FixedTableCellWidth(2, FixedTableColumnWidth(80f), horizontalInset = 8f),
+                FixedTableCellWidth(1, null, horizontalInset = 4f),
+            ),
+            tableWidthPx = 300f,
+            containerWidth = 400f,
+            borderSpacingX = 5f,
+        )
+        assertEquals(listOf(88f, 96f, 96f), result.columnWidths)
+        assertEquals(300f, result.tableWidth, .01f)
+    }
+
+    @Test
+    fun `fixed 百分比表宽先扣除边距再按列百分比等分`() {
+        val result = measureFixedTableColumns(
+            columnCount = 2,
+            columnSpecified = listOf(FixedTableColumnWidth(160f, percent = true), null),
+            firstRow = emptyList(),
+            tableWidthPercent = .625f,
+            containerWidth = 320f,
+            borderSpacingX = 4f,
+        )
+        assertEquals(listOf(94f, 94f), result.columnWidths)
+        assertEquals(200f, result.tableWidth, .01f)
+    }
+
+    @Test
+    fun `fixed 无 auto 列且声明宽超表宽时按比例压缩`() {
+        val result = measureFixedTableColumns(
+            columnCount = 2,
+            columnSpecified = listOf(FixedTableColumnWidth(200f), FixedTableColumnWidth(200f)),
+            firstRow = emptyList(),
+            tableWidthPx = 300f,
+            containerWidth = 400f,
+        )
+        assertEquals(listOf(150f, 150f), result.columnWidths)
+        assertEquals(300f, result.tableWidth, .01f)
+    }
+
+    @Test
+    fun `fixed 网格忽略后续行自然宽但按固定格宽增加行高`() {
+        val measuredWidths = mutableListOf<Float>()
+        val columns = TableMeasureResult(listOf(40f, 60f), 106f)
+        val grid = measureTableGrid(
+            rows = listOf(
+                listOf(
+                    TableCellInput(naturalWidth = 900f) { width ->
+                        measuredWidths += width
+                        20f
+                    },
+                    TableCellInput(naturalWidth = 900f) { width ->
+                        measuredWidths += width
+                        20f
+                    },
+                ),
+                listOf(
+                    TableCellInput(naturalWidth = 4_000f, colspan = 2) { width ->
+                        measuredWidths += width
+                        80f
+                    },
+                ),
+            ),
+            columnSpecified = listOf(null, null),
+            containerWidth = 300f,
+            borderSpacingX = 2f,
+            borderSpacingY = 3f,
+            fixedColumns = columns,
+        )
+        assertEquals(listOf(40f, 60f), grid.columnWidths)
+        assertEquals(listOf(20f, 80f), grid.rowHeights)
+        assertEquals(listOf(40f, 60f, 100f), measuredWidths)
+        assertEquals(listOf(0f, 42f, 106f), grid.columnXs)
+        assertEquals(106f, grid.tableWidth, .01f)
+        assertEquals(102f, grid.slots[1].single().width, .01f)
+    }
+
+    @Test
     fun `rowspan 高度按 span 均摊补足`() {
         val grid = measureTableGrid(
             rows = listOf(

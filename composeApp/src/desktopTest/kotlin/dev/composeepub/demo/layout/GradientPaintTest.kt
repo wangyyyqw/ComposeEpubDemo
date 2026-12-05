@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssConicGradient
 import dev.composeepub.demo.css.CssLinearGradient
 import dev.composeepub.demo.css.CssRadialGradient
 import dev.composeepub.demo.css.styleChapter
@@ -57,6 +58,56 @@ class GradientPaintTest {
         val corner = Color(image.getRGB(2, 2))
         assertTrue(center.red > .8f, "中心应接近白色：$center")
         assertTrue(corner.red < .3f, "角落应接近黑色：$corner")
+    }
+
+    @Test
+    fun `圆锥渐变从十二点起顺时针分布且不影响正文分页`() {
+        val css = ".box { height: 200px; background-image: conic-gradient(red, lime, blue) }"
+        val chapter = chapter(
+            css,
+            EpubElement("div", mapOf("class" to "box"), listOf(EpubText("圆锥渐变正文"))),
+        )
+        val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
+        val plainChapter = chapter(
+            ".box { height: 200px }",
+            EpubElement("div", mapOf("class" to "box"), listOf(EpubText("圆锥渐变正文"))),
+        )
+        val plainPage = paginateChapter(
+            plainChapter, styleChapter(plainChapter), 240, 320, measurer, trimTextEdges = false,
+        ).single()
+        val background = page.backgrounds.single()
+        assertNotNull(background.gradient as? CssConicGradient)
+        assertEquals(240f, background.rect.width, .01f)
+        assertEquals(200f, background.rect.height, .01f)
+        assertEquals(plainPage.sourceText, page.sourceText)
+        assertEquals(plainPage.firstOffset to plainPage.endOffset, page.firstOffset to page.endOffset)
+        assertEquals(plainPage.firstCfi, page.firstCfi)
+        assertEquals(plainPage.endCfi, page.endCfi)
+        assertEquals(plainPage.lines.map { it.rect to it.baseline }, page.lines.map { it.rect to it.baseline })
+        assertEquals(
+            plainPage.lines.map { it.firstOffset to it.endOffset },
+            page.lines.map { it.firstOffset to it.endOffset },
+        )
+        assertEquals(
+            plainPage.lines.map { it.firstCfi to it.endCfi },
+            page.lines.map { it.firstCfi to it.endCfi },
+        )
+
+        val image = paint(page)
+        val top = Color(image.getRGB(120, 32))
+        val right = Color(image.getRGB(196, 100))
+        val bottom = Color(image.getRGB(120, 168))
+        val left = Color(image.getRGB(44, 100))
+        assertTrue(top.red > .9f && top.green < .1f, "12 点应为首色红：$top")
+        assertTrue(
+            right.red in .35f..0.65f && right.green in .35f..0.65f && right.blue < .15f,
+            "顺时针 3 点应为红绿插值：$right",
+        )
+        assertTrue(bottom.green > .85f && bottom.red < .15f, "6 点应为第二色绿：$bottom")
+        assertTrue(
+            left.green in .35f..0.65f && left.blue in .35f..0.65f && left.red < .15f,
+            "顺时针 9 点应为绿蓝插值：$left",
+        )
     }
 
     @Test

@@ -537,6 +537,81 @@ internal class PageComposer(
         publishStable()
     }
 
+    /** 扁平文本块仅在本页没有其他浮动时整体放置；组合场景按普通段落保留原文。 */
+    fun floatText(float: PreparedFloatText, endings: List<PreparedBox>) {
+        checkCancellation()
+        val paragraph = float.paragraph
+        val style = paragraph.css
+        val containingWidth = float.containingBox.width
+        val marginLeft = style.margin.left.resolve(containingWidth)
+        val marginRight = style.margin.right.resolve(containingWidth)
+        val marginTop = style.margin.top.resolve(containingWidth)
+        val marginBottom = style.margin.bottom.resolve(containingWidth)
+        val insetLeft = style.padding.left.resolve(containingWidth) + style.border.left.effectiveWidth
+        val insetRight = style.padding.right.resolve(containingWidth) + style.border.right.effectiveWidth
+        val insetTop = style.padding.top.resolve(containingWidth) + style.border.top.effectiveWidth
+        val insetBottom = style.padding.bottom.resolve(containingWidth) + style.border.bottom.effectiveWidth
+        val contentHeight = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
+        val borderWidth = paragraph.box.width + insetLeft + insetRight
+        val borderHeight = contentHeight + insetTop + insetBottom
+        val outerWidth = marginLeft + borderWidth + marginRight
+        val outerHeight = marginTop + borderHeight + marginBottom
+
+        if (!floats.isEmpty || outerWidth > float.containingBox.width + 0.01f || outerHeight > height + 0.01f) {
+            floatTextInFlow(float, endings, marginTop, insetTop, insetBottom, marginBottom)
+            return
+        }
+
+        val regionLeft = float.containingBox.left
+        val regionRight = regionLeft + float.containingBox.width
+        var preferredTop = flowTop(trimMargin = false)
+        var placement = floats.place(
+            preferredTop, outerWidth, outerHeight, float.side, regionLeft, regionRight,
+        )
+        if (placement.top + outerHeight > height + fitPolicy.tolerance && draft.hasContent) {
+            writePage()
+            preferredTop = flowTop(trimMargin = false)
+            placement = floats.place(
+                preferredTop, outerWidth, outerHeight, float.side, regionLeft, regionRight,
+            )
+        }
+        if (placement.top + outerHeight > height + fitPolicy.tolerance) {
+            floatTextInFlow(float, endings, marginTop, insetTop, insetBottom, marginBottom)
+            return
+        }
+
+        val borderLeft = placement.left + marginLeft
+        val borderTop = placement.top + marginTop
+        val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
+        addBackground(style.readerBackground(borderRect))
+        var lineTop = borderTop + insetTop
+        for (measured in paragraph.lines) {
+            checkCancellation()
+            placeLine(measured, borderLeft + insetLeft, lineTop, 0f)
+            lineTop += measured.box.height
+        }
+        if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
+            addBorder(ReaderBorder(style.border, borderRect, starts = true, ends = true))
+        }
+        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, float.side))
+        publishStable()
+    }
+
+    private fun floatTextInFlow(
+        float: PreparedFloatText,
+        endings: List<PreparedBox>,
+        marginTop: Float,
+        insetTop: Float,
+        insetBottom: Float,
+        marginBottom: Float,
+    ) {
+        margin(marginTop)
+        if (insetTop > 0f) space(insetTop)
+        paragraph(float.paragraph, endings)
+        if (insetBottom > 0f) space(insetBottom)
+        margin(marginBottom)
+    }
+
     fun clearFloat(clear: CssClear) {
         if (clear == CssClear.None) return
         checkCancellation()
@@ -1143,8 +1218,9 @@ internal class PageComposer(
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
         if (draft.bottomTrim > 0f) {
-            val last = draft.lines.last()
-            draft.lines[draft.lines.lastIndex] = last.copy(rect = last.rect.copy(bottom = last.rect.bottom - draft.bottomTrim))
+            val index = draft.bottomTrimLineIndex ?: draft.lines.lastIndex
+            val line = draft.lines[index]
+            draft.lines[index] = line.copy(rect = line.rect.copy(bottom = line.rect.bottom - draft.bottomTrim))
         }
         var outerBottom = 0f
         for (active in activeBands) {
@@ -1204,6 +1280,12 @@ private class PageDraft(val firstOffset: Int) {
     val sourceText = StringBuilder()
     var paintOrder = 0
     var bottomTrim = 0f
+        set(value) {
+            field = value
+            bottomTrimLineIndex = if (value > 0f) lines.lastIndex.takeIf { it >= 0 } else null
+        }
+    var bottomTrimLineIndex: Int? = null
+        private set
     var firstCfi: String? = null
         private set
     var endCfi: String? = null
@@ -1230,10 +1312,11 @@ private class PageDraft(val firstOffset: Int) {
     fun copy() = PageDraft(firstOffset).also { result ->
         result.sourceText.append(sourceText)
         result.paintOrder = paintOrder
-        result.bottomTrim = bottomTrim
         result.firstCfi = firstCfi
         result.endCfi = endCfi
         result.lines.addAll(lines)
+        result.bottomTrim = bottomTrim
+        result.bottomTrimLineIndex = bottomTrimLineIndex
         result.images.addAll(images)
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)

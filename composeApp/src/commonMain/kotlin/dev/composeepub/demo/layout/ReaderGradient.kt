@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBackgroundRepeat
 import dev.composeepub.demo.css.CssBackgroundSize
+import dev.composeepub.demo.css.CssConicGradient
 import dev.composeepub.demo.css.CssGradientStop
 import dev.composeepub.demo.css.CssLinearGradient
 import dev.composeepub.demo.css.CssRadialGradient
@@ -141,6 +142,25 @@ internal fun DrawScope.drawReaderGradient(gradient: CssGradient, rect: Rect) {
     when (gradient) {
         is CssLinearGradient -> drawLinearGradient(gradient, rect)
         is CssRadialGradient -> drawRadialGradient(gradient, rect)
+        is CssConicGradient -> drawConicGradient(gradient, rect)
+    }
+}
+
+private fun DrawScope.drawConicGradient(gradient: CssConicGradient, rect: Rect) {
+    if (gradient.stops.size < 2) return
+    val brush = Brush.sweepGradient(
+        colorStops = gradient.stops.mapIndexed { index, stop ->
+            index.toFloat() / (gradient.stops.size - 1) to Color(stop.color.toInt())
+        }.toTypedArray(),
+        center = rect.center,
+    )
+    // Compose 的 sweep 从三点开始；旋转画布并交换局部矩形宽高，令色标起点落在十二点。
+    withTransform({ rotate(-90f, rect.center) }) {
+        drawRect(
+            brush = brush,
+            topLeft = Offset(rect.center.x - rect.height / 2f, rect.center.y - rect.width / 2f),
+            size = Size(rect.height, rect.width),
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import okio.Path.Companion.toPath
 private const val CONTAINER_PATH = "META-INF/container.xml"
 private const val NCX_TYPE = "application/x-dtbncx+xml"
 private const val SVG_TYPE = "image/svg+xml"
+private const val DUOKAN_EXTENSION_PATH = "META-INF/duokan-extension.xml"
 
 internal data class EpubSpineItem(
     val index: Int,
@@ -18,6 +19,7 @@ internal data class EpubSpineItem(
     val packageCfiPath: String = "",
     val linear: Boolean = true,
     val declaredPath: String = path,
+    val properties: EpubSpineProperties = EpubSpineProperties(),
 )
 
 internal class EpubPackage(
@@ -30,6 +32,7 @@ internal class EpubPackage(
     val author: String,
     val coverPath: String?,
     val progressIndex: BookProgressIndex,
+    val layoutExtension: EpubLayoutExtension,
 )
 
 private class ManifestItem(
@@ -70,6 +73,7 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
 
     val metadata = opf.childNamed("metadata")
     val bookMetadata = readBookMetadata(zip, metadata, manifest)
+    val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
     val fallbackNcx = manifest.values.firstOrNull { it.mediaType == NCX_TYPE }?.path
@@ -93,7 +97,92 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     }
     val progress = BookProgressIndex.fromUncompressedSizes(spine.map { zip.findEpubEntry(it.path)?.second?.size }, excluded)
     return EpubPackage(bookMetadata.title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier),
-        documents, bookMetadata.author, bookMetadata.coverPath, progress)
+        documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension)
+}
+
+private fun readEpubLayoutExtension(zip: FileSystem): EpubLayoutExtension {
+    val path = resolveEpubPath("", DUOKAN_EXTENSION_PATH) ?: return EpubLayoutExtension.none
+    val entry = try {
+        zip.findEpubEntry(path)
+    } catch (_: IOException) {
+        return EpubLayoutExtension(warnings = listOf("扩展元数据条目无法检查，按 reflow 处理"))
+    } ?: return EpubLayoutExtension.none
+
+    val document = try {
+        zip.readEpubXml(entry.first.toString().removePrefix("/"), requireClosedTree = true)
+    } catch (_: Exception) {
+        null
+    }
+    if (document == null) {
+        return EpubLayoutExtension(
+            sourceFound = true,
+            warnings = listOf("扩展 XML 不可读或格式损坏，按 reflow 处理"),
+        )
+    }
+
+    return parseEpubLayoutExtension(document)
+}
+
+private fun parseEpubLayoutExtension(document: Element): EpubLayoutExtension {
+    val root = document.children().singleOrNull()
+    if (root == null || root.localName() != "duokan-extension") {
+        val actual = root?.localName()?.let { "实际为 $it" } ?: "没有根元素"
+        return EpubLayoutExtension(
+            sourceFound = true,
+            warnings = listOf("扩展 XML 根元素无效（$actual），按 reflow 处理"),
+        )
+    }
+
+    val warnings = mutableListOf<String>()
+    val display = root.childNamed("display-options")
+    val layoutElement = display?.childNamed("layout")
+    val rawLayout = layoutElement?.let(::extensionElementValue)
+    val layout = parseEpubLayoutType(rawLayout, warnings)
+    val pageWidth = readExtensionDimension(display, "page-width", warnings)
+    val pageHeight = readExtensionDimension(display, "page-height", warnings)
+    return EpubLayoutExtension(
+        layout = layout,
+        pageWidth = pageWidth,
+        pageHeight = pageHeight,
+        sourceFound = true,
+        warnings = warnings.toList(),
+    )
+}
+
+private fun parseEpubLayoutType(value: String?, warnings: MutableList<String>): EpubLayoutType {
+    if (value == null) return EpubLayoutType.Reflow
+    return when (value.lowercase()) {
+        "reflow" -> EpubLayoutType.Reflow
+        "fixed-page" -> EpubLayoutType.FixedPage
+        "comics-frame" -> EpubLayoutType.ComicsFrame
+        "transverse-comic" -> EpubLayoutType.TransverseComic
+        "vertical-comic" -> EpubLayoutType.VerticalComic
+        "" -> {
+            warnings += "扩展布局值为空，按 reflow 处理"
+            EpubLayoutType.Reflow
+        }
+        else -> {
+            warnings += "未知扩展布局「$value」，按 reflow 处理"
+            EpubLayoutType.Reflow
+        }
+    }
+}
+
+private fun extensionElementValue(element: Element): String =
+    element.attr("value").trim().ifEmpty { element.wholeText().trim() }
+
+private fun readExtensionDimension(
+    display: Element?,
+    name: String,
+    warnings: MutableList<String>,
+): Double? {
+    val option = display?.children()?.firstOrNull {
+        it.localName() == "option" && it.attr("name").trim() == name
+    } ?: return null
+    val raw = extensionElementValue(option)
+    val value = raw.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+    if (value == null) warnings += "扩展尺寸 $name 值「$raw」无效，已忽略"
+    return value
 }
 
 private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)
@@ -167,10 +256,14 @@ private fun readSpine(
             val refStep = (elementIndex + 1) * 2
             val cfiPath = "/$spineStep/$refStep[${escapeCfiAssertion(idref)}]"
             val linear = !ref.attr("linear").trim().equals("no", ignoreCase = true)
-            add(EpubSpineItem(index, entry, item.mediaType, cfiPath, linear, manifest[idref]?.path ?: entry))
+            val properties = EpubSpineProperties(readSpineProperties(ref.attr("properties")))
+            add(EpubSpineItem(index, entry, item.mediaType, cfiPath, linear, manifest[idref]?.path ?: entry, properties))
         }
     }
 }
+
+private fun readSpineProperties(value: String): List<String> =
+    value.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
 
 private fun escapeCfiAssertion(value: String): String = buildString {
     for (char in value) {

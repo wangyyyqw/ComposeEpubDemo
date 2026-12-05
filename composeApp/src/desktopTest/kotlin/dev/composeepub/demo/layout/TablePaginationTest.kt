@@ -137,6 +137,82 @@ class TablePaginationTest {
     }
 
     @Test
+    fun `fixed 表格按列与首行声明固定边界后续长文只增加行高`() {
+        val longText = "固定列宽不变，长文本只增加当前行高度。"
+        val node = EpubElement("table", emptyMap(), listOf(
+            EpubElement("colgroup", emptyMap(), listOf(
+                EpubElement("col", mapOf("style" to "width:70px"), emptyList()),
+                EpubElement("col", emptyMap(), emptyList()),
+                EpubElement("col", emptyMap(), emptyList()),
+            )),
+            EpubElement("thead", emptyMap(), listOf(row(
+                th("第一"), th("第二", style = "width:60px"), th("第三"),
+            ))),
+            EpubElement("tbody", emptyMap(), listOf(
+                row(cell(longText), cell("正文二"), cell("正文三")),
+                row(cell("短一"), cell("短二"), cell("短三")),
+                row(cell("末一"), cell("末二"), cell("末三")),
+            )),
+        ))
+        val chapter = chapter(
+            node,
+            css = "table { width:240px; table-layout:fixed; border-spacing:2px } " +
+                "td, th { padding:2px; border:1px solid black; background:white }",
+        )
+        val rendered = pages(chapter, height = 150)
+        assertTrue(rendered.size >= 2)
+        assertSource(chapter, rendered, "第一第二第三${longText}正文二正文三短一短二短三末一末二末三")
+
+        val cellRects = rendered.flatMap { page -> page.backgrounds.map { it.rect } }
+        val starts = cellRects.map { it.left }.distinct().sorted()
+        assertEquals(3, starts.size)
+        assertClose(2f, starts[0])
+        assertClose(80f, starts[1])
+        assertClose(148f, starts[2])
+        assertTrue(cellRects.filter { it.left == starts[0] }.all { it.width == 76f })
+        assertTrue(cellRects.filter { it.left == starts[1] }.all { it.width == 66f })
+        assertTrue(cellRects.filter { it.left == starts[2] }.all { it.width == 90f })
+
+        val headerHeight = cellRects.first { it.left == starts[0] && it.height < 40f }.height
+        val longRowHeight = cellRects.first { it.left == starts[0] && it.height > 40f }.height
+        assertTrue(longRowHeight > headerHeight)
+    }
+
+    @Test
+    fun `fixed 无表宽时占满容器且后续内容不改列边界`() {
+        val longText = "后续内容".repeat(8)
+        val chapter = chapter(
+            table(
+                row(cell("指定宽", style = "width:70px"), cell("首行二"), cell("首行三")),
+                row(cell(longText), cell("后续二"), cell("后续三")),
+            ),
+            css = "table { table-layout:fixed; border-spacing:3px } " +
+                "td { padding:2px; background:white }",
+        )
+        val rendered = pages(chapter)
+        assertSource(chapter, rendered, "指定宽首行二首行三${longText}后续二后续三")
+
+        val cellRects = rendered.flatMap { page -> page.backgrounds.map { it.rect } }
+        val starts = cellRects.map { it.left }.distinct().sorted()
+        assertEquals(3, starts.size)
+        listOf(3f, 80f, 200f).forEachIndexed { index, expected ->
+            assertClose(expected, starts[index])
+        }
+        listOf(74f, 117f, 117f).forEachIndexed { index, expected ->
+            cellRects.filter { it.left == starts[index] }.forEach { rect ->
+                assertClose(expected, rect.width)
+            }
+        }
+        assertClose(320f, cellRects.maxOf { it.right } + 3f)
+
+        val firstRowHeight = cellRects.first { it.left == starts[0] }.height
+        val longRowHeight = cellRects.first {
+            it.left == starts[0] && it.height > firstRowHeight
+        }.height
+        assertTrue(longRowHeight > firstRowHeight)
+    }
+
+    @Test
     fun `空单元格 hide 不绘制背景而 show 保留`() {
         fun pageFor(empty: String): ReaderPage = pages(chapter(
             table(row(cell(""), cell("有"))),
@@ -224,7 +300,13 @@ class TablePaginationTest {
         return EpubElement("td", attributes, listOf(EpubText(text)))
     }
 
-    private fun th(text: String): EpubElement = EpubElement("th", emptyMap(), listOf(EpubText(text)))
+    private fun th(text: String, style: String = ""): EpubElement = EpubElement(
+        "th", if (style.isEmpty()) emptyMap() else mapOf("style" to style), listOf(EpubText(text)),
+    )
+
+    private fun assertClose(expected: Float, actual: Float) {
+        assertEquals(expected, actual, .01f)
+    }
 
     private fun assertSource(chapter: EpubChapter, pages: List<ReaderPage>, text: String) {
         assertEquals(text, pages.joinToString("", transform = ReaderPage::sourceText))

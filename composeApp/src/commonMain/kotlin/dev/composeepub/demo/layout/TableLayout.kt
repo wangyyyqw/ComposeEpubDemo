@@ -5,7 +5,9 @@ import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssCaptionSide
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTableLayout
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.max
@@ -107,14 +109,37 @@ internal class TableLayout(
         val tableWidth = tableWidthDeclaration(table.style)
         val tableWidthPx = tableWidth?.takeIf { it.first }?.second
         val tableWidthPercent = tableWidth?.takeIf { !it.first }?.second
+        val columnDeclared = columnWidthDeclarations(table, columnCount, box.width)
+        val columnSpecified = columnDeclared.map { it?.value }
+        val fixedColumns = if (table.style.tableLayout == CssTableLayout.Fixed) {
+            measureFixedTableColumns(
+                columnCount = columnCount,
+                columnSpecified = columnDeclared,
+                firstRow = rows.first().cells.mapIndexed { cellIndex, cell ->
+                    FixedTableCellWidth(
+                        cell.colspan,
+                        cell.node.fixedWidth(box.width),
+                        cellBuilders.getValue(0 to cellIndex).horizontalInset,
+                    )
+                },
+                tableWidthPx = tableWidthPx,
+                tableWidthPercent = tableWidthPercent,
+                containerWidth = box.width,
+                borderSpacingX = table.spacingX(box.width),
+                checkCancellation = checkCancellation,
+            )
+        } else {
+            null
+        }
         val grid = measureTableGrid(
             rows = gridRows,
-            columnSpecified = columnWidths(table, columnCount, box.width),
+            columnSpecified = columnSpecified,
             tableWidthPx = tableWidthPx,
             tableWidthPercent = tableWidthPercent,
             containerWidth = box.width,
             borderSpacingX = table.spacingX(box.width),
             borderSpacingY = table.spacingY(box.width),
+            fixedColumns = fixedColumns,
             checkCancellation = checkCancellation,
         )
         val measuredCells = mutableListOf<MeasuredTableCell>()
@@ -308,8 +333,12 @@ private fun tableWidthDeclaration(style: CssStyle): Pair<Boolean, Float>? =
         else true to width.value
     }
 
-private fun columnWidths(table: StyledElement, columnCount: Int, reference: Float): List<Float?> {
-    val widths = MutableList<Float?>(columnCount) { null }
+private fun columnWidthDeclarations(
+    table: StyledElement,
+    columnCount: Int,
+    reference: Float,
+): List<FixedTableColumnWidth?> {
+    val widths = MutableList<FixedTableColumnWidth?>(columnCount) { null }
     var column = 0
     for (child in table.children.filterIsInstance<StyledElement>()) {
         if (child.tag !in setOf("col", "colgroup")) continue
@@ -317,7 +346,7 @@ private fun columnWidths(table: StyledElement, columnCount: Int, reference: Floa
             .filter { it.tag == "col" }
         for (col in cols) {
             val span = col.attributes["span"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-            val width = col.style.width?.resolve(reference) ?: attributeWidth(col.attributes["width"], reference)
+            val width = col.fixedWidth(reference)
             repeat(span) {
                 if (column < columnCount) widths[column++] = width
             }
@@ -326,9 +355,14 @@ private fun columnWidths(table: StyledElement, columnCount: Int, reference: Floa
     return widths
 }
 
-private fun attributeWidth(raw: String?, reference: Float): Float? {
+private fun StyledElement.fixedWidth(reference: Float): FixedTableColumnWidth? =
+    style.width?.let { width ->
+        FixedTableColumnWidth(width.resolve(reference), width.unit == CssLengthUnit.Percent)
+    } ?: attributeWidth(attributes["width"], reference)
+
+private fun attributeWidth(raw: String?, reference: Float): FixedTableColumnWidth? {
     val text = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
     val percent = text.endsWith("%")
     val value = text.removeSuffix("%").removeSuffix("px").toFloatOrNull() ?: return null
-    return if (percent) reference * value / 100f else value
+    return FixedTableColumnWidth(if (percent) reference * value / 100f else value, percent)
 }

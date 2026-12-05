@@ -14,6 +14,54 @@ private const val MAX_STYLE_BYTES = 2L * 1024 * 1024
 private const val MAX_CHAPTER_STYLE_BYTES = 8L * 1024 * 1024
 private const val MAX_CHAPTER_STYLESHEETS = 128
 
+/** 多看扩展声明的书籍布局；该元数据本身不启用固定页绘制。 */
+enum class EpubLayoutType(val token: String) {
+    Reflow("reflow"),
+    FixedPage("fixed-page"),
+    ComicsFrame("comics-frame"),
+    TransverseComic("transverse-comic"),
+    VerticalComic("vertical-comic"),
+}
+
+/** 可选 `META-INF/duokan-extension.xml` 的解析结果与可恢复告警。 */
+data class EpubLayoutExtension(
+    val layout: EpubLayoutType = EpubLayoutType.Reflow,
+    val pageWidth: Double? = null,
+    val pageHeight: Double? = null,
+    val sourceFound: Boolean = false,
+    val warnings: List<String> = emptyList(),
+) {
+    val aspectRatio: Double?
+        get() = if (
+            pageWidth != null && pageHeight != null &&
+            pageWidth.isFinite() && pageHeight.isFinite() && pageWidth > 0 && pageHeight > 0
+        ) pageWidth / pageHeight else null
+
+    val isFixedLike: Boolean
+        get() = layout != EpubLayoutType.Reflow
+
+    companion object {
+        val none = EpubLayoutExtension()
+    }
+}
+
+/** OPF `itemref` 上保留的全部属性，同时提供 Duokan 页面标记的明确判定。 */
+data class EpubSpineProperties(val tokens: List<String> = emptyList()) {
+    private fun has(token: String): Boolean = token in tokens
+
+    val fullScreen: Boolean
+        get() = has("duokan-page-fullscreen") || spreadLeft || spreadRight
+
+    val fitWindow: Boolean
+        get() = has("duokan-page-fitwindow")
+
+    val spreadLeft: Boolean
+        get() = has("duokan-page-fullscreen-spread-left")
+
+    val spreadRight: Boolean
+        get() = has("duokan-page-fullscreen-spread-right")
+}
+
 data class EpubChapter(
     val spineIndex: Int,
     val path: String,
@@ -21,6 +69,10 @@ data class EpubChapter(
     val styleSheets: List<EpubStyleSheet>,
     /** OPF 中从 package 经 spine 到 itemref 的 CFI 路径，缺失 spine 时为空。 */
     val packageCfiPath: String = "",
+    /** 该章节对应 OPF `itemref` 的完整属性载荷。 */
+    val spineProperties: EpubSpineProperties = EpubSpineProperties(),
+    /** 该书可选的多看布局扩展配置。 */
+    val layoutExtension: EpubLayoutExtension = EpubLayoutExtension.none,
 ) {
     /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
     val links: List<EpubLink> by lazy { readEpubLinks(this) }
@@ -77,7 +129,7 @@ internal fun readEpubChapter(
     )
     val sheets = readStyleSheets(zip, source, item.path, checkCancellation)
     checkCancellation()
-    return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath)
+    return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath, item.properties)
 }
 
 private fun readChapterRoot(item: EpubSpineItem, text: String, checkCancellation: () -> Unit): Element {

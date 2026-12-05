@@ -47,6 +47,33 @@ class GradientCssTest {
     }
 
     @Test
+    fun `基础圆锥渐变只接受纯色并按序保留`() {
+        val style = styled(".box { background-image: conic-gradient(red, #00ff00, rgb(0, 0, 255)) }")
+            .find("div").style
+        val gradient = assertNotNull(style.backgroundGradient as? CssConicGradient)
+        assertEquals(listOf(0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu), gradient.stops.map { it.color })
+        assertTrue(gradient.stops.all { it.position == null && it.positionPx == null })
+        assertEquals(false, gradient.repeating)
+    }
+
+    @Test
+    fun `超出冻结范围的圆锥渐变不覆盖旧声明`() {
+        val unsupported = listOf(
+            "repeating-conic-gradient(red, blue)",
+            "conic-gradient(from 45deg, red, blue)",
+            "conic-gradient(red 20%, blue)",
+            "conic-gradient(red, blue, linear-gradient(white, black))",
+            "conic-gradient(red, blue), conic-gradient(blue, red)",
+        )
+        unsupported.forEach { value ->
+            val style = styled(
+                ".box { background-image: conic-gradient(red, blue); background-image: $value }",
+            ).find("div").style
+            assertEquals(listOf(0xFFFF0000u, 0xFF0000FFu), style.backgroundGradient?.stops?.map { it.color }, value)
+        }
+    }
+
+    @Test
     fun `重复渐变标记与无位置色标均分`() {
         val style = styled(".box { background-image: repeating-linear-gradient(45deg, red, blue 20px) }").find("div").style
         val gradient = assertNotNull(style.backgroundGradient as? CssLinearGradient)

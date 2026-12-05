@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
@@ -174,6 +177,8 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
     internal val paintGroupId: Int? = null,
     internal val paintOrder: Int = 0,
+    /** 可选的原图像素裁切范围；空值保持整图绘制。 */
+    val sourceRect: IntRect? = null,
 )
 
 internal data class ReaderBackground(
@@ -506,11 +511,27 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, palette: ReaderPaintPa
     if (bitmap == null) {
         drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
     } else {
-        withTransform({
-            translate(rect.left, rect.top)
-            scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
-        }) {
-            drawImage(bitmap)
+        val sourceRect = image.sourceRect
+        if (sourceRect == null) {
+            withTransform({
+                translate(rect.left, rect.top)
+                scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
+            }) {
+                drawImage(bitmap)
+            }
+        } else {
+            withTransform({
+                translate(rect.left, rect.top)
+                scale(rect.width / sourceRect.width, rect.height / sourceRect.height, pivot = Offset.Zero)
+            }) {
+                drawImage(
+                    bitmap,
+                    srcOffset = IntOffset(sourceRect.left, sourceRect.top),
+                    srcSize = IntSize(sourceRect.width, sourceRect.height),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(sourceRect.width, sourceRect.height),
+                )
+            }
         }
     }
 }

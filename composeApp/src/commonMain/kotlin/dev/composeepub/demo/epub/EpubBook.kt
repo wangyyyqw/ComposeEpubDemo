@@ -24,6 +24,10 @@ class EpubBook private constructor(
     val tocSource: EpubTocSource = publication.navigation.source
     val chapterTitles: Map<String, String> = publication.navigation.chapterTitles
     val chapters: List<EpubChapterRef> = spine.map { EpubChapterRef(it.path, chapterTitles[it.path]) }
+    /** 按章节顺序保留的 OPF `itemref` 属性，不读取章节正文。 */
+    val spineProperties: List<EpubSpineProperties> = spine.map(EpubSpineItem::properties)
+    /** 可选固定版扩展的解析结果；告警不会阻止打开书籍。 */
+    val layoutExtension: EpubLayoutExtension = publication.layoutExtension
     /** 归档未压缩字节权重；不读取章节，不与书库字数统计混用。 */
     val progressIndex: BookProgressIndex = publication.progressIndex
 
@@ -72,7 +76,7 @@ class EpubBook private constructor(
         checkCancellation()
         val text = bytes.decodeEpubText()
         checkCancellation()
-        return readEpubChapter(zip, item, text, checkCancellation)
+        return readEpubChapter(zip, item, text, checkCancellation).copy(layoutExtension = layoutExtension)
     }
 
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */

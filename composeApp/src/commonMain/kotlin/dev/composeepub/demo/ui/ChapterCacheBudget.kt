@@ -69,6 +69,13 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
         for (page in pages) {
             bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
             bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
+            // 背景和边框对象已有固定元数据估算；补计其位图，作者整页背景单独计一条固定记录。
+            page.backgrounds.forEach { it.image?.bitmap?.let(::addBitmap) }
+            page.authorPageBackgroundImage?.let { image ->
+                bytes += 40L
+                addBitmap(image.bitmap)
+            }
+            page.borders.forEach { border -> border.borderImage?.bitmap?.let(::addBitmap) }
             page.textSlices.forEach { addLayout(it.layout) }
             bytes += page.rubies.size * 64L
             page.rubies.forEach { addLayout(it.layout) }
@@ -80,9 +87,14 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
             }
             for (image in page.images) {
                 bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
-                image.bitmap?.let { if (bitmaps.add(Identity(it))) bytes += it.width.toLong() * it.height * 4L }
+                image.bitmap?.let(::addBitmap)
             }
         }
+    }
+
+    // 正文图、全部装饰图共用引用集合；位图按像素数估算，不按值或来源键合并。
+    private fun addBitmap(bitmap: ImageBitmap) {
+        if (bitmaps.add(Identity(bitmap))) bytes += bitmap.width.toLong() * bitmap.height * 4L
     }
 
     private fun addLine(line: dev.composeepub.demo.layout.ReaderLine) {

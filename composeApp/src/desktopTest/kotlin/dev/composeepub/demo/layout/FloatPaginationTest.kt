@@ -10,7 +10,10 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -92,6 +95,94 @@ class FloatPaginationTest {
             assertNotNull(index.resolve(assertNotNull(page.firstCfi)))
             assertNotNull(index.resolve(assertNotNull(page.endCfi)))
         }
+    }
+
+    @Test
+    fun `正式EPUB文本块左浮逐行绕排并保留UTF16来源CFI和命中`() {
+        val floatText = "浮动😀文本块需要在窄列内换行并保持来源连续。".repeat(3)
+        val bodyText = "后续段落逐行避开浮动文本块，越过块底后恢复整行宽度。".repeat(10)
+        val css = "html, body { margin: 0; padding: 0 } body { font-size: 16px; line-height: 20px } " +
+            "p { margin: 0 } .float { float: left; width: 92px; margin: 0 8px 0 0; font-size: 16px; line-height: 20px }"
+        val body = "<div class='float'>$floatText</div><p>$bodyText</p>"
+
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 320, 500, measurer, trimTextEdges = false)
+            val page = pages.single()
+            val index = ChapterCfiIndex(chapter)
+            val floatLines = page.lines.filter { it.textLayout.layoutInput.text.text == floatText }
+            val bodyLines = page.lines.filter { it.textLayout.layoutInput.text.text != floatText }
+            val floatBottom = floatLines.maxOf { it.rect.bottom }
+            val wrappedBody = bodyLines.filter { it.rect.top < floatBottom - 0.5f }
+            val restoredBody = bodyLines.filter { it.rect.top >= floatBottom - 0.5f }
+
+            assertTrue(floatLines.isNotEmpty())
+            assertTrue(wrappedBody.isNotEmpty())
+            assertTrue(wrappedBody.all { it.rect.left >= 100f - 0.5f })
+            assertTrue(restoredBody.isNotEmpty())
+            assertTrue(restoredBody.any { it.rect.left < 0.5f })
+            assertEquals(floatText + bodyText, page.sourceText)
+            assertEquals(page.sourceText.length, page.endOffset)
+            assertEquals(0, floatLines.first().firstOffset)
+            assertEquals(floatText.length, floatLines.last().endOffset)
+            assertTrue(floatLines.all { index.resolve(assertNotNull(it.firstCfi)) != null })
+            assertTrue(floatLines.all { index.resolve(assertNotNull(it.endCfi)) != null })
+            val hit = assertNotNull(page.hitTest(floatLines.first().rect.center, index))
+            assertTrue(hit.offset < floatText.length)
+            assertNotNull(index.resolve(assertNotNull(hit.cfi)))
+        }
+    }
+
+    @Test
+    fun `文本块浮动后的clear both将后续块推到浮动底边下方`() {
+        val floatText = "浮动文本占据多行以验证清除位置。".repeat(2)
+        val wrapText = "右浮动左侧正文逐行绕排，清除之前应利用浮动左侧剩余宽度。".repeat(3)
+        val afterText = "清除后的正文"
+        val body = "<div id='float'>$floatText</div><p>$wrapText</p>" +
+            "<div class='clear'></div><p>$afterText</p>"
+        val css = "html, body { margin: 0; padding: 0 } body { font-size: 16px; line-height: 20px } " +
+            "p { margin: 0 } div#float { float: right; width: 90px; font-size: 16px; line-height: 20px } " +
+            ".clear { clear: both; height: 10px }"
+
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val page = paginateChapter(chapter, styleChapter(chapter), 320, 500, measurer, trimTextEdges = false).single()
+            val floatLines = page.lines.filter { it.textLayout.layoutInput.text.text == floatText }
+            val wrapLines = page.lines.filter { it.textLayout.layoutInput.text.text == wrapText }
+            val after = page.lines.single { it.textLayout.layoutInput.text.text == afterText }
+            val floatBottom = floatLines.maxOf { it.rect.bottom }
+            val wrapped = wrapLines.filter { it.rect.top < floatBottom - 0.5f }
+
+            assertTrue(floatLines.isNotEmpty())
+            assertTrue(floatLines.all { it.rect.left >= 230f - 0.5f })
+            assertTrue(wrapped.isNotEmpty())
+            assertTrue(wrapped.all { it.rect.right <= 230f + 0.5f })
+            assertTrue(after.rect.top >= floatBottom - 0.5f)
+            assertEquals(floatText + wrapText + afterText, page.sourceText)
+        }
+    }
+
+    @Test
+    fun `装饰文本浮动回退普通块流时保留文字顺序背景和边框`() {
+        val floatText = "带背景边框的文本浮动必须安全回退。"
+        val bodyText = "后续文字仍按文档顺序出现。"
+        val beforeText = "已有图片浮动。"
+        val chapter = chapter(
+            listOf(
+                paragraph(img("left.png"), EpubText(beforeText)),
+                EpubElement("div", mapOf("id" to "float"), listOf(EpubText(floatText))),
+                paragraph(EpubText(bodyText)),
+            ),
+            "img { float: left; width: 60px; height: 60px; margin: 0 } " +
+                "div#float { float: left; width: 120px; padding: 4px; background-color: #ffeeaa; border: 1px solid #333 }",
+        )
+
+        val page = pages(chapter).single()
+
+        assertEquals(beforeText + floatText + bodyText, page.sourceText)
+        assertTrue(page.lines.any { it.textLayout.layoutInput.text.text == floatText })
+        assertTrue(page.backgrounds.isNotEmpty())
+        assertTrue(page.borders.isNotEmpty())
     }
 
     private fun pages(chapter: EpubChapter, height: Int = 300): List<ReaderPage> = paginateChapter(

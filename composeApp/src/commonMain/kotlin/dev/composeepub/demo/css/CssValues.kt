@@ -948,7 +948,7 @@ internal fun cssRubyAlign(value: String): CssRubyAlign? = when (value) {
 /** 背景渐变色标；百分比位置存 [position]，像素位置存 [positionPx]。 */
 data class CssGradientStop(val color: UInt, val position: Float? = null, val positionPx: Float? = null)
 
-/** `background-image` 的渐变结果；首版只支持单层线性／径向渐变。 */
+/** `background-image` 的渐变结果；仅支持单层渐变。 */
 sealed interface CssGradient {
     val stops: List<CssGradientStop>
     val repeating: Boolean
@@ -971,6 +971,13 @@ data class CssRadialGradient(
     override val stops: List<CssGradientStop>,
     override val repeating: Boolean = false,
 ) : CssGradient
+
+/** 基础圆锥渐变；色标均分一周，起点为 12 点并顺时针绘制。 */
+data class CssConicGradient(
+    override val stops: List<CssGradientStop>,
+) : CssGradient {
+    override val repeating: Boolean = false
+}
 
 internal fun CssGradient.firstStopColor(): UInt = stops.first().color
 

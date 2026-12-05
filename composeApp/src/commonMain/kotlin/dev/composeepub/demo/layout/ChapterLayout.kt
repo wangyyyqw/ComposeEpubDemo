@@ -5,21 +5,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntRect
+import dev.composeepub.demo.css.CssClear
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
-import dev.composeepub.demo.css.firstStopColor
+import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.firstStopColor
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
+import kotlin.math.roundToInt
 
 /** 测量和分页均使用 CSS 像素。视口或字体变化时重新调用。 */
 fun paginateChapter(
@@ -74,6 +81,52 @@ internal fun paginateChapterWithCancellation(
     checkCancellation()
     val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
+    val fullPageDecision = decideFullPageImage(chapter, styledRoot)
+    if (fullPageDecision != null) {
+        checkCancellation()
+        val sourcePath = fullPageDecision.image.sourcePath
+        val imageCfi = sourcePath?.let { cfi.pointAt(it) }
+        if (sourcePath != null && imageCfi != null) {
+            val resolved = images.resolve(
+                fullPageDecision.image,
+                FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges),
+            )
+            checkCancellation()
+            val bitmap = resolved.bitmap?.takeIf { it.width > 0 && it.height > 0 }
+            val resourcePath = resolved.path
+            if (bitmap != null && resourcePath != null) {
+                val (rect, sourceRect) = fullPageImageGeometry(
+                    bitmap.width, bitmap.height, viewportWidth, viewportHeight, fullPageDecision,
+                )
+                val page = ReaderPage(
+                    spineIndex = chapter.spineIndex,
+                    chapterPath = chapter.path,
+                    viewportWidth = viewportWidth,
+                    viewportHeight = viewportHeight,
+                    firstOffset = 0,
+                    endOffset = 0,
+                    sourceText = "",
+                    firstCfi = imageCfi,
+                    endCfi = imageCfi,
+                    lines = emptyList(),
+                    images = listOf(ReaderImage(
+                        anchorOffset = 0,
+                        domPath = sourcePath,
+                        cfi = imageCfi,
+                        resourcePath = resourcePath,
+                        rect = rect,
+                        bitmap = bitmap,
+                        sourceRect = sourceRect,
+                    )),
+                    backgrounds = emptyList(),
+                    textSlices = emptyList(),
+                )
+                checkCancellation()
+                onStablePages?.invoke(listOf(page), true)
+                return listOf(page)
+            }
+        }
+    }
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let { images.backgroundImage(it) }
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
@@ -96,6 +149,49 @@ internal fun paginateChapterWithCancellation(
     }
 }
 
+private fun fullPageImageGeometry(
+    imageWidth: Int,
+    imageHeight: Int,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    decision: FullPageImageDecision,
+): Pair<Rect, IntRect?> {
+    val viewport = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+    if (!decision.contain) return viewport to coverSourceRect(
+        imageWidth, imageHeight, viewportWidth, viewportHeight, decision.horizontalAlignment,
+    )
+
+    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
+    val width = imageWidth * scale
+    val height = imageHeight * scale
+    val left = (viewportWidth - width) / 2f
+    val top = (viewportHeight - height) / 2f
+    return Rect(left, top, left + width, top + height) to null
+}
+
+private fun coverSourceRect(
+    imageWidth: Int,
+    imageHeight: Int,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    alignment: FullPageImageAlignment,
+): IntRect {
+    val sourceIsWider = imageWidth.toLong() * viewportHeight > imageHeight.toLong() * viewportWidth
+    if (sourceIsWider) {
+        val width = (imageHeight.toDouble() * viewportWidth / viewportHeight).roundToInt().coerceIn(1, imageWidth)
+        val left = when (alignment) {
+            FullPageImageAlignment.Left -> 0
+            FullPageImageAlignment.Right -> imageWidth - width
+            FullPageImageAlignment.Center -> (imageWidth - width) / 2
+        }
+        return IntRect(left, 0, left + width, imageHeight)
+    }
+
+    val height = (imageWidth.toDouble() * viewportHeight / viewportWidth).roundToInt().coerceIn(1, imageHeight)
+    val top = (imageHeight - height) / 2
+    return IntRect(0, top, imageWidth, top + height)
+}
+
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
     val paintBackground: UInt? = null)
 
@@ -111,19 +207,24 @@ private class ChapterFlow(
     private val flexes = FlexLayout(paragraphs, images, checkCancellation)
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation)
 
-    fun block(node: StyledElement, parent: FlowBox, promoted: Boolean = false) {
+    fun block(
+        node: StyledElement,
+        parent: FlowBox,
+        promoted: Boolean = false,
+        allowTextFloat: Boolean = false,
+    ) {
         checkCancellation()
         val style = node.style
         if (style.display == CssDisplay.None) return
         val previousDecorations = textDecorationLines
         textDecorationLines = previousDecorations + style.textDecorationLines
         if (style.breakBefore) prepared.breakPage()
-        placeBlock(node, parent, promoted)
+        placeBlock(node, parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         textDecorationLines = previousDecorations
     }
 
-    private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean) {
+    private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
         if (style.float != CssFloat.None && node.isImage()) {
             val image = images.resolve(node, parent)
@@ -132,6 +233,7 @@ private class ChapterFlow(
                 return
             }
         }
+        if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot)
         val multicol = when (style.display) {
@@ -176,6 +278,59 @@ private class ChapterFlow(
                 flow.flush()
             }
         }
+    }
+
+    /** 只把扁平、可容纳于单页的普通文本块提升为浮动；复杂子树沿原块流安全回退。 */
+    private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
+        val style = node.style
+        if (!node.supportsBasicTextFloat()) return false
+
+        val textNodes = node.children.filterIsInstance<StyledText>()
+        if (textNodes.isEmpty() || textNodes.size != node.children.size || textNodes.any { it.sourcePath == null }) return false
+
+        val blockBackground = readerPaintBackground(
+            parent.paintBackground,
+            (style.backgroundColor ?: style.backgroundGradient?.firstStopColor())
+                .takeIf { style.visibility == CssVisibility.Visible },
+        )
+        val inline = InlineContent(prepared.offset)
+        val textStyle = paragraphs.span(
+            style.copy(textDecorationLines = textDecorationLines),
+            background = null,
+            blockBackground = blockBackground,
+            pageBackground = node === backgroundRoot,
+        )
+        textNodes.forEach { text -> inline.addText(text.text, textStyle, style.whiteSpace, text.sourcePath) }
+        val paragraph = inline.finish()
+        if (paragraph.text.isEmpty() || paragraph.sourceText.isBlank()) return false
+
+        val intrinsic = paragraphs.intrinsicWidths(paragraph, style)
+        val marginLeft = style.margin.left.resolve(parent.width)
+        val marginRight = style.margin.right.resolve(parent.width)
+        val marginTop = style.margin.top.resolve(parent.width)
+        val marginBottom = style.margin.bottom.resolve(parent.width)
+        if (marginLeft < 0f || marginRight < 0f || marginTop < 0f || marginBottom < 0f) return false
+        val horizontalExtras = marginLeft + marginRight + style.padding.left.resolve(parent.width) +
+            style.padding.right.resolve(parent.width) + style.border.horizontal
+        val availableWidth = minOf(parent.width, intrinsic.maximum + horizontalExtras)
+        val contentWidth = style.resolveBoxWidth(parent.width, availableWidth)
+        if (contentWidth <= 0f || contentWidth + horizontalExtras > parent.width + 0.01f ||
+            intrinsic.minimum > contentWidth + 0.5f
+        ) return false
+
+        val box = BlockBox(node, parent, null, node === backgroundRoot, contentWidth)
+        val lines = paragraphs.measure(paragraph, style, box.content)
+        if (lines.isEmpty()) return false
+        val outerHeight = marginTop + box.insetTop +
+            lines.sumOf { it.box.height.toDouble() }.toFloat() + box.insetBottom + marginBottom
+        if (outerHeight > parent.height + 0.01f) return false
+
+        val measured = PreparedParagraph(paragraph, style, box.content, lines) { start, width ->
+            paragraphs.measureFrom(paragraph, style, box.content.copy(width = width), start)
+        }
+        val side = if (style.float == CssFloat.Right) FloatSide.Right else FloatSide.Left
+        prepared.floatText(measured, parent, side)
+        return true
     }
 
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
@@ -228,7 +383,12 @@ private class ChapterFlow(
             if (style.display == CssDisplay.None) return
             if (style.float != CssFloat.None) {
                 flush()
-                block(node, box)
+                block(
+                    node,
+                    box,
+                    allowTextFloat = inlineDepth == 0 && block.style.direction == CssDirection.Ltr &&
+                        block.style.writingMode == CssWritingMode.HorizontalTb,
+                )
                 return
             }
             val previousDecorations = textDecorationLines
@@ -282,6 +442,21 @@ private class ChapterFlow(
 
         private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
     }
+}
+
+private fun StyledElement.supportsBasicTextFloat(): Boolean {
+    val style = this.style
+    return style.display == CssDisplay.Block && style.direction == CssDirection.Ltr &&
+        style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
+        style.whiteSpace == CssWhiteSpace.Normal && !style.breakInsideAvoid &&
+        style.height == null && style.minHeight == null && style.maxHeight == null &&
+        style.columnCount == null && style.columnWidth == null && style.initialLetterLines == null &&
+        style.opacity >= 1f && style.clipPath == null && style.transforms.isEmpty() &&
+        style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
+        style.mixBlendMode == CssMixBlendMode.Normal && style.backgroundImageUrl == null &&
+        style.backgroundColor == null && style.backgroundGradient == null &&
+        style.border.horizontal + style.border.vertical == 0f &&
+        style.borderImage == null && source == StyledElementSource.Document
 }
 
 /** rtc 作为整体捕获，内部 rt 直接连接；独立 rt 之间的空格由 InlineContent 添加。 */

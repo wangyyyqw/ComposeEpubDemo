@@ -447,7 +447,7 @@ private fun parseBackground(value: String): ParsedBackground? {
 }
 
 private val GRADIENT_PATTERN = Regex(
-    """^(repeating-)?(linear|radial)-gradient\((.*)\)$""",
+    """^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
@@ -546,6 +546,11 @@ private fun parseGradient(value: String): CssGradient? {
     val repeating = match.groupValues[1].isNotEmpty()
     val kind = match.groupValues[2].lowercase()
     val parts = match.groupValues[3].cssSplit(",").map(String::cssTrim)
+    if (kind == "conic") {
+        if (repeating || parts.size < 2) return null
+        val colors = parts.map { cssColor(it) as? UInt ?: return null }
+        return CssConicGradient(colors.map(::CssGradientStop))
+    }
     if (parts.size < 2) return null
     // 多背景层暂不支持；任一层仍含 gradient( 时放弃整条声明。
     if (parts.any { "gradient(" in it.lowercase() }) return null

@@ -65,6 +65,107 @@ internal fun tableSlots(
 
 internal data class TableMeasureResult(val columnWidths: List<Float>, val tableWidth: Float)
 
+internal data class FixedTableColumnWidth(val value: Float, val percent: Boolean = false)
+
+internal data class FixedTableCellWidth(
+    val colspan: Int,
+    val specifiedWidth: FixedTableColumnWidth?,
+    val horizontalInset: Float,
+)
+
+/** 按列声明、首行声明、等分余量的顺序分配固定列；内容宽不参与推导。 */
+internal fun measureFixedTableColumns(
+    columnCount: Int,
+    columnSpecified: List<FixedTableColumnWidth?>,
+    firstRow: List<FixedTableCellWidth>,
+    tableWidthPx: Float? = null,
+    tableWidthPercent: Float? = null,
+    containerWidth: Float,
+    borderSpacingX: Float = 0f,
+    checkCancellation: () -> Unit = {},
+): TableMeasureResult {
+    if (columnCount <= 0) return TableMeasureResult(emptyList(), 0f)
+    val targetWidth = when {
+        tableWidthPercent != null -> max(0f, containerWidth) * tableWidthPercent.coerceIn(0f, 1f)
+        tableWidthPx != null -> tableWidthPx
+        else -> containerWidth
+    }.coerceIn(0f, max(0f, containerWidth))
+    val spacing = max(0f, borderSpacingX)
+    val spacingTotal = spacing * (columnCount + 1)
+    val available = max(0f, targetWidth - spacingTotal)
+    val (specified, insets) = fixedColumnDeclarations(columnCount, columnSpecified, firstRow, checkCancellation)
+    val widths = resolveFixedColumnWidths(specified, insets, available, containerWidth, checkCancellation)
+    checkCancellation()
+    return TableMeasureResult(widths, widths.sum() + spacingTotal)
+}
+
+private fun fixedColumnDeclarations(
+    columnCount: Int,
+    columnSpecified: List<FixedTableColumnWidth?>,
+    firstRow: List<FixedTableCellWidth>,
+    checkCancellation: () -> Unit,
+): Pair<MutableList<FixedTableColumnWidth?>, MutableList<Float>> {
+    val specified = MutableList<FixedTableColumnWidth?>(columnCount) { columnSpecified.getOrNull(it) }
+    val insets = List(columnCount) { 0f }.toMutableList()
+    var column = 0
+    for (cell in firstRow) {
+        checkCancellation()
+        if (column < columnCount && specified[column] == null) {
+            specified[column] = cell.specifiedWidth
+        }
+        val end = min(columnCount, column + cell.colspan.coerceAtLeast(1))
+        for (target in column until end) {
+            checkCancellation()
+            insets[target] = cell.horizontalInset
+        }
+        column += cell.colspan.coerceAtLeast(1)
+    }
+    return specified to insets
+}
+
+private fun resolveFixedColumnWidths(
+    specified: List<FixedTableColumnWidth?>,
+    insets: List<Float>,
+    available: Float,
+    containerWidth: Float,
+    checkCancellation: () -> Unit,
+): List<Float> {
+    val columnCount = specified.size
+    val widths = List(columnCount) { 0f }.toMutableList()
+    var specifiedTotal = 0f
+    var autoColumns = 0
+    for (index in 0 until columnCount) {
+        checkCancellation()
+        val declared = specified[index]
+        if (declared == null) {
+            autoColumns++
+        } else {
+            val contentWidth = if (declared.percent && containerWidth > 0f) {
+                declared.value * available / containerWidth
+            } else {
+                declared.value
+            }
+            widths[index] = contentWidth + insets[index]
+            specifiedTotal += widths[index]
+        }
+    }
+    if (autoColumns > 0) {
+        val share = max(0f, available - specifiedTotal) / autoColumns
+        for (index in 0 until columnCount) {
+            checkCancellation()
+            if (specified[index] == null) widths[index] = share
+        }
+    } else if (specifiedTotal > available && specifiedTotal > 0f) {
+        val scale = available / specifiedTotal
+        for (index in 0 until columnCount) {
+            checkCancellation()
+            widths[index] *= scale
+        }
+    }
+    checkCancellation()
+    return widths
+}
+
 /**
  * 两遍列宽测量：先汇总每列 max/min-content，再按声明表宽、列声明宽和
  * border-spacing 分配；auto 表宽不超过容器宽，声明表宽可容纳内容溢出。
@@ -223,6 +324,7 @@ internal fun measureTableGrid(
     containerWidth: Float,
     borderSpacingX: Float = 0f,
     borderSpacingY: Float = 0f,
+    fixedColumns: TableMeasureResult? = null,
     checkCancellation: () -> Unit = {},
 ): TableGridResult {
     val columnCount = columnSpecified.size
@@ -257,7 +359,7 @@ internal fun measureTableGrid(
     }
     val spacingX = max(0f, borderSpacingX)
     val spacingY = max(0f, borderSpacingY)
-    val columns = measureTableColumns(
+    val columns = fixedColumns ?: measureTableColumns(
         naturalWidths = listOf(columnMax),
         specifiedWidths = columnSpecified,
         tableWidthPx = tableWidthPx,
@@ -276,8 +378,10 @@ internal fun measureTableGrid(
             checkCancellation()
             width += columns.columnWidths[column]
         }
-        width += spacingX * max(0, end - slot.startColumn - 1)
-        return if (width > 0f) width else rows[slot.row][slot.cellIndex].naturalWidth
+        if (fixedColumns == null) {
+            width += spacingX * max(0, end - slot.startColumn - 1)
+        }
+        return if (fixedColumns != null || width > 0f) width else rows[slot.row][slot.cellIndex].naturalWidth
     }
 
     for (slots in placements) {
