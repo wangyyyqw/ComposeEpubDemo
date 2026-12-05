@@ -1,0 +1,278 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.geometry.translate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubLink
+import dev.composeepub.demo.epub.EpubLinkKind
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.position.ReaderPageHit
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.jetbrains.skia.Image
+
+/** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
+class ReaderFootnoteSessionTest {
+    @Test
+    fun `正式脚注尾注载荷显示文字和包内图片且正文与普通链接不识别`() = withFootnoteSession { fixture ->
+        fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
+        val page = awaitCurrentPage(fixture.reader)
+        val chapter = fixture.book.loadChapter(0)
+        val noteLinks = chapter.links.filter { it.kind == EpubLinkKind.Footnote || it.kind == EpubLinkKind.Endnote }
+        assertEquals(2, noteLinks.size)
+
+        val footnoteLink = noteLinks.single { it.href?.endsWith("#fn") == true }
+        val footnoteHit = hitFor(fixture.reader, page, footnoteLink)
+        val resolvedFootnote = assertNotNull(fixture.reader.resolveFootnoteFromHit(
+            footnoteHit, page, 0, fixture.reader.navigationVersion,
+        ))
+        assertEquals(EpubLinkKind.Footnote, resolvedFootnote.footnote?.kind)
+        assertEquals("真实脚注正文。", resolvedFootnote.footnote?.text)
+        assertEquals(listOf("OPS/note.png"), resolvedFootnote.footnote?.imagePaths)
+        val images = fixture.reader.loadFootnoteImages(assertNotNull(resolvedFootnote.footnote), page, 0,
+            fixture.reader.navigationVersion)
+        assertEquals(1, images.size)
+        assertEquals("OPS/note.png", images.single().path)
+        assertEquals(2, images.single().bitmap?.width)
+        assertEquals(2, images.single().bitmap?.height)
+
+        val endnoteLink = noteLinks.single { it.href?.endsWith("#en") == true }
+        val resolvedEndnote = assertNotNull(fixture.reader.resolveFootnoteFromHit(
+            hitFor(fixture.reader, page, endnoteLink), page, 0, fixture.reader.navigationVersion,
+        ))
+        assertEquals(EpubLinkKind.Endnote, resolvedEndnote.footnote?.kind)
+        assertEquals("真实尾注正文。", resolvedEndnote.footnote?.text)
+
+        val ordinaryLink = chapter.links.single { it.href?.endsWith("#ordinary") == true }
+        assertNull(fixture.reader.resolveFootnoteFromHit(
+            hitFor(fixture.reader, page, ordinaryLink), page, 0, fixture.reader.navigationVersion,
+        ))
+        val bodyHit = hitForText(fixture.reader, page, "正文文字")
+        assertNull(fixture.reader.resolveFootnoteFromHit(
+            bodyHit, page, 0, fixture.reader.navigationVersion,
+        ))
+
+        val scope = CoroutineScope(currentCoroutineContext())
+        val controller = ReaderFootnoteController(fixture.reader, PageTurn(fixture.reader, scope), scope)
+        var menuOpened = false
+        controller.tap(footnoteHit.rect.center, IntSize(360, 500), Offset.Zero, 1f,
+            fullScreenNext = false, enabled = true, openMenu = { menuOpened = true })
+        withTimeout(5_000) { while (controller.popup == null) delay(1) }
+        assertEquals("真实脚注正文。", controller.popup?.resolved?.footnote?.text)
+        assertEquals(listOf("OPS/note.png"), controller.popup?.resolved?.footnote?.imagePaths)
+        assertFalse(menuOpened, "脚注触点不能打开正文区域菜单")
+        controller.dismiss()
+        val bodyPoint = bodyHit.rect.center
+        controller.tap(bodyPoint, IntSize((bodyPoint.x * 2).toInt().coerceAtLeast(1), 500), Offset.Zero, 1f,
+            fullScreenNext = false, enabled = true, openMenu = { menuOpened = true })
+        assertTrue(menuOpened, "普通正文触点仍按菜单热区处理")
+    }
+
+    @Test
+    fun `图片解码取消及换章后迟到载荷均不返回`() = withEpubBook(Fixture.entries()) { book ->
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val resolver = createFontFamilyResolver()
+            val fonts = BookFonts(loadFont = { null })
+            val owner = Job(coroutineContext[Job])
+            val reader = ReaderSession(book, { bytes ->
+                started.complete(Unit)
+                check(release.await(5, TimeUnit.SECONDS))
+                Image.makeFromEncoded(bytes).toComposeImageBitmap()
+            }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + owner))
+            try {
+                reader.setViewport(IntSize(360, 500), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
+                val page = awaitCurrentPage(reader)
+                val chapter = book.loadChapter(0)
+                val link = chapter.links.single { it.href?.endsWith("#fn") == true }
+                val resolved = assertNotNull(reader.resolveFootnoteFromHit(hitFor(reader, page, link), page, 0,
+                    reader.navigationVersion))
+                val footnote = assertNotNull(resolved.footnote)
+
+                val cancelled = async { reader.loadFootnoteImages(footnote, page, 0, reader.navigationVersion) }
+                withTimeout(5_000) { started.await() }
+                cancelled.cancel()
+                release.countDown()
+                cancelled.join()
+                assertTrue(cancelled.isCancelled)
+
+                val staleStarted = CompletableDeferred<Unit>()
+                val staleRelease = CountDownLatch(1)
+                val staleOwner = Job(coroutineContext[Job])
+                val staleFonts = BookFonts(loadFont = { null })
+                val staleReader = ReaderSession(book, { bytes ->
+                    staleStarted.complete(Unit)
+                    check(staleRelease.await(5, TimeUnit.SECONDS))
+                    Image.makeFromEncoded(bytes).toComposeImageBitmap()
+                }, staleFonts, lazyOf(resolver), CoroutineScope(coroutineContext + staleOwner))
+                try {
+                    staleReader.setViewport(IntSize(360, 500), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
+                    val stalePage = awaitCurrentPage(staleReader)
+                    val staleLink = book.loadChapter(0).links.single { it.href?.endsWith("#fn") == true }
+                    val staleFootnote = assertNotNull(staleReader.resolveFootnoteFromHit(
+                        hitFor(staleReader, stalePage, staleLink), stalePage, 0, staleReader.navigationVersion,
+                    )?.footnote)
+                    val request = async {
+                        staleReader.loadFootnoteImages(staleFootnote, stalePage, 0, staleReader.navigationVersion)
+                    }
+                    withTimeout(5_000) { staleStarted.await() }
+                    staleReader.jumpToChapter(1)
+                    awaitNavigation(staleReader)
+                    assertEquals(1, staleReader.currentChapterIndex)
+                    staleRelease.countDown()
+                    request.join()
+                    assertTrue(request.isCancelled, "换章后不能发布旧注释图片")
+                } finally {
+                    staleRelease.countDown()
+                    staleOwner.cancelAndJoin()
+                    staleFonts.close()
+                }
+            } finally {
+                release.countDown()
+                owner.cancelAndJoin()
+                fonts.close()
+            }
+        }
+    }
+
+    private suspend fun awaitCurrentPage(reader: ReaderSession): ReaderPage = withTimeout(5_000) {
+        while (reader.currentPage == null) delay(1)
+        assertNotNull(reader.currentPage)
+    }
+
+    private suspend fun awaitNavigation(reader: ReaderSession) = withTimeout(5_000) {
+        while (reader.navigationState is dev.composeepub.demo.navigation.ReaderNavigationState.Loading) delay(1)
+    }
+
+    private fun hitFor(reader: ReaderSession, page: ReaderPage, link: EpubLink): ReaderPageHit {
+        for (line in page.lines) for (run in line.sourceRuns) {
+            if (run.domPath.size < link.sourcePath.size ||
+                run.domPath.take(link.sourcePath.size) != link.sourcePath) continue
+            for (offset in run.layoutStart until run.layoutEnd) {
+                val bounds = line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin)
+                if (bounds.isEmpty) continue
+                val hit = reader.hitTestCurrentPage(bounds.center) ?: continue
+                if (hit.point.sourcePath.take(link.sourcePath.size) == link.sourcePath) return hit
+            }
+        }
+        error("脚注引用没有出现在当前阅读页：${link.href}, ${page.sourceText}")
+    }
+
+    private fun hitForText(reader: ReaderSession, page: ReaderPage, value: String): ReaderPageHit {
+        for (line in page.lines) for (run in line.sourceRuns) {
+            val text = line.textLayout.layoutInput.text.text
+            val start = text.substring(run.layoutStart, run.layoutEnd).indexOf(value)
+            if (start < 0) continue
+            for (offset in run.layoutStart + start until run.layoutStart + start + value.length) {
+                val bounds = line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin)
+                if (bounds.isEmpty) continue
+                return reader.hitTestCurrentPage(bounds.center) ?: continue
+            }
+        }
+        error("正文文字没有出现在当前阅读页：$value")
+    }
+
+    private fun withFootnoteSession(test: suspend (Fixture) -> Unit) =
+        withEpubBook(Fixture.entries()) { book ->
+            runBlocking {
+                val resolver = createFontFamilyResolver()
+                val fonts = BookFonts(loadFont = { null })
+                val job = Job(coroutineContext[Job])
+                val reader = ReaderSession(book, ::decodeImage, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+                try {
+                    test(Fixture(book, reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)))
+                } finally {
+                    job.cancelAndJoin()
+                    fonts.close()
+                }
+            }
+        }
+
+    private class Fixture(
+        val book: EpubBook,
+        val reader: ReaderSession,
+        val measurer: TextMeasurer,
+    ) {
+        companion object {
+            fun entries(): Map<String, ByteArray> = mapOf(
+                "mimetype" to "application/epub+zip".encodeToByteArray(),
+                "META-INF/container.xml" to """
+                    <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+                      <rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                    </container>
+                """.trimIndent().encodeToByteArray(),
+                "OPS/book.opf" to """
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>脚注测试</dc:title></metadata>
+                      <manifest>
+                        <item id="c0" href="chapter0.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="image" href="note.png" media-type="image/png"/>
+                      </manifest>
+                      <spine><itemref idref="c0"/><itemref idref="c1"/></spine>
+                    </package>
+                """.trimIndent().encodeToByteArray(),
+                "OPS/chapter0.xhtml" to """
+                    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                      <head><style>html,body,p{margin:0;padding:0}p{font-size:16px;line-height:22px;text-align:left}</style></head>
+                      <body><p>正文文字 <a epub:type="noteref" href="notes.xhtml#fn">[1]</a> 普通正文。
+                        <a epub:type="noteref" href="notes.xhtml#en">[2]</a>
+                        <a href="notes.xhtml#ordinary">普通链接</a></p></body>
+                    </html>
+                """.trimIndent().encodeToByteArray(),
+                "OPS/chapter1.xhtml" to "<html><body><p>换章后的正文。</p></body></html>".encodeToByteArray(),
+                "OPS/notes.xhtml" to """
+                    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+                      <aside id="fn" epub:type="footnote"><p>真实脚注正文。<img src="note.png"/></p></aside>
+                      <aside id="en" epub:type="endnote"><p>真实尾注正文。</p></aside>
+                      <p id="ordinary">普通目标，不是注释。</p>
+                    </body></html>
+                """.trimIndent().encodeToByteArray(),
+                "OPS/note.png" to testPng(),
+            )
+        }
+    }
+
+    private companion object {
+        fun decodeImage(bytes: ByteArray): ImageBitmap? = runCatching {
+            Image.makeFromEncoded(bytes).toComposeImageBitmap()
+        }.getOrNull()
+
+        fun testPng(): ByteArray = ByteArrayOutputStream().also { output ->
+            val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB)
+            image.setRGB(0, 0, 0xff3578c4.toInt())
+            image.setRGB(1, 0, 0xff3578c4.toInt())
+            image.setRGB(0, 1, 0xff3578c4.toInt())
+            image.setRGB(1, 1, 0xff3578c4.toInt())
+            check(ImageIO.write(image, "png", output))
+        }.toByteArray()
+    }
+}

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -17,6 +18,10 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubFootnote
+import dev.composeepub.demo.epub.EpubLink
+import dev.composeepub.demo.epub.EpubLinkKind
+import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
@@ -25,6 +30,7 @@ import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
 import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.ReaderPageHit
 import dev.composeepub.demo.search.ChapterSearchText
 import dev.composeepub.demo.search.ReaderSearchHit
 import dev.composeepub.demo.search.ReaderSearchSource
@@ -59,7 +65,8 @@ private data class ChapterPreparation(
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
 )
 private data class ChapterPageContent(
-    val index: ChapterPageIndex, val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex,
+    val chapter: EpubChapter, val index: ChapterPageIndex,
+    val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex,
 )
 private data class ChapterPageBatch(
     val content: ChapterPageContent, val pages: List<ReaderPage>,
@@ -71,10 +78,13 @@ private sealed interface ChapterPages {
     data object Failed : ChapterPages
     data object BudgetSkipped : ChapterPages
     data class Ready(
-        val pages: List<ReaderPage>, val index: ChapterPageIndex,
+        val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
         val complete: Boolean, val failed: Boolean = false,
-    ) : ChapterPages
+    ) : ChapterPages {
+        /** 首次页内点击才建路径索引，不拖慢稳定页分批交付。 */
+        val linksByPath: Map<List<Int>, EpubLink> by lazy { chapter.links.associateBy(EpubLink::sourcePath) }
+    }
 }
 
 private fun ChapterPages?.hasFailed(): Boolean = this == ChapterPages.Failed || this is ChapterPages.Ready && failed
@@ -166,6 +176,113 @@ internal class ReaderSession(
         scope.coroutineContext[Job]?.isActive != false && it.chapterIndex == chapterIndex && it.navigationVersion == navigationVersion
     }
     val searchHighlightRects get() = searchHighlight?.rectsForPage(pageIndex).orEmpty()
+
+    /** 用当前正式页索引命中正文；调用者传入的坐标以页内 CSS px 为单位。 */
+    fun hitTestCurrentPage(position: Offset): ReaderPageHit? =
+        (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.hitTest(pageIndex, position)
+
+    /** 页面正文手势先同步筛选最近链接，只让真正的脚注/尾注进入异步资源路径。 */
+    fun isFootnoteHit(hit: ReaderPageHit): Boolean {
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
+        return nearestLink(ready.linksByPath, hit)?.kind in setOf(EpubLinkKind.Footnote, EpubLinkKind.Endnote)
+    }
+
+    /** 只沿命中 DOM 路径的祖先找最近链接，且最近链接本身必须被识别为脚注或尾注。 */
+    suspend fun resolveFootnoteFromHit(
+        hit: ReaderPageHit,
+        expectedPage: ReaderPage,
+        expectedChapterIndex: Int,
+        expectedNavigationVersion: Int,
+    ): EpubResolvedLink? = withContext(Dispatchers.IO) {
+        val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext null
+        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
+            return@withContext null
+        }
+        val nearest = nearestLink(ready.linksByPath, hit) ?: return@withContext null
+        if (nearest.kind != EpubLinkKind.Footnote && nearest.kind != EpubLinkKind.Endnote) return@withContext null
+
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val resolved = worker.withLock {
+            context.ensureActive()
+            if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
+            else book.resolveLink(ready.chapter, nearest.sourcePath)
+        }
+        context.ensureActive()
+        resolved?.takeIf {
+            it.footnote != null && isFootnoteRequestCurrent(expectedPage, expectedChapterIndex,
+                expectedNavigationVersion, ready)
+        }
+    }
+
+    /** 逐个读取包内注释图，沿用资源与解码上限；页面失效或协程取消时拒绝迟到结果。 */
+    suspend fun loadFootnoteImages(
+        footnote: EpubFootnote,
+        expectedPage: ReaderPage,
+        expectedChapterIndex: Int,
+        expectedNavigationVersion: Int,
+    ): List<ReaderFootnoteImage> = withContext(Dispatchers.IO) {
+        val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext emptyList()
+        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
+            return@withContext emptyList()
+        }
+        val context = currentCoroutineContext()
+        footnote.imagePaths.distinct().map { path ->
+            context.ensureActive()
+            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
+            val bytes = try {
+                worker.withLock {
+                    context.ensureActive()
+                    book.readResource(path)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            context.ensureActive()
+            val bitmap = bytes?.takeIf { it.isNotEmpty() && it.size <= ReaderImagePolicy().maxImageBytes }
+                ?.let { imageBytes ->
+                    val decoded = try {
+                        decodeImage(imageBytes)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        null
+                    }
+                    context.ensureActive()
+                    decoded?.takeIf { it.width > 0 && it.height > 0 }
+                }
+            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
+            ReaderFootnoteImage(path, bitmap)
+        }
+    }
+
+    private fun isFootnoteRequestCurrent(
+        page: ReaderPage,
+        expectedChapterIndex: Int,
+        expectedNavigationVersion: Int,
+        ready: ChapterPages.Ready,
+    ): Boolean = chapterIndex == expectedChapterIndex && navigationVersion == expectedNavigationVersion &&
+        currentPage === page && (chapters[expectedChapterIndex] as? ChapterPages.Ready)?.chapter === ready.chapter
+
+    private suspend fun ensureFootnoteRequestCurrent(
+        page: ReaderPage,
+        expectedChapterIndex: Int,
+        expectedNavigationVersion: Int,
+        ready: ChapterPages.Ready,
+    ) {
+        currentCoroutineContext().ensureActive()
+        if (!isFootnoteRequestCurrent(page, expectedChapterIndex, expectedNavigationVersion, ready)) {
+            throw CancellationException("脚注所属页面已改变")
+        }
+    }
+
+    private fun nearestLink(linksByPath: Map<List<Int>, EpubLink>, hit: ReaderPageHit): EpubLink? {
+        val path = hit.point.sourcePath
+        for (size in path.size downTo 1) linksByPath[path.take(size)]?.let { return it }
+        return null
+    }
 
     /** 全文轻扫复用 ZIP worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */
     override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
@@ -409,7 +526,7 @@ internal class ReaderSession(
                         if (pagination !== request || jobs[index] !== owner) throw CancellationException("分页代次已失效")
                         batch.content.index.append(batch.pages) { ensureActive() }
                         delivered.addAll(batch.pages)
-                        val result = ChapterPages.Ready(delivered, batch.content.index, batch.content.coordinates,
+                        val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
                             batch.content.tocIndex, batch.estimate, batch.complete)
                         acceptPages(index, result)
                     }
@@ -576,7 +693,8 @@ internal class ReaderSession(
         worker.withLock {
             val context = currentCoroutineContext()
             context.ensureActive()
-            val content = ChapterPageContent(ChapterPageIndex(chapter, emptyList()), coordinates, ChapterTocIndex(chapter, book.toc, index))
+            val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
+                ChapterTocIndex(chapter, book.toc, index))
             val meter = ChapterPayloadMeter(chapter, coordinates.estimatedBytes)
             var pending = mutableListOf<ReaderPage>()
             var firstSent = false
@@ -626,3 +744,5 @@ internal class ReaderSession(
         ChapterPreparation(chapter, styled, coordinates, lease)
     }
 }
+
+internal data class ReaderFootnoteImage(val path: String, val bitmap: ImageBitmap?)

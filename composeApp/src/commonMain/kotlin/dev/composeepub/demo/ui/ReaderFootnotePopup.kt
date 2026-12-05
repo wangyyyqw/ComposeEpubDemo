@@ -1,0 +1,185 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import dev.composeepub.demo.epub.EpubFootnote
+import dev.composeepub.demo.epub.EpubLinkKind
+import dev.composeepub.demo.epub.EpubResolvedLink
+import dev.composeepub.demo.layout.ReaderPage
+
+internal data class ReaderFootnotePopup(
+    val requestId: Int,
+    val page: ReaderPage,
+    val chapterIndex: Int,
+    val navigationVersion: Int,
+    val resolved: EpubResolvedLink,
+    val images: List<ReaderFootnoteImage>? = null,
+)
+
+/** 阅读纸面的轻量控制器；只在有效页快照仍匹配时发布解析与图片结果。 */
+internal class ReaderFootnoteController(
+    private val reader: ReaderSession,
+    private val turn: PageTurn,
+    private val scope: CoroutineScope,
+) {
+    private var sequence by mutableIntStateOf(0)
+    private var job: Job? = null
+    var popup by mutableStateOf<ReaderFootnotePopup?>(null)
+        private set
+
+    fun tap(
+        position: Offset,
+        size: IntSize,
+        contentOrigin: Offset,
+        density: Float,
+        fullScreenNext: Boolean,
+        enabled: Boolean,
+        openMenu: () -> Unit,
+    ) {
+        job?.cancel()
+        val request = ++sequence
+        job = null
+        val page = reader.currentPage
+        val chapter = reader.currentChapterIndex
+        val version = reader.navigationVersion
+        val point = Offset((position.x - contentOrigin.x) / density, (position.y - contentOrigin.y) / density)
+        val hit = if (turn.offset == 0f && page != null) reader.hitTestCurrentPage(point) else null
+        if (!enabled || hit == null || page == null || !reader.isFootnoteHit(hit)) {
+            defaultTap(position, size, fullScreenNext, openMenu)
+            return
+        }
+        job = scope.launch {
+            val resolved = reader.resolveFootnoteFromHit(hit, page, chapter, version)
+            if (!isCurrent(request, page, chapter, version, enabled)) return@launch
+            if (resolved?.footnote != null) popup = ReaderFootnotePopup(request, page, chapter, version, resolved)
+            else defaultTap(position, size, fullScreenNext, openMenu)
+        }
+    }
+
+    private fun defaultTap(position: Offset, size: IntSize, fullScreenNext: Boolean, openMenu: () -> Unit) {
+        when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenNext)) {
+            ReaderTapRegion.Previous -> turn.navigate(-1)
+            ReaderTapRegion.Next -> turn.navigate(1)
+            ReaderTapRegion.Menu -> { turn.reset(); openMenu() }
+        }
+    }
+
+    fun dismiss() {
+        sequence++
+        job?.cancel()
+        job = null
+        popup = null
+    }
+
+    suspend fun loadPopupImages() {
+        val request = popup ?: return
+        val footnote = request.resolved.footnote ?: return
+        val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion)
+        if (popup?.requestId == request.requestId) popup = request.copy(images = images)
+    }
+
+    fun visiblePopup(enabled: Boolean): ReaderFootnotePopup? = popup?.takeIf {
+        enabled && it.page === reader.currentPage && it.chapterIndex == reader.currentChapterIndex &&
+            it.navigationVersion == reader.navigationVersion
+    }
+
+    private fun isCurrent(request: Int, page: ReaderPage, chapter: Int, version: Int, enabled: Boolean): Boolean =
+        request == sequence && enabled && page === reader.currentPage && chapter == reader.currentChapterIndex &&
+            version == reader.navigationVersion && turn.offset == 0f
+}
+
+@Composable
+internal fun ReaderFootnoteDialog(
+    footnote: EpubFootnote,
+    images: List<ReaderFootnoteImage>?,
+    onClose: () -> Unit,
+) {
+    val title = when (footnote.kind) {
+        EpubLinkKind.Endnote -> "尾注"
+        else -> "脚注"
+    }
+    Dialog(onDismissRequest = onClose) {
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 640.dp)
+                .semantics { paneTitle = title },
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = onClose) { Text("关闭") }
+                }
+                HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 16.dp))
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(footnote.text.ifBlank { "（此注释没有文字内容）" },
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    if (footnote.imagePaths.isNotEmpty()) {
+                        if (images == null) {
+                            Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            images.forEach { image -> FootnoteImage(image) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FootnoteImage(image: ReaderFootnoteImage) {
+    val bitmap: ImageBitmap? = image.bitmap
+    if (bitmap != null) {
+        Image(bitmap, contentDescription = "注释图片：${image.path.substringAfterLast('/')}",
+            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp), contentScale = ContentScale.Fit)
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Text("图片无法显示", Modifier.padding(16.dp), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

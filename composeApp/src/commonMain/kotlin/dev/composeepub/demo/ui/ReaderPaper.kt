@@ -23,6 +23,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,11 +109,25 @@ internal fun ReaderPaper(
         turn.reset()
         reader.setViewport(geometry.viewport, measurer, readerStyle)
     }
+    val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
+    val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
+    val tapHandler = rememberUpdatedState<(Offset, IntSize) -> Unit> { position, size ->
+        footnotes.tap(position, size, geometry.contentOrigin, density.density, preferences.fullScreenTapNext,
+            interaction.enabled, menuCallback.value)
+    }
+    LaunchedEffect(reader.currentPage, reader.currentChapterIndex, reader.navigationVersion, interaction.enabled) {
+        footnotes.dismiss()
+    }
+    LaunchedEffect(footnotes.popup?.requestId) {
+        footnotes.loadPopupImages()
+    }
+    val visiblePopup = footnotes.visiblePopup(interaction.enabled)
     val paperModifier = modifier.onSizeChanged { paperSize = it }
-        .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext) { menuCallback.value() }
+        .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, tapHandler) { menuCallback.value() }
     val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
-    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins)
+    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins,
+        visiblePopup, footnotes::dismiss)
 }
 
 @Composable
@@ -124,6 +139,8 @@ private fun PaperContent(
     palette: ReaderPaintPalette,
     cornerInfo: ReaderCornerInfo,
     margins: ReaderContentMargins,
+    footnotePopup: ReaderFootnotePopup?,
+    onCloseFootnote: () -> Unit,
 ) {
     Box(
         modifier.fillMaxSize().background(palette.background).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -131,6 +148,9 @@ private fun PaperContent(
         ReaderPageCanvas(reader, turn, inset, palette)
         ReaderStatus(reader, turn)
         ReaderCornerOverlay(reader, cornerInfo, palette, margins)
+        footnotePopup?.let { popup ->
+            popup.resolved.footnote?.let { footnote -> ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote) }
+        }
     }
 }
 
@@ -190,8 +210,8 @@ private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderP
 }
 
 private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean,
-    fullScreenTapNext: Boolean, onOpenMenu: () -> Unit) =
-    readerGestures(turn, enabled, fullScreenTapNext, onOpenMenu).semantics(mergeDescendants = true) {
+    fullScreenTapNext: Boolean, onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>, onOpenMenu: () -> Unit) =
+    readerGestures(turn, enabled, fullScreenTapNext, onTap).semantics(mergeDescendants = true) {
         paneTitle = reader.title
         customActions = buildList {
             if (enabled) {
@@ -253,7 +273,7 @@ private fun TargetNotice(message: String, modifier: Modifier) {
 }
 
 private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreenTapNext: Boolean,
-    onOpenMenu: () -> Unit): Modifier =
+    onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>): Modifier =
     if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
@@ -263,13 +283,9 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreen
             onHorizontalDrag = { _, amount -> turn.dragBy(amount / size.width) },
         )
     }
-    .pointerInput(turn, fullScreenTapNext) {
+    .pointerInput(turn, fullScreenTapNext, onTap) {
         detectTapGestures { position ->
-            when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenTapNext)) {
-                ReaderTapRegion.Previous -> turn.navigate(-1)
-                ReaderTapRegion.Next -> turn.navigate(1)
-                ReaderTapRegion.Menu -> { turn.reset(); onOpenMenu() }
-            }
+            onTap.value(position, size)
         }
     }
 
