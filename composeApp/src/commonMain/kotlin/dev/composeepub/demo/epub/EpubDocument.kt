@@ -81,17 +81,20 @@ data class EpubChapter(
     fun resolveFragment(fragment: String?): List<Int> = root.findFragmentPath(fragment)
 }
 
-internal fun EpubElement.findFragmentPath(fragment: String?): List<Int> {
+internal fun EpubElement.findFragmentPath(fragment: String?, checkCancellation: () -> Unit = {}): List<Int> {
+    checkCancellation()
     if (fragment.isNullOrEmpty()) return emptyList()
     val path = mutableListOf<Int>()
     var namedAnchor: List<Int>? = null
     fun findId(element: EpubElement): Boolean {
+        checkCancellation()
         val attributes = element.attributes
         if (attributes["id"] == fragment || attributes["xml:id"] == fragment) return true
         if (namedAnchor == null && element.tag == "a" && attributes["name"] == fragment) {
             namedAnchor = path.toList()
         }
         for ((index, node) in element.children.withIndex()) {
+            checkCancellation()
             if (node !is EpubElement) continue
             path.add(index)
             if (findId(node)) return true

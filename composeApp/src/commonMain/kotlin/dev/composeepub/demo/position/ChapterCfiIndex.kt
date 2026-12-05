@@ -18,12 +18,19 @@ class ChapterCfiIndex(chapter: EpubChapter) {
     private val root = chapter.root
 
     /** 解析已解码的链接片段。有效的同章 CFI 优先，其次按元素 ID 定位，缺失时回退到章首。 */
-    fun cfiForFragment(fragment: String?): String? {
+    fun cfiForFragment(fragment: String?): String? = cfiForFragmentWithCancellation(fragment) {}
+
+    internal fun cfiForFragmentWithCancellation(fragment: String?, checkCancellation: () -> Unit): String? {
+        checkCancellation()
         if (fragment != null && resolve(fragment) != null) return fragment
         if (fragment != null) resolveRange(fragment)?.let { return pointAt(it.start.sourcePath, it.start.offset) }
-        val path = root.findFragmentPath(fragment)
+        checkCancellation()
+        val path = root.findFragmentPath(fragment, checkCancellation)
         if (path.isNotEmpty()) return pointAt(path)
-        val bodyIndex = root.children.indexOfFirst { it is EpubElement && it.tag == "body" }
+        val bodyIndex = root.children.indexOfFirst {
+            checkCancellation()
+            it is EpubElement && it.tag == "body"
+        }
         return if (bodyIndex >= 0) pointAt(listOf(bodyIndex)) else null
     }
 

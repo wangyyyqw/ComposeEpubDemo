@@ -58,27 +58,35 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
     checkCancellation()
 }
 
-internal fun resolveEpubLink(book: EpubBook, source: EpubChapter, reference: EpubLink): EpubResolvedLink {
-    val linked = reference.href?.let { book.linkedDocument(source, it) }
+internal fun resolveEpubLink(
+    book: EpubBook, source: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit = {},
+): EpubResolvedLink {
+    checkCancellation()
+    val linked = reference.href?.let { book.linkedDocument(source, it, checkCancellation) }
     val destination = linked?.let { (chapter, fragment) ->
+        checkCancellation()
         val index = book.chapters.indexOfFirst { it.path == chapter.path }.takeIf { it >= 0 }
         EpubLinkDestination(chapter.path, fragment, index,
-            index?.let { ChapterCfiIndex(chapter).cfiForFragment(fragment) })
+            index?.let { ChapterCfiIndex(chapter).cfiForFragmentWithCancellation(fragment, checkCancellation) })
     }
+    checkCancellation()
     val footnote = when {
         reference.kind == EpubLinkKind.Backlink -> null
-        reference.inlineNote != null -> directFootnote(reference, source)
-        linked != null -> linkedFootnote(linked.first, linked.second, reference)
+        reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
+        linked != null -> linkedFootnote(linked.first, linked.second, reference, checkCancellation)
         else -> null
     }
+    checkCancellation()
     return EpubResolvedLink(reference, destination, footnote)
 }
 
-private fun linkedFootnote(chapter: EpubChapter, fragment: String?, reference: EpubLink): EpubFootnote? {
+private fun linkedFootnote(
+    chapter: EpubChapter, fragment: String?, reference: EpubLink, checkCancellation: () -> Unit,
+): EpubFootnote? {
     if (fragment.isNullOrEmpty()) return null
-    val path = chapter.resolveFragment(fragment)
+    val path = chapter.root.findFragmentPath(fragment, checkCancellation)
     if (path.isEmpty()) return null
-    val chain = chapter.root.elementChain(path) ?: return null
+    val chain = chapter.root.elementChain(path, checkCancellation) ?: return null
     val semantic = chain.indexOfLast { it.definitionKind() != null }
     val note = reference.kind == EpubLinkKind.Footnote || reference.kind == EpubLinkKind.Endnote
     if (semantic < 0 && !note) return null
@@ -88,28 +96,32 @@ private fun linkedFootnote(chapter: EpubChapter, fragment: String?, reference: E
         block >= 0 -> block
         else -> chain.lastIndex
     }
-    val root = chain[depth].withoutBacklinks()
+    val root = chain[depth].withoutBacklinks(checkCancellation)
     val kind = if (semantic >= 0) checkNotNull(chain[semantic].definitionKind()) else reference.kind
-    return EpubFootnote(kind, root.noteText(reference.label), root.noteImages(chapter.path), root, path.take(depth))
+    return EpubFootnote(kind, root.noteText(reference.label, checkCancellation = checkCancellation),
+        root.noteImages(chapter.path, checkCancellation), root, path.take(depth))
 }
 
-private fun directFootnote(reference: EpubLink, chapter: EpubChapter): EpubFootnote {
-    val direct = checkNotNull(chapter.root.elementChain(reference.sourcePath)?.last()?.directNote())
-    val parsed = Parser.htmlParser().parseEpubMarkup("<body>${direct.text.orEmpty()}</body>", chapter.path)
+private fun directFootnote(reference: EpubLink, chapter: EpubChapter, checkCancellation: () -> Unit): EpubFootnote {
+    val direct = checkNotNull(chapter.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.directNote())
+    val parsed = Parser.htmlParser().parseEpubMarkup("<body>${direct.text.orEmpty()}</body>", chapter.path, checkCancellation)
     var root = checkNotNull(parsed.childNamed("html")?.childNamed("body"))
-        .toEpubElement(chapter.path, 1).withoutBacklinks()
+        .toEpubElement(chapter.path, 1, checkCancellation).withoutBacklinks(checkCancellation)
     direct.imageSource?.let { source ->
         // 这些脚注属性中的 file: 表示相对包内资源，不是宿主文件系统路径。
         val href = if (source.startsWith("file:", ignoreCase = true)) source.substring(5) else source
         root = root.copy(children = root.children + EpubElement("img", mapOf("src" to href), emptyList()))
     }
-    return EpubFootnote(EpubLinkKind.Footnote, root.noteText(), root.noteImages(chapter.path), root, null)
+    return EpubFootnote(EpubLinkKind.Footnote, root.noteText(checkCancellation = checkCancellation),
+        root.noteImages(chapter.path, checkCancellation), root, null)
 }
 
-private fun EpubElement.elementChain(path: List<Int>): List<EpubElement>? {
+private fun EpubElement.elementChain(path: List<Int>, checkCancellation: () -> Unit = {}): List<EpubElement>? {
+    checkCancellation()
     val result = mutableListOf(this)
     var element = this
     for (index in path) {
+        checkCancellation()
         element = element.children.getOrNull(index) as? EpubElement ?: return null
         result.add(element)
     }
@@ -168,10 +180,11 @@ private fun EpubElement.directNote(): DirectNote? {
 private fun String.isNoteImageSource(): Boolean = startsWith("file:", ignoreCase = true) ||
     (!whitespace.containsMatchIn(this) && noteImageExtension.containsMatchIn(this))
 
-private fun EpubElement.withoutBacklinks(): EpubElement = copy(children = children.mapNotNull { child ->
+private fun EpubElement.withoutBacklinks(checkCancellation: () -> Unit): EpubElement = copy(children = children.mapNotNull { child ->
+    checkCancellation()
     when (child) {
         is EpubText -> child
-        is EpubElement -> if (child.isBacklink() || child.tag in ignoredNoteTags) null else child.withoutBacklinks()
+        is EpubElement -> if (child.isBacklink() || child.tag in ignoredNoteTags) null else child.withoutBacklinks(checkCancellation)
     }
 })
 
@@ -203,13 +216,17 @@ private fun EpubElement.noteText(
     return result
 }
 
-private fun EpubElement.noteImages(path: String): List<String> = buildList {
+private fun EpubElement.noteImages(path: String, checkCancellation: () -> Unit): List<String> = buildList {
     fun visit(element: EpubElement) {
+        checkCancellation()
         if (element.tag in setOf("img", "image")) {
             val href = element.attributes["src"] ?: element.attributes["href"] ?: element.attributes["xlink:href"]
             href?.let { resolveEpubPath(path, it) }?.let(::add)
         }
-        for (child in element.children) if (child is EpubElement) visit(child)
+        for (child in element.children) {
+            checkCancellation()
+            if (child is EpubElement) visit(child)
+        }
     }
     visit(this@noteImages)
 }.distinct()

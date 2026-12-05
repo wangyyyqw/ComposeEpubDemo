@@ -216,7 +216,12 @@ internal class ReaderSession(
         val resolved = worker.withLock {
             context.ensureActive()
             if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
-            else book.resolveLink(ready.chapter, nearest.sourcePath)
+            else book.resolveLinkWithCancellation(ready.chapter, nearest) {
+                context.ensureActive()
+                if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
+                    throw CancellationException("脚注所属页面已改变")
+                }
+            }
         }
         context.ensureActive()
         resolved?.takeIf {

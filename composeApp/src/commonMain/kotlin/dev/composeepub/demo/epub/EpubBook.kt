@@ -46,15 +46,26 @@ class EpubBook private constructor(
         return resolveEpubLink(this, chapter, reference)
     }
 
-    internal fun linkedDocument(source: EpubChapter, href: String): Pair<EpubChapter, String?>? {
+    /** 已命中的引用无需再次扫描来源章；取消回调仅在当前目标与载荷准备期间使用。 */
+    internal fun resolveLinkWithCancellation(
+        chapter: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit,
+    ): EpubResolvedLink = resolveEpubLink(this, chapter, reference, checkCancellation)
+
+    internal fun linkedDocument(
+        source: EpubChapter, href: String, checkCancellation: () -> Unit = {},
+    ): Pair<EpubChapter, String?>? {
+        checkCancellation()
         val reference = resolveEpubDocumentReference(source.path, href) ?: return null
         val target = linkedDocumentTargets.resolve(reference) ?: return null
         if (target.path == source.path) return source to reference.fragment
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = documents[target.chapterIndex]
         val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return null
+        checkCancellation()
         return try {
-            readEpubChapter(zip, item, bytes.decodeEpubText()) to reference.fragment
+            val text = bytes.decodeEpubText()
+            checkCancellation()
+            readEpubChapter(zip, item, text, checkCancellation) to reference.fragment
         } catch (_: IOException) {
             null
         }
