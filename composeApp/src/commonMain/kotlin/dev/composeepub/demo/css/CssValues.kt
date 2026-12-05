@@ -9,6 +9,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
+    MixBlendMode(true),
     FloatFlow, Clear, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
@@ -34,6 +35,9 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+/** CSS `mix-blend-mode`；分页阅读器只建模冻结引擎支持的六种模式。 */
+enum class CssMixBlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }
 
 /** `clip-path` 的四种基本形状与参照盒。 */
 enum class CssClipPathKind { Inset, Circle, Ellipse, Polygon }
@@ -167,6 +171,16 @@ internal fun cssFlexFactor(value: String): Float? =
 /** CSS opacity 接受数字并按规范钳制到 0..1；百分比与非法值不覆盖既有声明。 */
 internal fun cssOpacity(value: String): Float? =
     value.trim().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+
+internal fun cssMixBlendMode(value: String): CssMixBlendMode? = when (value) {
+    "normal" -> CssMixBlendMode.Normal
+    "multiply" -> CssMixBlendMode.Multiply
+    "screen" -> CssMixBlendMode.Screen
+    "overlay" -> CssMixBlendMode.Overlay
+    "darken" -> CssMixBlendMode.Darken
+    "lighten" -> CssMixBlendMode.Lighten
+    else -> null
+}
 
 /** 把 clip-path 的 token 转成计算期长度；em/rem 在声明期按根字号近似。 */
 private fun clipLength(value: String): CssLength? {

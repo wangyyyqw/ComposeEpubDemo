@@ -160,6 +160,7 @@ private class ChapterFlow(
             Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
             style.padding, style.margin,
             backdropFilters = style.backdropFilters,
+            mixBlendMode = style.mixBlendMode,
         )
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {

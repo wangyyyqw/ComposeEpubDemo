@@ -182,6 +182,7 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
+    MixBlendMode -> cssMixBlendMode(lower)
     ClipPath -> if (lower == "none") CssKeyword.None else cssClipPath(value)
     Transform -> cssTransforms(value)
     TransformOrigin -> cssTransformOrigin(value)

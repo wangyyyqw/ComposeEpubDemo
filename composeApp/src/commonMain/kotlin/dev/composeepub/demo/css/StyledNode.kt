@@ -21,6 +21,8 @@ data class CssStyle(
     val display: CssDisplay = CssDisplay.Inline,
     /** 元素及其整个子树的组不透明度；绘制时按组合成，不逐 primitive 相乘。 */
     val opacity: Float = 1f,
+    /** 元素背景色的混合模式；按冻结样式级联继承。 */
+    val mixBlendMode: CssMixBlendMode = CssMixBlendMode.Normal,
     val transforms: List<CssTransform> = emptyList(),
     val transformOriginX: CssLength = CssLength(50f, CssLengthUnit.Percent),
     val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),

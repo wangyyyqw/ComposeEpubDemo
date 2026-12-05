@@ -105,6 +105,7 @@ internal class CssStyleComputer(
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
+            mixBlendMode = mixBlendMode(),
             transforms = transformList(),
             transformOriginX = origin.first,
             transformOriginY = origin.second,
@@ -287,6 +288,12 @@ internal class CssStyleComputer(
         CssKeyword.Inherit -> inherited.transforms
         is List<*> -> value.filterIsInstance<CssTransform>()
         else -> emptyList()
+    }
+
+    private fun mixBlendMode(): CssMixBlendMode {
+        val declaration = cascade.winner(MixBlendMode)
+        if (declaration.inherits(MixBlendMode)) return inherited.mixBlendMode
+        return (declaration?.value as? CssMixBlendMode) ?: CssMixBlendMode.Normal
     }
 
     private fun transformOrigin(): Pair<CssLength, CssLength> = when (val value = cascade.winner(TransformOrigin)?.value) {

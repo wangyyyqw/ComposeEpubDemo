@@ -23,6 +23,7 @@ import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssWritingMode
 
@@ -182,7 +183,17 @@ internal data class ReaderBackground(
     val image: ReaderBackgroundImage? = null,
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
+    val mixBlendMode: CssMixBlendMode = CssMixBlendMode.Normal,
 )
+
+internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
+    CssMixBlendMode.Normal -> BlendMode.SrcOver
+    CssMixBlendMode.Multiply -> BlendMode.Multiply
+    CssMixBlendMode.Screen -> BlendMode.Screen
+    CssMixBlendMode.Overlay -> BlendMode.Overlay
+    CssMixBlendMode.Darken -> BlendMode.Darken
+    CssMixBlendMode.Lighten -> BlendMode.Lighten
+}
 
 internal data class ReaderTextSlice(
     val layout: TextLayoutResult,
@@ -241,7 +252,12 @@ private sealed class ReaderPaintStep {
 private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?) {
     for (background in page.backgrounds) {
         if (background.paintGroupId != groupId) continue
-        background.color?.let { drawRect(it, background.rect.topLeft, background.rect.size) }
+        background.color?.let {
+            drawRect(
+                it, background.rect.topLeft, background.rect.size,
+                blendMode = background.mixBlendMode.toPaintBlendMode(),
+            )
+        }
         background.image?.let { drawReaderBackgroundImage(it, background.rect) }
         background.gradient?.let { drawReaderGradient(it, background.rect) }
     }

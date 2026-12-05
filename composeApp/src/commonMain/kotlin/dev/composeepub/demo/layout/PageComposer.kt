@@ -40,6 +40,8 @@ internal class PageBand(
     val padding: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
     val margin: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
     val backdropFilters: List<CssFilter> = emptyList(),
+    val mixBlendMode: dev.composeepub.demo.css.CssMixBlendMode =
+        dev.composeepub.demo.css.CssMixBlendMode.Normal,
 ) {
     var container: RetainedContainer? = null
     /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
@@ -54,7 +56,9 @@ internal class PageBand(
 /** 作者块背景：纯色与渐变可叠加，渐变绘制在颜色之上。 */
 private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
     if (visibility != CssVisibility.Visible || (backgroundColor == null && backgroundGradient == null)) return null
-    return ReaderBackground(backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient)
+    return ReaderBackground(
+        backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient, mixBlendMode = mixBlendMode,
+    )
 }
 
 private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false) {
@@ -1155,7 +1159,7 @@ internal class PageComposer(
             if (band.color == null && band.gradient == null && band.backgroundImage == null) null
             else ReaderBackground(
                 band.color, band.rect(range), band.gradient, band.backgroundImage,
-                band.ownerGroupId, range.order,
+                band.ownerGroupId, range.order, band.mixBlendMode,
             )
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
