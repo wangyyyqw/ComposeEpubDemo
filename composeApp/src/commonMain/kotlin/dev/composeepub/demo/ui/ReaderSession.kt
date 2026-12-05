@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
@@ -129,11 +130,29 @@ internal class ReaderSession(
         private set
     val currentChapterIndex: Int get() = chapterIndex
     val chapterCount: Int get() = book.chapters.size
+    /** 当前已提交页在本章 Session 实际页序中的一基序号；加载中不显示估算值。 */
+    val currentChapterPageNumber: Int? get() = currentPage?.let { pageIndex + 1 }
+    val currentChapterTitle: String
+        get() = book.chapters.getOrNull(chapterIndex)?.title?.takeIf(String::isNotBlank) ?: "第 ${chapterIndex + 1} 章"
     val toc: List<EpubTocEntry> get() = book.toc
     val activeTocPath: List<Int>? get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.tocIndex?.activePath(currentCfi)
     /** 最近已提交位置的全书比例，分页和未完成导航不会改写这个值。 */
     var readingPercent: Double? by mutableStateOf(null)
         private set
+
+    /** 将配置映射到当前稳定会话值；进度只读真实 readingPercent，不推算章节权重。 */
+    fun cornerValue(content: ReaderCornerContent): String? {
+        if (currentPage == null) return null
+        return when (content) {
+            ReaderCornerContent.Hidden -> null
+            ReaderCornerContent.ChapterTitle -> currentChapterTitle
+            ReaderCornerContent.BookTitle -> title
+            ReaderCornerContent.ChapterPage -> currentChapterPageNumber?.let { "第 $it 页" }
+            ReaderCornerContent.Progress -> readingPercent
+                ?.takeIf { it.isFinite() && it in 0.0..1.0 }
+                ?.let { "${(it * 100).roundToInt()}%" }
+        }
+    }
 
     val currentPage: ReaderPage? get() = if (positionReady && scope.coroutineContext[Job]?.isActive != false) {
         pages(chapterIndex)?.getOrNull(pageIndex)

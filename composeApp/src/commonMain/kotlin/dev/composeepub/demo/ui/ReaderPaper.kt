@@ -5,12 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -53,15 +60,29 @@ import dev.composeepub.demo.layout.drawReaderPage
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
 
-/** 输入已是安全区及纸外框内部尺寸；四侧正文边距仅在这里各扣一次。 */
-internal fun readerPaperGeometry(size: IntSize, density: Float, margins: ReaderContentMargins): ReaderPaperGeometry =
-    ReaderPaperGeometry(
+/** 输入已是安全区及纸外框内部尺寸；正文边距与启用的页眉页脚间距在这里统一扣除。 */
+internal fun readerPaperGeometry(
+    size: IntSize,
+    density: Float,
+    margins: ReaderContentMargins,
+    cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
+): ReaderPaperGeometry {
+    val headerSpace = if (cornerInfo.hasHeader) ReaderHeaderHeightCssPx + ReaderHeaderGapCssPx else 0f
+    val footerSpace = if (cornerInfo.hasFooter) ReaderFooterHeightCssPx + ReaderFooterGapCssPx else 0f
+    return ReaderPaperGeometry(
         IntSize(
             (size.width / density - margins.left - margins.right).toInt().coerceAtLeast(0),
-            (size.height / density - margins.top - margins.bottom).toInt().coerceAtLeast(0),
+            (size.height / density - margins.top - margins.bottom - headerSpace - footerSpace)
+                .toInt().coerceAtLeast(0),
         ),
-        Offset(margins.left * density, margins.top * density),
+        Offset(margins.left * density, (margins.top + headerSpace) * density),
     )
+}
+
+private const val ReaderHeaderHeightCssPx = 20f
+private const val ReaderHeaderGapCssPx = 16f
+private const val ReaderFooterHeightCssPx = 20f
+private const val ReaderFooterGapCssPx = 14f
 
 internal data class ReaderPaperInteraction(val onOpenMenu: () -> Unit, val enabled: Boolean)
 
@@ -79,7 +100,7 @@ internal fun ReaderPaper(
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
-    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins)
+    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins, preferences.cornerInfo)
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
         preferences.readerStyle()
     }
@@ -91,17 +112,81 @@ internal fun ReaderPaper(
     val paperModifier = modifier.onSizeChanged { paperSize = it }
         .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext) { menuCallback.value() }
     val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
-    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette)
+    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins)
 }
 
 @Composable
-private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, modifier: Modifier, palette: ReaderPaintPalette) {
+private fun PaperContent(
+    reader: ReaderSession,
+    turn: PageTurn,
+    inset: Offset,
+    modifier: Modifier,
+    palette: ReaderPaintPalette,
+    cornerInfo: ReaderCornerInfo,
+    margins: ReaderContentMargins,
+) {
     Box(
         modifier.fillMaxSize().background(palette.background).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         ReaderPageCanvas(reader, turn, inset, palette)
         ReaderStatus(reader, turn)
+        ReaderCornerOverlay(reader, cornerInfo, palette, margins)
     }
+}
+
+@Composable
+private fun BoxScope.ReaderCornerOverlay(
+    reader: ReaderSession,
+    cornerInfo: ReaderCornerInfo,
+    palette: ReaderPaintPalette,
+    margins: ReaderContentMargins,
+) {
+    if (cornerInfo.hasHeader && reader.currentChapterPageNumber != 1) {
+        ReaderCornerRow(
+            reader.cornerValue(cornerInfo.topLeft),
+            reader.cornerValue(cornerInfo.topRight),
+            palette,
+            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .padding(start = margins.left.dp, end = margins.right.dp)
+                .padding(top = margins.top.dp).height(ReaderHeaderHeightCssPx.dp),
+        )
+    }
+    if (cornerInfo.hasFooter) {
+        ReaderCornerRow(
+            reader.cornerValue(cornerInfo.bottomLeft),
+            reader.cornerValue(cornerInfo.bottomRight),
+            palette,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = margins.left.dp, end = margins.right.dp)
+                .padding(bottom = margins.bottom.dp).height(ReaderFooterHeightCssPx.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReaderCornerRow(
+    left: String?,
+    right: String?,
+    palette: ReaderPaintPalette,
+    modifier: Modifier,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (left == null) Spacer(Modifier.weight(1f)) else ReaderCornerText(left, Modifier.weight(1f), palette)
+        if (right == null) Spacer(Modifier.weight(1f)) else ReaderCornerText(right, Modifier.weight(1f), palette, TextAlign.End)
+    }
+}
+
+@Composable
+private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderPaintPalette, align: TextAlign = TextAlign.Start) {
+    Text(
+        value,
+        modifier,
+        color = palette.text.copy(alpha = 0.78f),
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = align,
+    )
 }
 
 private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean,

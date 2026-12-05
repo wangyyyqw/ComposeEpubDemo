@@ -1,6 +1,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -68,7 +71,51 @@ internal fun ReaderSettingsPanel(
             { draft = draft.copy(volumeKeyPaging = it); onChange(draft) },
             if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
         HorizontalDivider()
+        Text("纸面四角信息", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        for (slot in ReaderCornerSlot.entries) {
+            ReaderCornerChoice(slot, draft.cornerInfo.contentAt(slot), enabled) { content ->
+                draft = draft.copy(cornerInfo = draft.cornerInfo.withContent(slot, content))
+                onChange(draft)
+            }
+        }
+        HorizontalDivider()
         ReaderAppearancePanel(draft.appearance, { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
+    }
+}
+
+@Composable
+private fun ReaderCornerChoice(
+    slot: ReaderCornerSlot,
+    content: ReaderCornerContent,
+    enabled: Boolean,
+    onSelect: (ReaderCornerContent) -> Unit,
+) {
+    var expanded by remember(slot) { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("${slot.label}角")
+        Box {
+            TextButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    contentDescription = "${slot.label}角信息"
+                    stateDescription = "当前：${content.label}"
+                },
+            ) { Text(content.label) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                ReaderCornerContent.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = { expanded = false; onSelect(option) },
+                        enabled = enabled,
+                    )
+                }
+            }
+        }
     }
 }
 

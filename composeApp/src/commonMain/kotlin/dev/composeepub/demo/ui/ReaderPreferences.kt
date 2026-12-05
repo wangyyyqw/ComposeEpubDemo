@@ -20,6 +20,47 @@ internal data class ReaderContentMargins(
     }
 }
 
+/** 阅读纸面四角的可选内容；设备时间和电量不属于本客户端切片。 */
+internal enum class ReaderCornerContent(val label: String, val xmlValue: String) {
+    Hidden("隐藏", "hidden"),
+    ChapterTitle("章节名", "chapter-title"),
+    BookTitle("书名", "book-title"),
+    ChapterPage("章内页码", "chapter-page"),
+    Progress("全书进度", "progress"),
+}
+
+internal enum class ReaderCornerSlot(val label: String, val xmlAttribute: String) {
+    TopLeft("左上", "top-left"),
+    TopRight("右上", "top-right"),
+    BottomLeft("左下", "bottom-left"),
+    BottomRight("右下", "bottom-right"),
+}
+
+/** 每个角独立配置；默认保留章节名、章内页码和全书进度。 */
+internal data class ReaderCornerInfo(
+    val topLeft: ReaderCornerContent = ReaderCornerContent.ChapterTitle,
+    val topRight: ReaderCornerContent = ReaderCornerContent.ChapterPage,
+    val bottomLeft: ReaderCornerContent = ReaderCornerContent.Hidden,
+    val bottomRight: ReaderCornerContent = ReaderCornerContent.Progress,
+) {
+    val hasHeader: Boolean get() = topLeft != ReaderCornerContent.Hidden || topRight != ReaderCornerContent.Hidden
+    val hasFooter: Boolean get() = bottomLeft != ReaderCornerContent.Hidden || bottomRight != ReaderCornerContent.Hidden
+
+    fun contentAt(slot: ReaderCornerSlot): ReaderCornerContent = when (slot) {
+        ReaderCornerSlot.TopLeft -> topLeft
+        ReaderCornerSlot.TopRight -> topRight
+        ReaderCornerSlot.BottomLeft -> bottomLeft
+        ReaderCornerSlot.BottomRight -> bottomRight
+    }
+
+    fun withContent(slot: ReaderCornerSlot, content: ReaderCornerContent): ReaderCornerInfo = when (slot) {
+        ReaderCornerSlot.TopLeft -> copy(topLeft = content)
+        ReaderCornerSlot.TopRight -> copy(topRight = content)
+        ReaderCornerSlot.BottomLeft -> copy(bottomLeft = content)
+        ReaderCornerSlot.BottomRight -> copy(bottomRight = content)
+    }
+}
+
 /** 正文排版的持久设置；作者字号基准与用户目标字号分开传入 CSS。 */
 internal data class ReaderPreferences(
     val fontSizePx: Float = 17f,
@@ -30,6 +71,7 @@ internal data class ReaderPreferences(
     val fullScreenTapNext: Boolean = false,
     val keepScreenOn: Boolean = false,
     val volumeKeyPaging: Boolean = false,
+    val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")

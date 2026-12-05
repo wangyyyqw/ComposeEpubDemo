@@ -43,9 +43,38 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.math.roundToInt
 
 /** 从正式 EPUB 打开和会话入口验证位置提交、重排、预取及取消，不读取会话私有状态。 */
 class ReaderSessionTest {
+    @Test
+    fun `四角阅读值使用当前Session页序和实际全书进度`() = withSession(
+        listOf("<p>${"页序验证文本。".repeat(600)}</p>", "<p>第二章正文。</p>"),
+    ) { reader, _, measurer ->
+        reader.setViewport(IntSize(160, 110), measurer, ReaderPreferences().readerStyle())
+        awaitPage(reader)
+
+        assertEquals("会话测试", reader.cornerValue(ReaderCornerContent.BookTitle))
+        assertEquals("第 1 章", reader.cornerValue(ReaderCornerContent.ChapterTitle))
+        assertEquals("第 1 页", reader.cornerValue(ReaderCornerContent.ChapterPage))
+        assertNull(reader.cornerValue(ReaderCornerContent.Hidden))
+        assertEquals("${(assertNotNull(reader.readingPercent) * 100).roundToInt()}%",
+            reader.cornerValue(ReaderCornerContent.Progress))
+
+        awaitPage(reader, PageTarget(0, 1))
+        reader.commit(PageTarget(0, 1))
+        assertEquals(2, reader.currentChapterPageNumber)
+        assertEquals("第 2 页", reader.cornerValue(ReaderCornerContent.ChapterPage))
+
+        reader.jumpToChapter(1)
+        awaitNavigation(reader)
+        awaitPage(reader)
+        assertEquals("第 2 章", reader.cornerValue(ReaderCornerContent.ChapterTitle))
+        assertEquals("第 1 页", reader.cornerValue(ReaderCornerContent.ChapterPage))
+        assertEquals("${(assertNotNull(reader.readingPercent) * 100).roundToInt()}%",
+            reader.cornerValue(ReaderCornerContent.Progress))
+    }
+
     @Test
     fun `阅读字号行高及四边距重排保留稳定原文CFI比例且不重复保存`() {
         val positions = mutableListOf<String>()
@@ -53,7 +82,7 @@ class ReaderSessionTest {
             onPositionChanged = positions::add) { reader, book, measurer ->
             val initial = ReaderPreferences()
             val paper = IntSize(200, 130)
-            val viewport = readerPaperGeometry(paper, 1f, initial.margins).viewport
+            val viewport = readerPaperGeometry(paper, 1f, initial.margins, initial.cornerInfo).viewport
             reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = initial.fontSizePx))
             awaitPage(reader)
             reader.commit(PageTarget(0, 3))
@@ -62,7 +91,7 @@ class ReaderSessionTest {
             val saved = positions.toList()
             val choices = listOf(ReaderPreferences(24f, 2f, ReaderContentMargins(3f, 6f, 31f, 9f)), initial)
             for (preferences in choices) {
-                val geometry = readerPaperGeometry(paper, 1f, preferences.margins)
+                val geometry = readerPaperGeometry(paper, 1f, preferences.margins, preferences.cornerInfo)
                 val style = CssReaderStyle(fontSize = preferences.fontSizePx, lineHeightMultiplier = preferences.lineHeightMultiplier)
                 reader.setViewport(geometry.viewport, measurer, style)
                 val page = awaitPage(reader)

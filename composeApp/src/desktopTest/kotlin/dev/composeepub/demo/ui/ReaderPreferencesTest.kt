@@ -159,6 +159,54 @@ class ReaderPreferencesTest {
     }
 
     @Test
+    fun `旧v1缺少四角配置读取默认值且不静默改写原文件`() = withDirectory { directory ->
+        val xml = preferencesXml()
+        FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertNull(snapshot.error)
+        assertEquals(ReaderCornerInfo(), snapshot.preferences.cornerInfo)
+        assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+    }
+
+    @Test
+    fun `四角隐藏章节书名页码进度独立配置并完整往返`() = withDirectory { directory ->
+        val cornerInfo = ReaderCornerInfo(
+            topLeft = ReaderCornerContent.Hidden,
+            topRight = ReaderCornerContent.BookTitle,
+            bottomLeft = ReaderCornerContent.ChapterPage,
+            bottomRight = ReaderCornerContent.Progress,
+        )
+        val preferences = ReaderPreferences(cornerInfo = cornerInfo)
+        val store = ReaderPreferencesStore(directory)
+        store.save(preferences)
+        assertEquals(ReaderPreferencesSnapshot(preferences), store.load())
+        assertEquals(ReaderPreferencesSnapshot(preferences), ReaderPreferencesStore(directory).load())
+        val xml = FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() }
+        assertTrue(xml.contains("<corners top-left=\"hidden\" top-right=\"book-title\" bottom-left=\"chapter-page\" bottom-right=\"progress\"/>"))
+        for (content in ReaderCornerContent.entries) {
+            val variant = ReaderPreferences(cornerInfo = ReaderCornerInfo().withContent(ReaderCornerSlot.BottomLeft, content))
+            store.save(variant)
+            assertEquals(ReaderPreferencesSnapshot(variant), ReaderPreferencesStore(directory).load())
+        }
+    }
+
+    @Test
+    fun `四角节点允许缺失单项并对非法内容保留原文件`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        val partial = preferencesXml().replace("/>", "><corners top-left=\"book-title\"/></reader-preferences>")
+        FileSystem.SYSTEM.write(path) { writeUtf8(partial) }
+        assertEquals(ReaderCornerInfo().copy(topLeft = ReaderCornerContent.BookTitle),
+            ReaderPreferencesStore(directory).load().preferences.cornerInfo)
+
+        val invalid = preferencesXml().replace("/>", "><corners top-left=\"clock\"/></reader-preferences>")
+        FileSystem.SYSTEM.write(path) { writeUtf8(invalid) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertEquals(ReaderPreferences(), snapshot.preferences)
+        assertNotNull(snapshot.error)
+        assertEquals(invalid, FileSystem.SYSTEM.read(path) { readUtf8() })
+    }
+
+    @Test
     fun `设备阅读控制持久化且旧配置缺少开关时默认关闭`() = withDirectory { directory ->
         val path = directory / "reader-preferences.xml"
         FileSystem.SYSTEM.write(path) { writeUtf8(preferencesXml()) }

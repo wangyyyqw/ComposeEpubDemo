@@ -73,8 +73,11 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging")
     val attributes = root.attributes().asList().map { it.key }.toSet()
     val unsupportedAttributes = attributes - requiredAttributes - optionalAttributes
+    val children = root.children()
     if (!attributes.containsAll(requiredAttributes) || unsupportedAttributes.isNotEmpty() ||
-        root.children().any { it.normalName() != "appearance" } || root.children().size > 1 || document.text().isNotBlank()) {
+        children.any { it.normalName() !in setOf("appearance", "corners") } || children.size > 2 ||
+        children.count { it.normalName() == "appearance" } > 1 || children.count { it.normalName() == "corners" } > 1 ||
+        document.text().isNotBlank()) {
         throw IOException("阅读设置结构不完整；原文件已保留。")
     }
     return ReaderPreferences(
@@ -83,11 +86,28 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         margins = ReaderContentMargins(root.number("left"), root.number("top"), root.number("right"), root.number("bottom")),
         paragraphSpacingPx = if (root.hasAttr("paragraph-spacing")) root.number("paragraph-spacing")
             else ReaderPreferences.DefaultParagraphSpacing,
-        appearance = root.children().singleOrNull()?.let(::parseAppearance) ?: ReaderAppearance(),
+        appearance = children.firstOrNull { it.normalName() == "appearance" }?.let(::parseAppearance) ?: ReaderAppearance(),
         fullScreenTapNext = root.boolean("full-screen-next"),
         keepScreenOn = root.boolean("keep-screen-on"),
         volumeKeyPaging = root.boolean("volume-key-paging"),
+        cornerInfo = children.firstOrNull { it.normalName() == "corners" }?.let(::parseCornerInfo) ?: ReaderCornerInfo(),
     )
+}
+
+private fun parseCornerInfo(element: Element): ReaderCornerInfo {
+    val expected = ReaderCornerSlot.entries.map { it.xmlAttribute }.toSet()
+    val attributes = element.attributes().asList().map { it.key }.toSet()
+    if (attributes.any { it !in expected } || element.children().isNotEmpty() || element.text().isNotBlank()) {
+        throw IOException("四角信息结构无效；原文件已保留。")
+    }
+    var info = ReaderCornerInfo()
+    for (slot in ReaderCornerSlot.entries) {
+        if (!element.hasAttr(slot.xmlAttribute)) continue
+        val value = ReaderCornerContent.entries.firstOrNull { it.xmlValue == element.attr(slot.xmlAttribute) }
+            ?: throw IOException("阅读设置「${slot.xmlAttribute}」无效；原文件已保留。")
+        info = info.withContent(slot, value)
+    }
+    return info
 }
 
 private fun Element.number(name: String): Float = attr(name).toFloatOrNull()
@@ -127,6 +147,11 @@ private fun Element.color(name: String): UInt {
 
 private fun ReaderPreferences.toXml(): String = buildString {
     append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging">""")
+    append("<corners")
+    for (slot in ReaderCornerSlot.entries) {
+        append(" ${slot.xmlAttribute}=\"${cornerInfo.contentAt(slot).xmlValue}\"")
+    }
+    append("/>")
     append("""<appearance mode="${appearance.mode.name.lowercase()}" theme="${appearance.themeId.xml()}" day="${appearance.dayThemeId.xml()}" night="${appearance.nightThemeId.xml()}">""")
     for (theme in appearance.customThemes) {
         append("""<theme id="${theme.id.xml()}" name="${theme.name.xml()}" background="${theme.background.hex()}" text="${theme.text.hex()}"/>""")

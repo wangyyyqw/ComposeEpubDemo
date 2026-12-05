@@ -59,11 +59,12 @@ class ReaderPaperAppearanceTest {
         val appearance = ReaderAppearance()
         val before = Triple(page.firstCfi, page.endCfi, page.lines.map { it.rect to it.baseline })
         val preferences = ReaderPreferences()
-        val geometry = readerPaperGeometry(IntSize(240, 200), 2f, preferences.margins)
+        val geometry = readerPaperGeometry(IntSize(240, 200), 2f, preferences.margins, preferences.cornerInfo)
         for (systemDark in listOf(false, true, false)) {
             val paint = prepareReaderPagePaint(page, appearance.resolve(systemDark).palette)
             assertEquals(before, Triple(page.firstCfi, page.endCfi, page.lines.map { it.rect to it.baseline }))
-            assertEquals(geometry, readerPaperGeometry(IntSize(240, 200), 2f, preferences.copy(appearance = appearance).margins))
+            val changed = preferences.copy(appearance = appearance)
+            assertEquals(geometry, readerPaperGeometry(IntSize(240, 200), 2f, changed.margins, changed.cornerInfo))
             assertEquals(page.lines.first().textLayout.getBoundingBox(0), paint.layoutFor(page.lines.first().textLayout).getBoundingBox(0))
         }
     }
