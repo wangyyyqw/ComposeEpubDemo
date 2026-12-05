@@ -2,7 +2,6 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,15 +60,16 @@ import dev.composeepub.demo.layout.drawReaderPage
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
 
-/** 输入已是安全区及纸外框内部尺寸；正文边距与启用的页眉页脚间距在这里统一扣除。 */
+/** 输入已扣除稳定安全区；页眉、页脚和设备状态只在这里预留一次高度。 */
 internal fun readerPaperGeometry(
     size: IntSize,
     density: Float,
     margins: ReaderContentMargins,
     cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
+    showDeviceStatus: Boolean = false,
 ): ReaderPaperGeometry {
     val headerSpace = if (cornerInfo.hasHeader) ReaderHeaderHeightCssPx + ReaderHeaderGapCssPx else 0f
-    val footerSpace = if (cornerInfo.hasFooter) ReaderFooterHeightCssPx + ReaderFooterGapCssPx else 0f
+    val footerSpace = if (cornerInfo.hasFooter || showDeviceStatus) ReaderFooterHeightCssPx + ReaderFooterGapCssPx else 0f
     return ReaderPaperGeometry(
         IntSize(
             (size.width / density - margins.left - margins.right).toInt().coerceAtLeast(0),
@@ -81,9 +81,9 @@ internal fun readerPaperGeometry(
 }
 
 private const val ReaderHeaderHeightCssPx = 20f
-private const val ReaderHeaderGapCssPx = 16f
+private const val ReaderHeaderGapCssPx = 2f
 private const val ReaderFooterHeightCssPx = 20f
-private const val ReaderFooterGapCssPx = 14f
+private const val ReaderFooterGapCssPx = 4f
 
 internal data class ReaderPaperInteraction(val onOpenMenu: () -> Unit, val enabled: Boolean)
 
@@ -101,7 +101,8 @@ internal fun ReaderPaper(
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
-    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins, preferences.cornerInfo)
+    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins, preferences.cornerInfo,
+        preferences.showDeviceStatus)
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
         preferences.readerStyle()
     }
@@ -127,6 +128,7 @@ internal fun ReaderPaper(
         .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, tapHandler) { menuCallback.value() }
     val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
     PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins,
+        preferences.showDeviceStatus,
         visiblePopup, footnotes::dismiss)
 }
 
@@ -139,15 +141,16 @@ private fun PaperContent(
     palette: ReaderPaintPalette,
     cornerInfo: ReaderCornerInfo,
     margins: ReaderContentMargins,
+    showDeviceStatus: Boolean,
     footnotePopup: ReaderFootnotePopup?,
     onCloseFootnote: () -> Unit,
 ) {
     Box(
-        modifier.fillMaxSize().background(palette.background).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier.fillMaxSize().background(palette.background),
     ) {
         ReaderPageCanvas(reader, turn, inset, palette)
         ReaderStatus(reader, turn)
-        ReaderCornerOverlay(reader, cornerInfo, palette, margins)
+        ReaderCornerOverlay(reader, cornerInfo, palette, margins, showDeviceStatus)
         footnotePopup?.let { popup ->
             popup.resolved.footnote?.let { footnote -> ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote) }
         }
@@ -160,26 +163,27 @@ private fun BoxScope.ReaderCornerOverlay(
     cornerInfo: ReaderCornerInfo,
     palette: ReaderPaintPalette,
     margins: ReaderContentMargins,
+    showDeviceStatus: Boolean,
 ) {
-    if (cornerInfo.hasHeader && reader.currentChapterPageNumber != 1) {
+    if (cornerInfo.hasHeader) {
         ReaderCornerRow(
-            reader.cornerValue(cornerInfo.topLeft),
-            reader.cornerValue(cornerInfo.topRight),
+            reader.paperCornerValue(cornerInfo.topLeft),
+            reader.paperCornerValue(cornerInfo.topRight),
             palette,
             Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .padding(start = margins.left.dp, end = margins.right.dp)
                 .padding(top = margins.top.dp).height(ReaderHeaderHeightCssPx.dp),
         )
     }
-    if (cornerInfo.hasFooter) {
-        ReaderCornerRow(
-            reader.cornerValue(cornerInfo.bottomLeft),
-            reader.cornerValue(cornerInfo.bottomRight),
-            palette,
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+    if (cornerInfo.hasFooter || showDeviceStatus) {
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(start = margins.left.dp, end = margins.right.dp)
                 .padding(bottom = margins.bottom.dp).height(ReaderFooterHeightCssPx.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically) {
+            if (showDeviceStatus) ReaderDeviceStatusLine(rememberReaderDeviceStatus(), palette.text.copy(alpha = .66f))
+            ReaderCornerRow(reader.paperCornerValue(cornerInfo.bottomLeft), reader.paperCornerValue(cornerInfo.bottomRight),
+                palette, Modifier.weight(1f).padding(start = if (showDeviceStatus) 8.dp else 0.dp))
+        }
     }
 }
 
@@ -192,7 +196,7 @@ private fun ReaderCornerRow(
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (left == null) Spacer(Modifier.weight(1f)) else ReaderCornerText(left, Modifier.weight(1f), palette)
-        if (right == null) Spacer(Modifier.weight(1f)) else ReaderCornerText(right, Modifier.weight(1f), palette, TextAlign.End)
+        if (right != null) ReaderCornerText(right, Modifier.padding(start = 8.dp), palette, TextAlign.End)
     }
 }
 
@@ -201,7 +205,7 @@ private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderP
     Text(
         value,
         modifier,
-        color = palette.text.copy(alpha = 0.78f),
+        color = palette.text.copy(alpha = 0.66f),
         style = MaterialTheme.typography.labelSmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

@@ -8,11 +8,11 @@ import kotlin.test.assertTrue
 
 class ReaderAppearanceTest {
     @Test
-    fun `冻结默认跟随系统并保持内置色值和排序`() {
+    fun `新默认白天白纸并保持内置色值和排序`() {
         val appearance = ReaderAppearance()
-        assertEquals(ReaderColorMode.System, appearance.mode)
+        assertEquals(ReaderColorMode.Light, appearance.mode)
         assertEquals("white", appearance.resolve(false).id)
-        assertEquals("black", appearance.resolve(true).id)
+        assertEquals("white", appearance.resolve(true).id)
         assertEquals(listOf("white", "sepia", "pink", "green", "paper", "bamboo", "mist"), ReaderColorThemes.day.map { it.id })
         assertEquals(listOf("black", "warm", "inkblue", "moss", "plum"), ReaderColorThemes.night.map { it.id })
         assertEquals(0xFFFDF2E3u, ReaderColorThemes.day[1].background)
@@ -23,7 +23,7 @@ class ReaderAppearanceTest {
 
     @Test
     fun `同亮度保留系统模式跨亮度切换且日夜分别记忆`() {
-        val appearance = ReaderAppearance().select("sepia", false)
+        val appearance = ReaderAppearance(mode = ReaderColorMode.System).select("sepia", false)
         assertEquals(ReaderColorMode.System, appearance.mode)
         assertEquals("black", appearance.resolve(true).id)
         val night = appearance.select("warm", false)
@@ -69,7 +69,7 @@ class ReaderAppearanceTest {
         val appearance = ReaderAppearance().select("warm", false)
         val preferences = ReaderPreferences(fontSizePx = 24f, paragraphSpacingPx = 20f, appearance = appearance)
         assertEquals(ReaderPreferences(appearance = appearance), preferences.resetTypography())
-        val system = preferences.copy(appearance = ReaderAppearance())
+        val system = preferences.copy(appearance = ReaderAppearance(mode = ReaderColorMode.System))
         assertEquals(preferences.readerStyle(), system.readerStyle())
         assertEquals(preferences.margins, system.margins)
         val day = system.appearance.resolve(false).materialColors()

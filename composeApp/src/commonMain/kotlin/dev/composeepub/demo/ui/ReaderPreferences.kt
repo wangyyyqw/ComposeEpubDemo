@@ -2,10 +2,10 @@ package dev.composeepub.demo.ui
 
 /** 纸面内部的正文边距，单位为 CSS px；不包含安全区、纸外框或页眉页脚。 */
 internal data class ReaderContentMargins(
-    val left: Float = 20f,
-    val top: Float = 16f,
-    val right: Float = 20f,
-    val bottom: Float = 16f,
+    val left: Float = 10f,
+    val top: Float = 8f,
+    val right: Float = 10f,
+    val bottom: Float = 8f,
 ) {
     init {
         left.requireWithin(HorizontalRange, "左边距")
@@ -20,7 +20,7 @@ internal data class ReaderContentMargins(
     }
 }
 
-/** 阅读纸面四角的可选内容；设备时间和电量不属于本客户端切片。 */
+/** 阅读纸面四角的可选内容；设备状态由独立偏好控制，不混入会话数据。 */
 internal enum class ReaderCornerContent(val label: String, val xmlValue: String) {
     Hidden("隐藏", "hidden"),
     ChapterTitle("章节名", "chapter-title"),
@@ -63,7 +63,7 @@ internal data class ReaderCornerInfo(
 
 /** 正文排版的持久设置；作者字号基准与用户目标字号分开传入 CSS。 */
 internal data class ReaderPreferences(
-    val fontSizePx: Float = 17f,
+    val fontSizePx: Float = 20f,
     val lineHeightMultiplier: Float = 1.6f,
     val margins: ReaderContentMargins = ReaderContentMargins(),
     val paragraphSpacingPx: Float = DefaultParagraphSpacing,
@@ -72,6 +72,7 @@ internal data class ReaderPreferences(
     val keepScreenOn: Boolean = false,
     val volumeKeyPaging: Boolean = false,
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
+    val showDeviceStatus: Boolean = true,
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")
@@ -86,7 +87,7 @@ internal data class ReaderPreferences(
         val LineHeightRange = 1.2f..3f
     }
 
-    fun resetTypography(): ReaderPreferences = copy(fontSizePx = 17f, lineHeightMultiplier = 1.6f,
+    fun resetTypography(): ReaderPreferences = copy(fontSizePx = 20f, lineHeightMultiplier = 1.6f,
         margins = ReaderContentMargins(), paragraphSpacingPx = DefaultParagraphSpacing)
 }
 

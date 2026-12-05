@@ -17,6 +17,8 @@ internal class ReaderMenuState(entries: List<EpubTocEntry>) {
     private val branches = rows.filter { it.entry.children.isNotEmpty() }.mapTo(mutableSetOf()) { it.path }
     var layer by mutableStateOf(ReaderMenuLayer.Reading)
         private set
+    var settingsSection by mutableStateOf(ReaderSettingsSection.Typography)
+        private set
     var expanded by mutableStateOf<Set<List<Int>>>(emptySet())
         private set
     var locateVersion by mutableIntStateOf(0)
@@ -32,8 +34,13 @@ internal class ReaderMenuState(entries: List<EpubTocEntry>) {
 
     fun open() { layer = ReaderMenuLayer.Menu }
 
-    fun showSettings() {
+    fun showSettings() = openSettings(ReaderSettingsSection.Controls)
+    fun showTheme() = openSettings(ReaderSettingsSection.Theme)
+    fun showTypography() = openSettings(ReaderSettingsSection.Typography)
+
+    private fun openSettings(section: ReaderSettingsSection) {
         seekPreview = null
+        settingsSection = section
         layer = ReaderMenuLayer.Settings
     }
 

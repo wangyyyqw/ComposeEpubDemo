@@ -1,27 +1,40 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -31,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -38,17 +54,25 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.navigation.ReaderTocRow
-import dev.composeepub.demo.navigation.readerTocRows
-import kotlin.math.roundToInt
+
+private val MenuBlue = Color(0xFF1260E8)
+private val ReaderMenuColors = lightColorScheme(
+    primary = MenuBlue, onPrimary = Color.White,
+    background = Color.White, surface = Color.White, surfaceTint = Color.White, onSurface = Color(0xFF303030),
+    onSurfaceVariant = Color(0xFF686868), outlineVariant = Color(0xFFE5E5E8),
+)
 
 private data class ReaderMenuActions(
     val navigate: (ReaderNavigationTarget) -> Unit,
@@ -79,6 +103,8 @@ internal fun ReadingScreenWithMenu(
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
     val focus = remember(reader) { FocusRequester() }
     val actions = menuActions(reader, menu, turn, leave, search)
+    val appearance = settings.preferences.appearance.resolve(isSystemInDarkTheme())
+    ReaderSystemBars(menu.layer != ReaderMenuLayer.Reading, darkIcons = !appearance.isDark)
     onBack?.invoke(true, actions.back)
     LaunchedEffect(reader.navigationVersion) { turn.reset() }
     LaunchedEffect(reader.navigationState, menu.navigationPending) { menu.settleNavigation(reader.navigationState) }
@@ -87,7 +113,7 @@ internal fun ReadingScreenWithMenu(
         if (menu.layer != ReaderMenuLayer.Search) search?.dismiss()
     }
     Box(
-        Modifier.widthIn(max = 744.dp).fillMaxSize().padding(12.dp)
+        Modifier.fillMaxSize().background(appearance.palette.background).windowInsetsPadding(readerStableInsets())
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) { actions.back(); true }
@@ -126,69 +152,124 @@ private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: Page
 private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, settings: ReaderSettingsUi,
     bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
     if (menu.layer != ReaderMenuLayer.Reading) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)).clickable(onClick = actions.back))
-        when (menu.layer) {
-            ReaderMenuLayer.Menu -> Box(Modifier.fillMaxSize().semantics { paneTitle = "阅读菜单" }) {
-                MenuHeader(reader.title, actions, Modifier.align(Alignment.TopCenter))
-                MenuControls(reader, menu, actions, Modifier.align(Alignment.BottomCenter), bookmarks, search)
+        Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() },
+            indication = null, onClick = actions.back).semantics { contentDescription = "关闭阅读菜单" })
+        MaterialTheme(colorScheme = ReaderMenuColors) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                if (menu.layer == ReaderMenuLayer.Menu) {
+                    MenuControls(reader, menu, actions, settings,
+                        Modifier.align(Alignment.BottomCenter)
+                            .heightIn(min = (maxHeight * .25f).coerceIn(192.dp, 280.dp).coerceAtMost(maxHeight), max = maxHeight),
+                        bookmarks, search)
+                } else Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.75f).imePadding(),
+                    color = Color.White, tonalElevation = 0.dp) {
+                    when (menu.layer) {
+                        ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions, bookmarks != null)
+                        ReaderMenuLayer.Settings -> ReaderSettings(settings, menu.settingsSection, actions.back)
+                        ReaderMenuLayer.Bookmarks -> bookmarks?.let { ReaderBookmarks(it, reader, actions) }
+                        ReaderMenuLayer.Search -> search?.let { ReaderSearch(it, reader, actions) }
+                        ReaderMenuLayer.Menu, ReaderMenuLayer.Reading -> Unit
+                    }
+                }
             }
-            ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions, bookmarks != null)
-            ReaderMenuLayer.Settings -> ReaderSettings(settings, actions.back)
-            ReaderMenuLayer.Bookmarks -> bookmarks?.let { ReaderBookmarks(it, reader, actions) }
-            ReaderMenuLayer.Search -> search?.let { ReaderSearch(it, reader, actions) }
-            ReaderMenuLayer.Reading -> Unit
         }
     }
     if (reader.navigationState is ReaderNavigationState.Loading) NavigationLoading(actions.cancelNavigation)
 }
 
 @Composable
-private fun MenuHeader(title: String, actions: ReaderMenuActions, modifier: Modifier) {
-    Surface(modifier.fillMaxWidth().blockPanelTaps(), tonalElevation = 3.dp) {
-        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = actions.leave) { Text("返回书架") }
-            Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = actions.back) { Text("关闭") }
-        }
+private fun MenuHeader(reader: ReaderSession, actions: ReaderMenuActions, menu: ReaderMenuState,
+    settings: ReaderSettingsUi, bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = settings.preferences.appearance.resolve(systemDark).isDark
+    val marked = bookmarks?.currentPageBookmarks?.isNotEmpty() == true
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        ReaderMenuIcon(ReaderMenuIcons.Back, "返回书架", actions.leave)
+        Text(reader.title, Modifier.weight(1f).padding(end = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium)
+        ReaderMenuIcon(if (dark) ReaderMenuIcons.Sun else ReaderMenuIcons.Moon,
+            if (dark) "切换日间" else "切换夜间", {
+                settings.onChange(settings.preferences.copy(appearance = settings.preferences.appearance.toggleNight(systemDark)))
+            }, enabled = !settings.saving)
+        ReaderMenuIcon(if (marked) ReaderMenuIcons.BookmarkAdded else ReaderMenuIcons.Bookmark,
+            if (marked) "取消本页书签" else "添加本页书签", { bookmarks?.toggleCurrentPage() },
+            enabled = bookmarks?.canToggle == true, active = marked)
+        ReaderMenuIcon(ReaderMenuIcons.Search, "搜索", menu::showSearch, enabled = search != null)
     }
 }
 
 @Composable
-private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions, modifier: Modifier,
+private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions,
+    settings: ReaderSettingsUi, modifier: Modifier,
     bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
-    val rows = remember(reader) { readerTocRows(reader.toc) }
-    val title = rows.firstOrNull { it.path == reader.activeTocPath }?.entry?.title ?: "第 ${reader.currentChapterIndex + 1} 章"
-    val percent = reader.readingPercent.takeIf { it.isValidReadingPercent() }
-    Surface(modifier.fillMaxWidth().blockPanelTaps(), tonalElevation = 3.dp) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Surface(modifier.fillMaxWidth().blockPanelTaps().semantics { paneTitle = "阅读菜单" },
+        color = Color.White, tonalElevation = 0.dp) {
+        Column(verticalArrangement = Arrangement.SpaceBetween) {
+            MenuHeader(reader, actions, menu, settings, bookmarks, search)
+            HorizontalDivider()
             NavigationFailure(reader.navigationState, actions)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium)
-                Text(percentLabel(menu.seekPreview ?: percent), Modifier.padding(start = 12.dp),
-                    style = MaterialTheme.typography.labelLarge)
+            MenuProgress(reader, menu, actions)
+            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+                ReaderMenuAction("目录", ReaderMenuIcons.Contents, { menu.showContents(reader.activeTocPath) }, Modifier.weight(1f))
+                ReaderMenuAction("主题", ReaderMenuIcons.Theme, menu::showTheme, Modifier.weight(1f))
+                ReaderMenuAction("排版", ReaderMenuIcons.Typography, menu::showTypography, Modifier.weight(1f))
+                ReaderMenuAction("设置", ReaderMenuIcons.Settings, menu::showSettings, Modifier.weight(1f))
             }
-            Slider(
-                value = (menu.seekPreview ?: percent ?: 0.0).toFloat(),
-                onValueChange = { menu.previewSeek(it.toDouble()) },
-                onValueChangeFinished = { menu.finishSeek(reader.readingPercent) { actions.navigate(ReaderNavigationTarget.Progress(it)) } },
-                enabled = percent != null,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex - 1)) },
-                    enabled = reader.currentChapterIndex > 0) { Text("上一章") }
-                TextButton(onClick = { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex + 1)) },
-                    enabled = reader.currentChapterIndex + 1 < reader.chapterCount) { Text("下一章") }
+            settings.error?.let { ReaderNotice(it, Modifier.fillMaxWidth().padding(12.dp)) }
+            bookmarks?.error?.let { message ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = bookmarks::retry, enabled = !bookmarks.busy) { Text("重试") }
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { menu.showContents(reader.activeTocPath) }) { Text("目录") }
-                TextButton(onClick = menu::showBookmarks, enabled = bookmarks != null) { Text("书签") }
-                TextButton(onClick = menu::showSearch, enabled = search != null) { Text("搜索") }
-                TextButton(onClick = menu::showSettings) { Text("排版") }
-            }
-            bookmarks?.let { BookmarkControls(it) }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MenuProgress(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions) {
+    val percent = reader.readingPercent.takeIf { it.isValidReadingPercent() }
+    val value = (menu.seekPreview ?: percent ?: 0.0).toFloat()
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ReaderMenuIcon(ReaderMenuIcons.PreviousChapter, "上一章",
+            { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex - 1)) }, reader.currentChapterIndex > 0)
+        Slider(value = value, onValueChange = { menu.previewSeek(it.toDouble()) },
+            onValueChangeFinished = { menu.finishSeek(reader.readingPercent) { actions.navigate(ReaderNavigationTarget.Progress(it)) } },
+            enabled = percent != null,
+            modifier = Modifier.weight(1f).semantics {
+                contentDescription = "全书阅读进度"
+                stateDescription = readerProgressLabel(menu.seekPreview ?: percent) ?: "进度暂不可用"
+            },
+            thumb = { Box(Modifier.size(18.dp).background(if (percent != null) MenuBlue else Color.Gray, CircleShape)) },
+            track = {
+                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    drawLine(Color(0xFFE5E5EB), Offset(0f, center.y), Offset(size.width, center.y), size.height, StrokeCap.Round)
+                    if (value > 0f) drawLine(MenuBlue, Offset(0f, center.y), Offset(size.width * value, center.y), size.height, StrokeCap.Round)
+                }
+            })
+        ReaderMenuIcon(ReaderMenuIcons.NextChapter, "下一章",
+            { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex + 1)) }, reader.currentChapterIndex + 1 < reader.chapterCount)
+    }
+}
+
+@Composable
+private fun ReaderMenuIcon(icon: ImageVector, label: String, action: () -> Unit, enabled: Boolean = true, active: Boolean = false) {
+    IconButton(onClick = action, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        Icon(icon, label, Modifier.size(23.dp), tint = when {
+            !enabled -> Color(0xFFB5B5B5)
+            active -> MenuBlue
+            else -> MaterialTheme.colorScheme.onSurface
+        })
+    }
+}
+
+@Composable
+private fun ReaderMenuAction(label: String, icon: ImageVector, action: () -> Unit, modifier: Modifier) {
+    Row(modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = action),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(23.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
     }
 }
 
@@ -225,6 +306,7 @@ private fun BookmarkControls(controller: ReaderBookmarkController) {
 private fun ReaderBookmarks(controller: ReaderBookmarkController, reader: ReaderSession, actions: ReaderMenuActions) {
     Column(Modifier.fillMaxSize().blockPanelTaps()) {
         NavigationFailure(reader.navigationState, actions)
+        BookmarkControls(controller)
         ReaderBookmarkPanel(controller.state,
             ReaderBookmarkPanelActions(
                 select = { actions.navigate(ReaderNavigationTarget.Cfi(it.cfi)) },
@@ -236,16 +318,16 @@ private fun ReaderBookmarks(controller: ReaderBookmarkController, reader: Reader
 }
 
 @Composable
-private fun ReaderSettings(settings: ReaderSettingsUi, back: () -> Unit) {
-    Surface(Modifier.fillMaxSize().blockPanelTaps().semantics { paneTitle = "排版设置" }, tonalElevation = 3.dp) {
+private fun ReaderSettings(settings: ReaderSettingsUi, section: ReaderSettingsSection, back: () -> Unit) {
+    Surface(Modifier.fillMaxSize().blockPanelTaps().semantics { paneTitle = section.label }, tonalElevation = 0.dp) {
         Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (settings.saving) ReaderNotice("正在保存排版…", Modifier.weight(1f))
-                else Box(Modifier.weight(1f))
+                Text(section.label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                if (settings.saving) ReaderNotice("正在保存…")
                 TextButton(onClick = back) { Text("返回菜单") }
             }
             ReaderSettingsPanel(settings.preferences, settings.onChange, Modifier.weight(1f),
-                enabled = !settings.saving, error = settings.error)
+                enabled = !settings.saving, error = settings.error, section = section)
         }
     }
 }
@@ -328,7 +410,5 @@ private fun NavigationLoading(cancel: () -> Unit) {
         }
     }
 }
-
-private fun percentLabel(value: Double?): String = if (value.isValidReadingPercent()) "${(checkNotNull(value) * 100).roundToInt()}%" else "进度不可用"
 
 private fun Modifier.blockPanelTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }

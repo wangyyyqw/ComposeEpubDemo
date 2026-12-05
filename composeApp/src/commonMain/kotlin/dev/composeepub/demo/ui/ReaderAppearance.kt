@@ -38,9 +38,9 @@ internal object ReaderColorThemes {
     val all = day + night
 }
 
-/** 冻结原版默认：跟随系统，日间白、夜间纯黑；日夜各记住最近选择。 */
+/** 新安装默认白天白纸；已保存的系统模式和日夜各自主题仍按原选择恢复。 */
 internal data class ReaderAppearance(
-    val mode: ReaderColorMode = ReaderColorMode.System,
+    val mode: ReaderColorMode = ReaderColorMode.Light,
     val themeId: String = "white",
     val dayThemeId: String = "white",
     val nightThemeId: String = "black",
@@ -69,6 +69,13 @@ internal data class ReaderAppearance(
             else if (theme.isDark) ReaderColorMode.Dark else ReaderColorMode.Light
         return copy(mode = nextMode, themeId = id,
             dayThemeId = if (theme.isDark) dayThemeId else id, nightThemeId = if (theme.isDark) id else nightThemeId)
+    }
+
+    /** 快捷日夜切换保留日夜各自的自定义主题，不改排版或跟随系统之外的偏好。 */
+    fun toggleNight(systemDark: Boolean): ReaderAppearance {
+        val dark = !resolve(systemDark).isDark
+        return copy(mode = if (dark) ReaderColorMode.Dark else ReaderColorMode.Light,
+            themeId = if (dark) nightThemeId else dayThemeId)
     }
 
     fun saveCustom(theme: ReaderColorTheme, systemDark: Boolean): ReaderAppearance {

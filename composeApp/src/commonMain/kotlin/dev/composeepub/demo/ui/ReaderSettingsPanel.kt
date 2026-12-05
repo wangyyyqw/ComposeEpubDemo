@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+internal enum class ReaderSettingsSection(val label: String) { Theme("主题"), Typography("排版"), Controls("设置") }
+
 /** 滑动时只更新面板草稿，结束后回调真实设置；保存期间由宿主禁用，成功后再重排。 */
 @Composable
 internal fun ReaderSettingsPanel(
@@ -42,44 +44,55 @@ internal fun ReaderSettingsPanel(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     error: String? = null,
+    section: ReaderSettingsSection = ReaderSettingsSection.Typography,
 ) {
     var draft by remember(preferences) { mutableStateOf(preferences) }
     LaunchedEffect(preferences, enabled, error) { if (enabled) draft = preferences }
     val commit = { onChange(draft) }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("排版设置", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        ReaderSettingSlider(SettingSlider("字号", draft.fontSizePx, ReaderPreferences.FontSizeRange, 19, "px"),
-            { draft = draft.copy(fontSizePx = it) }, commit, enabled)
-        ReaderSettingSlider(SettingSlider("行高", draft.lineHeightMultiplier, ReaderPreferences.LineHeightRange, 17, "倍"),
-            { draft = draft.copy(lineHeightMultiplier = it) }, commit, enabled)
-        ReaderSettingSlider(SettingSlider("段距", draft.paragraphSpacingPx, ReaderPreferences.ParagraphSpacingRange, 39, "px"),
-            { draft = draft.copy(paragraphSpacingPx = it) }, commit, enabled)
-        HorizontalDivider()
-        Text("正文边距", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        ReaderMarginSliders(draft, { draft = it }, commit, enabled)
-        TextButton(onClick = { draft = draft.resetTypography(); onChange(draft) }, enabled = enabled) { Text("恢复默认排版") }
-        HorizontalDivider()
-        Text("阅读控制", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        ReaderPreferenceToggle("全屏点击下一页", draft.fullScreenTapNext, enabled,
-            { draft = draft.copy(fullScreenTapNext = it); onChange(draft) })
-        ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
-            { draft = draft.copy(keepScreenOn = it); onChange(draft) },
-            if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
-        ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,
-            { draft = draft.copy(volumeKeyPaging = it); onChange(draft) },
-            if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
-        HorizontalDivider()
-        Text("纸面四角信息", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        for (slot in ReaderCornerSlot.entries) {
-            ReaderCornerChoice(slot, draft.cornerInfo.contentAt(slot), enabled) { content ->
-                draft = draft.copy(cornerInfo = draft.cornerInfo.withContent(slot, content))
-                onChange(draft)
-            }
+        when (section) {
+            ReaderSettingsSection.Typography -> ReaderTypographySettings(draft, { draft = it }, commit, enabled)
+            ReaderSettingsSection.Controls -> ReaderControlSettings(draft, { draft = it; onChange(it) }, enabled)
+            ReaderSettingsSection.Theme -> ReaderAppearancePanel(draft.appearance,
+                { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
         }
-        HorizontalDivider()
-        ReaderAppearancePanel(draft.appearance, { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
+    }
+}
+
+@Composable
+private fun ReaderTypographySettings(draft: ReaderPreferences, change: (ReaderPreferences) -> Unit,
+    commit: () -> Unit, enabled: Boolean) {
+    ReaderSettingSlider(SettingSlider("字号", draft.fontSizePx, ReaderPreferences.FontSizeRange, 19, "px"),
+        { change(draft.copy(fontSizePx = it)) }, commit, enabled)
+    ReaderSettingSlider(SettingSlider("行高", draft.lineHeightMultiplier, ReaderPreferences.LineHeightRange, 17, "倍"),
+        { change(draft.copy(lineHeightMultiplier = it)) }, commit, enabled)
+    ReaderSettingSlider(SettingSlider("段距", draft.paragraphSpacingPx, ReaderPreferences.ParagraphSpacingRange, 39, "px"),
+        { change(draft.copy(paragraphSpacingPx = it)) }, commit, enabled)
+    HorizontalDivider()
+    Text("正文边距", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    ReaderMarginSliders(draft, change, commit, enabled)
+    TextButton(onClick = { change(draft.resetTypography()); commit() }, enabled = enabled) { Text("恢复默认排版") }
+}
+
+@Composable
+private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPreferences) -> Unit, enabled: Boolean) {
+    Text("阅读控制", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    ReaderPreferenceToggle("全屏点击下一页", draft.fullScreenTapNext, enabled,
+        { change(draft.copy(fullScreenTapNext = it)) })
+    ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
+        { change(draft.copy(keepScreenOn = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
+    ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,
+        { change(draft.copy(volumeKeyPaging = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
+    HorizontalDivider()
+    ReaderPreferenceToggle("时间与设备电量", draft.showDeviceStatus, enabled,
+        { change(draft.copy(showDeviceStatus = it)) }, "显示真实设备状态；无法取得电量时仅显示时间")
+    Text("纸面四角信息", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    for (slot in ReaderCornerSlot.entries) {
+        ReaderCornerChoice(slot, draft.cornerInfo.contentAt(slot), enabled) { content ->
+            change(draft.copy(cornerInfo = draft.cornerInfo.withContent(slot, content)))
+        }
     }
 }
 

@@ -21,9 +21,9 @@ import okio.SYSTEM
 
 class ReaderPreferencesTest {
     @Test
-    fun `未保存时使用冻结默认值且不创建文件`() = withDirectory { directory ->
+    fun `未保存时使用参考图默认值且不创建文件`() = withDirectory { directory ->
         val snapshot = ReaderPreferencesStore(directory / "new").load()
-        assertEquals(ReaderPreferences(17f, 1.6f, ReaderContentMargins(20f, 16f, 20f, 16f)), snapshot.preferences)
+        assertEquals(ReaderPreferences(20f, 1.6f, ReaderContentMargins(10f, 8f, 10f, 8f)), snapshot.preferences)
         assertNull(snapshot.error)
         assertFalse(FileSystem.SYSTEM.exists(directory / "new"))
     }

@@ -52,7 +52,7 @@ internal fun ReaderAppearancePanel(appearance: ReaderAppearance, onChange: (Read
     }
     ReaderCustomThemeRows(appearance, enabled, { onChange(appearance.select(it.id, systemDark)) },
         { textOnly = false; editing = it }, { onChange(appearance.deleteCustom(it.id, systemDark)) })
-    TextButton({ onChange(appearance.select("white", systemDark)) }, enabled = enabled) { Text("恢复默认配色") }
+    TextButton({ onChange(appearance.select("white", systemDark).copy(mode = ReaderColorMode.Light)) }, enabled = enabled) { Text("恢复默认配色") }
     editing?.let { theme -> ReaderThemeDialog(theme, textOnly, { editing = null }) {
         onChange(appearance.saveCustom(it, systemDark)); editing = null
     } }
@@ -114,13 +114,13 @@ internal fun ReaderColorTheme.materialColors(): ColorScheme {
     val paper = Color(background.toInt())
     val ink = Color(text.toInt())
     return if (isDark) darkColorScheme(
-        primary = Color(0xFFB6CFBD), onPrimary = Color(0xFF203528),
+        primary = Color(0xFF8DB8FF), onPrimary = Color(0xFF002F6C),
         background = paper, onBackground = ink, surface = paper, onSurface = ink,
         surfaceVariant = Color(0xFF333830), onSurfaceVariant = Color(0xFFCFD2C8),
         secondaryContainer = Color(0xFF354B3D), onSecondaryContainer = Color(0xFFD3E8D8),
         outline = Color(0xFF969B91), outlineVariant = Color(0xFF464C43),
     ) else lightColorScheme(
-        primary = Color(0xFF3D5B4B), onPrimary = Color.White,
+        primary = Color(0xFF1260E8), onPrimary = Color.White,
         background = paper, onBackground = ink, surface = paper, onSurface = ink,
         surfaceVariant = Color(0xFFE3E7DC), onSurfaceVariant = Color(0xFF585A50),
         secondaryContainer = Color(0xFFD7E9DB), onSecondaryContainer = Color(0xFF22382B),

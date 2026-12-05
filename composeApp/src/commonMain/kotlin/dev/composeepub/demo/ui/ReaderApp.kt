@@ -92,7 +92,8 @@ fun ReaderApp(
 
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
-            Modifier.fillMaxSize().background(ReaderBackground).windowInsetsPadding(WindowInsets.safeDrawing),
+            Modifier.fillMaxSize().background(ReaderBackground)
+                .then(if (session == null) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (session == null) {

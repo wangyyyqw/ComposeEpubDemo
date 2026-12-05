@@ -70,7 +70,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     }
     if (root.attr("version") != "1") throw IOException("阅读设置版本不受支持；原文件已保留。")
     val requiredAttributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
-    val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging")
+    val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging", "device-status")
     val attributes = root.attributes().asList().map { it.key }.toSet()
     val unsupportedAttributes = attributes - requiredAttributes - optionalAttributes
     val children = root.children()
@@ -91,6 +91,8 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         keepScreenOn = root.boolean("keep-screen-on"),
         volumeKeyPaging = root.boolean("volume-key-paging"),
         cornerInfo = children.firstOrNull { it.normalName() == "corners" }?.let(::parseCornerInfo) ?: ReaderCornerInfo(),
+        // 旧文件未选择设备状态时保持原显示，不覆盖其四角及边距配置。
+        showDeviceStatus = root.boolean("device-status"),
     )
 }
 
@@ -146,7 +148,7 @@ private fun Element.color(name: String): UInt {
 }
 
 private fun ReaderPreferences.toXml(): String = buildString {
-    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging">""")
+    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging" device-status="$showDeviceStatus">""")
     append("<corners")
     for (slot in ReaderCornerSlot.entries) {
         append(" ${slot.xmlAttribute}=\"${cornerInfo.contentAt(slot).xmlValue}\"")
