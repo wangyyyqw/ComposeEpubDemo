@@ -191,7 +191,7 @@ class ReaderSessionTest {
         "img { display: block; break-after: page; width: 24px; height: 36px; }",
     ) { reader, _, measurer ->
         reader.setViewport(IntSize(100, 50), measurer)
-        awaitPage(reader)
+        awaitPage(reader, PageTarget(0, null))
         val pages = chapterPages(reader, 0)
         assertEquals(3, pages.size)
         assertTrue(pages.all { it.firstOffset == 0 && it.endOffset == 0 })
