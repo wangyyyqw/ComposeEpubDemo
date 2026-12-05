@@ -3,7 +3,10 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -14,6 +17,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssClipPath
+import dev.composeepub.demo.css.CssFilter
+import dev.composeepub.demo.css.CssFilterKind
 import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
@@ -60,6 +65,7 @@ internal data class ReaderPaintGroup(
     val opacity: Float,
     val order: Int,
     val clipPath: CssClipPath? = null,
+    val filters: List<CssFilter> = emptyList(),
     val transforms: List<CssTransform> = emptyList(),
     val transformOriginX: CssLength = CssLength(50f, CssLengthUnit.Percent),
     val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),
@@ -338,12 +344,74 @@ private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, group: ReaderPain
         drawIntoCanvas { it.save() }
         try {
             drawIntoCanvas { it.clipPath(path) }
-            drawReaderPaintGroupBody(page, group, paint)
+            drawReaderFilterGroup(page, group, paint)
         } finally {
             drawIntoCanvas { it.restore() }
         }
     } else {
+        drawReaderFilterGroup(page, group, paint)
+    }
+}
+
+private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val filters = group.filters
+    if (filters.isEmpty()) {
         drawReaderPaintGroupBody(page, group, paint)
+        return
+    }
+    val bounds = Rect(
+        -128f, -128f,
+        page.viewportWidth.toFloat() + 128f, page.viewportHeight.toFloat() + 128f,
+    )
+    fun body() = drawReaderPaintGroupBody(page, group, paint)
+    for (filter in filters) {
+        if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { body() }
+    }
+    var layers = 0
+    for (index in filters.indices.reversed()) {
+        val layerPaint = readerFilterLayerPaint(filters[index]) ?: continue
+        drawIntoCanvas { it.saveLayer(bounds, layerPaint) }
+        layers++
+    }
+    try {
+        body()
+    } finally {
+        repeat(layers) { drawIntoCanvas { it.restore() } }
+    }
+}
+
+private fun readerFilterLayerPaint(filter: CssFilter): Paint? = when (filter.kind) {
+    CssFilterKind.Blur -> filter.amount.takeIf { it > 0f }?.let(::filterBlurPaint)
+    CssFilterKind.DropShadow -> null
+    else -> Paint().apply {
+        colorFilter = ColorFilter.colorMatrix(ColorMatrix(cssFilterColorMatrix(filter)))
+    }
+}
+
+private fun DrawScope.drawReaderDropShadow(
+    filter: CssFilter,
+    bounds: Rect,
+    body: DrawScope.() -> Unit,
+) {
+    val shadow = filter.shadow ?: return
+    var layers = 0
+    drawIntoCanvas { it.saveLayer(bounds, Paint()) }
+    layers++
+    drawIntoCanvas {
+        it.saveLayer(bounds, Paint().apply {
+            colorFilter = ColorFilter.tint(Color(shadow.color.toInt()), BlendMode.SrcIn)
+        })
+    }
+    layers++
+    val sigma = (shadow.blur / 2f).coerceAtLeast(0f)
+    if (sigma > 0f) {
+        drawIntoCanvas { it.saveLayer(bounds, filterBlurPaint(sigma)) }
+        layers++
+    }
+    try {
+        withTransform({ translate(shadow.offsetX, shadow.offsetY) }) { body() }
+    } finally {
+        repeat(layers) { drawIntoCanvas { it.restore() } }
     }
 }
 

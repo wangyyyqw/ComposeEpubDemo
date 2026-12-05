@@ -108,6 +108,7 @@ internal class CssStyleComputer(
             transforms = transformList(),
             transformOriginX = origin.first,
             transformOriginY = origin.second,
+            filters = filterList(),
             clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
@@ -292,6 +293,12 @@ internal class CssStyleComputer(
         is Pair<*, *> -> (value.first as? CssLength ?: CssLength(50f, CssLengthUnit.Percent)) to
             (value.second as? CssLength ?: CssLength(50f, CssLengthUnit.Percent))
         else -> CssLength(50f, CssLengthUnit.Percent) to CssLength(50f, CssLengthUnit.Percent)
+    }
+
+    private fun filterList(): List<CssFilter> = when (val value = cascade.winner(Filter)?.value) {
+        CssKeyword.Inherit -> inherited.filters
+        is List<*> -> value.filterIsInstance<CssFilter>()
+        else -> emptyList()
     }
 
     private fun clipPath(): CssClipPath? =

@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
@@ -31,6 +32,7 @@ internal class PageBand(
     val borderImage: ReaderBorderImage? = null,
     val opacity: Float = 1f,
     val clipPath: CssClipPath? = null,
+    val filters: List<CssFilter> = emptyList(),
     val transforms: List<CssTransform> = emptyList(),
     val transformOriginX: dev.composeepub.demo.css.CssLength = dev.composeepub.demo.css.CssLength(50f, dev.composeepub.demo.css.CssLengthUnit.Percent),
     val transformOriginY: dev.composeepub.demo.css.CssLength = dev.composeepub.demo.css.CssLength(50f, dev.composeepub.demo.css.CssLengthUnit.Percent),
@@ -123,7 +125,8 @@ internal class PageComposer(
             clearMargin()
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
-        if ((box.band.opacity < 1f || box.band.clipPath != null || box.band.transforms.isNotEmpty()) &&
+        if ((box.band.opacity < 1f || box.band.clipPath != null || box.band.filters.isNotEmpty() ||
+                box.band.transforms.isNotEmpty()) &&
             box.band.effectGroupId == null
         ) {
             box.band.effectGroupId = nextPaintGroupId++
@@ -1166,7 +1169,7 @@ internal class PageComposer(
             val id = band.effectGroupId ?: return@mapNotNull null
             ReaderPaintGroup(
                 id, band.parentGroupId, band.opacity, range.order, band.clipPath,
-                band.transforms, band.transformOriginX, band.transformOriginY,
+                band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = range.top, bottom = range.bottom),
                 band.border, band.padding, band.margin,
             )

@@ -4,7 +4,7 @@ import kotlin.math.roundToInt
 import kotlin.math.PI
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Opacity, Transform, TransformOrigin, ClipPath, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
@@ -83,6 +83,22 @@ data class CssTransform(
     val axDeg: Float = 0f,
     val ayDeg: Float = 0f,
     val values: List<Float>? = null,
+)
+
+/** CSS `filter` 函数种类；按声明顺序作用于整组内容。 */
+enum class CssFilterKind { Blur, Grayscale, Sepia, Brightness, Contrast, Saturate, HueRotate, Invert, Opacity, DropShadow }
+
+data class CssDropShadow(
+    val offsetX: Float,
+    val offsetY: Float,
+    val blur: Float = 0f,
+    val color: UInt = 0xFF000000u,
+)
+
+data class CssFilter(
+    val kind: CssFilterKind,
+    val amount: Float = 0f,
+    val shadow: CssDropShadow? = null,
 )
 
 enum class CssFloat { None, Left, Right }
@@ -272,6 +288,94 @@ internal fun cssTransformOrigin(value: String): Pair<CssLength, CssLength>? {
     val first = axis(tokens[0]) ?: return null
     val second = axis(tokens[1]) ?: return null
     return first to second
+}
+
+/** 解析 `filter` 的有序函数列表；`none`/空返回空列表，未知或 SVG 引用跳过。 */
+internal fun cssFilters(value: String): List<CssFilter> {
+    val text = value.trim().lowercase()
+    if (text.isEmpty() || text == "none") return emptyList()
+    val result = mutableListOf<CssFilter>()
+    var index = 0
+    while (index < text.length) {
+        val open = text.indexOf('(', index)
+        if (open < 0) break
+        var nameStart = open
+        while (nameStart > index) {
+            val char = text[nameStart - 1]
+            if (!(char in 'a'..'z' || char == '-')) break
+            nameStart--
+        }
+        var depth = 0
+        var close = -1
+        for (i in open until text.length) {
+            when (text[i]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) { close = i; break }
+                }
+            }
+        }
+        if (close < 0) break
+        cssFilterFunction(text.substring(nameStart, open).trim(), text.substring(open + 1, close).trim())
+            ?.let(result::add)
+        index = close + 1
+    }
+    return result
+}
+
+private fun cssFilterFunction(name: String, args: String): CssFilter? = when (name) {
+    "blur" -> CssFilter(CssFilterKind.Blur, cssFilterLength(args)?.coerceAtLeast(0f) ?: 0f)
+    "grayscale" -> CssFilter(CssFilterKind.Grayscale, cssFilterAmount(args, 1f))
+    "sepia" -> CssFilter(CssFilterKind.Sepia, cssFilterAmount(args, 1f))
+    "brightness" -> CssFilter(CssFilterKind.Brightness, cssFilterAmount(args, 1f))
+    "contrast" -> CssFilter(CssFilterKind.Contrast, cssFilterAmount(args, 1f))
+    "saturate" -> CssFilter(CssFilterKind.Saturate, cssFilterAmount(args, 1f))
+    "hue-rotate" -> CssFilter(CssFilterKind.HueRotate, cssAngleDegrees(args) ?: 0f)
+    "invert" -> CssFilter(CssFilterKind.Invert, cssFilterAmount(args, 1f))
+    "opacity" -> CssFilter(CssFilterKind.Opacity, cssFilterAmount(args, 1f))
+    "drop-shadow" -> cssDropShadow(args)?.let { CssFilter(CssFilterKind.DropShadow, shadow = it) }
+    else -> null
+}
+
+/** 滤镜数值：`50%` → 0.5，纯数字原样，缺省或非法取 fallback。 */
+private fun cssFilterAmount(args: String, fallback: Float): Float {
+    val text = args.trim()
+    if (text.isEmpty()) return fallback
+    if (text.endsWith("%")) return text.dropLast(1).toFloatOrNull()?.div(100f)?.takeIf { it.isFinite() } ?: fallback
+    return text.toFloatOrNull()?.takeIf { it.isFinite() } ?: fallback
+}
+
+/** drop-shadow 的长度不接受百分比，按冻结语义落到 0；em/rem 在声明期按 16px 近似。 */
+private fun cssFilterLength(token: String): Float? {
+    val measure = cssMeasure(token) ?: return null
+    return when (measure.unit) {
+        CssUnit.Percent -> 0f
+        else -> measure.length(16f, 16f).value
+    }.takeIf { it.isFinite() }
+}
+
+private fun cssDropShadow(args: String): CssDropShadow? {
+    val functionColor = Regex("(?i)(?:rgba?|hsla?)\\([^)]*\\)").find(args)?.value
+    val color = functionColor?.let(::cssColor) as? UInt
+        ?: args.cssWords().firstNotNullOfOrNull { token ->
+            if (token.contains('(')) null else cssColor(token) as? UInt
+        }
+    val rest = args.replace(Regex("(?i)(?:rgba?|hsla?)\\([^)]*\\)"), " ")
+    val lengths = mutableListOf<Float>()
+    for (token in rest.cssWords()) {
+        if (token.startsWith('#') || token == "transparent") continue
+        val length = cssFilterLength(token) ?: continue
+        lengths += length
+        if (lengths.size == 3) break
+    }
+    if (lengths.size < 2) return null
+    return CssDropShadow(
+        offsetX = lengths[0],
+        offsetY = lengths[1],
+        blur = lengths.getOrNull(2)?.coerceAtLeast(0f) ?: 0f,
+        color = color ?: 0xFF000000u,
+    )
 }
 
 /** 解析 `clip-path` 四种基本形状；不支持 SVG 引用与 calc，无效值返回 null。 */
