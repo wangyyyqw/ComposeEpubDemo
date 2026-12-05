@@ -45,6 +45,18 @@ class WordSpacingLayoutTest {
         assertEquals(preservedPlain + 30f, preserved, .001f)
     }
 
+    @Test
+    fun `不折叠的 NBSP 与全角空格也消费 wordSpacing`() {
+        fun width(body: String, css: String = ""): Float = pages(body, css).single().lines.single().rect.width
+
+        val nbsp = width("<p>A\u00A0B</p>")
+        val nbspSpaced = width("<p>A\u00A0B</p>", "p {word-spacing:10px}")
+        val ideographic = width("<p>A\u3000B</p>")
+        val ideographicSpaced = width("<p>A\u3000B</p>", "p {word-spacing:10px}")
+        assertEquals(nbsp + 10f, nbspSpaced, .001f)
+        assertEquals(ideographic + 10f, ideographicSpaced, .001f)
+    }
+
     private fun pages(body: String, css: String): List<ReaderPage> {
         var result = emptyList<ReaderPage>()
         withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { book ->
