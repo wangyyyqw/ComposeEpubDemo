@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderGallery
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceAlias
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
@@ -24,6 +25,23 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
         val path = image.domPath ?: continue
         if (image.rect.contains(position)) {
             return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.rect.intersect(viewport))
+        }
+    }
+    for (gallery in galleries.asReversed()) {
+        val frame = gallery.frames.firstOrNull() ?: continue
+        if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
+        val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
+        val clip = Rect(gallery.rect.left, gallery.rect.top, gallery.rect.right, gallery.rect.top + gallery.contentHeight)
+        if (!clip.contains(position)) continue
+        val x = gallery.rect.left + (position.x - left) / gallery.scale
+        val y = (position.y - gallery.rect.top) / gallery.scale
+        for ((pageIndex, page) in frame.pages.withIndex()) {
+            val pageTop = frame.pageTops.getOrElse(pageIndex) { 0f }
+            val localY = y - pageTop
+            if (localY !in 0f..page.viewportHeight.toFloat()) continue
+            val hit = page.hitTest(Offset(x, localY), index) ?: continue
+            val rect = gallery.mapFrameRect(hit.rect, pageTop).intersect(clip).intersect(viewport)
+            return hit.copy(rect = rect)
         }
     }
     for (line in (lines + this.tableLines).asReversed()) {
@@ -68,8 +86,32 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
         (point to image.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
-    return (text + objects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
+    val galleryObjects = buildList {
+        for (gallery in galleries) {
+            val frame = gallery.frames.firstOrNull() ?: continue
+            for ((pageIndex, page) in frame.pages.withIndex()) {
+                val pageTop = frame.pageTops.getOrElse(pageIndex) { 0f }
+                for (bounds in page.boundsForDocumentRange(range)) {
+                    val mapped = gallery.mapFrameRect(bounds, pageTop)
+                        .intersect(Rect(gallery.rect.left, gallery.rect.top,
+                            gallery.rect.right, gallery.rect.top + gallery.contentHeight))
+                    if (!mapped.isEmpty) add(DocumentPoint(frame.sourcePath, null) to mapped)
+                }
+            }
+        }
+    }
+    return (text + objects + galleryObjects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
         .mapNotNull { (_, bounds) -> bounds.intersect(viewport).takeUnless(Rect::isEmpty) }.toList()
+}
+
+internal fun ReaderGallery.mapFrameRect(rect: Rect, pageTop: Float): Rect {
+    val left = this.rect.left + this.rect.width * (1f - scale) / 2f
+    return Rect(
+        left + (rect.left - this.rect.left) * scale,
+        this.rect.top + (pageTop + rect.top) * scale,
+        left + (rect.right - this.rect.left) * scale,
+        this.rect.top + (pageTop + rect.bottom) * scale,
+    )
 }
 
 /** 元素位置位于其子树之前；文本偏移仍按原文 UTF-16 计数。 */

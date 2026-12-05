@@ -69,8 +69,11 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         throw IOException("阅读设置文件损坏；原文件已保留。")
     }
     if (root.attr("version") != "1") throw IOException("阅读设置版本不受支持；原文件已保留。")
-    val attributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
-    if (root.attributes().asList().map { it.key }.toSet() - "paragraph-spacing" != attributes ||
+    val requiredAttributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
+    val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging")
+    val attributes = root.attributes().asList().map { it.key }.toSet()
+    val unsupportedAttributes = attributes - requiredAttributes - optionalAttributes
+    if (!attributes.containsAll(requiredAttributes) || unsupportedAttributes.isNotEmpty() ||
         root.children().any { it.normalName() != "appearance" } || root.children().size > 1 || document.text().isNotBlank()) {
         throw IOException("阅读设置结构不完整；原文件已保留。")
     }
@@ -81,11 +84,23 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         paragraphSpacingPx = if (root.hasAttr("paragraph-spacing")) root.number("paragraph-spacing")
             else ReaderPreferences.DefaultParagraphSpacing,
         appearance = root.children().singleOrNull()?.let(::parseAppearance) ?: ReaderAppearance(),
+        fullScreenTapNext = root.boolean("full-screen-next"),
+        keepScreenOn = root.boolean("keep-screen-on"),
+        volumeKeyPaging = root.boolean("volume-key-paging"),
     )
 }
 
 private fun Element.number(name: String): Float = attr(name).toFloatOrNull()
     ?: throw IOException("阅读设置「$name」不是数值；原文件已保留。")
+
+private fun Element.boolean(name: String): Boolean {
+    if (!hasAttr(name)) return false
+    return when (attr(name)) {
+        "true" -> true
+        "false" -> false
+        else -> throw IOException("阅读设置「$name」不是布尔值；原文件已保留。")
+    }
+}
 
 private fun parseAppearance(element: Element): ReaderAppearance {
     element.requireAttributes(setOf("mode", "theme", "day", "night"))
@@ -111,7 +126,7 @@ private fun Element.color(name: String): UInt {
 }
 
 private fun ReaderPreferences.toXml(): String = buildString {
-    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}">""")
+    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging">""")
     append("""<appearance mode="${appearance.mode.name.lowercase()}" theme="${appearance.themeId.xml()}" day="${appearance.dayThemeId.xml()}" night="${appearance.nightThemeId.xml()}">""")
     for (theme in appearance.customThemes) {
         append("""<theme id="${theme.id.xml()}" name="${theme.name.xml()}" background="${theme.background.hex()}" text="${theme.text.hex()}"/>""")

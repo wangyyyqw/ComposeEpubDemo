@@ -57,7 +57,41 @@ class ReaderPage internal constructor(
     internal val paintGroups: List<ReaderPaintGroup> = emptyList(),
     /** 真实 body 的组不透明度；仅作者整页背景使用，正文由 body 的 PageBand 组处理。 */
     internal val authorPageOpacity: Float = 1f,
+    /** 多帧画廊以单个原子占位参与本页绘制；帧正文仍保留独立普通页载荷。 */
+    internal val galleries: List<ReaderGallery> = emptyList(),
 )
+
+/** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
+internal data class ReaderGalleryFrame(
+    val sourcePath: List<Int>,
+    val pages: List<ReaderPage>,
+    val pageTops: List<Float>,
+    val usedHeight: Float,
+    val imageResourcePath: String?,
+)
+
+/** 画廊是一个正文流原子块；选择状态不进入分页结果，默认绘制帧零。 */
+internal data class ReaderGallery(
+    val sourcePath: List<Int>,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val sourceText: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val rect: Rect,
+    val scale: Float,
+    val indicatorExtent: Float,
+    val frames: List<ReaderGalleryFrame>,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
+) {
+    val contentHeight: Float get() = (rect.height - indicatorExtent).coerceAtLeast(0f)
+
+    /** CFI 先解析成真实 DOM 路径，再用路径段比较归属帧，不猜测字符串前缀。 */
+    fun frameIndexForSourcePath(path: List<Int>): Int? = frames.indexOfFirst { frame ->
+        path.size >= frame.sourcePath.size && frame.sourcePath.indices.all { path[it] == frame.sourcePath[it] }
+    }.takeIf { it >= 0 }
+}
 
 /** 同页同元素片段的合成组；子组嵌套在父组 saveLayer 内。 */
 internal data class ReaderPaintGroup(
@@ -248,6 +282,10 @@ private sealed class ReaderPaintStep {
         override val order get() = image.paintOrder
     }
 
+    data class Gallery(val gallery: ReaderGallery) : ReaderPaintStep() {
+        override val order get() = gallery.paintOrder
+    }
+
     data class Group(val group: ReaderPaintGroup) : ReaderPaintStep() {
         override val order get() = group.order
     }
@@ -282,6 +320,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
         }
         for (image in page.images) if (image.paintGroupId == groupId) add(ReaderPaintStep.Image(image))
+        for (gallery in page.galleries) if (gallery.paintGroupId == groupId) add(ReaderPaintStep.Gallery(gallery))
         for (group in page.paintGroups) {
             val rootChild = group.parentId == null || group.parentId !in groupIds
             if ((groupId == null && rootChild) || (groupId != null && group.parentId == groupId)) {
@@ -294,6 +333,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             is ReaderPaintStep.Line -> 1
             is ReaderPaintStep.Ruby -> 2
             is ReaderPaintStep.Image -> 3
+            is ReaderPaintStep.Gallery -> 4
             is ReaderPaintStep.Group -> 4
         }
     }))
@@ -306,7 +346,31 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             is ReaderPaintStep.Line -> drawReaderLineDecorations(step.line, paint)
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
             is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
+            is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
             is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
+        }
+    }
+}
+
+private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPagePaint?) {
+    val frame = gallery.frames.firstOrNull() ?: return
+    if (gallery.scale <= 0f || gallery.contentHeight <= 0f) return
+    val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
+    clipRect(
+        left = gallery.rect.left,
+        top = gallery.rect.top,
+        right = gallery.rect.right,
+        bottom = gallery.rect.top + gallery.contentHeight,
+    ) {
+        for ((index, page) in frame.pages.withIndex()) {
+            val top = frame.pageTops.getOrElse(index) { 0f }
+            withTransform({
+                translate(left, gallery.rect.top)
+                scale(gallery.scale, gallery.scale, pivot = Offset.Zero)
+                translate(-gallery.rect.left, top)
+            }) {
+                drawReaderPage(page, paint, paintAuthorBackground = false)
+            }
         }
     }
 }

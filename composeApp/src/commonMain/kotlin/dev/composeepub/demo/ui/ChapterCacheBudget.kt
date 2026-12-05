@@ -66,28 +66,33 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
     private var bytes = chapter.root.estimatedBytes() + coordinateBytes
 
     fun append(pages: List<ReaderPage>) {
-        for (page in pages) {
-            bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
-            bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
-            // 背景和边框对象已有固定元数据估算；补计其位图，作者整页背景单独计一条固定记录。
-            page.backgrounds.forEach { it.image?.bitmap?.let(::addBitmap) }
-            page.authorPageBackgroundImage?.let { image ->
-                bytes += 40L
-                addBitmap(image.bitmap)
-            }
-            page.borders.forEach { border -> border.borderImage?.bitmap?.let(::addBitmap) }
-            page.textSlices.forEach { addLayout(it.layout) }
-            bytes += page.rubies.size * 64L
-            page.rubies.forEach { addLayout(it.layout) }
-            for (line in page.lines) {
-                addLine(line)
-            }
-            for (line in page.tableLines) {
-                addLine(line)
-            }
-            for (image in page.images) {
-                bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
-                image.bitmap?.let(::addBitmap)
+        pages.forEach(::appendPage)
+    }
+
+    private fun appendPage(page: ReaderPage) {
+        bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
+        bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
+        // 背景和边框对象已有固定元数据估算；补计其位图，作者整页背景单独计一条固定记录。
+        page.backgrounds.forEach { it.image?.bitmap?.let(::addBitmap) }
+        page.authorPageBackgroundImage?.let { image ->
+            bytes += 40L
+            addBitmap(image.bitmap)
+        }
+        page.borders.forEach { border -> border.borderImage?.bitmap?.let(::addBitmap) }
+        page.textSlices.forEach { addLayout(it.layout) }
+        bytes += page.rubies.size * 64L
+        page.rubies.forEach { addLayout(it.layout) }
+        for (line in page.lines + page.tableLines) addLine(line)
+        for (image in page.images) {
+            bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
+            image.bitmap?.let(::addBitmap)
+        }
+        for (gallery in page.galleries) {
+            bytes += 128L + gallery.sourceText.length * 2L +
+                (gallery.firstCfi.orEmpty().length + gallery.endCfi.orEmpty().length) * 2L
+            for (frame in gallery.frames) {
+                bytes += 64L + frame.sourcePath.size * 4L + (frame.imageResourcePath?.length ?: 0) * 2L
+                frame.pages.forEach(::appendPage)
             }
         }
     }

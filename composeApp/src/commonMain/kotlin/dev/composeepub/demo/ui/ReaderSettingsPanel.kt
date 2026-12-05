@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,6 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +58,39 @@ internal fun ReaderSettingsPanel(
         ReaderMarginSliders(draft, { draft = it }, commit, enabled)
         TextButton(onClick = { draft = draft.resetTypography(); onChange(draft) }, enabled = enabled) { Text("恢复默认排版") }
         HorizontalDivider()
+        Text("阅读控制", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        ReaderPreferenceToggle("全屏点击下一页", draft.fullScreenTapNext, enabled,
+            { draft = draft.copy(fullScreenTapNext = it); onChange(draft) })
+        ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
+            { draft = draft.copy(keepScreenOn = it); onChange(draft) },
+            if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
+        ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,
+            { draft = draft.copy(volumeKeyPaging = it); onChange(draft) },
+            if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
+        HorizontalDivider()
         ReaderAppearancePanel(draft.appearance, { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
+    }
+}
+
+@Composable
+private fun ReaderPreferenceToggle(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+    description: String? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

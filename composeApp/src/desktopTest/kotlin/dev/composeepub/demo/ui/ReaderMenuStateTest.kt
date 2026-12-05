@@ -133,4 +133,14 @@ class ReaderMenuStateTest {
         assertEquals(ReaderTapRegion.Next, readerTapRegion(0.761f))
         assertEquals(ReaderTapRegion.Next, readerTapRegion(1f))
     }
+
+    @Test
+    fun `全屏下一页把中心九宫格留作菜单且其他格向前翻页`() {
+        assertEquals(ReaderTapRegion.Menu, readerTapRegion(0.5f, 0.5f, fullScreenNext = true))
+        assertEquals(ReaderTapRegion.Next, readerTapRegion(0.5f, 0.2f, fullScreenNext = true))
+        assertEquals(ReaderTapRegion.Next, readerTapRegion(0.2f, 0.5f, fullScreenNext = true))
+        assertEquals(ReaderTapRegion.Next, readerTapRegion(0.8f, 0.8f, fullScreenNext = true))
+        assertEquals(ReaderTapRegion.Menu, readerTapRegion(0.5f, 0.5f, fullScreenNext = false))
+        assertEquals(ReaderTapRegion.Previous, readerTapRegion(0.1f, 0.5f, fullScreenNext = false))
+    }
 }

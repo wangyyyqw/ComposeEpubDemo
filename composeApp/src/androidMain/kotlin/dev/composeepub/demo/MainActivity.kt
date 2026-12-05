@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -30,6 +31,8 @@ import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
 class MainActivity : ComponentActivity() {
+    internal var readerVolumePageHandler: ((Int) -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val background = ReaderBackground.toArgb()
@@ -39,6 +42,25 @@ class MainActivity : ComponentActivity() {
         )
         setContent { AndroidReader() }
     }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val direction = readerVolumePageDirection(keyCode) ?: return super.onKeyDown(keyCode, event)
+        val handler = readerVolumePageHandler ?: return super.onKeyDown(keyCode, event)
+        handler(direction)
+        return true
+    }
+
+    override fun onDestroy() {
+        readerVolumePageHandler = null
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
+    }
+}
+
+internal fun readerVolumePageDirection(keyCode: Int): Int? = when (keyCode) {
+    KeyEvent.KEYCODE_VOLUME_UP -> -1
+    KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+    else -> null
 }
 
 @Composable

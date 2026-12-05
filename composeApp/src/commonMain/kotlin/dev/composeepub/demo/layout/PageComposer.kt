@@ -94,11 +94,12 @@ internal class PageComposer(
     private val authorPageOpacity: Float = 1f,
     private val checkCancellation: () -> Unit = {},
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
+    initialOffset: Int = 0,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
     private val floats = FloatOccupancy()
-    private var draft = PageDraft(0)
+    private var draft = PageDraft(initialOffset)
     private var used = 0f
     private var flowPosition = 0.0
     private var leading = 0f
@@ -111,10 +112,13 @@ internal class PageComposer(
     private val rollbackFloors = mutableListOf<Int>()
     private var publishedCount = 0
     private val pendingMargin get() = positiveMargin + negativeMargin
-    var offset = 0
+    var offset = initialOffset
         private set
     private val position get() = flowPosition + leading + pendingMargin
     private var nextPaintGroupId = 1
+
+    /** 已准备的当前帧页流末端，保留普通流末尾尚未由后继事件消费的段距。 */
+    internal val flowExtentForCurrentPage: Float get() = flowTop(trimMargin = false)
 
     fun setFitPolicy(policy: ChapterFitPolicy) {
         check(fitPolicy == ChapterFitPolicy.Pending && policy != ChapterFitPolicy.Pending)
@@ -259,6 +263,22 @@ internal class PageComposer(
         val (top, topTrim) = place(measured.box, endings)
         placeLine(measured, left, top, topTrim)
         draft.bottomTrim = measured.box.trimBottom
+        publishStable()
+    }
+
+    /** Gallery 以一段占位高度参与正式流；所有帧内容已完整构造后才可见于稳定页。 */
+    fun gallery(gallery: ReaderGallery, endings: List<PreparedBox>) {
+        checkCancellation()
+        val (top) = place(LineBox(0f, gallery.rect.height), endings)
+        draft.bottomTrim = 0f
+        draft.galleries += gallery.copy(
+            rect = gallery.rect.translate(Offset(0f, top)),
+            paintGroupId = currentPaintGroupId(),
+            paintOrder = draft.nextOrder(),
+        )
+        draft.sourceText.append(gallery.sourceText)
+        draft.recordAnchors(gallery.firstCfi, gallery.endCfi)
+        offset = maxOf(offset, gallery.endOffset)
         publishStable()
     }
 
@@ -1265,6 +1285,7 @@ internal class PageComposer(
             draft.tableLines,
             paintGroups,
             authorPageOpacity,
+            draft.galleries,
         )
         draft = PageDraft(offset)
         floats.clear()
@@ -1295,12 +1316,13 @@ private class PageDraft(val firstOffset: Int) {
     val slices = mutableListOf<ReaderTextSlice>()
     val rubies = mutableListOf<ReaderRuby>()
     val tableLines = mutableListOf<ReaderLine>()
+    val galleries = mutableListOf<ReaderGallery>()
     val bands = linkedMapOf<PageBand, BandRange>()
     val tableBackgrounds = mutableListOf<ReaderBackground>()
     val tableBorders = mutableListOf<ReaderBorder>()
     val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() ||
         rubies.isNotEmpty() || tableLines.isNotEmpty() || bands.isNotEmpty() ||
-        tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty()
+        tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty() || galleries.isNotEmpty()
 
     fun nextOrder(): Int = paintOrder++
 
@@ -1321,6 +1343,7 @@ private class PageDraft(val firstOffset: Int) {
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)
         result.tableLines.addAll(tableLines)
+        result.galleries.addAll(galleries)
         result.bands.putAll(bands)
         result.tableBackgrounds.addAll(tableBackgrounds)
         result.tableBorders.addAll(tableBorders)

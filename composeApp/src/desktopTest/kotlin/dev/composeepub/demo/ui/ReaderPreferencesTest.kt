@@ -159,6 +159,37 @@ class ReaderPreferencesTest {
     }
 
     @Test
+    fun `设备阅读控制持久化且旧配置缺少开关时默认关闭`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        FileSystem.SYSTEM.write(path) { writeUtf8(preferencesXml()) }
+        val legacy = ReaderPreferencesStore(directory).load()
+        assertFalse(legacy.preferences.fullScreenTapNext)
+        assertFalse(legacy.preferences.keepScreenOn)
+        assertFalse(legacy.preferences.volumeKeyPaging)
+
+        val selected = legacy.preferences.copy(fullScreenTapNext = true, keepScreenOn = true, volumeKeyPaging = true)
+        val store = ReaderPreferencesStore(directory)
+        store.save(selected)
+        assertEquals(ReaderPreferencesSnapshot(selected), store.load())
+        assertEquals(ReaderPreferencesSnapshot(selected), ReaderPreferencesStore(directory).load())
+        val xml = FileSystem.SYSTEM.read(path) { readUtf8() }
+        assertTrue(xml.contains("full-screen-next=\"true\""))
+        assertTrue(xml.contains("keep-screen-on=\"true\""))
+        assertTrue(xml.contains("volume-key-paging=\"true\""))
+    }
+
+    @Test
+    fun `损坏的设备控制布尔值保留原配置并返回默认`() = withDirectory { directory ->
+        val xml = preferencesXml().replace("/>", " full-screen-next=\"yes\"/>")
+        val path = directory / "reader-preferences.xml"
+        FileSystem.SYSTEM.write(path) { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertEquals(ReaderPreferences(), snapshot.preferences)
+        assertNotNull(snapshot.error)
+        assertEquals(xml, FileSystem.SYSTEM.read(path) { readUtf8() })
+    }
+
+    @Test
     fun `新段距属性损坏或越界显式恢复并保留原字节`() = withDirectory { directory ->
         for (value in listOf("", "bad", "NaN", "Infinity", "-1", "40.1")) {
             val xml = preferencesXml().replace("/>", " paragraph-spacing=\"$value\"/>")

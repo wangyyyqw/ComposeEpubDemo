@@ -17,6 +17,8 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.layout.ReaderImage
+import dev.composeepub.demo.layout.ReaderGallery
+import dev.composeepub.demo.layout.ReaderGalleryFrame
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderTextSlice
@@ -133,10 +135,51 @@ class ChapterCacheBudgetTest {
         assertEquals(2 * 800L + 2 * (144L + 2 * 4L + 3 * 2L), twoBitmaps.bytes - noBitmap.bytes)
     }
 
+    @Test
+    fun `画廊缓存估算包含全部帧并按布局和位图身份去重`() {
+        val chapter = EpubChapter(0, "OPS/chapter.xhtml", EpubElement("html", emptyMap(), emptyList()), emptyList())
+        val measurer = TextMeasurer(createFontFamilyResolver(), Density(1f), LayoutDirection.Ltr)
+        val sharedLayout = measurer.measure(AnnotatedString("frame"))
+        val separateLayout = measurer.measure(AnnotatedString("frame"))
+        val sharedBitmap = ImageBitmap(10, 20)
+        val independentBitmap = ImageBitmap(10, 20)
+        fun line(layout: androidx.compose.ui.text.TextLayoutResult) = ReaderLine(
+            0, 5, Rect(0f, 0f, 20f, 20f), 16f, emptyList(), emptyList(), false,
+            null, null, 0, 5, layout, Offset.Zero,
+        )
+        fun image(bitmap: ImageBitmap) = ReaderImage(0, listOf(1, 0), "frame-cfi", "OPS/image.png", Rect(0f, 0f, 10f, 20f), bitmap)
+        fun frame(page: ReaderPage, index: Int) = ReaderGalleryFrame(
+            sourcePath = listOf(1, index), pages = listOf(page), pageTops = listOf(0f),
+            usedHeight = 20f, imageResourcePath = "OPS/image.png",
+        )
+        val firstPage = page(listOf(image(sharedBitmap)), listOf(line(sharedLayout)))
+        val repeatedPage = page(listOf(image(sharedBitmap)), listOf(line(sharedLayout)))
+        val independentPage = page(listOf(image(independentBitmap)), listOf(line(separateLayout)))
+        fun gallery(frames: List<ReaderGalleryFrame>) = ReaderGallery(
+            sourcePath = listOf(1), firstCfi = "gallery-cfi", endCfi = "end-cfi", sourceText = "frameframe",
+            startOffset = 0, endOffset = 10, rect = Rect(0f, 0f, 100f, 40f), scale = 1f,
+            indicatorExtent = 24f, frames = frames,
+        )
+
+        val without = estimateChapterPayload(chapter, listOf(page()), emptyMap())
+        val oneGallery = gallery(listOf(frame(firstPage, 0)))
+        val sharedGallery = gallery(listOf(frame(firstPage, 0), frame(repeatedPage, 1)))
+        val independentGallery = gallery(listOf(frame(firstPage, 0), frame(independentPage, 1)))
+        val one = estimateChapterPayload(chapter, listOf(page(galleries = listOf(oneGallery))), emptyMap())
+        val shared = estimateChapterPayload(chapter, listOf(page(galleries = listOf(sharedGallery))), emptyMap())
+        val independent = estimateChapterPayload(chapter, listOf(page(galleries = listOf(independentGallery))), emptyMap())
+
+        assertTrue(shared.bytes > one.bytes)
+        assertTrue(one.bytes > without.bytes)
+        assertEquals(800L + 128L + sharedLayout.layoutInput.text.length * 26L + sharedLayout.lineCount * 64L,
+            independent.bytes - shared.bytes)
+    }
+
     private fun page(
         images: List<ReaderImage> = emptyList(),
         lines: List<ReaderLine> = emptyList(),
         slices: List<ReaderTextSlice> = emptyList(),
+        galleries: List<ReaderGallery> = emptyList(),
     ): ReaderPage = ReaderPage(0, "OPS/chapter.xhtml", 100, 100, 0, 0, "", null, null,
-        lines, images, emptyList(), slices)
+        lines, images, emptyList(), slices, galleries = galleries)
 }

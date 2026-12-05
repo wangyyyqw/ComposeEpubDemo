@@ -27,6 +27,9 @@ internal data class ReaderPreferences(
     val margins: ReaderContentMargins = ReaderContentMargins(),
     val paragraphSpacingPx: Float = DefaultParagraphSpacing,
     val appearance: ReaderAppearance = ReaderAppearance(),
+    val fullScreenTapNext: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val volumeKeyPaging: Boolean = false,
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")

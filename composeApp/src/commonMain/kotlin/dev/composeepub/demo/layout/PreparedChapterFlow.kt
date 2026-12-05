@@ -33,8 +33,9 @@ internal class PreparedBox(
     val promoted: Boolean,
     val marginTop: Float,
     val marginBottom: Float,
+    initialHasBlockChild: Boolean = false,
 ) {
-    var hasBlockChild = false
+    var hasBlockChild = initialHasBlockChild
     var hasPromotedChild = false
     var lastContent: PreparedContent? = null
     var hasContent = false
@@ -119,6 +120,10 @@ internal class PreparedMulticol(val multicol: MeasuredMulticol, val box: FlowBox
     override fun consume(pages: PageComposer) = pages.multicol(multicol, box, endings)
 }
 
+internal class PreparedGallery(val gallery: ReaderGallery) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.gallery(gallery, endings)
+}
+
 private class PreparedBegin(val box: PreparedBox) : PreparedEvent {
     override fun consume(pages: PageComposer) = pages.beginBlock(box)
 }
@@ -149,6 +154,7 @@ internal class PreparedChapterFlow(
     private val pages: PageComposer,
     private val checkCancellation: () -> Unit,
     private val observer: ((PreparedFlowUsage) -> Unit)?,
+    initialOffset: Int = 0,
 ) {
     private val preflight = inspectFlow(root, checkCancellation)
     private var policy = if (preflight.mayClone) ChapterFitPolicy.Pending else ChapterFitPolicy.NormalTolerance2
@@ -158,7 +164,7 @@ internal class PreparedChapterFlow(
     private val meter = PreparedReferenceMeter()
     private var retained = 0
     private var cloned = 0
-    var offset = 0
+    var offset = initialOffset
         private set
 
     init {
@@ -263,6 +269,12 @@ internal class PreparedChapterFlow(
             boxes.lastOrNull()?.hasBlockChild = true
             emitContent(PreparedMulticol(multicol, box))
         }
+    }
+
+    /** 帧按 DOM 顺序占用原文范围，但只以一个画廊事件进入正文流。 */
+    fun gallery(gallery: ReaderGallery) {
+        offset = maxOf(offset, gallery.endOffset)
+        emitContent(PreparedGallery(gallery))
     }
 
     private fun emitContent(event: PreparedContent) {
@@ -414,6 +426,12 @@ private class PreparedReferenceMeter {
     }
 
     private fun resources(event: PreparedEvent, delta: Int) {
+        if (event is PreparedGallery) {
+            event.gallery.frames.forEach { frame ->
+                frame.pages.forEach { page -> page.resources(delta, ::layout, ::bitmap) }
+            }
+            return
+        }
         if (event is PreparedTable) {
             for (cell in event.table.cells) {
                 for (tableLine in cell.lines) {
@@ -477,6 +495,10 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedMulticol -> 512L + multicol.items.sumOf { item ->
         128L + item.lines.sumOf { it.preparedBytes() }
     }
+    is PreparedGallery -> 128L + gallery.sourceText.length * 2L + gallery.frames.sumOf { frame ->
+        64L + frame.sourcePath.size * 4L + (frame.imageResourcePath?.length ?: 0) * 2L +
+            frame.pages.sumOf { page -> page.estimatedPreparedBytes() }
+    }
     is PreparedGroup -> 48L + events.size * 8L
     else -> 64L
 }
@@ -486,6 +508,36 @@ private fun MeasuredLine.preparedBytes(): Long =
         160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
     } + line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L } +
         line.verticalGlyphs.size * 96L + line.verticalRubies.sumOf { 48L + it.glyphs.size * 96L }
+
+private fun ReaderPage.estimatedPreparedBytes(): Long = 160L + sourceText.length * 2L +
+    lines.sumOf { it.preparedBytes() } + tableLines.sumOf { it.preparedBytes() } + images.size * 144L +
+    galleries.sumOf { gallery -> gallery.frames.sumOf { frame -> frame.pages.sumOf(ReaderPage::estimatedPreparedBytes) } }
+
+private fun ReaderLine.preparedBytes(): Long = 192L + textLayout.layoutInput.text.length * 2L +
+    sourceRuns.sumOf { 160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L } } +
+    sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L } + verticalGlyphs.size * 96L +
+    verticalRubies.sumOf { 48L + it.glyphs.size * 96L }
+
+private fun ReaderPage.resources(
+    delta: Int,
+    layout: (TextLayoutResult, Int) -> Unit,
+    bitmap: (ImageBitmap, Int) -> Unit,
+) {
+    for (line in lines + tableLines) {
+        layout(line.textLayout, delta)
+        line.verticalGlyphs.forEach { layout(it.layout, delta) }
+        line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
+    }
+    textSlices.forEach { layout(it.layout, delta) }
+    rubies.forEach { layout(it.layout, delta) }
+    images.forEach { it.bitmap?.let { image -> bitmap(image, delta) } }
+    backgrounds.forEach { it.image?.bitmap?.let { image -> bitmap(image, delta) } }
+    borders.forEach { it.borderImage?.bitmap?.let { image -> bitmap(image, delta) } }
+    authorPageBackgroundImage?.bitmap?.let { bitmap(it, delta) }
+    galleries.forEach { gallery ->
+        gallery.frames.forEach { frame -> frame.pages.forEach { it.resources(delta, layout, bitmap) } }
+    }
+}
 
 private fun <T : Any> reference(map: MutableMap<Identity<T>, Int>, value: T, delta: Int): Int {
     val key = Identity(value)

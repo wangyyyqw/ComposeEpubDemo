@@ -143,4 +143,16 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Un
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: continue
         add(PageSourceAnchor(pageIndex, point, point))
     }
+    for (gallery in galleries) {
+        checkCancellation()
+        for (frame in gallery.frames) {
+            checkCancellation()
+            val point = DocumentPoint(frame.sourcePath, null)
+            add(PageSourceAnchor(pageIndex, point, point))
+            for (framePage in frame.pages) {
+                checkCancellation()
+                addAll(framePage.sourceAnchors(pageIndex, checkCancellation))
+            }
+        }
+    }
 }

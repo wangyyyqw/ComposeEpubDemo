@@ -9,6 +9,8 @@ import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.CssFlexDirection
+import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
@@ -145,7 +147,10 @@ internal fun paginateChapterWithCancellation(
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
     try {
-        ChapterFlow(prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images, checkCancellation, backgroundRoot)
+        ChapterFlow(
+            chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images,
+            checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimTextEdges,
+        )
             .block(styledRoot, rootBox)
         prepared.finish()
         return pages.finish()
@@ -189,16 +194,22 @@ private fun fullPageImageGeometry(
 private data class FullPageImageGeometry(val rect: Rect, val drawRect: Rect? = null)
 
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
-    val paintBackground: UInt? = null)
+    val paintBackground: UInt? = null, val ancestorExtent: Float = 0f)
 
 private class ChapterFlow(
+    private val chapter: EpubChapter,
     private val prepared: PreparedChapterFlow,
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
     private val backgroundRoot: StyledElement?,
+    private val cfi: ChapterCfiIndex,
+    private val viewportWidth: Int,
+    private val viewportHeight: Int,
+    private val trimTextEdges: Boolean,
+    inheritedTextDecorations: Set<CssTextDecorationLine> = emptySet(),
 ) {
-    private var textDecorationLines = emptySet<CssTextDecorationLine>()
+    private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
     private val flexes = FlexLayout(paragraphs, images, checkCancellation)
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation)
@@ -231,19 +242,21 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val image = if (node.isImage()) images.resolve(node, parent) else null
-        val box = BlockBox(node, parent, image, node === backgroundRoot)
-        val multicol = when (style.display) {
+        val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted)
+        val galleryStructure = node.isDuokanGallery()
+        val gallery = galleryStructure && node.isRetainedGalleryCandidate(promoted)
+        val multicol = if (gallery) null else when (style.display) {
             CssDisplay.Table, CssDisplay.Flex -> null
             else -> multicols.measure(node, box.content, prepared.offset)
         }
-        val table = when (style.display) {
+        val table = if (gallery) null else when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset)
             else -> null
         }
         val activeBox = if (table != null) {
             BlockBox(node, parent, image, node === backgroundRoot,
-                table.width + style.padding.left.resolve(parent.width) + style.padding.right.resolve(parent.width))
+                table.width + style.padding.left.resolve(parent.width) + style.padding.right.resolve(parent.width), promoted)
         } else {
             box
         }
@@ -260,9 +273,13 @@ private class ChapterFlow(
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
         )
+        val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
+        if (gallery && preparedGallery == null) return
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
-            style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width))) {
-            if (multicol != null) {
+            style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width), initialHasBlockChild = gallery)) {
+            if (galleryStructure && gallery) {
+                prepared.gallery(checkNotNull(preparedGallery))
+            } else if (multicol != null) {
                 prepared.multicol(multicol, activeBox.content)
             } else if (table != null) {
                 prepared.table(table, activeBox.content)
@@ -274,6 +291,94 @@ private class ChapterFlow(
                 flow.flush()
             }
         }
+    }
+
+    private fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
+        val cells = node.children.filterNot { child ->
+            child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document
+        }.filterIsInstance<StyledElement>()
+        if (cells.isEmpty()) return null
+
+        val frames = mutableListOf<ReaderGalleryFrame>()
+        val sourceText = StringBuilder()
+        var nextOffset = prepared.offset
+        for (cell in cells) {
+            checkCancellation()
+            val sourcePath = cell.sourcePath ?: continue
+            val framePages = PageComposer(
+                chapter, viewportWidth, GALLERY_FRAME_PAGE_HEIGHT, cfi, trimTextEdges,
+                checkCancellation = checkCancellation, initialOffset = nextOffset,
+            )
+            val framePrepared = PreparedChapterFlow(cell, framePages, checkCancellation, null, nextOffset)
+            try {
+                ChapterFlow(
+                    chapter, framePrepared, paragraphs, images, checkCancellation, null, cfi,
+                    viewportWidth, viewportHeight, trimTextEdges, textDecorationLines,
+                )
+                    .block(cell, contentBox.copy(height = containingBox.height.coerceAtLeast(1f)))
+                framePrepared.finish()
+                val finalPageFlowExtent = framePages.flowExtentForCurrentPage
+                val pages = framePages.finish().map { page ->
+                    val contentHeight = page.galleryContentExtent()
+                    val viewportHeight = contentHeight.toInt() + if (contentHeight > contentHeight.toInt()) 1 else 0
+                    page.withViewportHeight(viewportHeight.coerceAtLeast(1))
+                }
+                if (pages.none(ReaderPage::hasGalleryContent)) continue
+                val pageTops = mutableListOf<Float>()
+                var usedHeight = 0f
+                for ((index, page) in pages.withIndex()) {
+                    checkCancellation()
+                    pageTops += usedHeight
+                    usedHeight += maxOf(
+                        page.galleryContentExtent(),
+                        if (index == pages.lastIndex) finalPageFlowExtent else 0f,
+                    )
+                    sourceText.append(page.sourceText)
+                }
+                nextOffset = maxOf(nextOffset, pages.maxOfOrNull(ReaderPage::endOffset) ?: nextOffset)
+                frames += ReaderGalleryFrame(
+                    sourcePath = sourcePath,
+                    pages = pages,
+                    pageTops = pageTops,
+                    usedHeight = usedHeight,
+                    imageResourcePath = cell.firstEmptyBackgroundImageUrl(checkCancellation)
+                        ?.let(images::resourcePath)
+                        ?: pages.asSequence().flatMap { it.images.asSequence() }.mapNotNull { it.resourcePath }.firstOrNull(),
+                )
+            } finally {
+                framePrepared.clear()
+            }
+        }
+        if (frames.isEmpty()) return null
+
+        val style = node.style
+        val naturalHeight = frames.maxOf { it.usedHeight }
+        val indicator = if (frames.size > 1) GALLERY_INDICATOR_HEIGHT else 0f
+        val resolvedHeight = style.resolveBoxHeight(containingBox.width, naturalHeight + indicator, viewportHeight.toFloat())
+        val verticalInset = style.padding.top.resolve(containingBox.width) + style.padding.bottom.resolve(containingBox.width) +
+            style.border.vertical
+        val margins = style.margin.top.resolve(containingBox.width) + style.margin.bottom.resolve(containingBox.width)
+        val availableHeight = (viewportHeight - containingBox.ancestorExtent - verticalInset - margins).coerceAtLeast(0f)
+        val height = resolvedHeight.coerceAtMost(availableHeight)
+        val footer = minOf(indicator, height)
+        val scale = if (naturalHeight > 0f) {
+            minOf(1f, (height - footer).coerceAtLeast(0f) / naturalHeight)
+        } else 1f
+        val sourcePath = node.sourcePath ?: return null
+        val firstCfi = cfi.pointAt(sourcePath)
+        val endCfi = frames.last().pages.lastOrNull()?.endCfi ?: firstCfi
+        return ReaderGallery(
+            sourcePath = sourcePath,
+            firstCfi = firstCfi,
+            endCfi = endCfi,
+            sourceText = sourceText.toString(),
+            startOffset = prepared.offset,
+            endOffset = nextOffset,
+            rect = Rect(contentBox.left, 0f, contentBox.left + contentBox.width, height),
+            scale = scale,
+            indicatorExtent = footer,
+            frames = frames.toList(),
+        )
     }
 
     /** 只把扁平、可容纳于单页的普通文本块提升为浮动；复杂子树沿原块流安全回退。 */
@@ -504,6 +609,7 @@ private class BlockBox(
     image: ResolvedImage?,
     pageBackground: Boolean,
     forcedContentWidth: Float? = null,
+    promoted: Boolean = false,
 ) {
     private val style = node.style
     private val containingWidth = parent.width
@@ -528,6 +634,9 @@ private class BlockBox(
             parent.paintBackground,
             (style.backgroundColor ?: style.backgroundGradient?.firstStopColor()).takeIf { style.visibility == CssVisibility.Visible },
         ),
+        parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
+            insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
+        } else 0f,
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {
@@ -536,3 +645,100 @@ private class BlockBox(
         return heightStyle.resolveBoxHeight(containingWidth, measured, containingHeight)
     }
 }
+
+private const val GALLERY_INDICATOR_HEIGHT = 24f
+private const val GALLERY_FRAME_PAGE_HEIGHT = 16_777_216
+private val galleryRetainedTags = setOf(
+    "body", "div", "section", "article", "aside", "main", "header", "footer", "blockquote", "figure",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+)
+
+private fun StyledElement.isDuokanGallery(): Boolean {
+    if (source != dev.composeepub.demo.css.StyledElementSource.Document ||
+        !attributes["class"].orEmpty().split(Regex("\\s+")).contains("duokan-image-gallery")
+    ) return false
+    val children = children.filterNot { child ->
+        child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document ||
+            child is StyledText && child.text.isBlank()
+    }
+    return children.isNotEmpty() && children.all { child ->
+        child is StyledElement && child.source == dev.composeepub.demo.css.StyledElementSource.Document &&
+            child.attributes["class"].orEmpty().split(Regex("\\s+")).contains("duokan-image-gallery-cell")
+    }
+}
+
+private fun StyledElement.isRetainedGalleryCandidate(promoted: Boolean): Boolean = isGalleryRetainedContainer(promoted)
+
+private fun StyledElement.isGalleryRetainedContainer(promoted: Boolean): Boolean {
+    if (style.writingMode != CssWritingMode.HorizontalTb || style.float != CssFloat.None) return false
+    if (style.position == CssPosition.Absolute || style.position == CssPosition.Fixed) return true
+    if (style.position != CssPosition.Static && style.position != CssPosition.Relative) return false
+    val rowFlex = style.display == CssDisplay.Flex &&
+        style.flexDirection in setOf(CssFlexDirection.Row, CssFlexDirection.RowReverse)
+    val generatedChild = children.any { it is StyledElement && it.source != dev.composeepub.demo.css.StyledElementSource.Document }
+    return tag in galleryRetainedTags || promoted || rowFlex || generatedChild
+}
+
+private fun StyledElement.firstEmptyBackgroundImageUrl(checkCancellation: () -> Unit): String? {
+    fun hasText(node: StyledElement): Boolean {
+        checkCancellation()
+        for (child in node.children) {
+            checkCancellation()
+            when (child) {
+                is StyledText -> if (child.text.any { !it.isWhitespace() }) return true
+                is StyledElement -> if (child.source == dev.composeepub.demo.css.StyledElementSource.Document && hasText(child)) return true
+            }
+        }
+        return false
+    }
+    fun find(node: StyledElement): String? {
+        checkCancellation()
+        if (node.source != dev.composeepub.demo.css.StyledElementSource.Document) return null
+        node.style.backgroundImageUrl?.takeIf { !hasText(node) }?.let { return it }
+        for (child in node.children) {
+            checkCancellation()
+            if (child is StyledElement) find(child)?.let { return it }
+        }
+        return null
+    }
+    return find(this)
+}
+
+private fun ReaderPage.hasGalleryContent(): Boolean = lines.isNotEmpty() || tableLines.isNotEmpty() ||
+    images.isNotEmpty() || textSlices.isNotEmpty() || backgrounds.isNotEmpty() || borders.isNotEmpty() || galleries.isNotEmpty()
+
+private fun ReaderPage.galleryContentExtent(): Float = maxOf(
+    lines.maxOfOrNull { it.rect.bottom } ?: 0f,
+    tableLines.maxOfOrNull { it.rect.bottom } ?: 0f,
+    images.maxOfOrNull { it.rect.bottom } ?: 0f,
+    backgrounds.maxOfOrNull { it.rect.bottom } ?: 0f,
+    borders.maxOfOrNull { it.rect.bottom } ?: 0f,
+    textSlices.maxOfOrNull { it.bottom } ?: 0f,
+    paintGroups.maxOfOrNull { it.borderBox.bottom } ?: 0f,
+    galleries.maxOfOrNull { it.rect.bottom } ?: 0f,
+)
+
+private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
+    spineIndex = spineIndex,
+    chapterPath = chapterPath,
+    viewportWidth = viewportWidth,
+    viewportHeight = value,
+    firstOffset = firstOffset,
+    endOffset = endOffset,
+    sourceText = sourceText,
+    firstCfi = firstCfi,
+    endCfi = endCfi,
+    lines = lines,
+    images = images,
+    backgrounds = backgrounds,
+    textSlices = textSlices,
+    borders = borders,
+    authorPageBackground = authorPageBackground,
+    authorPageGradient = authorPageGradient,
+    authorPageBackgroundImage = authorPageBackgroundImage,
+    rubies = rubies,
+    tableLines = tableLines,
+    paintGroups = paintGroups,
+    authorPageOpacity = authorPageOpacity,
+    galleries = galleries,
+)

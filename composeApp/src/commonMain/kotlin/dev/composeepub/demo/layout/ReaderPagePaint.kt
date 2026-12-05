@@ -14,15 +14,27 @@ internal class ReaderPagePaint(
 }
 
 internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
-    val originals = page.textSlices.map { it.layout } + page.rubies.map { it.layout } + (page.lines + page.tableLines).flatMap { line ->
-        line.verticalGlyphs.map { it.layout } + line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout } } +
-            line.emphasisRuns.mapNotNull { it.item.mark?.layout } +
-            line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout }
-    }
-    val layouts = originals.distinct().associateWith { original ->
+    val originals = buildList {
+        fun collect(current: ReaderPage) {
+            val preserveExplicit = current.authorPageBackground != null
+            addAll(current.textSlices.map { it.layout to preserveExplicit })
+            addAll(current.rubies.map { it.layout to preserveExplicit })
+            for (line in current.lines + current.tableLines) {
+                addAll(line.verticalGlyphs.map { it.layout to preserveExplicit })
+                addAll(line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout to preserveExplicit } })
+                addAll(line.emphasisRuns.mapNotNull { it.item.mark?.layout?.let { layout -> layout to preserveExplicit } })
+                addAll(line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout?.let { layout -> layout to preserveExplicit } })
+            }
+            for (gallery in current.galleries) {
+                for (frame in gallery.frames) frame.pages.forEach(::collect)
+            }
+        }
+        collect(page)
+    }.distinctBy { it.first }
+    val layouts = originals.associate { (original, preserveExplicit) ->
         val input = original.layoutInput
-        val text = input.text.paintText(palette, page.authorPageBackground != null)
-        if (text == input.text) original else {
+        val text = input.text.paintText(palette, preserveExplicit)
+        original to if (text == input.text) original else {
             // 不复用只改 layoutInput 的假副本：让新 MultiParagraph 真实接收颜色。
             val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection, cacheSize = 0)
             measurer.measure(

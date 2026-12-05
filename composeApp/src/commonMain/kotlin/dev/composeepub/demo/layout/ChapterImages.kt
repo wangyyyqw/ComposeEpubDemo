@@ -49,9 +49,11 @@ internal class ChapterImages(
     }
 
     fun background(url: String): ImageBitmap? {
-        val path = resolveEpubImageReference(chapterPath, url)?.key ?: return null
+        val path = resourcePath(url) ?: return null
         return load(path)
     }
+
+    fun resourcePath(url: String): String? = resolveEpubImageReference(chapterPath, url)?.key
 
     fun borderImage(style: dev.composeepub.demo.css.CssStyle): ReaderBorderImage? {
         val spec = style.borderImage ?: return null

@@ -73,6 +73,9 @@ internal fun ReaderPaper(
     preferences: ReaderPreferences,
     interaction: ReaderPaperInteraction,
 ) {
+    ReaderDeviceControls(preferences.keepScreenOn, preferences.volumeKeyPaging) { direction ->
+        turn.navigate(direction)
+    }
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
@@ -86,7 +89,7 @@ internal fun ReaderPaper(
     }
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val paperModifier = modifier.onSizeChanged { paperSize = it }
-        .readerInteraction(reader, turn, interaction.enabled) { menuCallback.value() }
+        .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext) { menuCallback.value() }
     val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
     PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette)
 }
@@ -101,8 +104,9 @@ private fun PaperContent(reader: ReaderSession, turn: PageTurn, inset: Offset, m
     }
 }
 
-private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean, onOpenMenu: () -> Unit) =
-    readerGestures(turn, enabled, onOpenMenu).semantics(mergeDescendants = true) {
+private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean,
+    fullScreenTapNext: Boolean, onOpenMenu: () -> Unit) =
+    readerGestures(turn, enabled, fullScreenTapNext, onOpenMenu).semantics(mergeDescendants = true) {
         paneTitle = reader.title
         customActions = buildList {
             if (enabled) {
@@ -163,7 +167,8 @@ private fun TargetNotice(message: String, modifier: Modifier) {
     ReaderNotice(message, modifier.padding(8.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp, vertical = 6.dp))
 }
 
-private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, onOpenMenu: () -> Unit): Modifier =
+private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreenTapNext: Boolean,
+    onOpenMenu: () -> Unit): Modifier =
     if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
@@ -173,9 +178,9 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, onOpenMenu
             onHorizontalDrag = { _, amount -> turn.dragBy(amount / size.width) },
         )
     }
-    .pointerInput(turn) {
+    .pointerInput(turn, fullScreenTapNext) {
         detectTapGestures { position ->
-            when (readerTapRegion(position.x / size.width)) {
+            when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenTapNext)) {
                 ReaderTapRegion.Previous -> turn.navigate(-1)
                 ReaderTapRegion.Next -> turn.navigate(1)
                 ReaderTapRegion.Menu -> { turn.reset(); onOpenMenu() }
@@ -189,6 +194,14 @@ internal fun readerTapRegion(fraction: Float): ReaderTapRegion = when {
     fraction < 0.24f -> ReaderTapRegion.Previous
     fraction > 0.76f -> ReaderTapRegion.Next
     else -> ReaderTapRegion.Menu
+}
+
+/** 全屏下一页模式仍保留冻结交互中的正中央菜单热区，其余九宫格区域向前翻页。 */
+internal fun readerTapRegion(xFraction: Float, yFraction: Float, fullScreenNext: Boolean): ReaderTapRegion {
+    if (!fullScreenNext) return readerTapRegion(xFraction)
+    val column = (xFraction * 3).toInt().coerceIn(0, 2)
+    val row = (yFraction * 3).toInt().coerceIn(0, 2)
+    return if (column == 1 && row == 1) ReaderTapRegion.Menu else ReaderTapRegion.Next
 }
 
 /** 浮层等待期间仍消费完整手势，避免触摸落到下面的正文翻页区。 */
