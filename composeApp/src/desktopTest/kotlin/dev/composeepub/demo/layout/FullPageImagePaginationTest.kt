@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -19,6 +20,7 @@ import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.hitTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -48,7 +50,6 @@ class FullPageImagePaginationTest {
         assertTrue(page.textSlices.isEmpty())
         assertEquals(0, image.anchorOffset)
         assertEquals("OPS/cover.png", image.resourcePath)
-        assertEquals(null, image.sourceRect)
         assertEquals(200f, image.rect.width, 0.01f)
         assertEquals(200f / 3f, image.rect.height, 0.01f)
         assertEquals((200f - image.rect.height) / 2f, image.rect.top, 0.01f)
@@ -67,23 +68,18 @@ class FullPageImagePaginationTest {
         assertEquals(0f, image.rect.top)
         assertEquals(200f, image.rect.width)
         assertEquals(200f, image.rect.height)
-        assertEquals(100, image.sourceRect?.left)
-        assertEquals(0, image.sourceRect?.top)
-        assertEquals(200, image.sourceRect?.right)
-        assertEquals(100, image.sourceRect?.bottom)
+        assertEquals(Rect(-200f, 0f, 400f, 200f), image.drawRect)
     }
 
     @Test
     fun `fullscreenspread左右标记分别贴齐源图裁切边`() {
         val left = paginate(chapter(listOf(img()), "duokan-page-fullscreen-spread-left"), imageFor = { bitmap })
-            .single().images.single().sourceRect
+            .single().images.single().drawRect
         val right = paginate(chapter(listOf(img()), "duokan-page-fullscreen-spread-right"), imageFor = { bitmap })
-            .single().images.single().sourceRect
+            .single().images.single().drawRect
 
-        assertEquals(0, left?.left)
-        assertEquals(100, left?.right)
-        assertEquals(200, right?.left)
-        assertEquals(300, right?.right)
+        assertEquals(Rect(0f, 0f, 600f, 200f), left)
+        assertEquals(Rect(-400f, 0f, 200f, 200f), right)
     }
 
     @Test
@@ -93,7 +89,6 @@ class FullPageImagePaginationTest {
             imageFor = { bitmap },
         ).single()
 
-        assertNull(page.images.single().sourceRect)
         assertEquals(200f, page.images.single().rect.width, 0.01f)
         assertTrue(page.images.single().rect.top > 0f)
     }
@@ -121,9 +116,10 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun `多图或可见正文安全回退且原文图片锚点保留`() {
-        val twoImages = chapter(listOf(img(), img()), "duokan-page-fullscreen")
-        val textAndImage = chapter(listOf(EpubText("保留正文"), img()), "duokan-page-fullscreen")
+    fun `fixed layout多图和可见正文回退`() {
+        val fixed = EpubLayoutExtension(layout = EpubLayoutType.FixedPage)
+        val twoImages = chapter(listOf(img(), img()), layout = fixed)
+        val textAndImage = chapter(listOf(EpubText("保留正文"), img()), layout = fixed)
 
         val multiple = paginate(twoImages, imageFor = { bitmap })
         val mixed = paginate(textAndImage, imageFor = { bitmap })
@@ -137,29 +133,301 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun `资源缺失和普通reflow单图都使用原有分页`() {
-        val marked = chapter(listOf(img()), "duokan-page-fullscreen")
-        val missing = paginate(marked, imageFor = { null }).single()
-        val reflow = paginate(chapter(listOf(img())), imageFor = { bitmap }).single()
-        val verticalComic = chapter(
-            listOf(img()),
-            properties = "duokan-page-fullscreen",
-            layout = EpubLayoutExtension(layout = EpubLayoutType.VerticalComic),
-        )
-        val verticalComicPage = paginate(verticalComic, imageFor = { bitmap }).single()
+    fun `reflow显式整页标记带正文仍整页显示并吞掉正文`() {
+        val marked = chapter(listOf(EpubText("源引擎会吞掉的正文"), img()), "duokan-page-fullscreen")
 
-        assertEquals("", missing.sourceText)
-        assertNull(missing.images.single().bitmap)
-        assertNotNull(missing.images.single().cfi)
-        assertEquals(DocumentPoint(listOf(0, 0), null), ChapterCfiIndex(marked).resolve(missing.images.single().cfi!!))
-        assertEquals("", reflow.sourceText)
-        assertNull(reflow.images.single().sourceRect)
-        assertEquals("", verticalComicPage.sourceText)
-        assertNull(verticalComicPage.images.single().sourceRect)
+        val page = paginate(marked, imageFor = { bitmap }).single()
+
+        assertEquals("", page.sourceText)
+        assertTrue(page.lines.isEmpty())
+        assertEquals(1, page.images.size)
+        assertEquals(0f, page.images.single().rect.left)
+        assertEquals(0f, page.images.single().rect.top)
+        assertEquals(200f, page.images.single().rect.width)
+        assertEquals(200f, page.images.single().rect.height)
+        assertNotNull(page.images.single().cfi)
     }
 
     @Test
-    fun `不可定位的图片节点回退到普通原文分页`() {
+    fun `fixed layout忽略画廊和HTML及CSS尺寸约束`() {
+        val fixed = chapter(
+            listOf(EpubElement("div", mapOf("class" to "duokan-image-gallery"), listOf(img("100", "50")))),
+            layout = EpubLayoutExtension(layout = EpubLayoutType.ComicsFrame),
+            stylesheet = "img { width: 20px; height: 10px; margin: 3px; transform: translateX(1px); position:absolute; }",
+        )
+        val explicit = chapter(
+            listOf(EpubElement("div", mapOf("class" to "duokan-image-gallery"), listOf(img("100", "50")))),
+            properties = "duokan-page-fullscreen",
+            stylesheet = "img { width: 20px; height: 10px; margin: 3px; transform: translateX(1px); position:absolute; }",
+        )
+
+        val page = paginate(fixed, imageFor = { bitmap }).single()
+        val explicitPage = paginate(explicit, imageFor = { bitmap }).single()
+
+        assertEquals("", page.sourceText)
+        assertEquals(1, page.images.size)
+        assertEquals(0f, page.images.single().rect.left)
+        assertEquals(200f, page.images.single().rect.width)
+        assertEquals(200f / 3f, page.images.single().rect.height, 0.01f)
+        assertEquals("", explicitPage.sourceText)
+        assertEquals(1, explicitPage.images.size)
+        assertEquals(200f, explicitPage.images.single().rect.width)
+        assertEquals(200f, explicitPage.images.single().rect.height)
+    }
+
+    @Test
+    fun `fixed fullscreen整页按spread左右裁切并且fitWindow仍contain`() {
+        val layout = EpubLayoutExtension(layout = EpubLayoutType.TransverseComic)
+        val left = paginate(
+            chapter(listOf(img()), "duokan-page-fullscreen-spread-left", layout),
+            imageFor = { bitmap },
+        ).single().images.single()
+        val right = paginate(
+            chapter(listOf(img()), "duokan-page-fullscreen-spread-right", layout),
+            imageFor = { bitmap },
+        ).single().images.single()
+        val fitWindow = paginate(
+            chapter(listOf(img()), "duokan-page-fullscreen-spread-left duokan-page-fitwindow", layout),
+            imageFor = { bitmap },
+        ).single().images.single()
+
+        assertEquals(Rect(0f, 0f, 600f, 200f), left.drawRect)
+        assertEquals(Rect(-400f, 0f, 200f, 200f), right.drawRect)
+        assertNull(fitWindow.drawRect)
+    }
+
+    @Test
+    fun `reflow自动单图资格成立时生成contain整页`() {
+        val page = paginate(chapter(listOf(img())), imageFor = { bitmap }).single()
+        val authoredFullbleed = paginate(
+            chapter(
+                listOf(img()),
+                stylesheet = "img { width: 100%; height: 100%; max-width: 100%; float: left; }",
+            ),
+            imageFor = { bitmap },
+        ).single()
+        val cancellingPercentMargins = paginate(
+            chapter(listOf(img()), stylesheet = "img { margin: 5% -5% -5% 5%; }"),
+            imageFor = { bitmap },
+        ).single()
+
+        assertEquals("", page.sourceText)
+        assertEquals(1, page.images.size)
+        assertEquals(200f, page.images.single().rect.width, 0.01f)
+        assertEquals(200f / 3f, page.images.single().rect.height, 0.01f)
+        assertEquals((200f - page.images.single().rect.height) / 2f, page.images.single().rect.top, 0.01f)
+        assertTrue(authoredFullbleed.images.single().rect.top > 0f)
+        assertEquals((200f - 200f / 3f) / 2f, cancellingPercentMargins.images.single().rect.top, 0.01f)
+    }
+
+    @Test
+    fun `满屏画廊类仅在body树的block节点上阻止自动单图`() {
+        val htmlGallery = paginate(
+            chapter(listOf(img()), htmlAttributes = mapOf("class" to "duokan-image-gallery")),
+            imageFor = { bitmap },
+        ).single().images.single()
+        val bodyGallery = paginate(
+            chapter(listOf(img()), bodyAttributes = mapOf("class" to "duokan-image-gallery")),
+            imageFor = { bitmap },
+        ).single().images.single()
+        val divGallery = paginate(
+            chapter(listOf(EpubElement(
+                "div",
+                mapOf("class" to "duokan-image-gallery"),
+                listOf(img()),
+            ))),
+            imageFor = { bitmap },
+        ).single().images.single()
+
+        assertTrue(htmlGallery.rect.top > 0f)
+        assertEquals(0f, bodyGallery.rect.top, 0.01f)
+        assertEquals(0f, divGallery.rect.top, 0.01f)
+    }
+
+    @Test
+    fun `fixed分析在hidden祖先处剪枝且不计其显式可见后代正文`() {
+        val fixed = chapter(
+            listOf(
+                img(),
+                EpubElement(
+                    "div",
+                    mapOf("class" to "hidden"),
+                    listOf(EpubElement("span", mapOf("class" to "shown"), listOf(EpubText("hidden branch text")))),
+                ),
+            ),
+            layout = EpubLayoutExtension(layout = EpubLayoutType.FixedPage),
+            stylesheet = ".hidden { visibility: hidden } .shown { visibility: visible }",
+        )
+
+        val page = paginate(fixed, imageFor = { bitmap }).single()
+
+        assertEquals("", page.sourceText)
+        assertEquals(1, page.images.size)
+        assertEquals(200f, page.images.single().rect.width)
+    }
+
+    @Test
+    fun `reflow自动整页被HTML尺寸CSS布局画廊多图和正文阻止`() {
+        val cases = listOf(
+            chapter(listOf(img(width = "100"))),
+            chapter(listOf(img()), stylesheet = "img { width: 100px; }"),
+            chapter(listOf(img()), stylesheet = "img { max-height: 100%; }"),
+            chapter(listOf(img()), stylesheet = "img { transform: translateX(1px); }"),
+            chapter(listOf(img()), stylesheet = "img { margin-left: 1px; }"),
+            chapter(listOf(img()), stylesheet = "img { margin-left: 1%; }"),
+            chapter(listOf(img()), stylesheet = "img { margin: 0 10% 0 0; }"),
+            chapter(listOf(img()), stylesheet = "img { position: relative; }"),
+            chapter(listOf(img()), stylesheet = "img { position: absolute; }"),
+            chapter(listOf(img()), stylesheet = "img { position: fixed; }"),
+            chapter(listOf(img()), stylesheet = "img { position: sticky; }"),
+            chapter(listOf(EpubElement("div", mapOf("class" to "duokan-image-gallery"), listOf(img())))),
+        )
+
+        cases.forEach { candidate ->
+            val page = paginate(candidate, imageFor = { bitmap }).first()
+            assertEquals(0f, page.images.single().rect.top, 0.01f)
+        }
+
+        val textAndImage = paginate(chapter(listOf(EpubText("正文"), img())), imageFor = { bitmap }).single()
+        assertEquals("正文", textAndImage.sourceText)
+        assertTrue(textAndImage.lines.any { it.sourceRuns.isNotEmpty() })
+
+        val multiple = paginate(chapter(listOf(img(), img())), imageFor = { bitmap }).single()
+        assertEquals(2, multiple.images.size)
+        assertEquals(0f, multiple.images.first().rect.top)
+        assertTrue(multiple.images.all { it.rect.height < 200f })
+    }
+
+    @Test
+    fun `vertical comic提示不支持后仍继续显式及自动整页分支`() {
+        val vertical = EpubLayoutExtension(layout = EpubLayoutType.VerticalComic)
+        val explicit = chapter(listOf(img()), "duokan-page-fullscreen", vertical)
+        val automatic = chapter(listOf(img()), layout = vertical)
+
+        val explicitPage = paginate(explicit, imageFor = { bitmap }).single()
+        val automaticPage = paginate(automatic, imageFor = { bitmap }).single()
+
+        assertEquals(200f, explicitPage.images.single().rect.width)
+        assertEquals(200f, explicitPage.images.single().rect.height)
+        assertTrue(automaticPage.images.single().rect.top > 0f)
+    }
+
+    @Test
+    fun `fixed缺资源回退而reflow显式和自动路径保留空背景页`() {
+        val fixed = chapter(listOf(img()), layout = EpubLayoutExtension(layout = EpubLayoutType.FixedPage))
+        val fixedPathMissing = chapter(
+            listOf(img(src = "https://")),
+            layout = EpubLayoutExtension(layout = EpubLayoutType.TransverseComic),
+        )
+        val marked = chapter(listOf(img()), "duokan-page-fullscreen")
+        val automatic = chapter(listOf(img()))
+
+        val fixedFallback = paginate(fixed, imageFor = { null }).single()
+        val fixedPathFallback = paginate(fixedPathMissing, imageFor = { error("invalid image path must not load") }).single()
+        val markedBlank = paginate(marked, imageFor = { null }).single()
+        val automaticBlank = paginate(automatic, imageFor = { null }).single()
+        val markedPathMissing = paginate(
+            chapter(listOf(img(src = "https://")), "duokan-page-fullscreen"),
+            imageFor = { error("invalid image path must not load") },
+        ).single()
+        val automaticPathMissing = paginate(
+            chapter(listOf(img(src = "https://"))),
+            imageFor = { error("invalid image path must not load") },
+        ).single()
+
+        assertEquals(1, fixedFallback.images.size)
+        assertNull(fixedFallback.images.single().bitmap)
+        assertTrue(fixedFallback.images.single().drawMissingPlaceholder)
+        assertEquals(1, fixedPathFallback.images.size)
+        assertNull(fixedPathFallback.images.single().resourcePath)
+        assertTrue(fixedPathFallback.images.single().drawMissingPlaceholder)
+        listOf(markedBlank, automaticBlank, markedPathMissing, automaticPathMissing).forEach { page ->
+            val image = page.images.single()
+            assertEquals("", page.sourceText)
+            assertNull(image.bitmap)
+            assertFalse(image.drawMissingPlaceholder)
+            assertEquals(0f, image.rect.left)
+            assertEquals(0f, image.rect.top)
+            assertEquals(200f, image.rect.width)
+            assertEquals(200f, image.rect.height)
+            assertNotNull(image.cfi)
+        }
+        assertNull(markedPathMissing.images.single().resourcePath)
+        assertNull(automaticPathMissing.images.single().resourcePath)
+        assertEquals(
+            DocumentPoint(listOf(0, 0), null),
+            ChapterCfiIndex(marked).resolve(markedBlank.images.single().cfi!!),
+        )
+    }
+
+    @Test
+    fun `reflow顯式fullscreen优先整页且fitWindow继续contain`() {
+        val fullscreen = paginate(chapter(listOf(EpubText("正文"), img()), "duokan-page-fullscreen"), imageFor = { bitmap })
+            .single().images.single()
+        val fitWindow = paginate(
+            chapter(listOf(img()), "duokan-page-fullscreen duokan-page-fitwindow"),
+            imageFor = { bitmap },
+        ).single().images.single()
+
+        assertNotNull(fullscreen.drawRect)
+        assertNull(fitWindow.drawRect)
+        assertEquals(200f, fitWindow.rect.width, 0.01f)
+        assertEquals(200f / 3f, fitWindow.rect.height, 0.01f)
+    }
+
+    @Test
+    fun `缺少原文图片CFI仍生成整页且不伪造CFI`() {
+        val explicitChapter = chapter(listOf(img(src = "https://")), "duokan-page-fullscreen")
+        val automaticChapter = chapter(listOf(img(src = "https://")))
+        fun withoutImagePath(chapter: EpubChapter): StyledElement {
+            val styled = styleChapter(chapter)
+            val body = styled.children.filterIsInstance<StyledElement>().single()
+            val image = body.children.filterIsInstance<StyledElement>().single().copy(sourcePath = null)
+            return styled.copy(children = listOf(body.copy(children = listOf(image))))
+        }
+
+        val page = paginate(explicitChapter, withoutImagePath(explicitChapter), imageFor = { null }).single()
+        val automaticPage = paginate(automaticChapter, withoutImagePath(automaticChapter), imageFor = { null }).single()
+
+        assertEquals("", page.sourceText)
+        assertEquals(1, page.images.size)
+        assertNull(page.firstCfi)
+        assertNull(page.images.single().cfi)
+        assertNull(page.images.single().domPath)
+        assertNull(page.images.single().resourcePath)
+        assertNull(page.images.single().bitmap)
+        assertFalse(page.images.single().drawMissingPlaceholder)
+        assertEquals("", automaticPage.sourceText)
+        assertNull(automaticPage.firstCfi)
+        assertNull(automaticPage.images.single().cfi)
+        assertNull(automaticPage.images.single().resourcePath)
+        assertNull(automaticPage.images.single().bitmap)
+        assertFalse(automaticPage.images.single().drawMissingPlaceholder)
+        assertEquals(0f, automaticPage.images.single().rect.top)
+    }
+
+    @Test
+    fun `object data图像正式整页分页且备用内容叶不参与扫描`() {
+        val chapter = chapter(listOf(EpubElement(
+            "object",
+            mapOf("data" to "cover.png"),
+            listOf(EpubText("备用正文"), EpubElement("img", mapOf("src" to "backup.png"), emptyList())),
+        )))
+        val requestedPaths = mutableListOf<String>()
+
+        val page = paginate(chapter) { path -> requestedPaths += path; bitmap }.single()
+
+        assertEquals(listOf("OPS/cover.png"), requestedPaths)
+        assertEquals("", page.sourceText)
+        assertEquals(1, page.images.size)
+        assertEquals("OPS/cover.png", page.images.single().resourcePath)
+        assertSame(bitmap, page.images.single().bitmap)
+        assertTrue(page.images.single().rect.top > 0f)
+        assertNotNull(page.images.single().cfi)
+    }
+
+    @Test
+    fun `不可定位的图片节点仍生成整页并保留空CFI`() {
         val chapter = chapter(listOf(img()), "duokan-page-fullscreen")
         val styled = styleChapter(chapter)
         val body = styled.children.filterIsInstance<StyledElement>().single()
@@ -171,7 +439,7 @@ class FullPageImagePaginationTest {
         assertEquals("", page.sourceText)
         assertEquals(1, page.images.size)
         assertNull(page.images.single().cfi)
-        assertNull(page.images.single().sourceRect)
+        assertNotNull(page.images.single().drawRect)
     }
 
     private fun paginate(chapter: EpubChapter, imageFor: (String) -> ImageBitmap?): List<ReaderPage> = paginateChapter(
@@ -200,22 +468,28 @@ class FullPageImagePaginationTest {
         children: List<EpubNode>,
         properties: String? = null,
         layout: EpubLayoutExtension = EpubLayoutExtension.none,
+        stylesheet: String? = null,
+        htmlAttributes: Map<String, String> = emptyMap(),
+        bodyAttributes: Map<String, String> = emptyMap(),
     ): EpubChapter {
         val path = "OPS/full-page.xhtml"
         return EpubChapter(
             spineIndex = 0,
             path = path,
-            root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), children))),
-            styleSheets = listOf(EpubStyleSheet(path, "html,body { margin:0; padding:0 } img { display:block }")),
+            root = EpubElement("html", htmlAttributes, listOf(EpubElement("body", bodyAttributes, children))),
+            styleSheets = listOf(EpubStyleSheet(
+                path,
+                "html,body { margin:0; padding:0 } img { display:block } ${stylesheet.orEmpty()}",
+            )),
             spineProperties = EpubSpineProperties(properties?.split(Regex("\\s+")) ?: emptyList()),
             layoutExtension = layout,
         )
     }
 
-    private fun img(width: String? = null, height: String? = null): EpubElement = EpubElement(
+    private fun img(width: String? = null, height: String? = null, src: String = "cover.png"): EpubElement = EpubElement(
         "img",
         buildMap {
-            put("src", "cover.png")
+            put("src", src)
             width?.let { put("width", it) }
             height?.let { put("height", it) }
         },

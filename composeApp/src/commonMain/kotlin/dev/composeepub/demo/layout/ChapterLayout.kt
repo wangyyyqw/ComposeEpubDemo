@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.IntRect
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
@@ -25,8 +24,9 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageReference
 import dev.composeepub.demo.position.ChapterCfiIndex
-import kotlin.math.roundToInt
 
 /** 测量和分页均使用 CSS 像素。视口或字体变化时重新调用。 */
 fun paginateChapter(
@@ -81,50 +81,58 @@ internal fun paginateChapterWithCancellation(
     checkCancellation()
     val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
-    val fullPageDecision = decideFullPageImage(chapter, styledRoot)
+    val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
     if (fullPageDecision != null) {
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath
         val imageCfi = sourcePath?.let { cfi.pointAt(it) }
-        if (sourcePath != null && imageCfi != null) {
-            val resolved = images.resolve(
-                fullPageDecision.image,
-                FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges),
+        val resolved = images.resolve(
+            fullPageDecision.image,
+            FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges),
+        )
+        checkCancellation()
+        val bitmap = resolved.bitmap?.takeIf { it.width > 0 && it.height > 0 }
+        val resourcePath = resolved.path
+        val fixedArchiveImage = sequenceOf("src", "xlink:href", "href", "data")
+            .mapNotNull(fullPageDecision.image.attributes::get)
+            .firstOrNull()
+            ?.let { resolveEpubImageReference(chapter.path, it) is EpubImageReference.Archive }
+            ?: false
+        val fixedImageMissing = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout &&
+            (!fixedArchiveImage || bitmap == null || resourcePath == null)
+        if (!fixedImageMissing) {
+            val geometry = if (bitmap != null) {
+                fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, fullPageDecision)
+            } else {
+                FullPageImageGeometry(Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()))
+            }
+            val page = ReaderPage(
+                spineIndex = chapter.spineIndex,
+                chapterPath = chapter.path,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+                firstOffset = 0,
+                endOffset = 0,
+                sourceText = "",
+                firstCfi = imageCfi,
+                endCfi = imageCfi,
+                lines = emptyList(),
+                images = listOf(ReaderImage(
+                    anchorOffset = 0,
+                    domPath = sourcePath,
+                    cfi = imageCfi,
+                    resourcePath = resourcePath,
+                    rect = geometry.rect,
+                    bitmap = bitmap,
+                    drawRect = geometry.drawRect,
+                    drawMissingPlaceholder = false,
+                )),
+                backgrounds = emptyList(),
+                textSlices = emptyList(),
             )
             checkCancellation()
-            val bitmap = resolved.bitmap?.takeIf { it.width > 0 && it.height > 0 }
-            val resourcePath = resolved.path
-            if (bitmap != null && resourcePath != null) {
-                val (rect, sourceRect) = fullPageImageGeometry(
-                    bitmap.width, bitmap.height, viewportWidth, viewportHeight, fullPageDecision,
-                )
-                val page = ReaderPage(
-                    spineIndex = chapter.spineIndex,
-                    chapterPath = chapter.path,
-                    viewportWidth = viewportWidth,
-                    viewportHeight = viewportHeight,
-                    firstOffset = 0,
-                    endOffset = 0,
-                    sourceText = "",
-                    firstCfi = imageCfi,
-                    endCfi = imageCfi,
-                    lines = emptyList(),
-                    images = listOf(ReaderImage(
-                        anchorOffset = 0,
-                        domPath = sourcePath,
-                        cfi = imageCfi,
-                        resourcePath = resourcePath,
-                        rect = rect,
-                        bitmap = bitmap,
-                        sourceRect = sourceRect,
-                    )),
-                    backgrounds = emptyList(),
-                    textSlices = emptyList(),
-                )
-                checkCancellation()
-                onStablePages?.invoke(listOf(page), true)
-                return listOf(page)
-            }
+            onStablePages?.invoke(listOf(page), true)
+            return listOf(page)
         }
     }
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
@@ -155,42 +163,30 @@ private fun fullPageImageGeometry(
     viewportWidth: Int,
     viewportHeight: Int,
     decision: FullPageImageDecision,
-): Pair<Rect, IntRect?> {
+): FullPageImageGeometry {
     val viewport = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
-    if (!decision.contain) return viewport to coverSourceRect(
-        imageWidth, imageHeight, viewportWidth, viewportHeight, decision.horizontalAlignment,
-    )
+    if (!decision.contain) {
+        val scale = maxOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
+        val width = imageWidth * scale
+        val height = imageHeight * scale
+        val left = when (decision.horizontalAlignment) {
+            FullPageImageAlignment.Left -> 0f
+            FullPageImageAlignment.Center -> (viewportWidth - width) / 2f
+            FullPageImageAlignment.Right -> viewportWidth - width
+        }
+        val top = (viewportHeight - height) / 2f
+        return FullPageImageGeometry(viewport, Rect(left, top, left + width, top + height))
+    }
 
     val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
     val width = imageWidth * scale
     val height = imageHeight * scale
     val left = (viewportWidth - width) / 2f
     val top = (viewportHeight - height) / 2f
-    return Rect(left, top, left + width, top + height) to null
+    return FullPageImageGeometry(Rect(left, top, left + width, top + height))
 }
 
-private fun coverSourceRect(
-    imageWidth: Int,
-    imageHeight: Int,
-    viewportWidth: Int,
-    viewportHeight: Int,
-    alignment: FullPageImageAlignment,
-): IntRect {
-    val sourceIsWider = imageWidth.toLong() * viewportHeight > imageHeight.toLong() * viewportWidth
-    if (sourceIsWider) {
-        val width = (imageHeight.toDouble() * viewportWidth / viewportHeight).roundToInt().coerceIn(1, imageWidth)
-        val left = when (alignment) {
-            FullPageImageAlignment.Left -> 0
-            FullPageImageAlignment.Right -> imageWidth - width
-            FullPageImageAlignment.Center -> (imageWidth - width) / 2
-        }
-        return IntRect(left, 0, left + width, imageHeight)
-    }
-
-    val height = (imageWidth.toDouble() * viewportHeight / viewportWidth).roundToInt().coerceIn(1, imageHeight)
-    val top = (imageHeight - height) / 2
-    return IntRect(0, top, imageWidth, top + height)
-}
+private data class FullPageImageGeometry(val rect: Rect, val drawRect: Rect? = null)
 
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
     val paintBackground: UInt? = null)

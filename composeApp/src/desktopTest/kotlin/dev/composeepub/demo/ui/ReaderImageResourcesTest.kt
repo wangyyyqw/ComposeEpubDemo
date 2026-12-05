@@ -20,6 +20,8 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.DocumentPoint
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -51,6 +53,7 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -135,6 +138,95 @@ class ReaderImageResourcesTest {
                 assertEquals(2f, first.rect.width / first.rect.height)
                 assertEquals(0xffef2319.toInt(), paint(pages.first()).getRGB(first.rect.center.x.toInt(), first.rect.center.y.toInt()))
                 resources.close()
+            }
+        }
+    }
+
+    @Test
+    fun `正式资源准备识别object与SVG图并保持回退叶CFI和缺图`() = withFixture { fixture ->
+        val entries = mapOf(
+            "OPS/book.opf" to """
+                <package><manifest>
+                  <item id="object" href="object.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="svg" href="svg.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="missing" href="missing.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine>
+                  <itemref idref="object"/><itemref idref="svg"/><itemref idref="missing"/>
+                </spine></package>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/object.xhtml" to """
+                <html><body><object id="main" data="main.png" width="100" height="100">
+                  备用文字<img id="backup" src="backup.png"/>
+                </object></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/svg.xhtml" to """
+                <html><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+                  <image id="preferred" xlink:href="preferred.png" href="ignored.png"/>
+                </svg></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/missing.xhtml" to """
+                <html><body><object id="missing-main" data="absent.png">
+                  不应显示的备用文字<img src="backup.png"/>
+                </object></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/main.png" to fixture.png,
+            "OPS/preferred.png" to fixture.png,
+            "OPS/ignored.png" to fixture.png,
+            "OPS/backup.png" to fixture.png,
+        )
+
+        withEpubBook(entries) { book ->
+            runBlocking {
+                val resources = fixture.resources()
+                val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+                val reads = mutableListOf<String>()
+                suspend fun render(index: Int): Pair<dev.composeepub.demo.epub.EpubChapter, ReaderPage> {
+                    val chapter = book.loadChapter(index)
+                    val styled = prepareChapterStyles(chapter)
+                    val images = resources.prepare(chapter.path, styled) { path ->
+                        reads.add(path)
+                        book.readResource(path)
+                    }
+                    val page = paginateChapter(chapter, styled.root, 200, 200, measurer, imageFor = images::get).single()
+                    return chapter to page
+                }
+
+                try {
+                    val (objectChapter, objectPage) = render(0)
+                    val objectImage = objectPage.images.single()
+                    assertEquals(listOf("OPS/main.png"), reads)
+                    assertEquals("", objectPage.sourceText)
+                    assertEquals("OPS/main.png", objectImage.resourcePath)
+                    assertNotNull(objectImage.bitmap)
+                    assertEquals(
+                        DocumentPoint(objectChapter.resolveFragment("main"), null),
+                        ChapterCfiIndex(objectChapter).resolve(assertNotNull(objectImage.cfi)),
+                    )
+
+                    val (svgChapter, svgPage) = render(1)
+                    val svgImage = svgPage.images.single()
+                    assertEquals(listOf("OPS/main.png", "OPS/preferred.png"), reads)
+                    assertEquals("OPS/preferred.png", svgImage.resourcePath)
+                    assertNotNull(svgImage.bitmap)
+                    assertEquals(
+                        DocumentPoint(svgChapter.resolveFragment("preferred"), null),
+                        ChapterCfiIndex(svgChapter).resolve(assertNotNull(svgImage.cfi)),
+                    )
+
+                    val (missingChapter, missingPage) = render(2)
+                    val missingImage = missingPage.images.single()
+                    assertEquals(listOf("OPS/main.png", "OPS/preferred.png", "OPS/absent.png"), reads)
+                    assertEquals("", missingPage.sourceText)
+                    assertEquals("OPS/absent.png", missingImage.resourcePath)
+                    assertNull(missingImage.bitmap)
+                    assertFalse(missingImage.drawMissingPlaceholder)
+                    assertEquals(
+                        DocumentPoint(missingChapter.resolveFragment("missing-main"), null),
+                        ChapterCfiIndex(missingChapter).resolve(assertNotNull(missingImage.cfi)),
+                    )
+                } finally {
+                    resources.close()
+                }
             }
         }
     }

@@ -15,9 +15,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
@@ -177,8 +174,10 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
     internal val paintGroupId: Int? = null,
     internal val paintOrder: Int = 0,
-    /** 可选的原图像素裁切范围；空值保持整图绘制。 */
-    val sourceRect: IntRect? = null,
+    /** 整页 cover 时整张原图的浮点绘制框；绘制仍由页面视口裁切。 */
+    internal val drawRect: Rect? = null,
+    /** 资源缺失时是否绘制阅读器占位色。整页背景图可关闭以保留空白页。 */
+    val drawMissingPlaceholder: Boolean = true,
 )
 
 internal data class ReaderBackground(
@@ -509,29 +508,16 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, palette: ReaderPaintPa
     val rect = image.rect
     val bitmap = image.bitmap
     if (bitmap == null) {
-        drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
+        if (image.drawMissingPlaceholder) {
+            drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
+        }
     } else {
-        val sourceRect = image.sourceRect
-        if (sourceRect == null) {
-            withTransform({
-                translate(rect.left, rect.top)
-                scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
-            }) {
-                drawImage(bitmap)
-            }
-        } else {
-            withTransform({
-                translate(rect.left, rect.top)
-                scale(rect.width / sourceRect.width, rect.height / sourceRect.height, pivot = Offset.Zero)
-            }) {
-                drawImage(
-                    bitmap,
-                    srcOffset = IntOffset(sourceRect.left, sourceRect.top),
-                    srcSize = IntSize(sourceRect.width, sourceRect.height),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(sourceRect.width, sourceRect.height),
-                )
-            }
+        val drawRect = image.drawRect ?: rect
+        withTransform({
+            translate(drawRect.left, drawRect.top)
+            scale(drawRect.width / bitmap.width, drawRect.height / bitmap.height, pivot = Offset.Zero)
+        }) {
+            drawImage(bitmap)
         }
     }
 }

@@ -204,6 +204,7 @@ private fun parseLonghand(
     TextIndent -> cssMeasure(lower)
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
+    Position -> cssPosition(lower)
     InitialLetter -> cssInitialLetter(lower)
     FlexDirection -> cssFlexDirection(lower)
     FlexWrap -> cssFlexWrap(lower)

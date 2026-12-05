@@ -9,7 +9,9 @@ import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.resolveEpubImageReference
 
-internal fun StyledElement.isImage(): Boolean = tag == "img" || tag == "image"
+internal fun StyledElement.isImage(): Boolean =
+    tag == "img" || tag == "image" ||
+        (tag == "object" && attributes["data"]?.isNotBlank() == true)
 
 internal class ChapterImages(
     private val chapterPath: String,
@@ -19,7 +21,8 @@ internal class ChapterImages(
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
-        val href = node.attributes["src"] ?: node.attributes["href"] ?: node.attributes["xlink:href"]
+        val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
+            ?: (if (node.tag == "object") node.attributes["data"] else null)
         val path = href?.let { resolveEpubImageReference(chapterPath, it)?.key }
         val bitmap = path?.let(::load)
         val style = node.style.copy(

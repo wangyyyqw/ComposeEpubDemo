@@ -10,7 +10,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
-    FloatFlow, Clear, InitialLetter,
+    FloatFlow, Clear, Position, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
@@ -602,6 +602,15 @@ internal fun cssFloat(value: String): CssFloat? = when (value.trim().lowercase()
     "none" -> CssFloat.None
     "left", "inline-start" -> CssFloat.Left
     "right", "inline-end" -> CssFloat.Right
+    else -> null
+}
+
+internal fun cssPosition(value: String): CssPosition? = when (value.trim().lowercase()) {
+    "static" -> CssPosition.Static
+    "relative" -> CssPosition.Relative
+    "absolute" -> CssPosition.Absolute
+    "fixed" -> CssPosition.Fixed
+    "sticky" -> CssPosition.Sticky
     else -> null
 }
 

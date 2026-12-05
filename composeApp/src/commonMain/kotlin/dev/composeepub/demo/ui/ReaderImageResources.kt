@@ -147,13 +147,15 @@ private fun imageReferences(chapterPath: String, chapter: StyledChapter): List<E
     }
     fun visit(node: StyledElement) {
         if (node.style.display == CssDisplay.None) return
-        if (node.tag == "img" || node.tag == "image") {
-            val href = node.attributes["src"] ?: node.attributes["href"] ?: node.attributes["xlink:href"]
+        val objectImage = node.tag == "object" && node.attributes["data"]?.isNotBlank() == true
+        if (node.tag == "img" || node.tag == "image" || objectImage) {
+            val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
+                ?: if (node.tag == "object") node.attributes["data"] else null
             add(href)
         }
         add(node.style.backgroundImageUrl)
         add(node.style.borderImage?.url)
-        node.children.filterIsInstance<StyledElement>().forEach(::visit)
+        if (!objectImage) node.children.filterIsInstance<StyledElement>().forEach(::visit)
     }
     visit(chapter.root)
     return references.values.toList()

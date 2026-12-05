@@ -63,6 +63,7 @@ data class CssStyle(
     val visibility: CssVisibility = CssVisibility.Visible,
     val float: CssFloat = CssFloat.None,
     val clear: CssClear = CssClear.None,
+    val position: CssPosition = CssPosition.Static,
     val flexDirection: CssFlexDirection = CssFlexDirection.Row,
     val flexWrap: CssFlexWrap = CssFlexWrap.NoWrap,
     val justifyContent: CssJustifyContent = CssJustifyContent.FlexStart,
@@ -138,6 +139,8 @@ enum class CssDisplay {
 }
 
 enum class CssTextAlign { Start, End, Left, Right, Center, Justify }
+
+enum class CssPosition { Static, Relative, Absolute, Fixed, Sticky }
 
 enum class CssDirection { Ltr, Rtl }
 

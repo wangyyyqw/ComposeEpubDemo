@@ -146,6 +146,7 @@ internal class CssStyleComputer(
             visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),
             float = computed(FloatFlow, CssFloat.None, CssFloat.None),
             clear = computed(Clear, CssClear.None, CssClear.None),
+            position = computed(Position, inherited.position, CssPosition.Static),
             flexDirection = computed(FlexDirection, CssFlexDirection.Row, CssFlexDirection.Row),
             flexWrap = computed(FlexWrap, CssFlexWrap.NoWrap, CssFlexWrap.NoWrap),
             justifyContent = computed(JustifyContent, CssJustifyContent.FlexStart, CssJustifyContent.FlexStart),

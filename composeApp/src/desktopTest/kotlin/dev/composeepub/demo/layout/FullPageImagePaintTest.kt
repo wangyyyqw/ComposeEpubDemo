@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -23,29 +22,10 @@ class FullPageImagePaintTest {
     private val bands = listOf(Color.Red, Color.Green, Color.Blue)
 
     @Test
-    fun `横长原图按目标比例支持左中右裁切并受页视口裁剪`() {
-        val bitmap = stripeBitmap()
-        val cases = listOf(
-            IntRect(0, 0, 4, 4) to Color.Red,
-            IntRect(4, 0, 8, 4) to Color.Green,
-            IntRect(8, 0, 12, 4) to Color.Blue,
-        )
-
-        for ((sourceRect, expectedColor) in cases) {
-            val image = paint(page(4, 4, Rect(0f, 0f, 4f, 4f), bitmap, sourceRect), canvasWidth = 6)
-            for (y in 0 until 4) for (x in 0 until 4) {
-                assertEquals(expectedColor.toArgb(), image.getRGB(x, y), "sourceRect=$sourceRect at ($x,$y)")
-            }
-            assertEquals(Color.White.toArgb(), image.getRGB(4, 2), "页视口外不得绘制")
-            assertEquals(Color.White.toArgb(), image.getRGB(5, 2), "页视口外不得绘制")
-        }
-    }
-
-    @Test
     fun `无裁切图片仍将整张原图缩放到原目标矩形`() {
         val bitmap = stripeBitmap()
         val target = Rect(1f, 1f, 7f, 3f)
-        val image = paint(page(8, 4, target, bitmap, sourceRect = null), canvasWidth = 9)
+        val image = paint(page(8, 4, target, bitmap), canvasWidth = 9)
 
         for (y in 1..2) {
             assertEquals(Color.Red.toArgb(), image.getRGB(1, y))
@@ -65,7 +45,6 @@ class FullPageImagePaintTest {
         viewportHeight: Int,
         rect: Rect,
         bitmap: ImageBitmap,
-        sourceRect: IntRect?,
     ) = ReaderPage(
         spineIndex = 0,
         chapterPath = "EPUB/image.xhtml",
@@ -84,7 +63,6 @@ class FullPageImagePaintTest {
             resourcePath = null,
             rect = rect,
             bitmap = bitmap,
-            sourceRect = sourceRect,
         )),
         backgrounds = emptyList(),
         textSlices = emptyList(),
