@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,12 +69,23 @@ internal class ReaderImageResources(
         chapter: StyledChapter,
         readArchive: suspend (String) -> ByteArray?,
     ): Map<String, ImageBitmap> = coroutineScope {
-        val images = imageReferences(chapterPath, chapter).map { reference ->
-            async { image(reference, readArchive)?.let { reference.key to it } }
-        }.awaitAll()
-        currentCoroutineContext().ensureActive()
+        val context = currentCoroutineContext()
+        val references = imageReferences(chapterPath, chapter, context)
+        val tasks = ArrayList<Deferred<Pair<String, ImageBitmap>?>>(references.size)
+        for (reference in references) {
+            context.ensureActive()
+            tasks.add(async { image(reference, readArchive)?.let { reference.key to it } })
+            context.ensureActive()
+        }
+        val images = tasks.awaitAll()
+        val prepared = linkedMapOf<String, ImageBitmap>()
+        for (image in images) {
+            context.ensureActive()
+            if (image != null) prepared[image.first] = image.second
+        }
+        context.ensureActive()
         scope.coroutineContext.ensureActive()
-        images.filterNotNull().toMap()
+        prepared
     }
 
     private suspend fun image(reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?): ImageBitmap? {
@@ -140,14 +152,24 @@ internal class ReaderImageResources(
 
 private class ImageFlight(val result: Deferred<ImageBitmap?>, var waiters: Int = 0)
 
-private fun imageReferences(chapterPath: String, chapter: StyledChapter): List<EpubImageReference> {
+private fun imageReferences(
+    chapterPath: String,
+    chapter: StyledChapter,
+    context: CoroutineContext,
+): List<EpubImageReference> {
     val references = linkedMapOf<String, EpubImageReference>()
     fun add(reference: String?) {
-        reference?.let { resolveEpubImageReference(chapterPath, it) }?.let { references[it.key] = it }
+        context.ensureActive()
+        val resolved = reference?.let { resolveEpubImageReference(chapterPath, it) }
+        context.ensureActive()
+        if (resolved != null) references[resolved.key] = resolved
+        context.ensureActive()
     }
     fun visit(node: StyledElement) {
+        context.ensureActive()
         if (node.style.display == CssDisplay.None) return
         val objectImage = node.tag == "object" && node.attributes["data"]?.isNotBlank() == true
+        context.ensureActive()
         if (node.tag == "img" || node.tag == "image" || objectImage) {
             val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
                 ?: if (node.tag == "object") node.attributes["data"] else null
@@ -155,10 +177,26 @@ private fun imageReferences(chapterPath: String, chapter: StyledChapter): List<E
         }
         add(node.style.backgroundImageUrl)
         add(node.style.borderImage?.url)
-        if (!objectImage) node.children.filterIsInstance<StyledElement>().forEach(::visit)
+        if (!objectImage) {
+            // 文本与隐藏节点也逐个检查，避免先过滤完整个巨大子列表。
+            val children = node.children.iterator()
+            while (children.hasNext()) {
+                context.ensureActive()
+                val child = children.next()
+                context.ensureActive()
+                if (child is StyledElement) visit(child)
+            }
+        }
+        context.ensureActive()
     }
     visit(chapter.root)
-    return references.values.toList()
+    val snapshot = ArrayList<EpubImageReference>(references.size)
+    for (reference in references.values) {
+        context.ensureActive()
+        snapshot.add(reference)
+    }
+    context.ensureActive()
+    return snapshot
 }
 
 /** 只缓存成功解码的远程原字节；按落盘修改时间淘汰，不额外常驻解码图。 */
