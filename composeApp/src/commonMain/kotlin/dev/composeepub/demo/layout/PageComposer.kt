@@ -88,6 +88,7 @@ internal class PageComposer(
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
     initialOffset: Int = 0,
     private val backgroundImageFor: (CssStyle) -> ReaderBackgroundImage? = { null },
+    private val borderImageFor: (CssStyle) -> ReaderBorderImage? = { null },
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -720,22 +721,27 @@ internal class PageComposer(
             checkCancellation()
             val item = measured.items[piece.item]
             val left = box.left + geometry.leftOf(piece.column)
+            val border = item.imageBorder
             var y = top + piece.top + piece.leading
             for (index in piece.start until piece.end) {
                 val line = item.lines[index]
-                placeLine(line, left, y, 0f)
+                placeLine(line, left + (border?.left?.effectiveWidth ?: 0f), y, 0f)
                 y += line.box.height
             }
             val style = item.paragraph.style
             val contentTop = top + piece.top + piece.leading
             val contentBottom = contentTop + item.lines.subList(piece.start, piece.end)
                 .sumOf { it.box.height.toDouble() }.toFloat()
-            val rect = Rect(left, contentTop, left + geometry.columnWidth, contentBottom)
+            val rect = Rect(
+                left, contentTop - if (piece.start == 0) border?.top?.effectiveWidth ?: 0f else 0f,
+                left + geometry.columnWidth,
+                contentBottom + if (piece.end == item.lines.size) border?.bottom?.effectiveWidth ?: 0f else 0f,
+            )
             if (style.visibility == CssVisibility.Visible) {
                 addBackground(style.readerBackground(rect))
-                if (style.border.horizontal + style.border.vertical > 0f && rect.height > 0f) {
-                    addBorder(ReaderBorder(
-                        style.border, rect, starts = piece.start == 0, ends = piece.end == item.lines.size,
+                if (rect.height > 0f && (style.borderImage == null || border != null)) {
+                    addBorder(style.readerBorder(
+                        rect, starts = piece.start == 0, ends = piece.end == item.lines.size,
                     ))
                 }
             }
@@ -774,6 +780,8 @@ internal class PageComposer(
             val item = measured.items[index]
             val start = if (index == cursor.item) cursor.line else 0
             total += item.lines.drop(start).sumOf { it.box.height.toDouble() }.toFloat()
+            total += (if (start == 0) item.imageBorder?.top?.effectiveWidth ?: 0f else 0f) +
+                (item.imageBorder?.bottom?.effectiveWidth ?: 0f)
             total += maxOf(0f, item.marginTop) + maxOf(0f, item.marginBottom)
         }
         return total
@@ -799,6 +807,8 @@ internal class PageComposer(
                 checkCancellation()
                 val item = measured.items[itemIndex]
                 val first = lineIndex == 0
+                val borderTop = if (first) item.imageBorder?.top?.effectiveWidth ?: 0f else 0f
+                val borderBottom = item.imageBorder?.bottom?.effectiveWidth ?: 0f
                 val margin = when {
                     !first -> 0f
                     columnContent -> maxOf(previousBottom, item.marginTop)
@@ -809,8 +819,8 @@ internal class PageComposer(
                 var linesHeight = 0f
                 while (end < item.lines.size) {
                     val lineHeight = item.lines[end].box.height
-                    val bottom = if (end == item.lines.lastIndex) item.marginBottom else 0f
-                    if (top + margin + linesHeight + lineHeight + bottom > limit + 0.01f) break
+                    val bottom = if (end == item.lines.lastIndex) item.marginBottom + borderBottom else 0f
+                    if (top + margin + borderTop + linesHeight + lineHeight + bottom > limit + 0.01f) break
                     linesHeight += lineHeight
                     end++
                 }
@@ -819,14 +829,15 @@ internal class PageComposer(
                     end = lineIndex + 1
                 }
                 if (end == lineIndex) break
-                pieces += MulticolPiece(itemIndex, lineIndex, end, column, top, margin)
-                top += margin + linesHeight
+                pieces += MulticolPiece(itemIndex, lineIndex, end, column, top, margin + borderTop)
+                top += margin + borderTop + linesHeight
                 columnContent = true
                 started = true
                 if (end < item.lines.size) {
                     lineIndex = end
                     break
                 }
+                top += borderBottom
                 itemIndex++
                 lineIndex = 0
                 previousBottom = item.marginBottom
@@ -974,9 +985,7 @@ internal class PageComposer(
         if (visible.width <= 0f || visible.height <= 0f) return
         if (caption.style.visibility == CssVisibility.Visible) {
             addBackground(caption.style.readerBackground(visible))
-            if (caption.style.border.horizontal + caption.style.border.vertical > 0f) {
-                addBorder(ReaderBorder(caption.style.border, visible, starts = true, ends = true))
-            }
+            addBorder(caption.style.readerBorder(visible))
         }
         for (line in caption.lines) {
             checkCancellation()
@@ -1014,11 +1023,7 @@ internal class PageComposer(
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
             addBackground(style.readerBackground(visible))
-            if (style.border.horizontal + style.border.vertical > 0f &&
-                style.visibility == CssVisibility.Visible
-            ) {
-                addBorder(ReaderBorder(style.border, visible, starts, ends))
-            }
+            addBorder(style.readerBorder(visible, starts, ends))
         }
         for (line in cell.lines) {
             checkCancellation()
@@ -1197,6 +1202,15 @@ internal class PageComposer(
         )
     }
 
+    /** 保留片段首末身份；边图缺失仍保留规格，由既有九宫格路径抑制普通边框回退。 */
+    private fun CssStyle.readerBorder(rect: Rect, starts: Boolean = true, ends: Boolean = true): ReaderBorder? {
+        if (visibility != CssVisibility.Visible) return null
+        val image = borderImageFor(this)
+        val hasSides = border.horizontal + border.vertical > 0f
+        if (!hasSides && image == null) return null
+        return ReaderBorder(border, rect, starts, ends, borderImage = image)
+    }
+
     private fun addBackground(background: ReaderBackground?) {
         if (background != null) draft.tableBackgrounds += background.copy(
             paintGroupId = background.paintGroupId ?: currentPaintGroupId(),
@@ -1204,8 +1218,8 @@ internal class PageComposer(
         )
     }
 
-    private fun addBorder(border: ReaderBorder) {
-        draft.tableBorders += border.copy(
+    private fun addBorder(border: ReaderBorder?) {
+        if (border != null) draft.tableBorders += border.copy(
             paintGroupId = border.paintGroupId ?: currentPaintGroupId(),
             paintOrder = if (border.paintOrder != 0) border.paintOrder else draft.nextOrder(),
         )

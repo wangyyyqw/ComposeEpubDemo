@@ -1,12 +1,15 @@
 package dev.composeepub.demo.layout
 
+import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -43,6 +46,8 @@ internal data class MulticolParagraphItem(
     val lines: List<MeasuredLine>,
     val marginTop: Float,
     val marginBottom: Float,
+    /** 仅子段落自有边图占位；容器自身内缩已由 BlockBox 消费。 */
+    val imageBorder: CssBorders? = null,
 )
 
 internal data class MeasuredMulticol(
@@ -72,20 +77,26 @@ internal class MulticolLayout(
         ).build(element, columnBox)
         val items = content.paragraphs.mapNotNull { paragraph ->
             checkCancellation()
-            val lines = paragraphs.measure(paragraph.paragraph, paragraph.style, columnBox)
+            val imageBorder = paragraph.style.border.takeIf {
+                paragraph.style !== element.style && paragraph.style.borderImage != null
+            }
+            val contentWidth = geometry.columnWidth - (imageBorder?.horizontal ?: 0f)
+            if (contentWidth <= 0f) return null
+            val lines = paragraphs.measure(paragraph.paragraph, paragraph.style, columnBox.copy(width = contentWidth))
             if (lines.isEmpty()) null
             else MulticolParagraphItem(
                 paragraph,
                 lines,
                 paragraph.marginTop.resolve(geometry.columnWidth),
                 paragraph.marginBottom.resolve(geometry.columnWidth),
+                imageBorder,
             )
         }
         if (items.isEmpty()) return null
         return MeasuredMulticol(element, geometry, items, startOffset, content.endOffset)
     }
 
-    private fun hasUnsupportedDescendant(element: StyledElement): Boolean {
+    private fun hasUnsupportedDescendant(element: StyledElement, insideImageBorder: Boolean = false): Boolean {
         for (child in element.children) {
             if (child !is StyledElement) continue
             checkCancellation()
@@ -100,18 +111,39 @@ internal class MulticolLayout(
             val block = child.style.display in setOf(
                 CssDisplay.Block, CssDisplay.ListItem, CssDisplay.InlineBlock,
             )
+            if (insideImageBorder && (child.style.display != CssDisplay.Inline || child.isImage())) return true
+            val hasBorder = child.style.border.horizontal + child.style.border.vertical > 0f
+            val imageBorderBlock = hasBorder && child.style.borderImage != null &&
+                child.style.display == CssDisplay.Block
             if (block) {
                 if (child.children.isEmpty()) return true
                 if (child.style.display == CssDisplay.ListItem) return true
                 if (child.style.height != null || child.style.minHeight != null || child.style.maxHeight != null) return true
                 if (child.style.width != null || child.style.backgroundColor != null) return true
-                if (child.style.border.horizontal + child.style.border.vertical > 0f) return true
+                // 只新增可直接生成段落载荷的边图文本块，普通边框及复杂后代仍回退。
+                if (hasBorder && !imageBorderBlock) return true
+                if (imageBorderBlock) {
+                    if (child.style.position !in setOf(CssPosition.Static, CssPosition.Relative)) return true
+                    if (child.style.minWidth != null || child.style.maxWidth != null) return true
+                    if (child.style.breakBefore || child.style.breakAfter || child.style.breakInsideAvoid) return true
+                    if (!hasBorderImageText(child)) return true
+                }
                 if (child.style.padding.anyNonZero()) return true
                 if (child.style.margin.left.value != 0f || child.style.margin.right.value != 0f) return true
             }
-            if (hasUnsupportedDescendant(child)) return true
+            if (hasUnsupportedDescendant(child, insideImageBorder || imageBorderBlock)) return true
         }
         return false
+    }
+
+    private fun hasBorderImageText(element: StyledElement): Boolean = element.children.any { child ->
+        checkCancellation()
+        when (child) {
+            is StyledText -> child.text.isNotBlank()
+            is StyledElement -> child.style.display != CssDisplay.None &&
+                child.source == StyledElementSource.Document && child.tag !in setOf("rt", "rtc", "rp") &&
+                hasBorderImageText(child)
+        }
     }
 }
 
