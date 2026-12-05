@@ -25,7 +25,7 @@ import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
-import dev.composeepub.demo.layout.paginateChapterWithCancellation
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
@@ -165,6 +165,7 @@ internal class ReaderSession(
         pages(chapterIndex)?.getOrNull(pageIndex)
     } else null
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
+    val currentChapterPending: Boolean get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.let { !it.complete && !it.failed } == true
     /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
     val currentCfi: String? get() = anchorCfi
     override val searchChapterCount: Int get() = chapterCount
@@ -689,7 +690,13 @@ internal class ReaderSession(
     ) {
         val (chapter, styled, coordinates, lease) = prepareChapterResources(index, request.readerStyle, acquired)
         // 网络和解码不占 ZIP／字体 worker；取消后由章节任务回收 lease。
-        val images = imageResources?.prepare(chapter.path, styled) { path ->
+        val images = imageResources?.prepareWithMetadata(chapter, styled, request.viewport, probeArchive = { path ->
+            worker.withLock {
+                val context = currentCoroutineContext()
+                context.ensureActive()
+                book.probeImageResource(path) { context.ensureActive() }
+            }
+        }) { path ->
             worker.withLock {
                 currentCoroutineContext().ensureActive()
                 book.readResource(path)
@@ -703,10 +710,12 @@ internal class ReaderSession(
             val meter = ChapterPayloadMeter(chapter, coordinates.estimatedBytes)
             var pending = mutableListOf<ReaderPage>()
             var firstSent = false
-            paginateChapterWithCancellation(
+            paginateChapterWithImageMetadata(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
                 fontFamilyFor = lease.resolve,
                 checkCancellation = { context.ensureActive() },
+                imageMetadataFor = { path -> images?.metadata?.get(path) },
+                fullscreenVariant = images?.fullscreenVariant,
                 onStablePages = { added, complete ->
                     meter.append(added)
                     pending.addAll(added)
@@ -720,7 +729,7 @@ internal class ReaderSession(
                 },
             ) { path ->
                 context.ensureActive()
-                if (images != null) images[path] else book.readResource(path)?.let(decodeImage)
+                if (images != null) images.bitmaps[path] else book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
             context.ensureActive()
             updates.send(ChapterPageBatch(content, pending, meter.estimate(lease.sourceBytes), true))

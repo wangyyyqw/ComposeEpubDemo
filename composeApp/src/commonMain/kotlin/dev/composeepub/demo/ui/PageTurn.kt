@@ -25,16 +25,18 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     val offset: Float get() = if (currentNavigation) pageOffset else 0f
 
     private var pending by mutableStateOf<PageTarget?>(null)
+    private var awaitingForward by mutableStateOf(false)
     private var showError by mutableStateOf(false)
     private var motion: Job? = null
     private var dragging = false
     private var dragOffset = 0f
 
     private val currentNavigation: Boolean get() = navigationVersion == reader.navigationVersion &&
-        reader.navigationState !is ReaderNavigationState.Loading
+        reader.navigationState !is ReaderNavigationState.Loading && reader.currentPage != null
     val target: PageTarget? get() = if (currentNavigation) reader.adjacent(directionOf(offset)) else null
     val error: Boolean get() = currentNavigation && (showError || target?.let(reader::failed) == true)
-    val waiting: Boolean get() = currentNavigation && (target ?: pending)?.let { reader.pageAt(it) == null && !reader.failed(it) } == true
+    val waiting: Boolean get() = currentNavigation && (awaitingForward ||
+        (target ?: pending)?.let { reader.pageAt(it) == null && !reader.failed(it) } == true)
 
     fun startDrag() {
         if (!canTurn()) return
@@ -70,9 +72,10 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     fun navigate(direction: Int): Boolean {
         if (!canTurn()) return false
         val adjacent = reader.adjacent(direction)
-        if (dragging || (adjacent != null && adjacent == pending)) return true
+        if (dragging || (awaitingForward && direction > 0) || (adjacent != null && adjacent == pending)) return true
         if (adjacent == null) {
-            if (pending != null || offset != 0f) restore()
+            if (direction > 0 && reader.currentChapterPending) moveTo(null, direction)
+            else if (awaitingForward || pending != null || offset != 0f) restore()
         } else {
             reader.prepareTarget(adjacent)
             moveTo(adjacent, direction)
@@ -89,12 +92,13 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private fun canTurn(): Boolean {
         if (navigationVersion != reader.navigationVersion) reset()
-        return currentNavigation && reader.currentPage != null
+        return currentNavigation
     }
 
     private fun interrupt() {
         motion?.cancel()
         pending = null
+        awaitingForward = false
         showError = false
     }
 
@@ -103,19 +107,27 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         motion = scope.launch { slideTo(0f) }
     }
 
-    private fun moveTo(adjacent: PageTarget, direction: Int) {
+    private fun moveTo(adjacent: PageTarget?, direction: Int) {
         interrupt()
         val version = navigationVersion
         pending = adjacent
+        awaitingForward = adjacent == null
         motion = scope.launch {
             checkVersion(version)
-            if (reader.pageAt(adjacent) == null && !reader.failed(adjacent)) {
+            val target = adjacent ?: awaitForward(direction, version)
+            awaitingForward = false
+            pending = target
+            if (target == null) {
+                slideTo(0f)
+                return@launch
+            }
+            if (reader.pageAt(target) == null && !reader.failed(target)) {
                 // 保留当前页的可读部分，等候目标页排版完成。
                 slideTo(-direction * 0.28f)
-                snapshotFlow { reader.pageAt(adjacent) != null || reader.failed(adjacent) || !currentNavigation }.first { it }
+                snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
             }
             checkVersion(version)
-            if (reader.failed(adjacent)) {
+            if (reader.failed(target)) {
                 pending = null
                 showError = true
                 slideTo(0f)
@@ -123,11 +135,19 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
                 slideTo(-direction.toFloat())
                 ensureActive()
                 checkVersion(version)
-                reader.commit(adjacent)
+                reader.commit(target)
                 pageOffset = 0f
                 pending = null
             }
         }
+    }
+
+    private suspend fun awaitForward(direction: Int, version: Int): PageTarget? {
+        // 临时末页只保留一次前进意图，真实邻页发布前不构造目标。
+        slideTo(-direction * 0.28f)
+        snapshotFlow { !currentNavigation || reader.adjacent(direction) != null || !reader.currentChapterPending }.first { it }
+        checkVersion(version)
+        return reader.adjacent(direction)?.also(reader::prepareTarget)
     }
 
     private suspend fun slideTo(destination: Float) {

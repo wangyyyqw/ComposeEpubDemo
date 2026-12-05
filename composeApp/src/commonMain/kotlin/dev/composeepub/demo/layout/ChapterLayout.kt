@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
@@ -27,6 +28,7 @@ import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageReference
+import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.resolveEpubImageReference
 import dev.composeepub.demo.position.ChapterCfiIndex
 
@@ -76,6 +78,26 @@ internal fun paginateChapterWithCancellation(
     onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
     onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
     imageFor: (String) -> ImageBitmap? = { null },
+): List<ReaderPage> = paginateChapterWithImageMetadata(
+    chapter, styledRoot, viewportWidth, viewportHeight, textMeasurer, fontFamilyFor, trimTextEdges,
+    checkCancellation, onStablePages, onPreparedFlowUsage, imageFor = imageFor,
+)
+
+/** 新元数据入口独立命名，保留旧内部位置参数及末尾图片 lambda 的源兼容。 */
+internal fun paginateChapterWithImageMetadata(
+    chapter: EpubChapter,
+    styledRoot: StyledElement,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    textMeasurer: TextMeasurer,
+    fontFamilyFor: (List<String>) -> FontFamily? = { null },
+    trimTextEdges: Boolean = true,
+    checkCancellation: () -> Unit,
+    onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
+    onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
+    imageMetadataFor: (String) -> EpubImageMetadata? = { null },
+    fullscreenVariant: FullscreenImageVariant? = null,
+    imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
@@ -88,9 +110,22 @@ internal fun paginateChapterWithCancellation(
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath
         val imageCfi = sourcePath?.let { cfi.pointAt(it) }
+        val attributes = fullPageDecision.image.attributes
+        val source = attributes["src"] ?: attributes["xlink:href"] ?: attributes["href"] ?: attributes["data"]
+        val originalReference = source?.let { resolveEpubImageReference(chapter.path, it) }
+        val originalFacts = originalReference?.key?.let(imageMetadataFor)
+        val variant = fullscreenVariant?.takeIf {
+            it == fullscreenImageVariant(chapter, fullPageDecision, it.originalPath, IntSize(viewportWidth, viewportHeight))
+        }
+        val selected = variant?.select { key ->
+            checkCancellation()
+            imageMetadataFor(key)?.takeIf { it.matchesArchiveKey(key) }?.intrinsicSize
+        }
         val resolved = images.resolve(
             fullPageDecision.image,
             FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges),
+            // 未取得原始元数据时沿用既有来源；替换只作用于图片资源，不改 DOM 叶及 CFI。
+            resourcePath = selected?.takeIf { originalFacts?.entryExists == true || it != variant?.originalPath },
         )
         checkCancellation()
         val bitmap = resolved.bitmap?.takeIf { it.width > 0 && it.height > 0 }
@@ -101,7 +136,11 @@ internal fun paginateChapterWithCancellation(
             ?.let { resolveEpubImageReference(chapter.path, it) is EpubImageReference.Archive }
             ?: false
         val fixedImageMissing = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout &&
-            (!fixedArchiveImage || bitmap == null || resourcePath == null)
+            (!fixedArchiveImage || resourcePath == null || when (originalFacts?.entryExists) {
+                true -> false
+                false -> true
+                null -> bitmap == null
+            })
         if (!fixedImageMissing) {
             val geometry = if (bitmap != null) {
                 fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, fullPageDecision)

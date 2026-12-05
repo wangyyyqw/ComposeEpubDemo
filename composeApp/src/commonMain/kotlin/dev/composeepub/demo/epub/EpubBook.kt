@@ -2,9 +2,11 @@ package dev.composeepub.demo.epub
 
 import dev.composeepub.demo.position.cfiMatchesChapterPackage
 import dev.composeepub.demo.position.BookProgressIndex
+import okio.Buffer
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import okio.use
 
 class EpubBook private constructor(
     archive: FileSystem,
@@ -95,6 +97,38 @@ class EpubBook private constructor(
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val entry = normalizeEpubPath(path) ?: return null
         return zip.readOptionalEpubEntry(entry, MAX_EPUB_RESOURCE_BYTES)
+    }
+
+    /** 仅准备期使用；目录存在、头可读及可解析尺寸分开表达，不保留原字节或调用期回调。 */
+    internal fun probeImageResource(path: String, checkCancellation: () -> Unit = {}): EpubImageMetadata {
+        checkCancellation()
+        val zip = checkNotNull(archive) { "EPUB 已关闭" }
+        val normalized = normalizeEpubPath(path)
+            ?: return EpubImageMetadata(path, false, null, null)
+        val entry = try { zip.findEpubEntry(normalized) } catch (_: IOException) {
+            checkCancellation()
+            return EpubImageMetadata(normalized, null, null, null)
+        }
+        checkCancellation()
+        if (entry == null) return EpubImageMetadata(normalized, false, null, null)
+        val actual = entry.first.toString().trimStart('/')
+        val bytes = try {
+            zip.source(entry.first).use { source ->
+                val head = Buffer()
+                while (head.size < EPUB_IMAGE_HEADER_BYTES) {
+                    checkCancellation()
+                    val count = source.read(head, minOf(8192L, EPUB_IMAGE_HEADER_BYTES - head.size))
+                    checkCancellation()
+                    if (count == -1L) break
+                }
+                head.readByteArray()
+            }
+        } catch (_: IOException) {
+            checkCancellation()
+            return EpubImageMetadata(actual, true, false, null)
+        }
+        checkCancellation()
+        return EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation))
     }
 
     /** 按规范包内路径读取字体。缺失、不可读、格式损坏或受不支持加密保护时返回空值。 */

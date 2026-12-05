@@ -20,10 +20,13 @@ internal class ChapterImages(
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
-    fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
+    fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage =
+        resolve(node, containingBox, resourcePath = null)
+
+    fun resolve(node: StyledElement, containingBox: FlowBox, resourcePath: String?): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
-        val path = href?.let { resolveEpubImageReference(chapterPath, it)?.key }
+        val path = resourcePath ?: href?.let { resolveEpubImageReference(chapterPath, it)?.key }
         val bitmap = path?.let(::load)
         val style = node.style.copy(
             width = node.style.width ?: attributeLength(node.attributes["width"]),

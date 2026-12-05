@@ -26,13 +26,15 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.drawAuthorPageBackground
-import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.ui.ReaderImageResources
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okio.Path.Companion.toPath
 import org.json.JSONObject
 
@@ -150,10 +152,17 @@ private fun android.content.Context.captureChapters(
         val records = book.chapters.indices.map { index ->
             val chapter = book.loadChapter(index)
             val styled = prepareChapterStyles(chapter, BASE_SIZE, null, viewport.readerStyle, book::readResource)
-            val images = resources.prepare(chapter.path, styled, book::readResource)
-            val pages = paginateChapter(
+            val context = currentCoroutineContext()
+            val images = resources.prepareWithMetadata(chapter, styled, IntSize(viewport.width, viewport.height),
+                probeArchive = { path -> book.probeImageResource(path) { context.ensureActive() } }) { path ->
+                context.ensureActive()
+                book.readResource(path)
+            }
+            val pages = paginateChapterWithImageMetadata(
                 chapter, styled.root, viewport.width, viewport.height, measurer,
-                fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES, imageFor = images::get,
+                fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES,
+                checkCancellation = { context.ensureActive() }, imageMetadataFor = images.metadata::get,
+                fullscreenVariant = images.fullscreenVariant, imageFor = images.bitmaps::get,
             )
             val candidate = verticalSessionTarget(chapter, pages, styled.fontFaces.size)
             if (candidate != null && candidate.sourceLength > (sessionTarget?.sourceLength ?: -1)) sessionTarget = candidate
