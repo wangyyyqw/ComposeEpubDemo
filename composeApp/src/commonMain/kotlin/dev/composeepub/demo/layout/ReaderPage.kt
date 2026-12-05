@@ -16,6 +16,9 @@ import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssInsets
+import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssWritingMode
 
 /** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
@@ -57,6 +60,9 @@ internal data class ReaderPaintGroup(
     val opacity: Float,
     val order: Int,
     val clipPath: CssClipPath? = null,
+    val transforms: List<CssTransform> = emptyList(),
+    val transformOriginX: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),
     val borderBox: Rect = Rect.Zero,
     val borders: CssBorders? = null,
     val padding: CssInsets = CssInsets(),
@@ -235,6 +241,8 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
     for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border)
     val lines = page.lines + page.tableLines
     val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
+    val transformedGroups = page.paintGroups.asSequence()
+        .filter { it.transforms.isNotEmpty() }.mapTo(mutableSetOf()) { it.id }
     val steps = buildList {
         for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
         for (line in lines) {
@@ -264,7 +272,10 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
     }))
     for (step in steps) {
         when (step) {
-            is ReaderPaintStep.Text -> drawReaderTextSlice(step.slice, page, paint)
+            is ReaderPaintStep.Text -> drawReaderTextSlice(
+                step.slice, page, paint,
+                clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
+            )
             is ReaderPaintStep.Line -> drawReaderLineDecorations(step.line, paint)
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
             is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
@@ -273,9 +284,19 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
     }
 }
 
-private fun DrawScope.drawReaderTextSlice(slice: ReaderTextSlice, page: ReaderPage, paint: ReaderPagePaint?) {
-    clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
-        drawText(paint?.layoutFor(slice.layout) ?: slice.layout, topLeft = slice.origin)
+private fun DrawScope.drawReaderTextSlice(
+    slice: ReaderTextSlice,
+    page: ReaderPage,
+    paint: ReaderPagePaint?,
+    clipToSlice: Boolean,
+) {
+    val layout = paint?.layoutFor(slice.layout) ?: slice.layout
+    if (clipToSlice) {
+        clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
+            drawText(layout, topLeft = slice.origin)
+        }
+    } else {
+        drawText(layout, topLeft = slice.origin)
     }
 }
 
@@ -287,6 +308,29 @@ private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderP
 
 private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     if (group.opacity <= 0f) return
+    val bounds = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+    if (group.opacity >= 1f) {
+        drawReaderTransformedGroup(page, group, paint)
+        return
+    }
+    drawIntoCanvas { canvas -> canvas.saveLayer(bounds, Paint().apply { alpha = group.opacity }) }
+    try {
+        drawReaderTransformedGroup(page, group, paint)
+    } finally {
+        drawIntoCanvas { it.restore() }
+    }
+}
+
+private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val matrix = readerTransformMatrix(group.transforms, group.borderBox, group.transformOriginX, group.transformOriginY)
+    if (matrix != null) {
+        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, group, paint) }
+    } else {
+        drawReaderClippedGroup(page, group, paint)
+    }
+}
+
+private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     val clip = group.clipPath
     if (clip != null) {
         val reference = clipReferenceBox(clip, group.borderBox, group.borders ?: CssBorders(), group.padding)
@@ -304,17 +348,7 @@ private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintG
 }
 
 private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
-    if (group.opacity >= 1f) {
-        drawReaderGroupContent(page, paint, group.id)
-        return
-    }
-    val bounds = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
-    drawIntoCanvas { canvas -> canvas.saveLayer(bounds, Paint().apply { alpha = group.opacity }) }
-    try {
-        drawReaderGroupContent(page, paint, group.id)
-    } finally {
-        drawIntoCanvas { it.restore() }
-    }
+    drawReaderGroupContent(page, paint, group.id)
 }
 
 private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?) {

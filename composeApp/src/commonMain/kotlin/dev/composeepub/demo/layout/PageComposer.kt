@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
@@ -30,6 +31,9 @@ internal class PageBand(
     val borderImage: ReaderBorderImage? = null,
     val opacity: Float = 1f,
     val clipPath: CssClipPath? = null,
+    val transforms: List<CssTransform> = emptyList(),
+    val transformOriginX: dev.composeepub.demo.css.CssLength = dev.composeepub.demo.css.CssLength(50f, dev.composeepub.demo.css.CssLengthUnit.Percent),
+    val transformOriginY: dev.composeepub.demo.css.CssLength = dev.composeepub.demo.css.CssLength(50f, dev.composeepub.demo.css.CssLengthUnit.Percent),
     val borderBox: Rect = Rect.Zero,
     val padding: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
     val margin: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
@@ -119,7 +123,9 @@ internal class PageComposer(
             clearMargin()
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
-        if ((box.band.opacity < 1f || box.band.clipPath != null) && box.band.effectGroupId == null) {
+        if ((box.band.opacity < 1f || box.band.clipPath != null || box.band.transforms.isNotEmpty()) &&
+            box.band.effectGroupId == null
+        ) {
             box.band.effectGroupId = nextPaintGroupId++
         }
         box.band.parentGroupId = parentGroup
@@ -1160,6 +1166,7 @@ internal class PageComposer(
             val id = band.effectGroupId ?: return@mapNotNull null
             ReaderPaintGroup(
                 id, band.parentGroupId, band.opacity, range.order, band.clipPath,
+                band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = range.top, bottom = range.bottom),
                 band.border, band.padding, band.margin,
             )

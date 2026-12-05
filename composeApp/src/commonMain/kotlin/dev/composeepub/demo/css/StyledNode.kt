@@ -21,6 +21,9 @@ data class CssStyle(
     val display: CssDisplay = CssDisplay.Inline,
     /** 元素及其整个子树的组不透明度；绘制时按组合成，不逐 primitive 相乘。 */
     val opacity: Float = 1f,
+    val transforms: List<CssTransform> = emptyList(),
+    val transformOriginX: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),
     /** 元素绘制结果的基本形状裁剪；null 表示不裁剪。 */
     val clipPath: CssClipPath? = null,
     val color: UInt? = null,

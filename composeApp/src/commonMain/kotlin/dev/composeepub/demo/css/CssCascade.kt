@@ -101,9 +101,13 @@ internal class CssStyleComputer(
         val (emphasisStyle, emphasisString) = textEmphasis()
         val borderSpacing = computedBorderSpacing()
         val columnGapSpec = columnGap()
+        val origin = transformOrigin()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
+            transforms = transformList(),
+            transformOriginX = origin.first,
+            transformOriginY = origin.second,
             clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
@@ -275,6 +279,19 @@ internal class CssStyleComputer(
             is CssInitialLetter -> value.lines
             else -> null
         }
+    }
+
+    private fun transformList(): List<CssTransform> = when (val value = cascade.winner(Transform)?.value) {
+        CssKeyword.Inherit -> inherited.transforms
+        is List<*> -> value.filterIsInstance<CssTransform>()
+        else -> emptyList()
+    }
+
+    private fun transformOrigin(): Pair<CssLength, CssLength> = when (val value = cascade.winner(TransformOrigin)?.value) {
+        CssKeyword.Inherit -> inherited.transformOriginX to inherited.transformOriginY
+        is Pair<*, *> -> (value.first as? CssLength ?: CssLength(50f, CssLengthUnit.Percent)) to
+            (value.second as? CssLength ?: CssLength(50f, CssLengthUnit.Percent))
+        else -> CssLength(50f, CssLengthUnit.Percent) to CssLength(50f, CssLengthUnit.Percent)
     }
 
     private fun clipPath(): CssClipPath? =

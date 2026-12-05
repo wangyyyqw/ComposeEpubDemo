@@ -1,9 +1,10 @@
 package dev.composeepub.demo.css
 
 import kotlin.math.roundToInt
+import kotlin.math.PI
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Opacity, ClipPath, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Display, Opacity, Transform, TransformOrigin, ClipPath, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
@@ -62,6 +63,26 @@ data class CssClipPath(
     val points: List<CssClipPoint> = emptyList(),
     val evenOdd: Boolean = false,
     val geometryBox: CssGeometryBox = CssGeometryBox.BorderBox,
+)
+
+/** `transform` 函数种类（绘制层按 [CssTransform.kind] 分派）。 */
+enum class CssTransformKind { Translate, Scale, Rotate, Skew, Matrix }
+
+/**
+ * `transform` 里的单个变换函数，按声明顺序合成。
+ * translate 的百分比分别以边框盒宽、高为基准；角度单位为度，顺时针为正。
+ */
+data class CssTransform(
+    val kind: CssTransformKind,
+    val x: CssLength? = null,
+    val y: CssLength? = null,
+    val sx: Float? = null,
+    /** null 表示与 [sx] 相同。 */
+    val sy: Float? = null,
+    val angleDeg: Float? = null,
+    val axDeg: Float = 0f,
+    val ayDeg: Float = 0f,
+    val values: List<Float>? = null,
 )
 
 enum class CssFloat { None, Left, Right }
@@ -137,6 +158,120 @@ private fun clipLength(value: String): CssLength? {
         CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
         else -> measure.length(16f, 16f)
     }
+}
+
+/** 解析 `transform` 的函数列表；未知函数跳过，`none` 返回空列表。 */
+internal fun cssTransforms(value: String): List<CssTransform> {
+    val text = value.trim()
+    if (text.isEmpty() || text.equals("none", ignoreCase = true)) return emptyList()
+    val result = mutableListOf<CssTransform>()
+    var index = 0
+    while (index < text.length) {
+        val open = text.indexOf('(', index)
+        if (open < 0) break
+        var nameStart = open
+        while (nameStart > index) {
+            val char = text[nameStart - 1]
+            if (!(char.isLetter() || char == '-')) break
+            nameStart--
+        }
+        var depth = 0
+        var close = -1
+        for (i in open until text.length) {
+            when (text[i]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) { close = i; break }
+                }
+            }
+        }
+        if (close < 0) break
+        cssTransformFunction(text.substring(nameStart, open).trim(), text.substring(open + 1, close))?.let(result::add)
+        index = close + 1
+    }
+    return result
+}
+
+private fun cssTransformArgs(raw: String): List<String> {
+    val comma = raw.cssSplit(",").map(String::cssTrim).filter(String::isNotEmpty)
+    return if (comma.size > 1) comma else raw.cssWords()
+}
+
+private fun cssTransformLength(token: String): CssLength? {
+    val measure = cssMeasure(token) ?: return null
+    return when (measure.unit) {
+        CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
+        else -> measure.length(16f, 16f)
+    }
+}
+
+private fun cssTransformNumber(token: String): Float? {
+    val text = token.trim()
+    if (text.endsWith("%")) return text.dropLast(1).toFloatOrNull()?.div(100f)?.takeIf { it.isFinite() }
+    return text.toFloatOrNull()?.takeIf { it.isFinite() }
+}
+
+private fun cssAngleDegrees(token: String): Float? {
+    val match = Regex("^([-+]?\\d*\\.?\\d+)(deg|grad|rad|turn)?$").matchEntire(token.trim()) ?: return null
+    val amount = match.groupValues[1].toFloatOrNull() ?: return null
+    return when (match.groupValues[2]) {
+        "grad" -> amount * 0.9f
+        "rad" -> amount * 180f / PI.toFloat()
+        "turn" -> amount * 360f
+        else -> amount
+    }.takeIf { it.isFinite() }
+}
+
+private fun cssTransformFunction(name: String, args: String): CssTransform? {
+    val parts = cssTransformArgs(args)
+    fun length(index: Int): CssLength? = parts.getOrNull(index)?.let(::cssTransformLength)
+    fun number(index: Int): Float? = parts.getOrNull(index)?.let(::cssTransformNumber)
+    return when (name.lowercase()) {
+        "translate" -> CssTransform(
+            CssTransformKind.Translate,
+            x = length(0) ?: CssLength(0f), y = length(1) ?: CssLength(0f),
+        )
+        "translatex" -> CssTransform(CssTransformKind.Translate, x = length(0) ?: CssLength(0f), y = CssLength(0f))
+        "translatey" -> CssTransform(CssTransformKind.Translate, x = CssLength(0f), y = length(0) ?: CssLength(0f))
+        "scale" -> CssTransform(CssTransformKind.Scale, sx = number(0) ?: 1f, sy = number(1))
+        "scalex" -> CssTransform(CssTransformKind.Scale, sx = number(0) ?: 1f, sy = 1f)
+        "scaley" -> CssTransform(CssTransformKind.Scale, sx = 1f, sy = number(0) ?: 1f)
+        "rotate" -> CssTransform(CssTransformKind.Rotate, angleDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
+        "skew" -> CssTransform(
+            CssTransformKind.Skew,
+            axDeg = cssAngleDegrees(parts.getOrNull(0).orEmpty()) ?: 0f,
+            ayDeg = if (parts.size > 1) cssAngleDegrees(parts[1]) ?: 0f else 0f,
+        )
+        "skewx" -> CssTransform(CssTransformKind.Skew, axDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
+        "skewy" -> CssTransform(CssTransformKind.Skew, ayDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
+        "matrix" -> {
+            val values = parts.mapNotNull { it.toFloatOrNull() }
+            if (values.size < 6) null else CssTransform(CssTransformKind.Matrix, values = values.take(6))
+        }
+        else -> null
+    }
+}
+
+/** transform-origin 的横纵坐标；百分比以边框盒宽/高为基准。 */
+internal fun cssTransformOrigin(value: String): Pair<CssLength, CssLength>? {
+    val tokens = value.trim().lowercase().cssWords()
+    if (tokens.isEmpty() || tokens.size > 3) return null
+    val center = CssLength(50f, CssLengthUnit.Percent)
+    fun axis(token: String): CssLength? = when (token) {
+        "left", "top" -> CssLength(0f, CssLengthUnit.Percent)
+        "right", "bottom" -> CssLength(100f, CssLengthUnit.Percent)
+        "center" -> center
+        else -> cssTransformLength(token)
+    }
+    if (tokens.size == 1) {
+        val token = tokens[0]
+        val value = axis(token) ?: return null
+        return if (token == "top" || token == "bottom") center to value else value to center
+    }
+    val first = axis(tokens[0]) ?: return null
+    val second = axis(tokens[1]) ?: return null
+    return first to second
 }
 
 /** 解析 `clip-path` 四种基本形状；不支持 SVG 引用与 calc，无效值返回 null。 */

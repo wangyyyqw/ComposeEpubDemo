@@ -156,6 +156,7 @@ private class ChapterFlow(
             images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
             images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
+            style.transforms, style.transformOriginX, style.transformOriginY,
             Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
             style.padding, style.margin,
         )
