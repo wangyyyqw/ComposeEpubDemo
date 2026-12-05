@@ -99,7 +99,9 @@ private class ChapterStyler(
         val inline = context.element.attributes["style"]
         if (!inline.isNullOrBlank()) {
             checkCancellation()
-            val declarations = parseCssDeclarations(CssCursor(inline).withoutComments(), basePath = chapterPath)
+            val declarations = parseCssDeclarations(
+                CssCursor(inline, checkCancellation).withoutComments(), checkCancellation, basePath = chapterPath,
+            )
             checkCancellation()
             cascade.add(declarations, CssOrigin.Inline)
         }
