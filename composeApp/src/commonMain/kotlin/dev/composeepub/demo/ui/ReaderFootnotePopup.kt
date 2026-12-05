@@ -40,6 +40,7 @@ import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.navigation.ReaderNavigationTarget
 
 internal data class ReaderFootnotePopup(
     val requestId: Int,
@@ -78,8 +79,17 @@ internal class ReaderFootnoteController(
         val version = reader.navigationVersion
         val point = Offset((position.x - contentOrigin.x) / density, (position.y - contentOrigin.y) / density)
         val hit = if (turn.offset == 0f && page != null) reader.hitTestCurrentPage(point) else null
-        if (!enabled || hit == null || page == null || !reader.isFootnoteHit(hit)) {
+        if (!enabled || hit == null || page == null) {
             defaultTap(position, size, fullScreenNext, openMenu)
+            return
+        }
+        if (!reader.isFootnoteHit(hit)) {
+            val target = reader.documentTargetFromHit(hit)
+            if (target == null) defaultTap(position, size, fullScreenNext, openMenu)
+            else {
+                turn.reset()
+                reader.navigate(ReaderNavigationTarget.Document(target))
+            }
             return
         }
         job = scope.launch {

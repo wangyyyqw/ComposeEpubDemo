@@ -14,6 +14,8 @@ import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ReaderPageHit
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -162,6 +164,61 @@ class ReaderFootnoteSessionTest {
         }
     }
 
+    @Test
+    fun `正文站内链接导航到 spine 目标并保留外链回退行为`() = withFootnoteSession { fixture ->
+        fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
+        val page = awaitCurrentPage(fixture.reader)
+        val chapter = fixture.book.loadChapter(0)
+        val internalLink = chapter.links.single { it.href?.endsWith("chapter1.xhtml#target") == true }
+        val internalHit = hitFor(fixture.reader, page, internalLink)
+        val target = assertNotNull(fixture.reader.documentTargetFromHit(internalHit))
+        assertEquals(1, target.chapterIndex)
+        assertEquals("OPS/chapter1.xhtml", target.path)
+        assertEquals("target", target.fragment)
+
+        val externalLink = chapter.links.single { it.href?.startsWith("https://") == true }
+        val externalHit = hitFor(fixture.reader, page, externalLink)
+        assertNull(fixture.reader.documentTargetFromHit(externalHit))
+        val nonSpineLink = chapter.links.single { it.href?.endsWith("notes.xhtml#ordinary") == true }
+        val nonSpineHit = hitFor(fixture.reader, page, nonSpineLink)
+        assertNull(fixture.reader.documentTargetFromHit(nonSpineHit))
+
+        val scope = CoroutineScope(currentCoroutineContext())
+        val controller = ReaderFootnoteController(fixture.reader, PageTurn(fixture.reader, scope), scope)
+        var menuOpened = false
+        for (hit in listOf(externalHit, nonSpineHit)) {
+            val point = hit.rect.center
+            controller.tap(
+                point,
+                IntSize((point.x * 2).toInt().coerceAtLeast(1), (point.y * 2).toInt().coerceAtLeast(1)),
+                Offset.Zero,
+                1f,
+                fullScreenNext = false,
+                enabled = true,
+                openMenu = { menuOpened = true },
+            )
+            assertTrue(menuOpened, "外链与非 spine 链接均应保留原点击热区行为")
+            menuOpened = false
+        }
+
+        controller.tap(
+            internalHit.rect.center,
+            IntSize(360, 500),
+            Offset.Zero,
+            1f,
+            fullScreenNext = false,
+            enabled = true,
+            openMenu = { menuOpened = true },
+        )
+        awaitNavigation(fixture.reader)
+        assertFalse(menuOpened, "有效站内链接应导航而不是打开阅读菜单")
+        assertEquals(1, fixture.reader.currentChapterIndex)
+        val expectedCfi = assertNotNull(ChapterCfiIndex(fixture.book.loadChapter(1)).cfiForFragment("target"))
+        assertEquals(expectedCfi, fixture.reader.currentCfi, "导航应落到链接片段而不是目标章首")
+        assertEquals(ReaderNavigationState.Idle, fixture.reader.navigationState)
+        controller.dismiss()
+    }
+
     private suspend fun awaitCurrentPage(reader: ReaderSession): ReaderPage = withTimeout(5_000) {
         while (reader.currentPage == null) delay(1)
         assertNotNull(reader.currentPage)
@@ -245,10 +302,12 @@ class ReaderFootnoteSessionTest {
                       <head><style>html,body,p{margin:0;padding:0}p{font-size:16px;line-height:22px;text-align:left}</style></head>
                       <body><p>正文文字 <a epub:type="noteref" href="notes.xhtml#fn">[1]</a> 普通正文。
                         <a epub:type="noteref" href="notes.xhtml#en">[2]</a>
-                        <a href="notes.xhtml#ordinary">普通链接</a></p></body>
+                        <a href="notes.xhtml#ordinary">普通链接</a>
+                        <a href="chapter1.xhtml#target">站内链接</a>
+                        <a href="https://example.org/book#outside">外部链接</a></p></body>
                     </html>
                 """.trimIndent().encodeToByteArray(),
-                "OPS/chapter1.xhtml" to "<html><body><p>换章后的正文。</p></body></html>".encodeToByteArray(),
+                "OPS/chapter1.xhtml" to "<html><body><p id=\"target\">换章后的正文。</p></body></html>".encodeToByteArray(),
                 "OPS/notes.xhtml" to """
                     <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
                       <aside id="fn" epub:type="footnote"><p>真实脚注正文。<img src="note.png"/></p></aside>

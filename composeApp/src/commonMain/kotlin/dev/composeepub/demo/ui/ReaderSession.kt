@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -185,6 +186,15 @@ internal class ReaderSession(
     fun isFootnoteHit(hit: ReaderPageHit): Boolean {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
         return nearestLink(ready.linksByPath, hit)?.kind in setOf(EpubLinkKind.Footnote, EpubLinkKind.Endnote)
+    }
+
+    /** 只把实际命中且可解析到 spine 文档的普通链接交给正式会话导航。 */
+    fun documentTargetFromHit(hit: ReaderPageHit): EpubDocumentTarget? {
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
+        val link = nearestLink(ready.linksByPath, hit) ?: return null
+        if (link.kind != EpubLinkKind.Link && link.kind != EpubLinkKind.Backlink) return null
+        val href = link.href ?: return null
+        return book.resolveDocumentTarget(ready.chapter.path, href)
     }
 
     /** 只沿命中 DOM 路径的祖先找最近链接，且最近链接本身必须被识别为脚注或尾注。 */
