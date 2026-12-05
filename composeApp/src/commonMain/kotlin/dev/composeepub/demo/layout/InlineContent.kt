@@ -302,8 +302,13 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other !=
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing
 
-/** CSS word-spacing 也作用于不折叠的 NBSP 与全角空格；它们不进入 pendingSpace 折叠路径。 */
-private fun Char.isWordSeparator(): Boolean = this == ' ' || this == '\u00A0' || this == '\u3000'
+/** 只给可软断行的 Unicode Zs 空白加词距；折叠态空白先规范为 U+0020。 */
+private fun Char.isWordSeparator(): Boolean = this == ' ' || this in WORD_SPACING_SEPARATORS
+
+private val WORD_SPACING_SEPARATORS = setOf(
+    '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005',
+    '\u2006', '\u2008', '\u2009', '\u200A', '\u205F', '\u3000',
+)
 
 private fun InlineStyle.withWordSpacing(): InlineStyle {
     val current = span.letterSpacing.takeIf { it.isSp }?.value ?: 0f

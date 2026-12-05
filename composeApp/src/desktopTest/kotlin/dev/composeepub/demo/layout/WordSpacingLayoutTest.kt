@@ -46,15 +46,20 @@ class WordSpacingLayoutTest {
     }
 
     @Test
-    fun `不折叠的 NBSP 与全角空格也消费 wordSpacing`() {
+    fun `Unicode Zs 空格仅在可软断行时消费 wordSpacing`() {
         fun width(body: String, css: String = ""): Float = pages(body, css).single().lines.single().rect.width
 
-        val nbsp = width("<p>A\u00A0B</p>")
-        val nbspSpaced = width("<p>A\u00A0B</p>", "p {word-spacing:10px}")
-        val ideographic = width("<p>A\u3000B</p>")
-        val ideographicSpaced = width("<p>A\u3000B</p>", "p {word-spacing:10px}")
-        assertEquals(nbsp + 10f, nbspSpaced, .001f)
-        assertEquals(ideographic + 10f, ideographicSpaced, .001f)
+        val nonBreaking = setOf('\u00A0', '\u2007', '\u202F')
+        val spaces = listOf(
+            '\u00A0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004',
+            '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A', '\u202F', '\u205F', '\u3000',
+        )
+        for (space in spaces) {
+            val plain = width("<p>A${space}B</p>")
+            val spaced = width("<p>A${space}B</p>", "p {word-spacing:10px}")
+            val expected = if (space in nonBreaking) plain else plain + 10f
+            assertEquals(expected, spaced, .001f, "U+${space.code.toString(16).uppercase()}")
+        }
     }
 
     private fun pages(body: String, css: String): List<ReaderPage> {
