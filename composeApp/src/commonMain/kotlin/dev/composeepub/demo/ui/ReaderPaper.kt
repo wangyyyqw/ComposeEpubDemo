@@ -230,6 +230,8 @@ private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, en
 private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette) {
     val current = reader.currentPage
     val adjacent = turn.target?.let(reader::pageAt)
+    // 租约是RememberObserver：替换前先保护新页，遗忘/放弃组合时归还；不回收平台像素。
+    remember(reader, current, adjacent) { reader.retainPresentedPages(listOfNotNull(current, adjacent)) }
     // 缓存只属于当前/过渡两页；最终 TLR 和 resolver 换代时重新派生真实绘制段落。
     val currentPaint = remember(current, palette, reader.fontResolver) { current?.let { prepareReaderPagePaint(it, palette) } }
     val adjacentPaint = remember(adjacent, palette, reader.fontResolver) { adjacent?.let { prepareReaderPagePaint(it, palette) } }

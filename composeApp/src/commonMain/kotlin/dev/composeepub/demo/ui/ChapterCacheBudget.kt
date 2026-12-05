@@ -21,7 +21,11 @@ internal data class ChapterCacheUsage(
     val overBudget: Boolean get() = estimatedBytes > budgetBytes
 }
 
-internal data class ChapterPayloadEstimate(val bytes: Long, val fontBytes: Map<FontSourceKey, Long> = emptyMap())
+internal data class ChapterPayloadEstimate(
+    val bytes: Long,
+    val fontBytes: Map<FontSourceKey, Long> = emptyMap(),
+    val bitmapBytes: Map<ReaderBitmapIdentity, Long> = emptyMap(),
+)
 
 /** 当前章及最近显式目标不拒绝；邻章按距离、章序确定准入顺序，不引入 LRU。 */
 internal class ChapterCacheBudget(val maxBytes: Long = 64L * 1024 * 1024) {
@@ -29,10 +33,13 @@ internal class ChapterCacheBudget(val maxBytes: Long = 64L * 1024 * 1024) {
 
     fun usage(chapters: Map<Int, ChapterPayloadEstimate>, skipped: Set<Int> = emptySet()): ChapterCacheUsage {
         val fonts = mutableMapOf<FontSourceKey, Long>()
+        val bitmaps = mutableMapOf<ReaderBitmapIdentity, Long>()
         for (chapter in chapters.values) for ((key, bytes) in chapter.fontBytes) {
             fonts[key] = maxOf(fonts[key] ?: 0, bytes)
         }
-        return ChapterCacheUsage(chapters.values.sumOf { it.bytes } + fonts.values.sum(), maxBytes, chapters.keys.toSet(), skipped)
+        for (chapter in chapters.values) bitmaps.putAll(chapter.bitmapBytes)
+        val privateBytes = chapters.values.sumOf { it.bytes - it.bitmapBytes.values.sum() }
+        return ChapterCacheUsage(privateBytes + bitmaps.values.sum() + fonts.values.sum(), maxBytes, chapters.keys.toSet(), skipped)
     }
 
     fun retained(chapters: Map<Int, ChapterPayloadEstimate>, fixed: Set<Int>, current: Int): Set<Int> {
@@ -58,7 +65,7 @@ internal fun estimateChapterPayload(
 /** 与整章估算使用相同系数；DOM/坐标只计一次，布局和位图跨批次仍按引用去重。 */
 internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long = 0L) {
     private val layouts = mutableSetOf<Identity<TextLayoutResult>>()
-    private val bitmaps = mutableSetOf<Identity<ImageBitmap>>()
+    private val bitmaps = mutableMapOf<ReaderBitmapIdentity, Long>()
     private val verticalGlyphLists = mutableSetOf<Identity<List<ReaderVerticalGlyph>>>()
     private val verticalGlyphs = mutableSetOf<Identity<ReaderVerticalGlyph>>()
     private val verticalRubyLists = mutableSetOf<Identity<List<ReaderVerticalRuby>>>()
@@ -99,7 +106,11 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
 
     // 正文图、全部装饰图共用引用集合；位图按像素数估算，不按值或来源键合并。
     private fun addBitmap(bitmap: ImageBitmap) {
-        if (bitmaps.add(Identity(bitmap))) bytes += bitmap.width.toLong() * bitmap.height * 4L
+        val identity = ReaderBitmapIdentity(bitmap)
+        if (identity !in bitmaps) {
+            bitmaps[identity] = identity.estimatedBytes
+            bytes += identity.estimatedBytes
+        }
     }
 
     private fun addLine(line: dev.composeepub.demo.layout.ReaderLine) {
@@ -138,7 +149,8 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
         }
     }
 
-    fun estimate(fontBytes: Map<FontSourceKey, Long>): ChapterPayloadEstimate = ChapterPayloadEstimate(bytes, fontBytes.toMap())
+    fun estimate(fontBytes: Map<FontSourceKey, Long>): ChapterPayloadEstimate =
+        ChapterPayloadEstimate(bytes, fontBytes.toMap(), bitmaps.toMap())
 }
 
 private fun EpubNode.estimatedBytes(): Long = when (this) {

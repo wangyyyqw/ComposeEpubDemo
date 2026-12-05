@@ -392,6 +392,12 @@ internal class ReaderSession(
     val cacheUsage: ChapterCacheUsage
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
+    val imageOwnershipUsage: ReaderImageOwnershipUsage? get() = imageResources?.imageUsage
+
+    /** 由正式Canvas的remember持有；新的保护先取得，旧值遗忘或组合废弃时归还。 */
+    fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
+        if (pages.isEmpty()) null else imageResources?.imageLease(ReaderImageOwnerKind.Presenting)?.also { it.retain(pages) }
+
     fun setViewport(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
     ) {
@@ -537,6 +543,7 @@ internal class ReaderSession(
         chapters = chapters + (index to ChapterPages.Loading)
         jobs[index] = scope.launch {
             var lease: BookFonts.ChapterLease? = null
+            val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
             val owner = coroutineContext[Job]
             val delivered = mutableListOf<ReaderPage>()
             try {
@@ -546,6 +553,7 @@ internal class ReaderSession(
                         if (pagination !== request || jobs[index] !== owner) throw CancellationException("分页代次已失效")
                         batch.content.index.append(batch.pages) { ensureActive() }
                         delivered.addAll(batch.pages)
+                        imageLease?.retain(batch.pages)
                         val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
                             batch.content.tocIndex, batch.estimate, batch.complete)
                         acceptPages(index, result)
@@ -564,9 +572,11 @@ internal class ReaderSession(
                 if (pagination === request && jobs[index] === owner && chapters[index] is ChapterPages.Ready) awaitCancellation()
             } finally {
                 if (jobs[index] === coroutineContext[Job]) jobs.remove(index)
-                withContext(NonCancellable + Dispatchers.IO) {
-                    worker.withLock { lease?.close() }
-                }
+                try {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        worker.withLock { lease?.close() }
+                    }
+                } finally { imageLease?.close() }
             }
         }
     }
@@ -686,23 +696,27 @@ internal class ReaderSession(
         acquired: (BookFonts.ChapterLease) -> Unit,
         consume: (ChapterPageBatch) -> Unit,
     ) = coroutineScope {
-        val leaseContext = currentCoroutineContext()
-        val preparation = withContext(Dispatchers.IO) {
-            prepareChapterResources(index, request.readerStyle, acquired, leaseContext)
-        }
-        val images = withContext(Dispatchers.IO) { preparePageImages(preparation, request.viewport) }
-        val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
+        val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Preparing)
         val updates = Channel<ChapterPageDraft>(1)
-        val producer = launch(Dispatchers.IO) {
-            try { producePages(index, request, preparation, images?.images, updates) }
-            catch (error: Exception) { updates.close(error) }
-            finally { updates.close() }
-        }
+        var images: ReaderPageImagePreparation? = null
+        var producer: Job? = null
         try {
+            val leaseContext = currentCoroutineContext()
+            val preparation = withContext(Dispatchers.IO) {
+                prepareChapterResources(index, request.readerStyle, acquired, leaseContext)
+            }
+            val prepared = withContext(Dispatchers.IO) { preparePageImages(preparation, request.viewport, imageLease) }
+            images = prepared
+            val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
+            producer = launch(Dispatchers.IO) {
+                try { producePages(index, request, preparation, prepared?.images, updates) }
+                catch (error: Exception) { updates.close(error) }
+                finally { updates.close() }
+            }
             for (draft in updates) {
                 val batch = withContext(Dispatchers.IO) {
                     ensureActive()
-                    val pages = images?.displayBoxes?.bind(draft.pages, request.devicePixelRatio) ?: draft.pages
+                    val pages = prepared?.displayBoxes?.bind(draft.pages, request.devicePixelRatio) ?: draft.pages
                     ensureActive()
                     meter.append(pages)
                     ChapterPageBatch(draft.content, pages, meter.estimate(draft.fontBytes), draft.complete)
@@ -712,17 +726,23 @@ internal class ReaderSession(
             }
         }
         finally {
-            producer.cancel()
+            producer?.cancel()
             updates.cancel()
-            images?.displayBoxes?.clear()
+            // 不持worker等待生产者真正退出，避免临时owner先于仍运行的构流释放。
+            try { withContext(NonCancellable) { producer?.join() } }
+            finally {
+                images?.displayBoxes?.clear()
+                imageLease?.close()
+            }
         }
     }
 
     /** 网络、原图和目标宽解码均不持有 worker；准备对象只归本次分页桥。 */
     private suspend fun preparePageImages(
         preparation: ChapterPreparation, viewport: IntSize,
+        owner: ReaderImageOwnership.Lease?,
     ): ReaderPageImagePreparation? = imageResources?.prepareForDisplayBoxes(
-        preparation.chapter, preparation.styled, viewport, probeArchive = { path ->
+        preparation.chapter, preparation.styled, viewport, owner, probeArchive = { path ->
             worker.withLock {
                 val context = currentCoroutineContext()
                 context.ensureActive()
