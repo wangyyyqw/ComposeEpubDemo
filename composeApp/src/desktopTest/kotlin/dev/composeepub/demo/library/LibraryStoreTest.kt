@@ -218,6 +218,90 @@ class LibraryStoreTest {
     }
 
     @Test
+    fun `元数据编辑保留书籍身份状态并更新搜索排序投影且重复值不重复发布`() = withDirectory { root ->
+        val directory = root / "library"
+        var publications = 0
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (target == directory / "index.xml") publications++
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files, now = { 100 })
+        val first = store.importBook(writeBook(root / "a.epub", "Alpha", "旧作者"))
+        val second = store.importBook(writeBook(root / "b.epub", "Beta", "其他作者"))
+        val group = store.createGroup("原分组", setOf(first.id, second.id))
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        store.saveProgress(first.id, cfi, markRead = true)
+        store.updatePreferences { it.copy(pinnedIds = listOf(second.id), sort = ShelfSort.Title) }
+        val beforeSnapshot = store.snapshot()
+        val before = store.books().first { it.id == first.id }
+        val epubBytes = FileSystem.SYSTEM.read(store.bookPath(before)) { readByteArray() }
+        val coverBytes = store.cover(before)
+        val longTitle = "Zulu" + "长书名".repeat(3_000)
+        val longAuthor = "作家" + "甲乙".repeat(3_000)
+        publications = 0
+
+        val updated = store.updateBookMetadata(first.id, " $longTitle ", " $longAuthor ")
+        assertEquals(1, publications)
+        assertEquals(longTitle, updated.title)
+        assertEquals(longAuthor, updated.author)
+        assertEquals(before.copy(title = longTitle, author = longAuthor), updated)
+        assertEquals(listOf(second.copy(groupId = group.id), updated), projectShelf(store.books(), store.snapshot().preferences, groupId = group.id))
+        assertEquals(listOf(updated), projectShelf(store.books(), store.snapshot().preferences, "长书名", group.id))
+        assertTrue(projectShelf(store.books(), store.snapshot().preferences, "旧作者", group.id).isEmpty())
+        assertEquals(listOf(updated), projectShelf(store.books(), store.snapshot().preferences, "甲乙", group.id))
+        assertEquals(updated, store.updateBookMetadata(first.id, longTitle, longAuthor))
+        assertEquals(1, publications)
+
+        val sameTitle = store.updateBookMetadata(second.id, longTitle, "")
+        assertEquals(longTitle, sameTitle.title)
+        assertEquals(listOf(sameTitle, updated), projectShelf(store.books(), store.snapshot().preferences, "长书名", group.id))
+        assertEquals(listOf(sameTitle, updated), projectShelf(store.books(), store.snapshot().preferences.copy(pinnedIds = emptyList()), groupId = group.id))
+        assertContentEquals(epubBytes, FileSystem.SYSTEM.read(store.bookPath(updated)) { readByteArray() })
+        assertContentEquals(coverBytes, store.cover(updated))
+        assertEquals(first.id, updated.id)
+        assertEquals(group.id, updated.groupId)
+        assertEquals(cfi, updated.cfi)
+        assertEquals(before.addedAt, updated.addedAt)
+        assertEquals(before.lastReadAt, updated.lastReadAt)
+        EpubBook.open(store.bookPath(updated)).also { assertEquals("Alpha", it.title) }.close()
+        val expected = beforeSnapshot.copy(books = beforeSnapshot.books.map {
+            when (it.id) {
+                first.id -> it.copy(title = longTitle, author = longAuthor)
+                second.id -> it.copy(title = longTitle, author = "")
+                else -> it
+            }
+        })
+        assertEquals(expected, store.snapshot())
+        assertEquals(expected, LibraryStore(directory).snapshot())
+    }
+
+    @Test
+    fun `元数据空书名和索引原子发布失败保留旧值`() = withDirectory { root ->
+        val directory = root / "library"
+        var failPublish = false
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (failPublish && target == directory / "index.xml") throw IOException("模拟存储已满")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = LibraryStore(directory, files)
+        val book = store.importBook(writeBook(root / "a.epub", "旧书名", "作者"))
+        val previous = store.snapshot()
+        assertFailsWith<BookMetadataException> { store.updateBookMetadata(book.id, " \t ", "新作者") }
+        assertFailsWith<IOException> { store.updateBookMetadata(book.id, "&".repeat(900_000), "作者") }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        failPublish = true
+        assertFailsWith<IOException> { store.updateBookMetadata(book.id, "新书名", "新作者") }
+        assertEquals(previous, store.snapshot())
+        assertEquals(previous, LibraryStore(directory).snapshot())
+        assertFalse(FileSystem.SYSTEM.exists(directory / "index.xml.tmp"))
+    }
+
+    @Test
     fun `排序展示与有序置顶偏好重启保留且进度导入不覆盖偏好`() = withDirectory { root ->
         val directory = root / "library"
         val store = LibraryStore(directory, now = { 100 })

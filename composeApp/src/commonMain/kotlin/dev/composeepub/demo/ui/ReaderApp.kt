@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.library.BookEntry
+import dev.composeepub.demo.library.BookMetadataException
 import dev.composeepub.demo.library.LibraryStore
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfGroupException
@@ -102,6 +103,7 @@ fun ReaderApp(
                             if (pickBooks == null) picker.importBook(pickBook) else picker.importBooks(pickBooks)
                         },
                         onOpen = { picker.open(it, fontPlatform) },
+                        onUpdateMetadata = picker::updateBookMetadata,
                         onRetry = picker::loadLibrary,
                         onCancel = picker::leave,
                         onPreferencesChange = picker::changePreferences,
@@ -143,6 +145,7 @@ internal class ReaderPicker(
     private var operation: Job? = null
     private var progressSave: Job? = null
     private var preferencesSave: Job? = null
+    private var metadataSave: Job? = null
 
     fun loadLibrary() = run("正在载入书架…", "无法载入书架，请重试。") {
         val settings = preferencesStore.load()
@@ -300,6 +303,42 @@ internal class ReaderPicker(
     }
 
     fun search(query: String) { shelf = shelf.copy(query = query) }
+
+    fun updateBookMetadata(id: String, title: String, author: String, onResult: (BookEntry?, String?) -> Unit) {
+        if (metadataSave?.isActive == true) {
+            onResult(null, "书籍信息正在保存，请稍后重试。")
+            return
+        }
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                var updated: BookEntry? = null
+                var failure: String? = null
+                try {
+                    updated = library.updateBookMetadata(id, title, author)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failure = if (error is BookMetadataException) error.message
+                        else "书籍信息保存失败，旧信息已保留。请检查设备存储空间后重试。"
+                } finally {
+                    withContext(NonCancellable) {
+                        try {
+                            shelf = shelf.copy(books = library.books())
+                        } catch (_: Exception) {
+                            if (failure == null) failure = "书籍信息已保存，但书架刷新失败，请重新载入书架。"
+                        }
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                val current = shelf.books.firstOrNull { it.id == id }
+                if (failure == null && updated != null && current != null) onResult(current, null)
+                else onResult(null, failure ?: "书籍不存在或已移除。")
+            } finally {
+                metadataSave = null
+            }
+        }
+        metadataSave = job.takeIf { it.isActive }
+    }
 
     fun selectGroup(id: String?) { shelf = shelf.copy(activeGroupId = id) }
 

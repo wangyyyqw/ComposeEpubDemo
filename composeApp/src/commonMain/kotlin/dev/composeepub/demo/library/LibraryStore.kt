@@ -27,6 +27,8 @@ import okio.SYSTEM
 import okio.buffer
 import okio.use
 
+private const val MAX_LIBRARY_INDEX_BYTES = 4 * 1024 * 1024
+
 /** 单个应用实例串行维护版本化 XML 索引；原书先验证，再以目录和索引原子替换发布。 */
 @OptIn(ExperimentalTime::class)
 internal class LibraryStore(
@@ -209,6 +211,20 @@ internal class LibraryStore(
         }
     }
 
+    /** 只修改展示元数据；书籍身份、原书、封面和阅读状态均沿用当前索引记录。 */
+    suspend fun updateBookMetadata(id: String, title: String, author: String): BookEntry = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val entry = current.books.firstOrNull { it.id == id && it.removedAt == null }
+                ?: throw BookMetadataException("书籍不存在或已移除")
+            val normalizedTitle = title.trim()
+            if (normalizedTitle.isEmpty()) throw BookMetadataException("书名不能为空")
+            val updated = entry.copy(title = normalizedTitle, author = author.trim())
+            if (updated != entry) publish(current.copy(books = current.books.map { if (it.id == id) updated else it }))
+            updated
+        }
+    }
+
     private fun load(): LibrarySnapshot {
         cached?.let { return it }
         files.createDirectories(directory)
@@ -216,7 +232,7 @@ internal class LibraryStore(
         val index = directory / "index.xml"
         val loaded = if (files.exists(index)) {
             val size = files.metadata(index).size ?: throw IOException("无法读取书库索引")
-            if (size > 4L * 1024 * 1024) throw IOException("书库索引过大")
+            if (size > MAX_LIBRARY_INDEX_BYTES.toLong()) throw IOException("书库索引过大")
             parseLibraryIndex(files.read(index) { readUtf8() })
         } else LibrarySnapshot()
         cached = loaded
@@ -334,7 +350,9 @@ internal class LibraryStore(
     private fun publish(snapshot: LibrarySnapshot) {
         val temporary = directory / "index.xml.tmp"
         try {
-            files.write(temporary) { writeUtf8(libraryIndex(snapshot)) }
+            val index = libraryIndex(snapshot).encodeToByteArray()
+            if (index.size > MAX_LIBRARY_INDEX_BYTES) throw IOException("书库索引过大")
+            files.write(temporary) { write(index) }
             files.atomicMove(temporary, directory / "index.xml")
             cached = snapshot
         } finally {
@@ -342,6 +360,8 @@ internal class LibraryStore(
         }
     }
 }
+
+internal class BookMetadataException(message: String) : IllegalArgumentException(message)
 
 private fun requireActiveBooks(snapshot: LibrarySnapshot, ids: Set<String>) {
     val active = snapshot.books.filter { it.removedAt == null }.map { it.id }.toSet()

@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -75,6 +76,7 @@ internal data class BookshelfState(
 internal class BookshelfActions(
     val onImport: () -> Unit,
     val onOpen: (BookEntry) -> Unit,
+    val onUpdateMetadata: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
     val onRetry: () -> Unit,
     val onCancel: () -> Unit,
     val onPreferencesChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
@@ -84,6 +86,7 @@ internal class BookshelfActions(
 internal fun BookshelfScreen(state: BookshelfState, actions: BookshelfActions, onQueryChange: (String) -> Unit, groups: ShelfGroupActions, selection: ShelfSelectionActions) {
     var settings by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<BookEntry?>(null) }
+    var details by remember { mutableStateOf<BookEntry?>(null) }
     val visible = remember(state.books, state.preferences, state.query, state.activeGroupId) {
         projectShelf(state.books, state.preferences, state.query, state.activeGroupId)
     }
@@ -93,11 +96,18 @@ internal fun BookshelfScreen(state: BookshelfState, actions: BookshelfActions, o
         ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, selection.onToggleMode)
         ShelfGroupControls(state, groups)
         ShelfOperation(state, actions)
-        Box(Modifier.weight(1f)) { ShelfBooks(state, visible, actions, { moving = it }) { onQueryChange("") } }
+        Box(Modifier.weight(1f)) {
+            ShelfBooks(state, visible, actions, { moving = it }, { details = it }) { onQueryChange("") }
+        }
         ShelfSelectionControls(state, selection, groups)
     }
     if (settings) ShelfSettings(state, actions.onPreferencesChange) { settings = false }
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
+    details?.let { book ->
+        BookDetailDialog(book, state.covers[book.id], { details = null }, actions.onUpdateMetadata) { updated ->
+            details = updated
+        }
+    }
 }
 
 @Composable
@@ -148,7 +158,14 @@ private fun ShelfOperation(state: BookshelfState, actions: BookshelfActions) {
 }
 
 @Composable
-private fun ShelfBooks(state: BookshelfState, visible: List<BookEntry>, actions: BookshelfActions, onGroup: (BookEntry) -> Unit, onClear: () -> Unit) {
+private fun ShelfBooks(
+    state: BookshelfState,
+    visible: List<BookEntry>,
+    actions: BookshelfActions,
+    onGroup: (BookEntry) -> Unit,
+    onDetails: (BookEntry) -> Unit,
+    onClear: () -> Unit,
+) {
     when {
         state.ready && state.books.isEmpty() && state.groups.isEmpty() -> EmptyBookshelf(Modifier.fillMaxSize())
         visible.isEmpty() && state.ready -> NoMatchingBooks(state.query, onClear)
@@ -158,12 +175,12 @@ private fun ShelfBooks(state: BookshelfState, visible: List<BookEntry>, actions:
             contentPadding = PaddingValues(bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) { items(visible, key = { it.id }) { BookCard(it, state, actions, onGroup) } }
+        ) { items(visible, key = { it.id }) { BookCard(it, state, actions, onGroup, onDetails) } }
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) { items(visible, key = { it.id }) { BookRow(it, state, actions, onGroup) } }
+        ) { items(visible, key = { it.id }) { BookRow(it, state, actions, onGroup, onDetails) } }
     }
 }
 
@@ -204,12 +221,21 @@ private fun EmptyBookshelf(modifier: Modifier) {
 }
 
 @Composable
-private fun BookCard(book: BookEntry, state: BookshelfState, actions: BookshelfActions, onGroup: (BookEntry) -> Unit) {
+private fun BookCard(
+    book: BookEntry,
+    state: BookshelfState,
+    actions: BookshelfActions,
+    onGroup: (BookEntry) -> Unit,
+    onDetails: (BookEntry) -> Unit,
+) {
     Card(
-        onClick = { actions.onOpen(book) },
-        enabled = state.loading == null,
         colors = CardDefaults.cardColors(containerColor = ReaderPaperColor),
-        modifier = Modifier.semantics(mergeDescendants = true) {
+        modifier = Modifier.combinedClickable(
+            onClick = { actions.onOpen(book) },
+            onLongClick = { if (!state.selection.active) onDetails(book) },
+            onLongClickLabel = "查看书籍概览",
+            enabled = state.loading == null,
+        ).semantics(mergeDescendants = true) {
             if (!state.preferences.showTitles) contentDescription = "${book.title}，${book.author.ifBlank { "作者未知" }}"
         },
     ) {
@@ -225,9 +251,19 @@ private fun BookCard(book: BookEntry, state: BookshelfState, actions: BookshelfA
 }
 
 @Composable
-private fun BookRow(book: BookEntry, state: BookshelfState, actions: BookshelfActions, onGroup: (BookEntry) -> Unit) {
-    Card(onClick = { actions.onOpen(book) }, enabled = state.loading == null,
-        colors = CardDefaults.cardColors(containerColor = ReaderPaperColor)) {
+private fun BookRow(
+    book: BookEntry,
+    state: BookshelfState,
+    actions: BookshelfActions,
+    onGroup: (BookEntry) -> Unit,
+    onDetails: (BookEntry) -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = ReaderPaperColor), modifier = Modifier.combinedClickable(
+        onClick = { actions.onOpen(book) },
+        onLongClick = { if (!state.selection.active) onDetails(book) },
+        onLongClickLabel = "查看书籍概览",
+        enabled = state.loading == null,
+    )) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BookCover(state.covers[book.id], Modifier.width(64.dp).height(92.dp))
@@ -238,6 +274,96 @@ private fun BookRow(book: BookEntry, state: BookshelfState, actions: BookshelfAc
             }
         }
     }
+}
+
+@Composable
+private fun BookDetailDialog(
+    book: BookEntry,
+    cover: ImageBitmap?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
+    onBookUpdated: (BookEntry) -> Unit,
+) {
+    var editing by remember(book.id) { mutableStateOf(false) }
+    var draft by remember(book.id) { mutableStateOf(BookMetadataDraft(book.title, book.author)) }
+    var saving by remember(book.id) { mutableStateOf(false) }
+    var error by remember(book.id) { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("书籍概览") },
+        confirmButton = {
+            if (editing) {
+                Row {
+                    TextButton(onClick = {
+                        draft = draft.cancel(book)
+                        error = null
+                        editing = false
+                    }, enabled = !saving) { Text("取消编辑") }
+                    TextButton(onClick = {
+                        if (draft.title.isBlank()) {
+                            error = "书名不能为空。"
+                        } else {
+                            saving = true
+                            error = null
+                            onSave(book.id, draft.title, draft.author) { updated, failure ->
+                                saving = false
+                                if (updated != null) {
+                                    onBookUpdated(updated)
+                                    editing = false
+                                } else {
+                                    error = failure ?: "书籍信息保存失败，旧信息已保留。"
+                                }
+                            }
+                        }
+                    }, enabled = !saving) { Text(if (saving) "保存中…" else "保存") }
+                }
+            } else {
+                Row {
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    TextButton(onClick = {
+                        draft = BookMetadataDraft(book.title, book.author)
+                        error = null
+                        editing = true
+                    }) { Text("编辑信息") }
+                }
+            }
+        },
+        text = {
+            Column(
+                Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BookCover(cover, Modifier.width(88.dp).height(124.dp))
+                if (editing) {
+                    OutlinedTextField(
+                        value = draft.title,
+                        onValueChange = { draft = draft.copy(title = it); error = null },
+                        label = { Text("书名") },
+                        singleLine = true,
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = draft.author,
+                        onValueChange = { draft = draft.copy(author = it); error = null },
+                        label = { Text("作者（可留空）") },
+                        singleLine = true,
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(book.title, style = MaterialTheme.typography.titleMedium)
+                    Text(book.author.ifBlank { "佚名" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                error?.let { ReaderNotice(it, Modifier.fillMaxWidth()) }
+            }
+        },
+    )
+}
+
+internal data class BookMetadataDraft(val title: String, val author: String) {
+    fun cancel(book: BookEntry): BookMetadataDraft = copy(title = book.title, author = book.author)
 }
 
 @Composable
