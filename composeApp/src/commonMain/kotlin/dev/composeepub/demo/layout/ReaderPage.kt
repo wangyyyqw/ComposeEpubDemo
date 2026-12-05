@@ -363,26 +363,41 @@ private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaint
         -128f, -128f,
         page.viewportWidth.toFloat() + 128f, page.viewportHeight.toFloat() + 128f,
     )
-    fun body() = drawReaderPaintGroupBody(page, group, paint)
+    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, group, paint) }
     for (filter in filters) {
-        if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { body() }
+        if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { drawBody(this) }
     }
-    var layers = 0
-    for (index in filters.indices.reversed()) {
-        val layerPaint = readerFilterLayerPaint(filters[index]) ?: continue
-        drawIntoCanvas { it.saveLayer(bounds, layerPaint) }
-        layers++
+    fun render(scope: DrawScope, index: Int) {
+        if (index < 0) {
+            drawBody(scope)
+            return
+        }
+        val filter = filters[index]
+        when (filter.kind) {
+            CssFilterKind.DropShadow -> render(scope, index - 1)
+            CssFilterKind.Blur -> {
+                if (filter.amount > 0f) {
+                    drawBlurFilterLayer(scope, bounds, filter.amount) { render(this, index - 1) }
+                } else {
+                    render(scope, index - 1)
+                }
+            }
+            else -> {
+                val layerPaint = readerFilterLayerPaint(filter) ?: return
+                scope.drawIntoCanvas { it.saveLayer(bounds, layerPaint) }
+                try {
+                    render(scope, index - 1)
+                } finally {
+                    scope.drawIntoCanvas { it.restore() }
+                }
+            }
+        }
     }
-    try {
-        body()
-    } finally {
-        repeat(layers) { drawIntoCanvas { it.restore() } }
-    }
+    render(this, filters.lastIndex)
 }
 
 private fun readerFilterLayerPaint(filter: CssFilter): Paint? = when (filter.kind) {
-    CssFilterKind.Blur -> filter.amount.takeIf { it > 0f }?.let(::filterBlurPaint)
-    CssFilterKind.DropShadow -> null
+    CssFilterKind.Blur, CssFilterKind.DropShadow -> null
     else -> Paint().apply {
         colorFilter = ColorFilter.colorMatrix(ColorMatrix(cssFilterColorMatrix(filter)))
     }
@@ -404,12 +419,9 @@ private fun DrawScope.drawReaderDropShadow(
     }
     layers++
     val sigma = (shadow.blur / 2f).coerceAtLeast(0f)
-    if (sigma > 0f) {
-        drawIntoCanvas { it.saveLayer(bounds, filterBlurPaint(sigma)) }
-        layers++
-    }
     try {
-        withTransform({ translate(shadow.offsetX, shadow.offsetY) }) { body() }
+        val drawOffset = { withTransform({ translate(shadow.offsetX, shadow.offsetY) }) { body() } }
+        if (sigma > 0f) drawBlurFilterLayer(this, bounds, sigma) { drawOffset() } else drawOffset()
     } finally {
         repeat(layers) { drawIntoCanvas { it.restore() } }
     }

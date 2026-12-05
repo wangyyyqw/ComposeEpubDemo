@@ -1,14 +1,20 @@
 package dev.composeepub.demo.layout
 
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssFilterKind
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** 平台模糊图层 Paint：桌面与 iOS 用图像模糊，Android 用 mask blur 近似。 */
-internal expect fun filterBlurPaint(sigma: Float): Paint
+/** 在 [bounds] 内对 [body] 的整组结果执行 blur。 */
+internal expect fun drawBlurFilterLayer(
+    scope: DrawScope,
+    bounds: Rect,
+    sigma: Float,
+    body: DrawScope.() -> Unit,
+)
 
 private val IDENTITY_COLOR_MATRIX = floatArrayOf(
     1f, 0f, 0f, 0f, 0f,
