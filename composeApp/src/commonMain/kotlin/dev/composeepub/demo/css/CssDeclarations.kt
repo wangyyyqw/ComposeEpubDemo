@@ -39,6 +39,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
     "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent,
     "border-image-source" to BorderImage, "-webkit-filter" to Filter,
+    "-webkit-backdrop-filter" to WebkitBackdropFilter,
 )
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -185,6 +186,8 @@ private fun parseLonghand(
     Transform -> cssTransforms(value)
     TransformOrigin -> cssTransformOrigin(value)
     Filter -> cssFilters(value)
+    BackdropFilter -> cssFilters(value)
+    WebkitBackdropFilter -> cssFilters(value)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value)
     BackgroundRepeat -> parseBackgroundRepeat(lower)

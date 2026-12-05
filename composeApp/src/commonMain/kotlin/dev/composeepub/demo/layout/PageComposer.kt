@@ -39,6 +39,7 @@ internal class PageBand(
     val borderBox: Rect = Rect.Zero,
     val padding: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
     val margin: dev.composeepub.demo.css.CssInsets = dev.composeepub.demo.css.CssInsets(),
+    val backdropFilters: List<CssFilter> = emptyList(),
 ) {
     var container: RetainedContainer? = null
     /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
@@ -126,6 +127,7 @@ internal class PageComposer(
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
         if ((box.band.opacity < 1f || box.band.clipPath != null || box.band.filters.isNotEmpty() ||
+                box.band.backdropFilters.isNotEmpty() ||
                 box.band.transforms.isNotEmpty()) &&
             box.band.effectGroupId == null
         ) {
@@ -1172,6 +1174,7 @@ internal class PageComposer(
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = range.top, bottom = range.bottom),
                 band.border, band.padding, band.margin,
+                band.backdropFilters,
             )
         }.distinctBy { it.id }
         pages += ReaderPage(

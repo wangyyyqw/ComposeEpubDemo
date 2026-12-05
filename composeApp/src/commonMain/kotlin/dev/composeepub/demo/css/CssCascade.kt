@@ -109,6 +109,7 @@ internal class CssStyleComputer(
             transformOriginX = origin.first,
             transformOriginY = origin.second,
             filters = filterList(),
+            backdropFilters = backdropFilterList(),
             clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
@@ -299,6 +300,15 @@ internal class CssStyleComputer(
         CssKeyword.Inherit -> inherited.filters
         is List<*> -> value.filterIsInstance<CssFilter>()
         else -> emptyList()
+    }
+
+    private fun backdropFilterList(): List<CssFilter> {
+        val declaration = cascade.winner(BackdropFilter) ?: cascade.winner(WebkitBackdropFilter)
+        return when (val value = declaration?.value) {
+            CssKeyword.Inherit -> inherited.backdropFilters
+            is List<*> -> value.filterIsInstance<CssFilter>()
+            else -> emptyList()
+        }
     }
 
     private fun clipPath(): CssClipPath? =

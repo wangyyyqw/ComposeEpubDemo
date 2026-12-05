@@ -73,6 +73,7 @@ internal data class ReaderPaintGroup(
     val borders: CssBorders? = null,
     val padding: CssInsets = CssInsets(),
     val margin: CssInsets = CssInsets(),
+    val backdropFilters: List<CssFilter> = emptyList(),
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -367,9 +368,18 @@ private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaint
     for (filter in filters) {
         if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { drawBody(this) }
     }
+    drawReaderFilterChain(filters, bounds) { drawBody(this) }
+}
+
+/** 按声明顺序从内到外包装滤镜；drop-shadow 由调用方单独垫在内容下方。 */
+private fun DrawScope.drawReaderFilterChain(
+    filters: List<CssFilter>,
+    bounds: Rect,
+    body: DrawScope.() -> Unit,
+) {
     fun render(scope: DrawScope, index: Int) {
         if (index < 0) {
-            drawBody(scope)
+            body(scope)
             return
         }
         val filter = filters[index]
@@ -428,7 +438,27 @@ private fun DrawScope.drawReaderDropShadow(
 }
 
 private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    drawReaderBackdropFilter(page, group, paint)
     drawReaderGroupContent(page, paint, group.id)
+}
+
+/**
+ * 冻结引擎的 backdrop 近似：用纸色与作者整页背景代替元素背后的已绘制内容，
+ * 再套用自身滤镜链；该结果位于组内容下方，并继续受组 filter/opacity 合成。
+ */
+private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    if (group.backdropFilters.isEmpty()) return
+    val bounds = group.borderBox
+    if (bounds.width <= 0f || bounds.height <= 0f) return
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        drawReaderFilterChain(group.backdropFilters, bounds) {
+            val pageRect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+            paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
+            page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
+            page.authorPageBackgroundImage?.let { drawReaderBackgroundImage(it, pageRect) }
+            page.authorPageGradient?.let { drawReaderGradient(it, pageRect) }
+        }
+    }
 }
 
 private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?) {

@@ -26,6 +26,8 @@ data class CssStyle(
     val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),
     /** 元素结果的 CSS filter 链；按声明顺序绘制，null/none 为空列表。 */
     val filters: List<CssFilter> = emptyList(),
+    /** 元素背后区域的 CSS backdrop-filter 链；null/none 为空列表。 */
+    val backdropFilters: List<CssFilter> = emptyList(),
     /** 元素绘制结果的基本形状裁剪；null 表示不裁剪。 */
     val clipPath: CssClipPath? = null,
     val color: UInt? = null,

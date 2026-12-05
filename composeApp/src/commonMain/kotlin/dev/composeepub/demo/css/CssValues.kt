@@ -4,7 +4,8 @@ import kotlin.math.roundToInt
 import kotlin.math.PI
 
 internal enum class CssProperty(val inherited: Boolean = false) {
-    Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
+    Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
