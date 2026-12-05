@@ -85,6 +85,7 @@ class AndroidLayoutCapture : Instrumentation() {
                 "engine" to (engineRecord(request) + mapOf(
                     "fontRequests" to fonts.requests.values.toList(), "fontAdapter" to fontAdapter,
                     "naturalMetricsProbe" to naturalMetrics,
+                    "productionParagraphGenericProbe" to productionParagraphGenericProbe(targetContext, root),
                 )),
                 "input" to mapOf("name" to request.getString("name"), "sha256" to input.sha256()),
                 "config" to viewport.record(fonts),
