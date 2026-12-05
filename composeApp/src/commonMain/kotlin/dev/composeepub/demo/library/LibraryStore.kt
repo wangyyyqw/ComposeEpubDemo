@@ -183,10 +183,16 @@ internal class LibraryStore(
     }
 
     /** 无论去重、失败还是取消，平台交付的临时输入都在此处消费并释放。 */
-    suspend fun importBook(source: Path, displayName: String = source.name, cleanup: () -> Unit = {}): BookEntry {
+    suspend fun importBook(
+        source: Path,
+        displayName: String = source.name,
+        cleanup: () -> Unit = {},
+        sourceIdentity: String? = null,
+    ): BookEntry {
         try {
+            require(sourceIdentity == null || sourceIdentity.matches(Regex("[0-9a-f]{64}"))) { "书籍来源身份无效" }
             return withContext(Dispatchers.IO) {
-                mutex.withLock { import(source, displayName) }
+                mutex.withLock { import(source, displayName, sourceIdentity) }
             }
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { cleanup() }
@@ -227,7 +233,7 @@ internal class LibraryStore(
         }
     }.toSet()
 
-    private suspend fun import(source: Path, displayName: String): BookEntry {
+    private suspend fun import(source: Path, displayName: String, sourceIdentity: String?): BookEntry {
         val current = load()
         val staging = directory / ".import-${Random.nextLong().toString(16)}"
         files.createDirectories(staging, mustCreate = true)
@@ -237,7 +243,8 @@ internal class LibraryStore(
             val inputDirectory = staging / "input"
             files.createDirectory(inputDirectory)
             val input = inputDirectory / name
-            val id = copyAndHash(source, input)
+            val copiedDigest = copyAndHash(source, input)
+            val id = sourceIdentity ?: copiedDigest
             val existing = current.books.firstOrNull { it.id == id }
             if (existing != null && existing.removedAt == null && files.exists(bookPath(existing))) return existing
             val inspected = inspect(input, id, staging)

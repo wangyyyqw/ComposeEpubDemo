@@ -29,6 +29,8 @@ import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.LibraryStore
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfGroupException
+import dev.composeepub.demo.library.TxtImportException
+import dev.composeepub.demo.library.convertTxtFile
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import kotlinx.coroutines.CancellationException
@@ -44,6 +46,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.FileSystem
 import okio.Path
 
 data class PickedBook(val path: Path, val displayName: String = path.name, val cleanup: () -> Unit = {})
@@ -175,7 +178,7 @@ internal class ReaderPicker(
         pickBook()?.let { listOf(PickedBookSelection(it, it.displayName)) }
     }
 
-    fun importBooks(pickBooks: suspend () -> List<PickedBookSelection>?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {
+    fun importBooks(pickBooks: suspend () -> List<PickedBookSelection>?) = run("正在导入 EPUB / TXT…", "导入失败，请选择有效的 EPUB 或可可靠解码的 TXT 文件后重试。") {
         val selected = pickBooks() ?: return@run
         if (selected.isEmpty()) return@run
         var originalIds = emptySet<String>()
@@ -196,16 +199,17 @@ internal class ReaderPicker(
                     failures += "${selection.displayName}（${selection.failure ?: "无法读取文件"}）"
                     continue
                 }
-                // importBook 始终消费当前项，包括失败或取消；后续项仍由本批次负责清理。
+                // 当前项始终由导入流程释放；后续项由本批次负责清理。
                 nextUnconsumed = index + 1
                 try {
-                    val entry = library.importBook(book.path, book.displayName, book.cleanup)
+                    val entry = importPickedBook(selection)
                     if (!knownIds.add(entry.id)) duplicates++
                     if (shelf.books.none { it.id == entry.id }) shelf = shelf.copy(query = "", activeGroupId = entry.groupId)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    failures += "${selection.displayName}（不是有效的 EPUB）"
+                } catch (error: Exception) {
+                    val detail = if (error is TxtImportException) error.message ?: "TXT 导入失败" else "不是有效的 EPUB 或 TXT"
+                    failures += "${selection.displayName}（$detail）"
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -243,6 +247,40 @@ internal class ReaderPicker(
             selection.release()
         } catch (_: Exception) {
             // 继续释放批次中的其余临时文件。
+        }
+    }
+
+    private suspend fun importPickedBook(selection: PickedBookSelection): BookEntry {
+        val book = checkNotNull(selection.book)
+        return when (selection.displayName.substringAfterLast('.', "").lowercase()) {
+            "epub" -> library.importBook(book.path, selection.displayName, book.cleanup)
+            "txt" -> {
+                var delegatedCleanup = false
+                try {
+                    val title = selection.displayName.substringAfterLast('/').substringAfterLast('\\')
+                        .substringBeforeLast('.').ifBlank { "未命名书籍" }
+                    val output = convertTxtFile(book.path, title)
+                    delegatedCleanup = true
+                    library.importBook(
+                        output.path,
+                        selection.displayName,
+                        cleanup = {
+                            try {
+                                FileSystem.SYSTEM.delete(output.path, mustExist = false)
+                            } finally {
+                                book.cleanup()
+                            }
+                        },
+                        sourceIdentity = output.sourceDigest,
+                    )
+                } finally {
+                    if (!delegatedCleanup) releaseSelection(selection)
+                }
+            }
+            else -> {
+                releaseSelection(selection)
+                throw TxtImportException("仅支持 .epub 和 .txt 文件。")
+            }
         }
     }
 

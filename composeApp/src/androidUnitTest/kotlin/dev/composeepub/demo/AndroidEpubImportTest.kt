@@ -35,7 +35,7 @@ class AndroidEpubImportTest {
     @Test
     fun copiedBookIsAvailableUntilReleased() = withCacheDirectory { cacheDir ->
         val content = ByteArray(24_000) { it.toByte() }
-        val picked = copyEpubToCache(cacheDir) { content.inputStream() }
+        val picked = copyBookToCache(cacheDir) { content.inputStream() }
         val copy = File(picked.path.toString())
         assertEquals(cacheDir, copy.parentFile)
         assertContentEquals(content, copy.readBytes())
@@ -46,7 +46,7 @@ class AndroidEpubImportTest {
 
     @Test
     fun providerDisplayNameSurvivesTheTemporaryCacheName() = withCacheDirectory { cacheDir ->
-        val picked = copyEpubToCache(cacheDir, displayName = "原始书名.epub") { byteArrayOf(1).inputStream() }
+        val picked = copyBookToCache(cacheDir, displayName = "原始书名.epub") { byteArrayOf(1).inputStream() }
         assertEquals("原始书名.epub", picked.displayName)
         assertTrue(File(picked.path.toString()).exists())
         picked.cleanup()
@@ -67,7 +67,7 @@ class AndroidEpubImportTest {
             }
         }
 
-        assertFailsWith<IOException> { copyEpubToCache(cacheDir) { stream } }
+        assertFailsWith<IOException> { copyBookToCache(cacheDir) { stream } }
         assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
     }
 
@@ -75,7 +75,7 @@ class AndroidEpubImportTest {
     fun oversizedCopyRemovesPartialCopy() = withCacheDirectory { cacheDir ->
         val content = ByteArray(1025)
         assertFailsWith<IOException> {
-            copyEpubToCache(cacheDir, maxBytes = 1024) { content.inputStream() }
+            copyBookToCache(cacheDir, maxBytes = 1024) { content.inputStream() }
         }
         assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
     }
@@ -96,7 +96,7 @@ class AndroidEpubImportTest {
         }
 
         coroutineScope {
-            val copy = async { copyEpubToCache(cacheDir) { stream } }
+            val copy = async { copyBookToCache(cacheDir) { stream } }
             try {
                 withTimeout(5_000) { reading.await() }
                 assertEquals(1, cacheDir.listFiles().orEmpty().size)
@@ -107,6 +107,25 @@ class AndroidEpubImportTest {
             }
         }
         assertTrue(closed)
+        assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun txtSelectionKeepsItsExtensionAndTemporaryFileIsReleased() = withCacheDirectory { cacheDir ->
+        val picked = copyBookToCache(cacheDir, displayName = "小说.txt") { "正文".encodeToByteArray().inputStream() }
+        val copy = File(picked.path.toString())
+        assertEquals("txt", copy.extension)
+        assertEquals("小说.txt", picked.displayName)
+        assertEquals("正文", copy.readText())
+        picked.cleanup()
+        assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun unsupportedSelectionDoesNotLeaveATemporaryFile() = withCacheDirectory { cacheDir ->
+        assertFailsWith<IOException> {
+            copyBookToCache(cacheDir, displayName = "document.pdf") { byteArrayOf(1).inputStream() }
+        }
         assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
     }
 

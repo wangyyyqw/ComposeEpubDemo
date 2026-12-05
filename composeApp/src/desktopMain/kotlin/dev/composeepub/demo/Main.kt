@@ -45,8 +45,10 @@ private fun desktopLibraryDirectory(): Path {
 }
 
 private suspend fun pickDesktopBooks(owner: Frame): List<PickedBookSelection>? = withContext(Dispatchers.Swing) {
-    val dialog = FileDialog(owner, "选择 EPUB", FileDialog.LOAD)
-    dialog.filenameFilter = FilenameFilter { _, name -> name.endsWith(".epub", ignoreCase = true) }
+    val dialog = FileDialog(owner, "选择 EPUB 或 TXT", FileDialog.LOAD)
+    dialog.filenameFilter = FilenameFilter { _, name ->
+        name.endsWith(".epub", ignoreCase = true) || name.endsWith(".txt", ignoreCase = true)
+    }
     dialog.isMultipleMode = true
     try {
         dialog.isVisible = true

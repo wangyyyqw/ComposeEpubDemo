@@ -52,7 +52,7 @@ private fun AndroidReader() {
         pickBook = { null },
         pickBooks = {
             val documents = request.awaitResult {
-                launcher.launch(arrayOf("application/epub+zip", "application/octet-stream", "application/zip"))
+                launcher.launch(arrayOf("application/epub+zip", "text/plain", "application/octet-stream", "application/zip"))
             }
             documents?.let { uris ->
                 val selected = mutableListOf<PickedBookSelection>()
@@ -60,12 +60,12 @@ private fun AndroidReader() {
                     for (uri in uris) {
                         currentCoroutineContext().ensureActive()
                         val name = try {
-                            context.documentName(uri) ?: "未命名 EPUB"
+                            context.documentName(uri) ?: "未命名书籍.epub"
                         } catch (_: Exception) {
-                            "未命名 EPUB"
+                            "未命名书籍.epub"
                         }
                         val candidate = try {
-                            val book = copyEpubToCache(
+                            val book = copyBookToCache(
                                 cacheDir = context.cacheDir,
                                 displayName = name,
                                 openStream = { context.contentResolver.openInputStream(uri) },

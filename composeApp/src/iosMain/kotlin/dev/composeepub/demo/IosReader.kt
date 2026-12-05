@@ -20,6 +20,7 @@ import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTTypeEPUB
+import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.darwin.NSObject
 
 fun createReaderViewController(): UIViewController {
@@ -45,7 +46,7 @@ private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
         if (pending != null || presenter.presentedViewController != null) return null
         return suspendCancellableCoroutine { continuation ->
             pending = continuation
-            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeEPUB), asCopy = true)
+            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeEPUB, UTTypePlainText), asCopy = true)
             picker.allowsMultipleSelection = true
             picker.delegate = this
             presenter.presentViewController(picker, animated = true, completion = null)

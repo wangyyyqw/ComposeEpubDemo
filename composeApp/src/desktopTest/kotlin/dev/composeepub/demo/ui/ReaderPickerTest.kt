@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.library.LibraryStore
 import dev.composeepub.demo.position.progressBookEntries
 import java.nio.file.Files
@@ -25,6 +26,7 @@ import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.SYSTEM
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -70,7 +72,7 @@ class ReaderPickerTest {
     @Test
     fun `取消批量导入保留已完成项并释放未处理文件`() = withPicker { fixture ->
         val directory = fixture.directory.parent!!
-        val first = writePickerEpub(directory, "已导入.epub", "已导入正文")
+        val first = writePickerTxt(directory, "已导入.txt", "第一章 起点\n已导入正文\n第二章 终点\n正文")
         val second = writePickerEpub(directory, "未处理甲.epub", "未处理正文甲")
         val third = writePickerEpub(directory, "未处理乙.epub", "未处理正文乙")
         val cleanupStarted = CompletableDeferred<Unit>()
@@ -82,11 +84,11 @@ class ReaderPickerTest {
 
         fixture.picker.importBooks {
             listOf(
-                PickedBookSelection(PickedBook(first, cleanup = {
+                PickedBookSelection(PickedBook(first, "已导入.txt", cleanup = {
                     cleanupStarted.complete(Unit)
                     check(releaseCleanup.await(5, TimeUnit.SECONDS))
                     FileSystem.SYSTEM.delete(first)
-                }), "已导入.epub"),
+                }), "已导入.txt"),
                 PickedBookSelection(PickedBook(second, cleanup = { secondReleased = true; FileSystem.SYSTEM.delete(second) }), "未处理甲.epub"),
                 PickedBookSelection(PickedBook(third, cleanup = { thirdReleased = true; FileSystem.SYSTEM.delete(third) }), "未处理乙.epub"),
             )
@@ -104,6 +106,55 @@ class ReaderPickerTest {
         assertTrue(thirdReleased)
         assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("已停止导入：已导入 1 本"))
         assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("另有 2 本未处理"))
+    }
+
+    @Test
+    fun `TXT首次导入经书库验证且改名去重并拒绝乱码`() = withPicker { fixture ->
+        val directory = fixture.directory.parent!!
+        val sourceBytes = "前言\n第一章 起点\n正文 & <符号>\n第二章 继续\n末段".encodeToByteArray()
+        val original = directory / "原名.txt"
+        val renamed = directory / "改名.txt"
+        val invalid = directory / "乱码.txt"
+        FileSystem.SYSTEM.write(original) { write(sourceBytes) }
+        FileSystem.SYSTEM.write(renamed) { write(sourceBytes) }
+        FileSystem.SYSTEM.write(invalid) { write(byteArrayOf(0xc3.toByte(), 0x28)) }
+        val digest = sourceBytes.toByteString().sha256().hex()
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(
+                PickedBookSelection(PickedBook(original, "原名.txt", cleanup = { released++ }), "原名.txt"),
+                PickedBookSelection(PickedBook(renamed, "改名.txt", cleanup = {
+                    released++
+                    FileSystem.SYSTEM.delete(renamed)
+                }), "改名.txt"),
+                PickedBookSelection(PickedBook(invalid, "乱码.txt", cleanup = {
+                    released++
+                    FileSystem.SYSTEM.delete(invalid)
+                }), "乱码.txt"),
+            )
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        val entry = fixture.library.books().single()
+        assertEquals(digest, entry.id)
+        assertEquals("原名", entry.title)
+        assertEquals(3, released)
+        assertTrue(FileSystem.SYSTEM.exists(original))
+        assertEquals(sourceBytes.toList(), FileSystem.SYSTEM.read(original) { readByteArray() }.toList())
+        assertFalse(FileSystem.SYSTEM.exists(renamed))
+        assertFalse(FileSystem.SYSTEM.exists(invalid))
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("重复 1 本"))
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("TXT 解码失败"))
+        val opened = EpubBook.open(fixture.library.bookPath(entry))
+        try {
+            assertEquals(listOf("前言", "第一章 起点", "第二章 继续"), opened.chapters.map { it.title })
+            assertEquals("OEBPS/chapter00002.xhtml", opened.loadChapter(1).path)
+        } finally {
+            opened.close()
+        }
     }
 
     @Test
@@ -213,6 +264,13 @@ private fun writePickerEpub(directory: Path, name: String, body: String): Path {
             zip.closeEntry()
         }
     }
+    return path
+}
+
+private fun writePickerTxt(directory: Path, name: String, body: String): Path {
+    FileSystem.SYSTEM.createDirectories(directory)
+    val path = directory / name
+    FileSystem.SYSTEM.write(path) { writeUtf8(body) }
     return path
 }
 

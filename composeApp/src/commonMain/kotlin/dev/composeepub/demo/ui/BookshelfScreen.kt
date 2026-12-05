@@ -189,7 +189,7 @@ private fun BookshelfHeader(state: BookshelfState, onImport: () -> Unit) {
             Text("书架", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text("${state.books.size} 本书", style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = onImport, enabled = state.ready && state.loading == null) { Text("导入 EPUB") }
+        Button(onClick = onImport, enabled = state.ready && state.loading == null) { Text("导入 EPUB / TXT") }
     }
 }
 
@@ -198,7 +198,7 @@ private fun EmptyBookshelf(modifier: Modifier) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("书架还没有书", style = MaterialTheme.typography.titleMedium)
-            ReaderNotice("导入 EPUB 后保存在此设备，退出后可继续阅读。")
+            ReaderNotice("导入 EPUB 或 TXT 后保存在此设备，退出后可继续阅读。")
         }
     }
 }

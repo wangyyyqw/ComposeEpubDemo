@@ -2,6 +2,7 @@ package dev.composeepub.demo
 
 import dev.composeepub.demo.ui.PickedBook
 import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
+import dev.composeepub.demo.library.MAX_TXT_IMPORT_BYTES
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -36,7 +37,7 @@ internal class OpenDocumentRequest<T : Any> {
     }
 }
 
-internal suspend fun copyEpubToCache(
+internal suspend fun copyBookToCache(
     cacheDir: File,
     maxBytes: Long = MAX_EPUB_FILE_BYTES,
     displayName: String? = null,
@@ -45,8 +46,15 @@ internal suspend fun copyEpubToCache(
     var temporaryFile: File? = null
     try {
         return withContext(Dispatchers.IO) {
-            val file = File.createTempFile("reader-", ".epub", cacheDir)
+            val name = displayName?.takeIf(String::isNotBlank) ?: "未命名书籍.epub"
+            val suffix = when {
+                name.endsWith(".epub", ignoreCase = true) -> ".epub"
+                name.endsWith(".txt", ignoreCase = true) -> ".txt"
+                else -> throw IOException("仅支持 .epub 和 .txt 文件")
+            }
+            val file = File.createTempFile("reader-", suffix, cacheDir)
             temporaryFile = file
+            val importLimit = minOf(maxBytes, if (suffix == ".txt") MAX_TXT_IMPORT_BYTES else MAX_EPUB_FILE_BYTES)
             checkNotNull(openStream()).use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -56,12 +64,12 @@ internal suspend fun copyEpubToCache(
                         val count = input.read(buffer)
                         if (count < 0) break
                         copied += count
-                        if (copied > maxBytes) throw IOException("EPUB 文件超过 ${maxBytes / (1024 * 1024)} MiB")
+                        if (copied > importLimit) throw IOException("文件超过 ${importLimit / (1024 * 1024)} MiB")
                         output.write(buffer, 0, count)
                     }
                 }
             }
-            PickedBook(file.absolutePath.toPath(), displayName ?: file.name) { file.delete() }
+            PickedBook(file.absolutePath.toPath(), name) { file.delete() }
         }
     } catch (error: Throwable) {
         // 即使切回主线程时才收到取消，也清除尚未交给阅读器的缓存文件。
