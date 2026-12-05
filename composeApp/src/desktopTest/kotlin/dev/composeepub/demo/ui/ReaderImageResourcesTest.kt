@@ -252,6 +252,41 @@ class ReaderImageResourcesTest {
     }
 
     @Test
+    fun `表格与Flex背景图由正式资源预取解码且复用同一位图`() = withFixture { fixture ->
+        val entries = backgroundImageBook(fixture.png).toMutableMap()
+        entries["OPS/a.xhtml"] = """
+            <html><head><style>
+              html,body,table,caption,td,div{margin:0;padding:0}
+              table{width:180px;border-spacing:0} caption,td{height:24px}
+              caption,td,.flex>div{background-image:url(paper.png)}
+              .flex{display:flex} .flex>div{width:80px;height:24px}
+            </style></head><body><table><caption>说明</caption><tr><td>甲</td><td>乙</td></tr></table>
+            <div class="flex"><div>丙</div><div>丁</div></div></body></html>
+        """.trimIndent().encodeToByteArray()
+        withEpubBook(entries) { book ->
+            runBlocking {
+                val chapter = book.loadChapter(0)
+                val styled = prepareChapterStyles(chapter)
+                val reads = mutableListOf<String>()
+                val resources = fixture.resources()
+                try {
+                    val images = resources.prepare(chapter.path, styled) { reads.add(it); book.readResource(it) }
+                    val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+                    val page = paginateChapter(chapter, styled.root, 200, 200, measurer, imageFor = images::get).single()
+                    assertEquals(listOf("OPS/paper.png"), reads)
+                    val backgrounds = page.backgrounds.filter { it.image != null }
+                    assertEquals(5, backgrounds.size)
+                    assertTrue(backgrounds.all { it.image?.bitmap === images["OPS/paper.png"] })
+                    assertTrue(page.images.isEmpty())
+                    assertEquals("说明甲乙丙丁", page.sourceText)
+                } finally {
+                    resources.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `重定向按原URL散列落盘且查询参数隔离片段共享`() = withFixture { fixture ->
         fixture.http.respond("/image", fixture.png)
         fixture.http.redirect("/redirect", "/image?size=2")

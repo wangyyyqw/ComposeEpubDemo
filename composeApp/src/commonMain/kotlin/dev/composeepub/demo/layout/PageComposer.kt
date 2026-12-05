@@ -53,14 +53,6 @@ internal class PageBand(
     var parentGroupId: Int? = null
 }
 
-/** 作者块背景：纯色与渐变可叠加，渐变绘制在颜色之上。 */
-private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
-    if (visibility != CssVisibility.Visible || (backgroundColor == null && backgroundGradient == null)) return null
-    return ReaderBackground(
-        backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient, mixBlendMode = mixBlendMode,
-    )
-}
-
 private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false) {
     val band get() = box.band
 }
@@ -95,6 +87,7 @@ internal class PageComposer(
     private val checkCancellation: () -> Unit = {},
     private val onStablePages: ((List<ReaderPage>, Boolean) -> Unit)? = null,
     initialOffset: Int = 0,
+    private val backgroundImageFor: (CssStyle) -> ReaderBackgroundImage? = { null },
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -1193,6 +1186,16 @@ internal class PageComposer(
 
     private fun currentPaintGroupId(): Int? =
         activeBands.lastOrNull { it.band.ownerGroupId != null }?.band?.ownerGroupId
+
+    /** 复杂布局的片段背景复用章节图片资源；失败时继续绘制作者底色与渐变。 */
+    private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
+        if (visibility != CssVisibility.Visible) return null
+        val image = backgroundImageFor(this)
+        if (backgroundColor == null && backgroundGradient == null && image == null) return null
+        return ReaderBackground(
+            backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient, image, mixBlendMode = mixBlendMode,
+        )
+    }
 
     private fun addBackground(background: ReaderBackground?) {
         if (background != null) draft.tableBackgrounds += background.copy(
