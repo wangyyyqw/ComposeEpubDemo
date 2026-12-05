@@ -8,6 +8,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageMetadata
+import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageReference
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
@@ -70,11 +71,12 @@ internal class ReaderImageResources(
     private val decodeImage: (ByteArray) -> ImageBitmap?,
     private val policy: ReaderImagePolicy = ReaderImagePolicy(),
     files: FileSystem = FileSystem.SYSTEM,
+    private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
     private val permits = Semaphore(4)
-    private val flights = mutableMapOf<String, ImageFlight>()
+    private val flights = mutableMapOf<ImageDecodeKey, ImageFlight>()
     private val cache = ReaderImageDiskCache(directory, files, policy)
 
     /** ZIP 回调仅读取单个包内资源；调用方在回调内短期持有 worker，网络与内嵌图不经过它。 */
@@ -138,6 +140,91 @@ internal class ReaderImageResources(
         return ReaderPreparedImages(bitmaps, metadata, variant)
     }
 
+    /** 仅新 Android 正文入口延迟解码；旧准备及整页候选决策不变。 */
+    suspend fun prepareForDisplayBoxes(
+        chapter: EpubChapter,
+        styled: StyledChapter,
+        viewport: IntSize,
+        probeArchive: suspend (String) -> EpubImageMetadata,
+        readArchive: suspend (String) -> ByteArray?,
+    ): ReaderPageImagePreparation {
+        val context = currentCoroutineContext()
+        val sampler = sampleImage ?: return ReaderPageImagePreparation(
+            prepareWithMetadata(chapter, styled, viewport, probeArchive, readArchive))
+        val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+            !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
+            decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
+        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context) else null
+        if (usages == null) return ReaderPageImagePreparation(
+            prepareWithMetadata(chapter, styled, viewport, probeArchive, readArchive))
+        val metadata = linkedMapOf<String, EpubImageMetadata>()
+        for (usage in usages) {
+            context.ensureActive()
+            if (usage.reference is EpubImageReference.Archive) {
+                val facts = probeArchive(usage.reference.key)
+                metadata[usage.reference.key] = facts
+                if (facts.entryExists == true) metadata[facts.sourceKey] = facts
+            }
+        }
+        val prepared = prepareDisplaySources(usages, metadata, readArchive)
+        val originals = linkedMapOf<String, ImageBitmap>()
+        for (source in prepared) for (key in source.keys) source.bitmap?.let { originals[key] = it }
+        context.ensureActive()
+        scope.coroutineContext.ensureActive()
+        val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }) { source, width ->
+            val bytes = source.bytes
+            if (bytes == null) null else sharedImage(ImageDecodeKey(source.key, width)) {
+                decode(bytes) { sampler(it, width) }
+            }
+        }
+        return ReaderPageImagePreparation(ReaderPreparedImages(originals, metadata, null), binding)
+    }
+
+    private suspend fun prepareDisplaySources(
+        usages: List<ReaderImageUsage>,
+        metadata: Map<String, EpubImageMetadata>,
+        readArchive: suspend (String) -> ByteArray?,
+    ): List<DisplaySource> = coroutineScope {
+        val context = currentCoroutineContext()
+        val groups = linkedMapOf<String, MutableList<ReaderImageUsage>>()
+        for (usage in usages) {
+            context.ensureActive()
+            val facts = metadata[usage.reference.key]
+            val key = facts?.takeIf { it.entryExists == true }?.sourceKey ?: usage.reference.key
+            groups.getOrPut(key) { mutableListOf() }.add(usage)
+        }
+        val tasks = groups.map { (key, group) ->
+            context.ensureActive()
+            async { prepareDisplaySource(key, group, metadata, readArchive) }
+        }
+        tasks.awaitAll().also { context.ensureActive() }
+    }
+
+    private suspend fun prepareDisplaySource(
+        key: String,
+        usages: List<ReaderImageUsage>,
+        metadata: Map<String, EpubImageMetadata>,
+        readArchive: suspend (String) -> ByteArray?,
+    ): DisplaySource {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val reference = usages.first().reference
+        val keys = (usages.map { it.reference.key } + key).distinct()
+        val facts = metadata[reference.key]
+        val intrinsic = facts?.takeIf { it.entryExists == true && it.headerReadable == true }?.intrinsicSize
+            ?.takeIf { it.width > 0 && it.height > 0 }
+        if (reference !is EpubImageReference.Archive || intrinsic == null || usages.none { it.body }) {
+            return DisplaySource(keys, image(reference, readArchive), null)
+        }
+        // 同章规范源只读取一次；正文采样与原图装饰复用这份字节，不复用尺寸身份。
+        val bytes = readArchive(key)?.takeIf { it.isNotEmpty() && it.size <= policy.maxImageBytes }
+        context.ensureActive()
+        val original = if (bytes != null && usages.any { it.decoration }) {
+            sharedImage(ImageDecodeKey(key)) { decode(bytes) }
+        } else null
+        return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, bytes, intrinsic, original))
+    }
+
     private suspend fun prepareFullscreenVariant(
         chapter: EpubChapter,
         styled: StyledChapter,
@@ -160,12 +247,15 @@ internal class ReaderImageResources(
         return variant
     }
 
-    private suspend fun image(reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?): ImageBitmap? {
+    private suspend fun image(reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?): ImageBitmap? =
+        sharedImage(ImageDecodeKey(reference.key)) { load(reference, readArchive) }
+
+    private suspend fun sharedImage(key: ImageDecodeKey, load: suspend () -> ImageBitmap?): ImageBitmap? {
         val flight = gate.withLock {
             scope.coroutineContext.ensureActive()
-            flights.getOrPut(reference.key) {
+            flights.getOrPut(key) {
                 ImageFlight(scope.async(start = CoroutineStart.LAZY) {
-                    permits.withPermit { load(reference, readArchive) }
+                    permits.withPermit { load() }
                 })
             }.also { it.waiters++ }
         }
@@ -175,7 +265,7 @@ internal class ReaderImageResources(
             withContext(NonCancellable) {
                 gate.withLock {
                     if (--flight.waiters == 0) {
-                        if (flights[reference.key] === flight) flights.remove(reference.key)
+                        if (flights[key] === flight) flights.remove(key)
                         flight.result.cancel()
                     }
                 }
@@ -205,11 +295,11 @@ internal class ReaderImageResources(
         return bitmap
     }
 
-    private suspend fun decode(bytes: ByteArray): ImageBitmap? {
+    private suspend fun decode(bytes: ByteArray, decoder: (ByteArray) -> ImageBitmap? = decodeImage): ImageBitmap? {
         if (bytes.isEmpty() || bytes.size > policy.maxImageBytes) return null
         currentCoroutineContext().ensureActive()
         val bitmap = try {
-            decodeImage(bytes)
+            decoder(bytes)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -223,6 +313,8 @@ internal class ReaderImageResources(
 }
 
 private class ImageFlight(val result: Deferred<ImageBitmap?>, var waiters: Int = 0)
+private data class ImageDecodeKey(val sourceKey: String, val targetWidth: Int? = null)
+private data class DisplaySource(val keys: List<String>, val bitmap: ImageBitmap?, val body: ReaderDisplayBoxSource?)
 
 private fun imageReferences(
     chapterPath: String,

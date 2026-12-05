@@ -1,0 +1,130 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.epub.EpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.withImages
+import kotlin.coroutines.CoroutineContext
+import kotlin.math.ceil
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/** 只归本次分页桥；不进入章节 Ready、页面或绘制回调。 */
+internal data class ReaderPageImagePreparation(
+    val images: ReaderPreparedImages,
+    val displayBoxes: ReaderDisplayBoxImages? = null,
+)
+
+internal data class ReaderDisplayBoxSource(
+    val key: String,
+    val aliases: List<String>,
+    val bytes: ByteArray?,
+    val intrinsicSize: IntSize,
+    val original: ImageBitmap?,
+)
+
+internal data class ReaderImageUsage(
+    val reference: EpubImageReference,
+    val body: Boolean,
+    val decoration: Boolean,
+)
+
+private val galleryClassSeparator = Regex("\\s+")
+
+/** 遇到特殊绘制坐标则整章旧路；其余引用仍遵守隐藏子树和 object 叶规则。 */
+internal fun displayBoxImageUsages(
+    chapterPath: String,
+    root: StyledElement,
+    context: CoroutineContext,
+): List<ReaderImageUsage>? {
+    val usages = linkedMapOf<String, ReaderImageUsage>()
+    fun add(value: String?, body: Boolean) {
+        context.ensureActive()
+        val reference = value?.let { resolveEpubImageReference(chapterPath, it) } ?: return
+        val previous = usages[reference.key]
+        usages[reference.key] = ReaderImageUsage(reference,
+            body || previous?.body == true, !body || previous?.decoration == true)
+    }
+    fun visit(node: StyledElement): Boolean {
+        context.ensureActive()
+        if (node.style.display == CssDisplay.None) return true
+        if (node.style.writingMode != CssWritingMode.HorizontalTb || node.style.transforms.isNotEmpty() ||
+            node.attributes["class"].orEmpty().split(galleryClassSeparator).contains("duokan-image-gallery")) return false
+        val objectImage = node.tag == "object" && node.attributes["data"]?.isNotBlank() == true
+        if (node.tag == "img" || node.tag == "image" || objectImage) {
+            add(node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
+                ?: if (objectImage) node.attributes["data"] else null, body = true)
+        }
+        add(node.style.backgroundImageUrl, body = false)
+        add(node.style.borderImage?.url, body = false)
+        if (!objectImage) for (child in node.children) {
+            context.ensureActive()
+            if (child is StyledElement && !visit(child)) return false
+        }
+        return true
+    }
+    return if (visit(root)) usages.values.toList().also { context.ensureActive() } else null
+}
+
+/** 本批同源取最大目标；本次准备内仅按精确目标复用，不是 LRU 或全局预算。 */
+internal class ReaderDisplayBoxImages(
+    sources: List<ReaderDisplayBoxSource>,
+    private val decode: suspend (ReaderDisplayBoxSource, Int) -> ImageBitmap?,
+) {
+    private val sources = buildMap {
+        for (source in sources) for (alias in source.aliases) put(alias, source)
+    }.toMutableMap()
+    private val variants = mutableMapOf<Pair<String, Int>, ImageBitmap?>()
+
+    suspend fun bind(pages: List<ReaderPage>, devicePixelRatio: Float): List<ReaderPage> {
+        val context = currentCoroutineContext()
+        val targets = targets(pages, devicePixelRatio, context)
+        val bitmaps = linkedMapOf<String, ImageBitmap?>()
+        for ((key, width) in targets) {
+            context.ensureActive()
+            val source = sources.getValue(key)
+            val variant = source.key to width
+            if (variant !in variants) {
+                variants[variant] = source.original?.takeIf { width == source.intrinsicSize.width && it.width == width }
+                    ?: decode(source, width)
+            }
+            context.ensureActive()
+            bitmaps[source.key] = variants[variant]
+        }
+        return pages.map { page -> bindPage(page, bitmaps, context) }.also { context.ensureActive() }
+    }
+
+    private fun targets(pages: List<ReaderPage>, ratio: Float, context: CoroutineContext): Map<String, Int> {
+        val targets = linkedMapOf<String, Int>()
+        for (page in pages) for (image in page.images) {
+            context.ensureActive()
+            val source = sources[image.resourcePath] ?: continue
+            val width = image.rect.width
+            if (!width.isFinite() || width <= 0f) continue
+            val target = ceil(width.toDouble() * ratio).coerceIn(1.0, source.intrinsicSize.width.toDouble()).toInt()
+            targets[source.key] = maxOf(targets[source.key] ?: 0, target)
+        }
+        return targets
+    }
+
+    private fun bindPage(page: ReaderPage, bitmaps: Map<String, ImageBitmap?>, context: CoroutineContext): ReaderPage {
+        var changed = false
+        val images = page.images.map { image ->
+            context.ensureActive()
+            val source = sources[image.resourcePath]
+            if (source == null || source.key !in bitmaps || image.rect.width <= 0f || !image.rect.width.isFinite()) image
+            else image.copy(bitmap = bitmaps[source.key]).also { changed = true }
+        }
+        return if (changed) page.withImages(images) else page
+    }
+
+    fun clear() {
+        sources.clear()
+        variants.clear()
+    }
+}

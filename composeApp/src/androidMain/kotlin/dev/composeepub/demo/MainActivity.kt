@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import dev.composeepub.demo.ui.ReaderApp
 import dev.composeepub.demo.ui.ReaderBackground
 import dev.composeepub.demo.ui.PickedBookSelection
+import dev.composeepub.demo.ui.decodeReaderImageAtWidth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -117,6 +118,7 @@ private fun AndroidReader() {
         },
         decodeImage = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() },
         onBack = { enabled, action -> BackHandler(enabled = enabled, onBack = action) },
+        sampleImage = ::decodeReaderImageAtWidth,
     )
 }
 

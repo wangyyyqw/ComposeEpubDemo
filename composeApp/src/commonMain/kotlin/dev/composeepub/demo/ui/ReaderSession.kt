@@ -53,11 +53,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 
 internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
-private data class Pagination(val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?)
+private data class Pagination(
+    val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
+)
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
 private data class ChapterPreparation(
@@ -71,6 +74,10 @@ private data class ChapterPageContent(
 private data class ChapterPageBatch(
     val content: ChapterPageContent, val pages: List<ReaderPage>,
     val estimate: ChapterPayloadEstimate, val complete: Boolean,
+)
+private data class ChapterPageDraft(
+    val content: ChapterPageContent, val pages: List<ReaderPage>,
+    val fontBytes: Map<FontSourceKey, Long>, val complete: Boolean,
 )
 
 private sealed interface ChapterPages {
@@ -385,8 +392,12 @@ internal class ReaderSession(
     val cacheUsage: ChapterCacheUsage
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
-    fun setViewport(viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null) {
-        val request = if (viewport.width > 0 && viewport.height > 0) Pagination(viewport, measurer, readerStyle) else null
+    fun setViewport(
+        viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
+    ) {
+        require(devicePixelRatio.isFinite() && devicePixelRatio > 0f)
+        val request = if (viewport.width > 0 && viewport.height > 0)
+            Pagination(viewport, measurer, readerStyle, devicePixelRatio) else null
         if (pagination == request) return
         clearSearchHighlight()
         pagination = request
@@ -675,25 +686,43 @@ internal class ReaderSession(
         acquired: (BookFonts.ChapterLease) -> Unit,
         consume: (ChapterPageBatch) -> Unit,
     ) = coroutineScope {
-        val updates = Channel<ChapterPageBatch>(1)
+        val leaseContext = currentCoroutineContext()
+        val preparation = withContext(Dispatchers.IO) {
+            prepareChapterResources(index, request.readerStyle, acquired, leaseContext)
+        }
+        val images = withContext(Dispatchers.IO) { preparePageImages(preparation, request.viewport) }
+        val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
+        val updates = Channel<ChapterPageDraft>(1)
         val producer = launch(Dispatchers.IO) {
-            try { producePages(index, request, acquired, updates) }
+            try { producePages(index, request, preparation, images?.images, updates) }
             catch (error: Exception) { updates.close(error) }
             finally { updates.close() }
         }
-        try { for (batch in updates) consume(batch) }
+        try {
+            for (draft in updates) {
+                val batch = withContext(Dispatchers.IO) {
+                    ensureActive()
+                    val pages = images?.displayBoxes?.bind(draft.pages, request.devicePixelRatio) ?: draft.pages
+                    ensureActive()
+                    meter.append(pages)
+                    ChapterPageBatch(draft.content, pages, meter.estimate(draft.fontBytes), draft.complete)
+                }
+                ensureActive()
+                consume(batch)
+            }
+        }
         finally {
             producer.cancel()
             updates.cancel()
+            images?.displayBoxes?.clear()
         }
     }
 
-    private suspend fun producePages(
-        index: Int, request: Pagination, acquired: (BookFonts.ChapterLease) -> Unit, updates: Channel<ChapterPageBatch>,
-    ) {
-        val (chapter, styled, coordinates, lease) = prepareChapterResources(index, request.readerStyle, acquired)
-        // 网络和解码不占 ZIP／字体 worker；取消后由章节任务回收 lease。
-        val images = imageResources?.prepareWithMetadata(chapter, styled, request.viewport, probeArchive = { path ->
+    /** 网络、原图和目标宽解码均不持有 worker；准备对象只归本次分页桥。 */
+    private suspend fun preparePageImages(
+        preparation: ChapterPreparation, viewport: IntSize,
+    ): ReaderPageImagePreparation? = imageResources?.prepareForDisplayBoxes(
+        preparation.chapter, preparation.styled, viewport, probeArchive = { path ->
             worker.withLock {
                 val context = currentCoroutineContext()
                 context.ensureActive()
@@ -705,12 +734,17 @@ internal class ReaderSession(
                 book.readResource(path)
             }
         }
-        worker.withLock {
+
+    private suspend fun producePages(
+        index: Int, request: Pagination, preparation: ChapterPreparation,
+        images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>,
+    ) {
+        val (chapter, styled, coordinates, lease) = preparation
+        val finalBatch = worker.withLock {
             val context = currentCoroutineContext()
             context.ensureActive()
             val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
                 ChapterTocIndex(chapter, book.toc, index))
-            val meter = ChapterPayloadMeter(chapter, coordinates.estimatedBytes)
             var pending = mutableListOf<ReaderPage>()
             var firstSent = false
             paginateChapterWithImageMetadata(
@@ -720,10 +754,9 @@ internal class ReaderSession(
                 imageMetadataFor = { path -> images?.metadata?.get(path) },
                 fullscreenVariant = images?.fullscreenVariant,
                 onStablePages = { added, complete ->
-                    meter.append(added)
                     pending.addAll(added)
                     if (!complete && (!firstSent || pending.size >= 8)) {
-                        val batch = ChapterPageBatch(content, pending, meter.estimate(lease.sourceBytes), false)
+                        val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false)
                         if (updates.trySend(batch).isSuccess) {
                             pending = mutableListOf()
                             firstSent = true
@@ -735,14 +768,17 @@ internal class ReaderSession(
                 if (images != null) images.bitmaps[path] else book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
             context.ensureActive()
-            updates.send(ChapterPageBatch(content, pending, meter.estimate(lease.sourceBytes), true))
+            ChapterPageDraft(content, pending, lease.sourceBytes, true)
         }
+        // 最终交付可能等待采样消费者；不能在等待 Channel 时占用 ZIP／字体锁。
+        updates.send(finalBatch)
     }
 
     private suspend fun prepareChapterResources(
         index: Int,
         readerStyle: CssReaderStyle?,
         acquired: (BookFonts.ChapterLease) -> Unit,
+        leaseContext: CoroutineContext,
     ): ChapterPreparation = worker.withLock {
         val context = currentCoroutineContext()
         context.ensureActive()
@@ -756,7 +792,8 @@ internal class ReaderSession(
         context.ensureActive()
         val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
         context.ensureActive()
-        val lease = fonts.chapterLease(styled) { context.ensureActive(); book.readFont(it) }.also(acquired)
+        // 字体按需读取发生在 IO 准备返回之后，检查仍存活的分页任务而非临时 IO Job。
+        val lease = fonts.chapterLease(styled) { leaseContext.ensureActive(); book.readFont(it) }.also(acquired)
         context.ensureActive()
         ChapterPreparation(chapter, styled, coordinates, lease)
     }

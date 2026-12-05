@@ -80,10 +80,11 @@ fun ReaderApp(
     decodeImage: (ByteArray) -> ImageBitmap?,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
     pickBooks: (suspend () -> List<PickedBookSelection>?)? = null,
+    sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val picker = remember(libraryDirectory) {
-        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory))
+        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage)
     }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
@@ -128,6 +129,7 @@ internal class ReaderPicker(
     private val decodeImage: (ByteArray) -> ImageBitmap?,
     private val imageCacheDirectory: Path,
     private val preferencesStore: ReaderPreferencesStore,
+    private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -476,7 +478,7 @@ internal class ReaderPicker(
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
         val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
-        val images = ReaderImageResources(imageCacheDirectory, decodeImage)
+        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleImage = sampleImage)
         var opened: EpubBook? = null
         var reader: ReaderSession? = null
         var firstPosition = true

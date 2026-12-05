@@ -61,6 +61,18 @@ class ReaderPage internal constructor(
     internal val galleries: List<ReaderGallery> = emptyList(),
 )
 
+/** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
+internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(
+    spineIndex = spineIndex, chapterPath = chapterPath,
+    viewportWidth = viewportWidth, viewportHeight = viewportHeight,
+    firstOffset = firstOffset, endOffset = endOffset, sourceText = sourceText,
+    firstCfi = firstCfi, endCfi = endCfi, lines = lines, images = images,
+    backgrounds = backgrounds, textSlices = textSlices, borders = borders,
+    authorPageBackground = authorPageBackground, authorPageGradient = authorPageGradient,
+    authorPageBackgroundImage = authorPageBackgroundImage, rubies = rubies, tableLines = tableLines,
+    paintGroups = paintGroups, authorPageOpacity = authorPageOpacity, galleries = galleries,
+)
+
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
 internal data class ReaderGalleryFrame(
     val sourcePath: List<Int>,

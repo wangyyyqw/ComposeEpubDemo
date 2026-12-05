@@ -106,9 +106,9 @@ internal fun ReaderPaper(
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
         preferences.readerStyle()
     }
-    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle) {
+    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density) {
         turn.reset()
-        reader.setViewport(geometry.viewport, measurer, readerStyle)
+        reader.setViewport(geometry.viewport, measurer, readerStyle, density.density)
     }
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
