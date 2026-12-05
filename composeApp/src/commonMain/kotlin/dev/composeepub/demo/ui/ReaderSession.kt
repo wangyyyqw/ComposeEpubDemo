@@ -419,7 +419,7 @@ internal class ReaderSession(
     }
 
     private fun resetChapters() {
-        jobs.values.forEach { it.cancel() }
+        jobs.values.toList().forEach { it.cancel() }
         jobs.clear()
         chapters = emptyMap()
         positionReady = false
