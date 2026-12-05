@@ -249,13 +249,14 @@ internal class ReaderSession(
             return@withContext emptyList()
         }
         val context = currentCoroutineContext()
+        val imageByteLimit = ReaderImagePolicy().maxImageBytes
         footnote.imagePaths.distinct().map { path ->
             context.ensureActive()
             ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
             val bytes = try {
                 worker.withLock {
                     context.ensureActive()
-                    book.readResource(path)
+                    book.readResource(path, imageByteLimit.toLong())
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -263,7 +264,7 @@ internal class ReaderSession(
                 null
             }
             context.ensureActive()
-            val bitmap = bytes?.takeIf { it.isNotEmpty() && it.size <= ReaderImagePolicy().maxImageBytes }
+            val bitmap = bytes?.takeIf { it.isNotEmpty() && it.size <= imageByteLimit }
                 ?.let { imageBytes ->
                     val decoded = try {
                         decodeImage(imageBytes)
@@ -741,19 +742,22 @@ internal class ReaderSession(
     private suspend fun preparePageImages(
         preparation: ChapterPreparation, viewport: IntSize,
         owner: ReaderImageOwnership.Lease?,
-    ): ReaderPageImagePreparation? = imageResources?.prepareForDisplayBoxes(
-        preparation.chapter, preparation.styled, viewport, owner, probeArchive = { path ->
-            worker.withLock {
-                val context = currentCoroutineContext()
-                context.ensureActive()
-                book.probeImageResource(path) { context.ensureActive() }
-            }
-        }) { path ->
-            worker.withLock {
-                currentCoroutineContext().ensureActive()
-                book.readResource(path)
-            }
+    ): ReaderPageImagePreparation? {
+        val resources = imageResources ?: return null
+        return resources.prepareForDisplayBoxes(
+            preparation.chapter, preparation.styled, viewport, owner, probeArchive = { path ->
+                worker.withLock {
+                    val context = currentCoroutineContext()
+                    context.ensureActive()
+                    book.probeImageResource(path) { context.ensureActive() }
+                }
+            }) { path ->
+                worker.withLock {
+                    currentCoroutineContext().ensureActive()
+                    book.readResource(path, resources.archiveImageByteLimit)
+                }
         }
+    }
 
     private suspend fun producePages(
         index: Int, request: Pagination, preparation: ChapterPreparation,

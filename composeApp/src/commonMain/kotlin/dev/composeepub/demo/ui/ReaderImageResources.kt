@@ -86,6 +86,8 @@ internal class ReaderImageResources(
     private val cache = ReaderImageDiskCache(directory, files, policy)
     private val ownership = ReaderImageOwnership()
 
+    val archiveImageByteLimit: Long get() = policy.maxImageBytes.toLong()
+
     val imageUsage: ReaderImageOwnershipUsage get() = ownership.usage
 
     fun imageLease(kind: ReaderImageOwnerKind): ReaderImageOwnership.Lease = ownership.lease(kind)

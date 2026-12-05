@@ -75,11 +75,14 @@ class EpubBookTest {
             assertEquals(target, book.toc.single().target)
             assertEquals(target, book.resolveDocumentTarget("OPS/book.opf", "Text/missing.xhtml#p"))
             assertContentEquals(byteArrayOf(1), book.readResource("OPS/IMAGES/PIC.PNG"))
+            assertContentEquals(byteArrayOf(1), book.readResource("OPS/IMAGES/PIC.PNG", 1))
+            assertNull(book.readResource("OPS/IMAGES/PIC.PNG", 0))
         }
         entries["OPS/Images/pic.png"] = byteArrayOf(2)
         withEpubBook(entries) { book ->
             assertContentEquals(byteArrayOf(1), book.readResource(image))
             assertNull(book.readResource("OPS/Images/PIC.PNG"))
+            assertNull(book.readResource("OPS/Images/PIC.PNG", 1))
         }
     }
 
@@ -96,6 +99,7 @@ class EpubBookTest {
             book.close()
             assertFailsWith<IllegalStateException> { book.loadChapter(0) }
             assertFailsWith<IllegalStateException> { book.readResource("OPS/Styles/base.css") }
+            assertFailsWith<IllegalStateException> { book.readResource("OPS/Styles/base.css", 16) }
         }
     }
 
@@ -110,7 +114,25 @@ class EpubBookTest {
         withEpubBook(entries, corruptDeflate = broken) { book ->
             assertNull(book.readResource(broken))
             assertNull(book.readResource(oversized))
+            assertNull(book.readResource(broken, MAX_EPUB_RESOURCE_BYTES))
+            assertNull(book.readResource(oversized, Long.MAX_VALUE), "调用方不能放宽通用32MiB资源上限")
             assertContentEquals(cover.encodeToByteArray(), book.readResource("OPS/Media/封面+1.svg"))
+            assertEquals("OPS/Text/首章.xhtml", book.loadChapter(1).path)
+        }
+    }
+
+    @Test
+    fun `调用方读限恰好可读且单参非图资源仍可超过图片默认限额`() {
+        val path = "OPS/Media/large.bin"
+        val bytes = ByteArray(20 * 1024 * 1024 + 1) { 7 }
+        val entries = epub3Entries() + mapOf(path to bytes, "OPS/Media/empty.bin" to byteArrayOf())
+        withEpubBook(entries) { book ->
+            assertNull(book.readResource(path, bytes.size.toLong() - 1))
+            assertContentEquals(bytes, book.readResource(path, bytes.size.toLong()))
+            assertContentEquals(bytes, book.readResource(path), "单参通用读取不能降为图片20MiB限额")
+            assertContentEquals(byteArrayOf(), book.readResource("OPS/Media/empty.bin", 0))
+            assertNull(book.readResource("OPS/Media/missing.bin", bytes.size.toLong()))
+            assertNull(book.readResource("../../outside.bin", bytes.size.toLong()))
             assertEquals("OPS/Text/首章.xhtml", book.loadChapter(1).path)
         }
     }

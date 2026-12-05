@@ -93,10 +93,13 @@ class EpubBook private constructor(
     }
 
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */
-    fun readResource(path: String): ByteArray? {
+    fun readResource(path: String): ByteArray? = readResource(path, MAX_EPUB_RESOURCE_BYTES)
+
+    /** 在完整条目分配前应用调用方限额，同时保留通用资源上限。 */
+    internal fun readResource(path: String, maxBytes: Long): ByteArray? {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val entry = normalizeEpubPath(path) ?: return null
-        return zip.readOptionalEpubEntry(entry, MAX_EPUB_RESOURCE_BYTES)
+        return zip.readOptionalEpubEntry(entry, minOf(maxBytes, MAX_EPUB_RESOURCE_BYTES))
     }
 
     /** 仅准备期使用；目录存在、头可读及可解析尺寸分开表达，不保留原字节或调用期回调。 */
