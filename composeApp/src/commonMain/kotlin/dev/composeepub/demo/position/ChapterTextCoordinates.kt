@@ -8,6 +8,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.findFragmentPath
 import dev.composeepub.demo.epub.readEpubLinks
@@ -28,9 +29,16 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
     private val runs = data.runs
     private val elements = data.elements
     private val images = data.images
+    private val linksByPath = data.linksByPath
 
-    /** 附加文本、坐标及路径的受管负载估算；不包含共享 DOM，避免重复计量。 */
+    /** 附加文本、坐标、路径及链接索引估算；链接字符串共享按保守口径计量。 */
     val estimatedBytes: Long = data.estimatedBytes
+
+    /** 复用准备期已提取的链接；命中查询不扫描 DOM，也不触发公开链接 lazy。 */
+    internal fun nearestLink(sourcePath: List<Int>): EpubLink? {
+        for (size in sourcePath.size downTo 1) linksByPath[sourcePath.take(size)]?.let { return it }
+        return null
+    }
 
     companion object {
         /** 同步准备的协作取消入口；回调只在构造期间使用，不随完成后的坐标存活。 */
@@ -82,6 +90,7 @@ private data class CoordinateData(
     val runs: List<CoordinateRun>,
     val elements: Map<List<Int>, Int>,
     val images: List<List<Int>>,
+    val linksByPath: Map<List<Int>, EpubLink>,
     val estimatedBytes: Long,
 )
 
@@ -117,7 +126,13 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     val images = mutableListOf<List<Int>>()
-    private val hidden = noteDefinitions(chapter, checkCancellation)
+    private val linksByPath = buildMap {
+        for (link in readEpubLinks(chapter, checkCancellation)) {
+            checkCancellation()
+            put(link.sourcePath, link)
+        }
+    }
+    private val hidden = noteDefinitions(chapter, linksByPath.values, checkCancellation)
     private var block = CoordinateBlock(checkCancellation)
     private var cellStart: Int? = null
 
@@ -201,9 +216,14 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
         val runBytes = copiedRuns.sumOf { checkCancellation(); 56L + it.path.size * 4L }
         val elementBytes = copiedElements.keys.sumOf { checkCancellation(); 40L + it.size * 4L }
         val imageBytes = copiedImages.sumOf { checkCancellation(); 32L + it.size * 4L }
+        val linkBytes = linksByPath.values.sumOf {
+            checkCancellation()
+            96L + it.sourcePath.size * 4L +
+                (it.label.length.toLong() + (it.href?.length ?: 0) + (it.inlineNote?.length ?: 0)) * 2L
+        }
         checkCancellation()
-        return CoordinateData(value, copiedRuns, copiedElements, copiedImages,
-            128L + value.length * 2L + runBytes + elementBytes + imageBytes)
+        return CoordinateData(value, copiedRuns, copiedElements, copiedImages, linksByPath,
+            128L + value.length * 2L + runBytes + elementBytes + imageBytes + linkBytes)
     }
 }
 
@@ -283,11 +303,11 @@ private fun StyledElement.isImageLeaf(): Boolean = tag == "img" || tag == "image
     tag == "object" && !attributes["data"].isNullOrBlank()
 
 /** 与正式原文入口一致：语义定义、同章注释目标和最内层回链定义块不进入原文比例。 */
-private fun noteDefinitions(chapter: EpubChapter, checkCancellation: () -> Unit): Set<List<Int>> {
+private fun noteDefinitions(
+    chapter: EpubChapter, links: Collection<EpubLink>, checkCancellation: () -> Unit,
+): Set<List<Int>> {
     val hidden = mutableSetOf<List<Int>>()
     val targets = mutableSetOf<String>()
-    checkCancellation()
-    val links = readEpubLinks(chapter, checkCancellation)
     checkCancellation()
     for (link in links) {
         checkCancellation()

@@ -20,7 +20,6 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
-import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
@@ -82,10 +81,7 @@ private sealed interface ChapterPages {
         val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
         val complete: Boolean, val failed: Boolean = false,
-    ) : ChapterPages {
-        /** 首次页内点击才建路径索引，不拖慢稳定页分批交付。 */
-        val linksByPath: Map<List<Int>, EpubLink> by lazy { chapter.links.associateBy(EpubLink::sourcePath) }
-    }
+    ) : ChapterPages
 }
 
 private fun ChapterPages?.hasFailed(): Boolean = this == ChapterPages.Failed || this is ChapterPages.Ready && failed
@@ -185,13 +181,13 @@ internal class ReaderSession(
     /** 页面正文手势先同步筛选最近链接，只让真正的脚注/尾注进入异步资源路径。 */
     fun isFootnoteHit(hit: ReaderPageHit): Boolean {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
-        return nearestLink(ready.linksByPath, hit)?.kind in setOf(EpubLinkKind.Footnote, EpubLinkKind.Endnote)
+        return ready.coordinates.nearestLink(hit.point.sourcePath)?.kind in setOf(EpubLinkKind.Footnote, EpubLinkKind.Endnote)
     }
 
     /** 只把实际命中且可解析到 spine 文档的普通链接交给正式会话导航。 */
     fun documentTargetFromHit(hit: ReaderPageHit): EpubDocumentTarget? {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
-        val link = nearestLink(ready.linksByPath, hit) ?: return null
+        val link = ready.coordinates.nearestLink(hit.point.sourcePath) ?: return null
         if (link.kind != EpubLinkKind.Link && link.kind != EpubLinkKind.Backlink) return null
         val href = link.href ?: return null
         return book.resolveDocumentTarget(ready.chapter.path, href)
@@ -208,7 +204,7 @@ internal class ReaderSession(
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
             return@withContext null
         }
-        val nearest = nearestLink(ready.linksByPath, hit) ?: return@withContext null
+        val nearest = ready.coordinates.nearestLink(hit.point.sourcePath) ?: return@withContext null
         if (nearest.kind != EpubLinkKind.Footnote && nearest.kind != EpubLinkKind.Endnote) return@withContext null
 
         val context = currentCoroutineContext()
@@ -291,12 +287,6 @@ internal class ReaderSession(
         if (!isFootnoteRequestCurrent(page, expectedChapterIndex, expectedNavigationVersion, ready)) {
             throw CancellationException("脚注所属页面已改变")
         }
-    }
-
-    private fun nearestLink(linksByPath: Map<List<Int>, EpubLink>, hit: ReaderPageHit): EpubLink? {
-        val path = hit.point.sourcePath
-        for (size in path.size downTo 1) linksByPath[path.take(size)]?.let { return it }
-        return null
     }
 
     /** 全文轻扫复用 ZIP worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */

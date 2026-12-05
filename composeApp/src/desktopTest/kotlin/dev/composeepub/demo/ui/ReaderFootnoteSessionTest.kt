@@ -97,6 +97,31 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun `重排后新页继续命中脚注和站内链接且旧页请求失效`() = withFootnoteSession { fixture ->
+        fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
+        val oldPage = awaitCurrentPage(fixture.reader)
+        val links = fixture.book.loadChapter(0).links
+        val footnote = links.single { it.href?.endsWith("#fn") == true }
+        val document = links.single { it.href?.endsWith("chapter1.xhtml#target") == true }
+        val oldHit = hitFor(fixture.reader, oldPage, footnote)
+        assertTrue(fixture.reader.isFootnoteHit(oldHit))
+        fixture.reader.setViewport(IntSize(300, 440), fixture.measurer)
+        val page = awaitCurrentPage(fixture.reader)
+        assertTrue(page !== oldPage)
+        assertNull(fixture.reader.resolveFootnoteFromHit(oldHit, oldPage, 0, fixture.reader.navigationVersion))
+        val hit = hitFor(fixture.reader, page, footnote)
+        assertTrue(fixture.reader.isFootnoteHit(hit))
+        assertNull(fixture.reader.documentTargetFromHit(hit))
+        assertEquals("真实脚注正文。", fixture.reader.resolveFootnoteFromHit(
+            hit, page, 0, fixture.reader.navigationVersion,
+        )?.footnote?.text)
+        val target = assertNotNull(fixture.reader.documentTargetFromHit(hitFor(fixture.reader, page, document)))
+        assertEquals(1, target.chapterIndex)
+        assertEquals("target", target.fragment)
+        assertFalse(fixture.reader.isFootnoteHit(hitFor(fixture.reader, page, document)))
+    }
+
+    @Test
     fun `图片解码取消及换章后迟到载荷均不返回`() = withEpubBook(Fixture.entries()) { book ->
         runBlocking {
             val started = CompletableDeferred<Unit>()
