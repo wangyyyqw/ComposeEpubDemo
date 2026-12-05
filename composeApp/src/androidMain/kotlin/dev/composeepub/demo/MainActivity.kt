@@ -20,6 +20,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import dev.composeepub.demo.ui.ReaderApp
 import dev.composeepub.demo.ui.ReaderBackground
+import dev.composeepub.demo.ui.PickedBookSelection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
 class MainActivity : ComponentActivity() {
@@ -37,21 +44,53 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AndroidReader() {
     val context = LocalContext.current.applicationContext
-    val request = remember { OpenDocumentRequest<Uri>() }
-    val launcher = rememberLauncherForActivityResult(OpenLocalDocument, request::complete)
+    val request = remember { OpenDocumentRequest<List<Uri>>() }
+    val launcher = rememberLauncherForActivityResult(OpenLocalDocuments, request::complete)
 
     ReaderApp(
         libraryDirectory = context.filesDir.absolutePath.toPath() / "library",
-        pickBook = {
-            val uri = request.awaitResult {
+        pickBook = { null },
+        pickBooks = {
+            val documents = request.awaitResult {
                 launcher.launch(arrayOf("application/epub+zip", "application/octet-stream", "application/zip"))
             }
-            uri?.let { document ->
-                copyEpubToCache(
-                    cacheDir = context.cacheDir,
-                    displayName = context.documentName(document),
-                    openStream = { context.contentResolver.openInputStream(document) },
-                )
+            documents?.let { uris ->
+                val selected = mutableListOf<PickedBookSelection>()
+                try {
+                    for (uri in uris) {
+                        currentCoroutineContext().ensureActive()
+                        val name = try {
+                            context.documentName(uri) ?: "未命名 EPUB"
+                        } catch (_: Exception) {
+                            "未命名 EPUB"
+                        }
+                        val candidate = try {
+                            val book = copyEpubToCache(
+                                cacheDir = context.cacheDir,
+                                displayName = name,
+                                openStream = { context.contentResolver.openInputStream(uri) },
+                            )
+                            PickedBookSelection(book, name)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            PickedBookSelection(null, name, "无法读取文件")
+                        }
+                        selected += candidate
+                    }
+                    selected
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        selected.forEach { candidate ->
+                            try {
+                                candidate.release()
+                            } catch (_: Exception) {
+                                // 继续清理本次选择中其他临时文件。
+                            }
+                        }
+                    }
+                    throw cancelled
+                }
             }
         },
         decodeImage = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() },
@@ -66,7 +105,7 @@ private fun Context.documentName(uri: Uri): String? = contentResolver.query(
     if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
 }
 
-private object OpenLocalDocument : ActivityResultContracts.OpenDocument() {
+private object OpenLocalDocuments : ActivityResultContracts.OpenMultipleDocuments() {
     override fun createIntent(context: Context, input: Array<String>): Intent =
         super.createIntent(context, input).addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(Intent.EXTRA_LOCAL_ONLY, true)

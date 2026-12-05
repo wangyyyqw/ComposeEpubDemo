@@ -69,6 +69,7 @@ internal data class BookshelfState(
     val activeGroupId: String? = null,
     val selection: ShelfSelection = ShelfSelection(),
     val pendingRemovalCount: Int = 0,
+    val importSummary: String? = null,
 )
 
 internal class BookshelfActions(
@@ -136,6 +137,12 @@ private fun ShelfOperation(state: BookshelfState, actions: BookshelfActions) {
         }
     }
     state.error?.let { ReaderNotice(it, Modifier.fillMaxWidth().padding(vertical = 12.dp)) }
+    state.importSummary?.let { summary ->
+        ReaderNotice(
+            summary,
+            Modifier.fillMaxWidth().heightIn(max = 144.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        )
+    }
     if (state.pendingRemovalCount > 0) ReaderNotice("${state.pendingRemovalCount} 本已移除书籍的原书文件暂未清理，下次启动会重试。")
     if (!state.ready && state.loading == null) Button(onClick = actions.onRetry) { Text("重新载入书架") }
 }

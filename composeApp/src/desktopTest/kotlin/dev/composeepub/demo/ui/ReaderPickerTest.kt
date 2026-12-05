@@ -36,6 +36,77 @@ import kotlin.test.assertTrue
 /** 经真实书库、EPUB、偏好磁盘和 Picker 入口验证设置保存与阅读生命周期。 */
 class ReaderPickerTest {
     @Test
+    fun `批量导入继续处理坏书并统计新增重复且保留重复书阅读位置`() = withPicker { fixture ->
+        val directory = fixture.directory.parent!!
+        val source = writePickerEpub(directory, "既有书.epub", "既有书正文")
+        val existing = fixture.library.importBook(source)
+        val cfi = "epubcfi(/6/2!/4/2/1:9)"
+        fixture.library.saveProgress(existing.id, cfi)
+        val duplicate = directory / "重复书.epub"
+        FileSystem.SYSTEM.copy(source, duplicate)
+        val valid = writePickerEpub(directory, "新书.epub", "新书正文")
+        val broken = directory / "坏书.epub"
+        FileSystem.SYSTEM.write(broken) { writeUtf8("不是 EPUB") }
+        val released = mutableListOf<String>()
+
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+        fixture.picker.importBooks {
+            listOf(
+                PickedBookSelection(PickedBook(valid, cleanup = { released += "新书"; FileSystem.SYSTEM.delete(valid) }), "新书.epub"),
+                PickedBookSelection(PickedBook(broken, cleanup = { released += "坏书"; FileSystem.SYSTEM.delete(broken) }), "坏书.epub"),
+                PickedBookSelection(PickedBook(duplicate, cleanup = { released += "重复书"; FileSystem.SYSTEM.delete(duplicate) }), "重复书.epub"),
+            )
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertEquals(setOf("新书", "坏书", "重复书"), released.toSet())
+        assertEquals(2, fixture.library.books().size)
+        assertEquals(cfi, fixture.library.books().single { it.id == existing.id }.cfi)
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("已导入 1 本，重复 1 本，失败 1 本"))
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("坏书.epub"))
+    }
+
+    @Test
+    fun `取消批量导入保留已完成项并释放未处理文件`() = withPicker { fixture ->
+        val directory = fixture.directory.parent!!
+        val first = writePickerEpub(directory, "已导入.epub", "已导入正文")
+        val second = writePickerEpub(directory, "未处理甲.epub", "未处理正文甲")
+        val third = writePickerEpub(directory, "未处理乙.epub", "未处理正文乙")
+        val cleanupStarted = CompletableDeferred<Unit>()
+        val releaseCleanup = CountDownLatch(1)
+        var secondReleased = false
+        var thirdReleased = false
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(
+                PickedBookSelection(PickedBook(first, cleanup = {
+                    cleanupStarted.complete(Unit)
+                    check(releaseCleanup.await(5, TimeUnit.SECONDS))
+                    FileSystem.SYSTEM.delete(first)
+                }), "已导入.epub"),
+                PickedBookSelection(PickedBook(second, cleanup = { secondReleased = true; FileSystem.SYSTEM.delete(second) }), "未处理甲.epub"),
+                PickedBookSelection(PickedBook(third, cleanup = { thirdReleased = true; FileSystem.SYSTEM.delete(third) }), "未处理乙.epub"),
+            )
+        }
+        try {
+            withTimeout(5_000) { cleanupStarted.await() }
+            fixture.picker.leave()
+        } finally {
+            releaseCleanup.countDown()
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertEquals(1, fixture.library.books().size)
+        assertTrue(secondReleased)
+        assertTrue(thirdReleased)
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("已停止导入：已导入 1 本"))
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("另有 2 本未处理"))
+    }
+
+    @Test
     fun `书架载入损坏偏好显式报错保留原文件且可恢复默认`() = withPicker { fixture ->
         FileSystem.SYSTEM.createDirectories(fixture.directory)
         val file = fixture.directory / "reader-preferences.xml"
@@ -106,7 +177,7 @@ class ReaderPickerTest {
 private class PreferencesFixture(val directory: Path, scope: CoroutineScope) {
     val writes = PreferenceWrites()
     val store = ReaderPreferencesStore(directory, writes)
-    private val library = LibraryStore(directory)
+    val library = LibraryStore(directory)
     val picker = ReaderPicker(scope, library, { null }, directory / "images", store)
 
     suspend fun open(): ReaderSession {
@@ -130,6 +201,19 @@ private class PreferencesFixture(val directory: Path, scope: CoroutineScope) {
         awaitPicker { reader.currentPage != null }
         return reader
     }
+}
+
+private fun writePickerEpub(directory: Path, name: String, body: String): Path {
+    FileSystem.SYSTEM.createDirectories(directory)
+    val path = directory / name
+    ZipOutputStream(Files.newOutputStream(java.nio.file.Path.of(path.toString()))).use { zip ->
+        for ((entryName, bytes) in progressBookEntries(listOf("<p>$body</p>"))) {
+            zip.putNextEntry(ZipEntry(entryName))
+            zip.write(bytes)
+            zip.closeEntry()
+        }
+    }
+    return path
 }
 
 private class PreferenceWrites : ForwardingFileSystem(FileSystem.SYSTEM) {

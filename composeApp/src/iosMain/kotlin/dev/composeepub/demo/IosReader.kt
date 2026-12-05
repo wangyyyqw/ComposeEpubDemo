@@ -5,6 +5,7 @@ package dev.composeepub.demo
 import androidx.compose.ui.graphics.decodeToImageBitmap
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.composeepub.demo.ui.PickedBook
+import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.ReaderApp
 import kotlin.native.ref.WeakReference
 import kotlinx.coroutines.CancellableContinuation
@@ -28,47 +29,64 @@ fun createReaderViewController(): UIViewController {
     return ComposeUIViewController {
         ReaderApp(
             libraryDirectory = support.toPath() / "ComposeEpubDemo" / "library",
-            pickBook = picker::pick,
+            pickBook = { null },
             decodeImage = { bytes -> runCatching { bytes.decodeToImageBitmap() }.getOrNull() },
+            pickBooks = picker::pick,
         )
     }.also { picker.host = WeakReference(it) }
 }
 
 private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
     var host: WeakReference<UIViewController>? = null
-    private var pending: CancellableContinuation<PickedBook?>? = null
+    private var pending: CancellableContinuation<List<PickedBookSelection>?>? = null
 
-    suspend fun pick(): PickedBook? {
+    suspend fun pick(): List<PickedBookSelection>? {
         val presenter = host?.get() ?: return null
         if (pending != null || presenter.presentedViewController != null) return null
         return suspendCancellableCoroutine { continuation ->
             pending = continuation
             val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeEPUB), asCopy = true)
+            picker.allowsMultipleSelection = true
             picker.delegate = this
             presenter.presentViewController(picker, animated = true, completion = null)
         }
     }
 
     override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
-        val url = didPickDocumentsAtURLs.firstOrNull() as? NSURL
-        // 系统副本交给书库导入边界，成功、失败或取消后均释放。
-        val book = url?.path?.let { path ->
-            PickedBook(path.toPath(), url.lastPathComponent ?: path.substringAfterLast('/')) {
+        val selections = didPickDocumentsAtURLs.mapNotNull { it as? NSURL }.map { url ->
+            val name = url.lastPathComponent ?: "未命名 EPUB"
+            val cleanup = {
                 NSFileManager.defaultManager.removeItemAtURL(url, error = null)
+                Unit
+            }
+            val path = url.path
+            if (path == null) {
+                PickedBookSelection(null, name, "无法读取文件", cleanup)
+            } else {
+                // 系统副本由书库导入边界消费，失败或取消时同样释放。
+                PickedBookSelection(PickedBook(path.toPath(), name, cleanup), name)
             }
         }
-        finish(book)
+        finish(selections)
     }
 
     override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) = finish(null)
 
-    private fun finish(book: PickedBook?) {
+    private fun finish(selections: List<PickedBookSelection>?) {
         val continuation = pending
         pending = null
         if (continuation == null) {
-            book?.cleanup?.invoke()
+            selections.orEmpty().forEach(::releaseSelection)
         } else {
-            continuation.resume(book) { _, abandonedBook, _ -> abandonedBook?.cleanup?.invoke() }
+            continuation.resume(selections) { _, abandoned, _ -> abandoned.orEmpty().forEach(::releaseSelection) }
+        }
+    }
+
+    private fun releaseSelection(selection: PickedBookSelection) {
+        try {
+            selection.release()
+        } catch (_: Exception) {
+            // 继续释放其他系统副本。
         }
     }
 }

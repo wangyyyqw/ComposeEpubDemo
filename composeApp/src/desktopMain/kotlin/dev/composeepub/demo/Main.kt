@@ -6,6 +6,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.composeepub.demo.ui.PickedBook
+import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.ReaderApp
 import java.awt.FileDialog
 import java.awt.Frame
@@ -25,7 +26,8 @@ fun main() = application {
     ) {
         ReaderApp(
             libraryDirectory = desktopLibraryDirectory(),
-            pickBook = { pickDesktopBook(window) },
+            pickBook = { null },
+            pickBooks = { pickDesktopBooks(window) },
             decodeImage = { bytes -> runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull() },
         )
     }
@@ -42,12 +44,16 @@ private fun desktopLibraryDirectory(): Path {
     return applicationDirectory / "ComposeEpubDemo" / "library"
 }
 
-private suspend fun pickDesktopBook(owner: Frame): PickedBook? = withContext(Dispatchers.Swing) {
+private suspend fun pickDesktopBooks(owner: Frame): List<PickedBookSelection>? = withContext(Dispatchers.Swing) {
     val dialog = FileDialog(owner, "选择 EPUB", FileDialog.LOAD)
     dialog.filenameFilter = FilenameFilter { _, name -> name.endsWith(".epub", ignoreCase = true) }
+    dialog.isMultipleMode = true
     try {
         dialog.isVisible = true
-        dialog.files.firstOrNull()?.let { PickedBook(it.absolutePath.toPath()) }
+        dialog.files.map { file ->
+            val book = PickedBook(file.absolutePath.toPath())
+            PickedBookSelection(book, book.displayName)
+        }
     } finally {
         dialog.dispose()
     }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -46,6 +47,15 @@ import kotlinx.coroutines.withContext
 import okio.Path
 
 data class PickedBook(val path: Path, val displayName: String = path.name, val cleanup: () -> Unit = {})
+
+data class PickedBookSelection(
+    val book: PickedBook?,
+    val displayName: String,
+    val failure: String? = null,
+    private val cleanup: () -> Unit = {},
+) {
+    fun release() { (book?.cleanup ?: cleanup).invoke() }
+}
 
 internal val ReaderBackground = Color(0xFFF2EFE7)
 internal val ReaderPaperColor = Color(0xFFFFFCF4)
@@ -65,6 +75,7 @@ fun ReaderApp(
     pickBook: suspend () -> PickedBook?,
     decodeImage: (ByteArray) -> ImageBitmap?,
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
+    pickBooks: (suspend () -> List<PickedBookSelection>?)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val picker = remember(libraryDirectory) {
@@ -84,7 +95,9 @@ fun ReaderApp(
                 BookshelfScreen(
                     picker.shelf.copy(error = picker.shelf.error ?: picker.readerPreferencesError),
                     BookshelfActions(
-                        onImport = { picker.importBook(pickBook) },
+                        onImport = {
+                            if (pickBooks == null) picker.importBook(pickBook) else picker.importBooks(pickBooks)
+                        },
                         onOpen = { picker.open(it, fontPlatform) },
                         onRetry = picker::loadLibrary,
                         onCancel = picker::leave,
@@ -158,13 +171,78 @@ internal class ReaderPicker(
         preferencesSave = job.takeIf { it.isActive }
     }
 
-    fun importBook(pickBook: suspend () -> PickedBook?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {
-        val selected = pickBook() ?: return@run
+    fun importBook(pickBook: suspend () -> PickedBook?) = importBooks {
+        pickBook()?.let { listOf(PickedBookSelection(it, it.displayName)) }
+    }
+
+    fun importBooks(pickBooks: suspend () -> List<PickedBookSelection>?) = run("正在导入 EPUB…", "导入失败，请选择有效的 EPUB 文件后重试。") {
+        val selected = pickBooks() ?: return@run
+        if (selected.isEmpty()) return@run
+        var originalIds = emptySet<String>()
+        val knownIds = mutableSetOf<String>()
+        val failures = mutableListOf<String>()
+        var duplicates = 0
+        var nextUnconsumed = 0
+        var cancelled = false
         try {
-            val entry = library.importBook(selected.path, selected.displayName, selected.cleanup)
-            if (shelf.books.none { it.id == entry.id }) shelf = shelf.copy(query = "", activeGroupId = entry.groupId)
+            originalIds = library.books().mapTo(mutableSetOf()) { it.id }
+            knownIds.addAll(originalIds)
+            for ((index, selection) in selected.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val book = selection.book
+                if (selection.failure != null || book == null) {
+                    releaseSelection(selection)
+                    nextUnconsumed = index + 1
+                    failures += "${selection.displayName}（${selection.failure ?: "无法读取文件"}）"
+                    continue
+                }
+                // importBook 始终消费当前项，包括失败或取消；后续项仍由本批次负责清理。
+                nextUnconsumed = index + 1
+                try {
+                    val entry = library.importBook(book.path, book.displayName, book.cleanup)
+                    if (!knownIds.add(entry.id)) duplicates++
+                    if (shelf.books.none { it.id == entry.id }) shelf = shelf.copy(query = "", activeGroupId = entry.groupId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failures += "${selection.displayName}（不是有效的 EPUB）"
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            cancelled = true
+            throw cancellation
         } finally {
-            withContext(NonCancellable) { refresh() }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { selected.drop(nextUnconsumed).forEach(::releaseSelection) }
+                val currentIds = try {
+                    library.books().mapTo(mutableSetOf()) { it.id }
+                } catch (_: Exception) {
+                    originalIds
+                }
+                val imported = currentIds.count { it !in originalIds }
+                try {
+                    refresh()
+                } catch (_: Exception) {
+                    shelf = shelf.copy(error = "无法载入书架，请重试。")
+                }
+                val status = if (cancelled) "已停止导入" else "导入完成"
+                val remaining = selected.size - nextUnconsumed
+                val details = buildString {
+                    append("$status：已导入 $imported 本，重复 $duplicates 本，失败 ${failures.size} 本")
+                    if (cancelled && remaining > 0) append("，另有 $remaining 本未处理")
+                    append('。')
+                    if (failures.isNotEmpty()) append("\n失败项目：${failures.joinToString("、")}")
+                }
+                shelf = shelf.copy(importSummary = details)
+            }
+        }
+    }
+
+    private fun releaseSelection(selection: PickedBookSelection) {
+        try {
+            selection.release()
+        } catch (_: Exception) {
+            // 继续释放批次中的其余临时文件。
         }
     }
 
@@ -238,7 +316,7 @@ internal class ReaderPicker(
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
         if (operation?.isActive == true) return
-        shelf = shelf.copy(loading = message, error = null)
+        shelf = shelf.copy(loading = message, error = null, importSummary = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 ensureActive()
