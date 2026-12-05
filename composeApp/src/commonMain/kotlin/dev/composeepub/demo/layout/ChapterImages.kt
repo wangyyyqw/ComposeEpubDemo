@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.StyledElement
@@ -17,6 +18,7 @@ internal class ChapterImages(
     private val chapterPath: String,
     private val viewportHeight: Float,
     private val imageFor: (String) -> ImageBitmap?,
+    private val intrinsicSizeFor: (String) -> IntSize? = { null },
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
@@ -35,8 +37,14 @@ internal class ChapterImages(
         val horizontalInset = style.padding.left.resolve(containingBox.width) +
             style.padding.right.resolve(containingBox.width) + style.border.horizontal
         val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
-        val ratio = if (bitmap != null) bitmap.width.toFloat() / bitmap.height else 1f
-        val naturalWidth = bitmap?.width?.toFloat() ?: node.style.fontSize * 2f
+        // 正文自然尺寸优先使用原始头信息；缺头时保持旧位图及缺图占位回退。
+        val intrinsicSize = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
+        val ratio = when {
+            intrinsicSize != null -> intrinsicSize.width.toFloat() / intrinsicSize.height
+            bitmap != null -> bitmap.width.toFloat() / bitmap.height
+            else -> 1f
+        }
+        val naturalWidth = intrinsicSize?.width?.toFloat() ?: bitmap?.width?.toFloat() ?: node.style.fontSize * 2f
         val declaredHeight = style.height?.let { style.resolveBoxHeight(containingBox.width, 0f, containingBox.height) }
         val autoWidth = declaredHeight?.times(ratio) ?: naturalWidth
         var width = style.resolveBoxWidth(containingBox.width, autoWidth + horizontalInset + margins)

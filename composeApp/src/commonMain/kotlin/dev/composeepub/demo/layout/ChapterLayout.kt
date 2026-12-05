@@ -29,6 +29,7 @@ import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubImageMetadata
+import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.resolveEpubImageReference
 import dev.composeepub.demo.position.ChapterCfiIndex
 
@@ -104,8 +105,13 @@ internal fun paginateChapterWithImageMetadata(
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
     val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
-    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor)
     val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
+    val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+        !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
+    // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
+    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor) { path ->
+        if (useIntrinsicImageSize) imageMetadataFor(path)?.intrinsicSize else null
+    }
     if (fullPageDecision != null) {
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath

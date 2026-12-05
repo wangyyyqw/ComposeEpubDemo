@@ -345,7 +345,7 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun `普通reflow保持缩略位图自然几何正文offset和图片叶CFI`() {
+    fun `普通reflow元数据消费原始几何且旧公开入口保持缩略几何与图片叶CFI`() {
         val entries = bookEntries(flags = "").toMutableMap()
         entries["OPS/chapter.xhtml"] = """<html><body><p>前文</p><p><img src="cover.png"/></p><p>后文</p></body></html>""".encodeToByteArray()
         fixture(entries, decode = { bytes -> assertNotNull(decode(bytes)); ImageBitmap(3, 2) }) { book, resources ->
@@ -353,10 +353,20 @@ class FullscreenVariantResourceSessionTest {
             val styled = prepareChapterStyles(chapter)
             val measurer = measurer()
             val old = resources.prepare(chapter.path, styled) { book.readResource(it) }
-            val baseline = paginateChapter(chapter, styled.root, 100, 200, measurer, imageFor = old::get)
+            val legacy = paginateChapter(chapter, styled.root, 100, 200, measurer, imageFor = old::get)
+            val legacyImage = legacy.flatMap { it.images }.single()
+            assertEquals(3f, legacyImage.rect.width)
+            assertEquals(2f, legacyImage.rect.height)
+            // 独立完整解码原图，经旧公开入口建立几何基线，不消费待验证的元数据。
+            val baseline = paginateChapter(chapter, styled.root, 100, 200, measurer) { path ->
+                book.readResource(path)?.let(::decode)
+            }
+            val originalBitmap = assertNotNull(baseline.flatMap { it.images }.single().bitmap)
+            assertEquals(IntSize(12, 8), IntSize(originalBitmap.width, originalBitmap.height))
             val prepared = prepare(book, resources)
             assertNull(prepared.fullscreenVariant)
             assertFalse("OPS/cover~slim.png" in prepared.metadata)
+            assertFalse("OPS/cover~slim.png" in prepared.bitmaps)
             assertEquals(IntSize(12, 8), prepared.metadata.getValue("OPS/cover.png").intrinsicSize)
             val current = pages(book, prepared)
             assertEquals(baseline.size, current.size)
@@ -371,8 +381,13 @@ class FullscreenVariantResourceSessionTest {
                 assertEquals(before.images.map { it.copy(bitmap = null) }, after.images.map { it.copy(bitmap = null) })
             }
             val image = current.flatMap { it.images }.single()
-            assertEquals(3f, image.rect.width)
-            assertEquals(2f, image.rect.height)
+            assertEquals(12f, image.rect.width)
+            assertEquals(8f, image.rect.height)
+            val thumbnail = assertNotNull(image.bitmap)
+            assertEquals(IntSize(3, 2), IntSize(thumbnail.width, thumbnail.height))
+            assertEquals(legacyImage.domPath, image.domPath)
+            assertEquals(legacyImage.anchorOffset, image.anchorOffset)
+            assertEquals(legacyImage.cfi, image.cfi)
             assertNotNull(image.cfi)
             assertTrue(current.joinToString("") { it.sourceText }.contains("前文"))
             assertTrue(current.joinToString("") { it.sourceText }.contains("后文"))
