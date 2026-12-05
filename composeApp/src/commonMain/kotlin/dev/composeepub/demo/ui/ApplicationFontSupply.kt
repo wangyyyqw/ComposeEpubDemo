@@ -1,0 +1,70 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.text.font.FontStyle
+import dev.composeepub.demo.css.CssFontFace
+import dev.composeepub.demo.css.CssFontFaceStyle
+import dev.composeepub.demo.css.CssFontSource
+import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.epub.detectEpubFontMediaType
+import kotlinx.coroutines.CancellationException
+import okio.ByteString.Companion.toByteString
+
+internal data class ApplicationFontAsset(
+    val path: String, val family: String, val weight: Int, val style: FontStyle,
+    val byteCount: Long, val sha256: String,
+) {
+    init {
+        require(path.isNotBlank() && '/' !in path && '\\' !in path && path !in setOf(".", ".."))
+        require(byteCount > 0 && sha256.matches(Regex("[0-9a-f]{64}")))
+        require(family.isNotBlank() && (if (family == "-") weight == 0 else weight in 1..1000))
+    }
+
+    fun matches(bytes: ByteArray) = bytes.size.toLong() == byteCount && bytes.toByteString().sha256().hex() == sha256
+
+    fun face() = CssFontFace(family, listOf(CssFontSource.Resource(path)), weight..weight,
+        if (style == FontStyle.Normal) CssFontFaceStyle.Normal else CssFontFaceStyle.Italic)
+}
+
+/** 供应清单固定到内容身份；实际字体仍按章节请求读取，并进入同一 lease。 */
+internal class ApplicationFontSupply(assets: List<ApplicationFontAsset>, private val readResource: (String) -> ByteArray?) {
+    private val assets = assets.associateBy(ApplicationFontAsset::path)
+    val faces = assets.filter { it.family != "-" }.map(ApplicationFontAsset::face)
+
+    init { require(this.assets.size == assets.size) { "应用字体来源路径重复" } }
+
+    fun readFont(path: String): EpubFont? {
+        val asset = assets[path] ?: return null
+        return try {
+            val bytes = readResource(path)?.takeIf(asset::matches) ?: return null
+            val type = bytes.detectEpubFontMediaType() ?: return null
+            EpubFont(path, type, bytes)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+/** 与构建共用打包的六列清单：文件、族、字重、样式、字节数、SHA-256。 */
+internal fun applicationFontSupply(manifest: String, readResource: (String) -> ByteArray?): ApplicationFontSupply {
+    val assets = manifest.lineSequence().filter { it.isNotBlank() && !it.startsWith('#') }.map { line ->
+        val fields = line.split('\t')
+        require(fields.size == 6) { "应用字体清单必须为六列" }
+        val style = when (fields[3]) {
+            "normal" -> FontStyle.Normal
+            "italic" -> FontStyle.Italic
+            else -> error("应用字体清单样式不支持")
+        }
+        ApplicationFontAsset(fields[0], fields[1], fields[2].toInt(), style, fields[4].toLong(), fields[5])
+    }.toList()
+    val license = assets.single { it.family == "-" && it.path == "LICENSE.txt" }
+    check(readResource(license.path)?.let(license::matches) == true) { "应用字体许可缺失或身份不符" }
+    return ApplicationFontSupply(assets, readResource)
+}
+
+/** loaded 是已加载来源，不表示实际绘制 glyph；未解析系统族不能伪报为有效尾链。 */
+internal data class BookFontResolution(
+    val declared: List<String>, val requested: List<String>, val loaded: List<String>,
+    val unresolved: List<String>, val unattempted: List<String>,
+)

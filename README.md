@@ -16,6 +16,23 @@
 
 桌面安装包位于模块的 `build/compose/binaries/main/` 下。Windows 工作流在 GitHub Windows runner 上构建 MSI 并检查桌面程序启动。
 
+### Android 离线字体输入
+
+Android 构建需要预先准备 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`。固定来源为 Spectacular 提交 `9da4dc26870cc849df83b3e770aa829e7a96ba65` 的 `apps/reader_mobile/assets/fonts/`，三个文件的字节数和 SHA-256 以 `composeApp/reader-fonts.tsv` 为准；不要使用当前工作树或其他同名字体替代。
+
+将三个文件放在仓外同一目录，通过 `EPUB_READER_FONTS_DIR` 或 Gradle 属性 `-PreaderFontsDir` 指定；同时设置时属性优先。本地验收目录的用法：
+
+```sh
+export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-serif-9da4dc26870cc849df83b3e770aa829e7a96ba65"
+./gradlew --offline :composeApp:assembleDebug
+# 也可显式传入同一目录：
+./gradlew --offline -PreaderFontsDir="$EPUB_READER_FONTS_DIR" :composeApp:assembleDebug
+```
+
+`prepareReaderFontAssets` 在 Android assets 合并前校验全部输入，再将两份字体、许可和清单打包到 APK 的 `assets/reader-fonts/`。未指定目录、缺文件、大小或摘要不符都会使构建失败；任务不会下载字体或退回其他字体。字体二进制和生成的 assets 不提交到 Git。
+
+此供应目前接入正式 Android 阅读路径，来源加载记录不代表最终 glyph 身份。M0 对照采集所需的四份思源字体仍由采集工具独立配置，不与这里的两份 Moyu 字体混用。
+
 ## 验证与复现
 
 - `./gradlew --offline :composeApp:desktopTest` 验证 EPUB、CSS 和原文位置。

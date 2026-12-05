@@ -69,9 +69,8 @@ class AndroidLayoutCapture : Instrumentation() {
 
     private fun capture(root: File, request: JSONObject): CaptureJson {
         val viewport = Viewport(request)
-        val fonts = CaptureFonts(root)
         val resolver = createFontFamilyResolver(targetContext)
-        runBlocking { fonts.preloadFamilies.forEach { resolver.preload(it) } }
+        val fonts = CaptureFonts(root, targetContext, resolver)
         val fontAdapter = fonts.diagnostics(targetContext, resolver)
         val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
         val naturalMetrics = naturalMetricsProbe(measurer)
@@ -93,6 +92,7 @@ class AndroidLayoutCapture : Instrumentation() {
                 "chapters" to chapters,
             )
         } finally {
+            fonts.close()
             book.close()
         }
     }
@@ -159,17 +159,19 @@ private fun android.content.Context.captureChapters(
                 context.ensureActive()
                 book.readResource(path)
             }
-            val pages = paginateChapterWithImageMetadata(
-                chapter, styled.root, viewport.width, viewport.height, measurer,
-                fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_EDGES,
-                checkCancellation = { context.ensureActive() }, imageMetadataFor = images.metadata::get,
-                fullscreenVariant = images.fullscreenVariant, imageFor = images.bitmaps::get,
-            )
-            val candidate = verticalSessionTarget(chapter, pages, styled.fontFaces.size)
-            if (candidate != null && candidate.sourceLength > (sessionTarget?.sourceLength ?: -1)) sessionTarget = candidate
-            captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) } + mapOf(
-                "positionProbe" to captureVerticalPositionProbe(chapter, pages, ChapterTextCoordinates(chapter, styled.root).text),
-            )
+            fonts.withChapter(styled, book::readFont) { resolve ->
+                val pages = paginateChapterWithImageMetadata(
+                    chapter, styled.root, viewport.width, viewport.height, measurer,
+                    fontFamilyFor = resolve, trimTextEdges = TRIM_EDGES,
+                    checkCancellation = { context.ensureActive() }, imageMetadataFor = images.metadata::get,
+                    fullscreenVariant = images.fullscreenVariant, imageFor = images.bitmaps::get,
+                )
+                val candidate = verticalSessionTarget(chapter, pages, styled.fontFaces.size)
+                if (candidate != null && candidate.sourceLength > (sessionTarget?.sourceLength ?: -1)) sessionTarget = candidate
+                captureChapter(chapter, pages) { page, name -> paintPng(page, viewport.size, File(root, name)) } + mapOf(
+                    "positionProbe" to captureVerticalPositionProbe(chapter, pages, ChapterTextCoordinates(chapter, styled.root).text),
+                )
+            }
         }
         attachVerticalReaderSession(book, sessionTarget, records,
             IntSize(viewport.width, viewport.height) to viewport.readerStyle, this@captureChapters)

@@ -477,7 +477,7 @@ internal class ReaderPicker(
 
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
-        val fonts = BookFonts(fontPlatform.buildChain) { fontPlatform.load(it, fontResolver.value) }
+        val fonts = fontPlatform.bookFonts(fontResolver)
         val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleImage = sampleImage)
         var opened: EpubBook? = null
         var reader: ReaderSession? = null

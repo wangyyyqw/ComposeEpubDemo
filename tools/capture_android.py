@@ -26,7 +26,7 @@ REMOTE = "cache/epub-capture"
 FONTS = tuple(f"SourceHan{family}SC-{weight}.otf" for family in ("Serif", "Sans") for weight in ("Regular", "Bold"))
 TEST_SOURCE = "kotlin/dev/composeepub/demo/capture"
 MODULE = "composeApp"
-BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", f"{MODULE}/build.gradle.kts")
+BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", f"{MODULE}/build.gradle.kts", f"{MODULE}/reader-fonts.tsv")
 PRODUCTION = (f"{MODULE}/src/commonMain", f"{MODULE}/src/androidMain")
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 

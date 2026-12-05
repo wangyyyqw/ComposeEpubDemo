@@ -1,0 +1,5 @@
+# 冻结 9da4dc26870cc849df83b3e770aa829e7a96ba65 正式 reader_mobile 资源；字体文件留在显式离线输入目录。
+# 文件名	族	字重	样式	字节数	SHA-256
+MoyuSerif-Regular.otf	builtin_song	400	normal	16974128	31769352272eb94d5544821db34c933850eb37f534fe708c1912ff2335bf5ec8
+MoyuSerif-Bold.otf	builtin_song	700	normal	17676156	2adc7ec027629f051da5e4d66da40f580437c9cb0c24a3b1e670701fe592c51d
+LICENSE.txt	-	0	normal	4463	9ff5bb567e1b92c801fc1069e5fbf992ff8efccacb9db94e5959a5b3ba9bb903

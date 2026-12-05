@@ -18,6 +18,9 @@ internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform {
 internal fun androidReaderFontPlatform(context: Context): ReaderFontPlatform = ReaderFontPlatform(
     { createFontFamilyResolver(context) },
     if (Build.VERSION.SDK_INT >= 29) androidBookFontChainBuilder(context) else null,
+    applicationFontSupply(context.assets.open("reader-fonts/manifest.tsv").bufferedReader().use { it.readText() }) { path ->
+        context.assets.open("reader-fonts/$path").use { it.readBytes() }
+    },
 ) { request ->
     cacheBookFont(context.cacheDir, request.bytes) { file ->
         if (Build.VERSION.SDK_INT >= 29) AndroidBookFont(file, request) else {

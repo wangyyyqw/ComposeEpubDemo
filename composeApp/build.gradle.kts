@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.security.MessageDigest
 
 plugins {
     kotlin("multiplatform") version "2.2.21"
@@ -47,6 +48,41 @@ kotlin {
     }
 }
 
+val prepareReaderFontAssets by tasks.registering {
+    val manifest = layout.projectDirectory.file("reader-fonts.tsv")
+    val directory = providers.gradleProperty("readerFontsDir").orElse(providers.environmentVariable("EPUB_READER_FONTS_DIR"))
+    val generated = layout.buildDirectory.dir("generated/readerFontAssets")
+    inputs.file(manifest)
+    inputs.property("readerFontsDir", directory.orElse(""))
+    inputs.files(directory.orNull?.let { fileTree(it) } ?: files())
+    outputs.dir(generated)
+    doLast {
+        val input = file(checkNotNull(directory.orNull) { "请通过 -PreaderFontsDir 或 EPUB_READER_FONTS_DIR 指定固定离线字体目录" })
+        check(input.isDirectory) { "固定离线字体目录不存在：$input" }
+        val records = manifest.asFile.readLines().filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }
+        check(records.size == 3 && records.all { it.size == 6 }) { "正式字体清单必须包含两份字体和许可" }
+        val sources = records.map { fields ->
+            val source = input.resolve(fields[0])
+            check(source.isFile && source.length() == fields[4].toLong()) { "字体资源缺失或字节数不符：${fields[0]}" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            source.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                var count = stream.read(buffer)
+                while (count != -1) { digest.update(buffer, 0, count); count = stream.read(buffer) }
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it) } == fields[5]) { "字体资源 SHA-256 不符：${fields[0]}" }
+            source
+        }
+        val output = generated.get().dir("reader-fonts").asFile
+        sync { from(sources); into(output) }
+        manifest.asFile.copyTo(output.resolve("manifest.tsv"), overwrite = true)
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(prepareReaderFontAssets)
+}
+
 android {
     namespace = "dev.composeepub.demo"
     compileSdk = 36
@@ -57,6 +93,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    sourceSets.getByName("main").assets.srcDir(prepareReaderFontAssets)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
