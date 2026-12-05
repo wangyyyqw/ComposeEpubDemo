@@ -139,6 +139,9 @@ internal class ReaderSession(
     val chapterCount: Int get() = book.chapters.size
     /** 当前已提交页在本章 Session 实际页序中的一基序号；加载中不显示估算值。 */
     val currentChapterPageNumber: Int? get() = currentPage?.let { pageIndex + 1 }
+    /** 只在整章封页成功后显示总页数，部分发布期间不把当前批次数当作总数。 */
+    val currentChapterPageCount: Int? get() = if (currentPage == null) null else
+        (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete && !it.failed }?.pages?.size
     val currentChapterTitle: String
         get() = book.chapters.getOrNull(chapterIndex)?.title?.takeIf(String::isNotBlank) ?: "第 ${chapterIndex + 1} 章"
     val toc: List<EpubTocEntry> get() = book.toc
