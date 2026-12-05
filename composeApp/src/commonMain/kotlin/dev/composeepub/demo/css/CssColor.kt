@@ -1,5 +1,6 @@
 package dev.composeepub.demo.css
 
+import kotlin.math.PI
 import kotlin.math.roundToInt
 
 /** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
@@ -10,6 +11,7 @@ internal fun cssColor(value: String): Any? {
         text == "currentcolor" -> CssKeyword.CurrentColor
         text.startsWith('#') -> hexColor(text.substring(1))
         text.startsWith("rgb(") || text.startsWith("rgba(") -> rgbColor(text)
+        text.startsWith("hsl(") || text.startsWith("hsla(") -> hslColor(text)
         else -> NAMED_COLORS[text]
     }
 }
@@ -36,6 +38,60 @@ private fun rgbColor(value: String): UInt? {
     val (red, green, blue) = components.take(3).map { component(it, 255f) ?: return null }
     val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+}
+
+private fun hslColor(value: String): UInt? {
+    if (!value.endsWith(')')) return null
+    val body = value.substringAfter('(').dropLast(1)
+    val comma = body.cssSplit(",").map(String::cssTrim).filter(String::isNotEmpty)
+    val components = if (comma.size > 1) comma else {
+        val parts = body.cssSplit("/")
+        if (parts.size > 2) return null
+        parts[0].cssWords() + parts.drop(1).map(String::cssTrim)
+    }
+    if (components.size !in 3..4) return null
+    val hue = cssHue(components[0]) ?: return null
+    val saturation = cssPercentage(components[1]) ?: return null
+    val lightness = cssPercentage(components[2]) ?: return null
+    val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
+    val (red, green, blue) = hslToRgb(hue, saturation, lightness)
+    return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+}
+
+private fun cssHue(value: String): Float? {
+    val token = value.trim()
+    val units = listOf("deg" to 1f, "grad" to .9f, "rad" to (180f / PI.toFloat()), "turn" to 360f)
+    val (number, scale) = units.firstNotNullOfOrNull { (unit, factor) ->
+        token.removeSuffix(unit).takeIf { it != token }?.toFloatOrNull()?.let { it to factor }
+    } ?: (token.toFloatOrNull()?.let { it to 1f } ?: return null)
+    return (number * scale).let { ((it % 360f) + 360f) % 360f }
+}
+
+private fun cssPercentage(value: String): Float? = value.removeSuffix("%").takeIf { value.endsWith('%') }
+    ?.toFloatOrNull()?.takeIf(Float::isFinite)?.let { (it / 100f).coerceIn(0f, 1f) }
+
+private fun hslToRgb(hue: Float, saturation: Float, lightness: Float): Triple<UInt, UInt, UInt> {
+    val s = saturation.toDouble()
+    val l = lightness.toDouble()
+    if (s == 0.0) {
+        val gray = (l * 255.0).roundToInt().toUInt()
+        return Triple(gray, gray, gray)
+    }
+    val q = if (l < .5) l * (1.0 + s) else l + s - l * s
+    val p = 2.0 * l - q
+    fun channel(offset: Double): UInt {
+        var t = hue.toDouble() / 360.0 + offset
+        if (t < 0.0) t += 1.0
+        if (t > 1.0) t -= 1.0
+        val value = when {
+            t < 1.0 / 6.0 -> p + (q - p) * 6.0 * t
+            t < 1.0 / 2.0 -> q
+            t < 2.0 / 3.0 -> p + (q - p) * (2.0 / 3.0 - t) * 6.0
+            else -> p
+        }
+        return (value.coerceIn(0.0, 1.0) * 255.0).roundToInt().toUInt()
+    }
+    return Triple(channel(1.0 / 3.0), channel(0.0), channel(-1.0 / 3.0))
 }
 
 private fun component(value: String, scale: Float): UInt? {

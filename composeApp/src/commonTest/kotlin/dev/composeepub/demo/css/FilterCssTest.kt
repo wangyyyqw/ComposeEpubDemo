@@ -71,6 +71,13 @@ class FilterCssTest {
         assertTrue(style(".outer { filter:drop-shadow(1px red) }").find("div").style.filters.isEmpty())
     }
 
+    @Test
+    fun `drop-shadow 消费现代 hsl 颜色`() {
+        val filter = style(".outer { filter:drop-shadow(1px 2px hsl(180 100% 50% / 50%)) }")
+            .find("div").style.filters.single()
+        assertEquals(0x8000FFFFu, assertNotNull(filter.shadow).color)
+    }
+
     private fun style(css: String): StyledElement {
         val box = EpubElement("div", mapOf("class" to "outer"), listOf(
             EpubElement("span", emptyMap(), listOf(EpubText("滤镜"))),
