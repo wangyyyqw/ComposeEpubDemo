@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -292,18 +293,43 @@ class ReaderEncodedImageBudgetTest {
     @Test
     fun `Session准备成功但尚未恢复调用者时取消也清桥归零`() =
         withEncodedBudget(ownershipSpec(), displayBoxPng().size.toLong()) { f ->
+            val readStarted = CompletableDeferred<Unit>()
+            val releaseRead = CountDownLatch(1)
+            observeEncodedSources(f.book) { path ->
+                if (path.name == "picture.png" && f.resources.encodedImageBytes > 0 && !readStarted.isCompleted) {
+                    readStarted.complete(Unit)
+                    check(releaseRead.await(5, TimeUnit.SECONDS)) { "测试未释放已预留的包内图片读取" }
+                }
+            }
             withEncodedSession(f) { s ->
-                s.reader.setViewport(IntSize(200, 250), s.measurer)
-                s.queue.runAt(0) // 进入章节资源 IO，尚未准备图片。
-                s.queue.awaitSize(1)
-                s.queue.runAt(0) // 进入图片准备 IO。
-                s.queue.awaitSize(1) // 图片成功，返回 Session 的 continuation 尚未运行。
-                assertEquals(displayBoxPng().size.toLong(), f.resources.encodedImageBytes)
-                assertEquals(0, f.samples.get())
-                assertNull(s.reader.currentPage)
-                s.job.cancel()
-                s.queue.pumpUntil(s.job)
-                assertEquals(0L, f.resources.encodedImageBytes)
+                val wake = readStarted.invokeOnCompletion { s.queue.wakeUp() }
+                try {
+                    s.reader.setViewport(IntSize(200, 250), s.measurer)
+                    s.queue.pumpUntil { readStarted.isCompleted }
+                    // 真实读取被挡住，调用方已挂起；放行后只等准备结果排队，不运行它。
+                    releaseRead.countDown()
+                    s.queue.awaitSize(1)
+                    assertEquals(displayBoxPng().size.toLong(), f.resources.encodedImageBytes)
+                    assertEquals(0, f.samples.get())
+                    assertNull(s.reader.currentPage)
+                    s.job.cancel()
+                    s.queue.pumpUntil(s.job)
+                    assertEquals(0L, f.resources.encodedImageBytes)
+                } catch (error: TimeoutCancellationException) {
+                    val reader = s.reader
+                    val page = reader.currentPage
+                    error.addSuppressed(IllegalStateException(
+                        "图片准备交接等待超时：读取已到达=${readStarted.isCompleted}，读取未放行=${releaseRead.count > 0}，" +
+                            "排队=${s.queue.pendingCount}，章=${reader.currentChapterIndex}，总页数=${reader.currentChapterPageCount}，" +
+                            "待完成=${reader.currentChapterPending}，失败=${reader.currentChapterFailed}，" +
+                            "页宽=${page?.viewportWidth}，页高=${page?.viewportHeight}，CFI=${reader.currentCfi}，" +
+                            "原字节=${f.resources.encodedImageBytes}，采样=${f.samples.get()}，任务=${f.resources.imageUsage.tasks}",
+                    ))
+                    throw error
+                } finally {
+                    releaseRead.countDown()
+                    wake.dispose()
+                }
             }
         }
 
@@ -644,6 +670,8 @@ private suspend fun CoroutineScope.withEncodedSession(f: EncodedFixture, test: s
 private class EncodedQueue : CoroutineDispatcher() {
     private val entries = ConcurrentLinkedQueue<Runnable>()
     private val signals = Channel<Unit>(Channel.UNLIMITED)
+    val pendingCount: Int get() = entries.size
+    fun wakeUp() { signals.trySend(Unit) }
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         entries.add(block)
         signals.trySend(Unit)
@@ -673,12 +701,13 @@ private class EncodedQueue : CoroutineDispatcher() {
     }
 }
 
-private fun observeEncodedSources(book: EpubBook): CopyOnWriteArrayList<String> {
+private fun observeEncodedSources(book: EpubBook, beforeRead: (Path) -> Unit = {}): CopyOnWriteArrayList<String> {
     val opens = CopyOnWriteArrayList<String>()
     val field = EpubBook::class.java.getDeclaredField("archive").apply { isAccessible = true }
     val archive = field.get(book) as FileSystem
     field.set(book, object : ForwardingFileSystem(archive) {
         override fun source(file: Path): Source {
+            if (file.name.endsWith(".png")) beforeRead(file)
             val source = super.source(file)
             if (file.name.endsWith(".png")) opens += file.toString().trimStart('/')
             return source

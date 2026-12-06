@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,9 +85,12 @@ fun ReaderApp(
     planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val picker = remember(libraryDirectory) {
-        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage, planImageDecode)
+    val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
+    DisposableEffect(coverResources) { onDispose { coverResources?.close() } }
+    val picker = remember(libraryDirectory, coverResources) {
+        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage, planImageDecode, coverResources)
     }
+    DisposableEffect(picker) { onDispose { picker.close() } }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
@@ -132,6 +136,7 @@ internal class ReaderPicker(
     private val preferencesStore: ReaderPreferencesStore,
     private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
+    private val coverResources: BookshelfCoverResources? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -151,6 +156,9 @@ internal class ReaderPicker(
     private var progressSave: Job? = null
     private var preferencesSave: Job? = null
     private var metadataSave: Job? = null
+    private var closed = false
+    private val coverOwner = coverResources?.takeIf { planImageDecode != null }
+        ?.openLibrary { !closed && operation?.isCancelled != true }
 
     fun loadLibrary() = run("正在载入书架…", "无法载入书架，请重试。") {
         val settings = preferencesStore.load()
@@ -397,7 +405,7 @@ internal class ReaderPicker(
     }
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
-        if (operation?.isActive == true) return
+        if (closed || operation?.isActive == true) return
         shelf = shelf.copy(loading = message, error = null, importSummary = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -437,25 +445,50 @@ internal class ReaderPicker(
         job.cancel()
     }
 
+    /** 切库或退出组合；普通关书仍走 leave 并保留现有封面。 */
+    fun close() {
+        if (closed) return
+        closed = true
+        shelf = shelf.copy(covers = emptyMap())
+        coverOwner?.close()
+        leave()
+    }
+
     private suspend fun refresh() {
         val snapshot = library.snapshot()
         val books = snapshot.books.filter { it.removedAt == null }
+        val previousCovers = shelf.covers
+        val currentBookIds = books.mapTo(mutableSetOf()) { it.id }
+        if (closed) return
+        val publish = { covers: Map<String, ImageBitmap> ->
+            if (!closed) {
+                val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
+                val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
+                shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
+                    activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
+            }
+        }
+        val owner = coverOwner
+        if (owner != null) {
+            checkNotNull(coverResources).refresh(owner, books, library::cover, publish)
+            return
+        }
         val covers = withContext(Dispatchers.IO) {
             buildMap {
                 for (book in books) {
-                    val cover = shelf.covers[book.id] ?: try {
-                        library.cover(book)?.let(decodeImage)
+                    if (closed || operation?.isCancelled == true) break
+                    val cover = previousCovers[book.id] ?: try {
+                        if (operation?.isCancelled == true) null else library.cover(book)?.let { bytes ->
+                            if (closed || operation?.isCancelled == true) null else decodeImage(bytes)
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) { null }
-                    if (cover != null) put(book.id, cover)
+                    if (cover != null && !closed && operation?.isCancelled != true) put(book.id, cover)
                 }
             }
         }
-        val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
-        val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
-        shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
-            activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
+        publish(if (operation?.isCancelled == true) previousCovers.filterKeys { it in currentBookIds } else covers)
     }
 
     private fun savePosition(entry: BookEntry, cfi: String, markRead: Boolean) {

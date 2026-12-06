@@ -18,7 +18,9 @@ internal data class ReaderImageDecodeKey(
     val sourceKey: String,
     val targetWidth: Int? = null,
     val pixelPlanned: Boolean = false,
+    val purpose: ReaderImagePurpose = ReaderImagePurpose.Page,
 )
+internal enum class ReaderImagePurpose { Page, Footnote }
 internal enum class ReaderImageOwnerKind { Preparing, Chapter, Presenting }
 
 /** 只观察受管引用与任务，不代表原字节、解码scratch、native/GPU或RSS。 */
@@ -58,6 +60,17 @@ internal class ReaderImageOwnership(private val maxEstimatedPixelBytes: Long = 6
             state.update { current ->
                 val owner = checkNotNull(current.owners[this]) { "图片所有者已归还" }
                 current.copy(owners = current.owners + (this to owner.copy(bitmaps = owner.bitmaps + bitmaps)))
+            }
+        }
+
+        /** 先保护同一批真实分配，再允许准备者归还；不复制请求或制造页面。 */
+        fun fork(kind: ReaderImageOwnerKind): Lease? {
+            val lease = Lease()
+            while (true) {
+                val current = state.value
+                val owner = current.owners[this] ?: return null
+                val next = current.copy(owners = current.owners + (lease to Owner(kind, bitmaps = owner.bitmaps)))
+                if (state.compareAndSet(current, next)) return lease
             }
         }
 

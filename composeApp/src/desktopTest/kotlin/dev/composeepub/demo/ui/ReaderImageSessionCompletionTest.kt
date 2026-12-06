@@ -8,8 +8,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
@@ -20,26 +22,28 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderImageSessionCompletionTest {
     @Test
-    fun `纯图首个可用页仅为前缀而封页后完整三页并保持重排锚点`() = withCompletionSession { reader, measurer, dispatcher, job ->
+    fun `纯图首个可用页仅为前缀而封页后完整三页并保持重排锚点`() = withCompletionSession { reader, measurer, dispatcher, job, firstReadable ->
         reader.setViewport(IntSize(100, 50), measurer)
-        driveCompletionSession(reader, dispatcher, job) { reader.currentPage != null }
-        val prefix = completionPages(reader)
-        assertEquals(1, prefix.size)
-        assertNull(reader.currentChapterPageCount)
-        assertNull(reader.pageAt(PageTarget(0, null)))
-        assertTrue(reader.currentChapterPending)
-        printCompletionSnapshot("首个可用页", reader, prefix)
+        driveCompletionSession(reader, dispatcher, job) { firstReadable.isCompleted }
+        val prefix = firstReadable.await()
+        printCompletionSnapshot("首个可用页", prefix)
+        assertEquals(1, prefix.pages.size)
+        assertSame(prefix.pages.first(), prefix.currentPage)
+        assertNull(prefix.chapterPageCount)
+        assertNull(prefix.lastPage)
+        assertTrue(prefix.pending)
         driveCompletionSession(reader, dispatcher, job) { reader.pageAt(PageTarget(0, null)) != null }
         val pages = completionPages(reader)
         assertEquals(3, pages.size)
         assertEquals(3, reader.currentChapterPageCount)
         assertFalse(reader.currentChapterPending)
         assertTrue(pages.all { it.firstOffset == 0 && it.endOffset == 0 })
-        printCompletionSnapshot("整章封页", reader, pages)
+        printCompletionSnapshot("整章封页", completionSnapshot(reader, pages))
         reader.commit(PageTarget(0, 1))
         val anchor = assertNotNull(reader.currentPage?.images?.single()?.cfi)
         assertTrue(reader.isCfiOnCurrentPage(anchor))
@@ -52,7 +56,7 @@ class ReaderImageSessionCompletionTest {
             assertEquals(3, reader.currentChapterPageCount)
             assertEquals(anchor, reader.currentPage?.images?.single()?.cfi)
             assertTrue(reader.isCfiOnCurrentPage(anchor))
-            printCompletionSnapshot("重排宽度$width", reader, completionPages(reader))
+            printCompletionSnapshot("重排宽度$width", completionSnapshot(reader))
         }
     }
 }
@@ -74,16 +78,23 @@ private class CompletionSessionDispatcher : CoroutineDispatcher() {
 }
 
 private fun withCompletionSession(
-    test: suspend (ReaderSession, TextMeasurer, CompletionSessionDispatcher, Job) -> Unit,
+    test: suspend (ReaderSession, TextMeasurer, CompletionSessionDispatcher, Job, Deferred<CompletionSnapshot>) -> Unit,
 ) = withEpubBook(completionEntries()) { book ->
     runBlocking {
         val dispatcher = CompletionSessionDispatcher()
         val job = Job(coroutineContext[Job])
         val fonts = BookFonts { null }
         val resolver = createFontFamilyResolver()
-        val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + dispatcher + job))
+        val firstReadable = CompletableDeferred<CompletionSnapshot>()
+        lateinit var reader: ReaderSession
+        reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + dispatcher + job),
+            onPositionChanged = {
+                if (!firstReadable.isCompleted && reader.currentPage != null) {
+                    firstReadable.complete(completionSnapshot(reader))
+                }
+            })
         try {
-            test(reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), dispatcher, job)
+            test(reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), dispatcher, job, firstReadable)
         } finally {
             job.cancel()
             try {
@@ -111,10 +122,23 @@ private fun completionPages(reader: ReaderSession): List<ReaderPage> = buildList
     while (true) add(reader.pageAt(PageTarget(0, index++)) ?: break)
 }
 
-private fun printCompletionSnapshot(stage: String, reader: ReaderSession, pages: List<ReaderPage>) {
-    println("封页回归：阶段=$stage；已发布=${pages.size}；总页数=${reader.currentChapterPageCount}；" +
-        "pending=${reader.currentChapterPending}；末页可读=${reader.pageAt(PageTarget(0, null)) != null}；" +
-        "图片CFI=${pages.flatMap { it.images }.map { it.cfi }}")
+private data class CompletionSnapshot(
+    val pages: List<ReaderPage>,
+    val currentPage: ReaderPage?,
+    val chapterPageCount: Int?,
+    val lastPage: ReaderPage?,
+    val pending: Boolean,
+    val cfi: String?,
+)
+
+private fun completionSnapshot(reader: ReaderSession, pages: List<ReaderPage> = completionPages(reader)) =
+    CompletionSnapshot(pages, reader.currentPage, reader.currentChapterPageCount, reader.pageAt(PageTarget(0, null)),
+        reader.currentChapterPending, reader.currentCfi)
+
+private fun printCompletionSnapshot(stage: String, snapshot: CompletionSnapshot) {
+    println("封页回归：阶段=$stage；已发布=${snapshot.pages.size}；总页数=${snapshot.chapterPageCount}；" +
+        "pending=${snapshot.pending}；末页可读=${snapshot.lastPage != null}；" +
+        "图片CFI=${snapshot.pages.flatMap { it.images }.map { it.cfi }}；当前CFI=${snapshot.cfi}")
 }
 
 /** 复用旧纯图用例的正文、CSS、路径及返回null的decoder参数。 */

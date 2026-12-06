@@ -70,9 +70,11 @@ class ReaderSessionImmediateResetTest {
         fixture.reader.setViewport(IntSize(240, 160), fixture.measurer)
         fixture.awaitComplete(1)
         fixture.assertCurrent(240, secondAnchor, previous)
+        fixture.recordRestoreState("最后恢复前")
         fixture.reader.restoreCfi(firstAnchor)
+        fixture.recordRestoreState("最后恢复后")
         fixture.assertReset()
-        fixture.awaitComplete()
+        fixture.awaitComplete(expectedCfi = firstAnchor)
         fixture.assertCurrent(240, firstAnchor, previous)
     }
 
@@ -133,7 +135,7 @@ private fun withImmediateReader(
                 CoroutineScope(coroutineContext + job), onPositionChanged = positions::add)
             val fixture = ImmediateResetFixture(reader,
                 TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), positions,
-                assertNotNull(ChapterCfiIndex(book.loadChapter(0)).cfiForFragment("paragraph0")))
+                assertNotNull(ChapterCfiIndex(book.loadChapter(0)).cfiForFragment("paragraph0")), job)
             try {
                 test(fixture)
             } finally {
@@ -150,7 +152,14 @@ private class ImmediateResetFixture(
     val measurer: TextMeasurer,
     val positions: MutableList<String>,
     val firstCfi: String,
+    private val rootJob: Job,
 ) {
+    private val restoreStates = mutableListOf<String>()
+
+    fun recordRestoreState(stage: String) {
+        restoreStates += publicState(stage, 0)
+    }
+
     suspend fun completeBothChapters() {
         reader.setViewport(IntSize(320, 160), measurer)
         awaitComplete()
@@ -162,7 +171,7 @@ private class ImmediateResetFixture(
         assertNotNull(reader.pageAt(PageTarget(1, 0)))
     }
 
-    suspend fun awaitComplete(chapter: Int = 0) = try { withTimeout(5_000) {
+    suspend fun awaitComplete(chapter: Int = 0, expectedCfi: String? = null) = try { withTimeout(5_000) {
         while (reader.currentChapterIndex != chapter || reader.currentChapterPageCount == null) {
             assertFalse(reader.currentChapterFailed, "章节分页失败")
             delay(1)
@@ -170,14 +179,22 @@ private class ImmediateResetFixture(
         assertNotNull(reader.currentPage)
         assertFalse(reader.currentChapterPending)
     } } catch (error: TimeoutCancellationException) {
-        val page = reader.currentPage
         error.addSuppressed(IllegalStateException(
-            "章节分页等待超时：期望章=$chapter，实际章=${reader.currentChapterIndex}，" +
-                "总页数=${reader.currentChapterPageCount}，待完成=${reader.currentChapterPending}，" +
-                "失败=${reader.currentChapterFailed}，当前页宽=${page?.viewportWidth}，" +
-                "当前页高=${page?.viewportHeight}，当前CFI=${reader.currentCfi}",
+            publicState("章节分页等待超时", chapter) + "，期望CFI=$expectedCfi，恢复快照=${restoreStates.toList()}",
         ))
         throw error
+    }
+
+    private fun publicState(stage: String, chapter: Int): String {
+        val page = reader.currentPage
+        return "$stage：期望章=$chapter，实际章=${reader.currentChapterIndex}，" +
+            "总页数=${reader.currentChapterPageCount}，待完成=${reader.currentChapterPending}，" +
+            "失败=${reader.currentChapterFailed}，当前页可读=${page != null}，当前页宽=${page?.viewportWidth}，" +
+            "当前页高=${page?.viewportHeight}，当前CFI=${reader.currentCfi}，" +
+            "目标章首屏可读=${reader.pageAt(PageTarget(chapter, 0)) != null}，" +
+            "目标章末页可读=${reader.pageAt(PageTarget(chapter, null)) != null}，" +
+            "导航=${reader.navigationState}，导航代次=${reader.navigationVersion}，已通知位置=${positions.toList()}，" +
+            "根Job(active=${rootJob.isActive},cancelled=${rootJob.isCancelled},completed=${rootJob.isCompleted})"
     }
 
     fun pages(): List<ReaderPage> = (0..1).flatMap { chapter ->

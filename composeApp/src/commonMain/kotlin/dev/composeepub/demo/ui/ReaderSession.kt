@@ -237,12 +237,16 @@ internal class ReaderSession(
         }
     }
 
-    /** 逐个读取包内注释图，沿用资源与解码上限；页面失效或协程取消时拒绝迟到结果。 */
+    internal fun footnoteImageLease(): ReaderImageOwnership.Lease? =
+        imageResources?.imageLease(ReaderImageOwnerKind.Preparing)
+
+    /** 正式 owner 路进入共同账本；旧无 owner 调用保持20MiB直读。 */
     suspend fun loadFootnoteImages(
         footnote: EpubFootnote,
         expectedPage: ReaderPage,
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
+        owner: ReaderImageOwnership.Lease? = null,
     ): List<ReaderFootnoteImage> = withContext(Dispatchers.IO) {
         val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext emptyList()
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
@@ -253,32 +257,43 @@ internal class ReaderSession(
         footnote.imagePaths.distinct().map { path ->
             context.ensureActive()
             ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
-            val bytes = try {
-                worker.withLock {
-                    context.ensureActive()
-                    book.readResource(path, imageByteLimit.toLong())
-                }
+            val bitmap = try {
+                loadFootnoteBitmap(path, imageByteLimit, owner)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 null
             }
-            context.ensureActive()
-            val bitmap = bytes?.takeIf { it.isNotEmpty() && it.size <= imageByteLimit }
-                ?.let { imageBytes ->
-                    val decoded = try {
-                        decodeImage(imageBytes)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        null
-                    }
-                    context.ensureActive()
-                    decoded?.takeIf { it.width > 0 && it.height > 0 }
-                }
             ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
             ReaderFootnoteImage(path, bitmap)
         }
+    }
+
+    private suspend fun loadFootnoteBitmap(
+        path: String, byteLimit: Int, owner: ReaderImageOwnership.Lease?,
+    ): ImageBitmap? {
+        val context = currentCoroutineContext()
+        val resources = imageResources
+        if (resources != null && owner != null) {
+            val metadata = worker.withLock {
+                context.ensureActive()
+                book.probeImageResource(path) { context.ensureActive() }
+            }
+            return resources.footnoteImage(path, owner, metadata, byteLimit) { source ->
+                // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
+                worker.withLock {
+                    currentCoroutineContext().ensureActive()
+                    book.readResource(source, byteLimit.toLong())
+                }
+            }
+        }
+        val bytes = worker.withLock {
+            context.ensureActive()
+            book.readResource(path, byteLimit.toLong())
+        }
+        context.ensureActive()
+        return bytes?.takeIf { it.isNotEmpty() && it.size <= byteLimit }?.let(decodeImage)
+            ?.takeIf { it.width > 0 && it.height > 0 }
     }
 
     private fun isFootnoteRequestCurrent(

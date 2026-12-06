@@ -17,9 +17,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -48,15 +52,24 @@ internal data class ReaderFootnotePopup(
     val chapterIndex: Int,
     val navigationVersion: Int,
     val resolved: EpubResolvedLink,
-    val images: List<ReaderFootnoteImage>? = null,
+    val images: ReaderFootnoteImages? = null,
 )
+
+/** 只随当前弹层持有准备者；已提交的绘制另取独立呈现租约。 */
+internal class ReaderFootnoteImages(
+    val values: List<ReaderFootnoteImage>,
+    private val owner: ReaderImageOwnership.Lease?,
+) {
+    fun presentingLease(): ReaderImageOwnership.Lease? = owner?.fork(ReaderImageOwnerKind.Presenting)
+    fun close() { owner?.close() }
+}
 
 /** 阅读纸面的轻量控制器；只在有效页快照仍匹配时发布解析与图片结果。 */
 internal class ReaderFootnoteController(
     private val reader: ReaderSession,
     private val turn: PageTurn,
     private val scope: CoroutineScope,
-) {
+) : RememberObserver {
     private var sequence by mutableIntStateOf(0)
     private var job: Job? = null
     var popup by mutableStateOf<ReaderFootnotePopup?>(null)
@@ -95,7 +108,7 @@ internal class ReaderFootnoteController(
         job = scope.launch {
             val resolved = reader.resolveFootnoteFromHit(hit, page, chapter, version)
             if (!isCurrent(request, page, chapter, version, enabled)) return@launch
-            if (resolved?.footnote != null) popup = ReaderFootnotePopup(request, page, chapter, version, resolved)
+            if (resolved?.footnote != null) replacePopup(ReaderFootnotePopup(request, page, chapter, version, resolved))
             else defaultTap(position, size, fullScreenNext, openMenu)
         }
     }
@@ -112,14 +125,32 @@ internal class ReaderFootnoteController(
         sequence++
         job?.cancel()
         job = null
-        popup = null
+        replacePopup(null)
+    }
+
+    private fun replacePopup(next: ReaderFootnotePopup?) {
+        val previous = popup
+        popup = next
+        if (previous?.images !== next?.images) previous?.images?.close()
     }
 
     suspend fun loadPopupImages() {
         val request = popup ?: return
+        if (request.images != null) return
         val footnote = request.resolved.footnote ?: return
-        val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion)
-        if (popup?.requestId == request.requestId) popup = request.copy(images = images)
+        val owner = reader.footnoteImageLease()
+        var delivered = false
+        try {
+            val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion, owner)
+            currentCoroutineContext().ensureActive()
+            if (popup?.requestId != request.requestId ||
+                !isCurrent(request.requestId, request.page, request.chapterIndex, request.navigationVersion, true)) return
+            replacePopup(request.copy(images = ReaderFootnoteImages(images, owner)))
+            delivered = true
+        } finally {
+            // pending owner 只归加载栈清理，dismiss不能提前关闭仍在发请求的它。
+            if (!delivered) owner?.close()
+        }
     }
 
     fun visiblePopup(enabled: Boolean): ReaderFootnotePopup? = popup?.takeIf {
@@ -130,14 +161,19 @@ internal class ReaderFootnoteController(
     private fun isCurrent(request: Int, page: ReaderPage, chapter: Int, version: Int, enabled: Boolean): Boolean =
         request == sequence && enabled && page === reader.currentPage && chapter == reader.currentChapterIndex &&
             version == reader.navigationVersion && turn.offset == 0f
+
+    override fun onRemembered() = Unit
+    override fun onForgotten() = dismiss()
+    override fun onAbandoned() = dismiss()
 }
 
 @Composable
 internal fun ReaderFootnoteDialog(
     footnote: EpubFootnote,
-    images: List<ReaderFootnoteImage>?,
+    images: ReaderFootnoteImages?,
     onClose: () -> Unit,
 ) {
+    remember(images) { images?.presentingLease() }
     val title = when (footnote.kind) {
         EpubLinkKind.Endnote -> "尾注"
         else -> "脚注"
@@ -167,7 +203,7 @@ internal fun ReaderFootnoteDialog(
                             Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            images.forEach { image -> FootnoteImage(image) }
+                            images.values.forEach { image -> FootnoteImage(image) }
                         }
                     }
                 }

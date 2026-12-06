@@ -318,9 +318,33 @@ internal class ReaderImageResources(
         } finally { if (!delivered) hold.close() }
     }
 
-    private fun reserveEncodedArchive(size: Long?): ReaderEncodedImageBudget.Hold? {
-        val reservationSize = size ?: policy.maxImageBytes.toLong()
-        return if (reservationSize in 1L..policy.maxImageBytes.toLong()) encodedBudget.reserve(reservationSize) else null
+    /** 脚注保持自己的单件上限，但与正文共用原字节、任务和像素账本。 */
+    internal suspend fun footnoteImage(
+        path: String,
+        owner: ReaderImageOwnership.Lease,
+        metadata: EpubImageMetadata?,
+        byteLimit: Int,
+        readArchive: suspend (String) -> ByteArray?,
+    ): ImageBitmap? {
+        if (metadata?.entryExists == false) return null
+        val key = metadata?.takeIf { it.entryExists == true }?.sourceKey ?: path
+        val intrinsic = metadata?.takeIf { it.entryExists == true && it.headerReadable == true }?.intrinsicSize
+            ?.takeIf { it.width > 0 && it.height > 0 }
+        val controlled = planImageDecode != null && intrinsic != null
+        val request = if (controlled) readerImageDecodeRequest(checkNotNull(intrinsic), null) else null
+        if (controlled && request == null) return null
+        return sharedImage(ImageDecodeKey(key, pixelPlanned = controlled, purpose = ReaderImagePurpose.Footnote), owner,
+            reserveEncoded = { reserveEncodedArchive(metadata?.uncompressedBytes, byteLimit) }, decodeRequest = request) { pin, task ->
+            val bytes = readArchive(key)
+            if (bytes == null || pin?.accept(bytes) != true) null
+            else if (request == null) decode(bytes, byteLimit)
+            else decodePlanned(bytes, null, request, task, byteLimit)
+        }
+    }
+
+    private fun reserveEncodedArchive(size: Long?, byteLimit: Int = policy.maxImageBytes): ReaderEncodedImageBudget.Hold? {
+        val reservationSize = size ?: byteLimit.toLong()
+        return if (reservationSize in 1L..byteLimit.toLong()) encodedBudget.reserve(reservationSize) else null
     }
 
     private suspend fun prepareFullscreenVariant(
@@ -502,8 +526,10 @@ internal class ReaderImageResources(
         return bitmap
     }
 
-    private suspend fun decode(bytes: ByteArray, decoder: (ByteArray) -> ImageBitmap? = decodeImage): ImageBitmap? {
-        if (bytes.isEmpty() || bytes.size > policy.maxImageBytes) return null
+    private suspend fun decode(
+        bytes: ByteArray, byteLimit: Int = policy.maxImageBytes, decoder: (ByteArray) -> ImageBitmap? = decodeImage,
+    ): ImageBitmap? {
+        if (bytes.isEmpty() || bytes.size > byteLimit) return null
         currentCoroutineContext().ensureActive()
         val bitmap = try {
             decoder(bytes)
@@ -518,8 +544,9 @@ internal class ReaderImageResources(
 
     private suspend fun decodePlanned(
         bytes: ByteArray, targetWidth: Int?, request: ReaderImageDecodeRequest, task: ReaderImageOwnership.Task,
+        byteLimit: Int = policy.maxImageBytes,
     ): ImageBitmap? {
-        if (bytes.isEmpty() || bytes.size > policy.maxImageBytes) return null
+        if (bytes.isEmpty() || bytes.size > byteLimit) return null
         currentCoroutineContext().ensureActive()
         val bitmap = try {
             val plan = planImageDecode?.invoke(bytes, targetWidth) ?: return null
