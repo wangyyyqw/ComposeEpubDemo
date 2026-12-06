@@ -81,6 +81,7 @@ internal class ReaderFootnoteController(
         contentOrigin: Offset,
         density: Float,
         fullScreenNext: Boolean,
+        tapZones: ReaderTapZones? = null,
         enabled: Boolean,
         openMenu: () -> Unit,
     ) {
@@ -93,12 +94,12 @@ internal class ReaderFootnoteController(
         val point = Offset((position.x - contentOrigin.x) / density, (position.y - contentOrigin.y) / density)
         val hit = if (turn.offset == 0f && page != null) reader.hitTestCurrentPage(point) else null
         if (!enabled || hit == null || page == null) {
-            defaultTap(position, size, fullScreenNext, openMenu)
+            defaultTap(position, size, fullScreenNext, tapZones, openMenu)
             return
         }
         if (!reader.isFootnoteHit(hit)) {
             val target = reader.documentTargetFromHit(hit)
-            if (target == null) defaultTap(position, size, fullScreenNext, openMenu)
+            if (target == null) defaultTap(position, size, fullScreenNext, tapZones, openMenu)
             else {
                 turn.reset()
                 reader.navigate(ReaderNavigationTarget.Document(target))
@@ -109,15 +110,28 @@ internal class ReaderFootnoteController(
             val resolved = reader.resolveFootnoteFromHit(hit, page, chapter, version)
             if (!isCurrent(request, page, chapter, version, enabled)) return@launch
             if (resolved?.footnote != null) replacePopup(ReaderFootnotePopup(request, page, chapter, version, resolved))
-            else defaultTap(position, size, fullScreenNext, openMenu)
+            else defaultTap(position, size, fullScreenNext, tapZones, openMenu)
         }
     }
 
-    private fun defaultTap(position: Offset, size: IntSize, fullScreenNext: Boolean, openMenu: () -> Unit) {
-        when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenNext)) {
-            ReaderTapRegion.Previous -> turn.navigate(-1)
-            ReaderTapRegion.Next -> turn.navigate(1)
-            ReaderTapRegion.Menu -> { turn.reset(); openMenu() }
+    private fun defaultTap(
+        position: Offset,
+        size: IntSize,
+        fullScreenNext: Boolean,
+        tapZones: ReaderTapZones?,
+        openMenu: () -> Unit,
+    ) {
+        val action = tapZones?.actionAt(position.x / size.width, position.y / size.height)
+            ?: when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenNext)) {
+                ReaderTapRegion.Previous -> ReaderTapAction.PreviousPage
+                ReaderTapRegion.Next -> ReaderTapAction.NextPage
+                ReaderTapRegion.Menu -> ReaderTapAction.Menu
+            }
+        when (action) {
+            ReaderTapAction.PreviousPage -> turn.navigate(-1)
+            ReaderTapAction.NextPage -> turn.navigate(1)
+            ReaderTapAction.Menu -> { turn.reset(); openMenu() }
+            ReaderTapAction.None -> Unit
         }
     }
 

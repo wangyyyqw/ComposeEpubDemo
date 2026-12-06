@@ -24,6 +24,7 @@ class ReaderPreferencesTest {
     fun `未保存时使用参考图默认值且不创建文件`() = withDirectory { directory ->
         val snapshot = ReaderPreferencesStore(directory / "new").load()
         assertEquals(ReaderPreferences(20f, 1.6f, ReaderContentMargins(10f, 8f, 10f, 8f)), snapshot.preferences)
+        assertEquals(ReaderTapZones.Defaults, snapshot.preferences.tapZones)
         assertNull(snapshot.error)
         assertFalse(FileSystem.SYSTEM.exists(directory / "new"))
     }
@@ -156,6 +157,77 @@ class ReaderPreferencesTest {
         assertNull(snapshot.error)
         assertEquals(10f, snapshot.preferences.paragraphSpacingPx)
         assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+    }
+
+    @Test
+    fun `旧v1缺少九宫格节点保留null并在后续其他设置保存后继续旧点位布局`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        for (fullScreen in listOf(false, true)) {
+            val legacyXml = preferencesXml().replace("/>", " full-screen-next=\"$fullScreen\"/>")
+            FileSystem.SYSTEM.write(path) { writeUtf8(legacyXml) }
+            val legacy = ReaderPreferencesStore(directory).load().preferences
+            assertEquals(null, legacy.tapZones)
+            assertEquals(fullScreen, legacy.fullScreenTapNext)
+
+            val changed = legacy.copy(fontSizePx = 22f)
+            ReaderPreferencesStore(directory).save(changed)
+            val savedXml = FileSystem.SYSTEM.read(path) { readUtf8() }
+            assertFalse(savedXml.contains("<tap-zones"))
+            val reloaded = ReaderPreferencesStore(directory).load().preferences
+            assertEquals(null, reloaded.tapZones)
+            assertEquals(fullScreen, reloaded.fullScreenTapNext)
+            val effectiveLegacyMap = ReaderTapZones.legacyFallback(reloaded.fullScreenTapNext)
+            if (fullScreen) {
+                assertEquals(ReaderTapAction.Menu, effectiveLegacyMap.actionAt(4))
+                assertEquals(ReaderTapAction.NextPage, effectiveLegacyMap.actionAt(0))
+            } else {
+                assertEquals(ReaderTapAction.PreviousPage, effectiveLegacyMap.actionAt(0))
+                assertEquals(ReaderTapAction.Menu, effectiveLegacyMap.actionAt(4))
+                assertEquals(ReaderTapAction.NextPage, effectiveLegacyMap.actionAt(8))
+            }
+
+            val edited = effectiveLegacyMap.cycleAction(4)
+            ReaderPreferencesStore(directory).save(reloaded.copy(tapZones = edited))
+            assertEquals(edited, ReaderPreferencesStore(directory).load().preferences.tapZones)
+            assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("<tap-zones>"))
+        }
+    }
+
+    @Test
+    fun `显式九宫格含九区完整持久化并重建`() = withDirectory { directory ->
+        val zones = ReaderTapZones(listOf(
+            ReaderTapAction.None, ReaderTapAction.PreviousPage, ReaderTapAction.Menu,
+            ReaderTapAction.NextPage, ReaderTapAction.None, ReaderTapAction.PreviousPage,
+            ReaderTapAction.Menu, ReaderTapAction.NextPage, ReaderTapAction.None,
+        ))
+        val selected = ReaderPreferences(tapZones = zones)
+        val store = ReaderPreferencesStore(directory)
+        store.save(selected)
+        val snapshot = ReaderPreferencesSnapshot(selected)
+        assertEquals(snapshot, store.load())
+        assertEquals(snapshot, ReaderPreferencesStore(directory).load())
+        val xml = FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() }
+        assertTrue(xml.contains("<tap-zones>"))
+        assertTrue(xml.contains("<zone index=\"0\" action=\"none\"/>"))
+        assertEquals(9, Regex("<zone index=").findAll(xml).count())
+    }
+
+    @Test
+    fun `九宫格结构和动作损坏时保留原文件并显式报错`() = withDirectory { directory ->
+        val base = preferencesXml().removeSuffix("/>")
+        val invalidZones = listOf(
+            "<tap-zones><zone index=\"0\" action=\"none\"/></tap-zones>",
+            "<tap-zones>${(0..8).joinToString("") { "<zone index=\"$it\" action=\"none\"/>" }}<zone index=\"0\" action=\"menu\"/></tap-zones>",
+            "<tap-zones>${(0..8).joinToString("") { "<zone index=\"$it\" action=\"bad\"/>" }}</tap-zones>",
+        )
+        for (zones in invalidZones) {
+            val xml = "$base>$zones</reader-preferences>"
+            FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+            val snapshot = ReaderPreferencesStore(directory).load()
+            assertEquals(ReaderPreferences(), snapshot.preferences)
+            assertNotNull(snapshot.error)
+            assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+        }
     }
 
     @Test

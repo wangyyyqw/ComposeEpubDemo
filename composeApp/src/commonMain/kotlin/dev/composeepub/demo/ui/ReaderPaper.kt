@@ -115,6 +115,7 @@ internal fun ReaderPaper(
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
     val tapHandler = rememberUpdatedState<(Offset, IntSize) -> Unit> { position, size ->
         footnotes.tap(position, size, geometry.contentOrigin, density.density, preferences.fullScreenTapNext,
+            preferences.tapZones,
             interaction.enabled, menuCallback.value)
     }
     LaunchedEffect(reader.currentPage, reader.currentChapterIndex, reader.navigationVersion, interaction.enabled) {
@@ -125,7 +126,8 @@ internal fun ReaderPaper(
     }
     val visiblePopup = footnotes.visiblePopup(interaction.enabled)
     val paperModifier = modifier.onSizeChanged { paperSize = it }
-        .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, tapHandler) { menuCallback.value() }
+        .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, preferences.tapZones,
+            tapHandler) { menuCallback.value() }
     val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
     PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins,
         preferences.showDeviceStatus,
@@ -214,8 +216,9 @@ private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderP
 }
 
 private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean,
-    fullScreenTapNext: Boolean, onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>, onOpenMenu: () -> Unit) =
-    readerGestures(turn, enabled, fullScreenTapNext, onTap).semantics(mergeDescendants = true) {
+    fullScreenTapNext: Boolean, tapZones: ReaderTapZones?,
+    onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>, onOpenMenu: () -> Unit) =
+    readerGestures(turn, enabled, fullScreenTapNext, tapZones, onTap).semantics(mergeDescendants = true) {
         paneTitle = reader.title
         customActions = buildList {
             if (enabled) {
@@ -279,7 +282,7 @@ private fun TargetNotice(message: String, modifier: Modifier) {
 }
 
 private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreenTapNext: Boolean,
-    onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>): Modifier =
+    tapZones: ReaderTapZones?, onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>): Modifier =
     if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
@@ -289,7 +292,7 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreen
             onHorizontalDrag = { _, amount -> turn.dragBy(amount / size.width) },
         )
     }
-    .pointerInput(turn, fullScreenTapNext, onTap) {
+    .pointerInput(turn, fullScreenTapNext, tapZones, onTap) {
         detectTapGestures { position ->
             onTap.value(position, size)
         }

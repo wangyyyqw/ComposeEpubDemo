@@ -75,8 +75,9 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     val unsupportedAttributes = attributes - requiredAttributes - optionalAttributes
     val children = root.children()
     if (!attributes.containsAll(requiredAttributes) || unsupportedAttributes.isNotEmpty() ||
-        children.any { it.normalName() !in setOf("appearance", "corners") } || children.size > 2 ||
+        children.any { it.normalName() !in setOf("appearance", "corners", "tap-zones") } || children.size > 3 ||
         children.count { it.normalName() == "appearance" } > 1 || children.count { it.normalName() == "corners" } > 1 ||
+        children.count { it.normalName() == "tap-zones" } > 1 ||
         document.text().isNotBlank()) {
         throw IOException("阅读设置结构不完整；原文件已保留。")
     }
@@ -88,6 +89,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
             else ReaderPreferences.DefaultParagraphSpacing,
         appearance = children.firstOrNull { it.normalName() == "appearance" }?.let(::parseAppearance) ?: ReaderAppearance(),
         fullScreenTapNext = root.boolean("full-screen-next"),
+        tapZones = children.firstOrNull { it.normalName() == "tap-zones" }?.let(::parseTapZones),
         keepScreenOn = root.boolean("keep-screen-on"),
         volumeKeyPaging = root.boolean("volume-key-paging"),
         cornerInfo = children.firstOrNull { it.normalName() == "corners" }?.let(::parseCornerInfo) ?: ReaderCornerInfo(),
@@ -95,6 +97,27 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         showDeviceStatus = root.boolean("device-status"),
         noAnimationPageTurn = root.boolean("no-animation-page-turn"),
     )
+}
+
+private fun parseTapZones(element: Element): ReaderTapZones {
+    if (element.attributes().asList().isNotEmpty() || element.text().isNotBlank() || element.children().size != 9) {
+        throw IOException("点击区域结构无效；原文件已保留。")
+    }
+    val actions = MutableList<ReaderTapAction?>(9) { null }
+    for (zone in element.children()) {
+        if (zone.normalName() != "zone" || zone.children().isNotEmpty() || zone.text().isNotBlank() ||
+            zone.attributes().asList().map { it.key }.toSet() != setOf("index", "action")) {
+            throw IOException("点击区域结构无效；原文件已保留。")
+        }
+        val index = zone.attr("index").toIntOrNull()?.takeIf { it in actions.indices }
+            ?: throw IOException("点击区域索引无效；原文件已保留。")
+        val action = ReaderTapAction.entries.firstOrNull { it.xmlValue == zone.attr("action") }
+            ?: throw IOException("点击区域动作无效；原文件已保留。")
+        if (actions[index] != null) throw IOException("点击区域索引重复；原文件已保留。")
+        actions[index] = action
+    }
+    if (actions.any { it == null }) throw IOException("点击区域不完整；原文件已保留。")
+    return ReaderTapZones(actions.map { checkNotNull(it) })
 }
 
 private fun parseCornerInfo(element: Element): ReaderCornerInfo {
@@ -155,6 +178,13 @@ private fun ReaderPreferences.toXml(): String = buildString {
         append(" ${slot.xmlAttribute}=\"${cornerInfo.contentAt(slot).xmlValue}\"")
     }
     append("/>")
+    tapZones?.let { zones ->
+        append("<tap-zones>")
+        for (index in zones.actions.indices) {
+            append("<zone index=\"$index\" action=\"${zones.actionAt(index).xmlValue}\"/>")
+        }
+        append("</tap-zones>")
+    }
     append("""<appearance mode="${appearance.mode.name.lowercase()}" theme="${appearance.themeId.xml()}" day="${appearance.dayThemeId.xml()}" night="${appearance.nightThemeId.xml()}">""")
     for (theme in appearance.customThemes) {
         append("""<theme id="${theme.id.xml()}" name="${theme.name.xml()}" background="${theme.background.hex()}" text="${theme.text.hex()}"/>""")
