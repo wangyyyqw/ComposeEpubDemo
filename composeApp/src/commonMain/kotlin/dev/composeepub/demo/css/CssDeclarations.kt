@@ -1,6 +1,7 @@
 package dev.composeepub.demo.css
 
 import dev.composeepub.demo.css.CssProperty.*
+import dev.composeepub.demo.epub.resolveEpubPath
 
 internal data class CssDeclaration(val property: CssProperty, val value: Any, val important: Boolean = false)
 
@@ -164,7 +165,7 @@ private fun expandDeclaration(
     }
     val values = if (keyword != null) List(properties.size) { keyword } else when (name) {
         "font" -> parseFont(value) ?: return emptyList()
-        "background" -> parseBackground(value)?.let {
+        "background" -> parseBackground(value, basePath)?.let {
             listOf(it.image, it.color, it.repeat, it.size, it.positionX, it.positionY)
         } ?: return emptyList()
         "text-decoration" -> parseTextDecoration(lower) ?: return emptyList()
@@ -190,7 +191,7 @@ private fun parseLonghand(
     BackdropFilter -> cssFilters(value)
     WebkitBackdropFilter -> cssFilters(value)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
-    BackgroundImage -> parseBackgroundImage(value)
+    BackgroundImage -> parseBackgroundImage(value, basePath)
     BackgroundRepeat -> parseBackgroundRepeat(lower)
     BackgroundSize -> parseBackgroundSize(lower)
     BackgroundPositionX -> parseBackgroundPositionAxis(lower, horizontal = true)
@@ -379,7 +380,7 @@ private data class ParsedBackground(
     val positionY: Any,
 )
 
-private fun parseBackground(value: String): ParsedBackground? {
+private fun parseBackground(value: String, basePath: String?): ParsedBackground? {
     val layers = value.cssSplit(",")
     if (layers.size != 1) return null
     val slash = layers[0].cssSplit("/")
@@ -401,7 +402,7 @@ private fun parseBackground(value: String): ParsedBackground? {
             }
             lowerWord.startsWith("url(") -> {
                 if (url != null || gradient != null) return null
-                url = parseBackgroundUrl(word) ?: return null
+                url = parseBackgroundUrl(word, basePath) ?: return null
             }
             "gradient(" in lowerWord -> {
                 if (url != null || gradient != null) return null
@@ -455,23 +456,32 @@ private val GRADIENT_PATTERN = Regex(
 /** 渐变位置在声明解析期用 CSS 初始字号换算 em/rem，元素字号差异留作已知缺口。 */
 private const val GRADIENT_ROOT_FONT = 16f
 
-private fun parseBackgroundImage(value: String): Any? {
+private fun parseBackgroundImage(value: String, basePath: String?): Any? {
     val parts = value.cssSplit(",")
     if (parts.size != 1) return null
     val text = parts[0].cssTrim()
     if (text.lowercase() == "none") return CssKeyword.None
     parseGradient(text)?.let { return CssBackgroundImage(gradient = it) }
-    parseBackgroundUrl(text)?.let { return CssBackgroundImage(url = it) }
+    parseBackgroundUrl(text, basePath)?.let { return CssBackgroundImage(url = it) }
     return null
 }
 
-private fun parseBackgroundUrl(value: String): String? {
+private fun parseBackgroundUrl(value: String, basePath: String?): String? {
     val match = Regex(
         """^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)$""",
         RegexOption.IGNORE_CASE,
     ).matchEntire(value.trim()) ?: return null
     val url = (1..3).map { match.groupValues[it] }.firstOrNull(String::isNotEmpty)?.trim()
-    return url?.takeIf { it.isNotEmpty() }
+    return url?.takeIf { it.isNotEmpty() }?.let { absolutizeBackgroundUrl(it, basePath) }
+}
+
+private fun absolutizeBackgroundUrl(raw: String, basePath: String?): String {
+    val lower = raw.lowercase()
+    if (lower.startsWith("data:") || lower.startsWith("http://") || lower.startsWith("https://")) return raw
+    val base = basePath ?: return raw
+    val resolved = resolveEpubPath(base, raw) ?: return raw
+    // 资源入口还会解析一次 URL；重编码路径字面量，防止 %、#、? 再次改变文件名。
+    return "/" + resolved.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 }
 
 private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? = when (value) {
