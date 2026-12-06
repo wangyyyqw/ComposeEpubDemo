@@ -14,7 +14,7 @@
 | macOS | `./gradlew --offline :composeApp:run` 启动，`./gradlew --offline :composeApp:packageDmg` 生成 DMG。 |
 | Windows | 在 Windows 上使用 `gradlew.bat --offline :composeApp:run` 启动。有 WiX Toolset 3 时可运行 `gradlew.bat --offline :composeApp:packageMsi`。 |
 
-桌面安装包位于模块的 `build/compose/binaries/main/` 下。Windows 工作流在 GitHub Windows runner 上构建 MSI 并检查桌面程序启动。
+桌面安装包位于模块的 `build/compose/binaries/main/` 下。Windows 工作流在 GitHub Windows runner 上验证共享引擎并构建 MSI 与便携分发；窗口启动检查仅在手动触发并勾选 `run_window_smoke` 时执行，默认关闭。
 
 ### Android 离线字体输入
 
