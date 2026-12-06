@@ -144,6 +144,8 @@ data class ReaderLine internal constructor(
     internal val emphasisRuns: List<androidx.compose.ui.text.AnnotatedString.Range<ReaderTextEmphasis>> = emptyList(),
     internal val paintGroupId: Int? = null,
     internal val paintOrder: Int = 0,
+    /** 行基础计算 CSS 的有序字族列表；null 表示未观测，不据此推断实际字形字体。 */
+    val baseFontFamilies: List<String>? = null,
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */

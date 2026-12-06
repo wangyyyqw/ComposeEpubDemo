@@ -119,7 +119,7 @@ private fun captureLine(line: ReaderLine): CaptureJson {
         "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
         "generated" to generated,
-        "style" to measuredStyle(input.style),
+        "style" to (measuredStyle(input.style) + mapOf("fontFamilies" to line.baseFontFamilies)),
         "runs" to input.text.spanStyles.mapNotNull { span ->
             val start = maxOf(span.start, line.layoutStart)
             val end = minOf(span.end, line.layoutEnd)

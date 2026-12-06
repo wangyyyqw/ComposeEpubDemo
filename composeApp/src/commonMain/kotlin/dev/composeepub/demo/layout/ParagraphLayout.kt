@@ -223,6 +223,7 @@ internal class ParagraphLayout(
             textLayout = capLayout,
             layoutOrigin = Offset(0f, vertical),
             emphasisRuns = emptyList(),
+            baseFontFamilies = css.fontFamilies,
         )
         val capSource = paragraph.sourceText.substring(
             (capRun.firstOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
@@ -404,6 +405,7 @@ private class LineSources(
                     AnnotatedString.Range(it, maxOf(range.start, start), minOf(range.end, end))
                 }
             },
+            baseFontFamilies = css.fontFamilies,
         )
         val sourceText = paragraph.sourceText.substring(offset - paragraph.firstOffset, endOffset - paragraph.firstOffset)
         offset = endOffset
