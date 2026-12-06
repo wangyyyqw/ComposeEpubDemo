@@ -115,6 +115,7 @@ class EpubBook private constructor(
         checkCancellation()
         if (entry == null) return EpubImageMetadata(normalized, false, null, null)
         val actual = entry.first.toString().trimStart('/')
+        val uncompressedBytes = entry.second.size?.takeIf { it >= 0 }
         val bytes = try {
             zip.source(entry.first).use { source ->
                 val head = Buffer()
@@ -128,10 +129,10 @@ class EpubBook private constructor(
             }
         } catch (_: IOException) {
             checkCancellation()
-            return EpubImageMetadata(actual, true, false, null)
+            return EpubImageMetadata(actual, true, false, null, uncompressedBytes)
         }
         checkCancellation()
-        return EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation))
+        return EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation), uncompressedBytes)
     }
 
     /** 按规范包内路径读取字体。缺失、不可读、格式损坏或受不支持加密保护时返回空值。 */

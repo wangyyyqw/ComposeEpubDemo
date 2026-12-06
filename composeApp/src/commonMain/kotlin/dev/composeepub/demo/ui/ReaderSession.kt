@@ -706,8 +706,10 @@ internal class ReaderSession(
             val preparation = withContext(Dispatchers.IO) {
                 prepareChapterResources(index, request.readerStyle, acquired, leaseContext)
             }
-            val prepared = withContext(Dispatchers.IO) { preparePageImages(preparation, request.viewport, imageLease) }
-            images = prepared
+            // 在切回调用方前登记，覆盖 withContext 返回时的及时取消丢弃结果。
+            val prepared = withContext(Dispatchers.IO) {
+                preparePageImages(preparation, request.viewport, imageLease).also { images = it }
+            }
             val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
             producer = launch(Dispatchers.IO) {
                 try { producePages(index, request, preparation, prepared?.images, updates) }

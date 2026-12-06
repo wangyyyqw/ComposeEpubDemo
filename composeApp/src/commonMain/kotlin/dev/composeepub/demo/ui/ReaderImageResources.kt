@@ -53,10 +53,13 @@ internal data class ReaderImagePolicy(
     val maxRedirects: Int = 5,
     val maxCacheBytes: Long = 128L * 1024 * 1024,
     val maxCacheEntries: Int = 256,
+    /** 普通可靠 Archive 原字节及读取预留；独立于章节 Ready 软预算。 */
+    val maxEncodedImageBytes: Long = 64L * 1024 * 1024,
 ) {
     init {
         require(timeoutMillis > 0 && maxImageBytes > 0 && maxRedirects >= 0)
         require(maxCacheBytes >= 0 && maxCacheEntries >= 0)
+        require(maxEncodedImageBytes >= 0)
     }
 }
 
@@ -85,10 +88,13 @@ internal class ReaderImageResources(
     private val completionJobs = MutableStateFlow<Set<Job>>(emptySet())
     private val cache = ReaderImageDiskCache(directory, files, policy)
     private val ownership = ReaderImageOwnership()
+    private val encodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
 
     val archiveImageByteLimit: Long get() = policy.maxImageBytes.toLong()
 
     val imageUsage: ReaderImageOwnershipUsage get() = ownership.usage
+
+    internal val encodedImageBytes: Long get() = encodedBudget.usedBytes
 
     fun imageLease(kind: ReaderImageOwnerKind): ReaderImageOwnership.Lease = ownership.lease(kind)
 
@@ -189,17 +195,21 @@ internal class ReaderImageResources(
             }
         }
         val prepared = prepareDisplaySources(usages, metadata, owner, readArchive)
-        val originals = linkedMapOf<String, ImageBitmap>()
-        for (source in prepared) for (key in source.keys) source.bitmap?.let { originals[key] = it }
-        context.ensureActive()
-        scope.coroutineContext.ensureActive()
-        val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }) { source, width ->
-            val bytes = source.bytes
-            if (bytes == null) null else sharedImage(ImageDecodeKey(source.key, width), owner) {
-                decode(bytes) { sampler(it, width) }
+        var delivered = false
+        try {
+            val originals = linkedMapOf<String, ImageBitmap>()
+            for (source in prepared) for (key in source.keys) source.bitmap?.let { originals[key] = it }
+            context.ensureActive()
+            scope.coroutineContext.ensureActive()
+            val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }) { source, width ->
+                if (source.encoded == null) null else sharedImage(ImageDecodeKey(source.key, width), owner, source.encoded) { pin ->
+                    pin?.bytes?.let { bytes -> decode(bytes) { sampler(it, width) } }
+                }
             }
+            return ReaderPageImagePreparation(ReaderPreparedImages(originals, metadata, null), binding).also { delivered = true }
+        } finally {
+            if (!delivered) for (source in prepared) source.body?.encoded?.close()
         }
-        return ReaderPageImagePreparation(ReaderPreparedImages(originals, metadata, null), binding)
     }
 
     private suspend fun prepareDisplaySources(
@@ -207,20 +217,34 @@ internal class ReaderImageResources(
         metadata: Map<String, EpubImageMetadata>,
         owner: ReaderImageOwnership.Lease?,
         readArchive: suspend (String) -> ByteArray?,
-    ): List<DisplaySource> = coroutineScope {
-        val context = currentCoroutineContext()
-        val groups = linkedMapOf<String, MutableList<ReaderImageUsage>>()
-        for (usage in usages) {
-            context.ensureActive()
-            val facts = metadata[usage.reference.key]
-            val key = facts?.takeIf { it.entryExists == true }?.sourceKey ?: usage.reference.key
-            groups.getOrPut(key) { mutableListOf() }.add(usage)
+    ): List<DisplaySource> {
+        val completed = MutableStateFlow<List<DisplaySource>>(emptyList())
+        var delivered = false
+        try {
+            val result = coroutineScope {
+                val context = currentCoroutineContext()
+                val groups = linkedMapOf<String, MutableList<ReaderImageUsage>>()
+                for (usage in usages) {
+                    context.ensureActive()
+                    val facts = metadata[usage.reference.key]
+                    val key = facts?.takeIf { it.entryExists == true }?.sourceKey ?: usage.reference.key
+                    groups.getOrPut(key) { mutableListOf() }.add(usage)
+                }
+                groups.map { (key, group) ->
+                    context.ensureActive()
+                    async {
+                        prepareDisplaySource(key, group, metadata, owner, readArchive).also { source ->
+                            completed.update { it + source }
+                        }
+                    }
+                }.awaitAll().also { context.ensureActive() }
+            }
+            delivered = true
+            return result
+        } finally {
+            // 等结构化子任务退出后，归还成功但未交付的同胞，不能依赖结果列表或 GC。
+            if (!delivered) for (source in completed.value) source.body?.encoded?.close()
         }
-        val tasks = groups.map { (key, group) ->
-            context.ensureActive()
-            async { prepareDisplaySource(key, group, metadata, owner, readArchive) }
-        }
-        tasks.awaitAll().also { context.ensureActive() }
     }
 
     private suspend fun prepareDisplaySource(
@@ -241,17 +265,44 @@ internal class ReaderImageResources(
             return DisplaySource(keys, image(reference, readArchive), null)
         }
         if (usages.none { it.body }) {
-            val bitmap = if (owner == null) image(reference, readArchive) else
-                sharedImage(ImageDecodeKey(key), owner) { load(EpubImageReference.Archive(key), readArchive) }
+            val bitmap = sharedImage(ImageDecodeKey(if (owner == null) reference.key else key), owner,
+                reserveEncoded = { reserveEncodedArchive(facts?.uncompressedBytes) }) { pin ->
+                val bytes = readArchive(key)
+                if (bytes != null && pin?.accept(bytes) == true) decode(bytes) else null
+            }
             return DisplaySource(keys, bitmap, null)
         }
         // 同章规范源只读取一次；正文采样与原图装饰复用这份字节，不复用尺寸身份。
-        val bytes = readArchive(key)?.takeIf { it.isNotEmpty() && it.size <= policy.maxImageBytes }
-        context.ensureActive()
-        val original = if (bytes != null && usages.any { it.decoration }) {
-            sharedImage(ImageDecodeKey(key), owner) { decode(bytes) }
-        } else null
-        return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, bytes, intrinsic, original))
+        val encoded = readEncodedArchive(key, facts?.uncompressedBytes, readArchive)
+        var delivered = false
+        try {
+            context.ensureActive()
+            val original = if (encoded != null && usages.any { it.decoration }) {
+                sharedImage(ImageDecodeKey(key), owner, encoded) { pin -> pin?.bytes?.let { decode(it) } }
+            } else null
+            return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, encoded, intrinsic, original))
+                .also { delivered = true }
+        } finally { if (!delivered) encoded?.close() }
+    }
+
+    private suspend fun readEncodedArchive(
+        key: String, size: Long?, readArchive: suspend (String) -> ByteArray?,
+    ): ReaderEncodedImageBudget.Hold? {
+        currentCoroutineContext().ensureActive()
+        scope.coroutineContext.ensureActive()
+        val hold = reserveEncodedArchive(size) ?: return null
+        var delivered = false
+        try {
+            val bytes = readArchive(key) ?: return null
+            currentCoroutineContext().ensureActive()
+            if (!hold.accept(bytes)) return null
+            return hold.also { delivered = true }
+        } finally { if (!delivered) hold.close() }
+    }
+
+    private fun reserveEncodedArchive(size: Long?): ReaderEncodedImageBudget.Hold? {
+        val reservationSize = size ?: policy.maxImageBytes.toLong()
+        return if (reservationSize in 1L..policy.maxImageBytes.toLong()) encodedBudget.reserve(reservationSize) else null
     }
 
     private suspend fun prepareFullscreenVariant(
@@ -282,26 +333,36 @@ internal class ReaderImageResources(
     private suspend fun sharedImage(
         key: ImageDecodeKey,
         owner: ReaderImageOwnership.Lease? = null,
-        load: suspend () -> ImageBitmap?,
+        encoded: ReaderEncodedImageBudget.Hold? = null,
+        reserveEncoded: (() -> ReaderEncodedImageBudget.Hold?)? = null,
+        load: suspend (ReaderEncodedImageBudget.Hold?) -> ImageBitmap?,
     ): ImageBitmap? {
-        while (true) {
-            val request = acquireFlight(key, owner, load)
-            try {
-                request.bitmap?.let { currentCoroutineContext().ensureActive(); return it }
-                if (request.retiring != null) {
-                    request.retiring.join()
-                    currentCoroutineContext().ensureActive()
-                    continue
-                }
-                val acquired = checkNotNull(request.flight)
-                try { return acquired.result.await().also { currentCoroutineContext().ensureActive() } }
-                finally { releaseFlight(key, acquired) }
-            } finally { if (owner != null) ownership.finishRequest(owner, key) }
-        }
+        var reservation: ReaderEncodedImageBudget.Hold? = null
+        try {
+            while (true) {
+                val request = acquireFlight(key, owner, encoded ?: reservation, reserveEncoded, load)
+                request.reservation?.let { reservation = it }
+                // 新任务已取得独立 pin，或本轮命中共享；不再由请求方占着预留。
+                if (request.retiring == null) { reservation?.close(); reservation = null }
+                try {
+                    request.bitmap?.let { currentCoroutineContext().ensureActive(); return it }
+                    if (request.retiring != null) {
+                        request.retiring.join()
+                        currentCoroutineContext().ensureActive()
+                        continue
+                    }
+                    val acquired = request.flight ?: return null
+                    try { return acquired.result.await().also { currentCoroutineContext().ensureActive() } }
+                    finally { releaseFlight(key, acquired) }
+                } finally { if (owner != null) ownership.finishRequest(owner, key) }
+            }
+        } finally { reservation?.close() }
     }
 
     private suspend fun acquireFlight(
-        key: ImageDecodeKey, owner: ReaderImageOwnership.Lease?, load: suspend () -> ImageBitmap?,
+        key: ImageDecodeKey, owner: ReaderImageOwnership.Lease?, encoded: ReaderEncodedImageBudget.Hold?,
+        reserveEncoded: (() -> ReaderEncodedImageBudget.Hold?)?,
+        load: suspend (ReaderEncodedImageBudget.Hold?) -> ImageBitmap?,
     ): ImageRequest = gate.withLock {
         scope.coroutineContext.ensureActive()
         val cached = owner?.let { ownership.request(it, key) }
@@ -311,22 +372,31 @@ internal class ReaderImageResources(
             if (flights[key] === previous) flights.remove(key)
             previous = null
         }
-        if (owner != null && previous?.result?.isCancelled == true && !previous.result.isCompleted) {
-            return@withLock ImageRequest(retiring = previous.result)
+        val retiring = previous?.result?.takeIf { (owner != null || reserveEncoded != null) && it.isCancelled && !it.isCompleted }
+        // 有效共享不分配；新分配必须在 retiring.join 和 decoder 许可等待前真实预留。
+        val reservation = if (encoded == null && reserveEncoded != null && (previous == null || retiring != null)) {
+            reserveEncoded() ?: return@withLock ImageRequest()
+        } else null
+        if (retiring != null) {
+            return@withLock ImageRequest(retiring = retiring, reservation = reservation)
         }
-        val flight = flights.getOrPut(key) { startFlight(key, owner != null, load) }.also {
+        val flight = flights.getOrPut(key) { startFlight(key, owner != null, encoded ?: reservation, load) }.also {
             it.waiters++
             if (owner != null) it.owned = true
         }
-        ImageRequest(flight = flight)
+        ImageRequest(flight = flight, reservation = reservation)
     }
 
-    private fun startFlight(key: ImageDecodeKey, owned: Boolean, load: suspend () -> ImageBitmap?): ImageFlight {
+    private fun startFlight(
+        key: ImageDecodeKey, owned: Boolean, encoded: ReaderEncodedImageBudget.Hold?,
+        load: suspend (ReaderEncodedImageBudget.Hold?) -> ImageBitmap?,
+    ): ImageFlight {
         lateinit var flight: ImageFlight
         val task = ownership.taskStarted(key)
+        val pin = encoded?.pin()
         val result = scope.async(start = CoroutineStart.LAZY) {
             try {
-                val bitmap = permits.withPermit { load() }
+                val bitmap = permits.withPermit { if (encoded == null || pin != null) load(pin) else null }
                 gate.withLock {
                     // 旧无owner请求不覆盖同key仍活跃的完成态；只在状态锁内决定归属。
                     if (flight.owned && bitmap != null) ownership.complete(key, bitmap)
@@ -342,7 +412,8 @@ internal class ReaderImageResources(
         }
         flight = ImageFlight(result, task, owned = owned)
         val cleanup = completionCleanup(key, flight)
-        result.invokeOnCompletion { ownership.taskStopped(task); cleanup.start() }
+        // 包括未首恢复取消；caller/owner/桥取消均不能提前归还同步 decoder 仍引用的数组。
+        result.invokeOnCompletion { pin?.close(); ownership.taskStopped(task); cleanup.start() }
         return flight
     }
 
@@ -432,6 +503,7 @@ private data class ImageRequest(
     val bitmap: ImageBitmap? = null,
     val flight: ImageFlight? = null,
     val retiring: Deferred<ImageBitmap?>? = null,
+    val reservation: ReaderEncodedImageBudget.Hold? = null,
 )
 private data class DisplaySource(val keys: List<String>, val bitmap: ImageBitmap?, val body: ReaderDisplayBoxSource?)
 

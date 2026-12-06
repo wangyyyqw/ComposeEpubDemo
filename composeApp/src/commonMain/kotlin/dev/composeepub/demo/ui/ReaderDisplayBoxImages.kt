@@ -23,7 +23,7 @@ internal data class ReaderPageImagePreparation(
 internal data class ReaderDisplayBoxSource(
     val key: String,
     val aliases: List<String>,
-    val bytes: ByteArray?,
+    val encoded: ReaderEncodedImageBudget.Hold?,
     val intrinsicSize: IntSize,
     val original: ImageBitmap?,
 )
@@ -71,7 +71,7 @@ internal fun displayBoxImageUsages(
     return if (visit(root)) usages.values.toList().also { context.ensureActive() } else null
 }
 
-/** 本批同源取最大目标；本次准备内仅按精确目标复用，不是 LRU 或全局预算。 */
+/** 本批同源取最大目标；精确目标复用不改变原字节持有，也不建立空闲缓存。 */
 internal class ReaderDisplayBoxImages(
     sources: List<ReaderDisplayBoxSource>,
     private val decode: suspend (ReaderDisplayBoxSource, Int) -> ImageBitmap?,
@@ -124,6 +124,7 @@ internal class ReaderDisplayBoxImages(
     }
 
     fun clear() {
+        for (source in sources.values) source.encoded?.close()
         sources.clear()
         variants.clear()
     }

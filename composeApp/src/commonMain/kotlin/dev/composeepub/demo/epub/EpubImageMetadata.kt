@@ -8,6 +8,8 @@ internal data class EpubImageMetadata(
     val entryExists: Boolean?,
     val headerReadable: Boolean?,
     val intrinsicSize: IntSize?,
+    /** ZIP 目录中的实际未压缩大小；null 表示未知，不等同于缺失或空条目。 */
+    val uncompressedBytes: Long? = null,
 ) {
     /** 冻结候选直接读 ZIP 键，只移除归档允许的前导斜线和反斜线，不重新解析章目录。 */
     fun matchesArchiveKey(key: String): Boolean = sourceKey == key.replace('\\', '/').trimStart('/')
