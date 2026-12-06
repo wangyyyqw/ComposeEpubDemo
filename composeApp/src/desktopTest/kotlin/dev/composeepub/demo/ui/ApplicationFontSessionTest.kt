@@ -7,11 +7,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.progressBookEntries
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -26,8 +28,24 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
+import okio.Source
+import okio.ByteString.Companion.toByteString
 
 class ApplicationFontSessionTest {
+    @Test
+    fun `真实EPUB经Session与TLR已知宋黑楷local不读URL而unknown读一次不同字体`() {
+        val url = localUrlFont()
+        val lineEnds = listOf("宋体", "黑体", "楷体", "UnknownLocalFace").associateWith { alias ->
+            localSessionLineEnds(alias, url)
+        }
+        assertTrue(lineEnds.getValue("宋体") != lineEnds.getValue("UnknownLocalFace"), "不同来源字节必须实际改变正式TLR断行")
+    }
+
     @Test
     fun `无face真实EPUB的应用字节改变正式分页而非仅改变family参数`() = withEpubBook(applicationEntries(1)) { book ->
         val fixture = ApplicationSessionFonts()
@@ -108,18 +126,112 @@ private class ApplicationSessionFonts(private val beforeLoad: () -> Unit = {}) {
     val loads = AtomicInteger()
     val releases = AtomicInteger()
     val active = AtomicInteger()
+    val loadedSha256 = CopyOnWriteArrayList<String>()
     val resolver = createFontFamilyResolver()
     private val bytes = syntheticTrueTypeFont()
     private val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) { reads.incrementAndGet(); bytes }
     val platform = ReaderFontPlatform({ resolver }, applicationFonts = supply) { request ->
         beforeLoad()
         val font = request.inMemory(::Font)
+        loadedSha256 += request.bytes.toByteString().sha256().hex()
         loads.incrementAndGet()
         active.incrementAndGet()
         LoadedBookFont(font.font) { font.release(); active.decrementAndGet(); releases.incrementAndGet() }
     }
     fun measurer() = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
 }
+
+private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
+    var ends = emptyList<Int>()
+    withEpubBook(localSessionEntries(alias, url)) { book -> runBlocking {
+        val urlReads = countLocalUrlReads(book)
+        val fixture = ApplicationSessionFonts()
+        val fonts = fixture.platform.bookFonts(lazyOf(fixture.resolver))
+        val job = Job(coroutineContext[Job])
+        val reader = ReaderSession(book, { error("纯文字不解图") }, fonts, lazyOf(fixture.resolver), CoroutineScope(coroutineContext + job))
+        try {
+            reader.setViewport(IntSize(140, 4000), fixture.measurer())
+            awaitApplicationPage { reader.currentChapterPageCount != null }
+            val page = assertNotNull(reader.currentPage)
+            assertEquals("A".repeat(240), page.lines.joinToString("") { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) })
+            assertTrue(page.lines.all { it.textLayout.size.width > 0 })
+            ends = page.lines.map { it.endOffset }
+            val cfi = assertNotNull(reader.currentCfi)
+            assertEquals(0, book.chapterIndexForCfi(cfi))
+            val styled = prepareChapterStyles(book.loadChapter(0), loadResource = book::readResource)
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                assertNotNull(lease.resolve(listOf("LocalCase", "monospace")))
+                val unknown = alias == "UnknownLocalFace"
+                assertEquals(if (unknown) 1 else 0, urlReads.get(), alias)
+                assertEquals(if (alias == "宋体") 1 else 0, fixture.reads.get(), alias)
+                if (alias == "宋体" || unknown) {
+                    assertEquals(if (unknown) FontSourceDomain.Book else FontSourceDomain.Application, lease.sourceBytes.keys.single().domain)
+                    assertEquals(listOf((if (unknown) url else syntheticTrueTypeFont()).toByteString().sha256().hex()), fixture.loadedSha256.toList())
+                } else assertTrue(lease.sourceBytes.isEmpty())
+                assertEquals(if (unknown) emptyList() else listOf(FrozenFontRequest.localAlias(alias)), lease.resolutions.single().locals.map { it.alias })
+                println("local字体回归：输入=$alias；URL读取=${urlReads.get()}；应用读取=${fixture.reads.get()}；" +
+                    "来源字节=${lease.sourceBytes}；加载SHA256=${fixture.loadedSha256}；TLR行末=$ends")
+            } finally { lease.close() }
+            reader.setViewport(IntSize(200, 4000), fixture.measurer())
+            awaitApplicationPage { reader.currentPage != null && reader.currentPage !== page }
+            assertEquals(cfi, reader.currentCfi)
+            assertEquals(if (alias == "UnknownLocalFace") 2 else 0, urlReads.get(), "重排释放最后lease后允许重新读取，known local仍为零")
+        } finally { job.cancelAndJoin(); fonts.close() }
+        assertEquals(0, fixture.active.get())
+        assertEquals(fixture.loads.get(), fixture.releases.get())
+    } }
+    return ends
+}
+
+/** 只转发真实归档读取并计数，沿用现有会话测试的 FS 观测方式。 */
+private fun countLocalUrlReads(book: EpubBook): AtomicInteger {
+    val reads = AtomicInteger()
+    val field = EpubBook::class.java.getDeclaredField("archive").apply { isAccessible = true }
+    val archive = field.get(book) as FileSystem
+    field.set(book, object : ForwardingFileSystem(archive) {
+        override fun source(file: Path): Source {
+            if (file.toString().trimStart('/') == "OPS/good.ttf") reads.incrementAndGet()
+            return super.source(file)
+        }
+    })
+    return reads
+}
+
+private fun localSessionEntries(alias: String, url: ByteArray): Map<String, ByteArray> {
+    val entries = progressBookEntries(listOf("<p>${"A".repeat(240)}</p>"), """
+        @font-face { font-family:LocalCase;src:local('$alias') format('woff2'),url(good.ttf) }
+        html,body,p {margin:0;padding:0} p {font-family:LocalCase,monospace;font-size:20px;line-height:24px;text-align:left}
+    """.trimIndent()).toMutableMap()
+    entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+        "<item id=\"font\" href=\"good.ttf\" media-type=\"font/ttf\"/></manifest>").encodeToByteArray()
+    entries["OPS/good.ttf"] = url
+    return entries
+}
+
+/** 在既有可加载 fixture 上缩小 advance 并重算 sfnt 校验，不引入外部字体。 */
+private fun localUrlFont(): ByteArray {
+    val bytes = syntheticTrueTypeFont()
+    val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+    val tables = (0 until buffer.getShort(4).toInt()).associate { index ->
+        val entry = 12 + index * 16
+        bytes.copyOfRange(entry, entry + 4).decodeToString() to entry
+    }
+    val hmtx = tables.getValue("hmtx")
+    val offset = buffer.getInt(hmtx + 8)
+    for (index in offset until offset + buffer.getInt(hmtx + 12) step 4)
+        buffer.putShort(index, (buffer.getShort(index).toInt() / 2).toShort())
+    val head = buffer.getInt(tables.getValue("head") + 8)
+    buffer.putInt(head + 8, 0)
+    for (entry in tables.values) buffer.putInt(entry + 4, localFontChecksum(bytes, buffer.getInt(entry + 8), buffer.getInt(entry + 12)).toInt())
+    buffer.putInt(head + 8, (0xb1b0afbaL - localFontChecksum(bytes, 0, bytes.size)).toInt())
+    return bytes
+}
+
+private fun localFontChecksum(bytes: ByteArray, offset: Int, length: Int): Long =
+    (0 until length step 4).sumOf { start ->
+        (0..3).fold(0L) { sum, index -> (sum shl 8) or (bytes.getOrElse(offset + start + index) { 0 }.toLong() and 255) }
+    } and 0xffffffffL
 
 private suspend fun awaitApplicationPage(predicate: () -> Boolean) = withTimeout(5_000) {
     while (!predicate()) delay(1)

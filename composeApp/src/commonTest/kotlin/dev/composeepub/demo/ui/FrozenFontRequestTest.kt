@@ -2,8 +2,26 @@ package dev.composeepub.demo.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class FrozenFontRequestTest {
+    @Test
+    fun `local只接受冻结别名且canonical输出不反向变成输入`() {
+        val groups = mapOf(
+            "builtin_song" to "宋体,simsun,songti,st,song,serif,思源宋体,sourcehanserif,sourcehanserifsc,sourcehanserifcn,sourcehanseriftc,notoserifcjksc,notoserifcjk,dk-songti,仿宋,fangsong,dk-fangsong,stfangsong,华文仿宋",
+            "builtin_kai" to "楷体,kaiti,kt,stkaiti,kai",
+            "builtin_hei" to "黑体,simhei,heiti,sans-serif,微软雅黑,microsoftyahei,yahei,苹方,pingfang,pingfangsc,思源黑体,sourcehansans,sourcehansanssc,sourcehansanscn,sourcehansanstc,notosanscjksc,notosanscjk",
+        )
+        assertEquals(41, groups.values.sumOf { it.split(',').size })
+        for ((alias, inputs) in groups) for (input in inputs.split(','))
+            assertEquals(alias, FrozenFontRequest.localAlias(" \ufeff${input.uppercase()}\ufeff "))
+        assertEquals("builtin_song", FrozenFontRequest.localAlias("Source\u3000Han\u00a0Serif SC"))
+        for (name in listOf("builtin_song", "builtin_hei", "builtin_kai", "宋体黑", "UnknownLocalFace", "Roboto"))
+            assertNull(FrozenFontRequest.localAlias(name), name)
+        assertEquals(listOf("书体", "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "builtin_hei"),
+            FrozenFontRequest(listOf("书体"), setOf("书体"), "builtin_hei").sequence)
+    }
+
     @Test
     fun `空声明和宋体族使用固定默认顺序`() {
         val expected = listOf("builtin_song", "builtin_hei", "Noto Serif CJK SC", "Noto Sans CJK SC")

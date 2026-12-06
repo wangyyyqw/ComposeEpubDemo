@@ -22,6 +22,104 @@ import kotlin.test.assertTrue
 
 class BookFontsTest {
     @Test
+    fun `known local终止src而unknown和读取阶段失败按序继续`() {
+        val cases = listOf(
+            listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("1")) to emptyList(),
+            listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to emptyList(),
+            listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("1")) to emptyList(),
+            listOf(CssFontSource.Local("UnknownLocalFace"), CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Local("builtin_song"), CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Resource("1"), CssFontSource.Local("宋体")) to listOf("1"),
+            listOf(CssFontSource.Resource("missing"), CssFontSource.Resource("empty"), CssFontSource.Resource("throws"),
+                CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to listOf("missing", "empty", "throws"),
+        )
+        for ((sources, expected) in cases) {
+            val tracker = FontTracker()
+            val reads = mutableListOf<String>()
+            val fonts = BookFonts(loadFont = tracker::load)
+            val lease = fonts.chapterLease(chapter(CssFontFace("声明身份", sources))) { path ->
+                reads += path
+                when (path) {
+                    "throws" -> error("读取失败")
+                    "empty" -> EpubFont(path, "font/ttf", byteArrayOf())
+                    else -> readFont(path)
+                }
+            }
+            try {
+                assertNotNull(lease.resolve(listOf("声明身份", "monospace")))
+                assertEquals(expected, reads, sources.toString())
+                assertEquals(expected.count { it == "1" }, tracker.loaded.size)
+                val local = lease.resolutions.single().locals.singleOrNull()
+                if (expected.lastOrNull() != "1") {
+                    assertEquals("声明身份", assertNotNull(local).family)
+                    assertEquals(sources.filterIsInstance<CssFontSource.Local>().last().name != "楷体", local.defaultCovered)
+                } else assertNull(local)
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+
+    @Test
+    fun `楷体无覆盖继续外层family且混合系统文件face保留样式和族顺序`() {
+        val tracker = FontTracker()
+        var chain: BookFontChain? = null
+        val fonts = BookFonts({ chain = it; FontFamily.Cursive }, tracker::load)
+        val local = { alias: String -> listOf(CssFontSource.Local(alias), CssFontSource.Resource("9")) }
+        val styled = chapter(CssFontFace("楷声明", local("楷体")),
+            CssFontFace("混合", local("黑体")), face("混合", 7, 700..700),
+            CssFontFace("混合", local("黑体"), style = CssFontFaceStyle.Italic), face("下一族", 2))
+        val reads = mutableListOf<String>()
+        val lease = fonts.chapterLease(styled) { reads += it; readFont(it) }
+        try {
+            val next = assertNotNull(lease.resolve(listOf("楷声明", "下一族")))
+            assertEquals(FontFamily(TestBookFont(2, FontWeight.Normal, FontStyle.Normal)), next)
+            assertEquals(listOf("2"), reads)
+            assertFalse(lease.resolutions.single().locals.single().defaultCovered)
+            assertSame(FontFamily.Cursive, lease.resolve(listOf("混合", "下一族")))
+            val actual = assertNotNull(chain)
+            assertEquals(2, actual.families.size)
+            assertTrue(actual.facesFor(FontWeight.Normal, FontStyle.Normal).first() is LocalBookFont)
+            assertEquals(7, (actual.facesFor(FontWeight(523), FontStyle.Normal).first() as TestBookFont).id)
+            assertTrue(actual.facesFor(FontWeight(523), FontStyle.Italic).first() is LocalBookFont)
+            assertEquals(2, (actual.facesFor(FontWeight.Bold, FontStyle.Normal).last() as TestBookFont).id)
+            assertEquals(listOf("2", "7"), reads)
+        } finally { lease.close(); fonts.close() }
+        assertEquals(tracker.loaded, tracker.released)
+    }
+
+    @Test
+    fun `无混合组链能力时单个混合声明明确未支持且不伪造文件族`() {
+        val tracker = FontTracker()
+        val fonts = BookFonts(loadFont = tracker::load)
+        val lease = fonts.chapterLease(chapter(CssFontFace("混合", listOf(CssFontSource.Local("黑体"))),
+            face("混合", 7, 700..700)), ::readFont)
+        try {
+            assertNull(lease.resolve(listOf("混合")))
+            assertNotNull(lease.resolutions.single().chainLimitation)
+            assertEquals("builtin_hei", lease.resolutions.single().locals.single().alias)
+        } finally { lease.close(); fonts.close() }
+    }
+
+    @Test
+    fun `local不改写既有URL格式提示和平台拒绝策略且oblique仍合并italic`() {
+        val tracker = FontTracker(rejected = setOf(0))
+        val fonts = BookFonts(loadFont = tracker::load)
+        val lease = fonts.chapterLease(chapter(
+            CssFontFace("拒绝", listOf(CssFontSource.Resource("0"), CssFontSource.Local("黑体"), CssFontSource.Resource("9"))),
+            CssFontFace("格式提示", listOf(CssFontSource.Resource("1", "woff2"), CssFontSource.Local("黑体"))),
+            CssFontFace("倾斜", listOf(CssFontSource.Local("黑体")), style = CssFontFaceStyle.Oblique),
+        ), ::readFont)
+        try {
+            assertSame(FontFamily.SansSerif, lease.resolve(listOf("拒绝")))
+            assertEquals(listOf(0), tracker.requests.map { it.bytes.single().toInt() })
+            assertNotNull(lease.resolve(listOf("格式提示")))
+            assertTrue(lease.resolutions.last().locals.isEmpty())
+            assertSame(FontFamily.SansSerif, lease.resolve(listOf("倾斜")))
+            assertEquals(CssFontFaceStyle.Oblique, lease.resolutions.last().locals.single().style)
+            assertEquals(listOf(0, 1), tracker.requests.map { it.bytes.single().toInt() })
+        } finally { lease.close(); fonts.close() }
+    }
+
+    @Test
     fun `正式章节解析保留族顺序及同族字重样式和后声明覆盖`() {
         val tracker = FontTracker()
         val chains = mutableListOf<BookFontChain>()
@@ -111,7 +209,7 @@ class BookFontsTest {
     }
 
     @Test
-    fun `generic 开头或中间沿用首个可解析族且不越过 generic`() {
+    fun `generic开头直接使用系统族且中间仅组装屏障前缀`() {
         val tracker = FontTracker()
         var builds = 0
         val resolver = BookFonts({ builds++; FontFamily.Cursive }, tracker::load)
@@ -119,11 +217,11 @@ class BookFontsTest {
 
         assertSame(FontFamily.Serif, resolver(listOf("serif", "正文", "补字")))
         assertTrue(tracker.loaded.isEmpty())
-        val first = assertNotNull(resolver(listOf("正文", "serif", "补字")))
+        assertSame(FontFamily.Cursive, resolver(listOf("正文", "serif", "补字")))
         assertEquals(listOf(1), tracker.loaded.map { it.id })
-        assertEquals(first, resolver(listOf("正文", "补字", "serif", "monospace")))
+        assertSame(FontFamily.Cursive, resolver(listOf("正文", "补字", "serif", "monospace")))
         assertSame(FontFamily.SansSerif, resolver(listOf("missing", "system-ui", "补字")))
-        assertEquals(0, builds)
+        assertEquals(2, builds)
     }
 
     @Test

@@ -63,8 +63,15 @@ internal fun applicationFontSupply(manifest: String, readResource: (String) -> B
     return ApplicationFontSupply(assets, readResource)
 }
 
-/** loaded 是已加载来源，不表示实际绘制 glyph；未解析系统族不能伪报为有效尾链。 */
+/** loaded 是已取得的文件或固定 sans 引用，不表示完整尾链或实际 glyph；未解析系统族不记入。 */
 internal data class BookFontResolution(
     val declared: List<String>, val requested: List<String>, val loaded: List<String>,
     val unresolved: List<String>, val unattempted: List<String>,
+    val locals: List<BookFontLocalResolution> = emptyList(), val chainLimitation: String? = null,
+)
+
+/** 书内声明身份与真实应用字节来源分开；命中 local 不等于实际绘制 glyph。 */
+internal data class BookFontLocalResolution(
+    val family: String, val alias: String, val weight: IntRange, val style: CssFontFaceStyle,
+    val sources: List<FontSourceKey>, val defaultCovered: Boolean,
 )

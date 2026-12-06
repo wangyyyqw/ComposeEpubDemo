@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import dev.composeepub.demo.css.CssFontFace
+import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
@@ -20,6 +21,83 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ApplicationBookFontsTest {
+    @Test
+    fun `local宋保留声明400和700及斜体身份并共享真实应用字节与最后lease`() {
+        val regular = applicationSfnt(1)
+        val bold = applicationSfnt(3)
+        val supply = ApplicationFontSupply(listOf(applicationAsset(regular), applicationAsset(bold, "bold.ttf", weight = 700))) {
+            if (it == "shared.ttf") regular else bold
+        }
+        val requests = mutableListOf<BookFontRequest>()
+        val chains = mutableListOf<BookFontChain>()
+        var releases = 0
+        var bookReads = 0
+        val fonts = BookFonts(supply, { chains += it; FontFamily.Cursive }) { request ->
+            requests += request
+            LoadedBookFont(ApplicationTestFont(request.bytes.last().toInt(), request.weight, request.style)) { releases++ }
+        }
+        val sources = listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("unused.ttf"))
+        val styled = applicationChapter("builtin_song").copy(root = StyledElement("body", emptyMap(), CssStyle(fontWeight = 523, italic = true),
+            listOf(400, 523, 700).map { StyledElement("span", emptyMap(), CssStyle(fontWeight = it), emptyList()) }), fontFaces = listOf(
+            CssFontFace("声明宋", sources), CssFontFace("声明宋", sources, 700..700),
+            CssFontFace("声明宋", sources, style = CssFontFaceStyle.Italic),
+        ) + applicationChapter("builtin_song").fontFaces)
+        val leases = List(2) { fonts.chapterLease(styled) { path ->
+            assertEquals("shared.ttf", path); bookReads++; EpubFont(path, "font/ttf", applicationSfnt(2))
+        } }
+        try {
+            leases.forEach { assertSame(FontFamily.Cursive, it.resolve(listOf("声明宋", "builtin_song"))) }
+            val chain = chains.first()
+            assertTrue(FontWeight(523) to FontStyle.Italic in chain.styles)
+            assertTrue(FontWeight(523) to FontStyle.Normal in chain.styles)
+            val local = chain.facesFor(FontWeight(523), FontStyle.Italic).first() as LocalBookFont
+            assertEquals("声明宋", local.selection.family)
+            assertEquals(400..400, local.selection.weight)
+            assertEquals(CssFontFaceStyle.Italic, local.selection.style)
+            assertEquals(listOf(400, 700), local.fonts.map { it.weight.weight })
+            assertEquals(700..700, (chain.facesFor(FontWeight(523), FontStyle.Normal).first() as LocalBookFont).selection.weight)
+            assertEquals(setOf(400..400, 700..700), leases.first().resolutions.single().locals.mapTo(hashSetOf()) { it.weight })
+            assertTrue(leases.first().resolutions.single().locals.flatMap { it.sources }.all { it.domain == FontSourceDomain.Application })
+            assertEquals(1, bookReads)
+            assertEquals(3, requests.size)
+            assertEquals(setOf(FontSourceDomain.Book, FontSourceDomain.Application), leases.first().sourceBytes.keys.mapTo(hashSetOf()) { it.domain })
+            assertEquals(2, leases.first().sourceBytes.keys.count { it.path == "shared.ttf" })
+            assertEquals(87L, leases.first().sourceBytes.values.sum())
+            assertEquals(leases.first().sourceBytes, leases.last().sourceBytes)
+            leases.first().close()
+            assertEquals(0, releases)
+            leases.last().close()
+            assertEquals(3, releases)
+        } finally { leases.forEach { it.close() }; fonts.close() }
+        assertEquals(3, releases)
+    }
+
+    @Test
+    fun `local黑不读应用宋且local楷停止src后使用下一书内族`() {
+        val fixture = ApplicationFontTracker()
+        var bookReads = 0
+        val chapter = applicationChapter("下一族").copy(fontFaces = listOf(
+            CssFontFace("黑声明", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("unused.ttf"))),
+            CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("unused.ttf"))),
+        ) + applicationChapter("下一族").fontFaces)
+        val lease = fixture.fonts.chapterLease(chapter) {
+            assertEquals("shared.ttf", it); bookReads++; EpubFont(it, "font/ttf", applicationSfnt(2))
+        }
+        try {
+            assertSame(FontFamily.SansSerif, lease.resolve(listOf("黑声明")))
+            assertEquals(0, fixture.loads)
+            assertEquals(0, bookReads)
+            assertTrue(lease.sourceBytes.isEmpty())
+            assertEquals("builtin_hei", lease.resolutions.single().locals.single().alias)
+            assertTrue("builtin_song" !in lease.resolutions.single().requested)
+            assertEquals(FontFamily(ApplicationTestFont(2, FontWeight.Normal, FontStyle.Normal)), lease.resolve(listOf("楷声明", "下一族")))
+            assertEquals(1, bookReads)
+            assertEquals(1, fixture.loads)
+            assertEquals(false, lease.resolutions.last().locals.single().defaultCovered)
+            assertEquals(FontSourceDomain.Book, lease.sourceBytes.keys.single().domain)
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
     @Test
     fun `无face空声明及别名按需共享应用来源并逐项记录未支持系统族`() {
         val fixture = ApplicationFontTracker()
@@ -78,11 +156,14 @@ class ApplicationBookFontsTest {
 
     @Test
     fun `generic中间屏障不加载后续书内或应用来源`() {
-        val fixture = ApplicationFontTracker { error("中间generic不能组链") }
+        var chain: BookFontChain? = null
+        val fixture = ApplicationFontTracker { chain = it; FontFamily.Cursive }
         val lease = fixture.fonts.chapterLease(applicationChapter("正文", "补字")) {
             EpubFont(it, "font/ttf", applicationSfnt(2))
         }
-        assertNotNull(lease.resolve(listOf("正文", "system-ui", "补字")))
+        assertSame(FontFamily.Cursive, lease.resolve(listOf("正文", "system-ui", "补字")))
+        assertEquals(listOf(listOf(2)), assertNotNull(chain).families.map { family -> family.map { (it as ApplicationTestFont).id } })
+        assertEquals("system-ui", assertNotNull(chain).systemFallback)
         assertEquals(setOf(FontSourceDomain.Book), lease.sourceBytes.keys.mapTo(hashSetOf()) { it.domain })
         assertEquals(listOf("补字", "builtin_song"), lease.resolutions.single().unattempted)
         lease.close()

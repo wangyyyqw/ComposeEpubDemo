@@ -85,7 +85,10 @@ private fun fontSource(path: String, source: String, checkCancellation: () -> Un
         }
         "local" -> {
             val name = cursor.group('(', ')')?.let(::cssFontFamilies)?.singleOrNull() ?: return null
-            name.takeIf { it.isNotBlank() && cursor.next == null }?.let { CssFontSource.Local(it) }
+            cursor.skipSpace()
+            // local 先按别名选择，合法 format 提示不改变其输入身份。
+            if (cursor.next != null && fontFormat(cursor) == null) return null
+            name.takeIf { it.isNotBlank() }?.let { CssFontSource.Local(it) }
         }
         else -> null
     }

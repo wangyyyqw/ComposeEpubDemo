@@ -1,6 +1,8 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.ui.text.font.Font
+import dev.composeepub.demo.css.CssFontFace
+import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
@@ -21,9 +23,13 @@ class AndroidApplicationFontFilesTest {
         val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) { input.readBytes() }
         val fonts = BookFonts(supply) { request -> cacheBookFont(directory, request.bytes) { Font(1, request.weight, request.style) } }
         try {
-            val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), emptyList())
+            val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(
+                CssFontFace("书内宋声明", listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("不能读.ttf"))),
+            ))
             val leases = List(2) { fonts.chapterLease(chapter) { error("不能读EPUB") } }
-            leases.forEach { assertNotNull(it.resolve(emptyList())) }
+            leases.forEach { assertNotNull(it.resolve(listOf("书内宋声明"))) }
+            assertEquals("书内宋声明", leases.first().resolutions.single().locals.single().family)
+            assertEquals(FontSourceDomain.Application, leases.first().sourceBytes.keys.single().domain)
             val files = directory.listFiles().orEmpty().filter { it.name.startsWith("reader-font-") }
             assertEquals(1, files.size)
             assertContentEquals(bytes, files.single().readBytes())

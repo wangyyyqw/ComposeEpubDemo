@@ -361,6 +361,17 @@ class StyleChapterTest {
     }
 
     @Test
+    fun `local允许合法format提示且保留其与URL的来源顺序`() {
+        val prepared = prepareChapterStyles(chapter("""
+            @font-face { font-family: 提示; src: local('宋体') format('woff2'), url(good.ttf) format(truetype) }
+            @font-face { font-family: 非法; src: local('黑体') unexpected, url(next.ttf) }
+        """.trimIndent(), EpubElement("p", emptyMap(), listOf(EpubText("正文")))))
+        assertEquals(listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("OPS/css/good.ttf", "truetype")),
+            prepared.fontFaces.first().sources)
+        assertEquals(listOf(CssFontSource.Resource("OPS/css/next.ttf")), prepared.fontFaces.last().sources)
+    }
+
+    @Test
     fun visibilityCanBeRestoredInsideAHiddenElement() {
         val body = styleChapter(chapter(
             """
