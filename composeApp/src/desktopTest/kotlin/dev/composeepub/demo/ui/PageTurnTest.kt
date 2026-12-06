@@ -1,9 +1,17 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -14,6 +22,8 @@ import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.progressBookEntries
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+import org.jetbrains.skia.Surface
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -30,6 +40,171 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PageTurnTest {
+    @Test
+    fun `无动画就绪点击和拖拽直接提交且拖动仍跟手`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            turn.noAnimationPageTurn = true
+            val initial = assertNotNull(reader.currentCfi)
+            await { reader.adjacent(1) != null }
+            val firstTarget = assertNotNull(reader.adjacent(1))
+            await { reader.pageAt(firstTarget) != null }
+            assertTrue(turn.navigate(1))
+            await { reader.currentCfi != initial }
+            assertEquals(firstTarget.pageIndex, reader.currentChapterPageNumber?.minus(1))
+            assertEquals(0f, turn.offset)
+
+            await { reader.adjacent(1) != null }
+            val next = assertNotNull(reader.adjacent(1))
+            await { reader.pageAt(next) != null }
+            val beforeDrag = reader.currentCfi
+            turn.startDrag()
+            turn.dragBy(-0.4f)
+            assertEquals(-0.4f, turn.offset)
+            turn.endDrag(commit = true)
+            await { reader.currentCfi != beforeDrag }
+            assertEquals(next.pageIndex, reader.currentChapterPageNumber?.minus(1))
+            assertEquals(0f, turn.offset)
+            assertEquals(3, positions.size)
+            assertEquals(0, clock.frameCount)
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun `Compose偏好重组更新PageTurn设置并直接提交翻页`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, _, clock ->
+            val noAnimation = mutableStateOf(false)
+            var turn: PageTurn? = null
+            var appliedPreference: Boolean? = null
+            val scene = CanvasLayersComposeScene(size = IntSize(640, 800), coroutineContext = coroutineContext)
+            try {
+                Surface.makeRasterN32Premul(640, 800).use { surface ->
+                    suspend fun renderPreference() = withTimeout(5_000) {
+                        do {
+                            scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                            yield()
+                        } while (appliedPreference != noAnimation.value || scene.hasInvalidations())
+                    }
+                    scene.setContent {
+                        turn = rememberReaderPageTurn(reader, noAnimation.value)
+                        SideEffect { appliedPreference = noAnimation.value }
+                    }
+                    renderPreference()
+                    val pageTurn = assertNotNull(turn)
+                    assertFalse(pageTurn.noAnimationPageTurn)
+
+                    noAnimation.value = true
+                    renderPreference()
+                    assertTrue(pageTurn.noAnimationPageTurn)
+
+                    val initial = assertNotNull(reader.currentCfi)
+                    await { reader.adjacent(1) != null }
+                    val target = assertNotNull(reader.adjacent(1))
+                    await { reader.pageAt(target) != null }
+                    assertTrue(pageTurn.navigate(1))
+                    await { reader.currentCfi != initial }
+                    assertEquals(0f, pageTurn.offset)
+                    assertEquals(2, positions.size)
+                    assertEquals(0, clock.frameCount)
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `无动画拖拽取消恢复位移且不提交`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            turn.noAnimationPageTurn = true
+            val initial = assertNotNull(reader.currentCfi)
+            val initialPositions = positions.toList()
+            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
+
+            turn.startDrag()
+            turn.dragBy(-0.4f)
+            assertEquals(-0.4f, turn.offset)
+            turn.endDrag(commit = false)
+
+            assertEquals(0f, turn.offset)
+            assertEquals(initial, reader.currentCfi)
+            assertEquals(initialPositions, positions)
+            assertEquals(0, clock.frameCount)
+        }
+    }
+
+    @Test
+    fun `无动画等待未发布邻页时不改位移且就绪后直接提交`() = withPendingPageTurn { reader, turn, positions, gate, clock ->
+        try {
+            val initial = assertNotNull(reader.currentCfi)
+            assertNull(reader.pageAt(PageTarget(0, 1)))
+            turn.noAnimationPageTurn = true
+            assertTrue(turn.navigate(1))
+            assertTrue(turn.waiting)
+            assertEquals(0f, turn.offset)
+            assertEquals(listOf(initial), positions)
+
+            gate.countDown()
+            await { reader.currentChapterPageNumber == 2 && reader.currentCfi != initial }
+            assertEquals(0f, turn.offset)
+            assertFalse(turn.waiting)
+            assertEquals(2, positions.size)
+            assertEquals(0, clock.frameCount)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun `无动画目标分页失败不提交且不运行程序动画`() = withPendingPageTurn(failPage = true) { reader, turn, positions, gate, clock ->
+        val initial = assertNotNull(reader.currentCfi)
+        val initialPositions = positions.toList()
+        val target = assertNotNull(reader.adjacent(1))
+        assertNull(reader.pageAt(target))
+        turn.noAnimationPageTurn = true
+        assertTrue(turn.navigate(1))
+        assertTrue(turn.waiting)
+        assertEquals(0f, turn.offset)
+
+        gate.countDown()
+        await { reader.failed(target) && turn.error }
+
+        assertTrue(turn.error)
+        assertFalse(turn.waiting)
+        assertEquals(initial, reader.currentCfi)
+        assertEquals(initialPositions, positions)
+        assertEquals(0f, turn.offset)
+        assertEquals(0, clock.frameCount)
+    }
+
+    @Test
+    fun `无动画等待期间菜单导航使旧翻页失效`() = withPendingPageTurn { reader, turn, positions, gate, clock ->
+        try {
+            val initial = assertNotNull(reader.currentCfi)
+            turn.noAnimationPageTurn = true
+            assertTrue(turn.navigate(1))
+            assertTrue(turn.waiting)
+            assertEquals(0f, turn.offset)
+
+            reader.jumpToChapter(0)
+            val menuPosition = reader.currentCfi
+            assertEquals(initial, menuPosition)
+            val afterMenuNavigation = positions.toList()
+            gate.countDown()
+            await { reader.pageAt(PageTarget(0, 1)) != null }
+            repeat(40) { yield() }
+            assertEquals(0, reader.currentChapterIndex)
+            assertEquals(menuPosition, reader.currentCfi)
+            assertEquals(afterMenuNavigation, positions)
+            assertEquals(0, clock.frameCount)
+        } finally {
+            gate.countDown()
+        }
+    }
+
     @Test
     fun `同章导航已经成功后旧翻页动画仍不可提交且后续翻页可用`() {
         val positions = mutableListOf<String>()
@@ -131,23 +306,33 @@ class PageTurnTest {
     }
 
     private suspend fun await(condition: () -> Boolean) {
-        withTimeout(5_000) { while (!condition()) delay(1) }
+        withTimeout(5_000) { while (!condition()) { Snapshot.sendApplyNotifications(); delay(1) } }
     }
 
     private fun withTurn(
         bodies: List<String>,
         positions: MutableList<String>,
         decode: (ByteArray) -> ImageBitmap? = { null },
+        readerCss: String = "p { margin:0; font-size:16px; line-height:20px; }",
+        fontLoader: ((BookFontRequest) -> LoadedBookFont?)? = null,
         test: suspend (ReaderSession, PageTurn, HoldingFrameClock) -> Unit,
     ) {
-        val entries = progressBookEntries(bodies, "p { margin:0; font-size:16px; line-height:20px; }").toMutableMap()
+        val entries = progressBookEntries(bodies, readerCss).toMutableMap()
         entries["OPS/block.png"] = byteArrayOf(1)
+        if (fontLoader != null) {
+            entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString()
+                .replace("</manifest>", "<item id='one' href='one.otf' media-type='font/otf'/><item id='two' href='two.otf' media-type='font/otf'/></manifest>")
+                .encodeToByteArray()
+            val sfnt = ByteArray(28).also { it[1] = 1; it[5] = 1; it[23] = 28 }
+            entries["OPS/one.otf"] = sfnt
+            entries["OPS/two.otf"] = sfnt
+        }
         withEpubBook(entries) { book ->
             val clock = HoldingFrameClock()
             runBlocking(clock) {
                 val job = Job(coroutineContext[Job])
                 val scope = CoroutineScope(coroutineContext + job)
-                val fonts = BookFonts { null }
+                val fonts = BookFonts { request -> fontLoader?.invoke(request) }
                 val resolver = createFontFamilyResolver()
                 val reader = ReaderSession(book, decode, fonts, lazyOf(resolver), scope, onPositionChanged = { positions += it })
                 try {
@@ -161,6 +346,48 @@ class PageTurnTest {
             }
         }
     }
+
+    private fun withPendingPageTurn(
+        failPage: Boolean = false,
+        test: suspend (ReaderSession, PageTurn, MutableList<String>, CountDownLatch, HoldingFrameClock) -> Unit,
+    ) {
+        val started = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        val positions = mutableListOf<String>()
+        val bodies = if (failPage) listOf(
+            "<p>首页</p>",
+            "<p id='gate' style='font-family:two;font-style:italic'>${"后文 abcd ".repeat(20)}</p>",
+        ) else listOf("<p style='break-after:page'>首页</p><p id='gate'>${"后文 abcd ".repeat(20)}</p>")
+        withTurn(
+            bodies,
+            positions,
+            readerCss = """
+                @font-face { font-family:one; src:url(one.otf) }
+                @font-face { font-family:two; src:url(two.otf); font-style:italic }
+                html,body,p { margin:0; padding:0 }
+                p { font-family:one; font-size:16px; line-height:20px }
+                #gate { font-family:two; font-style:italic }
+            """.trimIndent(),
+            fontLoader = { request ->
+                if (request.style == FontStyle.Italic) {
+                    started.complete(Unit)
+                    check(gate.await(5, TimeUnit.SECONDS)) { "测试未释放后文字体闸门" }
+                    if (failPage) error("测试：后文分页失败")
+                }
+                LoadedBookFont(Font("serif", request.weight, request.style)) {}
+            },
+        ) { reader, turn, clock ->
+            try {
+                await { reader.currentPage != null }
+                withTimeout(5_000) { started.await() }
+                assertEquals(1, reader.currentChapterPageNumber)
+                if (failPage) await { reader.adjacent(1) != null }
+                test(reader, turn, positions, gate, clock)
+            } finally {
+                gate.countDown()
+            }
+        }
+    }
 }
 
 /** 第二帧后保持非零位移，测试明确放行；章节 IO、取消和提交仍走正式入口。 */
@@ -168,6 +395,7 @@ private class HoldingFrameClock : MonotonicFrameClock {
     private var time = 0L
     private var frame = 0
     private val resumed = CompletableDeferred<Unit>()
+    val frameCount: Int get() = frame
     fun resume() { resumed.complete(Unit) }
     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
         if (frame++ >= 2) resumed.await()

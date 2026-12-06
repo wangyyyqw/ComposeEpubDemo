@@ -37,6 +37,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -98,8 +99,7 @@ internal fun ReadingScreenWithMenu(
     bookmarks: ReaderBookmarkController? = null,
     search: ReaderSearchController? = null,
 ) = ReaderAppearanceTheme(settings.preferences.appearance) {
-    val scope = rememberCoroutineScope()
-    val turn = remember(reader, scope) { PageTurn(reader, scope) }
+    val turn = rememberReaderPageTurn(reader, settings.preferences.noAnimationPageTurn)
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
     val focus = remember(reader) { FocusRequester() }
     val actions = menuActions(reader, menu, turn, leave, search)
@@ -129,6 +129,14 @@ internal fun ReadingScreenWithMenu(
             ReaderPaperInteraction(menu::open, menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading))
         ReaderMenu(reader, menu, actions, settings, bookmarks, search)
     }
+}
+
+@Composable
+internal fun rememberReaderPageTurn(reader: ReaderSession, noAnimationPageTurn: Boolean): PageTurn {
+    val scope = rememberCoroutineScope()
+    val turn = remember(reader, scope) { PageTurn(reader, scope) }
+    SideEffect { turn.noAnimationPageTurn = noAnimationPageTurn }
+    return turn
 }
 
 private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: PageTurn, leave: () -> Unit,

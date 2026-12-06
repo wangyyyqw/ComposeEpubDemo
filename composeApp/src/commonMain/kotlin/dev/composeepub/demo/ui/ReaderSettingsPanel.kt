@@ -81,6 +81,8 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     Text("阅读控制", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
     ReaderPreferenceToggle("全屏点击下一页", draft.fullScreenTapNext, enabled,
         { change(draft.copy(fullScreenTapNext = it)) })
+    ReaderPreferenceToggle("无动画翻页", draft.noAnimationPageTurn, enabled,
+        { change(draft.copy(noAnimationPageTurn = it)) }, "拖动仍跟手，松手直接切页")
     ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
         { change(draft.copy(keepScreenOn = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
     ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,

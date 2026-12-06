@@ -19,6 +19,7 @@ import kotlin.math.abs
 private const val EdgeResistance = 0.16f
 
 internal class PageTurn(private val reader: ReaderSession, private val scope: CoroutineScope) {
+    var noAnimationPageTurn: Boolean = false
     private var pageOffset by mutableFloatStateOf(0f)
     private var navigationVersion = reader.navigationVersion
     // 菜单导航立即令旧位移不可见，不依赖下一帧 LaunchedEffect 才停止绘制旧纸面。
@@ -104,7 +105,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private fun restore() {
         interrupt()
-        motion = scope.launch { slideTo(0f) }
+        if (noAnimationPageTurn) pageOffset = 0f else motion = scope.launch { slideTo(0f) }
     }
 
     private fun moveTo(adjacent: PageTarget?, direction: Int) {
@@ -118,21 +119,21 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
             awaitingForward = false
             pending = target
             if (target == null) {
-                slideTo(0f)
+                if (noAnimationPageTurn) pageOffset = 0f else slideTo(0f)
                 return@launch
             }
             if (reader.pageAt(target) == null && !reader.failed(target)) {
                 // 保留当前页的可读部分，等候目标页排版完成。
-                slideTo(-direction * 0.28f)
+                if (!noAnimationPageTurn) slideTo(-direction * 0.28f)
                 snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
             }
             checkVersion(version)
             if (reader.failed(target)) {
                 pending = null
                 showError = true
-                slideTo(0f)
+                if (noAnimationPageTurn) pageOffset = 0f else slideTo(0f)
             } else {
-                slideTo(-direction.toFloat())
+                if (!noAnimationPageTurn) slideTo(-direction.toFloat())
                 ensureActive()
                 checkVersion(version)
                 reader.commit(target)
@@ -144,7 +145,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private suspend fun awaitForward(direction: Int, version: Int): PageTarget? {
         // 临时末页只保留一次前进意图，真实邻页发布前不构造目标。
-        slideTo(-direction * 0.28f)
+        if (!noAnimationPageTurn) slideTo(-direction * 0.28f)
         snapshotFlow { !currentNavigation || reader.adjacent(direction) != null || !reader.currentChapterPending }.first { it }
         checkVersion(version)
         return reader.adjacent(direction)?.also(reader::prepareTarget)
