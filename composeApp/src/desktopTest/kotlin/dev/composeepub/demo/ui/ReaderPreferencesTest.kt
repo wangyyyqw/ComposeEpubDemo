@@ -159,6 +159,25 @@ class ReaderPreferencesTest {
     }
 
     @Test
+    fun `无动画翻页兼容旧v1并保存后重建仍开启`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        val legacy = preferencesXml()
+        FileSystem.SYSTEM.write(path) { writeUtf8(legacy) }
+        val previous = ReaderPreferencesStore(directory).load()
+        assertNull(previous.error)
+        assertFalse(previous.preferences.noAnimationPageTurn)
+        assertEquals(legacy, FileSystem.SYSTEM.read(path) { readUtf8() })
+
+        val selected = previous.preferences.copy(noAnimationPageTurn = true)
+        val store = ReaderPreferencesStore(directory)
+        store.save(selected)
+        val snapshot = ReaderPreferencesSnapshot(selected)
+        assertEquals(snapshot, store.load())
+        assertEquals(snapshot, ReaderPreferencesStore(directory).load())
+        assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("no-animation-page-turn=\"true\""))
+    }
+
+    @Test
     fun `旧v1缺少四角配置读取默认值且不静默改写原文件`() = withDirectory { directory ->
         val xml = preferencesXml()
         FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
@@ -247,6 +266,17 @@ class ReaderPreferencesTest {
             assertNotNull(snapshot.error)
             assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
         }
+    }
+
+    @Test
+    fun `无动画翻页非法布尔值保留原文件并返回默认`() = withDirectory { directory ->
+        val xml = preferencesXml().replace("/>", " no-animation-page-turn=\"yes\"/>")
+        val path = directory / "reader-preferences.xml"
+        FileSystem.SYSTEM.write(path) { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertEquals(ReaderPreferences(), snapshot.preferences)
+        assertNotNull(snapshot.error)
+        assertEquals(xml, FileSystem.SYSTEM.read(path) { readUtf8() })
     }
 
     @Test

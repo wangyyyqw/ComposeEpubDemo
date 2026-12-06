@@ -73,6 +73,7 @@ internal data class ReaderPreferences(
     val volumeKeyPaging: Boolean = false,
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
     val showDeviceStatus: Boolean = true,
+    val noAnimationPageTurn: Boolean = false,
 ) {
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")
