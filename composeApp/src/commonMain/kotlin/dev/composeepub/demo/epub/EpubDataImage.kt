@@ -1,15 +1,52 @@
 package dev.composeepub.demo.epub
 
+import androidx.compose.ui.unit.IntSize
+
 /** 延续 UriData 的图像 MIME、base64 与百分号字节语义；分配载荷前执行调用方的上限。 */
 internal fun decodeEpubDataImage(reference: String, maxBytes: Int): ByteArray? {
-    require(maxBytes >= 0)
+    return parseEpubDataImage(reference, maxBytes)?.decode()
+}
+
+/** 只由完整语法及单图大小验证器构造，允许先预留再解码而不重复扫描URI。 */
+internal class ValidatedEpubDataImage private constructor(
+    private val reference: String,
+    private val payload: EpubDataImagePayload,
+    val size: Int,
+) {
+    fun decode(): ByteArray = if (payload.base64) decodeBase64Data(reference, payload.start, size)
+    else decodePercentData(reference, payload.start, size)
+
+    /** 仅分配min(size, 256KiB)头部scratch；前置完整校验仍扫描URI，不消除CPU开销。 */
+    fun readIntrinsicSize(checkCancellation: () -> Unit = {}): IntSize? {
+        checkCancellation()
+        val headerSize = minOf(size, EPUB_IMAGE_HEADER_BYTES)
+        val header = if (payload.base64) decodeBase64Data(reference, payload.start, headerSize)
+        else decodePercentData(reference, payload.start, headerSize)
+        return readEpubImageSize(header, checkCancellation)
+    }
+
+    companion object {
+        fun parse(reference: String, maxBytes: Int): ValidatedEpubDataImage? {
+            require(maxBytes >= 0)
+            val payload = epubDataImagePayload(reference) ?: return null
+            val size = (if (payload.base64) base64DataSize(reference, payload.start, maxBytes)
+            else percentDataSize(reference, payload.start, maxBytes)) ?: return null
+            return ValidatedEpubDataImage(reference, payload, size)
+        }
+    }
+}
+
+internal fun parseEpubDataImage(reference: String, maxBytes: Int): ValidatedEpubDataImage? =
+    ValidatedEpubDataImage.parse(reference, maxBytes)
+
+private data class EpubDataImagePayload(val start: Int, val base64: Boolean)
+
+private fun epubDataImagePayload(reference: String): EpubDataImagePayload? {
     if (!reference.startsWith("data:")) return null
     val comma = reference.indexOf(',', 5).takeIf { it >= 0 } ?: return null
     val typeEnd = reference.indexOf(';', 5).takeIf { it in 5 until comma } ?: comma
     if (!isImageMime(reference, typeEnd)) return null
-    val base64 = dataEncoding(reference, typeEnd, comma) ?: return null
-    return if (base64) decodeBase64Data(reference, comma + 1, maxBytes)
-    else decodePercentData(reference, comma + 1, maxBytes)
+    return dataEncoding(reference, typeEnd, comma)?.let { EpubDataImagePayload(comma + 1, it) }
 }
 
 private fun isImageMime(reference: String, end: Int): Boolean {
@@ -66,9 +103,9 @@ private fun dataEncoding(reference: String, start: Int, end: Int): Boolean? {
     return false
 }
 
-private fun decodeBase64Data(reference: String, start: Int, maxBytes: Int): ByteArray? {
-    val size = base64DataSize(reference, start, maxBytes) ?: return null
+private fun decodeBase64Data(reference: String, start: Int, size: Int): ByteArray {
     val result = ByteArray(size)
+    if (size == 0) return result
     var bits = 0
     var count = 0
     var index = 0
@@ -81,6 +118,7 @@ private fun decodeBase64Data(reference: String, start: Int, maxBytes: Int): Byte
                 count -= 8
                 result[index++] = (bits ushr count).toByte()
                 bits = bits and ((1 shl count) - 1)
+                if (index == size) return@visitEncodedAscii false
             }
         }
         true
@@ -117,12 +155,20 @@ private fun base64Digit(byte: Int): Int = when (byte) {
     else -> -1
 }
 
-private fun decodePercentData(reference: String, start: Int, maxBytes: Int): ByteArray? {
+private fun percentDataSize(reference: String, start: Int, maxBytes: Int): Int? {
     var size = 0
     if (!visitDataBytes(reference, start) { if (size == maxBytes) false else { size++; true } }) return null
+    return size
+}
+
+private fun decodePercentData(reference: String, start: Int, size: Int): ByteArray {
     val result = ByteArray(size)
+    if (size == 0) return result
     var index = 0
-    visitDataBytes(reference, start) { result[index++] = it.toByte(); true }
+    visitDataBytes(reference, start) {
+        result[index++] = it.toByte()
+        index < size
+    }
     return result
 }
 

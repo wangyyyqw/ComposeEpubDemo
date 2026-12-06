@@ -452,6 +452,129 @@ class ReaderPixelDecodeAdmissionTest {
     }
 
     @Test
+    fun `正式Session普通data图片遵守像素预算且缺图不改变正文几何与CFI`() {
+        val data = "data:image/png;base64,${Base64.getEncoder().encodeToString(displayBoxPng())}"
+        val spec = DisplayBoxBookSpec("<p>前文</p><img src='$data' width='60'/><p>后文</p>")
+        var admittedPages: List<ReaderPage>? = null
+        for (limit in listOf(48_000L, 47_999L)) {
+            withPixelResources(spec, limit) { f ->
+                withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                    reader.setViewport(IntSize(200, 250), measurer)
+                    val pages = awaitDisplayBoxChapter(reader)
+                    val image = displayBoxImages(pages).single()
+                    assertFalse(reader.currentChapterPending)
+                    assertFalse(reader.currentChapterFailed)
+                    assertEquals(pages.size, reader.currentChapterPageCount)
+                    assertTrue(pages.joinToString { it.sourceText }.contains("后文"))
+                    assertNotNull(image.cfi)
+                    assertEquals(0, f.legacyCalls.get(), "有owner与planner时不得走旧无owner解码")
+                    if (limit == 48_000L) {
+                        assertEquals(IntSize(60, 40), assertNotNull(image.bitmap).let { IntSize(it.width, it.height) })
+                        assertEquals(1, f.decodes.get())
+                        assertEquals(9_600L, f.resources.imageUsage.estimatedBitmapBytes)
+                        admittedPages = pages
+                    } else {
+                        assertNull(image.bitmap, "低于48000峰值时保留占位")
+                        assertPixelGeometry(assertNotNull(admittedPages), pages)
+                        assertEquals(0, f.decodes.get())
+                        assertEquals(1, f.plans.get(), "只检查data头部尺寸，不执行真实decode计划")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `无显式宽高data图按bounds自然尺寸分页且预算拒绝保持基准几何`() {
+        val bytes = displayBoxPng(120, 80)
+        val data = "data:image/png;base64,${Base64.getEncoder().encodeToString(bytes)}"
+        val spec = DisplayBoxBookSpec("<p>前文</p><img src='$data'/><p>后文</p>")
+        lateinit var baseline: List<ReaderPage>
+        withPixelResources(spec, limit = 0, planner = null, encodedLimit = 0) { f ->
+            withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                reader.setViewport(IntSize(200, 250), measurer)
+                baseline = awaitDisplayBoxChapter(reader)
+                val image = displayBoxImages(baseline).single()
+                assertEquals(120f, image.rect.width)
+                assertEquals(80f, image.rect.height)
+                assertEquals(120, assertNotNull(image.bitmap).width)
+            }
+        }
+        val cases = listOf(Triple(38_400L, bytes.size.toLong(), true),
+            Triple(38_399L, bytes.size.toLong(), false), Triple(38_400L, 0L, false))
+        for ((pixelLimit, encodedLimit, admitted) in cases) {
+            withPixelResources(spec, limit = pixelLimit, encodedLimit = encodedLimit) { f ->
+                withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                    reader.setViewport(IntSize(200, 250), measurer)
+                    val pages = awaitDisplayBoxChapter(reader)
+                    assertPixelGeometry(baseline, pages)
+                    val image = displayBoxImages(pages).single()
+                    assertEquals(120f, image.rect.width)
+                    assertEquals(80f, image.rect.height)
+                    assertNotNull(image.cfi)
+                    assertEquals(admitted, image.bitmap != null)
+                    assertFalse(reader.currentChapterPending)
+                    assertFalse(reader.currentChapterFailed)
+                    assertTrue(pages.joinToString { it.sourceText }.contains("后文"))
+                    assertEquals(if (admitted) 1 else 0, f.decodes.get())
+                    assertEquals(if (admitted) 2 else if (encodedLimit == 0L) 0 else 1, f.plans.get())
+                    assertEquals(0, f.legacyCalls.get())
+                    if (encodedLimit == 0L) assertEquals(0L, f.resources.imageUsage.estimatedBitmapBytes)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `正式Session的data原字节精确额度允许而不同源累计超额只占位`() {
+        val first = displayBoxPng()
+        val second = displayBoxPng(121, 80)
+        val cases = listOf(listOf(first) to first.size.toLong(),
+            listOf(first, second) to maxOf(first.size, second.size).toLong(), listOf(first) to 0L)
+        for ((pictures, cap) in cases) {
+            val sources = pictures.joinToString("") { "<img src='data:image/png;base64,${Base64.getEncoder().encodeToString(it)}' width='60'/>" }
+            val heldAtDecode = ConcurrentLinkedQueue<Long>()
+            val heldAtPlan = ConcurrentLinkedQueue<Long>()
+            lateinit var resources: ReaderImageResources
+            withPixelResources(DisplayBoxBookSpec("<p>前文</p>$sources<p>后文</p>"), encodedLimit = cap,
+                planner = { bytes, width ->
+                    heldAtPlan.add(resources.inlineEncodedImageBytes)
+                    fakePixelPlan(bytes, width)?.let { plan -> plan.copy(decoder = { encoded ->
+                        heldAtDecode.add(resources.inlineEncodedImageBytes)
+                        plan.decode(encoded)
+                    }) }
+                }) { f ->
+                resources = f.resources
+                withDisplayBoxSession(f.book, resources) { reader, measurer ->
+                    reader.setViewport(IntSize(200, 250), measurer)
+                    val pages = awaitDisplayBoxChapter(reader)
+                    val images = displayBoxImages(pages)
+                    val admitted = if (cap == 0L) 0 else 1
+                    assertEquals(pictures.size, images.size)
+                    assertEquals(admitted, images.count { it.bitmap != null })
+                    assertEquals(pictures.size - admitted, images.count { it.bitmap == null })
+                    assertTrue(images.all { it.rect.width > 0f && it.rect.height > 0f && it.cfi != null })
+                    assertFalse(reader.currentChapterPending)
+                    assertFalse(reader.currentChapterFailed)
+                    assertEquals(pages.size, reader.currentChapterPageCount)
+                    assertTrue(pages.joinToString { it.sourceText }.contains("后文"))
+                    assertEquals(admitted, f.decodes.get(), "拒绝来源不得执行decode")
+                    assertEquals(admitted * 2, f.plans.get(), "拒绝来源不执行bounds或decode计划")
+                    assertEquals(0, f.legacyCalls.get())
+                    assertEquals(admitted, heldAtDecode.size)
+                    assertEquals(admitted * 2, heldAtPlan.size)
+                    assertTrue(heldAtPlan.all { it in 1L..cap }, "预留后载荷分配与bounds期间总额不超cap")
+                    assertTrue(heldAtDecode.all { it in 1L..cap }, "同Resources内全部inline留存字节不得超额")
+                    assertTrue(resources.inlineEncodedImageBytes in 0L..cap)
+                    assertEquals(0L, resources.encodedImageBytes, "不得混入Archive读取额度")
+                }
+                awaitPixelTasks(resources)
+                assertEquals(0L, resources.inlineEncodedImageBytes)
+            }
+        }
+    }
+
+    @Test
     fun `保守原尺寸项及Long乘法累加溢出均在执行计划前拒绝`() {
         val cases = listOf(
             Triple(IntSize(6000, 4000), 64L * 1024 * 1024, 1f),
@@ -496,10 +619,8 @@ class ReaderPixelDecodeAdmissionTest {
             assertEquals(1, f.legacyCalls.get())
             assertEquals(0, f.plans.get())
         }
-        val data = Base64.getEncoder().encodeToString(displayBoxPng())
         val cases = listOf(
             ownershipSpec().copy(picture = displayBoxLateHeaderJpeg()),
-            ownershipSpec().copy(body = "<p>前文</p><img src='data:image/png;base64,$data' width='60'/><p>后文</p>"),
             DisplayBoxBookSpec("<img src='picture.png'/>", layout = "fixed-page"),
         )
         for (spec in cases) withPixelResources(spec, 0) { f ->
@@ -511,6 +632,22 @@ class ReaderPixelDecodeAdmissionTest {
                 assertTrue(f.legacyCalls.get() > 0)
                 assertEquals(0, f.plans.get())
             }
+        }
+        val data = "data:image/png;base64,${Base64.getEncoder().encodeToString(displayBoxPng())}"
+        val inline = DisplayBoxBookSpec("<p>前文</p><img src='$data' width='60'/><p>后文</p>")
+        withPixelResources(inline, 0, planner = null, encodedLimit = 0) { f ->
+            withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                reader.setViewport(IntSize(200, 250), measurer)
+                assertEquals(120, displayBoxImages(awaitDisplayBoxChapter(reader)).single().bitmap?.width)
+                assertEquals(1, f.legacyCalls.get())
+                assertEquals(0, f.plans.get())
+            }
+        }
+        withPixelResources(inline, 0, encodedLimit = 0) { f ->
+            val prepared = f.prepare(null)
+            assertEquals(120, prepared.images.bitmaps.getValue(data).width)
+            assertEquals(1, f.legacyCalls.get())
+            assertEquals(0, f.plans.get())
         }
     }
 }
@@ -593,6 +730,7 @@ private fun withPixelResources(
     queued: Boolean = false,
     planner: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = ::fakePixelPlan,
     legacyDecode: (ByteArray) -> ImageBitmap? = ::decodeDisplayBoxOriginal,
+    encodedLimit: Long = 64L * 1024 * 1024,
     test: suspend CoroutineScope.(PixelFixture) -> Unit,
 ) {
     val entries = displayBoxEntries(spec) + mapOf("OPS/second.png" to spec.picture, "OPS/third.png" to spec.picture) + extra
@@ -603,7 +741,7 @@ private fun withPixelResources(
             val decodes = AtomicInteger()
             val legacyCalls = AtomicInteger()
             val resources = ReaderImageResources(directory, { bytes -> legacyCalls.incrementAndGet(); legacyDecode(bytes) },
-                policy = ReaderImagePolicy(maxEstimatedPixelBytes = limit),
+                policy = ReaderImagePolicy(maxEncodedImageBytes = encodedLimit, maxEstimatedPixelBytes = limit),
                 sampleImage = { bytes, width -> legacyCalls.incrementAndGet(); sampleDisplayBoxBitmap(bytes, width) },
                 planImageDecode = planner?.let { makePlan -> { bytes, width ->
                     plans.incrementAndGet()

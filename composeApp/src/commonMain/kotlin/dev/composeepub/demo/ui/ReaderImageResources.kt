@@ -10,7 +10,9 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.decodeEpubDataImage
+import dev.composeepub.demo.epub.parseEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.epub.ValidatedEpubDataImage
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
 import dev.composeepub.demo.layout.FullscreenImageVariant
 import dev.composeepub.demo.layout.decideFullPageImage
@@ -53,9 +55,9 @@ internal data class ReaderImagePolicy(
     val maxRedirects: Int = 5,
     val maxCacheBytes: Long = 128L * 1024 * 1024,
     val maxCacheEntries: Int = 256,
-    /** 普通可靠 Archive 原字节及读取预留；独立于章节 Ready 软预算。 */
+    /** Archive原字节/读取预留与受控data URI原字节分别以此值为聚合上限；两账本互不借额。 */
     val maxEncodedImageBytes: Long = 64L * 1024 * 1024,
-    /** 仅有 owner、planner 的普通可靠 Archive 新解码峰值估算；不是全部图片或 RSS 上限。 */
+    /** 仅有 owner、planner 的普通可靠 Archive 与 inline 新解码峰值估算；不是编码字节预算或 RSS 上限。 */
     val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024,
 ) {
     init {
@@ -76,7 +78,7 @@ internal data class ReaderPreparedImages(
     val fullscreenVariant: FullscreenImageVariant?,
 )
 
-/** 会话范围准备器；仅有owner的普通可靠Archive变体保持活跃共享，无空闲缓存。 */
+/** 会话范围准备器；仅有owner的普通受控图片变体保持活跃共享，无空闲缓存。 */
 internal class ReaderImageResources(
     directory: Path,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
@@ -92,13 +94,21 @@ internal class ReaderImageResources(
     private val completionJobs = MutableStateFlow<Set<Job>>(emptySet())
     private val cache = ReaderImageDiskCache(directory, files, policy)
     private val ownership = ReaderImageOwnership(policy.maxEstimatedPixelBytes)
-    private val encodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
+    private val archiveEncodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
+    /** 同资源实例普通data URI retained及在途原字节总额；不含至多一个256KiB头部探测暂存。 */
+    private val inlineEncodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
+    /** 聚合encoded额度拒绝后的头部探测串行化，不占解码许可、像素预算或Archive账本。 */
+    private val inlineHeaderProbePermit = Semaphore(1)
 
     val archiveImageByteLimit: Long get() = policy.maxImageBytes.toLong()
 
     val imageUsage: ReaderImageOwnershipUsage get() = ownership.usage
 
-    internal val encodedImageBytes: Long get() = encodedBudget.usedBytes
+    /** 保持 Archive 原字节及读取预留的既有统计口径。 */
+    internal val encodedImageBytes: Long get() = archiveEncodedBudget.usedBytes
+
+    /** 受控 inline 留存载荷；不含 URI 文本或载荷转换的瞬时分配。 */
+    internal val inlineEncodedImageBytes: Long get() = inlineEncodedBudget.usedBytes
 
     fun imageLease(kind: ReaderImageOwnerKind): ReaderImageOwnership.Lease = ownership.lease(kind)
 
@@ -199,6 +209,7 @@ internal class ReaderImageResources(
             }
         }
         val prepared = prepareDisplaySources(usages, metadata, owner, readArchive)
+        for (source in prepared) source.intrinsicMetadata?.let { metadata[it.sourceKey] = it }
         var delivered = false
         try {
             val originals = linkedMapOf<String, ImageBitmap>()
@@ -273,6 +284,9 @@ internal class ReaderImageResources(
         val facts = metadata[reference.key]
         val intrinsic = facts?.takeIf { it.entryExists == true && it.headerReadable == true }?.intrinsicSize
             ?.takeIf { it.width > 0 && it.height > 0 }
+        if (reference is EpubImageReference.Inline && owner != null && planImageDecode != null) {
+            return prepareInlineDisplaySource(key, keys, usages, owner)
+        }
         if (reference !is EpubImageReference.Archive || intrinsic == null) {
             return DisplaySource(keys, image(reference, readArchive), null)
         }
@@ -301,6 +315,75 @@ internal class ReaderImageResources(
             return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, encoded, intrinsic, original))
                 .also { delivered = true }
         } finally { if (!delivered) encoded?.close() }
+    }
+
+    /** 正文data URI没有Archive头元数据；用无分配bounds计划取得几何，再交给同一像素账本。 */
+    private suspend fun prepareInlineDisplaySource(
+        key: String,
+        keys: List<String>,
+        usages: List<ReaderImageUsage>,
+        owner: ReaderImageOwnership.Lease,
+    ): DisplaySource {
+        val encoded = when (val read = readEncodedInline(key)) {
+            is InlineEncodedRead.Accepted -> read.hold
+            is InlineEncodedRead.BudgetRejected -> {
+                val context = currentCoroutineContext()
+                val intrinsic = inlineHeaderProbePermit.withPermit {
+                    context.ensureActive()
+                    read.image.readIntrinsicSize { context.ensureActive() }.also { context.ensureActive() }
+                } ?: return DisplaySource(keys, null, null)
+                return DisplaySource(keys, null, null,
+                    EpubImageMetadata(key, entryExists = null, headerReadable = true, intrinsicSize = intrinsic))
+            }
+            InlineEncodedRead.Invalid -> return DisplaySource(keys, null, null)
+        }
+        var delivered = false
+        try {
+            val bytes = encoded.bytes ?: return DisplaySource(keys, null, null)
+            val bounds = try {
+                planImageDecode?.invoke(bytes, null)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            } ?: return DisplaySource(keys, null, null)
+            currentCoroutineContext().ensureActive()
+            val request = readerImageDecodeRequest(bounds.sourceSize, null) ?: return DisplaySource(keys, null, null)
+            if (bounds.outputSize != request.outputSize || bounds.peakEstimatedPixelBytes !in 1L..request.peakEstimatedPixelBytes) {
+                return DisplaySource(keys, null, null)
+            }
+            if (usages.none { it.body }) {
+                val bitmap = sharedImage(ImageDecodeKey(key, pixelPlanned = true), owner, encoded,
+                    decodeRequest = request) { pin, task ->
+                    pin?.bytes?.let { decodePlanned(it, null, request, task) }
+                }
+                return DisplaySource(keys, bitmap, null,
+                    EpubImageMetadata(key, entryExists = null, headerReadable = true, intrinsicSize = bounds.sourceSize))
+            }
+            val original = if (usages.any { it.decoration }) {
+                sharedImage(ImageDecodeKey(key, pixelPlanned = true), owner, encoded, decodeRequest = request) { pin, task ->
+                    pin?.bytes?.let { decodePlanned(it, null, request, task) }
+                }
+            } else null
+            return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, encoded, bounds.sourceSize, original),
+                EpubImageMetadata(key, entryExists = null, headerReadable = true, intrinsicSize = bounds.sourceSize))
+                .also { delivered = true }
+        } finally { if (!delivered) encoded.close() }
+    }
+
+    private suspend fun readEncodedInline(reference: String): InlineEncodedRead {
+        currentCoroutineContext().ensureActive()
+        scope.coroutineContext.ensureActive()
+        val image = parseEpubDataImage(reference, policy.maxImageBytes) ?: return InlineEncodedRead.Invalid
+        val hold = inlineEncodedBudget.reserve(image.size.toLong())
+            ?: return InlineEncodedRead.BudgetRejected(image)
+        var delivered = false
+        try {
+            val bytes = image.decode()
+            currentCoroutineContext().ensureActive()
+            if (bytes.size != image.size || !hold.accept(bytes)) return InlineEncodedRead.Invalid
+            return InlineEncodedRead.Accepted(hold).also { delivered = true }
+        } finally { if (!delivered) hold.close() }
     }
 
     private suspend fun readEncodedArchive(
@@ -344,7 +427,7 @@ internal class ReaderImageResources(
 
     private fun reserveEncodedArchive(size: Long?, byteLimit: Int = policy.maxImageBytes): ReaderEncodedImageBudget.Hold? {
         val reservationSize = size ?: byteLimit.toLong()
-        return if (reservationSize in 1L..byteLimit.toLong()) encodedBudget.reserve(reservationSize) else null
+        return if (reservationSize in 1L..byteLimit.toLong()) archiveEncodedBudget.reserve(reservationSize) else null
     }
 
     private suspend fun prepareFullscreenVariant(
@@ -593,7 +676,17 @@ private data class ImageRequest(
     val retiring: Deferred<ImageBitmap?>? = null,
     val reservation: ReaderEncodedImageBudget.Hold? = null,
 )
-private data class DisplaySource(val keys: List<String>, val bitmap: ImageBitmap?, val body: ReaderDisplayBoxSource?)
+private sealed interface InlineEncodedRead {
+    data class Accepted(val hold: ReaderEncodedImageBudget.Hold) : InlineEncodedRead
+    data class BudgetRejected(val image: ValidatedEpubDataImage) : InlineEncodedRead
+    data object Invalid : InlineEncodedRead
+}
+private data class DisplaySource(
+    val keys: List<String>,
+    val bitmap: ImageBitmap?,
+    val body: ReaderDisplayBoxSource?,
+    val intrinsicMetadata: EpubImageMetadata? = null,
+)
 
 private fun imageReferences(
     chapterPath: String,
