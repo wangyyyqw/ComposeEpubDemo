@@ -988,8 +988,6 @@ data class CssConicGradient(
     override val repeating: Boolean = false
 }
 
-internal fun CssGradient.firstStopColor(): UInt = stops.first().color
-
 /** `background-image` 的图片层；url 与渐变互斥，同一层最多一个。 */
 data class CssBackgroundImage(val url: String? = null, val gradient: CssGradient? = null)
 

@@ -19,7 +19,6 @@ import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
-import dev.composeepub.demo.css.firstStopColor
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
@@ -439,8 +438,7 @@ private class ChapterFlow(
 
         val blockBackground = readerPaintBackground(
             parent.paintBackground,
-            (style.backgroundColor ?: style.backgroundGradient?.firstStopColor())
-                .takeIf { style.visibility == CssVisibility.Visible },
+            style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible },
         )
         val inline = InlineContent(prepared.offset)
         val textStyle = paragraphs.span(
@@ -543,7 +541,7 @@ private class ChapterFlow(
             val previousDecorations = textDecorationLines
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
                 else previousDecorations + style.textDecorationLines
-            val background = style.backgroundColor ?: style.backgroundGradient?.firstStopColor() ?: inheritedBackground
+            val background = style.backgroundColor ?: inheritedBackground
             when {
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
@@ -680,7 +678,7 @@ private class BlockBox(
             style.minHeight == null && style.maxHeight == null,
         readerPaintBackground(
             parent.paintBackground,
-            (style.backgroundColor ?: style.backgroundGradient?.firstStopColor()).takeIf { style.visibility == CssVisibility.Visible },
+            style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible },
         ),
         parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)

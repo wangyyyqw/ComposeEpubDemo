@@ -6,7 +6,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
 
-internal data class ReaderPaintPalette(val background: Color, val text: Color)
+internal data class ReaderPaintPalette(val background: Color, val text: Color, val inkMode: Boolean = false)
+
+internal fun inkForegroundColor(background: Color): Color =
+    if (background.luminance() < .5f) Color.White else Color.Black
 
 /** 与几何样式分开的绘制来源；背景仅描述已经实际绘制的作者色，不注入主题底色。 */
 internal data class ReaderPaintStyle(val color: UInt, val background: UInt?, val explicit: Boolean) {
@@ -33,6 +36,7 @@ internal fun ReaderPaintPalette.textColor(source: ReaderPaintStyle, preserveExpl
     val original = Color(source.color.toInt())
     if (original.alpha == 0f) return original
     val backdrop = source.background?.let { Color(it.toInt()).compositeOver(background) } ?: background
+    if (inkMode) return inkForegroundColor(backdrop)
     val fallback = if (backdrop.luminance() < .35f && text.luminance() >= .35f) Color(0xFFE6E6E6) else text
     if (source.explicit) {
         if (preserveExplicit || original.compositeOver(backdrop).toArgb() != backdrop.toArgb()) return original

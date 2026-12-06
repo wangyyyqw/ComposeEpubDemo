@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -77,5 +78,44 @@ class ReaderAppearanceTest {
         assertFalse(day.surface == night.surface)
         assertEquals(ReaderColorThemes.day.first().palette.background, day.surface)
         assertEquals(ReaderColorThemes.night.first().palette.background, night.surface)
+    }
+
+    @Test
+    fun `墨水屏派生黑白绘制调色板但关闭后恢复独立保存的自定义主题`() {
+        val custom = ReaderAppearance().saveCustom(
+            ReaderColorTheme("custom:paper", "自定义纸色", 0xFFFDF2E3u, 0xFF223344u), false,
+        )
+        val ink = ReaderPreferences(appearance = custom, inkMode = true)
+        assertEquals(custom, ink.appearance)
+        assertEquals(Color.White, ink.readerPalette(false).background)
+        assertEquals(Color.Black, ink.readerPalette(false).text)
+        assertTrue(ink.readerPalette(false).inkMode)
+
+        val restored = ink.copy(inkMode = false)
+        assertEquals(custom, restored.appearance)
+        assertEquals(custom.resolve(false).palette, restored.readerPalette(false))
+        assertFalse(restored.readerPalette(false).inkMode)
+        assertEquals(ink.readerStyle(), restored.readerStyle())
+    }
+
+    @Test
+    fun `墨水屏冻结外观变更且关闭后恢复主题编辑`() {
+        val first = ReaderAppearance().select("sepia", false)
+        val second = first.select("pink", false)
+        val ink = ReaderPreferences(appearance = first, inkMode = true)
+        assertEquals(ink, ink.withReaderAppearance(second))
+        assertEquals(second, ink.copy(inkMode = false).withReaderAppearance(second).appearance)
+        assertEquals(first, ink.appearance)
+
+        assertEquals(Color.White, ReaderInkColorScheme.surface)
+        assertEquals(Color.Black, ReaderInkColorScheme.onSurface)
+        assertEquals(Color.Black, ReaderInkColorScheme.primary)
+        assertEquals(Color.White, ReaderInkColorScheme.onPrimary)
+        assertEquals(Color.Black, ReaderInkColorScheme.outlineVariant)
+        assertEquals(Color.White, ReaderInkColorScheme.surfaceContainerLowest)
+        assertEquals(Color.White, ReaderInkColorScheme.surfaceContainerLow)
+        assertEquals(Color.White, ReaderInkColorScheme.surfaceContainer)
+        assertEquals(Color.White, ReaderInkColorScheme.surfaceContainerHigh)
+        assertEquals(Color.White, ReaderInkColorScheme.surfaceContainerHighest)
     }
 }

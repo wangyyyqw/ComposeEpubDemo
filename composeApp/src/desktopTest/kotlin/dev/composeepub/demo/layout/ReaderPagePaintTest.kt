@@ -141,6 +141,90 @@ class ReaderPagePaintTest {
         assertFalse(source.explicit)
     }
 
+    @Test
+    fun `墨水屏文字按实际底色覆盖作者颜色并保留全透明文字`() {
+        val ink = ReaderPaintPalette(Color.White, Color.Black, inkMode = true)
+        val red = ReaderPaintStyle(0xFFFF0000u, 0xFFFFFFFFu, explicit = true)
+        val redOnDark = red.copy(background = 0xFF101010u)
+        val transparent = ReaderPaintStyle(0x00FF0000u, 0xFF000000u, explicit = true)
+
+        assertEquals(Color.Black, ink.textColor(red, preserveExplicit = true))
+        assertEquals(Color.White, ink.textColor(redOnDark, preserveExplicit = true))
+        assertEquals(0f, ink.textColor(transparent, preserveExplicit = true).alpha)
+    }
+
+    @Test
+    fun `墨水屏仅压正文文字且保留作者彩色整页背景`() {
+        val page = pages(chapter("body { background: #336699 }", paragraph(span("color: red", "A")))).single()
+        val ink = ReaderPaintPalette(Color.White, Color.Black, inkMode = true)
+        val inkPaint = prepareReaderPagePaint(page, ink)
+        val image = paint(page, inkPaint)
+
+        assertEquals(Color(0xFF336699), page.authorPageBackground)
+        assertSame(ink, inkPaint.palette)
+        assertGeometry(page.textSlices.single().layout, inkPaint.layoutFor(page.textSlices.single().layout))
+        assertTrue(inkPaint.layoutFor(page.textSlices.single().layout).layoutInput.text.spanStyles
+            .any { it.item.color == Color.Black || it.item.color == Color.White })
+        assertEquals(Color(0xFF336699).toArgb(), image.getRGB(0, 0))
+    }
+
+    @Test
+    fun `墨水屏不以块或表格渐变首色推断正文底色并精确重绘`() {
+        val gradient = "linear-gradient(to right, #000000, #ffffff)"
+        val cases = listOf(
+            "p { background: $gradient }" to
+                paragraph(span("color: red", "A")),
+            "" to paragraph(span("color: red; background: $gradient", "A")),
+            "table { border-spacing: 0 }" to oneCellTable(
+                EpubElement("div", emptyMap(), listOf(
+                    EpubElement("p", mapOf("style" to "background: $gradient"), listOf(span("color: red", "A"))),
+                )),
+            ),
+            "table { border-spacing: 0 }" to oneCellTable(
+                paragraph(span("color: red; background: $gradient", "A")),
+            ),
+            "table { border-spacing: 0 }" to oneCellTable(
+                paragraph(span("color: red", "A")), "background: $gradient",
+            ),
+        )
+        val ink = ReaderPaintPalette(Color.White, Color.Black, inkMode = true)
+        for ((css, node) in cases) {
+            val page = pages(chapter(css, node)).single()
+            val original = page.textSlices.single().layout
+            val annotation = original.layoutInput.text
+                .getStringAnnotations(ReaderPaintAnnotation, 0, original.layoutInput.text.length).single()
+            val source = ReaderPaintStyle.decode(annotation.item)
+            val painted = prepareReaderPagePaint(page, ink)
+            val text = painted.layoutFor(original).layoutInput.text
+            val actualColor = text.spanStyles
+                .filter { it.start == annotation.start && it.end == annotation.end }
+                .last().item.color
+
+            assertNull(source.background)
+            assertEquals(Color.Black, actualColor)
+        }
+    }
+
+    @Test
+    fun `墨水屏表格文字按单元格纯色底色选择黑白`() {
+        val page = pages(chapter(
+            "table { border-spacing: 0 }",
+            oneCellTable(EpubElement("div", emptyMap(), listOf(paragraph(EpubText("A")))), "background-color: #000000"),
+        )).single()
+        val original = page.textSlices.single().layout
+        val annotation = original.layoutInput.text
+            .getStringAnnotations(ReaderPaintAnnotation, 0, original.layoutInput.text.length).single()
+        val source = ReaderPaintStyle.decode(annotation.item)
+        val painted = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, inkMode = true))
+        val text = painted.layoutFor(original).layoutInput.text
+        val actualColor = text.spanStyles
+            .filter { it.start == annotation.start && it.end == annotation.end }
+            .last().item.color
+
+        assertEquals(0xFF000000u, source.background)
+        assertEquals(Color.White, actualColor)
+    }
+
     private fun assertGeometry(original: TextLayoutResult, painted: TextLayoutResult) {
         val a = original.layoutInput
         val b = painted.layoutInput
@@ -178,6 +262,12 @@ class ReaderPagePaintTest {
 
     private fun paragraph(vararg children: EpubNode) = EpubElement("p", emptyMap(), children.toList())
     private fun span(style: String, text: String) = EpubElement("span", mapOf("style" to style), listOf(EpubText(text)))
+    private fun oneCellTable(content: EpubElement, style: String? = null): EpubElement {
+        val attributes = style?.let { mapOf("style" to it) } ?: emptyMap()
+        return EpubElement("table", emptyMap(), listOf(EpubElement("tr", emptyMap(), listOf(
+            EpubElement("td", attributes, listOf(content)),
+        ))))
+    }
 
     private fun paint(page: ReaderPage, paint: ReaderPagePaint): BufferedImage =
         Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->

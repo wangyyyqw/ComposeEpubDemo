@@ -60,7 +60,7 @@ internal fun ReaderSettingsPanel(
             ReaderSettingsSection.Typography -> ReaderTypographySettings(draft, { draft = it }, commit, enabled)
             ReaderSettingsSection.Controls -> ReaderControlSettings(draft, { draft = it; onChange(it) }, enabled)
             ReaderSettingsSection.Theme -> ReaderAppearancePanel(draft.appearance,
-                { draft = draft.copy(appearance = it); onChange(draft) }, enabled)
+                { val next = draft.withReaderAppearance(it); draft = next; onChange(next) }, enabled, inkMode = draft.inkMode)
         }
     }
 }
@@ -91,6 +91,8 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     }, enabled = enabled) { Text("恢复默认点击区域") }
     ReaderPreferenceToggle("无动画翻页", draft.noAnimationPageTurn, enabled,
         { change(draft.copy(noAnimationPageTurn = it)) }, "拖动仍跟手，松手直接切页")
+    ReaderPreferenceToggle("墨水屏模式", draft.inkMode, enabled,
+        { change(draft.copy(inkMode = it)) }, "正文文字采用黑白高对比，书籍背景与图像保留原色，并关闭翻页动画")
     ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
         { change(draft.copy(keepScreenOn = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
     ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,

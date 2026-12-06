@@ -30,30 +30,39 @@ import androidx.compose.ui.unit.dp
 
 /** 草稿只在确认时提交；保存失败沿用设置面板的已发布值和显式错误。 */
 @Composable
-internal fun ReaderAppearancePanel(appearance: ReaderAppearance, onChange: (ReaderAppearance) -> Unit, enabled: Boolean) {
+internal fun ReaderAppearancePanel(
+    appearance: ReaderAppearance,
+    onChange: (ReaderAppearance) -> Unit,
+    enabled: Boolean,
+    inkMode: Boolean = false,
+) {
     val systemDark = isSystemInDarkTheme()
     val current = appearance.resolve(systemDark)
+    val controlsEnabled = enabled && !inkMode
     var editing by remember { mutableStateOf<ReaderColorTheme?>(null) }
     var textOnly by remember { mutableStateOf(false) }
     Text("阅读配色", style = MaterialTheme.typography.titleSmall)
+    if (inkMode) {
+        Text("墨水屏模式下固定黑白，关闭后恢复原配色。", style = MaterialTheme.typography.bodySmall)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((mode, label) in listOf(ReaderColorMode.System to "跟随系统", ReaderColorMode.Light to "日间", ReaderColorMode.Dark to "夜间")) {
-            FilterChip(appearance.mode == mode, { onChange(appearance.copy(mode = mode)) }, { Text(label) }, enabled = enabled)
+            FilterChip(appearance.mode == mode, { onChange(appearance.copy(mode = mode)) }, { Text(label) }, enabled = controlsEnabled)
         }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (theme in if (current.isDark) ReaderColorThemes.night else ReaderColorThemes.day) {
-            FilterChip(current.id == theme.id, { onChange(appearance.select(theme.id, systemDark)) }, { Text(theme.name) }, enabled = enabled)
+            FilterChip(current.id == theme.id, { onChange(appearance.select(theme.id, systemDark)) }, { Text(theme.name) }, enabled = controlsEnabled)
         }
     }
     Row {
-        TextButton({ textOnly = true; editing = current.asEditable() }, enabled = enabled) { Text("正文颜色") }
-        TextButton({ textOnly = false; editing = current.copy(id = newReaderThemeId(), name = "自定义") }, enabled = enabled) { Text("新增主题") }
+        TextButton({ textOnly = true; editing = current.asEditable() }, enabled = controlsEnabled) { Text("正文颜色") }
+        TextButton({ textOnly = false; editing = current.copy(id = newReaderThemeId(), name = "自定义") }, enabled = controlsEnabled) { Text("新增主题") }
     }
-    ReaderCustomThemeRows(appearance, enabled, { onChange(appearance.select(it.id, systemDark)) },
+    ReaderCustomThemeRows(appearance, controlsEnabled, { onChange(appearance.select(it.id, systemDark)) },
         { textOnly = false; editing = it }, { onChange(appearance.deleteCustom(it.id, systemDark)) })
-    TextButton({ onChange(appearance.select("white", systemDark).copy(mode = ReaderColorMode.Light)) }, enabled = enabled) { Text("恢复默认配色") }
-    editing?.let { theme -> ReaderThemeDialog(theme, textOnly, { editing = null }) {
+    TextButton({ onChange(appearance.select("white", systemDark).copy(mode = ReaderColorMode.Light)) }, enabled = controlsEnabled) { Text("恢复默认配色") }
+    if (!inkMode) editing?.let { theme -> ReaderThemeDialog(theme, textOnly, { editing = null }) {
         onChange(appearance.saveCustom(it, systemDark)); editing = null
     } }
 }
@@ -103,11 +112,34 @@ internal fun parseReaderRgb(value: String): UInt? = value.removePrefix("#").take
 private fun UInt.rgb(): String = (this and 0xFFFFFFu).toString(16).padStart(6, '0')
 private fun ReaderColorTheme.asEditable(): ReaderColorTheme = if (id.startsWith("custom:")) this else copy(id = newReaderThemeId(), name = "自定义")
 
-/** 只包裹阅读区域，书架保留宿主原有色系；不触及分页或位置状态。 */
+internal val ReaderInkColorScheme: ColorScheme = lightColorScheme(
+    primary = Color.Black, onPrimary = Color.White,
+    primaryContainer = Color.White, onPrimaryContainer = Color.Black,
+    secondary = Color.Black, onSecondary = Color.White,
+    secondaryContainer = Color.White, onSecondaryContainer = Color.Black,
+    tertiary = Color.Black, onTertiary = Color.White,
+    tertiaryContainer = Color.White, onTertiaryContainer = Color.Black,
+    error = Color.Black, onError = Color.White,
+    errorContainer = Color.White, onErrorContainer = Color.Black,
+    background = Color.White, onBackground = Color.Black,
+    surface = Color.White, onSurface = Color.Black, surfaceTint = Color.Transparent,
+    surfaceVariant = Color.White, onSurfaceVariant = Color.Black,
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color.White,
+    outline = Color.Black, outlineVariant = Color.Black,
+)
+
+/** 阅读页及其控件随墨水模式切换黑白主题，不改持久化的正文配色。 */
 @Composable
-internal fun ReaderAppearanceTheme(appearance: ReaderAppearance, content: @Composable () -> Unit) {
+internal fun ReaderAppearanceTheme(
+    appearance: ReaderAppearance,
+    inkMode: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val theme = appearance.resolve(isSystemInDarkTheme())
-    MaterialTheme(colorScheme = remember(theme) { theme.materialColors() }, content = content)
+    val colors = remember(theme, inkMode) { if (inkMode) ReaderInkColorScheme else theme.materialColors() }
+    MaterialTheme(colorScheme = colors, content = content)
 }
 
 internal fun ReaderColorTheme.materialColors(): ColorScheme {

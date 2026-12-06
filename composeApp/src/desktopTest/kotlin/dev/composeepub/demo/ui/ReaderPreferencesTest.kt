@@ -250,6 +250,37 @@ class ReaderPreferencesTest {
     }
 
     @Test
+    fun `墨水屏偏好兼容缺失属性的v1并完整往返`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        val legacy = preferencesXml()
+        FileSystem.SYSTEM.write(path) { writeUtf8(legacy) }
+        val old = ReaderPreferencesStore(directory).load()
+        assertNull(old.error)
+        assertFalse(old.preferences.inkMode)
+        assertEquals(legacy, FileSystem.SYSTEM.read(path) { readUtf8() })
+
+        val selected = old.preferences.copy(inkMode = true)
+        val store = ReaderPreferencesStore(directory)
+        store.save(selected)
+        assertEquals(ReaderPreferencesSnapshot(selected), store.load())
+        assertEquals(ReaderPreferencesSnapshot(selected), ReaderPreferencesStore(directory).load())
+        val xml = FileSystem.SYSTEM.read(path) { readUtf8() }
+        assertTrue(xml.contains("version=\"1\""))
+        assertTrue(xml.contains("ink-mode=\"true\""))
+    }
+
+    @Test
+    fun `墨水屏非法布尔值保留原文件并返回默认偏好`() = withDirectory { directory ->
+        val xml = preferencesXml().replace("/>", " ink-mode=\"yes\"/>")
+        val path = directory / "reader-preferences.xml"
+        FileSystem.SYSTEM.write(path) { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertEquals(ReaderPreferences(), snapshot.preferences)
+        assertNotNull(snapshot.error)
+        assertEquals(xml, FileSystem.SYSTEM.read(path) { readUtf8() })
+    }
+
+    @Test
     fun `旧v1缺少四角配置读取默认值且不静默改写原文件`() = withDirectory { directory ->
         val xml = preferencesXml()
         FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }

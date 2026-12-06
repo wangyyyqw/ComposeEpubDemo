@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -128,7 +129,7 @@ internal fun ReaderPaper(
     val paperModifier = modifier.onSizeChanged { paperSize = it }
         .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, preferences.tapZones,
             tapHandler) { menuCallback.value() }
-    val palette = preferences.appearance.resolve(isSystemInDarkTheme()).palette
+    val palette = preferences.readerPalette(isSystemInDarkTheme())
     PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins,
         preferences.showDeviceStatus,
         visiblePopup, footnotes::dismiss)
@@ -151,7 +152,12 @@ private fun PaperContent(
         modifier.fillMaxSize().background(palette.background),
     ) {
         ReaderPageCanvas(reader, turn, inset, palette)
-        ReaderStatus(reader, turn)
+        if (palette.inkMode) {
+            MaterialTheme(colorScheme = lightColorScheme(
+                background = Color.White, surface = Color.White,
+                onBackground = Color.Black, onSurface = Color.Black, onSurfaceVariant = Color.Black,
+            )) { ReaderStatus(reader, turn) }
+        } else ReaderStatus(reader, turn)
         ReaderCornerOverlay(reader, cornerInfo, palette, margins, showDeviceStatus)
         footnotePopup?.let { popup ->
             popup.resolved.footnote?.let { footnote -> ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote) }
@@ -182,7 +188,10 @@ private fun BoxScope.ReaderCornerOverlay(
                 .padding(start = margins.left.dp, end = margins.right.dp)
                 .padding(bottom = margins.bottom.dp).height(ReaderFooterHeightCssPx.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (showDeviceStatus) ReaderDeviceStatusLine(rememberReaderDeviceStatus(), palette.text.copy(alpha = .66f))
+            if (showDeviceStatus) ReaderDeviceStatusLine(
+                rememberReaderDeviceStatus(),
+                if (palette.inkMode) palette.text else palette.text.copy(alpha = .66f),
+            )
             ReaderCornerRow(reader.paperCornerValue(cornerInfo.bottomLeft), reader.paperCornerValue(cornerInfo.bottomRight),
                 palette, Modifier.weight(1f).padding(start = if (showDeviceStatus) 8.dp else 0.dp))
         }
@@ -207,7 +216,7 @@ private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderP
     Text(
         value,
         modifier,
-        color = palette.text.copy(alpha = 0.66f),
+        color = if (palette.inkMode) palette.text else palette.text.copy(alpha = 0.66f),
         style = MaterialTheme.typography.labelSmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

@@ -21,6 +21,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
@@ -129,6 +131,21 @@ class GalleryPaginationTest {
                 assertEquals(1, missingFetches)
             }
         }
+    }
+
+    @Test
+    fun `墨水屏只重绘当前绘制的画廊首帧`() = withGalleryBook(
+        "<div class='duokan-image-gallery'><div class='duokan-image-gallery-cell'><p style='color:red'>首帧</p></div>" +
+            "<div class='duokan-image-gallery-cell'><p style='color:red'>后续帧</p></div></div>",
+    ) { chapter ->
+        val page = paginateChapter(chapter, styleChapter(chapter), 120, 120, measurer).single()
+        val gallery = page.galleries.single()
+        val first = gallery.frames.first().pages.single().textSlices.single().layout
+        val unselected = gallery.frames[1].pages.single().textSlices.single().layout
+        val inkPaint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, inkMode = true))
+
+        assertNotSame(first, inkPaint.layoutFor(first))
+        assertSame(unselected, inkPaint.layoutFor(unselected))
     }
 
     @Test

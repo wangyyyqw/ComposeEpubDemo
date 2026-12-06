@@ -75,6 +75,7 @@ internal data class ReaderPreferences(
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
     val showDeviceStatus: Boolean = true,
     val noAnimationPageTurn: Boolean = false,
+    val inkMode: Boolean = false,
 ) {
     val isFullScreenTapNext: Boolean get() = tapZones?.isFullScreenNext ?: fullScreenTapNext
 
@@ -103,6 +104,10 @@ internal data class ReaderPreferences(
         fullScreenTapNext = zones.isFullScreenNext,
         tapZones = zones,
     )
+
+    /** 墨水屏开启时冻结阅读配色；关闭后才接受主题编辑结果。 */
+    fun withReaderAppearance(next: ReaderAppearance): ReaderPreferences =
+        if (inkMode) this else copy(appearance = next)
 }
 
 private fun Float.requireWithin(range: ClosedFloatingPointRange<Float>, label: String) {

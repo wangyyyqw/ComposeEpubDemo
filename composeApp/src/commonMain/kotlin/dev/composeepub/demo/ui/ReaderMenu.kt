@@ -98,13 +98,13 @@ internal fun ReadingScreenWithMenu(
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
     bookmarks: ReaderBookmarkController? = null,
     search: ReaderSearchController? = null,
-) = ReaderAppearanceTheme(settings.preferences.appearance) {
-    val turn = rememberReaderPageTurn(reader, settings.preferences.noAnimationPageTurn)
+) = ReaderAppearanceTheme(settings.preferences.appearance, settings.preferences.inkMode) {
+    val turn = rememberReaderPageTurn(reader, settings.preferences.noAnimationPageTurn || settings.preferences.inkMode)
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
     val focus = remember(reader) { FocusRequester() }
     val actions = menuActions(reader, menu, turn, leave, search)
     val appearance = settings.preferences.appearance.resolve(isSystemInDarkTheme())
-    ReaderSystemBars(menu.layer != ReaderMenuLayer.Reading, darkIcons = !appearance.isDark)
+    ReaderSystemBars(menu.layer != ReaderMenuLayer.Reading, darkIcons = settings.preferences.inkMode || !appearance.isDark)
     onBack?.invoke(true, actions.back)
     LaunchedEffect(reader.navigationVersion) { turn.reset() }
     LaunchedEffect(reader.navigationState, menu.navigationPending) { menu.settleNavigation(reader.navigationState) }
@@ -113,7 +113,8 @@ internal fun ReadingScreenWithMenu(
         if (menu.layer != ReaderMenuLayer.Search) search?.dismiss()
     }
     Box(
-        Modifier.fillMaxSize().background(appearance.palette.background).windowInsetsPadding(readerStableInsets())
+        Modifier.fillMaxSize().background(if (settings.preferences.inkMode) Color.White else appearance.palette.background)
+            .windowInsetsPadding(readerStableInsets())
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) { actions.back(); true }
@@ -162,7 +163,7 @@ private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: Re
     if (menu.layer != ReaderMenuLayer.Reading) {
         Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() },
             indication = null, onClick = actions.back).semantics { contentDescription = "关闭阅读菜单" })
-        MaterialTheme(colorScheme = ReaderMenuColors) {
+        MaterialTheme(colorScheme = if (settings.preferences.inkMode) ReaderInkColorScheme else ReaderMenuColors) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 if (menu.layer == ReaderMenuLayer.Menu) {
                     MenuControls(reader, menu, actions, settings,
@@ -170,7 +171,7 @@ private fun ReaderMenu(reader: ReaderSession, menu: ReaderMenuState, actions: Re
                             .heightIn(min = (maxHeight * .25f).coerceIn(192.dp, 280.dp).coerceAtMost(maxHeight), max = maxHeight),
                         bookmarks, search)
                 } else Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.75f).imePadding(),
-                    color = Color.White, tonalElevation = 0.dp) {
+                    color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     when (menu.layer) {
                         ReaderMenuLayer.Contents -> ReaderContents(reader, menu, actions, bookmarks != null)
                         ReaderMenuLayer.Settings -> ReaderSettings(settings, menu.settingsSection, actions.back)
@@ -196,9 +197,11 @@ private fun MenuHeader(reader: ReaderSession, actions: ReaderMenuActions, menu: 
         Text(reader.title, Modifier.weight(1f).padding(end = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium)
         ReaderMenuIcon(if (dark) ReaderMenuIcons.Sun else ReaderMenuIcons.Moon,
-            if (dark) "切换日间" else "切换夜间", {
-                settings.onChange(settings.preferences.copy(appearance = settings.preferences.appearance.toggleNight(systemDark)))
-            }, enabled = !settings.saving)
+            if (settings.preferences.inkMode) "墨水屏模式固定黑白" else if (dark) "切换日间" else "切换夜间", {
+                settings.onChange(settings.preferences.withReaderAppearance(
+                    settings.preferences.appearance.toggleNight(systemDark),
+                ))
+            }, enabled = !settings.saving && !settings.preferences.inkMode)
         ReaderMenuIcon(if (marked) ReaderMenuIcons.BookmarkAdded else ReaderMenuIcons.Bookmark,
             if (marked) "取消本页书签" else "添加本页书签", { bookmarks?.toggleCurrentPage() },
             enabled = bookmarks?.canToggle == true, active = marked)
@@ -211,7 +214,7 @@ private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: 
     settings: ReaderSettingsUi, modifier: Modifier,
     bookmarks: ReaderBookmarkController?, search: ReaderSearchController?) {
     Surface(modifier.fillMaxWidth().blockPanelTaps().semantics { paneTitle = "阅读菜单" },
-        color = Color.White, tonalElevation = 0.dp) {
+        color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
         Column(verticalArrangement = Arrangement.SpaceBetween) {
             MenuHeader(reader, actions, menu, settings, bookmarks, search)
             HorizontalDivider()
@@ -239,6 +242,7 @@ private fun MenuControls(reader: ReaderSession, menu: ReaderMenuState, actions: 
 private fun MenuProgress(reader: ReaderSession, menu: ReaderMenuState, actions: ReaderMenuActions) {
     val percent = reader.readingPercent.takeIf { it.isValidReadingPercent() }
     val value = (menu.seekPreview ?: percent ?: 0.0).toFloat()
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         ReaderMenuIcon(ReaderMenuIcons.PreviousChapter, "上一章",
             { actions.navigate(ReaderNavigationTarget.Chapter(reader.currentChapterIndex - 1)) }, reader.currentChapterIndex > 0)
@@ -249,11 +253,14 @@ private fun MenuProgress(reader: ReaderSession, menu: ReaderMenuState, actions: 
                 contentDescription = "全书阅读进度"
                 stateDescription = readerProgressLabel(menu.seekPreview ?: percent) ?: "进度暂不可用"
             },
-            thumb = { Box(Modifier.size(18.dp).background(if (percent != null) MenuBlue else Color.Gray, CircleShape)) },
+            thumb = { Box(Modifier.size(18.dp).background(
+                if (percent != null) colors.primary else colors.outlineVariant,
+                CircleShape,
+            )) },
             track = {
                 Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                    drawLine(Color(0xFFE5E5EB), Offset(0f, center.y), Offset(size.width, center.y), size.height, StrokeCap.Round)
-                    if (value > 0f) drawLine(MenuBlue, Offset(0f, center.y), Offset(size.width * value, center.y), size.height, StrokeCap.Round)
+                    drawLine(colors.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), size.height, StrokeCap.Round)
+                    if (value > 0f) drawLine(colors.primary, Offset(0f, center.y), Offset(size.width * value, center.y), size.height, StrokeCap.Round)
                 }
             })
         ReaderMenuIcon(ReaderMenuIcons.NextChapter, "下一章",
@@ -266,7 +273,7 @@ private fun ReaderMenuIcon(icon: ImageVector, label: String, action: () -> Unit,
     IconButton(onClick = action, enabled = enabled, modifier = Modifier.size(48.dp)) {
         Icon(icon, label, Modifier.size(23.dp), tint = when {
             !enabled -> Color(0xFFB5B5B5)
-            active -> MenuBlue
+            active -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurface
         })
     }

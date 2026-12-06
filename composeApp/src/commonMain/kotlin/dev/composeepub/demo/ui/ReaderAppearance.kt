@@ -98,4 +98,9 @@ internal data class ReaderAppearance(
     }
 }
 
+/** 墨水屏仅派生阅读绘制调色板；已选主题仍原样保存在偏好中。 */
+internal fun ReaderPreferences.readerPalette(systemDark: Boolean): ReaderPaintPalette =
+    if (inkMode) ReaderPaintPalette(Color.White, Color.Black, inkMode = true)
+    else appearance.resolve(systemDark).palette
+
 internal fun newReaderThemeId(): String = "custom:${Random.nextLong().toULong().toString(16)}"
