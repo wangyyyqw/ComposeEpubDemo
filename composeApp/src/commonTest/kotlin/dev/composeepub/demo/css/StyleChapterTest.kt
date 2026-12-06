@@ -12,6 +12,46 @@ import kotlin.test.assertNull
 
 class StyleChapterTest {
     @Test
+    fun `兼容对齐值沿用声明级联继承和无效值丢弃`() {
+        val cases = listOf(
+            "-webkit-center" to CssTextAlign.Center, "-webkit-left" to CssTextAlign.Left,
+            "-webkit-right" to CssTextAlign.Right, "-webkit-auto" to CssTextAlign.Start, "auto" to CssTextAlign.Start,
+        )
+        for ((value, expected) in cases) {
+            val previous = if (expected == CssTextAlign.Left) CssTextAlign.Right else CssTextAlign.Left
+            val old = previous.name.lowercase()
+            val declarations = listOf(
+                "text-align: $old; text-align: $value" to expected,
+                "text-align: $old; TEXT-ALIGN: \t${value.uppercase()}\n" to expected,
+                "text-align: $value; text-align: $old" to previous,
+                "text-align: $old !important; text-align: $value !important; text-align: $old" to expected,
+                "text-align: $value !important; text-align: $old !important" to previous,
+                "text-align: $old; text-align: $value; text-align: -webkit-justify !important; text-align: center right" to expected,
+                "text-align: $old; text-align: -webkit-unknown !important" to previous,
+            )
+            val chapter = chapter(
+                "body { text-align: $old }" + declarations.mapIndexed { index, (css, _) ->
+                    ".case$index { $css }"
+                }.joinToString(""),
+                *declarations.mapIndexed { index, _ ->
+                    node("p", node("span", EpubText("继承")),
+                        node("span", EpubText("显式继承"), attributes = mapOf("style" to "text-align: $old; text-align: inherit")),
+                        attributes = mapOf("class" to "case$index"))
+                }.toTypedArray(),
+            )
+            for (root in listOf(styleChapter(chapter), prepareChapterStyles(chapter, readerStyle = CssReaderStyle()).root)) {
+                val body = root.element(0)
+                declarations.forEachIndexed { index, (_, alignment) ->
+                    val paragraph = body.element(index)
+                    assertEquals(alignment, paragraph.style.textAlign, "$value / $index")
+                    assertEquals(alignment, paragraph.element(0).style.textAlign)
+                    assertEquals(alignment, paragraph.element(1).style.textAlign)
+                }
+            }
+        }
+    }
+
+    @Test
     fun cascadeUsesOriginSpecificityOrderAndValidValues() {
         val chapter = chapter(
             """

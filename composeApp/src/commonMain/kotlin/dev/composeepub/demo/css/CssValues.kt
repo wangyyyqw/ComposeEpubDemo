@@ -797,11 +797,11 @@ internal fun cssWhiteSpace(value: String): CssWhiteSpace? = when (value) {
 }
 
 internal fun cssTextAlign(value: String): CssTextAlign? = when (value) {
-    "start" -> CssTextAlign.Start
+    "start", "-webkit-auto", "auto" -> CssTextAlign.Start
     "end" -> CssTextAlign.End
-    "left" -> CssTextAlign.Left
-    "right" -> CssTextAlign.Right
-    "center" -> CssTextAlign.Center
+    "left", "-webkit-left" -> CssTextAlign.Left
+    "right", "-webkit-right" -> CssTextAlign.Right
+    "center", "-webkit-center" -> CssTextAlign.Center
     "justify" -> CssTextAlign.Justify
     else -> null
 }

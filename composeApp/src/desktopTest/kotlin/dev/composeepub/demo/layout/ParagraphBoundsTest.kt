@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
@@ -11,9 +12,11 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -67,6 +70,32 @@ class ParagraphBoundsTest {
     }
 
     @Test
+    fun `真实EPUB兼容对齐与标准值保持分页几何命中和CFI一致`() {
+        val cases = listOf(
+            "-webkit-center" to "center", "-webkit-left" to "left", "-webkit-right" to "right",
+            "-webkit-auto" to "start", "auto" to "start",
+        )
+        for ((value, standard) in cases) {
+            val previous = if (standard == "left") "right" else "left"
+            val rtl = standard == "start"
+            withAlignedEpub(standard, previous, rtl) { referenceChapter, reference ->
+                withAlignedEpub(value, previous, rtl) { chapter, actual ->
+                    assertTrue(actual.size > 1, value)
+                    assertEquals("ABCD".repeat(14), actual.joinToString("") { it.sourceText })
+                    val first = actual.first().lines.first()
+                    assertEquals(if (rtl) TextDirection.Rtl else TextDirection.Ltr, first.textLayout.layoutInput.style.textDirection)
+                    when (standard) {
+                        "center" -> assertEquals(160f, first.rect.center.x, 0.001f)
+                        "left" -> assertEquals(40f, first.rect.left, 0.001f)
+                        else -> assertEquals(280f, first.rect.right, 0.001f)
+                    }
+                    assertAlignedPages(referenceChapter, reference, chapter, actual)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `硬换行与尾空白不扩大可见行框且空行保留光标位置`() {
         val text = "AB  \n\nCD  "
         val chapter = chapter("p { white-space: pre-wrap; text-align: right }", EpubText(text))
@@ -107,6 +136,51 @@ class ParagraphBoundsTest {
         assertEquals(listOf(emoji), page.boundsForRange(3, 4))
         assertEquals(2, assertNotNull(page.hitTest(emoji.center, ChapterCfiIndex(chapter))).offset)
         assertTextHit(page, line, line.layoutEnd - 1, chapter)
+    }
+
+    private fun withAlignedEpub(
+        value: String, previous: String, rtl: Boolean, test: (EpubChapter, List<ReaderPage>) -> Unit,
+    ) = withEpubBook(progressBookEntries(
+        listOf("<p>ABCD</p>".repeat(14)),
+        "html, body, p { margin: 0; padding: 0 } p { margin-left: 40px; width: 240px; " +
+            "font-family: monospace; font-size: 18px; line-height: 32px; " +
+            "direction: ${if (rtl) "rtl" else "ltr"}; text-align: $previous; text-align: $value }",
+    )) { book ->
+        val chapter = book.loadChapter(0)
+        test(chapter, pages(chapter))
+    }
+
+    private fun assertAlignedPages(
+        referenceChapter: EpubChapter, reference: List<ReaderPage>, chapter: EpubChapter, actual: List<ReaderPage>,
+    ) {
+        assertEquals(reference.size, actual.size)
+        val referenceIndex = ChapterCfiIndex(referenceChapter)
+        val index = ChapterCfiIndex(chapter)
+        for ((before, after) in reference.zip(actual)) {
+            assertEquals(before.sourceText, after.sourceText)
+            assertEquals(before.firstOffset to before.endOffset, after.firstOffset to after.endOffset)
+            assertEquals(before.firstCfi to before.endCfi, after.firstCfi to after.endCfi)
+            assertNotNull(index.resolve(assertNotNull(after.firstCfi)))
+            assertNotNull(index.resolve(assertNotNull(after.endCfi)))
+            assertEquals(before.lines.size, after.lines.size)
+            for ((old, line) in before.lines.zip(after.lines)) {
+                assertEquals(old.rect, line.rect)
+                assertEquals(old.layoutOrigin, line.layoutOrigin)
+                assertEquals(old.firstOffset to old.endOffset, line.firstOffset to line.endOffset)
+                assertEquals(old.firstCfi to old.endCfi, line.firstCfi to line.endCfi)
+                assertEquals(old.sourceRuns, line.sourceRuns)
+                assertMatchesDrawing(after, line)
+            }
+            for (offset in before.firstOffset until before.endOffset) {
+                val rect = before.boundsForRange(offset, offset + 1).single()
+                assertEquals(listOf(rect), after.boundsForRange(offset, offset + 1))
+                val expected = assertNotNull(before.hitTest(rect.center, referenceIndex))
+                val hit = assertNotNull(after.hitTest(rect.center, index))
+                assertEquals(offset, hit.offset)
+                assertEquals(expected, hit)
+                assertNotNull(index.resolve(assertNotNull(hit.cfi)))
+            }
+        }
     }
 
     private fun assertMatchesDrawing(page: ReaderPage, line: ReaderLine) {
