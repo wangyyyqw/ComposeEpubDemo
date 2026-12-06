@@ -38,6 +38,188 @@ import kotlin.test.assertTrue
 /** 经真实书库、EPUB、偏好磁盘和 Picker 入口验证设置保存与阅读生命周期。 */
 class ReaderPickerTest {
     @Test
+    fun `单个TXT确认前只展示章名确认后才转换并入架`() = withPicker { fixture ->
+        val source = writePickerTxt(fixture.directory.parent!!, "确认.txt", "第一章 起点\n正文\n第二章 终点\n末段")
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(source, cleanup = {
+                released++
+                FileSystem.SYSTEM.delete(source)
+            }), "确认.txt"))
+        }
+        awaitPicker { fixture.picker.shelf.txtImportPreview != null }
+
+        val preview = assertNotNull(fixture.picker.shelf.txtImportPreview)
+        assertEquals(listOf("第一章 起点", "第二章 终点"), preview.chapters.titles)
+        assertEquals(2, preview.chapters.chapterCount)
+        assertTrue(fixture.library.books().isEmpty())
+        assertTrue(fixture.picker.shelf.books.isEmpty())
+        assertTrue(FileSystem.SYSTEM.exists(source))
+        assertNull(fixture.picker.shelf.importSummary)
+
+        fixture.picker.confirmTxtPreview()
+        assertTrue(fixture.picker.shelf.txtImportPreview?.confirming == true)
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        val entry = fixture.library.books().single()
+        assertEquals(1, released)
+        assertFalse(FileSystem.SYSTEM.exists(source))
+        val opened = EpubBook.open(fixture.library.bookPath(entry))
+        try {
+            assertEquals(preview.chapters.titles, opened.chapters.map { it.title })
+            assertEquals("OEBPS/chapter00002.xhtml", opened.loadChapter(1).path)
+        } finally {
+            opened.close()
+        }
+    }
+
+    @Test
+    fun `取消TXT预览后书架不变且可靠释放临时选择`() = withPicker { fixture ->
+        val source = writePickerTxt(fixture.directory.parent!!, "取消.txt", "第一章\n正文\n第二章\n末段")
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(source, cleanup = {
+                released++
+                FileSystem.SYSTEM.delete(source)
+            }), "取消.txt"))
+        }
+        awaitPicker { fixture.picker.shelf.txtImportPreview != null }
+        fixture.picker.cancelTxtPreview()
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertTrue(fixture.library.books().isEmpty())
+        assertTrue(fixture.picker.shelf.books.isEmpty())
+        assertFalse(FileSystem.SYSTEM.exists(source))
+        assertEquals(1, released)
+        assertNull(fixture.picker.shelf.txtImportPreview)
+        assertNull(fixture.picker.shelf.importSummary)
+    }
+
+    @Test
+    fun `预览后源TXT变化时拒绝导入并释放临时选择`() = withPicker { fixture ->
+        val source = writePickerTxt(fixture.directory.parent!!, "变更.txt", "第一章 原文\n原正文\n第二章 原文\n末段")
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(source, cleanup = {
+                released++
+                FileSystem.SYSTEM.delete(source)
+            }), "变更.txt"))
+        }
+        awaitPicker { fixture.picker.shelf.txtImportPreview != null }
+        assertEquals(listOf("第一章 原文", "第二章 原文"), fixture.picker.shelf.txtImportPreview?.chapters?.titles)
+        FileSystem.SYSTEM.write(source) { writeUtf8("第一章 已变更\n新正文") }
+
+        fixture.picker.confirmTxtPreview()
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertTrue(fixture.library.books().isEmpty())
+        assertEquals(1, released)
+        assertFalse(FileSystem.SYSTEM.exists(source))
+        assertNull(fixture.picker.shelf.txtImportPreview)
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("预览后 TXT 内容已变化"))
+    }
+
+    @Test
+    fun `宿主关闭预览时取消操作并释放TXT选择`() = withPicker { fixture ->
+        val source = writePickerTxt(fixture.directory.parent!!, "关闭.txt", "第一章\n正文\n第二章\n末段")
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(source, cleanup = {
+                released++
+                FileSystem.SYSTEM.delete(source)
+            }), "关闭.txt"))
+        }
+        awaitPicker { fixture.picker.shelf.txtImportPreview != null }
+        fixture.picker.close()
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertTrue(fixture.library.books().isEmpty())
+        assertFalse(FileSystem.SYSTEM.exists(source))
+        assertEquals(1, released)
+        assertNull(fixture.picker.shelf.txtImportPreview)
+    }
+
+    @Test
+    fun `无效TXT预览失败也释放临时选择`() = withPicker { fixture ->
+        val source = fixture.directory.parent!! / "乱码.txt"
+        FileSystem.SYSTEM.write(source) { write(byteArrayOf(0xc3.toByte(), 0x28)) }
+        var released = 0
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(source, cleanup = {
+                released++
+                FileSystem.SYSTEM.delete(source)
+            }), "乱码.txt"))
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertTrue(fixture.library.books().isEmpty())
+        assertFalse(FileSystem.SYSTEM.exists(source))
+        assertEquals(1, released)
+        val error = assertNotNull(fixture.picker.shelf.error)
+        assertTrue(error.contains("尚未加入书架"))
+        assertTrue(error.contains("重新选择导入"))
+        assertNull(fixture.picker.shelf.txtImportPreview)
+    }
+
+    @Test
+    fun `选择器异常恢复书架状态并提示重试`() = withPicker { fixture ->
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks { error("模拟选择器异常") }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertTrue(fixture.library.books().isEmpty())
+        assertNull(fixture.picker.shelf.txtImportPreview)
+        assertTrue(fixture.picker.shelf.error.orEmpty().contains("尚未加入书架"))
+        assertTrue(fixture.picker.shelf.error.orEmpty().contains("重新选择或重试"))
+    }
+
+    @Test
+    fun `单EPUB与多TXT仍直接沿原导入流程`() = withPicker { fixture ->
+        val directory = fixture.directory.parent!!
+        val epub = writePickerEpub(directory, "原路径.epub", "EPUB 正文")
+        val firstTxt = writePickerTxt(directory, "批量甲.txt", "第一章\n甲正文\n第二章\n甲末段")
+        val secondTxt = writePickerTxt(directory, "批量乙.txt", "第一章\n乙正文\n第二章\n乙末段")
+        fixture.picker.loadLibrary()
+        awaitPicker { fixture.picker.shelf.ready && fixture.picker.shelf.loading == null }
+
+        fixture.picker.importBooks {
+            listOf(PickedBookSelection(PickedBook(epub, cleanup = { FileSystem.SYSTEM.delete(epub) }), "原路径.epub"))
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+        assertNull(fixture.picker.shelf.txtImportPreview)
+        assertEquals(1, fixture.library.books().size)
+
+        fixture.picker.importBooks {
+            listOf(
+                PickedBookSelection(PickedBook(firstTxt, cleanup = { FileSystem.SYSTEM.delete(firstTxt) }), "批量甲.txt"),
+                PickedBookSelection(PickedBook(secondTxt, cleanup = { FileSystem.SYSTEM.delete(secondTxt) }), "批量乙.txt"),
+            )
+        }
+        awaitPicker { fixture.picker.shelf.loading == null }
+
+        assertNull(fixture.picker.shelf.txtImportPreview)
+        assertEquals(3, fixture.library.books().size)
+        assertTrue(fixture.picker.shelf.importSummary.orEmpty().contains("已导入 2 本"))
+    }
+
+    @Test
     fun `批量导入继续处理坏书并统计新增重复且保留重复书阅读位置`() = withPicker { fixture ->
         val directory = fixture.directory.parent!!
         val source = writePickerEpub(directory, "既有书.epub", "既有书正文")

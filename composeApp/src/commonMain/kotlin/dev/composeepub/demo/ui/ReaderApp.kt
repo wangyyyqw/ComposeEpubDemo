@@ -31,11 +31,14 @@ import dev.composeepub.demo.library.BookMetadataException
 import dev.composeepub.demo.library.LibraryStore
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfGroupException
+import dev.composeepub.demo.library.TxtChapterPreview
 import dev.composeepub.demo.library.TxtImportException
 import dev.composeepub.demo.library.convertTxtFile
+import dev.composeepub.demo.library.previewTxtFile
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +116,8 @@ fun ReaderApp(
                         onUpdateMetadata = picker::updateBookMetadata,
                         onRetry = picker::loadLibrary,
                         onCancel = picker::leave,
+                        onConfirmTxtPreview = picker::confirmTxtPreview,
+                        onCancelTxtPreview = picker::cancelTxtPreview,
                         onPreferencesChange = picker::changePreferences,
                     ),
                     onQueryChange = picker::search,
@@ -156,6 +161,7 @@ internal class ReaderPicker(
     private var progressSave: Job? = null
     private var preferencesSave: Job? = null
     private var metadataSave: Job? = null
+    private var txtPreviewDecision: CompletableDeferred<Boolean>? = null
     private var closed = false
     private val coverOwner = coverResources?.takeIf { planImageDecode != null }
         ?.openLibrary { !closed && operation?.isCancelled != true }
@@ -194,9 +200,77 @@ internal class ReaderPicker(
         pickBook()?.let { listOf(PickedBookSelection(it, it.displayName)) }
     }
 
-    fun importBooks(pickBooks: suspend () -> List<PickedBookSelection>?) = run("正在导入 EPUB / TXT…", "导入失败，请选择有效的 EPUB 或可可靠解码的 TXT 文件后重试。") {
+    fun importBooks(pickBooks: suspend () -> List<PickedBookSelection>?) = run(
+        "正在导入 EPUB / TXT…",
+        "未完成的书籍尚未加入书架。请检查文件后重新选择或重试。",
+    ) {
         val selected = pickBooks() ?: return@run
         if (selected.isEmpty()) return@run
+        var expectedTxtDigest: String? = null
+        if (selected.size == 1 && selected.single().isPreviewableTxt()) {
+            val selection = selected.single()
+            expectedTxtDigest = prepareTxtPreview(selection) ?: return@run
+        }
+        importSelectedBooks(selected, expectedTxtDigest)
+    }
+
+    private fun PickedBookSelection.isPreviewableTxt(): Boolean =
+        failure == null && book != null && displayName.substringAfterLast('.', "").equals("txt", ignoreCase = true)
+
+    private suspend fun prepareTxtPreview(selection: PickedBookSelection): String? {
+        var handedToImport = false
+        try {
+            val book = checkNotNull(selection.book)
+            val preview = try {
+                previewTxtFile(book.path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val detail = error.message ?: "TXT 预览失败。"
+                shelf = shelf.copy(error = "$detail 尚未加入书架。请检查 TXT 文件后重新选择导入。")
+                return null
+            }
+            currentCoroutineContext().ensureActive()
+            val accepted = awaitTxtPreview(preview, selection.displayName)
+            if (accepted) handedToImport = true
+            return preview.sourceDigest.takeIf { accepted }
+        } finally {
+            if (!handedToImport) {
+                withContext(NonCancellable + Dispatchers.IO) { releaseSelection(selection) }
+            }
+        }
+    }
+
+    private suspend fun awaitTxtPreview(preview: TxtChapterPreview, displayName: String): Boolean {
+        val decision = CompletableDeferred<Boolean>()
+        txtPreviewDecision = decision
+        shelf = shelf.copy(loading = "等待确认 TXT 章节…", txtImportPreview = TxtImportPreview(displayName, preview))
+        return try {
+            decision.await()
+        } finally {
+            if (txtPreviewDecision === decision) txtPreviewDecision = null
+            shelf = shelf.copy(txtImportPreview = null)
+        }
+    }
+
+    fun confirmTxtPreview() {
+        val decision = txtPreviewDecision ?: return
+        if (decision.isCompleted) return
+        shelf.txtImportPreview?.let { preview ->
+            shelf = shelf.copy(
+                loading = "正在准备导入 TXT…",
+                txtImportPreview = preview.copy(confirming = true),
+            )
+        }
+        decision.complete(true)
+    }
+
+    fun cancelTxtPreview() {
+        if (shelf.txtImportPreview?.confirming != true) txtPreviewDecision?.complete(false)
+    }
+
+    private suspend fun importSelectedBooks(selected: List<PickedBookSelection>, expectedTxtDigest: String? = null) {
+        shelf = shelf.copy(loading = "正在导入 EPUB / TXT…", error = null)
         var originalIds = emptySet<String>()
         val knownIds = mutableSetOf<String>()
         val failures = mutableListOf<String>()
@@ -218,7 +292,7 @@ internal class ReaderPicker(
                 // 当前项始终由导入流程释放；后续项由本批次负责清理。
                 nextUnconsumed = index + 1
                 try {
-                    val entry = importPickedBook(selection)
+                    val entry = importPickedBook(selection, expectedTxtDigest.takeIf { index == 0 })
                     if (!knownIds.add(entry.id)) duplicates++
                     if (shelf.books.none { it.id == entry.id }) shelf = shelf.copy(query = "", activeGroupId = entry.groupId)
                 } catch (cancelled: CancellationException) {
@@ -266,7 +340,7 @@ internal class ReaderPicker(
         }
     }
 
-    private suspend fun importPickedBook(selection: PickedBookSelection): BookEntry {
+    private suspend fun importPickedBook(selection: PickedBookSelection, expectedTxtDigest: String? = null): BookEntry {
         val book = checkNotNull(selection.book)
         return when (selection.displayName.substringAfterLast('.', "").lowercase()) {
             "epub" -> library.importBook(book.path, selection.displayName, book.cleanup)
@@ -275,7 +349,7 @@ internal class ReaderPicker(
                 try {
                     val title = selection.displayName.substringAfterLast('/').substringAfterLast('\\')
                         .substringBeforeLast('.').ifBlank { "未命名书籍" }
-                    val output = convertTxtFile(book.path, title)
+                    val output = convertTxtFile(book.path, title, expectedTxtDigest)
                     delegatedCleanup = true
                     library.importBook(
                         output.path,
@@ -422,7 +496,7 @@ internal class ReaderPicker(
                 bookmarks?.close()
                 bookmarks = null
                 session = null
-                shelf = shelf.copy(loading = null)
+                shelf = shelf.copy(loading = null, txtImportPreview = null)
                 operation = null
             }
         }

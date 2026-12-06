@@ -22,6 +22,10 @@ private const val MAX_TXT_LINES = 250_000
 
 internal data class ConvertedTxtEpub(val path: Path, val sourceDigest: String)
 
+internal data class TxtChapterPreview(val titles: List<String>, val sourceDigest: String) {
+    val chapterCount: Int get() = titles.size
+}
+
 internal data class TxtChapter(
     val title: String,
     val paragraphs: List<String>,
@@ -29,6 +33,8 @@ internal data class TxtChapter(
 )
 
 internal class TxtImportException(message: String) : IOException(message)
+
+private data class ParsedTxt(val digest: String, val chapters: List<TxtChapter>)
 
 internal object TxtTextDecoder {
     fun decode(bytes: ByteArray): String {
@@ -175,33 +181,47 @@ private fun isInvalidXmlCharacter(char: Char): Boolean =
     char.code in 0x00..0x08 || char.code in 0x0b..0x0c || char.code in 0x0e..0x1f || char == '\uFFFE' || char == '\uFFFF'
 
 @OptIn(ExperimentalTime::class)
-internal suspend fun convertTxtFile(source: Path, title: String): ConvertedTxtEpub {
+internal suspend fun convertTxtFile(source: Path, title: String, expectedSourceDigest: String? = null): ConvertedTxtEpub {
     var temporary: Path? = null
     try {
+        val parsed = parseTxtFile(source)
+        if (expectedSourceDigest != null && parsed.digest != expectedSourceDigest) {
+            throw TxtImportException("预览后 TXT 内容已变化，尚未加入书架。请重新选择并预览。")
+        }
         return withContext(Dispatchers.IO) {
             val files = FileSystem.SYSTEM
-            val metadata = files.metadataOrNull(source)?.takeIf { it.isRegularFile }
-                ?: throw TxtImportException("找不到可读取的 TXT 文件。")
-            val size = metadata.size ?: throw TxtImportException("无法确定 TXT 文件大小。")
-            if (size <= 0L) throw TxtImportException("TXT 文件为空。")
-            if (size > MAX_TXT_IMPORT_BYTES) throw TxtImportException("TXT 文件超过 ${MAX_TXT_IMPORT_BYTES / (1024 * 1024)} MiB。")
-            val bytes = files.read(source) { readByteArray(size) }
             currentCoroutineContext().ensureActive()
-            val digest = bytes.toByteString().sha256().hex()
-            val text = TxtTextDecoder.decode(bytes)
-            val chapters = splitTxtChapters(text)
-            currentCoroutineContext().ensureActive()
-            val epub = createTxtEpubBytes(title, digest, chapters, Clock.System.now().toString())
+            val epub = createTxtEpubBytes(title, parsed.digest, parsed.chapters, Clock.System.now().toString())
             if (epub.size.toLong() > MAX_EPUB_FILE_BYTES) throw TxtImportException("生成的 EPUB 超过 512 MiB。")
             val target = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "txt-import-${Random.nextLong().toULong().toString(16)}.epub"
             temporary = target
             files.write(target, mustCreate = true) { write(epub) }
-            ConvertedTxtEpub(target, digest)
+            ConvertedTxtEpub(target, parsed.digest)
         }
     } catch (error: Throwable) {
         withContext(NonCancellable + Dispatchers.IO) { temporary?.let { FileSystem.SYSTEM.delete(it, mustExist = false) } }
         throw error
     }
+}
+
+internal suspend fun previewTxtFile(source: Path): TxtChapterPreview = withContext(Dispatchers.IO) {
+    val parsed = parseTxtFile(source)
+    TxtChapterPreview(parsed.chapters.map(TxtChapter::title), parsed.digest)
+}
+
+private suspend fun parseTxtFile(source: Path): ParsedTxt = withContext(Dispatchers.IO) {
+    val files = FileSystem.SYSTEM
+    val metadata = files.metadataOrNull(source)?.takeIf { it.isRegularFile }
+        ?: throw TxtImportException("找不到可读取的 TXT 文件。")
+    val size = metadata.size ?: throw TxtImportException("无法确定 TXT 文件大小。")
+    if (size <= 0L) throw TxtImportException("TXT 文件为空。")
+    if (size > MAX_TXT_IMPORT_BYTES) throw TxtImportException("TXT 文件超过 ${MAX_TXT_IMPORT_BYTES / (1024 * 1024)} MiB。")
+    val bytes = files.read(source) { readByteArray(size) }
+    currentCoroutineContext().ensureActive()
+    val digest = bytes.toByteString().sha256().hex()
+    val chapters = splitTxtChapters(TxtTextDecoder.decode(bytes))
+    currentCoroutineContext().ensureActive()
+    ParsedTxt(digest, chapters)
 }
 
 internal fun createTxtEpubBytes(title: String, sourceDigest: String, chapters: List<TxtChapter>, modified: String): ByteArray {

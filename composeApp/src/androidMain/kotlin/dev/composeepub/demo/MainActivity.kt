@@ -103,17 +103,17 @@ private fun AndroidReader() {
                         selected += candidate
                     }
                     selected
-                } catch (cancelled: CancellationException) {
+                } catch (error: Throwable) {
                     withContext(NonCancellable + Dispatchers.IO) {
                         selected.forEach { candidate ->
                             try {
                                 candidate.release()
                             } catch (_: Exception) {
-                                // 继续清理本次选择中其他临时文件。
+                                // 即使选择器异常，也继续清理此前复制的临时文件。
                             }
                         }
                     }
-                    throw cancelled
+                    throw error
                 }
             }
         },

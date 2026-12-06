@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -56,6 +57,7 @@ import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.ShelfGroup
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfSort
+import dev.composeepub.demo.library.TxtChapterPreview
 import dev.composeepub.demo.library.projectShelf
 
 internal data class BookshelfState(
@@ -71,6 +73,13 @@ internal data class BookshelfState(
     val selection: ShelfSelection = ShelfSelection(),
     val pendingRemovalCount: Int = 0,
     val importSummary: String? = null,
+    val txtImportPreview: TxtImportPreview? = null,
+)
+
+internal data class TxtImportPreview(
+    val displayName: String,
+    val chapters: TxtChapterPreview,
+    val confirming: Boolean = false,
 )
 
 internal class BookshelfActions(
@@ -79,6 +88,8 @@ internal class BookshelfActions(
     val onUpdateMetadata: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
     val onRetry: () -> Unit,
     val onCancel: () -> Unit,
+    val onConfirmTxtPreview: () -> Unit,
+    val onCancelTxtPreview: () -> Unit,
     val onPreferencesChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
 )
 
@@ -102,12 +113,44 @@ internal fun BookshelfScreen(state: BookshelfState, actions: BookshelfActions, o
         ShelfSelectionControls(state, selection, groups)
     }
     if (settings) ShelfSettings(state, actions.onPreferencesChange) { settings = false }
+    state.txtImportPreview?.let { TxtImportPreviewDialog(it, actions.onConfirmTxtPreview, actions.onCancelTxtPreview) }
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
     details?.let { book ->
         BookDetailDialog(book, state.covers[book.id], { details = null }, actions.onUpdateMetadata) { updated ->
             details = updated
         }
     }
+}
+
+@Composable
+private fun TxtImportPreviewDialog(preview: TxtImportPreview, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { if (!preview.confirming) onCancel() },
+        title = { Text("TXT 章节预览", style = MaterialTheme.typography.titleLarge) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = !preview.confirming, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (preview.confirming) "准备中…" else "确认导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, enabled = !preview.confirming, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(preview.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("共 ${preview.chapters.chapterCount} 章", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (preview.confirming) "正在准备导入…" else "按当前默认规则预览。确认后会重新读取并转换 TXT，较大文件需要一些时间。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    itemsIndexed(preview.chapters.titles, key = { index, _ -> index }) { index, title ->
+                        Text("${index + 1}. $title", Modifier.fillMaxWidth().padding(vertical = 5.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
