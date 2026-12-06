@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -79,8 +83,12 @@ private fun ReaderTypographySettings(draft: ReaderPreferences, change: (ReaderPr
 @Composable
 private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPreferences) -> Unit, enabled: Boolean) {
     Text("阅读控制", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-    ReaderPreferenceToggle("全屏点击下一页", draft.fullScreenTapNext, enabled,
-        { change(draft.copy(fullScreenTapNext = it)) })
+    ReaderPreferenceToggle("全屏点击下一页", draft.isFullScreenTapNext, enabled,
+        { change(draft.withFullScreenTapNext(it)) })
+    ReaderTapZoneSettings(draft, enabled) { zones -> change(draft.withTapZones(zones)) }
+    TextButton(onClick = {
+        change(draft.copy(fullScreenTapNext = false, tapZones = ReaderTapZones.Defaults))
+    }, enabled = enabled) { Text("恢复默认点击区域") }
     ReaderPreferenceToggle("无动画翻页", draft.noAnimationPageTurn, enabled,
         { change(draft.copy(noAnimationPageTurn = it)) }, "拖动仍跟手，松手直接切页")
     ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
@@ -94,6 +102,46 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     for (slot in ReaderCornerSlot.entries) {
         ReaderCornerChoice(slot, draft.cornerInfo.contentAt(slot), enabled) { content ->
             change(draft.copy(cornerInfo = draft.cornerInfo.withContent(slot, content)))
+        }
+    }
+}
+
+@Composable
+private fun ReaderTapZoneSettings(
+    preferences: ReaderPreferences,
+    enabled: Boolean,
+    onChange: (ReaderTapZones) -> Unit,
+) {
+    Text("九宫格点击区域", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    Text("点按区域可循环切换：上一页、下一页、菜单、无动作。", style = MaterialTheme.typography.bodySmall)
+    val zones = preferences.tapZones ?: ReaderTapZones.legacyFallback(preferences.fullScreenTapNext)
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        for (row in 0..2) Row(Modifier.fillMaxWidth()) {
+            for (column in 0..2) {
+                val index = row * 3 + column
+                val zone = ReaderTapZone.entries[index]
+                val action = zones.actionAt(index)
+                Box(
+                    Modifier.weight(1f).padding(2.dp).heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(
+                            enabled = enabled,
+                            role = Role.Button,
+                            onClickLabel = "切换点击动作",
+                        ) { onChange(zones.cycleAction(index)) }
+                        .semantics {
+                            contentDescription = "${zone.label}点击区域"
+                            stateDescription = "当前动作：${action.label}"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(zone.label, style = MaterialTheme.typography.labelSmall)
+                        Text(action.label, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }

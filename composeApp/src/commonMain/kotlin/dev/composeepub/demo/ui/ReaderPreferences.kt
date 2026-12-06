@@ -69,12 +69,15 @@ internal data class ReaderPreferences(
     val paragraphSpacingPx: Float = DefaultParagraphSpacing,
     val appearance: ReaderAppearance = ReaderAppearance(),
     val fullScreenTapNext: Boolean = false,
+    val tapZones: ReaderTapZones? = ReaderTapZones.Defaults,
     val keepScreenOn: Boolean = false,
     val volumeKeyPaging: Boolean = false,
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
     val showDeviceStatus: Boolean = true,
     val noAnimationPageTurn: Boolean = false,
 ) {
+    val isFullScreenTapNext: Boolean get() = tapZones?.isFullScreenNext ?: fullScreenTapNext
+
     init {
         fontSizePx.requireWithin(FontSizeRange, "字号")
         lineHeightMultiplier.requireWithin(LineHeightRange, "行高")
@@ -90,6 +93,16 @@ internal data class ReaderPreferences(
 
     fun resetTypography(): ReaderPreferences = copy(fontSizePx = 20f, lineHeightMultiplier = 1.6f,
         margins = ReaderContentMargins(), paragraphSpacingPx = DefaultParagraphSpacing)
+
+    fun withFullScreenTapNext(enabled: Boolean): ReaderPreferences = copy(
+        fullScreenTapNext = enabled,
+        tapZones = if (enabled) ReaderTapZones.FullScreenNext else ReaderTapZones.Defaults,
+    )
+
+    fun withTapZones(zones: ReaderTapZones): ReaderPreferences = copy(
+        fullScreenTapNext = zones.isFullScreenNext,
+        tapZones = zones,
+    )
 }
 
 private fun Float.requireWithin(range: ClosedFloatingPointRange<Float>, label: String) {

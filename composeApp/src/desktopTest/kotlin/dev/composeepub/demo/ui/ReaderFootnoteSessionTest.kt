@@ -226,17 +226,53 @@ class ReaderFootnoteSessionTest {
             menuOpened = false
         }
 
+        val noneZones = ReaderTapZones(List(9) { ReaderTapAction.None })
+        val bodyHit = hitForText(fixture.reader, page, "正文文字")
+        val bodyPoint = bodyHit.rect.center
+        val navigationBeforeBodyTap = fixture.reader.navigationVersion
+        controller.tap(
+            bodyPoint,
+            IntSize((bodyPoint.x * 2).toInt().coerceAtLeast(1), (bodyPoint.y * 2).toInt().coerceAtLeast(1)),
+            Offset.Zero,
+            1f,
+            fullScreenNext = false,
+            tapZones = noneZones,
+            enabled = true,
+            openMenu = { menuOpened = true },
+        )
+        assertFalse(menuOpened, "普通正文应由自定义无动作区域控制")
+        assertEquals(navigationBeforeBodyTap, fixture.reader.navigationVersion)
+
+        val footnoteHit = hitFor(fixture.reader, page, chapter.links.single { it.href?.endsWith("#fn") == true })
+        val footnotePoint = footnoteHit.rect.center
+        controller.tap(
+            footnotePoint,
+            IntSize((footnotePoint.x * 2).toInt().coerceAtLeast(1), (footnotePoint.y * 2).toInt().coerceAtLeast(1)),
+            Offset.Zero,
+            1f,
+            fullScreenNext = false,
+            tapZones = noneZones,
+            enabled = true,
+            openMenu = { menuOpened = true },
+        )
+        withTimeout(5_000) { while (controller.popup == null) delay(1) }
+        assertEquals("真实脚注正文。", controller.popup?.resolved?.footnote?.text,
+            "脚注命中应优先于自定义无动作区域")
+        assertFalse(menuOpened)
+        controller.dismiss()
+
         controller.tap(
             internalHit.rect.center,
             IntSize(360, 500),
             Offset.Zero,
             1f,
             fullScreenNext = false,
+            tapZones = noneZones,
             enabled = true,
             openMenu = { menuOpened = true },
         )
         awaitNavigation(fixture.reader)
-        assertFalse(menuOpened, "有效站内链接应导航而不是打开阅读菜单")
+        assertFalse(menuOpened, "有效站内链接应优先于自定义无动作区域并导航")
         assertEquals(1, fixture.reader.currentChapterIndex)
         val expectedCfi = assertNotNull(ChapterCfiIndex(fixture.book.loadChapter(1)).cfiForFragment("target"))
         assertEquals(expectedCfi, fixture.reader.currentCfi, "导航应落到链接片段而不是目标章首")
