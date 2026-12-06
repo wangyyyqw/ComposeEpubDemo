@@ -23,10 +23,28 @@ internal data class PageTurnPaintGeometry(
     val adjacentShift: Float,
     val adjacentOnTop: Boolean,
     val edgeShadowX: Float? = null,
+    val stackMaskAlpha: Float = 0f,
 )
 
-/** 将逻辑进度转换为纸面位置与层级；Cover 前进露出底页，后退由目标页盖入。 */
+/** 将逻辑进度转换为纸面位置、层级与堆叠罩灰；Cover 前进露出底页，后退由目标页盖入。 */
 internal fun pageTurnPaintGeometry(mode: PageTurnMode, offset: Float, width: Float): PageTurnPaintGeometry {
+    if (mode == PageTurnMode.CoverStack) {
+        val progress = abs(offset)
+        if (offset < 0f) return PageTurnPaintGeometry(
+            currentShift = offset * width,
+            adjacentShift = 0.08f * (1f - progress) * width,
+            adjacentOnTop = false,
+            edgeShadowX = (1f + offset) * width,
+            stackMaskAlpha = 0.22f * progress,
+        )
+        if (offset > 0f) return PageTurnPaintGeometry(
+            currentShift = 0.08f * progress * width,
+            adjacentShift = -(1f - progress) * width,
+            adjacentOnTop = true,
+            edgeShadowX = offset * width,
+            stackMaskAlpha = 0.22f * (1f - progress),
+        )
+    }
     if (mode == PageTurnMode.Cover) {
         if (offset < 0f) return PageTurnPaintGeometry(
             currentShift = offset * width,

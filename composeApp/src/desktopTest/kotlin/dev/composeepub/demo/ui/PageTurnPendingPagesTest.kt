@@ -64,6 +64,31 @@ class PageTurnPendingPagesTest {
     }
 
     @Test
+    fun `堆叠覆盖等待目标页时保持当前纸面不动`() = withPendingTurn { f ->
+        f.start()
+        f.turn.mode = PageTurnMode.CoverStack
+        val origin = assertNotNull(f.reader.currentPage)
+        val initial = assertNotNull(f.reader.currentCfi)
+
+        assertTrue(f.turn.navigate(1))
+        awaitPendingCondition { f.turn.waiting }
+        assertSame(origin, f.reader.currentPage)
+        assertEquals(0f, f.turn.offset)
+        assertNull(f.reader.pageAt(PageTarget(0, 1)))
+
+        f.gate.release.countDown()
+        f.awaitComplete()
+        f.clock.resume()
+        awaitPendingCondition { f.reader.currentChapterPageNumber == 2 && f.turn.offset == 0f }
+        f.finishFrames()
+
+        assertEquals(2, f.reader.currentChapterPageNumber)
+        assertEquals(listOf(initial, f.reader.currentCfi), f.positions)
+        assertFalse(f.turn.waiting)
+        assertFalse(f.turn.error)
+    }
+
+    @Test
     fun `相同视口改变样式立即隐藏等待位移且旧请求不迟到`() =
         assertReflowDiscardsPending(IntSize(100, 40), CssReaderStyle(fontSize = 24f))
 
@@ -258,7 +283,7 @@ private class PendingTurnFixture(book: EpubBook, scope: CoroutineScope, val cloc
     val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
     val reader = ReaderSession(book, { error("纯文字不解图") }, fonts, lazyOf(resolver), scope,
         onPositionChanged = { positions += it })
-    val turn = PageTurn(reader, scope)
+    val turn = PageTurn(reader, scope).apply { mode = PageTurnMode.SlideHorizontal }
 
     suspend fun start() {
         reader.setViewport(IntSize(100, 40), measurer)

@@ -262,9 +262,16 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         clipRect {
             if (geometry.adjacentOnTop) {
                 drawPaperPage(page, geometry.currentShift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
-                if (adjacent != null) drawPaperPage(adjacent, geometry.adjacentShift, inset, checkNotNull(adjacentPaint))
-            } else {
-                if (adjacent != null) drawPaperPage(adjacent, geometry.adjacentShift, inset, checkNotNull(adjacentPaint))
+            }
+            if (adjacent != null) {
+                drawPaperPage(adjacent, geometry.adjacentShift, inset, checkNotNull(adjacentPaint))
+                if (turn.mode == PageTurnMode.CoverStack) {
+                    translate(geometry.adjacentShift) {
+                        drawRect(Color(0xff808080).copy(alpha = geometry.stackMaskAlpha))
+                    }
+                }
+            }
+            if (!geometry.adjacentOnTop) {
                 drawPaperPage(page, geometry.currentShift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
             }
             geometry.edgeShadowX?.let { edge ->

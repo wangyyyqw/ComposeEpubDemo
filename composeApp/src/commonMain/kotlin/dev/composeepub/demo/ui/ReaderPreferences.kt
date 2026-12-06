@@ -39,6 +39,7 @@ internal enum class ReaderCornerSlot(val label: String, val xmlAttribute: String
 /** 翻页行为的稳定持久化标识；Ink 模式只覆盖有效行为，不改此用户选择。 */
 internal enum class PageTurnMode(val id: String, val label: String) {
     Cover("cover", "覆盖"),
+    CoverStack("coverStack", "堆叠覆盖"),
     SlideHorizontal("slideHorizontal", "水平滑动"),
     None("none", "无动画");
 

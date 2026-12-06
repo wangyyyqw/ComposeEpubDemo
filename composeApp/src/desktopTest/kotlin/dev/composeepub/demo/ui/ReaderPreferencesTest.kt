@@ -264,7 +264,7 @@ class ReaderPreferencesTest {
             assertEquals(legacy, FileSystem.SYSTEM.read(path) { readUtf8() })
         }
 
-        assertEquals(listOf("cover", "slideHorizontal", "none"), PageTurnMode.entries.map { it.id })
+        assertEquals(listOf("cover", "coverStack", "slideHorizontal", "none"), PageTurnMode.entries.map { it.id })
         for (mode in PageTurnMode.entries) {
             val selected = ReaderPreferences(pageTurnMode = mode)
             val store = ReaderPreferencesStore(directory)
