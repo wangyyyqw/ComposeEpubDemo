@@ -17,16 +17,21 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 
 /** 从正式 CSS、分页、资源查找一路验证九宫格边图的实际像素。 */
@@ -135,6 +140,85 @@ class BorderImagePaginationTest {
         ).single()
         assertNotNull(page.borders.singleOrNull { it.borderImage != null })
         assertColor(paint(page), 5, 5, Color.White)
+    }
+
+    @Test
+    fun `EPUB边图特殊文件名经资源入口真实解码且原文CFI和几何不变`() {
+        for ((encoded, filename, color) in listOf(
+            Triple("Frame%2520.PNG", "Frame%20.PNG", Color.Red),
+            Triple("Frame%23.PNG", "Frame#.PNG", Color.Green),
+            // 实际文件名含 ? 的条目为非合规 EPUB 兼容输入，不作全面合规认证。
+            Triple("Frame%3F.PNG", "Frame?.PNG", Color.Blue),
+        )) {
+            val entries = encodedBorderBookEntries(encoded, filename, color)
+            withEpubBook(entries) { book ->
+                val chapter = book.loadChapter(0)
+                val control = chapter.copy(styleSheets = chapter.styleSheets +
+                    EpubStyleSheet(chapter.path, "#frame{border-image:none}"))
+                val reference = paginateChapter(control, styleChapter(control, book::readResource), 240, 320,
+                    measurer, trimTextEdges = false)
+                assertTrue(reference.single().borders.none { it.borderImage != null })
+                val lookups = mutableListOf<String>()
+                var decoded: ImageBitmap? = null
+                val pages = paginateChapter(chapter, styleChapter(chapter, book::readResource), 240, 320,
+                    measurer, trimTextEdges = false, imageFor = { path ->
+                        lookups += path
+                        val bytes = assertNotNull(book.readResource(path), path)
+                        assertContentEquals(entries.getValue("OPS/images/$filename"), bytes)
+                        Image.makeFromEncoded(bytes).toComposeImageBitmap().also { decoded = it }
+                    })
+                assertEquals(listOf("OPS/images/$filename"), lookups)
+                assertEquals("边图正文尾文", pages.joinToString("") { it.sourceText })
+                assertEquals(reference.map { it.firstCfi to it.endCfi }, pages.map { it.firstCfi to it.endCfi })
+                assertEquals(reference.flatMap { it.lines }.map { it.rect to it.firstCfi to it.endCfi },
+                    pages.flatMap { it.lines }.map { it.rect to it.firstCfi to it.endCfi })
+                val page = pages.single()
+                val bitmap = assertNotNull(assertNotNull(page.borders.single().borderImage).bitmap)
+                assertSame(decoded, bitmap)
+                assertEquals(8 to 8, bitmap.width to bitmap.height)
+                val pixels = paint(page)
+                assertColor(pixels, 5, 5, color)
+                assertColor(pixels, 100, 60, Color.White)
+                val index = ChapterCfiIndex(chapter)
+                for (cfi in listOf(page.firstCfi, page.endCfi)) assertNotNull(index.resolve(assertNotNull(cfi)))
+            }
+        }
+    }
+
+    private fun encodedBorderBookEntries(encoded: String, filename: String, color: Color): Map<String, ByteArray> = buildMap {
+        put("mimetype", "application/epub+zip".encodeToByteArray())
+        put("META-INF/container.xml", ("<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'>" +
+            "<rootfiles><rootfile full-path='OPS/book.opf' media-type='application/oebps-package+xml'/>" +
+            "</rootfiles></container>").encodeToByteArray())
+        put("OPS/book.opf", ("<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='book-id'>" +
+            "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>" +
+            "<dc:identifier id='book-id'>urn:uuid:8b706bca-6711-4cd2-a14e-16234899b809</dc:identifier>" +
+            "<dc:title>边图编码回归</dc:title><dc:language>zh-CN</dc:language>" +
+            "<meta property='dcterms:modified'>2026-12-06T00:00:00Z</meta></metadata><manifest>" +
+            "<item id='chapter' href='text/chapter.xhtml' media-type='application/xhtml+xml'/>" +
+            "<item id='style' href='styles/border.css' media-type='text/css'/>" +
+            "<item id='frame' href='images/$encoded' media-type='image/png'/>" +
+            "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>" +
+            "</manifest><spine><itemref idref='chapter'/></spine></package>").encodeToByteArray())
+        put("OPS/text/chapter.xhtml", ("<html xmlns='http://www.w3.org/1999/xhtml' xml:lang='zh-CN' lang='zh-CN'>" +
+            "<head><title>边图正文</title><link rel='stylesheet' type='text/css' href='../styles/border.css'/></head>" +
+            "<body><div id='frame'><p>边图正文</p></div><p>尾文</p></body></html>").encodeToByteArray())
+        put("OPS/nav.xhtml", ("<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops' " +
+            "xml:lang='zh-CN' lang='zh-CN'><head><title>目录</title></head><body><nav epub:type='toc'>" +
+            "<h1>目录</h1><ol><li><a href='text/chapter.xhtml'>正文</a></li></ol></nav></body></html>").encodeToByteArray())
+        put("OPS/styles/border.css", ("html,body,p{margin:0;padding:0}body{font-size:18px;line-height:24px}" +
+            "#frame{width:160px;height:80px;border:20px solid transparent;" +
+            "border-image:url('../images/$encoded?Version=AbC#Crop') 25% repeat}").encodeToByteArray())
+        put("OPS/images/$filename", solidPng(color))
+    }
+
+    private fun solidPng(color: Color): ByteArray {
+        val image = BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB)
+        for (y in 0 until 8) for (x in 0 until 8) image.setRGB(x, y, color.toArgb())
+        return ByteArrayOutputStream().use { output ->
+            check(ImageIO.write(image, "png", output))
+            output.toByteArray()
+        }
     }
 
     private fun pages(

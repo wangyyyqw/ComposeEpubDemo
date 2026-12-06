@@ -103,7 +103,8 @@ private fun absolutizeBorderImageUrl(raw: String, basePath: String?): String {
     if (lower.startsWith("data:") || lower.startsWith("http://") || lower.startsWith("https://")) return raw
     val base = basePath ?: return raw
     val resolved = resolveEpubPath(base, raw) ?: return raw
-    return "/$resolved"
+    // 资源入口还会解析一次 URL；重编码路径字面量，防止 %、#、? 再次改变文件名。
+    return "/" + resolved.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 }
 
 /** `column-rule` 简写：省略项回到 medium／none／currentColor；none 只关闭线型。 */
