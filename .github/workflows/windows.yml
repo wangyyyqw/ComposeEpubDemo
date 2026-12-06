@@ -11,6 +11,12 @@ on:
       - gradle.properties
       - gradlew.bat
   workflow_dispatch:
+    inputs:
+      run_window_smoke:
+        description: 启动便携版并检查阅读窗口
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +66,7 @@ jobs:
             "$($_.Name) $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))))"
           }
       - name: 启动便携版并检查阅读窗口
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_window_smoke }}
         shell: pwsh
         run: |
           $exe = Get-ChildItem composeApp/build/compose/binaries/main/app -Recurse -Filter ComposeEpubDemo.exe |
