@@ -36,6 +36,17 @@ internal enum class ReaderCornerSlot(val label: String, val xmlAttribute: String
     BottomRight("右下", "bottom-right"),
 }
 
+/** 翻页行为的稳定持久化标识；Ink 模式只覆盖有效行为，不改此用户选择。 */
+internal enum class PageTurnMode(val id: String, val label: String) {
+    Cover("cover", "覆盖"),
+    SlideHorizontal("slideHorizontal", "水平滑动"),
+    None("none", "无动画");
+
+    companion object {
+        fun fromId(id: String): PageTurnMode? = entries.firstOrNull { it.id == id }
+    }
+}
+
 /** 每个角独立配置；默认保留章节名、章内页码和全书进度。 */
 internal data class ReaderCornerInfo(
     val topLeft: ReaderCornerContent = ReaderCornerContent.ChapterTitle,
@@ -74,9 +85,12 @@ internal data class ReaderPreferences(
     val volumeKeyPaging: Boolean = false,
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
     val showDeviceStatus: Boolean = true,
-    val noAnimationPageTurn: Boolean = false,
+    val pageTurnMode: PageTurnMode = PageTurnMode.Cover,
     val inkMode: Boolean = false,
 ) {
+    val noAnimationPageTurn: Boolean get() = pageTurnMode == PageTurnMode.None
+    val effectivePageTurnMode: PageTurnMode get() = if (inkMode) PageTurnMode.None else pageTurnMode
+
     val isFullScreenTapNext: Boolean get() = tapZones?.isFullScreenNext ?: fullScreenTapNext
 
     init {

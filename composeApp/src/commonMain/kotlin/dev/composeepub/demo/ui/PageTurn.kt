@@ -18,8 +18,47 @@ import kotlin.math.abs
 
 private const val EdgeResistance = 0.16f
 
+internal data class PageTurnPaintGeometry(
+    val currentShift: Float,
+    val adjacentShift: Float,
+    val adjacentOnTop: Boolean,
+    val edgeShadowX: Float? = null,
+)
+
+/** 将逻辑进度转换为纸面位置与层级；Cover 前进露出底页，后退由目标页盖入。 */
+internal fun pageTurnPaintGeometry(mode: PageTurnMode, offset: Float, width: Float): PageTurnPaintGeometry {
+    if (mode == PageTurnMode.Cover) {
+        if (offset < 0f) return PageTurnPaintGeometry(
+            currentShift = offset * width,
+            adjacentShift = 0f,
+            adjacentOnTop = false,
+            edgeShadowX = (1f + offset) * width,
+        )
+        if (offset > 0f) return PageTurnPaintGeometry(
+            currentShift = 0f,
+            adjacentShift = (offset - 1f) * width,
+            adjacentOnTop = true,
+            edgeShadowX = offset * width,
+        )
+    }
+    val shift = offset * width
+    val step = if (shift < 0f) width else -width
+    return PageTurnPaintGeometry(shift, shift + step, adjacentOnTop = true)
+}
+
 internal class PageTurn(private val reader: ReaderSession, private val scope: CoroutineScope) {
-    var noAnimationPageTurn: Boolean = false
+    private var selectedMode by mutableStateOf(PageTurnMode.Cover)
+    var mode: PageTurnMode
+        get() = selectedMode
+        set(value) {
+            if (selectedMode != value) {
+                selectedMode = value
+                reset()
+            }
+        }
+    var noAnimationPageTurn: Boolean
+        get() = mode == PageTurnMode.None
+        set(value) { mode = if (value) PageTurnMode.None else PageTurnMode.SlideHorizontal }
     private var pageOffset by mutableFloatStateOf(0f)
     private var navigationVersion = reader.navigationVersion
     // 菜单导航立即令旧位移不可见，不依赖下一帧 LaunchedEffect 才停止绘制旧纸面。
@@ -105,7 +144,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private fun restore() {
         interrupt()
-        if (noAnimationPageTurn) pageOffset = 0f else motion = scope.launch { slideTo(0f) }
+        if (mode == PageTurnMode.None) pageOffset = 0f else motion = scope.launch { slideTo(0f) }
     }
 
     private fun moveTo(adjacent: PageTarget?, direction: Int) {
@@ -119,21 +158,21 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
             awaitingForward = false
             pending = target
             if (target == null) {
-                if (noAnimationPageTurn) pageOffset = 0f else slideTo(0f)
+                if (mode == PageTurnMode.None) pageOffset = 0f else slideTo(0f)
                 return@launch
             }
             if (reader.pageAt(target) == null && !reader.failed(target)) {
                 // 保留当前页的可读部分，等候目标页排版完成。
-                if (!noAnimationPageTurn) slideTo(-direction * 0.28f)
+                if (mode == PageTurnMode.SlideHorizontal) slideTo(-direction * 0.28f)
                 snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
             }
             checkVersion(version)
             if (reader.failed(target)) {
                 pending = null
                 showError = true
-                if (noAnimationPageTurn) pageOffset = 0f else slideTo(0f)
+                if (mode == PageTurnMode.None) pageOffset = 0f else slideTo(0f)
             } else {
-                if (!noAnimationPageTurn) slideTo(-direction.toFloat())
+                if (mode != PageTurnMode.None) slideTo(-direction.toFloat())
                 ensureActive()
                 checkVersion(version)
                 reader.commit(target)
@@ -145,7 +184,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private suspend fun awaitForward(direction: Int, version: Int): PageTarget? {
         // 临时末页只保留一次前进意图，真实邻页发布前不构造目标。
-        if (!noAnimationPageTurn) slideTo(-direction * 0.28f)
+        if (mode == PageTurnMode.SlideHorizontal) slideTo(-direction * 0.28f)
         snapshotFlow { !currentNavigation || reader.adjacent(direction) != null || !reader.currentChapterPending }.first { it }
         checkVersion(version)
         return reader.adjacent(direction)?.also(reader::prepareTarget)

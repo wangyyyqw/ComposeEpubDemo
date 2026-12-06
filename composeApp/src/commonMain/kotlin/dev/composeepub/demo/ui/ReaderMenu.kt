@@ -99,7 +99,7 @@ internal fun ReadingScreenWithMenu(
     bookmarks: ReaderBookmarkController? = null,
     search: ReaderSearchController? = null,
 ) = ReaderAppearanceTheme(settings.preferences.appearance, settings.preferences.inkMode) {
-    val turn = rememberReaderPageTurn(reader, settings.preferences.noAnimationPageTurn || settings.preferences.inkMode)
+    val turn = rememberReaderPageTurn(reader, settings.preferences.effectivePageTurnMode)
     val menu = remember(reader) { ReaderMenuState(reader.toc) }
     val focus = remember(reader) { FocusRequester() }
     val actions = menuActions(reader, menu, turn, leave, search)
@@ -133,12 +133,17 @@ internal fun ReadingScreenWithMenu(
 }
 
 @Composable
-internal fun rememberReaderPageTurn(reader: ReaderSession, noAnimationPageTurn: Boolean): PageTurn {
+internal fun rememberReaderPageTurn(reader: ReaderSession, mode: PageTurnMode): PageTurn {
     val scope = rememberCoroutineScope()
     val turn = remember(reader, scope) { PageTurn(reader, scope) }
-    SideEffect { turn.noAnimationPageTurn = noAnimationPageTurn }
+    SideEffect { turn.mode = mode }
     return turn
 }
+
+/** 保留旧 Compose 调用的兼容映射；新偏好路径传递完整模式。 */
+@Composable
+internal fun rememberReaderPageTurn(reader: ReaderSession, noAnimationPageTurn: Boolean): PageTurn =
+    rememberReaderPageTurn(reader, if (noAnimationPageTurn) PageTurnMode.None else PageTurnMode.SlideHorizontal)
 
 private fun menuActions(reader: ReaderSession, menu: ReaderMenuState, turn: PageTurn, leave: () -> Unit,
     search: ReaderSearchController?): ReaderMenuActions {

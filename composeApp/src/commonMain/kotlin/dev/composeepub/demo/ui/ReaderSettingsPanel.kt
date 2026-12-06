@@ -96,10 +96,9 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     TextButton(onClick = {
         change(draft.copy(fullScreenTapNext = false, tapZones = ReaderTapZones.Defaults))
     }, enabled = enabled) { Text("恢复默认点击区域") }
-    ReaderPreferenceToggle("无动画翻页", draft.noAnimationPageTurn, enabled,
-        { change(draft.copy(noAnimationPageTurn = it)) }, "拖动仍跟手，松手直接切页")
+    ReaderPageTurnModeChoice(draft.pageTurnMode, enabled) { change(draft.copy(pageTurnMode = it)) }
     ReaderPreferenceToggle("墨水屏模式", draft.inkMode, enabled,
-        { change(draft.copy(inkMode = it)) }, "正文文字采用黑白高对比，书籍背景与图像保留原色，并关闭翻页动画")
+        { change(draft.copy(inkMode = it)) }, "正文文字采用黑白高对比，书籍背景与图像保留原色，并强制无动画（保留所选翻页模式）")
     ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
         { change(draft.copy(keepScreenOn = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
     ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,
@@ -115,6 +114,41 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     }
     TextButton(onClick = { restoreDefaultReaderSettings(draft, change) }, enabled = enabled) {
         Text("恢复全部默认设置")
+    }
+}
+
+@Composable
+private fun ReaderPageTurnModeChoice(
+    mode: PageTurnMode,
+    enabled: Boolean,
+    onSelect: (PageTurnMode) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("翻页模式")
+        Box {
+            TextButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    contentDescription = "翻页模式"
+                    stateDescription = "当前：${mode.label}"
+                },
+            ) { Text(mode.label) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                PageTurnMode.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = { expanded = false; onSelect(option) },
+                        enabled = enabled,
+                    )
+                }
+            }
+        }
     }
 }
 

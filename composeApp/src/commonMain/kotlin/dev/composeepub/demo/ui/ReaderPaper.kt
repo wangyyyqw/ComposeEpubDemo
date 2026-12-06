@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -256,12 +258,26 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         }
     }) {
         val page = current ?: return@Canvas
-        val shift = turn.offset * size.width
+        val geometry = pageTurnPaintGeometry(turn.mode, if (adjacent == null) 0f else turn.offset, size.width)
         clipRect {
-            drawPaperPage(page, shift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
-            if (adjacent != null) {
-                val step = if (shift < 0f) size.width else -size.width
-                drawPaperPage(adjacent, shift + step, inset, checkNotNull(adjacentPaint))
+            if (geometry.adjacentOnTop) {
+                drawPaperPage(page, geometry.currentShift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
+                if (adjacent != null) drawPaperPage(adjacent, geometry.adjacentShift, inset, checkNotNull(adjacentPaint))
+            } else {
+                if (adjacent != null) drawPaperPage(adjacent, geometry.adjacentShift, inset, checkNotNull(adjacentPaint))
+                drawPaperPage(page, geometry.currentShift, inset, checkNotNull(currentPaint), reader.searchHighlightRects)
+            }
+            geometry.edgeShadowX?.let { edge ->
+                val shadowWidth = 24f * density
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color(0x30000000), Color.Transparent),
+                        startX = edge,
+                        endX = edge + shadowWidth,
+                    ),
+                    topLeft = Offset(edge, 0f),
+                    size = Size(shadowWidth, size.height),
+                )
             }
         }
     }
