@@ -6,12 +6,64 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.SYSTEM
 
 class ReaderReferencePreferencesTest {
+    @Test
+    fun `恢复全部默认通过一次变更持久化且保留自定义主题资源`() = runBlocking {
+        val directory = Files.createTempDirectory("reader-reference-reset").toString().toPath()
+        val day = ReaderColorTheme("custom:day", "自定义日间", 0xFFFFF6DDu, 0xFF333333u)
+        val night = ReaderColorTheme("custom:night", "自定义夜间", 0xFF101010u, 0xFFCCCCCCu)
+        val selected = ReaderPreferences(
+            fontSizePx = 28f,
+            lineHeightMultiplier = 2.2f,
+            margins = ReaderContentMargins(2f, 3f, 4f, 5f),
+            paragraphSpacingPx = 24f,
+            appearance = ReaderAppearance(ReaderColorMode.Dark, night.id, day.id, night.id, listOf(day, night)),
+            fullScreenTapNext = true,
+            tapZones = ReaderTapZones.FullScreenNext,
+            keepScreenOn = true,
+            volumeKeyPaging = true,
+            cornerInfo = ReaderCornerInfo(
+                ReaderCornerContent.Hidden,
+                ReaderCornerContent.BookTitle,
+                ReaderCornerContent.ChapterPage,
+                ReaderCornerContent.Hidden,
+            ),
+            showDeviceStatus = false,
+            noAnimationPageTurn = true,
+            inkMode = true,
+        )
+        val defaults = ReaderPreferences(appearance = ReaderAppearance(customThemes = listOf(day, night)))
+        val store = ReaderPreferencesStore(directory)
+        var changes = 0
+        var saveJob: Job? = null
+        try {
+            var committed: ReaderPreferences? = null
+            restoreDefaultReaderSettings(selected) { changed ->
+                changes++
+                committed = changed
+                saveJob = launch { store.save(changed) }
+            }
+
+            assertEquals(1, changes)
+            assertEquals(defaults, committed)
+            requireNotNull(saveJob).join()
+            assertEquals(ReaderPreferencesSnapshot(defaults), store.load())
+            assertEquals(ReaderColorMode.Light, defaults.appearance.mode)
+            assertEquals("white", defaults.appearance.themeId)
+            assertEquals("white", defaults.appearance.dayThemeId)
+            assertEquals("black", defaults.appearance.nightThemeId)
+            assertEquals(listOf(day, night), defaults.appearance.customThemes)
+            assertFalse(defaults.inkMode)
+        } finally { FileSystem.SYSTEM.deleteRecursively(directory) }
+    }
+
     @Test
     fun `旧XML显式排版系统模式及自定义配色不被新默认覆盖`() = runBlocking {
         val directory = Files.createTempDirectory("reader-reference-legacy").toString().toPath()

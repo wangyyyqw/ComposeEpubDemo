@@ -40,6 +40,13 @@ import kotlin.math.roundToInt
 
 internal enum class ReaderSettingsSection(val label: String) { Theme("主题"), Typography("排版"), Controls("设置") }
 
+internal fun restoreDefaultReaderSettings(
+    preferences: ReaderPreferences,
+    onChange: (ReaderPreferences) -> Unit,
+) {
+    onChange(preferences.resetAllSettings())
+}
+
 /** 滑动时只更新面板草稿，结束后回调真实设置；保存期间由宿主禁用，成功后再重排。 */
 @Composable
 internal fun ReaderSettingsPanel(
@@ -105,6 +112,9 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
         ReaderCornerChoice(slot, draft.cornerInfo.contentAt(slot), enabled) { content ->
             change(draft.copy(cornerInfo = draft.cornerInfo.withContent(slot, content)))
         }
+    }
+    TextButton(onClick = { restoreDefaultReaderSettings(draft, change) }, enabled = enabled) {
+        Text("恢复全部默认设置")
     }
 }
 

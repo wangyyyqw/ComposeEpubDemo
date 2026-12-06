@@ -95,6 +95,10 @@ internal data class ReaderPreferences(
     fun resetTypography(): ReaderPreferences = copy(fontSizePx = 20f, lineHeightMultiplier = 1.6f,
         margins = ReaderContentMargins(), paragraphSpacingPx = DefaultParagraphSpacing)
 
+    fun resetAllSettings(): ReaderPreferences = ReaderPreferences(
+        appearance = ReaderAppearance(customThemes = appearance.customThemes),
+    )
+
     fun withFullScreenTapNext(enabled: Boolean): ReaderPreferences = copy(
         fullScreenTapNext = enabled,
         tapZones = if (enabled) ReaderTapZones.FullScreenNext else ReaderTapZones.Defaults,
