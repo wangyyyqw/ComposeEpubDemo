@@ -2,18 +2,23 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.runtime.RememberObserver
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.layout.ReaderPage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 /** 分配身份不同于来源身份；相同像素的独立ImageBitmap不能合并计量。 */
 internal class ReaderBitmapIdentity(val bitmap: ImageBitmap) {
-    val estimatedBytes: Long get() = bitmap.width.toLong() * bitmap.height * 4L
+    val estimatedBytes: Long get() = readerRgbaEstimatedBytes(IntSize(bitmap.width, bitmap.height)) ?: Long.MAX_VALUE
     override fun equals(other: Any?): Boolean = other is ReaderBitmapIdentity && bitmap === other.bitmap
     override fun hashCode(): Int = bitmap.hashCode()
 }
 
-internal data class ReaderImageDecodeKey(val sourceKey: String, val targetWidth: Int? = null)
+internal data class ReaderImageDecodeKey(
+    val sourceKey: String,
+    val targetWidth: Int? = null,
+    val pixelPlanned: Boolean = false,
+)
 internal enum class ReaderImageOwnerKind { Preparing, Chapter, Presenting }
 
 /** 只观察受管引用与任务，不代表原字节、解码scratch、native/GPU或RSS。 */
@@ -28,7 +33,7 @@ internal data class ReaderImageOwnershipUsage(
 )
 
 /** 每个ReaderImageResources独有，无空闲缓存；状态更新不执行IO或等待任务。 */
-internal class ReaderImageOwnership {
+internal class ReaderImageOwnership(private val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024) {
     private data class Owner(
         val kind: ReaderImageOwnerKind,
         val requests: Map<ReaderImageDecodeKey, Int> = emptyMap(),
@@ -40,6 +45,8 @@ internal class ReaderImageOwnership {
         val completed: Map<ReaderImageDecodeKey, ImageBitmap> = emptyMap(),
         val tasks: Set<Task> = emptySet(),
         val retiring: Set<Task> = emptySet(),
+        val decodeReservations: Map<Task, Long> = emptyMap(),
+        val decodedResults: Map<Task, ReaderBitmapIdentity> = emptyMap(),
         val closing: Boolean = false,
     )
     private val state = MutableStateFlow(State())
@@ -89,8 +96,26 @@ internal class ReaderImageOwnership {
         }
     }
 
-    fun taskStarted(key: ReaderImageDecodeKey): Task = Task(key).also { task ->
-        state.update { current -> current.copy(tasks = current.tasks + task) }
+    /** 登记任务与保守峰值在同一次 CAS 完成；拒绝不建立等待任务。 */
+    fun taskStarted(key: ReaderImageDecodeKey, peakBytes: Long? = null): Task? {
+        val task = Task(key)
+        while (true) {
+            val current = state.value
+            if (peakBytes != null && (current.closing || !current.canReserve(peakBytes))) return null
+            val reservations = if (peakBytes == null) current.decodeReservations else current.decodeReservations + (task to peakBytes)
+            val next = current.copy(tasks = current.tasks + task, decodeReservations = reservations)
+            if (state.compareAndSet(current, next)) return task
+        }
+    }
+
+    /** 同步 decoder 返回后、任何取消检查或挂起前，按真实分配身份转账。 */
+    fun recordDecoded(task: Task, bitmap: ImageBitmap) {
+        val identity = ReaderBitmapIdentity(bitmap)
+        state.update { current ->
+            check(task in current.tasks && task in current.decodeReservations)
+            current.copy(decodeReservations = current.decodeReservations - task,
+                decodedResults = current.decodedResults + (task to identity))
+        }
     }
 
     fun complete(key: ReaderImageDecodeKey, bitmap: ImageBitmap) {
@@ -105,7 +130,8 @@ internal class ReaderImageOwnership {
 
     /** 仅在Deferred真正完成的回调调用，cancel请求本身不能提前扣掉任务。 */
     fun taskStopped(task: Task) {
-        state.update { current -> current.copy(tasks = current.tasks - task, retiring = current.retiring - task).pruned() }
+        state.update { current -> current.copy(tasks = current.tasks - task, retiring = current.retiring - task,
+            decodeReservations = current.decodeReservations - task, decodedResults = current.decodedResults - task).pruned() }
     }
 
     fun taskRetiring(task: Task) {
@@ -119,18 +145,39 @@ internal class ReaderImageOwnership {
     val usage: ReaderImageOwnershipUsage
         get() {
             val current = state.value
-            val images = current.owners.values.flatMap { it.bitmaps }.toSet() +
-                current.completed.values.map(::ReaderBitmapIdentity)
+            val images = current.accountedBitmaps()
             val requests = current.owners.values.flatMap { it.requests.keys }.toSet()
             return ReaderImageOwnershipUsage(current.owners.values.groupingBy { it.kind }.eachCount(),
-                current.completed.size, images.size, images.sumOf { it.estimatedBytes }, current.tasks.size,
+                current.completed.size, images.size, images.fold(0L) { total, image ->
+                    total + image.estimatedBytes.coerceAtMost(Long.MAX_VALUE - total)
+                }, current.tasks.size,
                 current.tasks.count { current.closing || it in current.retiring || it.key !in requests })
         }
 
     private fun State.pruned(): State {
-        val held = owners.values.flatMap { it.bitmaps }.toSet()
+        val held = heldBitmaps()
         val running = tasks.mapTo(mutableSetOf()) { it.key }
         return copy(completed = completed.filter { (key, image) -> key in running || ReaderBitmapIdentity(image) in held })
+    }
+
+    private fun State.heldBitmaps(): Set<ReaderBitmapIdentity> =
+        owners.values.flatMap { it.bitmaps }.toSet() + decodedResults.values
+
+    private fun State.accountedBitmaps(): Set<ReaderBitmapIdentity> =
+        heldBitmaps() + completed.values.map(::ReaderBitmapIdentity)
+
+    private fun State.canReserve(peakBytes: Long): Boolean {
+        if (peakBytes <= 0) return false
+        var remaining = maxEstimatedPixelBytes
+        for (image in accountedBitmaps()) {
+            if (image.estimatedBytes > remaining) return false
+            remaining -= image.estimatedBytes
+        }
+        for (bytes in decodeReservations.values) {
+            if (bytes > remaining) return false
+            remaining -= bytes
+        }
+        return peakBytes <= remaining
     }
 }
 

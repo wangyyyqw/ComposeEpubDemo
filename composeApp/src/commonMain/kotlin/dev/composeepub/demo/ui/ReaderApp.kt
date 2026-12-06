@@ -81,10 +81,11 @@ fun ReaderApp(
     onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
     pickBooks: (suspend () -> List<PickedBookSelection>?)? = null,
     sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
+    planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val picker = remember(libraryDirectory) {
-        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage)
+        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage, planImageDecode)
     }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
@@ -130,6 +131,7 @@ internal class ReaderPicker(
     private val imageCacheDirectory: Path,
     private val preferencesStore: ReaderPreferencesStore,
     private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
+    private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -478,7 +480,7 @@ internal class ReaderPicker(
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
         val fonts = fontPlatform.bookFonts(fontResolver)
-        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleImage = sampleImage)
+        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleImage = sampleImage, planImageDecode = planImageDecode)
         var opened: EpubBook? = null
         var reader: ReaderSession? = null
         var firstPosition = true

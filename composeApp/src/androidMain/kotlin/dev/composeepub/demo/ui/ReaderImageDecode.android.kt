@@ -4,20 +4,39 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntSize
 
 /** 目标来自封页显示盒；先原生采样，再收敛到精确宽度，兼容 minSdk 24。 */
 internal fun decodeReaderImageAtWidth(bytes: ByteArray, targetWidthPx: Int): ImageBitmap? {
-    if (bytes.isEmpty() || targetWidthPx <= 0) return null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true; inScaled = false }
+    return planReaderImageDecode(bytes, targetWidthPx)?.decode(bytes)
+}
+
+/** 完整原字节只探测 bounds；像素分配由已核对、已预留的任务稍后执行。 */
+internal fun planReaderImageDecode(bytes: ByteArray, targetWidthPx: Int?): ReaderImageDecodePlan? {
+    if (bytes.isEmpty() || targetWidthPx != null && targetWidthPx <= 0) return null
+    val bounds = readerBitmapOptions().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    val width = targetWidthPx.coerceAtMost(bounds.outWidth)
-    val height = (bounds.outHeight.toDouble() * width / bounds.outWidth).roundToInt().coerceIn(1, bounds.outHeight)
-    var sample = 1
-    while (bounds.outWidth / sample / 2 >= width && bounds.outHeight / sample / 2 >= height) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample; inScaled = false }
+    val request = readerImageDecodeRequest(IntSize(bounds.outWidth, bounds.outHeight), targetWidthPx) ?: return null
+    return object : ReaderImageDecodePlan {
+        override val sourceSize = request.expectedSourceSize
+        override val outputSize = request.outputSize
+        override val peakEstimatedPixelBytes = request.peakEstimatedPixelBytes
+        override fun decode(bytes: ByteArray): ImageBitmap? = decodeReaderImagePlan(bytes, request)
+    }
+}
+
+private fun readerBitmapOptions() = BitmapFactory.Options().apply {
+    inScaled = false
+    inDensity = 0
+    inTargetDensity = 0
+    inBitmap = null
+}
+
+private fun decodeReaderImagePlan(bytes: ByteArray, request: ReaderImageDecodeRequest): ImageBitmap? {
+    val options = readerBitmapOptions().apply { inSampleSize = request.sampleSize }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val width = request.outputSize.width
+    val height = request.outputSize.height
     var result: Bitmap? = null
     try {
         val output = if (decoded.width == width && decoded.height == height) decoded
