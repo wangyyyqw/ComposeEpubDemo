@@ -40,6 +40,81 @@ class BackgroundImagePaintTest {
     }
 
     @Test
+    fun `repeat 正偏移仍覆盖背景块四边`() {
+        val page = pages(
+            ".box { height: 80px; color: transparent; background-color: #ffffff; " +
+                "background-image: url(tile.png); background-size: 24px 24px; background-position: 6px 10px }",
+        ).single()
+        val image = paint(page)
+        for ((x, y) in listOf(0 to 0, 239 to 0, 0 to 79, 239 to 79, 0 to 40, 120 to 0)) {
+            assertEquals(Color.Red.toArgb(), image.getRGB(x, y), "边缘像素 ($x,$y) 应被背景图覆盖")
+        }
+    }
+
+    @Test
+    fun `repeat 非对称瓦片的正负超周期及零偏移相位对齐冻结基线`() {
+        // 期望据 Spectacular@9da4dc26870cc849df83b3e770aa829e7a96ba65：
+        // packages/reader_core/lib/paint/background_tiles.dart:238-261。
+        // 24×24 瓦片正偏移 (6,10) 从 (-6,-10) 起铺，负偏移从 (-18,-14) 起铺。
+        val positive = listOf(Color.Green, Color.Yellow, Color.Red, Color.Blue, Color.Blue)
+        val negative = listOf(Color.Yellow, Color.Green, Color.Blue, Color.Red, Color.Red)
+        val zero = listOf(Color.Red, Color.Blue, Color.Green, Color.Yellow, Color.Yellow)
+        val samples = listOf(0 to 0, 12 to 0, 0 to 16, 12 to 16, 228 to 64)
+        val bitmap = asymmetricImage()
+        for ((position, expected) in listOf(
+            "6px 10px" to positive,
+            "-6px -10px" to negative,
+            "30px 34px" to positive,
+            "-30px -34px" to negative,
+            "0px 0px" to zero,
+            "24px 48px" to zero,
+            "-24px -48px" to zero,
+        )) {
+            val page = pages(
+                ".box { height: 80px; color: transparent; background-image: url(tile.png); " +
+                    "background-position: $position }", bitmap,
+            ).single()
+            val image = paint(page)
+            for ((index, point) in samples.withIndex()) {
+                assertEquals(expected[index].toArgb(), image.getRGB(point.first, point.second),
+                    "定位 $position 的像素 $point 应符合冻结相位")
+            }
+        }
+    }
+
+    @Test
+    fun `repeat-x 修正横向相位且纵向仍加完整偏移`() {
+        val page = pages(
+            ".box { height: 80px; color: transparent; background-image: url(tile.png); " +
+                "background-repeat: repeat-x; background-position: 6px 34px }", asymmetricImage(),
+        ).single()
+        val image = paint(page)
+        assertEquals(Color.White.toArgb(), image.getRGB(0, 33))
+        assertEquals(Color.Red.toArgb(), image.getRGB(0, 38))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(12, 38))
+        assertEquals(Color.Green.toArgb(), image.getRGB(0, 48))
+        assertEquals(Color.Yellow.toArgb(), image.getRGB(12, 48))
+        assertEquals(Color.Red.toArgb(), image.getRGB(239, 38))
+        assertEquals(Color.White.toArgb(), image.getRGB(0, 58))
+    }
+
+    @Test
+    fun `repeat-y 修正纵向相位且横向仍加完整偏移`() {
+        val page = pages(
+            ".box { height: 80px; color: transparent; background-image: url(tile.png); " +
+                "background-repeat: repeat-y; background-position: 34px 10px }", asymmetricImage(),
+        ).single()
+        val image = paint(page)
+        assertEquals(Color.White.toArgb(), image.getRGB(33, 0))
+        assertEquals(Color.Green.toArgb(), image.getRGB(38, 0))
+        assertEquals(Color.Yellow.toArgb(), image.getRGB(48, 0))
+        assertEquals(Color.Red.toArgb(), image.getRGB(38, 16))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(48, 16))
+        assertEquals(Color.Green.toArgb(), image.getRGB(38, 79))
+        assertEquals(Color.White.toArgb(), image.getRGB(58, 0))
+    }
+
+    @Test
     fun `no-repeat 与尺寸位置生效`() {
         val page = pages(
             ".box { height: 80px; background-color: #ffffff; background-image: url(tile.png); " +
@@ -85,11 +160,11 @@ class BackgroundImagePaintTest {
         assertEquals(Color.Red.toArgb(), image.getRGB(235, 315))
     }
 
-    private fun pages(css: String): List<ReaderPage> {
+    private fun pages(css: String, bitmap: ImageBitmap = solidImage(Color.Red, 8, 8)): List<ReaderPage> {
         val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("背景块"))))
         return paginateChapter(
             chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false,
-            imageFor = { solidImage(Color.Red, 8, 8) },
+            imageFor = { bitmap },
         )
     }
 
@@ -108,6 +183,19 @@ class BackgroundImagePaintTest {
                 cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(width.toFloat(), height.toFloat()),
             ) { drawRect(color) }
+            surface.makeImageSnapshot().toComposeImageBitmap()
+        }
+
+    private fun asymmetricImage(): ImageBitmap =
+        Surface.makeRasterN32Premul(24, 24).use { surface ->
+            CanvasDrawScope().draw(
+                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(24f, 24f),
+            ) {
+                drawRect(Color.Yellow)
+                drawRect(Color.Green, size = Size(8f, 24f))
+                drawRect(Color.Blue, size = Size(24f, 8f))
+                drawRect(Color.Red, size = Size(8f, 8f))
+            }
             surface.makeImageSnapshot().toComposeImageBitmap()
         }
 

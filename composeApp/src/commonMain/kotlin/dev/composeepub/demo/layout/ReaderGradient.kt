@@ -81,10 +81,11 @@ internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, r
     val offsetY = image.position.y.resolve(rect.height - tile.height)
     val repeatX = image.repeat != CssBackgroundRepeat.NoRepeat && image.repeat != CssBackgroundRepeat.RepeatY
     val repeatY = image.repeat != CssBackgroundRepeat.NoRepeat && image.repeat != CssBackgroundRepeat.RepeatX
-    val startX = if (repeatX) rect.left + positiveModulo(offsetX, tile.width) else rect.left + offsetX
-    val startY = if (repeatY) rect.top + positiveModulo(offsetY, tile.height) else rect.top + offsetY
-    val columns = if (repeatX) ceil(rect.width / tile.width).toInt() + 1 else 1
-    val rows = if (repeatY) ceil(rect.height / tile.height).toInt() + 1 else 1
+    // 对齐冻结基线的 repeat 相位：起点减偏移余数，让首瓦片覆盖左／上边。
+    val startX = if (repeatX) rect.left - positiveModulo(offsetX, tile.width) else rect.left + offsetX
+    val startY = if (repeatY) rect.top - positiveModulo(offsetY, tile.height) else rect.top + offsetY
+    val columns = if (repeatX) ceil((rect.right - startX) / tile.width).toInt() else 1
+    val rows = if (repeatY) ceil((rect.bottom - startY) / tile.height).toInt() else 1
     val dstWidth = tile.width.roundToInt().coerceAtLeast(1)
     val dstHeight = tile.height.roundToInt().coerceAtLeast(1)
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {

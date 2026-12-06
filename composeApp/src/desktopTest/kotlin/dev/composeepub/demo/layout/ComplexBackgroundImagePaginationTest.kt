@@ -120,6 +120,30 @@ class ComplexBackgroundImagePaginationTest {
     }
 
     @Test
+    fun `章节CSS的非零重复定位覆盖跨页多栏边缘且不改变正文行框和CFI`() {
+        val text = "多栏背景图保留每一列的正文和原文位置。".repeat(18)
+        val body = "<div class='columns'><p>$text</p></div>"
+        val css = ".columns{column-count:2;column-gap:20px} .columns p{" +
+            "background-image:url(tile.png);background-size:24px 24px;background-position:6px 10px}"
+        val pages = pages(body, css, height = 140)
+        assertGeometryEquals(pages(body, css, bitmap = null, height = 140), pages)
+        assertTrue(pages.size > 1)
+        assertEquals(text, pages.joinToString("") { it.sourceText })
+        for (page in pages) {
+            val backgrounds = page.backgrounds.filter { it.image != null }
+            assertEquals(2, backgrounds.size)
+            val painted = paint(page)
+            for (background in backgrounds) {
+                for (x in listOf(background.rect.left + 1f, background.rect.right - 1f)) {
+                    for (y in listOf(background.rect.top + 1f, background.rect.bottom - 1f)) {
+                        assertEquals(Color.Red.toArgb(), painted.getRGB(x.toInt(), y.toInt()))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `隐藏与emptyCells隐藏的格不产生背景图`() {
         val body = "<table><tr><td style='visibility:hidden'>隐</td><td></td><td>显</td></tr></table>"
         val css = "table{border-collapse:separate;empty-cells:hide} td{height:60px;$imageCss}"
