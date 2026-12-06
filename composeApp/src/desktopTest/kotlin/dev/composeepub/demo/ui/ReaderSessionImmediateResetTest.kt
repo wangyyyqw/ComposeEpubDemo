@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -161,13 +162,22 @@ private class ImmediateResetFixture(
         assertNotNull(reader.pageAt(PageTarget(1, 0)))
     }
 
-    suspend fun awaitComplete(chapter: Int = 0) = withTimeout(5_000) {
+    suspend fun awaitComplete(chapter: Int = 0) = try { withTimeout(5_000) {
         while (reader.currentChapterIndex != chapter || reader.currentChapterPageCount == null) {
             assertFalse(reader.currentChapterFailed, "章节分页失败")
             delay(1)
         }
         assertNotNull(reader.currentPage)
         assertFalse(reader.currentChapterPending)
+    } } catch (error: TimeoutCancellationException) {
+        val page = reader.currentPage
+        error.addSuppressed(IllegalStateException(
+            "章节分页等待超时：期望章=$chapter，实际章=${reader.currentChapterIndex}，" +
+                "总页数=${reader.currentChapterPageCount}，待完成=${reader.currentChapterPending}，" +
+                "失败=${reader.currentChapterFailed}，当前页宽=${page?.viewportWidth}，" +
+                "当前页高=${page?.viewportHeight}，当前CFI=${reader.currentCfi}",
+        ))
+        throw error
     }
 
     fun pages(): List<ReaderPage> = (0..1).flatMap { chapter ->
