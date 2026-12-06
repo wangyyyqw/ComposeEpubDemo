@@ -244,7 +244,7 @@ class ReaderSessionTest {
     ) { reader, book, measurer ->
         val narrow = IntSize(200, 24)
         reader.setViewport(narrow, measurer)
-        awaitPage(reader)
+        awaitPage(reader, PageTarget(0, null))
         val pages = chapterPages(reader, 0)
         val blankPage = pages.indexOfFirst { page ->
             page.lines.all { it.sourceRuns.isEmpty() } && page.lines.any { line ->
@@ -262,6 +262,7 @@ class ReaderSessionTest {
         assertTrue(reader.isCfiOnCurrentPage(anchor))
         reader.setViewport(narrow, measurer)
         val restored = awaitPage(reader)
+        awaitPage(reader, PageTarget(0, null))
         val restoredPages = chapterPages(reader, 0)
         assertSame(restoredPages[blankPage], restored)
         assertEquals(anchor, ChapterPageIndex(book.loadChapter(0), restoredPages).cfiForPage(blankPage))
