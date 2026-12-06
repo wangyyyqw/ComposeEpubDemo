@@ -396,8 +396,20 @@ private fun DrawScope.drawReaderTextSlice(
     clipToSlice: Boolean,
 ) {
     val layout = paint?.layoutFor(slice.layout) ?: slice.layout
-    if (clipToSlice) {
-        clipRect(top = slice.top, bottom = slice.bottom, right = page.viewportWidth.toFloat()) {
+    val transformed = !clipToSlice || generateSequence(
+        page.paintGroups.firstOrNull { it.id == slice.paintGroupId },
+    ) { group -> page.paintGroups.firstOrNull { it.id == group.parentId } }.any { it.transforms.isNotEmpty() }
+    val clipBandOnly = transformed && page.textSlices.any {
+        it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
+    }
+    if (clipToSlice || clipBandOnly) {
+        // 多原点分片只画自身行带；变换前不按视口裁横向溢出，裁剪随当前组及祖先一起变换。
+        clipRect(
+            left = if (clipBandOnly) -Float.MAX_VALUE else 0f,
+            top = slice.top,
+            right = if (clipBandOnly) Float.MAX_VALUE else page.viewportWidth.toFloat(),
+            bottom = slice.bottom,
+        ) {
             drawText(layout, topLeft = slice.origin)
         }
     } else {

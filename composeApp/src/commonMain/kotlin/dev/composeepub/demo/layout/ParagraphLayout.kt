@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -126,11 +128,39 @@ internal class ParagraphLayout(
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        val (original, metrics) = measuredLines(paragraph, css, box)
+        val (measured, metrics) = measuredLines(paragraph, css, box)
+        val original = center(measured, css, box)
         checkCancellation()
         val justified = justification.apply(original, css, box.width, paragraph.rubies)
         checkCancellation()
         return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
+    }
+
+    private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
+        if (css.textAlign != CssTextAlign.Center || css.writingMode != CssWritingMode.HorizontalTb ||
+            css.display != CssDisplay.Block || css.float != CssFloat.None || css.initialLetterLines != null
+        ) return lines
+        // 表格和多栏以 Float.MAX_VALUE 试排，其图片放置路径不同，本次保留原行为。
+        if (box.height == Float.MAX_VALUE) return lines
+        val width = box.width
+        val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
+        return lines.mapIndexed { index, measured ->
+            checkCancellation()
+            val line = measured.line
+            val rect = line.textLayout.lineRect(
+                index, line.layoutOrigin.x, checkCancellation,
+                trimWhitespace = css.whiteSpace == CssWhiteSpace.Normal, usePlaceholders = true,
+            )
+            val indent = if (index == 0 && wrapping) {
+                css.textIndentLength.resolve(width).coerceIn(-width, maxOf(0f, width - 1f))
+            } else 0f
+            // 冻结居中目标是缩进后的可用区中点；只平移同一 TLR，不重测或修改原生对齐。
+            val dx = indent + (width - indent) / 2f - rect.center.x
+            // 行内图仍是原生局部坐标，PageComposer.placeLine 通过最终 origin.x 施加同一位移。
+            measured.copy(line = line.copy(
+                rect = rect.translate(dx, 0f), layoutOrigin = line.layoutOrigin + Offset(dx, 0f),
+            ))
+        }
     }
 
     /** 浮动绕排慢路径：从段内布局偏移 [start] 起重测剩余正文，续片取消首行缩进。 */
@@ -503,16 +533,37 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
     )
 }
 
-internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: () -> Unit = {}): Rect {
-    val start = getLineStart(index)
-    val end = getLineEnd(index, visibleEnd = true)
+internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: () -> Unit = {}): Rect =
+    lineRect(index, x, checkCancellation, trimWhitespace = false, usePlaceholders = false)
+
+private fun TextLayoutResult.lineRect(
+    index: Int,
+    x: Float,
+    checkCancellation: () -> Unit,
+    trimWhitespace: Boolean,
+    usePlaceholders: Boolean,
+): Rect {
+    var start = getLineStart(index)
+    var end = getLineEnd(index, visibleEnd = true)
+    while (trimWhitespace && start < end && layoutInput.text[start].isWhitespace()) {
+        checkCancellation()
+        start++
+    }
+    while (trimWhitespace && end > start && layoutInput.text[end - 1].isWhitespace()) {
+        checkCancellation()
+        end--
+    }
     var left = Float.POSITIVE_INFINITY
     var right = Float.NEGATIVE_INFINITY
+    val placeholders = if (usePlaceholders) layoutInput.placeholders else emptyList()
+    var placeholderIndex = 0
     // 原生行左右沿不一定包含首行缩进；字符框与绘制、命中使用同一套实际位置。
     // 合并整行可见字符，避免混合双向文本仅取逻辑首尾时漏掉视觉边缘。
     for (offset in start until end) {
         checkCancellation()
-        val bounds = getBoundingBox(offset)
+        while (placeholderIndex < placeholders.size && placeholders[placeholderIndex].end <= offset) placeholderIndex++
+        val placeholder = placeholders.getOrNull(placeholderIndex)?.takeIf { offset >= it.start }
+        val bounds = if (placeholder != null) placeholderRects[placeholderIndex] ?: continue else getBoundingBox(offset)
         if (bounds.width <= 0f) continue
         left = minOf(left, bounds.left)
         right = maxOf(right, bounds.right)
