@@ -156,7 +156,7 @@ internal class PageComposer(
             clearMargin()
             draft.bottomTrim = 0f
         }
-        // 文字已经跨页的小高度盒仍按原文顺序流动；覆盖层分页尚未接入，不能倒回已完成页面。
+        // 未走整片分支的跨页盒保持逐行结果，不能倒回已完成页面。
         val trailing = difference.coerceAtLeast(0f) + box.insetBottom
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
         draft.bands[band]?.let { range ->
@@ -282,6 +282,7 @@ internal class PageComposer(
      */
     fun paragraph(paragraph: PreparedParagraph, endings: List<PreparedBox>) {
         checkCancellation()
+        if (placeHeightOverflow(paragraph, endings)) return
         val textLength = paragraph.paragraph.text.length
         val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
         val top = flowTop(trimMargin = false)
@@ -350,6 +351,34 @@ internal class PageComposer(
             start += consumed
             if (take === measured) break
         }
+    }
+
+    /** 当前页放得下声明盒时，文字同页外溢；放不下则保留原逐行路径。 */
+    private fun placeHeightOverflow(paragraph: PreparedParagraph, endings: List<PreparedBox>): Boolean {
+        val owner = paragraph.heightOverflowBox ?: return false
+        if (!floats.isEmpty) return false
+        val natural = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
+        val declared = owner.resolveHeight(natural)
+        if (declared >= natural) return false
+        val top = flowTop(trimMargin = false)
+        val limit = height + fitPolicy.tolerance
+        val bottom = cloneBottom(endings)
+        // 单页旧路径不变；超大首内缩仍交给原本的分页推进。
+        if (top + natural - paragraph.lines.last().box.trimBottom + tailExtent(natural, endings) + bottom <= limit ||
+            top + declared + tailExtent(declared, endings) + bottom > limit ||
+            (leading > 0f || cloneLeading > 0f) && top >= height
+        ) return false
+        val (contentTop) = place(LineBox(0f, declared), endings)
+        var lineTop = contentTop
+        for (measured in paragraph.lines) {
+            checkCancellation()
+            placeLine(measured, paragraph.box.left, lineTop, 0f)
+            lineTop += measured.box.height
+        }
+        // place 只推进声明高；endBlock 据此收尾，不再以自然文字高做负差回退。
+        draft.bottomTrim = 0f
+        publishStable()
+        return true
     }
 
     private fun lineWouldBreak(height: Float, trimBottom: Float, endings: List<PreparedBox>): Boolean {

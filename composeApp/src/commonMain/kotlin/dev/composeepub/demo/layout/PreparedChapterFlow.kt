@@ -4,10 +4,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBoxDecorationBreak
 import dev.composeepub.demo.css.CssClear
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextEmphasisStyle
+import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
     Pending(0f), NormalTolerance2(2f), CloneStrict0(0f),
@@ -75,6 +84,9 @@ internal class PreparedParagraph(
     val lines: List<MeasuredLine>,
     val measureFrom: (Int, Float) -> List<MeasuredLine>,
 ) : PreparedContent() {
+    /** 仅由完整捕获形状确认的纯文字叶盒；消费时仍须检查当前页余高。 */
+    var heightOverflowBox: PreparedBox? = null
+
     override fun consume(pages: PageComposer) = pages.paragraph(this, endings)
 }
 
@@ -195,7 +207,45 @@ internal class PreparedChapterFlow(
         }
         if (capture) {
             val events = captures.removeLast()
+            markHeightOverflow(box, events)
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid))
+        }
+    }
+
+    private fun markHeightOverflow(box: PreparedBox, events: List<PreparedEvent>) {
+        val style = box.node.style
+        if (style.height == null && style.maxHeight == null) return
+        if (box.hasBlockChild || box.promoted || box.node.source != StyledElementSource.Document ||
+            box.node.tag in setOf("html", "body") ||
+            style.display != CssDisplay.Block || !style.isPlainHeightTextFlow()
+        ) return
+        // 不把祖先高度、特殊排版或合成组的语义扩入这个叶段落分支。
+        if (boxes.any {
+                val parent = it.node.style
+                parent.display != CssDisplay.Block || !parent.isPlainHeightTextFlow() || parent.height != null ||
+                    parent.minHeight != null || parent.maxHeight != null
+            }
+        ) return
+        if (events.size != 5 || events[0] !is PreparedMargin ||
+            (events[1] as? PreparedBegin)?.box !== box ||
+            (events[3] as? PreparedEnd)?.box !== box || events[4] !is PreparedMargin
+        ) return
+        val paragraph = events[2] as? PreparedParagraph ?: return
+        if (paragraph.paragraph.images.isNotEmpty() || paragraph.paragraph.rubies.isNotEmpty() ||
+            paragraph.paragraph.sourceMarkers.any { it.kind != ReaderSourceMarkerKind.HardBreak } ||
+            !hasOnlyPlainText(box.node)
+        ) return
+        paragraph.heightOverflowBox = box
+    }
+
+    private fun hasOnlyPlainText(node: StyledElement): Boolean = node.children.all { child ->
+        checkCancellation()
+        when (child) {
+            is StyledText -> true
+            is StyledElement -> child.source == StyledElementSource.Document &&
+                child.style.display == CssDisplay.Inline && child.style.isPlainHeightTextFlow() &&
+                child.tag !in setOf("img", "svg", "image", "object", "ruby", "rt", "rtc", "rp") &&
+                hasOnlyPlainText(child)
         }
     }
 
@@ -342,6 +392,16 @@ internal class PreparedChapterFlow(
         policy, meter.count, meter.bytes, meter.peakCount, meter.peakBytes, retained, cloned,
     ))
 }
+
+private fun CssStyle.isPlainHeightTextFlow(): Boolean =
+    writingMode == CssWritingMode.HorizontalTb && direction == CssDirection.Ltr &&
+        visibility == CssVisibility.Visible && float == CssFloat.None && clear == CssClear.None &&
+        position == CssPosition.Static && initialLetterLines == null && !breakInsideAvoid &&
+        opacity == 1f && mixBlendMode == CssMixBlendMode.Normal && clipPath == null &&
+        transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
+        backgroundImageUrl == null && borderImage == null && (columnCount ?: 1) == 1 && columnWidth == null &&
+        textEmphasisStyle == CssTextEmphasisStyle.None && textDecorationLines.isEmpty() &&
+        verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null
 
 internal enum class FlowRole { Inline, Block, PromotedBlock }
 
