@@ -40,6 +40,7 @@ internal enum class ReaderCornerSlot(val label: String, val xmlAttribute: String
 internal enum class PageTurnMode(val id: String, val label: String) {
     Cover("cover", "覆盖"),
     CoverStack("coverStack", "堆叠覆盖"),
+    SimulationBessel("simulationBessel", "贝塞尔仿真"),
     SlideHorizontal("slideHorizontal", "水平滑动"),
     None("none", "无动画");
 

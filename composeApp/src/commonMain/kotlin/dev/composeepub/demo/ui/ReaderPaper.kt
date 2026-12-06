@@ -33,10 +33,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -249,7 +254,7 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     // 缓存只属于当前/过渡两页；最终 TLR 和 resolver 换代时重新派生真实绘制段落。
     val currentPaint = remember(current, palette, reader.fontResolver) { current?.let { prepareReaderPagePaint(it, palette) } }
     val adjacentPaint = remember(adjacent, palette, reader.fontResolver) { adjacent?.let { prepareReaderPagePaint(it, palette) } }
-    Canvas(Modifier.fillMaxSize().semantics {
+    Canvas(Modifier.fillMaxSize().onSizeChanged { turn.updatePaperSize(Size(it.width.toFloat(), it.height.toFloat())) }.semantics {
         val lines = reader.currentPage?.lines.orEmpty()
         if (lines.isNotEmpty()) {
             text = AnnotatedString(lines.joinToString("\n") { line ->
@@ -258,6 +263,21 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         }
     }) {
         val page = current ?: return@Canvas
+        val bessel = turn.besselGeometry(size)
+        if (adjacent != null && bessel != null && turn.offset != 0f) {
+            drawBesselPageTurn(
+                current = page,
+                adjacent = adjacent,
+                inset = inset,
+                currentPaint = checkNotNull(currentPaint),
+                adjacentPaint = checkNotNull(adjacentPaint),
+                palette = palette,
+                highlights = reader.searchHighlightRects,
+                geometry = bessel,
+                mirrored = turn.besselMirrored,
+            )
+            return@Canvas
+        }
         val geometry = pageTurnPaintGeometry(turn.mode, if (adjacent == null) 0f else turn.offset, size.width)
         clipRect {
             if (geometry.adjacentOnTop) {
@@ -290,6 +310,65 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     }
 }
 
+/** 用现有 ReaderPage 绘制正面和反射纸背，不生成整页位图。 */
+internal fun DrawScope.drawBesselPageTurn(
+    current: ReaderPage,
+    adjacent: ReaderPage,
+    inset: Offset,
+    currentPaint: ReaderPagePaint,
+    adjacentPaint: ReaderPagePaint,
+    palette: ReaderPaintPalette,
+    highlights: List<Rect>,
+    geometry: PageTurnBesselGeometry,
+    mirrored: Boolean,
+) {
+    val front = geometry.frontPath()
+    val back = geometry.backPath(front)
+    val sheet = Path.combine(PathOperation.Union, front, back)
+    drawPaperPage(adjacent, 0f, inset, adjacentPaint)
+
+    withTransform({
+        if (mirrored) mirrorPageTurnGeometry(size.width)
+        clipPath(sheet)
+    }) {
+        if (mirrored) {
+            withTransform({ mirrorPageTurnGeometry(size.width) }) {
+                drawPaperPage(current, 0f, inset, currentPaint, highlights)
+            }
+        } else drawPaperPage(current, 0f, inset, currentPaint, highlights)
+    }
+
+    withTransform({
+        if (mirrored) mirrorPageTurnGeometry(size.width)
+        clipPath(back)
+    }) {
+        withTransform({
+            transform(geometry.reflectionMatrix())
+            if (mirrored) mirrorPageTurnGeometry(size.width)
+        }) {
+            drawPaperPage(current, 0f, inset, currentPaint, highlights)
+        }
+        drawRect(palette.background.copy(alpha = 0.78f))
+        val crease = Path().apply {
+            if (geometry.horizontal) {
+                moveTo(geometry.d.x, 0f)
+                lineTo(geometry.d.x, size.height)
+            } else {
+                moveTo(geometry.d.x, geometry.d.y)
+                quadraticTo(geometry.e.x, geometry.e.y, geometry.a.x, geometry.a.y)
+                quadraticTo(geometry.h.x, geometry.h.y, geometry.i.x, geometry.i.y)
+            }
+        }
+        drawPath(crease, Color.Black.copy(alpha = 0.07f), style = Stroke(width = 9f))
+        drawPath(crease, Color.Black.copy(alpha = 0.16f), style = Stroke(width = 2f))
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawTransform.mirrorPageTurnGeometry(width: Float) {
+    translate(width, 0f)
+    scale(-1f, 1f, pivot = Offset.Zero)
+}
+
 @Composable
 private fun BoxScope.ReaderStatus(reader: ReaderSession, turn: PageTurn) {
     val targetNotice by remember(reader, turn) {
@@ -318,10 +397,10 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreen
     if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
-            onDragStart = { turn.startDrag() },
+            onDragStart = { turn.startDrag(it, Size(size.width.toFloat(), size.height.toFloat())) },
             onDragEnd = { turn.endDrag(commit = true) },
             onDragCancel = { turn.endDrag(commit = false) },
-            onHorizontalDrag = { _, amount -> turn.dragBy(amount / size.width) },
+            onHorizontalDrag = { change, amount -> turn.dragBy(amount / size.width, change.position) },
         )
     }
     .pointerInput(turn, fullScreenTapNext, tapZones, onTap) {

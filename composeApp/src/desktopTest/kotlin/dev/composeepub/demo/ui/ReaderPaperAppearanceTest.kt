@@ -18,6 +18,8 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderPagePaint
+import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.layout.prepareReaderPagePaint
@@ -69,6 +71,28 @@ class ReaderPaperAppearanceTest {
         }
     }
 
+    @Test
+    fun `贝塞尔纸背反射当前页且翻向镜像不反转目标页`() {
+        val current = page("body { background: red }")
+        val adjacent = page("body { background: blue }")
+        val palette = ReaderAppearance().resolve(false).palette
+        val geometry = requireNotNull(
+            PageTurnBesselGeometry.resolve(Size(240f, 200f), Offset(140f, 100f), horizontal = true),
+        )
+        val currentPaint = prepareReaderPagePaint(current, palette)
+        val adjacentPaint = prepareReaderPagePaint(adjacent, palette)
+
+        val forward = besselPaper(current, adjacent, geometry, false, palette, currentPaint, adjacentPaint)
+        assertEquals(0xFFFF0000.toInt(), forward.getRGB(100, 100))
+        assertRedTint(forward.getRGB(160, 100))
+        assertEquals(0xFF0000FF.toInt(), forward.getRGB(205, 100))
+
+        val backward = besselPaper(current, adjacent, geometry, true, palette, currentPaint, adjacentPaint)
+        assertEquals(0xFF0000FF.toInt(), backward.getRGB(30, 100))
+        assertRedTint(backward.getRGB(80, 100))
+        assertEquals(0xFFFF0000.toInt(), backward.getRGB(180, 100))
+    }
+
     private fun page(css: String = ""): ReaderPage {
         val path = "EPUB/paper.xhtml"
         val root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(
@@ -90,4 +114,31 @@ class ReaderPaperAppearanceTest {
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
             }
         }
+
+    private fun besselPaper(
+        current: ReaderPage,
+        adjacent: ReaderPage,
+        geometry: PageTurnBesselGeometry,
+        mirrored: Boolean,
+        palette: ReaderPaintPalette,
+        currentPaint: ReaderPagePaint,
+        adjacentPaint: ReaderPagePaint,
+    ): BufferedImage = Surface.makeRasterN32Premul(240, 200).use { surface ->
+        CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 200f)) {
+            drawBesselPageTurn(
+                current, adjacent, Offset(20f, 20f), currentPaint, adjacentPaint, palette,
+                emptyList(), geometry, mirrored,
+            )
+        }
+        surface.makeImageSnapshot().use { image ->
+            checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+        }
+    }
+
+    private fun assertRedTint(argb: Int) {
+        val red = argb ushr 16 and 0xff
+        val green = argb ushr 8 and 0xff
+        val blue = argb and 0xff
+        assertTrue(red > green + 40 && red > blue + 40, "expected reflected red content, got 0x${argb.toUInt().toString(16)}")
+    }
 }

@@ -2,8 +2,11 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -78,6 +81,12 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         get() = mode == PageTurnMode.None
         set(value) { mode = if (value) PageTurnMode.None else PageTurnMode.SlideHorizontal }
     private var pageOffset by mutableFloatStateOf(0f)
+    private var paperSize by mutableStateOf(Size.Zero)
+    private var besselTouch by mutableStateOf<Offset?>(null)
+    private var besselDown by mutableStateOf<Offset?>(null)
+    private var besselTop by mutableStateOf(false)
+    private var besselHorizontal by mutableStateOf(true)
+    private var besselDirection by mutableIntStateOf(1)
     private var navigationVersion = reader.navigationVersion
     // 菜单导航立即令旧位移不可见，不依赖下一帧 LaunchedEffect 才停止绘制旧纸面。
     val offset: Float get() = if (currentNavigation) pageOffset else 0f
@@ -96,20 +105,46 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     val waiting: Boolean get() = currentNavigation && (awaitingForward ||
         (target ?: pending)?.let { reader.pageAt(it) == null && !reader.failed(it) } == true)
 
-    fun startDrag() {
+    val besselMirrored: Boolean get() = besselDirection < 0
+
+    fun updatePaperSize(size: Size) {
+        if (paperSize != size) paperSize = size
+    }
+
+    fun besselGeometry(size: Size): PageTurnBesselGeometry? {
+        if (mode != PageTurnMode.SimulationBessel) return null
+        val point = besselTouch ?: return null
+        val canonical = if (besselMirrored) Offset(size.width - point.x, point.y) else point
+        return PageTurnBesselGeometry.resolve(size, canonical, besselTop, besselHorizontal)
+    }
+
+    fun startDrag(position: Offset? = null, size: Size? = null) {
         if (!canTurn()) return
         interrupt()
         dragging = true
+        if (mode == PageTurnMode.SimulationBessel) {
+            if (size != null) paperSize = size
+            val down = position ?: besselDown ?: Offset(paperSize.width, paperSize.height / 2f)
+            besselDirection = if (offset > 0f) -1 else 1
+            besselDown = down
+            besselTouch = down
+            besselTop = down.y < paperSize.height / 2f
+            besselHorizontal = kotlin.math.abs(down.y - paperSize.height / 2f) <= paperSize.height / 40f
+        }
         val adjacent = target
         dragOffset = if (adjacent == null) offset / EdgeResistance else offset
         adjacent?.let(reader::prepareTarget)
     }
 
-    fun dragBy(delta: Float) {
+    fun dragBy(delta: Float, position: Offset? = null) {
         if (!currentNavigation) { reset(); return }
         if (!dragging) return
         val previous = target
         dragOffset = (dragOffset + delta).coerceIn(-1f, 1f)
+        if (mode == PageTurnMode.SimulationBessel) {
+            if (dragOffset != 0f) besselDirection = if (dragOffset < 0f) 1 else -1
+            if (position != null) besselTouch = position
+        }
         val adjacent = reader.adjacent(directionOf(dragOffset))
         pageOffset = if (adjacent == null) dragOffset * EdgeResistance else dragOffset
         if (adjacent != null && adjacent != previous) reader.prepareTarget(adjacent)
@@ -131,6 +166,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         if (!canTurn()) return false
         val adjacent = reader.adjacent(direction)
         if (dragging || (awaitingForward && direction > 0) || (adjacent != null && adjacent == pending)) return true
+        prepareBesselNavigation(direction)
         if (adjacent == null) {
             if (direction > 0 && reader.currentChapterPending) moveTo(null, direction)
             else if (awaitingForward || pending != null || offset != 0f) restore()
@@ -145,7 +181,20 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         interrupt()
         dragging = false
         pageOffset = 0f
+        besselTouch = null
+        besselDown = null
         navigationVersion = reader.navigationVersion
+    }
+
+    private fun prepareBesselNavigation(direction: Int) {
+        if (mode != PageTurnMode.SimulationBessel || paperSize == Size.Zero) return
+        besselDirection = if (direction < 0) -1 else 1
+        val x = if (direction < 0) 0f else paperSize.width
+        val point = Offset(x, paperSize.height / 2f)
+        besselDown = point
+        besselTouch = point
+        besselTop = false
+        besselHorizontal = true
     }
 
     private fun canTurn(): Boolean {
@@ -195,6 +244,8 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
                 checkVersion(version)
                 reader.commit(target)
                 pageOffset = 0f
+                besselTouch = null
+                besselDown = null
                 pending = null
             }
         }
@@ -212,9 +263,24 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         val version = navigationVersion
         checkVersion(version)
         if (offset == destination) return
+        val startOffset = offset
+        val startTouch = besselTouch
+        val endTouch = if (mode == PageTurnMode.SimulationBessel && startTouch != null) {
+            if (destination == 0f) besselDown ?: startTouch else Offset(
+                if (destination < 0f) -paperSize.width else 2f * paperSize.width,
+                besselDown?.y ?: startTouch.y,
+            )
+        } else null
         animate(offset, destination, animationSpec = tween(durationMillis = 190)) { value, _ ->
             checkVersion(version)
             pageOffset = value
+            if (startTouch != null && endTouch != null && destination != startOffset) {
+                val fraction = ((value - startOffset) / (destination - startOffset)).coerceIn(0f, 1f)
+                besselTouch = Offset(
+                    startTouch.x + (endTouch.x - startTouch.x) * fraction,
+                    startTouch.y + (endTouch.y - startTouch.y) * fraction,
+                )
+            }
         }
     }
 

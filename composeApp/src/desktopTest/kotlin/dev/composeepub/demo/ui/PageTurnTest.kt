@@ -12,6 +12,8 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -40,6 +42,31 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PageTurnTest {
+    @Test
+    fun `贝塞尔模式跟随真实触点并在释放后提交目标页`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            turn.mode = PageTurnMode.SimulationBessel
+            turn.updatePaperSize(Size(80f, 50f))
+            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
+            val initial = assertNotNull(reader.currentCfi)
+
+            turn.startDrag(Offset(75f, 2f), Size(80f, 50f))
+            turn.dragBy(-0.4f, Offset(43f, 4f))
+            val geometry = assertNotNull(turn.besselGeometry(Size(80f, 50f)))
+            assertEquals(43f, geometry.a.x)
+            assertTrue(geometry.top)
+            assertEquals(-0.4f, turn.offset)
+
+            turn.endDrag(commit = true)
+            clock.resume()
+            await { reader.currentCfi != initial && turn.offset == 0f }
+
+            assertEquals(2, positions.size)
+            assertNull(turn.besselGeometry(Size(80f, 50f)))
+        }
+    }
+
     @Test
     fun `无动画就绪点击和拖拽直接提交且拖动仍跟手`() {
         val positions = mutableListOf<String>()
