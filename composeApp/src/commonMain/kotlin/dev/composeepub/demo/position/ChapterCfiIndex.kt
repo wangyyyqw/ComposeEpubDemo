@@ -275,7 +275,11 @@ private fun parseChapterCfi(cfi: String): ParsedChapterCfi? {
     val (contentSteps, tail) = readCfiSteps(value, separator + 1) ?: return null
     val offset = when {
         tail == value.length -> null
-        value[tail] == ':' -> value.substring(tail + 1).toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        value[tail] == ':' -> {
+            val digits = value.substring(tail + 1)
+            if (digits.isEmpty() || digits.any { it !in '0'..'9' }) return null
+            digits.toIntOrNull() ?: return null
+        }
         else -> return null
     }
     return ParsedChapterCfi(packageSteps, contentSteps, offset)

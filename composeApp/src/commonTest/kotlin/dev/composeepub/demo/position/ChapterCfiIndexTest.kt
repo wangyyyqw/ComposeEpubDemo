@@ -6,6 +6,7 @@ import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.withEpubBook
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class ChapterCfiIndexTest {
@@ -52,6 +53,30 @@ class ChapterCfiIndexTest {
         assertNull(index.resolve("epubcfi(/6/4!/4/2/1:5)"))
         assertNull(index.resolve("epubcfi(/6/4!/4/2/2:1)"))
         assertNull(index.pointAt(listOf(2, 0, 2), 0))
+    }
+
+    @Test
+    fun `正式章节点及范围端点只接受非空ASCII数字偏移`() = withEpubBook(
+        packageEntries(includeSpine = true),
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        val local = ChapterCfiIndex(chapter)
+        val body = chapter.root.children.indexOfFirst { it is EpubElement && it.tag == "body" }
+        val path = listOf(body, 0, 0)
+        val parent = assertNotNull(local.pointAt(path.dropLast(1))).dropLast(1)
+        val start = DocumentPoint(path, 0)
+        val end = DocumentPoint(path, 1)
+
+        assertEquals(start, local.resolve("$parent/1:0)"))
+        assertEquals(end, local.resolve("$parent/1:1)"))
+        assertEquals(DocumentRange(start, end), local.resolveRange("$parent,/1:0,/1:1)"))
+        for (offset in listOf("+1", "-0", "", "2147483648", "１", "١")) {
+            val point = "$parent/1:$offset)"
+            assertEquals(0, book.chapterIndexForCfi(point), point)
+            assertNull(local.resolve(point), point)
+            assertNull(local.resolveRange("$parent,/1:$offset,/1:1)"), offset)
+            assertNull(local.resolveRange("$parent,/1:0,/1:$offset)"), offset)
+        }
     }
 
     @Test

@@ -703,19 +703,24 @@ class ReaderSessionTest {
         ) { reader, book, measurer ->
             reader.setViewport(IntSize(100, 50), measurer)
             val previous = awaitPage(reader)
-            val anchor = reader.currentCfi
-            val percent = reader.readingPercent
+            val anchor = assertNotNull(reader.currentCfi)
+            val percent = assertNotNull(reader.readingPercent)
             reader.jumpToChapter(3)
             awaitNavigation(reader)
             assertTrue(reader.navigationState is ReaderNavigationState.Failed)
             assertSame(previous, reader.currentPage)
             assertEquals(anchor, reader.currentCfi)
             assertEquals(percent, reader.readingPercent)
-            for (invalid in listOf("不是 CFI", "epubcfi(/6/6[chapter2]!/4/2/1:9999)")) {
+            for (invalid in listOf(
+                "不是 CFI", "epubcfi(/6/6[chapter2]!/4/2/1:9999)",
+                "epubcfi(/6/6[chapter2]!/4/2/1:+1)", "epubcfi(/6/6[chapter2]!/4/2/1:-0)",
+            )) {
                 reader.navigate(ReaderNavigationTarget.Cfi(invalid))
                 awaitNavigation(reader)
                 assertTrue(reader.navigationState is ReaderNavigationState.Failed)
                 assertSame(previous, reader.currentPage)
+                assertEquals(anchor, reader.currentCfi)
+                assertEquals(percent, reader.readingPercent)
                 assertEquals(listOf(anchor), positions)
             }
             val target = assertNotNull(book.resolveDocumentTarget("OPS/chapter0.xhtml", "chapter2.xhtml#part"))
