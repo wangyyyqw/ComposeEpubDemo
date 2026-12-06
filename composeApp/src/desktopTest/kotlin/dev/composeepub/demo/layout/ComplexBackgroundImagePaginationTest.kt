@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -11,11 +12,13 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.progressBookEntries
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +26,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 
 class ComplexBackgroundImagePaginationTest {
@@ -173,6 +177,83 @@ class ComplexBackgroundImagePaginationTest {
         assertSame(tile, frame.backgrounds.single { it.image != null }.image?.bitmap)
         assertEquals(Color.Red.toArgb(), paint(frame).getRGB(230, 50))
         assertEquals("帧正文", frame.sourceText)
+    }
+
+    @Test
+    fun `合法EPUB的包内背景图真实解码后降级且正文分页和CFI不变`() {
+        val text = "预算背景正文"
+        withEpubBook(budgetBookEntries(text)) { book ->
+            val chapter = book.loadChapter(0)
+            val control = chapter.copy(styleSheets = chapter.styleSheets +
+                EpubStyleSheet(chapter.path, ".box{background-image:none}"))
+            val reference = paginateChapter(control, styleChapter(control, book::readResource), 240, 320,
+                measurer, trimTextEdges = false)
+            val lookups = mutableListOf<String>()
+            val pages = paginateChapter(chapter, styleChapter(chapter, book::readResource), 240, 320,
+                measurer, trimTextEdges = false, imageFor = { path ->
+                    lookups += path
+                    Image.makeFromEncoded(assertNotNull(book.readResource(path))).toComposeImageBitmap()
+                })
+            assertGeometryEquals(reference, pages)
+            assertTrue(reference.all { it.backgrounds.none { background -> background.image != null } })
+            assertEquals(text + "尾文", pages.joinToString("") { it.sourceText })
+            assertEquals(listOf("OPS/images/tile.png"), lookups)
+            val page = pages.single()
+            assertTrue(page.images.isEmpty())
+            val background = page.backgrounds.single()
+            assertEquals(Rect(0f, 0f, 128f, 65f), background.rect)
+            val bitmap = assertNotNull(background.image).bitmap
+            assertEquals(2, bitmap.width)
+            assertEquals(1, bitmap.height)
+            val cfi = ChapterCfiIndex(chapter)
+            assertNotNull(cfi.resolve(assertNotNull(page.firstCfi)))
+            assertNotNull(cfi.resolve(assertNotNull(page.endCfi)))
+            val before = BackgroundTileDiagnostics.fallbackCount
+            val painted = paint(page)
+            assertEquals(before + 1, BackgroundTileDiagnostics.fallbackCount)
+            assertEquals(BackgroundTileLimitDiagnostic(64f, 65f, 4096), BackgroundTileDiagnostics.lastFallback)
+            assertEquals(Color.Red.toArgb(), painted.getRGB(9, 32))
+            assertEquals(Color.Blue.toArgb(), painted.getRGB(120, 32))
+            assertEquals(Color.White.toArgb(), painted.getRGB(128, 32))
+        }
+    }
+
+    private fun budgetBookEntries(text: String): Map<String, ByteArray> = buildMap {
+        put("mimetype", "application/epub+zip".encodeToByteArray())
+        put("META-INF/container.xml", ("<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'>" +
+            "<rootfiles><rootfile full-path='OPS/book.opf' media-type='application/oebps-package+xml'/>" +
+            "</rootfiles></container>").encodeToByteArray())
+        put("OPS/book.opf", ("<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='book-id'>" +
+            "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>" +
+            "<dc:identifier id='book-id'>urn:uuid:2764f70d-6020-4b3a-aea8-0780cf77a5f8</dc:identifier>" +
+            "<dc:title>瓦片预算回归</dc:title><dc:language>zh-CN</dc:language>" +
+            "<meta property='dcterms:modified'>2026-12-06T00:00:00Z</meta></metadata><manifest>" +
+            "<item id='chapter' href='chapter.xhtml' media-type='application/xhtml+xml'/>" +
+            "<item id='style' href='styles/background.css' media-type='text/css'/>" +
+            "<item id='tile' href='images/tile.png' media-type='image/png'/>" +
+            "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>" +
+            "</manifest><spine><itemref idref='chapter'/></spine></package>").encodeToByteArray())
+        put("OPS/chapter.xhtml", ("<html xmlns='http://www.w3.org/1999/xhtml' xml:lang='zh-CN' lang='zh-CN'>" +
+            "<head><title>正文</title><link rel='stylesheet' type='text/css' href='styles/background.css'/></head>" +
+            "<body><p class='box'>$text</p><p>尾文</p></body></html>").encodeToByteArray())
+        put("OPS/nav.xhtml", ("<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops' " +
+            "xml:lang='zh-CN' lang='zh-CN'><head><title>目录</title></head><body><nav epub:type='toc'>" +
+            "<h1>目录</h1><ol><li><a href='chapter.xhtml'>正文</a></li></ol></nav></body></html>").encodeToByteArray())
+        put("OPS/styles/background.css", ("html,body,p{margin:0;padding:0}" +
+            "body{font-size:18px;line-height:24px;color:transparent}" +
+            ".box{width:128px;height:65px;background-image:url(../images/tile.png);" +
+            "background-size:2px 1px;background-repeat:repeat}").encodeToByteArray())
+        put("OPS/images/tile.png", budgetPngBytes())
+    }
+
+    private fun budgetPngBytes(): ByteArray {
+        val image = BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB)
+        image.setRGB(0, 0, Color.Red.toArgb())
+        image.setRGB(1, 0, Color.Blue.toArgb())
+        return ByteArrayOutputStream().use { output ->
+            check(ImageIO.write(image, "png", output))
+            output.toByteArray()
+        }
     }
 
     private fun pages(body: String, css: String, bitmap: ImageBitmap? = tile, height: Int = 320): List<ReaderPage> {

@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,6 +11,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssBackgroundPosition
+import dev.composeepub.demo.css.CssBackgroundRepeat
+import dev.composeepub.demo.css.CssBackgroundSize
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -160,6 +165,113 @@ class BackgroundImagePaintTest {
         assertEquals(Color.Red.toArgb(), image.getRGB(235, 315))
     }
 
+    @Test
+    fun `4096张仍平铺而4160张降级为完整源图拉伸`() {
+        // 据冻结 background_tiles.dart:10、67-70、81-88：边界包含4096张，超限仅绘一张。
+        val background = budgetImage()
+        val beforeCount = BackgroundTileDiagnostics.fallbackCount
+        val beforeLast = BackgroundTileDiagnostics.lastFallback
+        val tiled = paint(background, Rect(0f, 0f, 128f, 64f))
+        assertEquals(beforeCount, BackgroundTileDiagnostics.fallbackCount)
+        assertEquals(beforeLast, BackgroundTileDiagnostics.lastFallback)
+        assertEquals(Color.Red.toArgb(), tiled.getRGB(8, 32))
+        assertEquals(Color.Blue.toArgb(), tiled.getRGB(9, 32))
+        val stretched = paint(background, Rect(0f, 0f, 128f, 65f))
+        assertEquals(beforeCount + 1, BackgroundTileDiagnostics.fallbackCount)
+        assertEquals(BackgroundTileLimitDiagnostic(64f, 65f, 4096), BackgroundTileDiagnostics.lastFallback)
+        assertEquals(Color.Red.toArgb(), stretched.getRGB(9, 32))
+        assertEquals(Color.Blue.toArgb(), stretched.getRGB(120, 32))
+    }
+
+    @Test
+    fun `非零定位增加实际列数时触发预算降级`() {
+        val background = budgetImage(position = CssBackgroundPosition(x = CssLength(1f)))
+        val before = BackgroundTileDiagnostics.fallbackCount
+        val image = paint(background, Rect(0f, 0f, 128f, 64f))
+        assertEquals(before + 1, BackgroundTileDiagnostics.fallbackCount)
+        assertEquals(BackgroundTileLimitDiagnostic(65f, 64f, 4096), BackgroundTileDiagnostics.lastFallback)
+        assertEquals(Color.Red.toArgb(), image.getRGB(9, 32))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(120, 32))
+    }
+
+    @Test
+    fun `单轴重复的非重复轴不可见时不绘制也不记录另一轴超限`() {
+        val edge = Float.MIN_VALUE
+        val size = CssBackgroundSize.Explicit(CssLength(edge), CssLength(edge))
+        val beforeCount = BackgroundTileDiagnostics.fallbackCount
+        val beforeLast = BackgroundTileDiagnostics.lastFallback
+        for ((repeat, position) in listOf(
+            CssBackgroundRepeat.RepeatX to CssBackgroundPosition(y = CssLength(64f)),
+            CssBackgroundRepeat.RepeatX to CssBackgroundPosition(y = CssLength(-edge)),
+            CssBackgroundRepeat.RepeatY to CssBackgroundPosition(x = CssLength(128f)),
+            CssBackgroundRepeat.RepeatY to CssBackgroundPosition(x = CssLength(-edge)),
+        )) {
+            val image = paint(budgetImage(size, repeat, position), Rect(0f, 0f, 128f, 64f))
+            assertEquals(Color.White.toArgb(), image.getRGB(9, 32))
+            assertEquals(Color.White.toArgb(), image.getRGB(120, 32))
+            assertEquals(beforeCount, BackgroundTileDiagnostics.fallbackCount)
+            assertEquals(beforeLast, BackgroundTileDiagnostics.lastFallback)
+        }
+    }
+
+    @Test
+    fun `极小合法尺寸在浮点计数有限及溢出时均直接降级`() {
+        for (edge in listOf(1e-10f, Float.MIN_VALUE)) {
+            val size = CssBackgroundSize.Explicit(CssLength(edge), CssLength(edge))
+            val before = BackgroundTileDiagnostics.fallbackCount
+            val image = paint(budgetImage(size), Rect(0f, 0f, 128f, 64f))
+            assertEquals(before + 1, BackgroundTileDiagnostics.fallbackCount)
+            val diagnostic = assertNotNull(BackgroundTileDiagnostics.lastFallback)
+            assertEquals(4096, diagnostic.maximumTiles)
+            assertTrue(diagnostic.columns > 4096f && diagnostic.rows > 4096f)
+            if (edge == Float.MIN_VALUE) {
+                assertEquals(Float.POSITIVE_INFINITY, diagnostic.columns)
+                assertEquals(Float.POSITIVE_INFINITY, diagnostic.rows)
+            } else {
+                assertTrue(diagnostic.columns.isFinite() && diagnostic.rows.isFinite())
+            }
+            assertEquals(Color.Red.toArgb(), image.getRGB(9, 32))
+            assertEquals(Color.Blue.toArgb(), image.getRGB(120, 32))
+        }
+    }
+
+    @Test
+    fun `超限拉伸只覆盖非零原点的有效背景框`() {
+        val before = BackgroundTileDiagnostics.fallbackCount
+        val image = paint(budgetImage(), Rect(12f, 10f, 140f, 75f))
+        assertEquals(before + 1, BackgroundTileDiagnostics.fallbackCount)
+        assertEquals(BackgroundTileLimitDiagnostic(64f, 65f, 4096), BackgroundTileDiagnostics.lastFallback)
+        assertEquals(Color.Red.toArgb(), image.getRGB(21, 42))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(132, 42))
+        for ((x, y) in listOf(11 to 42, 140 to 42, 21 to 9, 21 to 75)) {
+            assertEquals(Color.White.toArgb(), image.getRGB(x, y))
+        }
+    }
+
+    @Test
+    fun `无效及非有限背景几何不绘制也不记录降级`() {
+        val background = budgetImage()
+        val rect = Rect(0f, 0f, 128f, 64f)
+        val beforeCount = BackgroundTileDiagnostics.fallbackCount
+        val beforeLast = BackgroundTileDiagnostics.lastFallback
+        for ((image, bounds) in listOf(
+            background to Rect(0f, 0f, 0f, 64f),
+            background to Rect(Float.NaN, 0f, 128f, 64f),
+            background to Rect(0f, 0f, Float.POSITIVE_INFINITY, 64f),
+            background to Rect(-Float.MAX_VALUE, 0f, Float.MAX_VALUE, 64f),
+            budgetImage(CssBackgroundSize.Explicit(CssLength(Float.NaN), CssLength(1f))) to rect,
+            budgetImage(CssBackgroundSize.Explicit(CssLength(Float.POSITIVE_INFINITY), CssLength(1f))) to rect,
+            budgetImage(position = CssBackgroundPosition(x = CssLength(Float.NaN))) to rect,
+            budgetImage(position = CssBackgroundPosition(y = CssLength(Float.POSITIVE_INFINITY))) to rect,
+        )) {
+            val painted = paint(image, bounds)
+            assertEquals(Color.White.toArgb(), painted.getRGB(9, 32))
+            assertEquals(Color.White.toArgb(), painted.getRGB(120, 32))
+            assertEquals(beforeCount, BackgroundTileDiagnostics.fallbackCount)
+            assertEquals(beforeLast, BackgroundTileDiagnostics.lastFallback)
+        }
+    }
+
     private fun pages(css: String, bitmap: ImageBitmap = solidImage(Color.Red, 8, 8)): List<ReaderPage> {
         val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("背景块"))))
         return paginateChapter(
@@ -197,6 +309,38 @@ class BackgroundImagePaintTest {
                 drawRect(Color.Red, size = Size(8f, 8f))
             }
             surface.makeImageSnapshot().toComposeImageBitmap()
+        }
+
+    private fun budgetImage(
+        size: CssBackgroundSize = CssBackgroundSize.Auto,
+        repeat: CssBackgroundRepeat = CssBackgroundRepeat.Repeat,
+        position: CssBackgroundPosition = CssBackgroundPosition(),
+    ): ReaderBackgroundImage = ReaderBackgroundImage(
+        bitmap = Surface.makeRasterN32Premul(2, 1).use { surface ->
+            CanvasDrawScope().draw(
+                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(2f, 1f),
+            ) {
+                drawRect(Color.Blue)
+                drawRect(Color.Red, size = Size(1f, 1f))
+            }
+            surface.makeImageSnapshot().toComposeImageBitmap()
+        },
+        repeat = repeat, size = size, position = position,
+    )
+
+    private fun paint(image: ReaderBackgroundImage, rect: Rect): BufferedImage =
+        Surface.makeRasterN32Premul(160, 96).use { surface ->
+            CanvasDrawScope().draw(
+                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(160f, 96f),
+            ) {
+                drawRect(Color.White)
+                drawReaderBackgroundImage(image, rect)
+            }
+            surface.makeImageSnapshot().use { snapshot ->
+                checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG)).use {
+                    ImageIO.read(ByteArrayInputStream(it.bytes))
+                }
+            }
         }
 
     private fun paint(page: ReaderPage): BufferedImage =

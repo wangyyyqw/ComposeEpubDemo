@@ -39,6 +39,27 @@ internal data class ReaderBackgroundImage(
     val position: CssBackgroundPosition,
 )
 
+internal const val DEFAULT_BACKGROUND_TILE_LIMIT = 4096
+
+/** 瓦片降级诊断仅保存几何与预算，不保存图片、章节内容或瓦片列表。 */
+internal data class BackgroundTileLimitDiagnostic(val columns: Float, val rows: Float, val maximumTiles: Int)
+
+/** 只保留累计次数及最近一次降级；正式绘制入口在超预算时记录。 */
+internal object BackgroundTileDiagnostics {
+    var fallbackCount: Long = 0
+        private set
+    var lastFallback: BackgroundTileLimitDiagnostic? = null
+        private set
+
+    fun withinBudget(columns: Float, rows: Float): Boolean {
+        // 先除再比较，保留浮点原计数，避免整数饱和及计数乘积溢出。
+        if (columns <= DEFAULT_BACKGROUND_TILE_LIMIT / rows) return true
+        fallbackCount++
+        lastFallback = BackgroundTileLimitDiagnostic(columns, rows, DEFAULT_BACKGROUND_TILE_LIMIT)
+        return false
+    }
+}
+
 /** 用作者整页背景覆盖当前画布范围；无作者背景时什么都不画。 */
 internal fun DrawScope.drawAuthorPageBackground(
     color: Color?,
@@ -73,36 +94,55 @@ private fun DrawScope.drawAuthorPageBackground(
 
 /** 绘制 CSS 背景图：按 size 计算瓦片尺寸，repeat 横向／纵向平铺，position 为剩余空间偏移。 */
 internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, rect: Rect) {
-    if (rect.width <= 0f || rect.height <= 0f) return
-    val bitmap = image.bitmap
+    if (!rect.isFinite || !validBackgroundSize(rect.size)) return
     val tile = backgroundTileSize(image, rect)
-    if (tile.width <= 0f || tile.height <= 0f) return
+    if (!validBackgroundSize(tile)) return
     val offsetX = image.position.x.resolve(rect.width - tile.width)
     val offsetY = image.position.y.resolve(rect.height - tile.height)
+    if (!offsetX.isFinite() || !offsetY.isFinite()) return
     val repeatX = image.repeat != CssBackgroundRepeat.NoRepeat && image.repeat != CssBackgroundRepeat.RepeatY
     val repeatY = image.repeat != CssBackgroundRepeat.NoRepeat && image.repeat != CssBackgroundRepeat.RepeatX
     // 对齐冻结基线的 repeat 相位：起点减偏移余数，让首瓦片覆盖左／上边。
     val startX = if (repeatX) rect.left - positiveModulo(offsetX, tile.width) else rect.left + offsetX
     val startY = if (repeatY) rect.top - positiveModulo(offsetY, tile.height) else rect.top + offsetY
-    val columns = if (repeatX) ceil((rect.right - startX) / tile.width).toInt() else 1
-    val rows = if (repeatY) ceil((rect.bottom - startY) / tile.height).toInt() else 1
-    val dstWidth = tile.width.roundToInt().coerceAtLeast(1)
-    val dstHeight = tile.height.roundToInt().coerceAtLeast(1)
+    if (!startX.isFinite() || !startY.isFinite()) return
+    if (!repeatX && (startX >= rect.right || startX + tile.width <= rect.left)) return
+    if (!repeatY && (startY >= rect.bottom || startY + tile.height <= rect.top)) return
+    val columns = if (repeatX) ceil((rect.right - startX) / tile.width) else 1f
+    val rows = if (repeatY) ceil((rect.bottom - startY) / tile.height) else 1f
+    if (columns == 0f || rows == 0f) return
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        for (row in 0 until rows) {
-            for (column in 0 until columns) {
-                drawImage(
-                    image = bitmap,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(bitmap.width, bitmap.height),
-                    dstOffset = IntOffset(
-                        (startX + column * tile.width).roundToInt(),
-                        (startY + row * tile.height).roundToInt(),
-                    ),
-                    dstSize = IntSize(dstWidth, dstHeight),
-                    filterQuality = FilterQuality.Medium,
-                )
+        if (!BackgroundTileDiagnostics.withinBudget(columns, rows)) {
+            withTransform({
+                translate(rect.left, rect.top)
+                scale(rect.width / image.bitmap.width, rect.height / image.bitmap.height, pivot = Offset.Zero)
+            }) {
+                drawImage(image.bitmap, filterQuality = FilterQuality.Medium)
             }
+        } else {
+            drawBackgroundTiles(image.bitmap, tile, Offset(startX, startY), IntSize(columns.toInt(), rows.toInt()))
+        }
+    }
+}
+
+private fun validBackgroundSize(size: Size): Boolean =
+    size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f
+
+private fun DrawScope.drawBackgroundTiles(bitmap: ImageBitmap, tile: Size, start: Offset, count: IntSize) {
+    val dstSize = IntSize(tile.width.roundToInt().coerceAtLeast(1), tile.height.roundToInt().coerceAtLeast(1))
+    for (row in 0 until count.height) {
+        for (column in 0 until count.width) {
+            drawImage(
+                image = bitmap,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(bitmap.width, bitmap.height),
+                dstOffset = IntOffset(
+                    (start.x + column * tile.width).roundToInt(),
+                    (start.y + row * tile.height).roundToInt(),
+                ),
+                dstSize = dstSize,
+                filterQuality = FilterQuality.Medium,
+            )
         }
     }
 }
