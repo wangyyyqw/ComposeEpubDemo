@@ -189,7 +189,6 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     }
 
     fun openRuby() {
-        rubyStack.lastOrNull()?.nested = true
         // 不提前输出空格，继续让 ruby 内外空白合并；起点越过最终可能输出的前导空格。
         rubyStack += RubyCapture(text.length + if (pendingSpace != null) 1 else 0)
     }
@@ -207,8 +206,8 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         rubyText.parts.clear()
         rubyText.style = null
         if (style == null) return
-        // 首段只支持 flat ruby；嵌套仍保留基文，但不冒充多级注音。
-        if (rubyStack.isEmpty() && !capture.nested && text.length > capture.start) {
+        // 每次收口按自身基文范围消费共享缓冲；内外层依次保留真实注音。
+        if (text.length > capture.start) {
             rubies += InlineRuby(capture.start, text.length, annotation, style)
         }
     }
@@ -385,9 +384,7 @@ internal class RubyTextBuffer {
     var style: RubyStyle? = null
 }
 
-private class RubyCapture(val start: Int) {
-    var nested = false
-}
+private class RubyCapture(val start: Int)
 
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
