@@ -602,6 +602,11 @@ private class ChapterFlow(
                         inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent))
                     }
                 }
+                inlineBox && style.writingMode == CssWritingMode.HorizontalTb && node.hasEmptyInlineBoxContent() -> {
+                    val outer = inline()
+                    outer.addBox(node.measureEmptyInlineBox(box, style.imageAlignment(parent), outer.sourceOffset),
+                        span(style, background))
+                }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
             if (inlineBox) inline().endInlineBox()
@@ -635,6 +640,15 @@ private class ChapterFlow(
             paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
         private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
+    }
+}
+
+/** 本段只收束空盒；含正文、图片、生成内容或保留空白的盒继续走既有构流。 */
+private fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { child ->
+    when (child) {
+        is StyledText -> style.whiteSpace in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap) &&
+            child.text.all { it in " \t\n\r\u000C" }
+        is StyledElement -> child.style.display == CssDisplay.None
     }
 }
 
@@ -893,4 +907,4 @@ private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-)
+).withInlineBoxes(inlineBoxes)

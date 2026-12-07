@@ -2,7 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.text.AnnotatedString
 
-internal data class IntrinsicText(val text: AnnotatedString, val images: List<InlineImage>)
+internal data class IntrinsicText(val text: AnnotatedString, val images: List<InlineImage>, val boxes: List<InlineBox>)
 
 /** 表格与收缩浮动的测量副本：西文词保持完整，CJK 与替换图各自提供最小宽。 */
 internal fun InlineParagraph.minContentText(checkCancellation: () -> Unit): IntrinsicText {
@@ -38,6 +38,7 @@ internal fun InlineParagraph.minContentText(checkCancellation: () -> Unit): Intr
     return IntrinsicText(
         AnnotatedString(measured.toString(), spans),
         images.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) },
+        boxes.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) },
     )
 }
 

@@ -65,7 +65,13 @@ class ReaderPage internal constructor(
     internal val tailTextTrim: Float = 0f,
     /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
     internal val preserveScrollViewport: Boolean = false,
-)
+) {
+    private var boxGeometry: List<ReaderInlineBox> = emptyList()
+    val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
+
+    /** 仅在封页／复制发布前附加几何，保留原有页面构造入口。 */
+    internal fun withInlineBoxes(boxes: List<ReaderInlineBox>): ReaderPage = apply { boxGeometry = boxes }
+}
 
 /** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
 internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(
@@ -80,7 +86,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = Read
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-)
+).withInlineBoxes(inlineBoxes)
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
 internal data class ReaderGalleryFrame(
@@ -218,7 +224,7 @@ data class ReaderSourceAlias internal constructor(
     val domEnd: Int,
 )
 
-enum class ReaderSourceMarkerKind { Image, HardBreak }
+enum class ReaderSourceMarkerKind { Image, HardBreak, InlineBox }
 
 /** 图片占位和硬换行的章内范围。单独成块的图片及段首的 br 可以是零长度锚点。 */
 data class ReaderSourceMarker internal constructor(

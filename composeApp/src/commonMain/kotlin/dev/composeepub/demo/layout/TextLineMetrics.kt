@@ -63,6 +63,7 @@ internal class TextLineMetrics(
         runs: List<AnnotatedString.Range<InlineStyle>>,
         images: List<MeasuredInlineImage>,
         hasRuby: Boolean,
+        boxes: List<InlineBox> = emptyList(),
     ): LineBox {
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
@@ -90,6 +91,16 @@ internal class TextLineMetrics(
                 used = used.merge(imageExtents)
                 content = content.merge(imageExtents)
             }
+        }
+        for (box in boxes) {
+            if (box.alignment.align == CssVerticalAlign.Top || box.alignment.align == CssVerticalAlign.Bottom) {
+                edgeAlignedHeight = maxOf(edgeAlignedHeight, box.outerHeight)
+            } else {
+                val extents = FontExtents(box.ascent, box.outerHeight - box.ascent)
+                used = used.merge(extents)
+                content = content.merge(extents)
+            }
+            canTrim = false
         }
         val height = maxOf(used.height(css.lineHeight), edgeAlignedHeight, 1f)
         return LineBox(

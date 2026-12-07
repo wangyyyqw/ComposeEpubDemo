@@ -148,7 +148,7 @@ private fun ReaderPage.copyForScroll(
         flowExtent = extent,
         tailTextTrim = tailTextTrim,
         preserveScrollViewport = preserveScrollViewport,
-    )
+    ).withInlineBoxes(inlineBoxes.map { it.copy(rect = it.rect.translate(shift)) })
 }
 
 private fun ReaderLine.translatedForScroll(

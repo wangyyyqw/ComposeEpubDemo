@@ -27,6 +27,12 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
             return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.rect.intersect(viewport))
         }
     }
+    for (box in inlineBoxes.asReversed()) {
+        val path = box.domPath ?: continue
+        if (box.rect.contains(position)) {
+            return ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, box.rect.intersect(viewport))
+        }
+    }
     for (gallery in galleries.asReversed()) {
         val frame = gallery.frames.firstOrNull() ?: continue
         if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
@@ -86,6 +92,10 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
         (point to image.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
+    val atomicObjects = inlineBoxes.asSequence().mapNotNull { box ->
+        val point = box.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
+        (point to box.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
+    }
     val galleryObjects = buildList {
         for (gallery in galleries) {
             val frame = gallery.frames.firstOrNull() ?: continue
@@ -100,7 +110,7 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
             }
         }
     }
-    return (text + objects + galleryObjects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
+    return (text + objects + atomicObjects + galleryObjects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
         .mapNotNull { (_, bounds) -> bounds.intersect(viewport).takeUnless(Rect::isEmpty) }.toList()
 }
 

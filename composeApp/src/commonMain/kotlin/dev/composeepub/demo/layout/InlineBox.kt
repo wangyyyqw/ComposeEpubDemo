@@ -1,0 +1,67 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.resolveBoxWidth
+
+/** 空原子盒仅占布局对象位置，不消耗来源码元。尺寸均来自正式 CSS 盒模型。 */
+internal data class InlineBox(
+    val layoutOffset: Int,
+    val anchorOffset: Int,
+    val domPath: List<Int>?,
+    val style: CssStyle,
+    val width: Float,
+    val height: Float,
+    val marginLeft: Float,
+    val marginRight: Float,
+    val marginTop: Float,
+    val marginBottom: Float,
+    val alignment: InlineImageAlignment,
+) {
+    val outerWidth get() = (marginLeft + width + marginRight).coerceAtLeast(0f)
+    val outerHeight get() = (marginTop + height + marginBottom).coerceAtLeast(0f)
+    val ascent get() = if (alignment.align == CssVerticalAlign.Baseline) outerHeight - alignment.shift
+        else alignment.ascent(outerHeight)
+
+    fun placed(left: Float, baseline: Float, line: LineBox): MeasuredInlineBox {
+        val top = when (alignment.align) {
+            CssVerticalAlign.Top -> baseline - line.ascent
+            CssVerticalAlign.Bottom -> baseline - line.ascent + line.height - outerHeight
+            else -> baseline - ascent
+        }
+        return MeasuredInlineBox(this, Rect(left + marginLeft, top + marginTop,
+            left + marginLeft + width, top + marginTop + height))
+    }
+}
+
+internal data class MeasuredInlineBox(val box: InlineBox, val rect: Rect)
+
+/** 与绘制共享的实际边框盒，用于零长度正文的链接／脚注命中。 */
+data class ReaderInlineBox(
+    val anchorOffset: Int,
+    val domPath: List<Int>?,
+    val cfi: String?,
+    val rect: Rect,
+)
+
+internal fun StyledElement.measureEmptyInlineBox(
+    containing: FlowBox, alignment: InlineImageAlignment, anchorOffset: Int,
+): InlineBox {
+    val reference = containing.width
+    val left = style.padding.left.resolve(reference) + style.border.left.effectiveWidth
+    val right = style.padding.right.resolve(reference) + style.border.right.effectiveWidth
+    val top = style.padding.top.resolve(reference) + style.border.top.effectiveWidth
+    val bottom = style.padding.bottom.resolve(reference) + style.border.bottom.effectiveWidth
+    val marginLeft = style.margin.left.resolve(reference)
+    val marginRight = style.margin.right.resolve(reference)
+    val available = minOf(reference, left + right + marginLeft + marginRight)
+    val width = style.resolveBoxWidth(reference, available)
+    val height = style.resolveBoxHeight(reference, 0f, containing.height)
+    val marginTop = style.margin.top.resolve(reference)
+    val marginBottom = style.margin.bottom.resolve(reference)
+    return InlineBox(0, anchorOffset, sourcePath, style, width + left + right, height + top + bottom,
+        marginLeft, marginRight, marginTop, marginBottom, alignment)
+}

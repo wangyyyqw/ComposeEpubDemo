@@ -186,7 +186,7 @@ internal class ParagraphLayout(
         val first = paragraph.text.text[0]
         if (first.isWhitespace() || first == '\uFFFC' || first == '\n') return null
         // 图片占位不进入 sourceText，切片会破坏后续字形的原文偏移；首版直接放弃下沉。
-        if (paragraph.images.isNotEmpty()) return null
+        if (paragraph.images.isNotEmpty() || paragraph.boxes.isNotEmpty()) return null
         if (paragraph.rubies.any { it.start == 0 && it.end > 0 }) return null
         if (paragraph.sourceMarkers.any { it.layoutOffset == 0 && it.kind == ReaderSourceMarkerKind.Image }) return null
         val capEnd = if (first.isHighSurrogate() && paragraph.text.text.getOrNull(1)?.isLowSurrogate() == true) 2 else 1
@@ -268,7 +268,7 @@ internal class ParagraphLayout(
     fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
         val family = family(css)
         val text = paragraph.text.relativeFontSizes(css.fontSize)
-        val placeholders = paragraph.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) }
+        val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
         val natural = measurer.measure(
             text = text,
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
@@ -293,7 +293,7 @@ internal class ParagraphLayout(
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
-            placeholders = minimumText.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) },
+            placeholders = inlinePlaceholders(minimumText.images, minimumText.boxes, css.writingMode != CssWritingMode.HorizontalTb),
             constraints = Constraints.fitPrioritizingWidth(
                 minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = Constraints.Infinity,
             ),
@@ -335,7 +335,7 @@ internal class ParagraphLayout(
             style = css.toTextStyle(width, family(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
-            placeholders = paragraph.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) },
+            placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb),
             constraints = Constraints.fitPrioritizingWidth(
                 minWidth = widthPixels,
                 maxWidth = if (wrapping) widthPixels else Constraints.Infinity,
@@ -390,6 +390,7 @@ internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedSt
 internal data class MeasuredLine(
     val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
     val rubies: List<MeasuredRuby> = emptyList(),
+    val boxes: List<MeasuredInlineBox> = emptyList(),
 )
 
 private class LineSources(
@@ -402,6 +403,9 @@ private class LineSources(
 ) {
     private var runIndex = 0
     private var imageIndex = 0
+    private var boxIndex = 0
+    private val placeholderIndices = (paragraph.images.map { it.layoutOffset } + paragraph.boxes.map { it.layoutOffset })
+        .sorted().withIndex().associate { it.value to it.index }
     private var markerIndex = 0
     private var styleIndex = 0
     private var offset = paragraph.firstOffset
@@ -430,19 +434,20 @@ private class LineSources(
         val start = layout.getLineStart(index)
         val runs = runsInLine(start, end)
         val images = imagesInLine(layout, end)
+        val boxes = boxesInLine(layout, end)
         val markers = markersInLine(end)
         val endOffset = maxOf(runs.lastOrNull()?.endOffset ?: offset, markers.lastOrNull()?.endOffset ?: offset)
         val styles = stylesInLine(start, end)
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
-            rect = layout.lineRect(index, left, checkCancellation),
+            rect = layout.lineRect(index, left, checkCancellation, trimWhitespace = false, usePlaceholders = boxes.isNotEmpty()),
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
             hardBreak = paragraph.text.text.getOrNull(end - 1) == '\n' && end > start,
-            firstCfi = firstAnchor(runs, markers),
-            endCfi = endAnchor(runs, markers),
+            firstCfi = firstAnchor(runs, markers, boxes),
+            endCfi = endAnchor(runs, markers, boxes),
             layoutStart = start,
             layoutEnd = end,
             textLayout = layout,
@@ -462,28 +467,30 @@ private class LineSources(
             checkCancellation()
             it.end > start && it.start < end
         }
-        val box = metrics.box(line, styles, images, hasRuby).let { base ->
+        val box = metrics.box(line, styles, images, hasRuby, boxes.map { it.first }).let { base ->
             if (vertical || !last) base else {
                 val under = css.readerTextEmphasis()?.position?.isUnder == true
                 base.copy(height = base.height + if (under) css.fontSize * .12f else 0f)
             }
         }
-        return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box)
+        return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box,
+            boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) })
     }
 
-    private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>): String? {
+    private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
         val text = runs.firstOrNull()
         val objectMarker = markers.firstOrNull { it.isImageAnchor && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE) }
-        return objectMarker?.let(::imageAnchor) ?: text?.let { cfi.pointAt(it.domPath, it.domStart) }
+        return objectMarker?.let(::imageAnchor) ?:
+            text?.let { cfi.pointAt(it.domPath, it.domStart) } ?: boxes.firstOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
-    private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>): String? {
+    private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
         val text = runs.lastOrNull()
         val objectMarker = markers.lastOrNull { it.isImageAnchor && it.layoutOffset >= (text?.layoutEnd ?: 0) }
         return objectMarker?.let(::imageAnchor) ?: text?.let { run ->
             val alias = run.aliases.lastOrNull { it.layoutOffset == run.layoutEnd - 1 }
             if (alias != null) cfi.pointAt(alias.domPath, alias.domEnd) else cfi.pointAt(run.domPath, run.domEnd)
-        }
+        } ?: boxes.lastOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
     private fun imageAnchor(marker: ReaderSourceMarker): String? = marker.domPath?.let { cfi.pointAt(it) }
@@ -517,8 +524,17 @@ private class LineSources(
     private fun imagesInLine(layout: TextLayoutResult, end: Int): List<MeasuredInlineImage> = buildList {
         while (imageIndex < paragraph.images.size && paragraph.images[imageIndex].layoutOffset < end) {
             val image = paragraph.images[imageIndex]
-            val rect = layout.placeholderRects[imageIndex++] ?: continue
+            imageIndex++
+            val rect = layout.placeholderRects[placeholderIndices.getValue(image.layoutOffset)] ?: continue
             add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.image.size.height))
+        }
+    }
+
+    private fun boxesInLine(layout: TextLayoutResult, end: Int): List<Pair<InlineBox, Float>> = buildList {
+        while (boxIndex < paragraph.boxes.size && paragraph.boxes[boxIndex].layoutOffset < end) {
+            val box = paragraph.boxes[boxIndex++]
+            val rect = layout.placeholderRects[placeholderIndices.getValue(box.layoutOffset)] ?: continue
+            add(box to rect.left)
         }
     }
 }
@@ -610,6 +626,13 @@ private fun InlineImage.placeholder(vertical: Boolean) = AnnotatedString.Range(
         (if (vertical) image.size.width else image.size.height).sp, PlaceholderVerticalAlign.AboveBaseline),
     layoutOffset, layoutOffset + 1,
 )
+
+private fun inlinePlaceholders(images: List<InlineImage>, boxes: List<InlineBox>, vertical: Boolean) =
+    (images.map { it.placeholder(vertical) } + boxes.map { box ->
+        AnnotatedString.Range(Placeholder((if (vertical) box.outerHeight else box.outerWidth).sp,
+            (if (vertical) box.outerWidth else box.outerHeight).sp, PlaceholderVerticalAlign.AboveBaseline),
+            box.layoutOffset, box.layoutOffset + 1)
+    }).sortedBy { it.start }
 
 internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily) = SpanStyle(
     color = (color?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {

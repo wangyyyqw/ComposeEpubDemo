@@ -133,7 +133,7 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Un
         for (marker in line.sourceMarkers) {
             checkCancellation()
             val path = marker.domPath ?: continue
-            if (marker.kind == ReaderSourceMarkerKind.HardBreak) add(PageSourceAnchor(
+            if (marker.kind == ReaderSourceMarkerKind.HardBreak || marker.kind == ReaderSourceMarkerKind.InlineBox) add(PageSourceAnchor(
                 pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd),
             ))
         }

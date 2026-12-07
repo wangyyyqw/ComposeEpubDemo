@@ -120,7 +120,7 @@ internal class ChapterScrollIndex(
         }
         for (marker in line.sourceMarkers) {
             val path = marker.domPath ?: continue
-            if (marker.kind != ReaderSourceMarkerKind.HardBreak) continue
+            if (marker.kind != ReaderSourceMarkerKind.HardBreak && marker.kind != ReaderSourceMarkerKind.InlineBox) continue
             val start = marker.domStart
             val end = marker.domEnd
             val first = if (start != null) DocumentPoint(path, start).normalizeSurrogate(chapterRoot)

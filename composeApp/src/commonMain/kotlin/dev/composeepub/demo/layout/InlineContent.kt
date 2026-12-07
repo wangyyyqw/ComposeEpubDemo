@@ -60,6 +60,7 @@ internal data class InlineParagraph(
     val images: List<InlineImage>,
     val styles: List<AnnotatedString.Range<InlineStyle>>,
     val rubies: List<InlineRuby> = emptyList(),
+    val boxes: List<InlineBox> = emptyList(),
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -78,8 +79,8 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         if (from < until) builder.addReaderPaint(ReaderPaintStyle.decode(range.item), from - start, until - start)
     }
     builder.append(text.text.substring(start, textEnd))
-    val sourceStart = minOf(start, sourceText.length)
-    val sourceEnd = minOf(textEnd, sourceText.length)
+    val sourceStart = sourceBoundaryAt(start) - firstOffset
+    val sourceEnd = sourceBoundaryAt(textEnd) - firstOffset
     return InlineParagraph(
         builder.toAnnotatedString(),
         firstOffset + sourceStart,
@@ -103,7 +104,18 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
             val until = minOf(ruby.end, textEnd)
             if (from < until) ruby.copy(start = from - start, end = until - start) else null
         },
+        boxes.filter { it.layoutOffset in start until textEnd }.map { it.copy(layoutOffset = it.layoutOffset - start) },
     )
+}
+
+/** 布局对象和生成内容不消耗来源码元；切片必须按真实来源区间求边界。 */
+internal fun InlineParagraph.sourceBoundaryAt(layoutOffset: Int): Int {
+    var offset = firstOffset
+    for (run in sourceRuns) if (run.layoutStart < layoutOffset) {
+        offset = maxOf(offset, run.firstOffset + minOf(layoutOffset - run.layoutStart, run.endOffset - run.firstOffset))
+    }
+    for (marker in sourceMarkers) if (marker.layoutOffset < layoutOffset) offset = maxOf(offset, marker.endOffset)
+    return offset.coerceIn(firstOffset, firstOffset + sourceText.length)
 }
 
 private fun ReaderSourceRun.intersectForSlice(start: Int, end: Int): ReaderSourceRun? {
@@ -131,7 +143,8 @@ internal class InlineContent(private val firstOffset: Int) {
     private val sourceRuns = mutableListOf<SourceRun>()
     private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
     private val images = mutableListOf<InlineImage>()
-    private val sourceOffset get() = firstOffset + sourceText.length
+    val sourceOffset get() = firstOffset + sourceText.length
+    private val boxes = mutableListOf<InlineBox>()
     private var hasSourceText = false
     private var pendingSpace: PendingSpace? = null
     private var inlineBoxBoundary = false
@@ -215,6 +228,16 @@ internal class InlineContent(private val firstOffset: Int) {
         marker('\uFFFC', style.copy(isImage = true), path)
     }
 
+    fun addBox(box: InlineBox, style: InlineStyle) {
+        emitSpace()
+        val position = text.length
+        boxes += box.copy(layoutOffset = position)
+        sourceMarkers += ReaderSourceMarker(ReaderSourceMarkerKind.InlineBox, position,
+            sourceOffset, sourceOffset, box.domPath)
+        // 真实排版对象的占位仅存在于布局串；原文与 CFI 不增加任何虚构码元。
+        append('\uFFFC', style.copy(isImage = true), null, 0, 0)
+    }
+
     fun finish(): InlineParagraph {
         closeSpan()
         closePaint()
@@ -222,12 +245,12 @@ internal class InlineContent(private val firstOffset: Int) {
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText) return InlineParagraph(
-            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(),
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(), boxes.toList(),
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList())
+            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.toList())
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {

@@ -454,6 +454,14 @@ internal class PageComposer(
         for (image in measured.images) draft.images += image.copy(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
+        for (placed in measured.boxes) {
+            val atomic = placed.box
+            val bounds = placed.rect.translate(imageDelta)
+            val anchor = atomic.domPath?.let { cfi.pointAt(it) }
+            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds)
+            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = groupId))
+            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = groupId))
+        }
         addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
@@ -1360,7 +1368,7 @@ internal class PageComposer(
             flowExtent = flowTop(trimMargin = false),
             tailTextTrim = tailTextTrim,
             preserveScrollViewport = preserveScrollViewport,
-        )
+        ).withInlineBoxes(draft.inlineBoxes.toList())
         draft = PageDraft(offset)
         floats.clear()
         used = 0f
@@ -1387,6 +1395,7 @@ private class PageDraft(val firstOffset: Int) {
         private set
     val lines = mutableListOf<ReaderLine>()
     val images = mutableListOf<ReaderImage>()
+    val inlineBoxes = mutableListOf<ReaderInlineBox>()
     val slices = mutableListOf<ReaderTextSlice>()
     val rubies = mutableListOf<ReaderRuby>()
     val tableLines = mutableListOf<ReaderLine>()
@@ -1416,6 +1425,7 @@ private class PageDraft(val firstOffset: Int) {
         result.bottomTrim = bottomTrim
         result.bottomTrimLineIndex = bottomTrimLineIndex
         result.images.addAll(images)
+        result.inlineBoxes.addAll(inlineBoxes)
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)
         result.tableLines.addAll(tableLines)
