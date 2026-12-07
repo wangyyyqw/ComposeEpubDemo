@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBoxDecorationBreak
 import dev.composeepub.demo.css.CssClear
@@ -112,12 +113,13 @@ internal class PreparedFloatImage(
     override fun consume(pages: PageComposer) = pages.floatImage(node, image, box, side, endings)
 }
 
-internal class PreparedFloatText(
-    val paragraph: PreparedParagraph,
+internal class PreparedFloatBox(
+    val node: StyledElement,
+    val paragraph: PreparedParagraph?,
     val containingBox: FlowBox,
-    val side: FloatSide,
+    val contentSize: Size,
 ) : PreparedContent() {
-    override fun consume(pages: PageComposer) = pages.floatText(this, endings)
+    override fun consume(pages: PageComposer) = pages.floatBox(this)
 }
 
 internal class PreparedDropCap(val layout: DropCapLayout, val box: FlowBox) : PreparedContent() {
@@ -301,10 +303,9 @@ internal class PreparedChapterFlow(
         emitContent(PreparedFloatImage(node, image, box, side))
     }
 
-    fun floatText(paragraph: PreparedParagraph, containingBox: FlowBox, side: FloatSide) {
-        if (paragraph.lines.isEmpty()) return
-        offset = paragraph.lines.last().line.endOffset
-        emitContent(PreparedFloatText(paragraph, containingBox, side))
+    fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size) {
+        paragraph?.lines?.lastOrNull()?.let { offset = it.line.endOffset }
+        emitContent(PreparedFloatBox(node, paragraph, containingBox, contentSize))
     }
 
     fun table(table: MeasuredTable, box: FlowBox) {
@@ -518,7 +519,7 @@ private class PreparedReferenceMeter {
         val lines = when (event) {
             is PreparedLine -> listOf(event.measured)
             is PreparedParagraph -> event.lines
-            is PreparedFloatText -> event.paragraph.lines
+            is PreparedFloatBox -> event.paragraph?.lines.orEmpty()
             is PreparedVertical -> event.measured.initialColumns
             else -> emptyList()
         }
@@ -548,7 +549,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
-    is PreparedFloatText -> 128L + paragraph.lines.sumOf { it.preparedBytes() }
+    is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() }
     is PreparedTable -> 512L + table.cells.sumOf { cell ->
         128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
     }

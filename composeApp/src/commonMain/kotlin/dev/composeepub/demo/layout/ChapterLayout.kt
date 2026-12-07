@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
@@ -192,7 +193,8 @@ internal fun paginateChapterWithImageMetadata(
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)
-    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
+    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges,
+        definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
     try {
@@ -243,7 +245,9 @@ private fun fullPageImageGeometry(
 private data class FullPageImageGeometry(val rect: Rect, val drawRect: Rect? = null)
 
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
-    val paintBackground: UInt? = null, val ancestorExtent: Float = 0f)
+    val paintBackground: UInt? = null, val ancestorExtent: Float = 0f,
+    /** 直接包含块的确定内容高；auto 中间盒切断祖先高度链。 */
+    val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -432,10 +436,10 @@ private class ChapterFlow(
         )
     }
 
-    /** 可容纳于单页的行内文本块提升为浮动；原子盒及块级子树仍沿原块流回退。 */
+    /** 单页空盒与行内文字作为同一个浮动事件；复杂子树仍沿正式块流回退。 */
     private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
-        if (!node.supportsBasicTextFloat() || !node.hasOnlyTextFloatInlines(checkCancellation)) return false
+        if (!parent.allowsTextFloat || !node.supportsBasicTextFloat() || !node.hasOnlyTextFloatInlines(checkCancellation)) return false
 
         val blockBackground = readerPaintBackground(
             parent.paintBackground,
@@ -443,10 +447,9 @@ private class ChapterFlow(
         )
         val content = BlockContent(node, parent.copy(paintBackground = blockBackground))
         node.children.forEach { content.visit(it, node, null) }
-        val paragraph = content.takeParagraph() ?: return false
-        if (paragraph.text.isEmpty() || paragraph.sourceText.isBlank()) return false
+        val paragraph = content.takeParagraph()
 
-        val intrinsic = paragraphs.intrinsicWidths(paragraph, style)
+        val intrinsic = paragraph?.let { paragraphs.intrinsicWidths(it, style) } ?: IntrinsicWidths(0f, 0f)
         val marginLeft = style.margin.left.resolve(parent.width)
         val marginRight = style.margin.right.resolve(parent.width)
         val marginTop = style.margin.top.resolve(parent.width)
@@ -456,22 +459,24 @@ private class ChapterFlow(
             style.padding.right.resolve(parent.width) + style.border.horizontal
         val availableWidth = minOf(parent.width, intrinsic.maximum + horizontalExtras)
         val contentWidth = style.resolveBoxWidth(parent.width, availableWidth)
-        if (contentWidth <= 0f || contentWidth + horizontalExtras > parent.width + 0.01f ||
+        if (contentWidth < 0f || contentWidth + horizontalExtras > parent.width + 0.01f ||
             intrinsic.minimum > contentWidth + 0.5f
         ) return false
 
         val box = BlockBox(node, parent, null, node === backgroundRoot, contentWidth)
-        val lines = paragraphs.measure(paragraph, style, box.content)
-        if (lines.isEmpty()) return false
-        val outerHeight = marginTop + box.insetTop +
-            lines.sumOf { it.box.height.toDouble() }.toFloat() + box.insetBottom + marginBottom
-        if (outerHeight > parent.height + 0.01f) return false
+        val lines = paragraph?.let { paragraphs.measure(it, style, box.content) }.orEmpty()
+        val contentHeight = style.resolveBoxHeight(
+            parent.width, lines.sumOf { it.box.height.toDouble() }.toFloat(), parent.definiteHeight,
+        )
+        val outerHeight = marginTop + box.insetTop + contentHeight + box.insetBottom + marginBottom
+        if (outerHeight > viewportHeight + 0.01f) return false
 
-        val measured = PreparedParagraph(paragraph, style, box.content, lines) { start, width ->
-            paragraphs.measureFrom(paragraph, style, box.content.copy(width = width), start)
+        val measured = paragraph?.let {
+            PreparedParagraph(it, style, box.content, lines) { start, width ->
+                paragraphs.measureFrom(it, style, box.content.copy(width = width), start)
+            }
         }
-        val side = if (style.float == CssFloat.Right) FloatSide.Right else FloatSide.Left
-        prepared.floatText(measured, parent, side)
+        prepared.floatBox(node, measured, parent, Size(contentWidth, contentHeight))
         return true
     }
 
@@ -593,17 +598,13 @@ private class ChapterFlow(
 
 private fun StyledElement.supportsBasicTextFloat(): Boolean {
     val style = this.style
-    return style.display == CssDisplay.Block && style.direction == CssDirection.Ltr &&
+    return style.display in setOf(CssDisplay.Block, CssDisplay.Inline, CssDisplay.InlineBlock) && style.direction == CssDirection.Ltr &&
         style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
         style.whiteSpace == CssWhiteSpace.Normal && !style.breakInsideAvoid &&
-        style.height == null && style.minHeight == null && style.maxHeight == null &&
         style.columnCount == null && style.columnWidth == null && style.initialLetterLines == null &&
-        style.opacity >= 1f && style.clipPath == null && style.transforms.isEmpty() &&
+        style.clipPath == null && style.transforms.isEmpty() &&
         style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
-        style.mixBlendMode == CssMixBlendMode.Normal && style.backgroundImageUrl == null &&
-        style.backgroundColor == null && style.backgroundGradient == null &&
-        style.border.horizontal + style.border.vertical == 0f &&
-        style.borderImage == null && source == StyledElementSource.Document
+        style.mixBlendMode == CssMixBlendMode.Normal && source == StyledElementSource.Document
 }
 
 /** 复用正式行内构流前先排除会触发块事件或丢失独立盒绘制的子树。 */
@@ -705,6 +706,8 @@ private class BlockBox(
         parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
         } else 0f,
+        definiteHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
+        allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {

@@ -21,6 +21,7 @@ internal data class CssCustomDeclaration(
 
 /** 含 var() 的声明先保留原值，元素级联完成后再展开和校验。 */
 internal data class CssPendingValue(val name: String, val text: String, val basePath: String?)
+internal data class CssContextualValue(val name: String, val text: String, val basePath: String?)
 
 internal data class CssRawDeclaration(val name: String, val value: String, val important: Boolean)
 
@@ -49,7 +50,13 @@ internal fun parseCssDeclarations(
         val expanded = when {
             it.name.startsWith("--") -> listOf(CssCustomDeclaration(it.name, it.value, it.important))
             nextCssVariable(it.value, 0, checkCancellation) >= 0 -> {
-                val pending = CssPendingValue(it.name, it.value, basePath)
+                val resourceValue = it.name in setOf("background", "background-image", "border-image", "border-image-source")
+                val text = if (resourceValue) PENDING_URL.replace(it.value) { match ->
+                    parseBackgroundUrl(match.value, basePath)?.let { url ->
+                        "url(\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\")"
+                    } ?: match.value
+                } else it.value
+                val pending = CssPendingValue(it.name, text, if (resourceValue) null else basePath)
                 expandDeclaration(it.name, "unset", it.important, basePath).map { declaration ->
                     checkCancellation()
                     declaration.copy(value = pending)
@@ -60,6 +67,8 @@ internal fun parseCssDeclarations(
         checkCancellation()
         expanded
     }
+
+private val PENDING_URL = Regex("""url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)""")
 
 internal fun CssDeclaration.resolveVariables(
     variables: Map<String, String>, checkCancellation: () -> Unit,
@@ -111,6 +120,30 @@ private fun expandDeclaration(
     value: String,
     important: Boolean,
     basePath: String? = null,
+): List<CssDeclaration> {
+    val declarations = expandPlainDeclaration(name, value, important, basePath)
+    if ("calc(" !in value.lowercase() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
+    return declarations.map { declaration ->
+        if (declaration.property in CONTEXTUAL_LENGTHS) declaration.copy(value = CssContextualValue(name, value, basePath))
+        else declaration
+    }
+}
+
+private val CONTEXTUAL_LENGTHS = setOf(
+    Transform, TransformOrigin, BackgroundImage, BackgroundSize, BackgroundPositionX, BackgroundPositionY,
+)
+private val CONTEXTUAL_UNIT = Regex("[0-9.](?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
+
+internal fun CssDeclaration.resolveLengthContext(font: Float, checkCancellation: () -> Unit): CssDeclaration {
+    val context = value as? CssContextualValue ?: return this
+    val text = resolveCssLengthTokens(context.text, font, checkCancellation)
+    val resolved = expandPlainDeclaration(context.name, text, important, context.basePath)
+        .firstOrNull { it.property == property }
+    return copy(value = resolved?.value ?: CssKeyword.Initial)
+}
+
+private fun expandPlainDeclaration(
+    name: String, value: String, important: Boolean, basePath: String? = null,
 ): List<CssDeclaration> {
     val lower = value.lowercase()
     val keyword = GLOBAL_KEYWORDS[lower]

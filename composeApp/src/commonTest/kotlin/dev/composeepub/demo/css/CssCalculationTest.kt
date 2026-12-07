@@ -1,0 +1,191 @@
+package dev.composeepub.demo.css
+
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.resolveEpubPath
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+
+class CssCalculationTest {
+    @Test
+    fun `运算优先级括号一元负与冻结数值乘除`() {
+        for ((raw, expected) in listOf(
+            "calc(2 + 3 * 4)" to 14f,
+            "calc((2 + 3) * 4)" to 20f,
+            "calc(-(-2px + 3px) * 4)" to -4f,
+            "calc(12px / 2 / 3)" to 2f,
+            "calc(2px * 3px)" to 6f,
+            "calc(1in + 6pt + 1pc)" to 120f,
+            " \tCaLc(1IN + 6pT + 1Pc)\n" to 120f,
+        )) assertEquals(expected, cssMeasure(raw)!!.length(16f, 16f).resolve(300f), raw)
+        for (raw in listOf("calc(10px / 0)", "calc(1px +)", "calc(+1px)", "calc(1vh)", "calc(calc(1px))", "calc(1e2px)")) {
+            assertNull(cssMeasure(raw), raw)
+        }
+    }
+
+    @Test
+    fun `字体根字号ex与百分比在正确基准混合求值且原长度等值不变`() {
+        val length = cssMeasure("calc(1em + 1rem + 2ex + 10%)")!!.length(20f, 16f)
+        assertEquals(86f, length.resolve(300f))
+        assertEquals(66f, length.resolve(100f))
+        assertNull(length.resolveOrNull(0f))
+        assertEquals(20f, cssMeasure("2ex")!!.length(20f, 16f).value)
+        assertEquals(CssLength(2f), CssLength(2f, CssLengthUnit.Px))
+        assertEquals(CssLength(2f), CssLength(2f).copy())
+        assertEquals(CssLength(50f, CssLengthUnit.Percent), cssMeasure("50%")!!.length(20f, 16f))
+    }
+
+    @Test
+    fun `尺寸缩进行高字距和变量走正式样式入口并保留原文`() {
+        val source = chapter("""
+            html { font-size:20px; }
+            p { --space:calc(1em + 2ex); font-size:calc(50% + 2px);
+                width:calc(100% - 20px); height:calc(50% - 10px);
+                padding:var(--space); text-indent:calc((100% - 40px) / 2);
+                line-height:calc(150% + 2px); letter-spacing:calc(10% + 1px);
+                word-spacing:calc(10% + 1px); }
+        """.trimIndent())
+        val original = source.root
+        val styled = styleChapter(source).paragraph()
+        assertEquals(12f, styled.style.fontSize)
+        assertEquals(20f, styled.style.lineHeight)
+        assertEquals(2.2f, styled.style.letterSpacing, .001f)
+        assertEquals(0f, styled.style.wordSpacing)
+        assertEquals(24f, styled.style.padding.left.value)
+        assertEquals(130f, styled.style.textIndentLength.resolve(300f))
+        assertEquals(280f, styled.style.resolveBoxWidth(300f))
+        assertEquals(140f, styled.style.resolveBoxHeight(300f, 1f, 500f))
+        assertEquals(listOf(StyledText("前😀后", listOf(0, 0, 0))), styled.children)
+        assertSame(original, source.root)
+    }
+
+    @Test
+    fun `非法声明保留旧赢家但变量替换无效重置且实际基准除零回退auto`() {
+        val styled = styleChapter(chapter("""
+            p { width:70px; width:calc(10px / 0); padding:4px; padding:calc(-1px); }
+        """.trimIndent())).paragraph().style
+        assertEquals(CssLength(70f), styled.width)
+        assertEquals(0f, styled.padding.left.value)
+        val invalid = styleChapter(chapter("p { --bad:calc(10px / 0); width:70px; width:var(--bad); }")).paragraph().style
+        assertNull(invalid.width)
+        val dynamic = styleChapter(chapter("p { width:calc(10px / (100% - 50px)); }")).paragraph().style
+        assertEquals(50f, dynamic.resolveBoxWidth(50f))
+    }
+
+    @Test
+    fun `变量中的图片使用章目录而字面回退使用样式表目录`() {
+        val root = styleChapter(chapter("""
+            :root { --pic:url(pic.png); }
+            p { background-image:var(--pic); border-image:var(--missing,url(frame.png) 10); }
+        """.trimIndent())).paragraph().style
+        assertEquals("pic.png", root.backgroundImageUrl)
+        assertEquals("OPS/text/pic.png", resolveEpubPath("OPS/text/c.xhtml", root.backgroundImageUrl!!))
+        assertEquals("/OPS/css/frame.png", root.borderImage!!.url)
+    }
+
+    @Test
+    fun `计算解析可取消且恢复后字面结果一致`() {
+        val raw = "calc(" + "1px + ".repeat(1000) + "1px)"
+        val failure = IllegalStateException("取消计算解析")
+        var work = 0
+        assertSame(failure, assertFails { parseCssCalculation(raw) { if (++work == 100) throw failure } })
+        assertEquals(100, work)
+        assertEquals(1001f, parseCssCalculation(raw)!!.evaluate(16f, 16f, 300f))
+    }
+
+    @Test
+    fun `背景变换按当前字号与冻结根字号求值且百分比calc不误用盒尺寸`() {
+        val style = styleChapter(chapter("""
+            html { font-size:30px; }
+            p { font-size:20px; background-size:calc(1em + 2ex) calc(1rem + 4px);
+                background-position:calc(1ex + 2px) calc(2ex);
+                transform:translate(calc(1em + 1rem), calc(2ex)) translateX(calc(50% - 1px)) translateY(-2ex);
+                transform-origin:calc(1em + 2ex) calc(1rem + 4px); }
+        """.trimIndent())).paragraph().style
+        val size = style.backgroundSize as CssBackgroundSize.Explicit
+        assertEquals(40f, size.width!!.value)
+        assertEquals(20f, size.height!!.value)
+        assertEquals(12f, style.backgroundPosition.x.value)
+        assertEquals(20f, style.backgroundPosition.y.value)
+        assertEquals(36f, style.transforms[0].x!!.value)
+        assertEquals(20f, style.transforms[0].y!!.value)
+        assertEquals(0f, style.transforms[1].x!!.value)
+        assertEquals(-20f, style.transforms[2].y!!.value)
+        assertEquals(40f, style.transformOriginX.value)
+        assertEquals(20f, style.transformOriginY.value)
+        val uppercase = styleChapter(chapter("p { background-size:CALC(50% + 1PX); transform:translateX(CaLc(50% - 1pX)); }")).paragraph().style
+        assertEquals(CssBackgroundSize.Auto, uppercase.backgroundSize)
+        assertEquals(CssLength(0f), uppercase.transforms.single().x)
+    }
+
+    @Test
+    fun `字号继承和零基准属性不共享百分比解算规则`() {
+        val parent = ComputedCss(CssStyle(fontSize = 20f, wordSpacing = 7f), null)
+        fun computed(text: String): CssStyle {
+            val cascade = CssCascade()
+            cascade.add(parseCssDeclarations(text), CssOrigin.Author)
+            return CssStyleComputer(cascade, parent, 24f, 16f).compute().style
+        }
+        val style = computed("font-size:calc(50% + 1rem + 2ex); line-height:calc(100% + 2px); word-spacing:calc(10% + 1px)")
+        assertEquals(54f, style.fontSize)
+        assertEquals(56f, style.lineHeight)
+        assertEquals(7f, style.wordSpacing)
+        assertEquals(0f, computed("word-spacing:initial").wordSpacing)
+        assertEquals(7f, computed("word-spacing:inherit").wordSpacing)
+        assertEquals(20f, computed("column-width:calc(1ex + 10px)").columnWidth!!.value)
+        assertNull(computed("column-width:calc(10% + 10px)").columnWidth)
+        assertNull(computed("flex-basis:calc(10% + 10px)").flexBasis)
+        assertEquals(CssLength(26f), computed("flex-basis:calc(1rem + 1ex)").flexBasis)
+    }
+
+    @Test
+    fun `负ex和负emrem在标识符扫描前按当前字体转换并可与calc混用`() {
+        val style = styleChapter(chapter("""
+            html { font-size:40px; }
+            p { font-size:32px; background-position:-2ex calc(-1em + 1rem);
+                transform:translateX(-2ex) translate(-1em, -1rem) translate(calc(-1ex - 2px), -2ex); }
+        """.trimIndent())).paragraph().style
+        assertEquals(CssLength(-32f), style.backgroundPosition.x)
+        assertEquals(CssLength(-16f), style.backgroundPosition.y)
+        assertEquals(CssLength(-32f), style.transforms[0].x)
+        assertEquals(CssLength(-32f), style.transforms[1].x)
+        assertEquals(CssLength(-16f), style.transforms[1].y)
+        assertEquals(CssLength(-18f), style.transforms[2].x)
+        assertEquals(CssLength(-32f), style.transforms[2].y)
+        val standalone = styleChapter(chapter("p { font-size:32px; background-position:-2EX -1Em; transform:translate(-1Em,-1rEm); }")).paragraph().style
+        assertEquals(CssLength(-32f), standalone.backgroundPosition.x)
+        assertEquals(CssLength(-32f), standalone.backgroundPosition.y)
+        assertEquals(CssLength(-32f), standalone.transforms.single().x)
+        assertEquals(CssLength(-16f), standalone.transforms.single().y)
+    }
+
+    @Test
+    fun `正式准备取消后重试得到相同计算样式且完成对象不持有回调`() {
+        val source = chapter("p { --space:calc(1em + 2ex); padding:var(--space); width:calc(100% - 20px); }")
+        val expected = prepareChapterStyles(source)
+        val error = IllegalStateException("取消样式计算")
+        var work = 0
+        assertSame(error, assertFails {
+            prepareChapterStylesWithCancellation(source, 18f, 1.6f, null, { null }) {
+                if (++work == 100) throw error
+            }
+        })
+        var completed = false
+        val actual = prepareChapterStylesWithCancellation(source, 18f, 1.6f, null, { null }) { check(!completed) }
+        completed = true
+        assertEquals(expected, actual)
+        assertEquals(280f, actual.root.paragraph().style.width!!.resolve(300f))
+    }
+
+    private fun chapter(css: String) = EpubChapter(0, "OPS/text/c.xhtml",
+        EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(
+            EpubElement("p", emptyMap(), listOf(EpubText("前😀后"))),
+        )))), listOf(EpubStyleSheet("OPS/css/s.css", css)))
+
+    private fun StyledElement.paragraph() = (children.single() as StyledElement).children.single() as StyledElement
+}

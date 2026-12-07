@@ -70,7 +70,7 @@ internal class CssReaderScope(
         }
     } ?: css.fontSize
     private val readingIndent: CssLength = if (reader.fontSize == null) css.textIndentLength else {
-        resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize)
+        resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize, reader.fontSize)
     }
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
@@ -108,24 +108,27 @@ internal class CssReaderScope(
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
             val measure = cascade.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
             // 仅缩放当前元素的有效相对声明；继承值及其他盒尺寸保持作者阶段的解算结果。
-            if (measure?.unit == CssUnit.Em || measure?.unit == CssUnit.Rem) length.copy(value = length.value * factor)
-            else length
+            when (measure?.unit) {
+                CssUnit.Em, CssUnit.Rem, CssUnit.Ex -> length.copy(value = length.value * factor)
+                CssUnit.Calc -> measure.length(fontSize, reader.fontSize ?: fontSize)
+                else -> length
+            }
         }
         return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
     }
 
     private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle = CssReaderTextStyle(
-        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize), multiplier,
+        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize), multiplier,
     )
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
         val css = computed.style
         val style = reader.fontSize?.let { target ->
             val size = resolveReadingFontSize(cascade.winner(CssProperty.FontSize), css.fontSize, readingFontSize, target)
-            val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size)
+            val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size, target)
             css.withReadingFont(size, indent)
         } ?: css
-        return CssReaderTextStyle(style, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize))
+        return CssReaderTextStyle(style, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize, reader.fontSize))
     }
 
     private fun hasTightLineHeight(): Boolean = authored.lineHeight?.let {
@@ -143,9 +146,10 @@ private fun resolveReadingIndent(
     declaration: CssDeclaration?,
     inherited: CssLength?,
     size: Float,
+    root: Float,
 ): CssLength {
     val measure = declaration?.value as? CssMeasure
-    if (measure?.unit == CssUnit.Em) return CssLength(measure.value * size)
+    if (measure?.unit in setOf(CssUnit.Em, CssUnit.Ex, CssUnit.Calc)) return checkNotNull(measure).length(size, root)
     if (declaration.inherits(CssProperty.TextIndent) && inherited != null) return inherited
     return style.textIndentLength
 }
@@ -160,11 +164,14 @@ private fun resolveReadingFontSize(declaration: CssDeclaration?, authoredSize: F
     }
 }
 
-private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?, size: Float): CssLocalLineHeight? {
+private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?, size: Float, root: Float?): CssLocalLineHeight? {
     if (declaration.inherits(CssProperty.LineHeight)) return null
     val measure = declaration?.value as? CssMeasure
     val height = when (measure?.unit) {
         CssUnit.Em -> CssLineHeight(measure.value * size, proportional = false)
+        CssUnit.Ex -> CssLineHeight(measure.value * size * .5f, proportional = false)
+        CssUnit.Calc -> if (root == null) lineHeight else measure.length(size, root).resolveOrNull(size)
+            ?.let { CssLineHeight(it, proportional = false) }
         CssUnit.Percent -> CssLineHeight(measure.value / 100f * size, proportional = false)
         else -> lineHeight
     }

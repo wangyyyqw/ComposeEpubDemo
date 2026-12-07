@@ -636,14 +636,20 @@ internal fun cssInitialLetter(value: String): CssInitialLetter? {
     return CssInitialLetter(lines)
 }
 
-internal enum class CssUnit { Px, Percent, Em, Rem, Number }
+internal enum class CssUnit { Px, Percent, Em, Rem, Ex, Number, Calc }
 
-internal data class CssMeasure(val value: Float, val unit: CssUnit) {
+internal data class CssMeasure(val value: Float, val unit: CssUnit, val calculation: CssCalcExpression? = null) {
     fun length(font: Float, rootFont: Float): CssLength = when (unit) {
         CssUnit.Px -> CssLength(value)
         CssUnit.Percent -> CssLength(value, CssLengthUnit.Percent)
         CssUnit.Em, CssUnit.Number -> CssLength(value * font)
         CssUnit.Rem -> CssLength(value * rootFont)
+        CssUnit.Ex -> CssLength(value * font * .5f)
+        CssUnit.Calc -> {
+            val expression = checkNotNull(calculation)
+            if (expression.hasPercent) CssLength(0f, CssLengthUnit.Px, CssCalculation(expression, font, rootFont))
+            else CssLength(expression.evaluate(font, rootFont, 0f) ?: 0f)
+        }
     }
 }
 
@@ -656,7 +662,14 @@ private val MEASURE = Regex("([+-]?(?:[0-9]*\\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?)(
 private val ABSOLUTE_UNITS = mapOf("px" to 1f, "in" to 96f, "pt" to 96f / 72f, "pc" to 16f,
     "cm" to 96f / 2.54f, "mm" to 96f / 25.4f, "q" to 96f / 101.6f)
 
-internal fun cssMeasure(value: String, allowNumber: Boolean = false): CssMeasure? {
+internal fun cssMeasure(raw: String, allowNumber: Boolean = false): CssMeasure? {
+    val value = raw.trim().lowercase()
+    if (value.startsWith("calc(")) {
+        val expression = parseCssCalculation(value) ?: return null
+        val sample = expression.evaluate(16f, 16f, 100f) ?: return null
+        // 冻结验证只检查 calc 可求值，不按探测宽度拒绝负结果；各属性在使用期钳制。
+        return CssMeasure(sample.coerceAtLeast(0f), CssUnit.Calc, expression)
+    }
     val token = MEASURE.matchEntire(value)?.groupValues ?: return null
     val amount = token[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
     return when (val unit = token[2]) {
@@ -668,6 +681,7 @@ internal fun cssMeasure(value: String, allowNumber: Boolean = false): CssMeasure
         "%" -> CssMeasure(amount, CssUnit.Percent)
         "em" -> CssMeasure(amount, CssUnit.Em)
         "rem" -> CssMeasure(amount, CssUnit.Rem)
+        "ex" -> CssMeasure(amount, CssUnit.Ex)
         else -> ABSOLUTE_UNITS[unit]?.let { amount * it }?.takeIf { it.isFinite() }?.let { CssMeasure(it, CssUnit.Px) }
     }
 }

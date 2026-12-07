@@ -85,6 +85,16 @@ internal class CssCascade {
         }
     }
 
+    fun resolveLengthContext(font: Float, checkCancellation: () -> Unit) {
+        for (candidates in listOf(winners, uaWinners)) {
+            for ((index, candidate) in candidates.withIndex()) {
+                checkCancellation()
+                if (candidate?.declaration?.value !is CssContextualValue) continue
+                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveLengthContext(font, checkCancellation))
+            }
+        }
+    }
+
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
         winningCandidate(property, logical)?.declaration
 
@@ -145,6 +155,8 @@ internal class CssStyleComputer(
     private val textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed)
     private val axes = CssAxes(direction, writingMode)
 
+    init { cascade.resolveLengthContext(fontSize, checkCancellation) }
+
     fun compute(): ComputedCss {
         val color = color()
         val lineHeight = lineHeight()
@@ -180,7 +192,7 @@ internal class CssStyleComputer(
             italic = computed(FontStyle, inherited.italic, false),
             lineHeight = lineHeight?.resolve(fontSize),
             fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
-            letterSpacing = length(LetterSpacing, parentLength = { CssLength(inherited.letterSpacing) })?.value ?: 0f,
+            letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize),
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
@@ -212,7 +224,7 @@ internal class CssStyleComputer(
             columnCount = columnCount(),
             columnWidth = columnWidth(),
             columnGapNormal = columnGapSpec.second,
-            wordSpacing = length(WordSpacing, parentLength = { CssLength(inherited.wordSpacing) })?.value ?: 0f,
+            wordSpacing = spacing(WordSpacing, inherited.wordSpacing, 0f),
             verticalAlign = computed(VerticalAlign, inherited.verticalAlign, CssVerticalAlign.Baseline),
             verticalAlignOffset = length(VerticalAlign, parentLength = { inherited.verticalAlignOffset }),
             textDecorationLines = computed(TextDecorationLine, inherited.textDecorationLines, emptySet()),
@@ -242,7 +254,10 @@ internal class CssStyleComputer(
         val declaration = cascade.winner(FlexBasis)
         if (declaration.inherits(FlexBasis)) return inherited.flexBasis
         val basis = declaration?.value as? CssFlexBasis ?: return null
-        return basis.measure?.length(fontSize, rootFont)
+        return basis.measure?.let { measure ->
+            val length = measure.length(fontSize, if (measure.unit == CssUnit.Calc) 16f else rootFont)
+            if (length.calculation == null) length else length.resolveOrNull(0f)?.let(::CssLength)
+        }
     }
 
     private fun flexBasisContent(): Boolean {
@@ -255,7 +270,14 @@ internal class CssStyleComputer(
         val declaration = cascade.winner(property)
         if (declaration.inherits(property)) return inheritedValue
         val measure = declaration?.value as? CssMeasure ?: return 0f
-        return measure.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
+        return (measure.length(fontSize, rootFont).resolveOrNull(0f) ?: 0f).coerceAtLeast(0f)
+    }
+
+    private fun spacing(property: CssProperty, parentValue: Float, percentBase: Float): Float {
+        val declaration = cascade.winner(property)
+        val measure = declaration?.value as? CssMeasure
+        if (measure == null) return if (declaration.inherits(property)) parentValue else 0f
+        return measure.length(fontSize, rootFont).resolveOrNull(percentBase) ?: parentValue
     }
 
     private fun columnGap(): Pair<Float, Boolean> {
@@ -263,8 +285,8 @@ internal class CssStyleComputer(
         val spec = declaration?.value as? CssColumnGap
         val measure = declaration?.value as? CssMeasure
         return when {
-            spec != null -> (spec.measure?.length(fontSize, rootFont)?.value ?: 0f) to spec.normal
-            measure != null -> measure.length(fontSize, rootFont).value to false
+            spec != null -> (spec.measure?.length(fontSize, rootFont)?.resolveOrNull(0f) ?: 0f) to spec.normal
+            measure != null -> (measure.length(fontSize, rootFont).resolveOrNull(0f) ?: 0f) to false
             declaration.inherits(ColumnGap) -> inherited.columnGap to inherited.columnGapNormal
             else -> 0f to true
         }
@@ -279,7 +301,9 @@ internal class CssStyleComputer(
     private fun columnWidth(): CssLength? {
         val declaration = cascade.winner(ColumnWidth)
         if (declaration.inherits(ColumnWidth)) return inherited.columnWidth
-        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
+        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)?.let {
+            if (it.calculation != null) it.resolveOrNull(0f)?.let(::CssLength) else it
+        }
     }
 
     private fun fontSize(root: Float): Float {
@@ -288,7 +312,7 @@ internal class CssStyleComputer(
         if (measure == null) return if (declaration.inherits(FontSize)) inherited.fontSize else baseFontSize
         // 绝对字号关键字以读者设置的基础字号为比例基准。
         val reference = if (measure.unit == CssUnit.Number) baseFontSize else inherited.fontSize
-        return measure.length(reference, root).resolve(reference)
+        return measure.length(reference, root).resolveOrNull(reference) ?: inherited.fontSize
     }
 
     private fun boxDecorationBreak(property: CssProperty, parentValue: CssBoxDecorationBreak?): CssBoxDecorationBreak? =
@@ -322,7 +346,7 @@ internal class CssStyleComputer(
         return when {
             measure == null -> if (declaration.inherits(LineHeight)) parent.lineHeight else null
             measure.unit == CssUnit.Number -> CssLineHeight(measure.value, proportional = true)
-            else -> CssLineHeight(measure.length(fontSize, rootFont).resolve(fontSize), proportional = false)
+            else -> measure.length(fontSize, rootFont).resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
         }
     }
 
@@ -441,8 +465,8 @@ internal class CssStyleComputer(
         val spec = declaration?.value as? CssBorderSpacingSpec
         return when {
             spec != null -> CssBorderSpacing(
-                spec.horizontal.length(fontSize, rootFont),
-                spec.vertical.length(fontSize, rootFont),
+                spec.horizontal.length(fontSize, rootFont).let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
+                spec.vertical.length(fontSize, rootFont).let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
             )
             declaration.inherits(BorderSpacing) -> inherited.borderSpacing
             else -> CssBorderSpacing()
@@ -483,7 +507,10 @@ internal class CssStyleComputer(
                 parentInsets.at(physicalIndex)
             } ?: CssLength(0f)
         }
-        return CssInsets(values[0], values[1], values[2], values[3])
+        val used = if (isMargin) values else values.map {
+            it.copy(value = it.value.coerceAtLeast(0f), calculation = it.calculation?.nonNegative())
+        }
+        return CssInsets(used[0], used[1], used[2], used[3])
     }
 }
 

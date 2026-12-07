@@ -33,7 +33,7 @@ internal class CssBoxComputer(
         return CssBorderSide(
             width = when {
                 width.inherits(ColumnRuleWidth) -> parent.columnRule.width
-                else -> (width?.value as? CssMeasure)?.length(fontSize, rootFont)?.value ?: 3f
+                else -> (width?.value as? CssMeasure)?.length(fontSize, rootFont)?.resolveOrNull(0f) ?: 3f
             },
             style = when {
                 lineStyle.inherits(ColumnRuleStyle) -> parent.columnRule.style
@@ -53,7 +53,7 @@ internal class CssBoxComputer(
         val lineStyle = borderValue(BORDER_STYLES, LOGICAL_BORDER_STYLES, index, logical)
         val color = borderValue(BORDER_COLORS, LOGICAL_BORDER_COLORS, index, logical)
         return CssBorderSide(
-            width = (width as? CssMeasure)?.length(fontSize, rootFont)?.value ?: width as? Float ?: 3f,
+            width = (width as? CssMeasure)?.length(fontSize, rootFont)?.resolveOrNull(0f) ?: width as? Float ?: 3f,
             style = lineStyle as? CssBorderStyle ?: CssBorderStyle.None,
             color = when (color) {
                 is UInt -> color

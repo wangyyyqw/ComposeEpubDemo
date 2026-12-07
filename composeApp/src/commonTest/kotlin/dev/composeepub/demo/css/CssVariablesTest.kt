@@ -131,7 +131,7 @@ class CssVariablesTest {
         val after = paragraph.element(2)
         assertEquals(listOf(StyledText("前📖")), before.children)
         assertEquals(listOf(StyledText("尾后")), after.children)
-        assertEquals("/OPS/images/paper.png", after.style.backgroundImageUrl)
+        assertEquals("../images/paper.png", after.style.backgroundImageUrl)
         assertEquals(StyledElementSource.Before, before.source)
         assertEquals(StyledElementSource.After, after.source)
         assertNull(before.sourcePath)

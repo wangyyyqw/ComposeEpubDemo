@@ -199,8 +199,16 @@ data class CssBorderSpacing(
 
 enum class CssLengthUnit { Px, Percent }
 
-data class CssLength(val value: Float, val unit: CssLengthUnit = CssLengthUnit.Px) {
-    fun resolve(reference: Float): Float = when (unit) {
+data class CssLength(
+    val value: Float,
+    val unit: CssLengthUnit,
+    val calculation: CssCalculation?,
+) {
+    constructor(value: Float, unit: CssLengthUnit = CssLengthUnit.Px) : this(value, unit, null)
+
+    fun resolve(reference: Float): Float = resolveOrNull(reference) ?: 0f
+
+    fun resolveOrNull(reference: Float): Float? = if (calculation != null) calculation.resolve(reference) else when (unit) {
         CssLengthUnit.Px -> value
         CssLengthUnit.Percent -> value / 100f * reference
     }

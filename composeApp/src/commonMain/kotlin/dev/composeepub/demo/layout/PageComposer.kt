@@ -408,7 +408,8 @@ internal class PageComposer(
         publishStable()
     }
 
-    private fun placeLine(measured: MeasuredLine, left: Float, top: Float, topTrim: Float) {
+    private fun placeLine(measured: MeasuredLine, left: Float, top: Float, topTrim: Float,
+        groupId: Int? = currentPaintGroupId()) {
         val line = measured.line
         val box = measured.box
         val baseline = top + box.ascent - topTrim
@@ -420,7 +421,6 @@ internal class PageComposer(
             right = line.rect.right + left,
             bottom = top + box.height - topTrim,
         )
-        val groupId = currentPaintGroupId()
         val order = draft.nextOrder()
         draft.lines += line.copy(
             rect = rect, baseline = baseline, layoutOrigin = origin,
@@ -593,11 +593,10 @@ internal class PageComposer(
         publishStable()
     }
 
-    /** 扁平文本块仅在本页没有其他浮动时整体放置；组合场景按普通段落保留原文。 */
-    fun floatText(float: PreparedFloatText, endings: List<PreparedBox>) {
+    /** 空盒和行内文字共用浮动占位；背景、边框与透明度走既有页面绘制载荷。 */
+    fun floatBox(float: PreparedFloatBox) {
         checkCancellation()
-        val paragraph = float.paragraph
-        val style = paragraph.css
+        val style = float.node.style
         val containingWidth = float.containingBox.width
         val marginLeft = style.margin.left.resolve(containingWidth)
         val marginRight = style.margin.right.resolve(containingWidth)
@@ -607,65 +606,61 @@ internal class PageComposer(
         val insetRight = style.padding.right.resolve(containingWidth) + style.border.right.effectiveWidth
         val insetTop = style.padding.top.resolve(containingWidth) + style.border.top.effectiveWidth
         val insetBottom = style.padding.bottom.resolve(containingWidth) + style.border.bottom.effectiveWidth
-        val contentHeight = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
-        val borderWidth = paragraph.box.width + insetLeft + insetRight
-        val borderHeight = contentHeight + insetTop + insetBottom
+        val borderWidth = float.contentSize.width + insetLeft + insetRight
+        val borderHeight = float.contentSize.height + insetTop + insetBottom
         val outerWidth = marginLeft + borderWidth + marginRight
         val outerHeight = marginTop + borderHeight + marginBottom
 
-        if (!floats.isEmpty || outerWidth > float.containingBox.width + 0.01f || outerHeight > height + 0.01f) {
-            floatTextInFlow(float, endings, marginTop, insetTop, insetBottom, marginBottom)
-            return
-        }
-
+        val side = if (style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
         val regionLeft = float.containingBox.left
         val regionRight = regionLeft + float.containingBox.width
         var preferredTop = flowTop(trimMargin = false)
         var placement = floats.place(
-            preferredTop, outerWidth, outerHeight, float.side, regionLeft, regionRight,
+            preferredTop, outerWidth, outerHeight, side, regionLeft, regionRight,
         )
         if (placement.top + outerHeight > height + fitPolicy.tolerance && draft.hasContent) {
             writePage()
             preferredTop = flowTop(trimMargin = false)
             placement = floats.place(
-                preferredTop, outerWidth, outerHeight, float.side, regionLeft, regionRight,
+                preferredTop, outerWidth, outerHeight, side, regionLeft, regionRight,
             )
         }
-        if (placement.top + outerHeight > height + fitPolicy.tolerance) {
-            floatTextInFlow(float, endings, marginTop, insetTop, insetBottom, marginBottom)
-            return
-        }
-
         val borderLeft = placement.left + marginLeft
         val borderTop = placement.top + marginTop
         val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
-        addBackground(style.readerBackground(borderRect))
+        val groupId = floatPaintGroup(style, borderRect)
+        addBackground(style.readerBackground(borderRect)?.copy(paintGroupId = groupId))
         var lineTop = borderTop + insetTop
-        for (measured in paragraph.lines) {
+        for (measured in float.paragraph?.lines.orEmpty()) {
             checkCancellation()
-            placeLine(measured, borderLeft + insetLeft, lineTop, 0f)
+            placeLine(measured, borderLeft + insetLeft, lineTop, 0f, groupId)
             lineTop += measured.box.height
         }
-        if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
-            addBorder(ReaderBorder(style.border, borderRect, starts = true, ends = true))
-        }
-        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, float.side))
+        addBorder(style.readerBorder(borderRect)?.copy(paintGroupId = groupId))
+        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        draft.hasFloats = true
         publishStable()
     }
 
-    private fun floatTextInFlow(
-        float: PreparedFloatText,
-        endings: List<PreparedBox>,
-        marginTop: Float,
-        insetTop: Float,
-        insetBottom: Float,
-        marginBottom: Float,
-    ) {
-        margin(marginTop)
-        if (insetTop > 0f) space(insetTop)
-        paragraph(float.paragraph, endings)
-        if (insetBottom > 0f) space(insetBottom)
-        margin(marginBottom)
+    private fun floatPaintGroup(style: CssStyle, rect: Rect): Int? {
+        for (active in activeBands) {
+            val band = active.band
+            val id = band.effectGroupId ?: continue
+            if (draft.floatPaintGroups.none { it.id == id }) draft.floatPaintGroups += ReaderPaintGroup(
+                id, band.parentGroupId, band.opacity, draft.nextOrder(), band.clipPath,
+                band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
+                band.borderBox.copy(top = rect.top, bottom = rect.bottom), band.border, band.padding, band.margin,
+                band.backdropFilters,
+            )
+        }
+        val parentId = currentPaintGroupId()
+        if (style.opacity >= 1f) return parentId
+        val id = nextPaintGroupId++
+        draft.floatPaintGroups += ReaderPaintGroup(
+            id, parentId, style.opacity, draft.nextOrder(), borderBox = rect,
+            borders = style.border, padding = style.padding, margin = style.margin,
+        )
+        return id
     }
 
     fun clearFloat(clear: CssClear) {
@@ -1336,7 +1331,7 @@ internal class PageComposer(
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
             )
-        }.distinctBy { it.id }
+        }.plus(draft.floatPaintGroups).distinctBy { it.id }
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
@@ -1383,9 +1378,11 @@ private class PageDraft(val firstOffset: Int) {
     val bands = linkedMapOf<PageBand, BandRange>()
     val tableBackgrounds = mutableListOf<ReaderBackground>()
     val tableBorders = mutableListOf<ReaderBorder>()
+    val floatPaintGroups = mutableListOf<ReaderPaintGroup>()
+    var hasFloats = false
     val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() ||
         rubies.isNotEmpty() || tableLines.isNotEmpty() || bands.isNotEmpty() ||
-        tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty() || galleries.isNotEmpty()
+        tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty() || galleries.isNotEmpty() || hasFloats
 
     fun nextOrder(): Int = paintOrder++
 
@@ -1410,6 +1407,8 @@ private class PageDraft(val firstOffset: Int) {
         result.bands.putAll(bands)
         result.tableBackgrounds.addAll(tableBackgrounds)
         result.tableBorders.addAll(tableBorders)
+        result.floatPaintGroups.addAll(floatPaintGroups)
+        result.hasFloats = hasFloats
     }
 }
 
