@@ -1,0 +1,182 @@
+package dev.composeepub.demo.capture
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.layout.drawReaderPage
+import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.ApplicationFontAsset
+import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import okio.ByteString.Companion.toByteString
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+
+class CaptureStylesTest {
+    @Test
+    fun `正式样式和真实lease补齐有效字号字重字族并合并绘制颜色覆盖`() {
+        render("<p><strong>A<span style='font-size:1.25em'>B</span>C</strong>D</p>",
+            "p {font-size:18.4px;line-height:29.44px;margin:3px 5px 7px 11px;padding:2px}", "ABCD") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val style = line["style"] as Map<*, *>
+            assertEquals(18.4f, style["fontSize"])
+            assertEquals(18.4f, style["usedFontSize"])
+            assertEquals(listOf(11f, 3f, 5f, 7f), style["margin"])
+            assertEquals(listOf(2f, 2f, 2f, 2f), style["padding"])
+            assertEquals("builtin_song", style["fontFamily"])
+            assertEquals(listOf("builtin_hei", "Noto Serif CJK SC", "Noto Sans CJK SC"), style["fontFallback"])
+            val runs = line.records("runs")
+            assertEquals(listOf(listOf(0, 1), listOf(1, 2), listOf(2, 3), listOf(3, 4)), runs.map { it["displayRange"] })
+            assertEquals(listOf(700, 700, 700, 400), runs.map { (it["style"] as Map<*, *>)["fontWeight"] })
+            assertEquals(listOf(18.4f, 23f, 18.4f, 18.4f), runs.map { (it["style"] as Map<*, *>)["usedFontSize"] })
+            assertTrue(runs.all { it["baselineShift"] == 0f })
+            assertTrue(runs.all { (it["style"] as Map<*, *>)["colorArgb"] == 0xff000000L })
+        }
+    }
+
+    @Test
+    fun `两端对齐跨度保留于layoutSpans而计算样式仍来自正式节点`() {
+        render("<p>甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲</p>",
+            "p {font-size:18px;line-height:28.8px;text-align:justify;word-spacing:2px}", "甲".repeat(20)) { data, _ ->
+            val lines = data.records("pages").flatMap { it.records("lines") }
+            assertTrue(lines.size > 1)
+            for (line in lines) {
+                val style = line["style"] as Map<*, *>
+                assertEquals("justify", style["textAlign"])
+                assertEquals(2f, style["wordSpacing"])
+                assertEquals(0f, style["letterSpacing"])
+                assertTrue(line.records("layoutSpans").isNotEmpty())
+                assertEquals(1, line.records("runs").size)
+            }
+        }
+    }
+
+    @Test
+    fun `实际绘制颜色覆盖原主题字色且原始TLR和几何保持`() {
+        render("<p>HHHH</p>", "p {font-size:48px;line-height:64px}", "HHHH") { data, pages ->
+            val page = pages.single()
+            val original = page.lines.single().textLayout
+            val raw = Surface.makeRasterN32Premul(320, 180).use { surface ->
+                CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(320f, 180f)) {
+                    drawRect(Color.White)
+                    drawReaderPage(page)
+                }
+                surface.makeImageSnapshot().use { image ->
+                    checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(it.bytes.inputStream()) }
+                }
+            }
+            assertTrue((0 until raw.height).any { y -> (0 until raw.width).any { x -> raw.getRGB(x, y) == 0xff24211e.toInt() } })
+            val output = File.createTempFile("capture-palette-", ".png")
+            try {
+                paintPng(page, output, Size(352f, 212f))
+                val painted = ImageIO.read(output)
+                assertEquals(0xffffffff.toInt(), painted.getRGB(0, 0))
+                var black = 0
+                for (y in 0 until painted.height) for (x in 0 until painted.width) {
+                    if (painted.getRGB(x, y) == 0xff000000.toInt()) black++
+                    assertFalse(painted.getRGB(x, y) == 0xff24211e.toInt())
+                }
+                assertTrue(black > 0)
+                assertTrue(page.lines.single().textLayout === original)
+                val line = data.records("pages").single().records("lines").single()
+                assertEquals(0xff000000L, (line["style"] as Map<*, *>)["colorArgb"])
+            } finally { output.delete() }
+        }
+    }
+
+    @Test
+    fun `作者整纸底色下显式白字与透明字不被采集palette伪装`() {
+        render("<p>A<span style='color:transparent'>B</span></p>",
+            "body {background:#123456;color:white} p {font-size:32px}", "AB") { data, pages ->
+            assertNotNull(pages.single().authorPageBackground)
+            val runs = data.records("pages").single().records("lines").single().records("runs")
+            assertEquals(listOf(0xffffffffL, 0L), runs.map { (it["style"] as Map<*, *>)["colorArgb"] })
+        }
+    }
+
+    @Test
+    fun `竖排glyph和注音采集同一正式palette绘制后的颜色`() {
+        render("<p>甲乙</p>", "body {writing-mode:vertical-rl} p {font-size:18px;line-height:28px}", "甲乙") { data, _ ->
+            val glyphs = data.records("pages").flatMap { it.records("lines") }.flatMap { it.records("glyphs") }
+            assertTrue(glyphs.isNotEmpty())
+            assertTrue(glyphs.all { (it["style"] as Map<*, *>)["colorArgb"] == 0xff000000L })
+            assertTrue(glyphs.all { (it["style"] as Map<*, *>)["fontSize"] == null })
+        }
+        render("<p><ruby>甲<rt>A</rt></ruby>乙</p>", "p {font-size:18px;line-height:28px}", "甲乙") { data, _ ->
+            val ruby = data.records("pages").flatMap { it.records("objects") }.single { it["kind"] == "ruby" }
+            assertEquals(0xff000000L, (ruby["style"] as Map<*, *>)["colorArgb"])
+        }
+    }
+
+    @Test
+    fun `缺少生产字段和包含块尺寸时如实导出不支持且保留原始baseline倍率`() {
+        render("<p>A<sup>B</sup>C</p>",
+            "p {margin-left:10%;padding-left:calc(2% + 1px);text-decoration:underline}", "ABC") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val style = line["style"] as Map<*, *>
+            assertNull(style["textJustify"])
+            assertNull((style["margin"] as List<*>)[0])
+            assertNull((style["padding"] as List<*>)[0])
+            assertEquals("underline", style["textDecoration"])
+            assertTrue(line.records("runs").any { it["baselineShift"] == null })
+            assertTrue(line.records("layoutSpans").any { (it["style"] as Map<*, *>)["baselineShiftMultiplier"] != null })
+            val limitations = data["unsupportedStyleFields"] as List<*>
+            assertTrue(limitations.any { it.toString().contains("baselineShift") })
+            assertTrue(limitations.any { it.toString().contains("textJustify") })
+            assertTrue(limitations.any { it.toString().contains("包含块") })
+        }
+    }
+
+    private fun render(body: String, css: String, expected: String, test: (CaptureJson, List<ReaderPage>) -> Unit) {
+        withEpubBook(progressBookEntries(listOf(body), "html,body,p {margin:0;padding:0} body {font-family:serif}" + css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, baseFontSize = 18f, baseLineHeight = null, loadResource = book::readResource)
+            val bytes = syntheticTrueTypeFont()
+            val supply = ApplicationFontSupply(listOf(400, 700).map { weight ->
+                ApplicationFontAsset("probe-$weight.ttf", "builtin_song", weight, FontStyle.Normal,
+                    bytes.size.toLong(), bytes.toByteString().sha256().hex())
+            }) { bytes }
+            val platform = desktopReaderFontPlatform(supply)
+            val resolver = platform.createResolver()
+            val fonts = platform.bookFonts(lazyOf(resolver))
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                val pages = paginateChapter(chapter, styled.root, 320, 180,
+                    TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = lease.resolve)
+                val styles = CaptureStyles(styled) { names, weight, style ->
+                    lease.resolutions.firstOrNull { it.declared == names }?.variants?.singleOrNull { it.weight == weight && it.style == style }
+                }
+                val captured = captureChapter(chapter, pages, styles) { _, _ -> }
+                assertEquals(expected, captured["sourceText"])
+                assertEquals(expected.length, captured["utf16Length"])
+                val cfi = ChapterCfiIndex(chapter)
+                for (page in pages) {
+                    assertNotNull(cfi.resolve(assertNotNull(page.firstCfi)))
+                    assertNotNull(cfi.resolve(assertNotNull(page.endCfi)))
+                }
+                test(captured, pages)
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+}
+
+private fun Map<*, *>.records(key: String): List<Map<*, *>> = (this[key] as List<*>).map { it as Map<*, *> }

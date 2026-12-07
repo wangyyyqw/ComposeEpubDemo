@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -23,12 +24,16 @@ import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderPaintPalette
+import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.BookFontResolution
+import dev.composeepub.demo.ui.BookFontVariantResolution
 import dev.composeepub.demo.ui.FrozenFontRequest
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
@@ -48,6 +53,7 @@ private const val BASE_FONT_SIZE = 16f
 private const val LINE_HEIGHT = 1.6f
 private const val TRIM_TEXT_EDGES = true
 private val cssDensity = Density(1f, 1f)
+internal val capturePalette = ReaderPaintPalette(Color.White, Color.Black)
 
 private class CaptureViewport {
     val width = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_WIDTH")).toInt()
@@ -144,7 +150,9 @@ private fun captureChapters(
                 runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
             }
         }
-        captureChapter(chapter, pages) { page, name -> paintPng(page, File(output, name), viewport.pageSize) }
+        captureChapter(chapter, pages, CaptureStyles(styled, fonts::variant)) { page, name ->
+            paintPng(page, File(output, name), viewport.pageSize)
+        }
     }
 }
 
@@ -212,11 +220,12 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
     "fonts" to fonts,
     "defaultFallback" to FrozenFontRequest.defaultChain,
     "sansFallback" to FrozenFontRequest.sansChain,
-    "paperArgb" to 0xffffffffL,
+    "paperArgb" to capturePalette.background.toArgb().toUInt().toLong(),
 )
 
 internal class CaptureFonts(directory: File) {
     val requests = linkedMapOf<List<String>, CaptureJson>()
+    private val resolutions = linkedMapOf<List<String>, BookFontResolution>()
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
         .flatMap { (family, stem) ->
             listOf(FontWeight.Normal to "Regular", FontWeight.Bold to "Bold").map { (weight, face) ->
@@ -238,11 +247,13 @@ internal class CaptureFonts(directory: File) {
     }
 
     fun <T> withChapter(chapter: StyledChapter, readFont: (String) -> EpubFont?, block: ((List<String>) -> FontFamily?) -> T): T {
+        resolutions.clear()
         val lease = production.chapterLease(chapter, readFont)
         return try {
             block { names ->
                 val resolved = lease.resolve(names)
                 val request = lease.resolutions.first { it.declared.map(String::lowercase) == names.map(String::lowercase) }
+                resolutions[names.map(String::lowercase)] = request
                 requests[names.toList()] = mapOf(
                     "declared" to names, "requested" to request.requested, "loadedFamilies" to request.loaded,
                     "unresolved" to request.unresolved, "unattempted" to request.unattempted,
@@ -262,19 +273,23 @@ internal class CaptureFonts(directory: File) {
 
     fun close() = production.close()
 
+    fun variant(names: List<String>, weight: Int, style: FontStyle): BookFontVariantResolution? =
+        resolutions[names.map(String::lowercase)]?.variants?.singleOrNull { it.weight == weight && it.style == style }
+
     private data class Face(val family: String, val weight: FontWeight, val file: File)
 }
 
-private fun paintPng(page: ReaderPage, output: File, size: Size) {
+internal fun paintPng(page: ReaderPage, output: File, size: Size) {
+    val paint = prepareReaderPagePaint(page, capturePalette)
     Surface.makeRasterN32Premul(size.width.toInt() * DPR, size.height.toInt() * DPR).use { surface ->
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
-                drawRect(Color.White)
+                drawRect(capturePalette.background)
                 drawAuthorPageBackground(
                     page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage,
                     page.authorPageOpacity,
                 )
-                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, null, paintAuthorBackground = false) }
+                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, paint, paintAuthorBackground = false) }
             }
         }
         surface.makeImageSnapshot().use { image ->
