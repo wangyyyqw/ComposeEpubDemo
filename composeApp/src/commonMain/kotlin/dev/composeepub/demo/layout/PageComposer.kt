@@ -481,10 +481,12 @@ internal class PageComposer(
             if (!trimTextEdges) clearMargin()
             layout = verticalLayout(measured, specifiedHeight, endings)
         }
+        // 冻结绘制按拆列片的流占高裁剪；带竖排注音的段落仍允许越出内容盒。
+        val clip = layout.split && measured.initialColumns.none { it.line.verticalRubies.isNotEmpty() }
         for ((index, chunk) in layout.chunks.withIndex()) {
             checkCancellation()
             if (index > 0) writePage()
-            placeVerticalChunk(chunk, box, layout, if (index == layout.chunks.lastIndex) endings else emptyList())
+            placeVerticalChunk(chunk, box, layout, if (index == layout.chunks.lastIndex) endings else emptyList(), clip)
             publishStable()
         }
     }
@@ -526,8 +528,14 @@ internal class PageComposer(
         if (start < columns.size) add(columns.subList(start, columns.size))
     }
 
-    private fun placeVerticalChunk(columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>) {
+    private fun placeVerticalChunk(
+        columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>, clip: Boolean,
+    ) {
         val (top) = place(LineBox(0f, layout.extent, trimMargin = trimTextEdges), endings, omitLeading = layout.split)
+        val fragment = if (clip) ReaderVerticalFragment(
+            columns.first().line.firstOffset, columns.last().line.endOffset,
+            Rect(0f, top, width.toFloat(), top + layout.extent),
+        ) else null
         val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
         val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
             (box.width - bandWidth).coerceAtLeast(0f)
@@ -541,7 +549,7 @@ internal class PageComposer(
             val delta = Offset(x, top)
             val groupId = currentPaintGroupId()
             val order = draft.nextOrder()
-            draft.lines += line.translated(delta).copy(paintGroupId = groupId, paintOrder = order)
+            draft.lines += line.translated(delta).copy(paintGroupId = groupId, paintOrder = order).withVerticalFragment(fragment)
             for (image in measured.images) draft.images += image.copy(
                 rect = image.rect.translate(delta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
             )
