@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
@@ -37,14 +38,12 @@ internal class ChapterImages(
         val horizontalInset = style.padding.left.resolve(containingBox.width) +
             style.padding.right.resolve(containingBox.width) + style.border.horizontal
         val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
-        // 正文自然尺寸优先使用原始头信息；缺头时保持旧位图及缺图占位回退。
+        // 正文自然尺寸优先使用原始头信息；解码失败且无头信息时按冻结缺图尺寸补齐。
         val intrinsicSize = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
-        val ratio = when {
-            intrinsicSize != null -> intrinsicSize.width.toFloat() / intrinsicSize.height
-            bitmap != null -> bitmap.width.toFloat() / bitmap.height
-            else -> 1f
-        }
-        val naturalWidth = intrinsicSize?.width?.toFloat() ?: bitmap?.width?.toFloat() ?: node.style.fontSize * 2f
+        if (intrinsicSize == null && bitmap == null) return ResolvedImage(path, null, missingSize(style, containingBox))
+        val naturalSize = intrinsicSize ?: checkNotNull(bitmap).let { IntSize(it.width, it.height) }
+        val ratio = naturalSize.width.toFloat() / naturalSize.height
+        val naturalWidth = naturalSize.width.toFloat()
         val declaredHeight = style.height?.let { style.resolveBoxHeight(containingBox.width, 0f, containingBox.height) }
         val autoWidth = declaredHeight?.times(ratio) ?: naturalWidth
         var width = style.resolveBoxWidth(containingBox.width, autoWidth + horizontalInset + margins)
@@ -57,6 +56,21 @@ internal class ChapterImages(
         val verticalInset = style.padding.top.resolve(containingBox.width) +
             style.padding.bottom.resolve(containingBox.width) + style.border.vertical
         return ResolvedImage(path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)))
+    }
+
+    private fun missingSize(style: CssStyle, box: FlowBox): Size {
+        val widthLimit = minOf(box.width, style.maxWidth?.resolve(box.width) ?: box.width).coerceAtLeast(0f)
+        val heightLimit = minOf(viewportHeight, style.maxHeight?.resolve(viewportHeight) ?: viewportHeight).coerceAtLeast(0f)
+        val declaredWidth = style.width?.let { style.resolveBoxWidth(box.width) }?.coerceAtMost(widthLimit)
+        val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, viewportHeight) }?.coerceAtMost(heightLimit)
+        val width = declaredWidth ?: widthLimit
+        // 冻结无声明时为页高的六成；只有一边声明时，缺边不假定正方形。
+        val height = declaredHeight ?: if (declaredWidth == null) heightLimit * .6f else minOf(width * .75f, heightLimit)
+        val inset = style.padding.left.resolve(box.width) + style.padding.right.resolve(box.width) + style.border.horizontal
+        val margins = style.margin.left.resolve(box.width) + style.margin.right.resolve(box.width)
+        val available = (box.width - inset - margins).coerceAtLeast(0f)
+        val scale = if (width > available) available / width else 1f
+        return Size(width * scale, height * scale)
     }
 
     fun background(url: String): ImageBitmap? {

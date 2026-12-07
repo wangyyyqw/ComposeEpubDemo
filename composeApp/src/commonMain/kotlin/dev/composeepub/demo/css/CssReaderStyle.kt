@@ -30,6 +30,8 @@ internal class CssReaderScope(
 ) {
     private val tag = element.tag
     private val css = authored.style
+    // 冻结表格入口直接使用作者链样式，表题与格内后代沿用同一字体排版。
+    private val authoredTable: Boolean = parent?.authoredTable == true || css.display in TABLE_DISPLAYS
     private val heading = tag in HEADINGS
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
     private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
@@ -60,7 +62,7 @@ internal class CssReaderScope(
         fontMeasure.unit == CssUnit.Px -> false
         else -> !proseBase || tag == "p" && parent?.hasLocalRelativeSize == true
     }
-    private val readingFontSize: Float = reader.fontSize?.let { target ->
+    private val readingFontSize: Float = if (authoredTable) css.fontSize else reader.fontSize?.let { target ->
         when {
             // 绝对块字号不产生相对比例豁免；结构和组件则保留作者的绝对字号。
             flow != null && fontMeasure?.unit == CssUnit.Px ->
@@ -69,11 +71,12 @@ internal class CssReaderScope(
             else -> resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
         }
     } ?: css.fontSize
-    private val readingIndent: CssLength = if (reader.fontSize == null) css.textIndentLength else {
+    private val readingIndent: CssLength = if (reader.fontSize == null || authoredTable) css.textIndentLength else {
         resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize, reader.fontSize)
     }
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
+        if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
@@ -118,11 +121,12 @@ internal class CssReaderScope(
     }
 
     private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle = CssReaderTextStyle(
-        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize), multiplier,
+        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize.takeUnless { authoredTable }), multiplier,
     )
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
         val css = computed.style
+        if (authoredTable) return CssReaderTextStyle(css, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), css.fontSize, null))
         val style = reader.fontSize?.let { target ->
             val size = resolveReadingFontSize(cascade.winner(CssProperty.FontSize), css.fontSize, readingFontSize, target)
             val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size, target)
@@ -233,6 +237,7 @@ private val COMPONENT_DISPLAYS = setOf(
     CssDisplay.Flex, CssDisplay.Table, CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup,
     CssDisplay.TableFooterGroup, CssDisplay.TableRow, CssDisplay.TableCell, CssDisplay.TableCaption,
 )
+private val TABLE_DISPLAYS = COMPONENT_DISPLAYS - CssDisplay.Flex
 private val COMPONENT_TAGS = setOf("pre", "code", "kbd", "samp", "table", "math", "svg")
 private val NON_PROSE_TAGS = HEADINGS + setOf("ul", "ol", "li", "dl", "dt", "dd", "nav", "header", "footer", "figcaption")
 private val REPLACED_TAGS = setOf("img", "image", "svg", "math")

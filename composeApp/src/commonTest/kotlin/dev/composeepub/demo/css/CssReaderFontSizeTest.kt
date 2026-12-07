@@ -90,6 +90,42 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun `表格标题格内与生成内容保留作者字体排版而普通正文继续阅读覆盖`() {
+        val chapter = chapter(
+            """
+            body { line-height:1.7 } td { padding:.4em .6em }
+            caption { margin-bottom:8px } td::before { content:'前'; font-size:.5rem }
+            td p { font-size:20px } td p span { font-size:.5em } .large { font-size:1.25em }
+            """.trimIndent(),
+            node("p", node("span", EpubText("正文"), attributes = mapOf("class" to "large"))),
+            node("table", node("caption", EpubText("表题")), node("tbody", node("tr",
+                node("th", EpubText("表头")),
+                node("td", EpubText("格内"), node("p", node("span", EpubText("局部")))),
+            ))),
+        )
+        val authored = styleChapter(chapter, CssReaderStyle(fontSize = null, lineHeightMultiplier = null), baseFontSize = 16f).element(0)
+        val body = reading(chapter)
+        assertEquals(18f, body.element(0).style.fontSize)
+        assertEquals(28.8f, checkNotNull(body.element(0).style.lineHeight), .00001f)
+        assertEquals(22.5f, body.element(0).element(0).style.fontSize)
+        assertEquals(36f, body.element(0).element(0).style.lineHeight)
+        fun sameStyles(expected: StyledElement, actual: StyledElement) {
+            assertEquals(expected.style, actual.style, actual.tag)
+            expected.children.filterIsInstance<StyledElement>().zip(actual.children.filterIsInstance<StyledElement>())
+                .forEach { (before, after) -> sameStyles(before, after) }
+        }
+        sameStyles(authored.element(1), body.element(1))
+        assertEquals(16f, body.element(1).element(0).style.fontSize)
+        assertEquals(27.2f, body.element(1).element(0).style.lineHeight)
+        for ((css, expected) in listOf("" to 25.6f, "body { line-height:normal }" to null)) {
+            val defaults = styleChapter(chapter(css, node("table", node("caption", EpubText("表题")))),
+                CssReaderStyle(fontSize = 18f), baseFontSize = 16f, baseLineHeight = null).element(0)
+            assertEquals(expected, defaults.element(0).element(0).style.lineHeight)
+            assertEquals(16f, defaults.element(0).element(0).style.fontSize)
+        }
+    }
+
+    @Test
     fun absentReadingSizePreservesAbsoluteBlockAndSuffixSizes() {
         val chapter = chapter(
             "p { font-size:18.4px } p::before { content:'前' }",

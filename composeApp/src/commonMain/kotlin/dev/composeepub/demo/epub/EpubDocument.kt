@@ -73,6 +73,8 @@ data class EpubChapter(
     val spineProperties: EpubSpineProperties = EpubSpineProperties(),
     /** 该书可选的多看布局扩展配置。 */
     val layoutExtension: EpubLayoutExtension = EpubLayoutExtension.none,
+    /** 读取边界已确认的普通注号类型；只保存原始来源路径，不保留归档或取消回调。 */
+    internal val noteReferenceKinds: Map<List<Int>, EpubLinkKind> = emptyMap(),
 ) {
     /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
     val links: List<EpubLink> by lazy { readEpubLinks(this) }
@@ -125,10 +127,33 @@ internal fun readEpubChapter(
     text: String,
     checkCancellation: () -> Unit = {},
 ): EpubChapter {
+    val chapter = readEpubChapterContent(zip, item, text, checkCancellation)
+    val kinds = linkedEpubNoteKinds(chapter, checkCancellation) { path ->
+        val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_CHAPTER_BYTES)
+        checkCancellation()
+        bytes?.let {
+            try {
+                readEpubChapterContent(zip, item.copy(path = path), it.decodeEpubText(), checkCancellation)
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
+    checkCancellation()
+    return if (kinds.isEmpty()) chapter else chapter.copy(noteReferenceKinds = kinds)
+}
+
+private fun readEpubChapterContent(
+    zip: FileSystem, item: EpubSpineItem, text: String, checkCancellation: () -> Unit,
+): EpubChapter {
     val source = readChapterRoot(item, text, checkCancellation)
     val root = source.toEpubElement(item.path, depth = 1, checkCancellation = checkCancellation)
-    val html = if (root.tag == "html") root else EpubElement(
-        "html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(root))),
+    // XML 快路径也保留完整章节结构；来源路径和 CFI 都从补齐后的真实 DOM 生成。
+    val html = if (root.tag == "html") {
+        if (root.children.any { it is EpubElement && it.tag == "head" }) root
+        else root.copy(children = listOf(EpubElement("head", emptyMap(), emptyList())) + root.children)
+    } else EpubElement(
+        "html", emptyMap(), listOf(EpubElement("head", emptyMap(), emptyList()), EpubElement("body", emptyMap(), listOf(root))),
     )
     val sheets = readStyleSheets(zip, source, item.path, checkCancellation)
     checkCancellation()

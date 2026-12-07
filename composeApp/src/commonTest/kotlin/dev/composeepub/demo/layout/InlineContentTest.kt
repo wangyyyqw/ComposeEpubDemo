@@ -13,6 +13,40 @@ class InlineContentTest {
     private val image = ResolvedImage("EPUB/signal.png", null, Size(18f, 12f))
 
     @Test
+    fun `空原子盒两侧空格保持独立来源而盒内尾空白不泄漏`() {
+        val paragraph = InlineContent(10).apply {
+            addText("甲 ", style, CssWhiteSpace.Normal, listOf(0))
+            openInlineMark()
+            addText(" \t", style, CssWhiteSpace.Normal, listOf(1, 0))
+            endInlineBox()
+            addText(" 乙", style, CssWhiteSpace.Normal, listOf(2))
+        }.finish()
+
+        assertEquals("甲  乙", paragraph.text.text)
+        assertEquals("甲  乙", paragraph.sourceText)
+        assertEquals(listOf(listOf(0), listOf(2)), paragraph.sourceRuns.map { it.domPath })
+        assertEquals(listOf(10 to 12, 12 to 14), paragraph.sourceRuns.map { it.firstOffset to it.endOffset })
+        assertTrue(paragraph.sourceRuns.all { it.aliases.isEmpty() })
+        assertTrue(paragraph.sourceMarkers.isEmpty())
+    }
+
+    @Test
+    fun `段首空原子盒之后空格与图片前空格按来源保留`() {
+        val paragraph = InlineContent(0).apply {
+            openInlineMark()
+            endInlineBox()
+            addText(" 甲 ", style, CssWhiteSpace.Normal, listOf(0))
+            addImage(image, style, listOf(1))
+            addText(" 乙", style, CssWhiteSpace.Normal, listOf(2))
+        }.finish()
+
+        assertEquals(" 甲 \uFFFC 乙", paragraph.sourceText)
+        assertEquals(3, paragraph.images.single().anchorOffset)
+        assertEquals(3 to 4, paragraph.sourceMarkers.single().let { it.firstOffset to it.endOffset })
+        assertEquals(6, paragraph.sourceRuns.last().endOffset)
+    }
+
+    @Test
     fun mixedTextAnchorsCountImageAndHardBreakButExcludeGeneratedText() {
         val paragraph = InlineContent(10).apply {
             addText("〔导读〕", style, CssWhiteSpace.Normal, null)

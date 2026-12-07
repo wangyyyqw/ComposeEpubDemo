@@ -1,0 +1,137 @@
+package dev.composeepub.demo.epub
+
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+
+class EpubDocumentCfiTest {
+    @Test
+    fun `缺省文档结构按真实head和body生成CFI且保留ID与UTF16节点`() {
+        for (markup in listOf(
+            "<p id='p'>前😀后</p>",
+            "<html><body><p id='p'>前😀后</p></body></html>",
+            "<html><head id='meta'><title>章名</title></head><body><p id='p'>前😀后</p></body></html>",
+            "<?xml version='1.0'?><!--前导--><!DOCTYPE html><HtMl><BoDy><P id='p'>前😀后</P></BoDy></HtMl>",
+        )) withEpubBook(documentEntries(markup)) { book ->
+            val chapter = book.loadChapter(0)
+            assertEquals(listOf("head", "body"), chapter.root.children.filterIsInstance<EpubElement>().map { it.tag }, markup)
+            val index = ChapterCfiIndex(chapter)
+            val path = chapter.resolveFragment("p") + 0
+            val point = assertNotNull(index.pointAt(path, 3))
+            assertEquals("epubcfi(/6/2!/4/2[p]/1:3)", point, markup)
+            assertEquals(path, index.resolve(point)?.sourcePath)
+            assertEquals(3, index.resolve(point)?.offset)
+            val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+            assertEquals("前😀后", coordinates.text)
+            assertEquals(1, index.resolve(assertNotNull(coordinates.cfiForRatio(.5)))?.offset)
+            assertEquals(1.0, coordinates.ratioForCfi(assertNotNull(coordinates.cfiForRatio(1.0))))
+            if ("meta" in markup) assertEquals(listOf(0), chapter.resolveFragment("meta"))
+        }
+    }
+
+    @Test
+    fun `命名空间变体按冻结type识别而非任意前缀和类名推断`() {
+        withEpubBook(documentEntries("""<html xmlns:epub="http://www.idpf.org/2007/ops" xmlns:epubs="http://www.idpf.org/2007/ops"><body>
+            <p><a epubs:type="noteref" href="#alias">[1]</a><a role="doc-noteref" href="#aria">[2]</a><a epubs:type="rearnote" href="#ordinary">[3]</a></p>
+            <p id="alias" epubs:type="footnote">别名前缀注文</p><p id="aria" role="doc-footnote">ARIA注文</p>
+            <p epub:type="rearnote">标准尾注</p><p id="ordinary">普通目标</p><aside epubs:type="footnote">未引用的别名前缀内容</aside>
+            </body></html>""")) { book ->
+            val chapter = book.loadChapter(0)
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Footnote, EpubLinkKind.Link), chapter.links.map { it.kind })
+            assertEquals("[1][2][3]普通目标未引用的别名前缀内容", ChapterTextCoordinates(chapter, styleChapter(chapter)).text)
+            for (link in chapter.links.take(2)) assertNotNull(book.resolveLink(chapter, link.sourcePath)?.footnote)
+            assertNull(book.resolveLink(chapter, chapter.links.last().sourcePath)?.footnote)
+        }
+    }
+
+    @Test
+    fun `图片标记前后空白保留各自原文与折叠别名`() {
+        withEpubBook(documentEntries("<p id='p'>A<span id='space'> </span> <img id='icon' src='icon.png'/> B😀</p>")) { book ->
+            val chapter = book.loadChapter(0)
+            val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+            val cfi = ChapterCfiIndex(chapter)
+            assertEquals("A \uFFFC B😀", coordinates.text)
+            val paragraph = chapter.resolveFragment("p")
+            for ((path, offset, canonical) in listOf(
+                Triple(chapter.resolveFragment("space") + 0, 0, 1),
+                Triple(paragraph + 2, 0, 1),
+                Triple(paragraph + 4, 0, 3),
+            )) {
+                assertEquals(canonical.toDouble() / coordinates.text.length,
+                    coordinates.ratioForCfi(assertNotNull(cfi.pointAt(path, offset))))
+            }
+            assertEquals(2.0 / coordinates.text.length,
+                coordinates.ratioForCfi(assertNotNull(cfi.pointAt(chapter.resolveFragment("icon")))))
+        }
+    }
+
+    @Test
+    fun `空原子盒两侧空白各自占原文坐标且保留跨DOM别名和代理对`() {
+        withEpubBook(documentEntries("<p id='p'>前😀 <span style='display:inline-block' id='icon'></span> 后<span> </span> <em id='tail'> \t尾</em></p>")) { book ->
+            val chapter = book.loadChapter(0)
+            val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+            val cfi = ChapterCfiIndex(chapter)
+            assertEquals("前😀  后 尾", coordinates.text)
+            val paragraph = chapter.resolveFragment("p")
+            for ((path, offset, canonical) in listOf(
+                Triple(paragraph + 0, 3, 3),
+                Triple(paragraph + 2, 0, 4),
+                Triple(chapter.resolveFragment("tail") + 0, 1, 6),
+            )) {
+                val point = assertNotNull(cfi.pointAt(path, offset))
+                assertEquals(canonical.toDouble() / coordinates.text.length, coordinates.ratioForCfi(point))
+            }
+            assertEquals(1, cfi.resolve(assertNotNull(coordinates.cfiForRatio(2.0 / coordinates.text.length)))?.offset)
+            assertEquals(1.0, coordinates.ratioForCfi(assertNotNull(coordinates.cfiForRatio(1.0))))
+        }
+    }
+
+    @Test
+    fun `脚注定义对作者与阅读样式都隐藏而正式链接仍读取完整注文`() {
+        val markup = """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <p id="p">正文😀<a href="#fn2">[2]</a><a href="#ordinary">〔23〕</a><a title="标题注文">[8]</a></p>
+            <aside id="fn-epub" epub:type="footnote"><p>标准注文</p><a epub:type="backlink" href="#p">返回</a></aside>
+            <aside id="fn-dpub" role="doc-footnote"><p>ARIA注文</p></aside>
+            <section epub:type="endnotes"><p epub:type="rearnote">尾注</p></section>
+            <ol class="reeden-footnote-content duokan-footnote-content"><li class="reeden-footnote-item duokan-footnote-item">组合注文</li></ol>
+            <p id="fn2">旧式注文😀</p><p id="ordinary">普通目标</p><p id="note9">未引用正文</p>
+            </body></html>"""
+        withEpubBook(documentEntries(markup)) { book ->
+            val chapter = book.loadChapter(0)
+            val original = chapter.root
+            for (reader in listOf(null, CssReaderStyle(fontSize = 18f))) {
+                val styled = if (reader == null) styleChapter(chapter) else styleChapter(chapter, reader)
+                assertEquals("正文😀[2]〔23〕[8]普通目标未引用正文", ChapterTextCoordinates(chapter, styled).text)
+                fun find(node: StyledElement, id: String): StyledElement? =
+                    if (node.attributes["id"] == id) node else node.children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { find(it, id) }
+                assertEquals(CssDisplay.None, find(styled, "fn2")?.style?.display)
+                assertEquals(CssDisplay.None, find(styled, "fn-epub")?.style?.display)
+            }
+            val note = chapter.links.single { it.href == "#fn2" }
+            assertEquals(EpubLinkKind.Footnote, note.kind)
+            val resolved = assertNotNull(book.resolveLink(chapter, note.sourcePath))
+            assertEquals("旧式注文😀", resolved.footnote?.text)
+            assertEquals(chapter.resolveFragment("fn2"), resolved.footnote?.definitionPath)
+            assertEquals(chapter.resolveFragment("fn2"), ChapterCfiIndex(chapter).resolve(assertNotNull(resolved.destination?.cfi))?.sourcePath)
+            val ordinary = chapter.links.single { it.href == "#ordinary" }
+            assertNull(book.resolveLink(chapter, ordinary.sourcePath)?.footnote)
+            val title = chapter.links.single { it.label == "[8]" }
+            assertEquals("标题注文", book.resolveLink(chapter, title.sourcePath)?.footnote?.text)
+            assertSame(original, chapter.root)
+        }
+    }
+}
+
+internal fun documentEntries(markup: String): Map<String, ByteArray> = mapOf(
+    "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+    "OPS/book.opf" to "<package><metadata/><manifest><item id='ch' href='chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='ch'/></spine></package>",
+    "OPS/chapter.xhtml" to markup,
+).mapValues { it.value.encodeToByteArray() }

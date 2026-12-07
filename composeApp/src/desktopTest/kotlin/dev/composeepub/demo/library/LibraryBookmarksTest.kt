@@ -200,7 +200,7 @@ class LibraryBookmarksTest {
                 <metadata><dc:title>$title</dc:title></metadata>
                 <manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
                 <spine><itemref idref="chapter"/></spine></package>""".trimIndent(),
-            "OPS/chapter.xhtml" to "<html><body><p>abcdefghijklmnop</p><img id=\"picture\" src=\"picture.png\"/></body></html>",
+            "OPS/chapter.xhtml" to "<html><body><p id=\"text\">abcdefghijklmnop</p><img id=\"picture\" src=\"picture.png\"/></body></html>",
         )
         ZipOutputStream(java.io.File(path.toString()).outputStream()).use { zip ->
             for ((name, text) in entries) {
@@ -214,13 +214,19 @@ class LibraryBookmarksTest {
 
     private fun pointInBook(path: Path, offset: Int): String {
         val book = EpubBook.open(path)
-        return try { checkNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(listOf(0, 0, 0), offset)) }
+        return try {
+            val chapter = book.loadChapter(0)
+            checkNotNull(ChapterCfiIndex(chapter).pointAt(chapter.resolveFragment("text") + 0, offset))
+        }
         finally { book.close() }
     }
 
     private fun imageInBook(path: Path): String {
         val book = EpubBook.open(path)
-        return try { checkNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(listOf(0, 1))) }
+        return try {
+            val chapter = book.loadChapter(0)
+            checkNotNull(ChapterCfiIndex(chapter).pointAt(chapter.resolveFragment("picture")))
+        }
         finally { book.close() }
     }
 }

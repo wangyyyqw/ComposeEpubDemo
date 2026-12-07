@@ -3,6 +3,8 @@ package dev.composeepub.demo.css
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.hiddenEpubNoteDefinitions
+import dev.composeepub.demo.epub.readEpubLinks
 
 /**
  * 计算章节样式并保留 EPUB 原始节点和子节点下标。布局遍历应在 display: none 处跳过子树。
@@ -52,17 +54,19 @@ internal fun prepareChapterStylesWithCancellation(
     checkCancellation()
     val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
+    // 阅读行高先参与作者继承，正文目标字号仍在作者盒模型完成后覆盖。
+    val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: baseLineHeight
     val defaults = ComputedCss(
         CssStyle(
             fontSize = baseFontSize,
-            lineHeight = baseLineHeight?.let { baseFontSize * it },
+            lineHeight = cascadeLineHeight?.let { baseFontSize * it },
             fontFamilies = readerStyle?.defaultFontFamilies.orEmpty(),
         ),
-        baseLineHeight?.let { CssLineHeight(it, proportional = true) },
+        cascadeLineHeight?.let { CssLineHeight(it, proportional = true) },
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter.path, checkCancellation)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter, checkCancellation)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces)
@@ -72,9 +76,11 @@ private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
-    private val chapterPath: String,
+    chapter: EpubChapter,
     private val checkCancellation: () -> Unit,
 ) {
+    private val chapterPath = chapter.path
+    private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
@@ -130,7 +136,8 @@ private class ChapterStyler(
             }
         }
         checkCancellation()
-        return StyledElement(context.element.tag, context.element.attributes, computed.style, children, sourcePath = path)
+        val style = if (path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
+        return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path)
     }
 
     private fun rememberReaderInput(
@@ -158,7 +165,8 @@ private class ChapterStyler(
             if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
         }
         checkCancellation()
-        return node.copy(style = text.style, children = children)
+        val style = if (path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
+        return node.copy(style = style, children = children)
     }
 
     // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。

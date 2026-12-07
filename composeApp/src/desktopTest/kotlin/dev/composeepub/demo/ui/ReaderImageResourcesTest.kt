@@ -74,14 +74,31 @@ class ReaderImageResourcesTest {
             assertEquals(1, fixture.http.requests.get())
         }
         fixture.http.respond("/missing", fixture.png, status = 404)
-        fixture.withSession(imageBook(fixture.http.url("/missing"), fixture.png)) { reader, measurer ->
+        val missingEntries = imageBook(fixture.http.url("/missing"), fixture.png)
+        fixture.withSession(missingEntries) { reader, measurer ->
             reader.setViewport(IntSize(200, 200), measurer)
             awaitSessionPage(reader)
             assertNotNull(reader.currentCfi)
-            val images = reader.currentPage!!.images
+            val pages = collectSessionPages(reader)
+            val images = pages.flatMap { it.images }
             assertEquals(3, images.size)
             assertTrue(images.take(2).all { it.bitmap == null && it.cfi != null })
             assertNotNull(images.last().bitmap)
+            assertTrue(pages.size > 1)
+            assertEquals("A\uFFFCB", pages.joinToString("") { it.sourceText })
+            assertEquals(0, pages.first().firstOffset)
+            assertEquals(3, pages.last().endOffset)
+            for ((before, after) in pages.zipWithNext()) assertEquals(before.endOffset, after.firstOffset)
+            withEpubBook(missingEntries) { book ->
+                val cfi = ChapterCfiIndex(book.loadChapter(0))
+                for (image in images) assertNotNull(cfi.resolve(assertNotNull(image.cfi)))
+                for (page in pages) {
+                    assertNotNull(cfi.resolve(assertNotNull(page.firstCfi)))
+                    assertNotNull(cfi.resolve(assertNotNull(page.endCfi)))
+                }
+            }
+            assertTrue(images.take(2).all { kotlin.math.abs(it.rect.height - 200f * .6f) <= .5f })
+            assertEquals(2, fixture.http.requests.get())
         }
     }
 
@@ -523,6 +540,21 @@ private suspend fun awaitSessionPage(reader: ReaderSession) = withTimeout(3_000)
     while (reader.currentPage == null) {
         check(!reader.currentChapterFailed) { "正式会话图片分页失败" }
         delay(1)
+    }
+}
+
+private suspend fun collectSessionPages(reader: ReaderSession): List<ReaderPage> = withTimeout(3_000) {
+    while (reader.currentChapterPending) delay(1)
+    buildList {
+        while (true) {
+            add(assertNotNull(reader.currentPage))
+            val target = reader.adjacent(1) ?: break
+            reader.prepareTarget(target)
+            while (reader.pageAt(target) == null) delay(1)
+            reader.commit(target)
+            assertSame(reader.pageAt(target), reader.currentPage)
+            assertNotNull(reader.currentCfi)
+        }
     }
 }
 

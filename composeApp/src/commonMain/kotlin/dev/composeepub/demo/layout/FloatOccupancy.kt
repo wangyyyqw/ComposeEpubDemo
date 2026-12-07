@@ -68,6 +68,11 @@ internal class FloatOccupancy {
     fun nextTopAbove(top: Float): Float? =
         bands.mapNotNull { it.top.takeIf { candidate -> candidate > top + 0.01f } }.minOrNull()
 
+    /** 正文被压窄时只等当前行实际相交浮动的最近底边，再重新查询两侧占用。 */
+    fun firstCollisionBottom(top: Float, bottom: Float, regionLeft: Float, regionRight: Float): Float? =
+        bands.filter { it.top < bottom && it.bottom > top + 0.01f && it.left < regionRight && it.right > regionLeft }
+            .minOfOrNull(FloatBand::bottom)
+
     fun removeSatisfiedBelow(top: Float, side: FloatSide) {
         bands.removeAll { it.side == side && it.bottom <= top + 0.01f }
     }

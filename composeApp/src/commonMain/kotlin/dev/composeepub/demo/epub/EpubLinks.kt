@@ -38,8 +38,11 @@ data class EpubResolvedLink(
 )
 
 internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> = buildList {
+    val ids = mutableMapOf<String, EpubElement>()
     fun visit(element: EpubElement, path: List<Int>) {
         checkCancellation()
+        element.attributes["id"]?.let { ids.getOrPut(it) { element } }
+        element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
         val href = if (element.tag in setOf("a", "area")) {
             element.attributes["href"] ?: element.attributes["xlink:href"]
         } else null
@@ -55,7 +58,41 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
         }
     }
     visit(chapter.root, emptyList())
+    for (index in indices) {
+        checkCancellation()
+        val link = this[index]
+        if (link.kind != EpubLinkKind.Link) continue
+        chapter.noteReferenceKinds[link.sourcePath]?.let { kind ->
+            this[index] = link.copy(kind = kind)
+        }
+        if (this[index].kind != EpubLinkKind.Link) continue
+        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) } ?: continue
+        if (target.path != chapter.path) continue
+        val kind = ids[target.fragment]?.definitionKind() ?: continue
+        this[index] = link.copy(kind = kind)
+    }
     checkCancellation()
+}
+
+/** 弱注号只在真实目标也具有冻结注释特征时分类，正文手势可直接使用该结果。 */
+internal fun linkedEpubNoteKinds(
+    chapter: EpubChapter, checkCancellation: () -> Unit, loadDocument: (String) -> EpubChapter?,
+): Map<List<Int>, EpubLinkKind> {
+    val documents = mutableMapOf<String, EpubChapter?>(chapter.path to chapter)
+    val kinds = mutableMapOf<List<Int>, EpubLinkKind>()
+    for (reference in readEpubLinks(chapter, checkCancellation)) {
+        checkCancellation()
+        if (reference.kind != EpubLinkKind.Link) continue
+        val target = reference.href?.let { resolveEpubDocumentReference(chapter.path, it) } ?: continue
+        val fragment = target.fragment?.takeIf(String::isNotEmpty) ?: continue
+        val document = documents.getOrPut(target.path) { loadDocument(target.path) } ?: continue
+        val noteTarget = resolveNoteTarget(chapter, document, reference, fragment, checkCancellation) ?: continue
+        val note = linkedFootnote(document, noteTarget.path, reference,
+            chapter.isHeuristicNoteReference(reference, checkCancellation), checkCancellation) ?: continue
+        kinds[reference.sourcePath] = note.kind
+    }
+    checkCancellation()
+    return kinds
 }
 
 internal fun resolveEpubLink(
@@ -63,33 +100,38 @@ internal fun resolveEpubLink(
 ): EpubResolvedLink {
     checkCancellation()
     val linked = reference.href?.let { book.linkedDocument(source, it, checkCancellation) }
-    val destination = linked?.let { (chapter, fragment) ->
-        checkCancellation()
-        val index = book.chapters.indexOfFirst { it.path == chapter.path }.takeIf { it >= 0 }
-        EpubLinkDestination(chapter.path, fragment, index,
-            index?.let { ChapterCfiIndex(chapter).cfiForFragmentWithCancellation(fragment, checkCancellation) })
+    val target = linked?.let { (chapter, fragment) ->
+        fragment?.takeIf(String::isNotEmpty)?.let { resolveNoteTarget(source, chapter, reference, it, checkCancellation) }
     }
     checkCancellation()
     val footnote = when {
         reference.kind == EpubLinkKind.Backlink -> null
         reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
-        linked != null -> linkedFootnote(linked.first, linked.second, reference, checkCancellation)
+        linked != null && target != null -> linkedFootnote(linked.first, target.path, reference,
+            source.isHeuristicNoteReference(reference, checkCancellation), checkCancellation)
         else -> null
+    }
+    checkCancellation()
+    val destination = linked?.let { (chapter, fragment) ->
+        val index = book.chapters.indexOfFirst { it.path == chapter.path }.takeIf { it >= 0 }
+        val recovered = target?.takeIf { it.recovered && footnote != null && reference.inlineNote == null }
+        EpubLinkDestination(chapter.path, recovered?.fragment ?: fragment.takeUnless { recovered != null }, index,
+            index?.let {
+                val cfi = ChapterCfiIndex(chapter)
+                if (recovered != null) cfi.pointAt(recovered.path) else cfi.cfiForFragmentWithCancellation(fragment, checkCancellation)
+            })
     }
     checkCancellation()
     return EpubResolvedLink(reference, destination, footnote)
 }
 
 private fun linkedFootnote(
-    chapter: EpubChapter, fragment: String?, reference: EpubLink, checkCancellation: () -> Unit,
+    chapter: EpubChapter, path: List<Int>, reference: EpubLink, heuristic: Boolean, checkCancellation: () -> Unit,
 ): EpubFootnote? {
-    if (fragment.isNullOrEmpty()) return null
-    val path = chapter.root.findFragmentPath(fragment, checkCancellation)
-    if (path.isEmpty()) return null
     val chain = chapter.root.elementChain(path, checkCancellation) ?: return null
     val semantic = chain.indexOfLast { it.definitionKind() != null }
     val note = reference.kind == EpubLinkKind.Footnote || reference.kind == EpubLinkKind.Endnote
-    if (semantic < 0 && !note) return null
+    if (semantic < 0 && !note && !(heuristic && noteContainerDepth(chain, checkCancellation) != null)) return null
     val block = chain.indexOfLast { it.tag in noteBlockTags }
     val depth = when {
         semantic >= 0 && (!chain[semantic].isNoteGroup() || block <= semantic) -> semantic
@@ -97,9 +139,125 @@ private fun linkedFootnote(
         else -> chain.lastIndex
     }
     val root = chain[depth].withoutBacklinks(checkCancellation)
-    val kind = if (semantic >= 0) checkNotNull(chain[semantic].definitionKind()) else reference.kind
+    val kind = if (semantic >= 0) checkNotNull(chain[semantic].definitionKind())
+        else if (note) reference.kind else EpubLinkKind.Footnote
     return EpubFootnote(kind, root.noteText(reference.label, checkCancellation = checkCancellation),
         root.noteImages(chapter.path, checkCancellation), root, path.take(depth))
+}
+
+private data class NoteTarget(val path: List<Int>, val fragment: String?, val recovered: Boolean)
+
+/** 只在 href 指定的真实文档内恢复；无 ID 的定义仍以原始路径定位。 */
+private fun resolveNoteTarget(
+    source: EpubChapter, chapter: EpubChapter, reference: EpubLink, fragment: String, checkCancellation: () -> Unit,
+): NoteTarget? {
+    val exact = chapter.root.findFragmentPath(fragment, checkCancellation)
+    if (exact.isNotEmpty()) return NoteTarget(exact, fragment, false)
+    val path = chapter.root.findNotePath(checkCancellation) {
+        it.attributes["id"]?.trim()?.equals(fragment, ignoreCase = true) == true
+    } ?: source.noteReferenceId(reference.sourcePath, checkCancellation)?.let { id ->
+        chapter.root.findBacklinkNote(id, checkCancellation)
+    } ?: chapter.root.findNotePath(checkCancellation) {
+        (it.tag == "li" || it.tag == "p" && it.classTokens().any { name -> "footnote" in name }) &&
+            noteLabelPrefixes(reference.label).any(it.rawNoteText(checkCancellation)::startsWith)
+    } ?: return null
+    val element = chapter.root.elementChain(path, checkCancellation)?.last() ?: return null
+    return NoteTarget(path, element.attributes["id"]?.trim()?.takeIf(String::isNotEmpty), true)
+}
+
+private fun EpubElement.findNotePath(
+    checkCancellation: () -> Unit, matches: (EpubElement) -> Boolean,
+): List<Int>? {
+    val path = mutableListOf<Int>()
+    fun visit(node: EpubElement): Boolean {
+        checkCancellation()
+        if (matches(node)) return true
+        for ((index, child) in node.children.withIndex()) {
+            checkCancellation()
+            if (child !is EpubElement) continue
+            path += index
+            if (visit(child)) return true
+            path.removeAt(path.lastIndex)
+        }
+        return false
+    }
+    return if (visit(this)) path.toList() else null
+}
+
+private fun EpubElement.findBacklinkNote(id: String, checkCancellation: () -> Unit): List<Int>? {
+    var anchor: List<Int>? = null
+    val owner = findNotePath(checkCancellation) { element ->
+        if (element.attributes["id"].isNullOrBlank()) false else {
+            anchor = element.findNotePath(checkCancellation) { node ->
+                val href = node.attributes["href"].orEmpty().trim()
+                node !== element && node.tag == "a" && (href == "#$id" || href.endsWith("#$id"))
+            }
+            anchor != null
+        }
+    } ?: return null
+    val path = owner + checkNotNull(anchor)
+    val chain = elementChain(path, checkCancellation) ?: return null
+    val container = noteContainerDepth(chain, checkCancellation) ?: chain.lastIndex
+    for (depth in container downTo 0) {
+        checkCancellation()
+        if (chain[depth].tag == "body") break
+        if (!chain[depth].attributes["id"].isNullOrBlank()) return path.take(depth)
+    }
+    return path.take(container)
+}
+
+private fun noteContainerDepth(chain: List<EpubElement>, checkCancellation: () -> Unit): Int? {
+    for (depth in chain.lastIndex downTo maxOf(0, chain.size - 6)) {
+        checkCancellation()
+        val node = chain[depth]
+        if (node.tag == "body") break
+        val semantics = node.hasSemantics("footnote", "footnotes", "endnote", "endnotes", "rearnote",
+            "doc-footnote", "doc-endnote", "doc-endnotes") || node.classTokens().any {
+            "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref"
+        }
+        if (semantics || node.classTokens().any { "footnote-content" in it || "footnote-item" in it }) return depth
+        if (node.tag in setOf("aside", "li", "p", "dd", "td", "blockquote", "section") &&
+            (epubNoteLikeId.matches(node.attributes["id"].orEmpty().trim().lowercase()) ||
+                node.findNotePath(checkCancellation) { it !== node && it.isBacklink() } != null)) return depth
+    }
+    return null
+}
+
+private fun EpubChapter.noteReferenceId(path: List<Int>, checkCancellation: () -> Unit): String? {
+    val chain = root.elementChain(path, checkCancellation) ?: return null
+    chain.last().attributes["id"]?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+    val parent = chain.getOrNull(chain.lastIndex - 1) ?: return null
+    for (index in path.last() - 1 downTo 0) {
+        checkCancellation()
+        val sibling = parent.children[index]
+        if (sibling is EpubText && sibling.text.isBlank()) continue
+        if (sibling !is EpubElement || sibling.tag != "a" || "href" in sibling.attributes ||
+            sibling.children.any { it !is EpubText || it.text.isNotBlank() }) return null
+        return sibling.attributes["id"]?.trim()?.takeIf(String::isNotEmpty)
+    }
+    return null
+}
+
+private fun EpubChapter.isHeuristicNoteReference(reference: EpubLink, checkCancellation: () -> Unit): Boolean =
+    Regex("^(?:[*＊†‡]|[\\[\\(（〔［【]?\\d+[\\]\\)）〕］】]?)$").matches(reference.label) ||
+        root.elementChain(reference.sourcePath, checkCancellation)?.dropLast(1)?.any { it.tag == "sup" } == true
+
+private fun EpubElement.rawNoteText(checkCancellation: () -> Unit): String = buildString {
+    fun visit(node: EpubNode) {
+        checkCancellation()
+        when (node) {
+            is EpubText -> append(node.text)
+            is EpubElement -> node.children.forEach(::visit)
+        }
+    }
+    visit(this@rawNoteText)
+}.replace("\uFFFC", "").replace(whitespace, " ").trim()
+
+private fun noteLabelPrefixes(label: String): List<String> {
+    val text = label.trim().takeIf(String::isNotEmpty) ?: return emptyList()
+    val core = text.trimStart('(', '[', '（').trimEnd(')', ']', '）').trim()
+    return (listOf(text) + if (core.isEmpty()) emptyList() else
+        listOf(core, "($core)", "（$core）", "$core)", "$core）")).distinct()
 }
 
 private fun directFootnote(reference: EpubLink, chapter: EpubChapter, checkCancellation: () -> Unit): EpubFootnote {
@@ -142,7 +300,7 @@ private fun EpubElement.definitionKind(): EpubLinkKind? = when {
         classTokens().any { "endnote" in it } -> EpubLinkKind.Endnote
     hasSemantics("footnote", "footnotes", "doc-footnote") || classTokens().any {
         it in definitionClasses || it == "footnote" && tag == "aside"
-    } -> EpubLinkKind.Footnote
+    } || epubNoteLikeId.matches(attributes["id"].orEmpty().trim().lowercase()) -> EpubLinkKind.Footnote
     else -> null
 }
 
@@ -150,7 +308,9 @@ private fun EpubElement.isNoteGroup(): Boolean = hasSemantics("footnotes", "endn
     classTokens().any { it in setOf("footnotes", "endnotes", "duokan-footnote-content", "reeden-footnote-content") }
 
 private fun EpubElement.hasSemantics(vararg names: String): Boolean = attributes.any { (key, value) ->
-    (key == "role" || key == "epub:type" || key.endsWith(":type")) &&
+    if (key == "role") value.lowercase().takeIf { it.startsWith("doc-") } in names
+    else (key == "epub:type" || key.substringAfterLast(':') == "type" &&
+        ("noteref" in value || "footnote" in value || "endnote" in value)) &&
         value.lowercase().split(whitespace).any { it in names }
 }
 
@@ -170,7 +330,8 @@ private fun EpubElement.directNote(): DirectNote? {
     val text = values.firstOrNull { (name, value) ->
         name !in directImageAttributes || !value.isNoteImageSource()
     }?.second
-        ?: if (tag in setOf("img", "image") && classTokens().any { "footnote" in it }) {
+        ?: if (tag == "a") attributes["title"]?.trim()?.takeIf { it.isNotEmpty() }
+        else if (tag in setOf("img", "image") && classTokens().any { "footnote" in it }) {
             listOfNotNull(attributes["alt"], attributes["title"]).firstOrNull { it.isNotBlank() }?.trim()
         } else null
     val image = values.firstOrNull { it.first in directImageAttributes && it.second.isNoteImageSource() }?.second
@@ -211,7 +372,10 @@ private fun EpubElement.noteText(
     var result = text.toString().split('\n').map { checkCancellation(); it.trim().replace(whitespace, " ") }
         .filter { checkCancellation(); it.isNotEmpty() }.joinToString("\n")
     checkCancellation()
-    if (label.isNotBlank() && result.startsWith(label)) result = result.removePrefix(label).trimStart()
+    for (prefix in noteLabelPrefixes(label)) {
+        if (result.startsWith(prefix)) { result = result.removePrefix(prefix).trim(); break }
+    }
+    if (label.isNotBlank()) result = result.replaceFirst(Regex("^[\\]\\)）:：、.]+"), "").trim()
     checkCancellation()
     return result
 }

@@ -134,6 +134,7 @@ internal class InlineContent(private val firstOffset: Int) {
     private val sourceOffset get() = firstOffset + sourceText.length
     private var hasSourceText = false
     private var pendingSpace: PendingSpace? = null
+    private var inlineBoxBoundary = false
     private var currentStyle: InlineStyle? = null
     private var spanStart = 0
     private val paintSpans = mutableListOf<AnnotatedString.Range<ReaderPaintStyle>>()
@@ -143,6 +144,14 @@ internal class InlineContent(private val firstOffset: Int) {
     private val rubyStack = mutableListOf<RubyCapture>()
 
     val isEmpty: Boolean get() = text.isEmpty()
+
+    fun openInlineMark() = emitSpace()
+
+    /** 盒内尾空白不流向盒外；盒后空白拥有独立的原文与 DOM 来源。 */
+    fun endInlineBox() {
+        pendingSpace = null
+        inlineBoxBoundary = true
+    }
 
     fun openRuby() {
         rubyStack.lastOrNull()?.nested = true
@@ -234,7 +243,7 @@ internal class InlineContent(private val firstOffset: Int) {
     }
 
     private fun queueSpace(style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
-        if (isEmpty || text.last() == '\n') return
+        if (isEmpty && !inlineBoxBoundary || text.lastOrNull() == '\n') return
         val pending = pendingSpace ?: PendingSpace(style).also { pendingSpace = it }
         if (path == null) return
         val previous = pending.sources.lastOrNull()
@@ -247,10 +256,11 @@ internal class InlineContent(private val firstOffset: Int) {
 
     private fun emitSpace() {
         val pending = pendingSpace ?: return
+        pendingSpace = null
+        if (text.lastOrNull() == '\n' || text.lastOrNull() == ' ' && !inlineBoxBoundary) return
         val source = pending.sources.firstOrNull()
         append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0)
         if (pending.sources.size > 1) sourceRuns.last().aliases += pending.sources.drop(1)
-        pendingSpace = null
     }
 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
@@ -267,6 +277,7 @@ internal class InlineContent(private val firstOffset: Int) {
             paintStart = index
         }
         text.append(ch)
+        inlineBoxBoundary = false
         if (path == null) return
 
         val previous = sourceRuns.lastOrNull()

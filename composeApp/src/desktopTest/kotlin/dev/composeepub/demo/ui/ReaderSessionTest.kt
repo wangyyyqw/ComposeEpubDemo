@@ -139,7 +139,7 @@ class ReaderSessionTest {
     }
 
     @Test
-    fun `正式阅读作者阶段normal不被正文阅读倍率灌入预格式组件`() = withSession(
+    fun `正式阅读未声明行高的预格式块继承阅读级联基准`() = withSession(
         listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"), "pre { margin: 0; } p { text-align: left; }",
     ) { reader, _, measurer ->
         reader.setViewport(IntSize(200, 150), measurer)
@@ -147,9 +147,25 @@ class ReaderSessionTest {
         assertEquals((18f * 1.6f).sp, legacy.lines.first().textLayout.layoutInput.style.lineHeight)
         reader.setViewport(IntSize(200, 150), measurer, CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 2f))
         val page = awaitPage(reader)
+        assertEquals(34.sp, page.lines.first().textLayout.layoutInput.style.lineHeight)
+        assertEquals(17.sp, page.lines.first().textLayout.layoutInput.style.fontSize)
+        assertEquals(34.sp, page.lines.last().textLayout.layoutInput.style.lineHeight)
+    }
+
+    @Test
+    fun `正式阅读结构化预格式组件显式normal保留字体行高`() = withSession(
+        listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"),
+        "pre { margin:0; line-height:normal; text-align:center; } p { text-align:left; }",
+    ) { reader, _, measurer ->
+        reader.setViewport(IntSize(200, 150), measurer)
+        val legacy = awaitPage(reader)
+        assertEquals(TextUnit.Unspecified, legacy.lines.first().textLayout.layoutInput.style.lineHeight)
+        reader.setViewport(IntSize(200, 150), measurer, CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 2f))
+        val page = awaitPage(reader)
         assertEquals(TextUnit.Unspecified, page.lines.first().textLayout.layoutInput.style.lineHeight)
         assertEquals(17.sp, page.lines.first().textLayout.layoutInput.style.fontSize)
         assertEquals(34.sp, page.lines.last().textLayout.layoutInput.style.lineHeight)
+        assertEquals(legacy.sourceText, page.sourceText)
     }
 
     @Test

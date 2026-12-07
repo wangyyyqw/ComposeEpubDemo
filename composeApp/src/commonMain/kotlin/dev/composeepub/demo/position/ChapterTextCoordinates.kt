@@ -9,10 +9,9 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLink
-import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.findFragmentPath
+import dev.composeepub.demo.epub.hiddenEpubNoteDefinitions
 import dev.composeepub.demo.epub.readEpubLinks
-import dev.composeepub.demo.epub.resolveEpubDocumentReference
 import kotlin.math.roundToInt
 
 /**
@@ -132,7 +131,7 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
             put(link.sourcePath, link)
         }
     }
-    private val hidden = noteDefinitions(chapter, linksByPath.values, checkCancellation)
+    private val hidden = hiddenEpubNoteDefinitions(chapter, linksByPath.values, checkCancellation)
     private var block = CoordinateBlock(checkCancellation)
     private var cellStart: Int? = null
 
@@ -146,6 +145,8 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
         val previousCell = cellStart
         if (cell) cellStart = text.length
         val visible = node.style.visibility == CssVisibility.Visible
+        val inlineBox = visible && node.style.display == CssDisplay.InlineBlock
+        if (visible && (inlineBox || node.isImageLeaf())) block.openInlineMark()
         if (visible) node.sourcePath?.let { block.elements.getOrPut(it) { block.text.length } }
         when {
             node.tag == "br" -> if (visible) block.breakAt(node.sourcePath)
@@ -160,6 +161,7 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
                 }
             }
         }
+        if (inlineBox) block.endInlineBox()
         if (blockLevel || cell) flush()
         if (cell) cellStart = previousCell
     }
@@ -233,6 +235,14 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     private val pending = mutableListOf<CoordinateRun>()
+    private var inlineBoxBoundary = false
+
+    fun openInlineMark() = emitSpace()
+
+    fun endInlineBox() {
+        pending.clear()
+        inlineBoxBoundary = true
+    }
 
     fun addText(node: StyledText, mode: CssWhiteSpace) {
         val path = checkNotNull(node.sourcePath)
@@ -269,7 +279,7 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
     }
 
     private fun queueSpace(path: List<Int>, start: Int, end: Int) {
-        if (text.isEmpty() || text.last() == '\n') return
+        if (text.isEmpty() && !inlineBoxBoundary || text.lastOrNull() == '\n') return
         val previous = pending.lastOrNull()
         if (previous != null && previous.path == path && previous.until == start) pending[pending.lastIndex] = previous.copy(until = end)
         else pending += CoordinateRun(text.length, text.length + 1, path, start, end)
@@ -277,12 +287,14 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
 
     private fun emitSpace() {
         if (pending.isEmpty()) return
-        if (text.isNotEmpty() && text.last() != '\n' && text.last() != ' ') {
+        if ((text.isNotEmpty() || inlineBoxBoundary) && text.lastOrNull() != '\n' &&
+            (text.lastOrNull() != ' ' || inlineBoxBoundary)) {
             for (run in pending) {
                 checkCancellation()
                 runs += run.copy(start = text.length, end = text.length + 1)
             }
             text.append(' ')
+            inlineBoxBoundary = false
         }
         checkCancellation()
         pending.clear()
@@ -296,74 +308,11 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
             runs[runs.lastIndex] = previous.copy(end = previous.end + 1, until = until)
         } else runs += CoordinateRun(text.length, text.length + 1, path, from, until)
         text.append(char)
+        inlineBoxBoundary = false
     }
 }
 
 private fun StyledElement.isImageLeaf(): Boolean = tag == "img" || tag == "image" ||
     tag == "object" && !attributes["data"].isNullOrBlank()
 
-/** 与正式原文入口一致：语义定义、同章注释目标和最内层回链定义块不进入原文比例。 */
-private fun noteDefinitions(
-    chapter: EpubChapter, links: Collection<EpubLink>, checkCancellation: () -> Unit,
-): Set<List<Int>> {
-    val hidden = mutableSetOf<List<Int>>()
-    val targets = mutableSetOf<String>()
-    checkCancellation()
-    for (link in links) {
-        checkCancellation()
-        if (link.kind != EpubLinkKind.Footnote && link.kind != EpubLinkKind.Endnote) continue
-        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
-        checkCancellation()
-        if (target?.path == chapter.path) target.fragment?.let(targets::add)
-    }
-    val ancestors = mutableListOf<Pair<EpubElement, List<Int>>>()
-    fun visit(node: EpubElement, path: List<Int>): Boolean {
-        checkCancellation()
-        val definition = node.isNoteDefinition()
-        checkCancellation()
-        if (definition) { hidden += path; return false }
-        ancestors += node to path
-        var backlink = false
-        node.children.forEachIndexed { index, child ->
-            checkCancellation()
-            if (child is EpubElement) backlink = visit(child, path + index) || backlink
-        }
-        ancestors.removeAt(ancestors.lastIndex)
-        val target = node.attributes["id"] in targets || node.attributes["xml:id"] in targets
-        if (target || backlink && node.tag in definitionContainers) {
-            hidden += if (node.tag in definitionContainers) path else
-                ancestors.lastOrNull { checkCancellation(); it.first.tag in definitionContainers }?.second ?: path
-            return false
-        }
-        val isBacklink = node.isBacklink()
-        checkCancellation()
-        return isBacklink || backlink
-    }
-    visit(chapter.root, emptyList())
-    checkCancellation()
-    return hidden
-}
-
-private fun EpubElement.isNoteDefinition(): Boolean {
-    if (tag in setOf("a", "img", "image", "span", "sup", "sub")) return false
-    val type = attributes["epub:type"].orEmpty().lowercase()
-    val role = attributes["role"].orEmpty().lowercase()
-    val classes = attributes["class"].orEmpty().lowercase().split(space)
-    if (type.split(space).contains("footnotes") || type.contains("endnotes") || type in setOf("footnote", "endnote", "rearnote") ||
-        role in setOf("doc-footnote", "doc-endnote", "doc-endnotes") || classes.any { it in definitionClasses }) return true
-    val noteId = noteLikeId.matches(attributes["id"].orEmpty().trim().lowercase())
-    return tag == "aside" && (noteId || classes.any { it == "footnote" || it == "endnote" }) ||
-        tag in setOf("li", "dd", "div", "section") && noteId && classes.any { "footnote" in it || "endnote" in it }
-}
-
-private fun EpubElement.isBacklink(): Boolean = "backlink" in attributes["epub:type"].orEmpty().lowercase() ||
-    attributes["role"].orEmpty().lowercase() == "doc-backlink" || attributes["class"].orEmpty().lowercase().split(space)
-        .any { it == "duokan-footnote-back" || it == "footnote-backref" }
-
-private val space = Regex("\\s+")
-private val noteLikeId = Regex("^(?:fn|redfn|n|note|footnote|endnote|rearnote)[\\s._:-]*\\d+(?:[\\s._:-]*\\d+)*$")
 private val ignoredTags = setOf("head", "script", "style", "noscript", "rt", "rtc", "rp")
-private val definitionContainers = setOf("article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "figure",
-    "li", "ol", "p", "section", "td", "th", "ul")
-private val definitionClasses = setOf("duokan-footnote-content", "duokan-footnote-item", "reeden-footnote-content",
-    "reeden-footnote-item", "qqreader-footnote", "zhangyue-footnote", "epub-footnote", "footnotes", "endnotes")

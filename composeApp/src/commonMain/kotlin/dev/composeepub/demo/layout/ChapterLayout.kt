@@ -16,6 +16,7 @@ import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
@@ -490,6 +491,9 @@ private class ChapterFlow(
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
         private var content: InlineContent? = null
         private var firstParagraph = true
+        private val imageOnly = if (block.style.writingMode == CssWritingMode.HorizontalTb) {
+            block.onlyFlowImage(checkCancellation)
+        } else null
 
         fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
             checkCancellation()
@@ -551,10 +555,16 @@ private class ChapterFlow(
                 return
             }
             val previousDecorations = textDecorationLines
+            val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
+            if (inlineBox) inline().openInlineMark()
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
                 else previousDecorations + style.textDecorationLines
             val background = style.backgroundColor ?: inheritedBackground
             when {
+                node === imageOnly -> {
+                    flush()
+                    block(node, box)
+                }
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
                 node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, inlineDepth)
@@ -570,6 +580,7 @@ private class ChapterFlow(
                 }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
+            if (inlineBox) inline().endInlineBox()
             textDecorationLines = previousDecorations
         }
 
@@ -601,6 +612,30 @@ private class ChapterFlow(
 
         private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
     }
+}
+
+/** 仅提升唯一实质图片；硬换行、不可折叠空白、生成内容和其他兄弟节点继续走行内流。 */
+private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledElement? {
+    checkCancellation()
+    if (source != StyledElementSource.Document || style.position != CssPosition.Static) return null
+    if (isImage()) return this
+    if (tag !in setOf("p", "div", "figure", "a", "span", "b", "strong", "i", "em", "small") ||
+        style.whiteSpace !in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)
+    ) return null
+    var image: StyledElement? = null
+    for (child in children) {
+        checkCancellation()
+        when (child) {
+            is StyledText -> if (child.text.any { it !in " \t\r\n\u000c" }) return null
+            is StyledElement -> {
+                if (child.style.display == CssDisplay.None) continue
+                val found = child.onlyFlowImage(checkCancellation) ?: return null
+                if (image != null) return null
+                image = found
+            }
+        }
+    }
+    return image
 }
 
 private fun StyledElement.supportsBasicTextFloat(): Boolean {
@@ -699,7 +734,19 @@ private class BlockBox(
 
     val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth
     val insetBottom = style.padding.bottom.resolve(parent.width) + style.border.bottom.effectiveWidth
-    val borderLeft = parent.left + marginLeft
+    // 纯图提升成块后，默认行内图片仍沿父内容盒执行作者对齐，边框与图片共用原点。
+    private val imageOffset = if (image != null && style.display in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)) {
+        val slack = (parent.width - contentWidth - paddingLeft - paddingRight - style.border.horizontal -
+            marginLeft - style.margin.right.resolve(parent.width)).coerceAtLeast(0f)
+        when (style.textAlign) {
+            CssTextAlign.Center -> slack / 2f
+            CssTextAlign.Right -> slack
+            CssTextAlign.End -> if (style.direction == CssDirection.Rtl) 0f else slack
+            CssTextAlign.Start, CssTextAlign.Justify -> if (style.direction == CssDirection.Rtl) slack else 0f
+            CssTextAlign.Left -> 0f
+        }
+    } else 0f
+    val borderLeft = parent.left + marginLeft + imageOffset
     val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val content = FlowBox(
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,

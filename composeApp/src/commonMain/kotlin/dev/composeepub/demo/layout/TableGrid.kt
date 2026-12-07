@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssLength
 import kotlin.math.max
 import kotlin.math.min
 
@@ -65,7 +66,7 @@ internal fun tableSlots(
 
 internal data class TableMeasureResult(val columnWidths: List<Float>, val tableWidth: Float)
 
-internal data class FixedTableColumnWidth(val value: Float, val percent: Boolean = false)
+internal data class FixedTableColumnWidth(val value: Float, val percent: Boolean = false, val length: CssLength? = null)
 
 internal data class FixedTableCellWidth(
     val colspan: Int,
@@ -131,20 +132,24 @@ private fun resolveFixedColumnWidths(
     checkCancellation: () -> Unit,
 ): List<Float> {
     val columnCount = specified.size
+    val contentWidths = specified.map { declared ->
+        checkCancellation()
+        when {
+            declared == null -> null
+            declared.length != null -> declared.length.resolveOrNull(available)
+            declared.percent && containerWidth > 0f -> declared.value * available / containerWidth
+            else -> declared.value
+        }
+    }
     val widths = List(columnCount) { 0f }.toMutableList()
     var specifiedTotal = 0f
     var autoColumns = 0
     for (index in 0 until columnCount) {
         checkCancellation()
-        val declared = specified[index]
-        if (declared == null) {
+        val contentWidth = contentWidths[index]
+        if (contentWidth == null) {
             autoColumns++
         } else {
-            val contentWidth = if (declared.percent && containerWidth > 0f) {
-                declared.value * available / containerWidth
-            } else {
-                declared.value
-            }
             widths[index] = contentWidth + insets[index]
             specifiedTotal += widths[index]
         }
@@ -153,7 +158,7 @@ private fun resolveFixedColumnWidths(
         val share = max(0f, available - specifiedTotal) / autoColumns
         for (index in 0 until columnCount) {
             checkCancellation()
-            if (specified[index] == null) widths[index] = share
+            if (contentWidths[index] == null) widths[index] = share
         }
     } else if (specifiedTotal > available && specifiedTotal > 0f) {
         val scale = available / specifiedTotal

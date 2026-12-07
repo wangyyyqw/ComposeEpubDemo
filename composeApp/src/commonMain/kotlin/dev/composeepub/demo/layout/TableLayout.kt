@@ -53,7 +53,12 @@ internal data class MeasuredTableCaption(
     val lines: List<TableCellLine>,
     val bottom: Boolean,
     val empty: Boolean,
-)
+    val marginTop: Float = 0f,
+    val marginBottom: Float = 0f,
+) {
+    /** 外边距只参与构流；rect 仍是背景与边框实际绘制的盒。 */
+    val flowHeight: Float get() = marginTop + rect.height + marginBottom
+}
 
 /** 表格结构、两遍列宽、单元格行高与最终格位；分页和绘制只消费结果。 */
 internal class TableLayout(
@@ -91,7 +96,7 @@ internal class TableLayout(
                 val intrinsic = cellIntrinsicWidths(content)
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
                     content, intrinsic.maximum + inset.horizontal, intrinsic.minimum + inset.horizontal,
-                    inset.horizontal, inset.vertical, inset.left, inset.top,
+                    inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical,
                 )
             }
         }
@@ -106,10 +111,9 @@ internal class TableLayout(
                 ) { width -> prepared.cellHeight(width, paragraphs, checkCancellation) }
             }
         }
-        val tableWidth = tableWidthDeclaration(table.style)
-        val tableWidthPx = tableWidth?.takeIf { it.first }?.second
-        val tableWidthPercent = tableWidth?.takeIf { !it.first }?.second
-        val columnDeclared = columnWidthDeclarations(table, columnCount, box.width)
+        // ChapterLayout 传入已由 resolveBoxWidth 按真实父盒求值的内容宽；不能再次解算百分比或读取 calc 的占位 value。
+        val tableWidthPx = box.width.takeIf { table.style.width != null }
+        val columnDeclared = columnWidthDeclarations(table, rows.first().cells, columnCount, box.width)
         val columnSpecified = columnDeclared.map { it?.value }
         val fixedColumns = if (table.style.tableLayout == CssTableLayout.Fixed) {
             measureFixedTableColumns(
@@ -123,7 +127,6 @@ internal class TableLayout(
                     )
                 },
                 tableWidthPx = tableWidthPx,
-                tableWidthPercent = tableWidthPercent,
                 containerWidth = box.width,
                 borderSpacingX = table.spacingX(box.width),
                 checkCancellation = checkCancellation,
@@ -135,7 +138,6 @@ internal class TableLayout(
             rows = gridRows,
             columnSpecified = columnSpecified,
             tableWidthPx = tableWidthPx,
-            tableWidthPercent = tableWidthPercent,
             containerWidth = box.width,
             borderSpacingX = table.spacingX(box.width),
             borderSpacingY = table.spacingY(box.width),
@@ -149,7 +151,7 @@ internal class TableLayout(
                 val prepared = cellBuilders.getValue(slot.row to slot.cellIndex)
                 val contentWidth = (slot.width - prepared.horizontalInset).coerceAtLeast(1f)
                 val content = prepared.layout(contentWidth, paragraphs, checkCancellation)
-                val free = (slot.height - prepared.verticalInset - content.height).coerceAtLeast(0f)
+                val free = (slot.height - prepared.paintVerticalInset - content.height).coerceAtLeast(0f)
                 val verticalAlign = rows[slot.row].cells[slot.cellIndex].node.style.verticalAlign
                 val align = when (verticalAlign) {
                     dev.composeepub.demo.css.CssVerticalAlign.Middle -> free / 2f
@@ -192,12 +194,14 @@ internal class TableLayout(
                 },
                 content.cell.style.captionSide == CssCaptionSide.Bottom,
                 content.paragraphs.isEmpty(),
+                content.cell.style.margin.top.resolve(grid.tableWidth),
+                content.cell.style.margin.bottom.resolve(grid.tableWidth),
             )
         }
         val headerRows = rowByIndex.takeWhile { it.header }.size
         val headerHeight = grid.rowYs.getOrNull(headerRows) ?: 0f
         return MeasuredTable(
-            table, grid.tableWidth, (grid.rowYs.lastOrNull() ?: 0f) + (caption?.rect?.height ?: 0f),
+            table, grid.tableWidth, (grid.rowYs.lastOrNull() ?: 0f) + (caption?.flowHeight ?: 0f),
             grid.columnXs, grid.rowYs, grid.rowHeights,
             rowByIndex.mapIndexed { index, row ->
                 MeasuredTableRow(row.node.style, grid.rowYs[index], grid.rowHeights[index])
@@ -246,6 +250,7 @@ private data class CellInset(
     val vertical: Float,
     val left: Float,
     val top: Float,
+    val paintVertical: Float,
 )
 
 private class TableCellPrepared(
@@ -256,6 +261,7 @@ private class TableCellPrepared(
     val verticalInset: Float,
     val contentLeft: Float,
     val contentTop: Float,
+    val paintVerticalInset: Float,
 ) {
     private var lastWidth = Float.NaN
     private var lastLayout: TableCellContentLayout? = null
@@ -315,7 +321,12 @@ private fun cellInsets(style: CssStyle, collapse: Boolean, reference: Float): Ce
     val right = style.padding.right.resolve(reference) + side(style.border.right.effectiveWidth)
     val top = style.padding.top.resolve(reference) + side(style.border.top.effectiveWidth)
     val bottom = style.padding.bottom.resolve(reference) + side(style.border.bottom.effectiveWidth)
-    return CellInset(left + right, top + bottom, left, top)
+    // 冻结网格按半条合并边框测量，文字原点和垂直对齐仍消费完整边框。
+    val paintBorder = if (collapse) .5f else 0f
+    return CellInset(left + right, top + bottom,
+        left + style.border.left.effectiveWidth * paintBorder,
+        top + style.border.top.effectiveWidth * paintBorder,
+        top + bottom + style.border.vertical * paintBorder)
 }
 
 private fun StyledElement.spacingX(reference: Float): Float =
@@ -326,15 +337,9 @@ private fun StyledElement.spacingY(reference: Float): Float =
     if (style.borderCollapse == CssBorderCollapse.Collapse) 0f
     else style.borderSpacing.vertical.resolve(reference).coerceAtLeast(0f)
 
-/** 返回 pair(是否为 px, 数值)；百分比值保留 0~1 比例。 */
-private fun tableWidthDeclaration(style: CssStyle): Pair<Boolean, Float>? =
-    style.width?.let { width ->
-        if (width.unit == dev.composeepub.demo.css.CssLengthUnit.Percent) false to width.value / 100f
-        else true to width.value
-    }
-
 private fun columnWidthDeclarations(
     table: StyledElement,
+    firstRow: List<TableCellSource>,
     columnCount: Int,
     reference: Float,
 ): List<FixedTableColumnWidth?> {
@@ -352,12 +357,19 @@ private fun columnWidthDeclarations(
             }
         }
     }
+    column = 0
+    for (cell in firstRow) {
+        if (column < columnCount && widths[column] == null) widths[column] = cell.node.fixedWidth(reference)
+        column += cell.colspan
+    }
     return widths
 }
 
 private fun StyledElement.fixedWidth(reference: Float): FixedTableColumnWidth? =
     style.width?.let { width ->
-        FixedTableColumnWidth(width.resolve(reference), width.unit == CssLengthUnit.Percent)
+        width.resolveOrNull(reference)?.let { value ->
+            FixedTableColumnWidth(value, width.unit == CssLengthUnit.Percent, width.takeIf { it.calculation != null })
+        }
     } ?: attributeWidth(attributes["width"], reference)
 
 private fun attributeWidth(raw: String?, reference: Float): FixedTableColumnWidth? {

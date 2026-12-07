@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
@@ -317,9 +318,9 @@ internal class PageComposer(
             val left = floats.leftWidthAt(lineTop, lineBottom, paragraph.box.left)
             val right = floats.rightWidthAt(lineTop, lineBottom, paragraph.box.left + paragraph.box.width)
             val available = paragraph.box.width - left - right
-            if (available < 1f) {
-                val target = maxOf(floats.maxBottom(FloatSide.Left), floats.maxBottom(FloatSide.Right))
-                space((target - lineTop).coerceAtLeast(1f))
+            val blockedUntil = blockedParagraphBottom(paragraph, lineTop, lineBottom, available)
+            if (blockedUntil != null) {
+                space(blockedUntil - lineTop)
                 continue
             }
             val measured = paragraph.measureFrom(start, available)
@@ -354,6 +355,16 @@ internal class PageComposer(
             start += consumed
             if (take === measured) break
         }
+    }
+
+    private fun blockedParagraphBottom(paragraph: PreparedParagraph, top: Float, bottom: Float, available: Float): Float? {
+        val css = paragraph.css
+        // 冻结断行默认保留 3em；作者明确宽度和 inline-block 不设下限，缩进仍由首行测量消费。
+        val minimum = if (css.width == null && css.display != CssDisplay.InlineBlock) {
+            minOf(paragraph.box.width, css.fontSize * 3f)
+        } else 0f
+        if (available > .5f && available + .5f >= minimum) return null
+        return floats.firstCollisionBottom(top, bottom, paragraph.box.left, paragraph.box.left + paragraph.box.width)
     }
 
     /** 当前页放得下声明盒时，文字同页外溢；放不下则保留原逐行路径。 */
@@ -897,8 +908,8 @@ internal class PageComposer(
         advanceLeading()
         val rowCount = table.rowHeights.size
         val headerRows = min(table.headerRowCount, rowCount)
-        val topCaptionHeight = table.caption?.takeIf { !it.bottom }?.rect?.height ?: 0f
-        val bottomCaptionHeight = table.caption?.takeIf { it.bottom }?.rect?.height ?: 0f
+        val topCaptionHeight = table.caption?.takeIf { !it.bottom }?.flowHeight ?: 0f
+        val bottomCaptionHeight = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
         var startRow = 0
         while (startRow < rowCount) {
             checkCancellation()
@@ -962,9 +973,9 @@ internal class PageComposer(
             table.element.style.margin.left.resolve(box.width)
         val bodyTop = table.rowYs[startRow]
         val caption = table.caption
-        val topCaptionHeight = if (startRow == 0 && caption != null && !caption.bottom) caption.rect.height else 0f
+        val topCaptionHeight = if (startRow == 0 && caption != null && !caption.bottom) caption.flowHeight else 0f
         val bottomCaptionHeight = if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
-            caption.rect.height
+            caption.flowHeight
         } else {
             0f
         }
@@ -1021,7 +1032,8 @@ internal class PageComposer(
     }
 
     private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect) {
-        val rect = caption.rect.translate(origin)
+        val contentOrigin = origin + Offset(0f, caption.marginTop)
+        val rect = caption.rect.translate(contentOrigin)
         val visible = rect.intersect(clip)
         if (visible.width <= 0f || visible.height <= 0f) return
         if (caption.style.visibility == CssVisibility.Visible) {
@@ -1030,11 +1042,11 @@ internal class PageComposer(
         }
         for (line in caption.lines) {
             checkCancellation()
-            val pageLine = ownedTableLine(line.line.translated(origin))
+            val pageLine = ownedTableLine(line.line.translated(contentOrigin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             draft.tableLines += pageLine
             line.images.forEach { image ->
-                val imageRect = image.rect.translate(origin)
+                val imageRect = image.rect.translate(contentOrigin)
                 if (imageRect.bottom > clip.top && imageRect.top < clip.bottom) {
                     draft.images += ownedImage(image.copy(rect = imageRect.intersect(clip)))
                 }
