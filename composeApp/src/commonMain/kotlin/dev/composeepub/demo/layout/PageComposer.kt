@@ -514,16 +514,22 @@ internal class PageComposer(
             val atomic = placed.box
             val bounds = placed.rect.translate(delta)
             val anchor = atomic.domPath?.let { cfi.pointAt(it) }
-            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, groupId)
-            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = groupId))
-            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = groupId))
+            // 祖先已由父组合成；这里只消费盒自身 opacity，避免重复累计 effectiveOpacity。
+            val boxGroup = if (atomic.style.opacity < 1f) {
+                val id = nextPaintGroupId++
+                draft.floatPaintGroups += ReaderPaintGroup(id, groupId, atomic.style.opacity, draft.nextOrder(), borderBox = bounds)
+                id
+            } else groupId
+            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup)
+            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = boxGroup))
+            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = boxGroup))
             val content = atomic.content ?: continue
             val contentGroup = content.clip?.let { clip ->
                 val id = nextPaintGroupId++
-                draft.floatPaintGroups += ReaderPaintGroup(id, groupId, 1f, draft.nextOrder(),
+                draft.floatPaintGroups += ReaderPaintGroup(id, boxGroup, 1f, draft.nextOrder(),
                     contentClip = clip.translate(bounds.topLeft))
                 id
-            } ?: groupId
+            } ?: boxGroup
             var top = bounds.top + content.top
             for (line in content.lines) {
                 placeInlineContentLine(line, bounds.left + content.left, top, contentGroup)

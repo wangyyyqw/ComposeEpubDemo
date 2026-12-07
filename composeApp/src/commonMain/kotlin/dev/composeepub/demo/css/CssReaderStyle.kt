@@ -96,7 +96,8 @@ internal class CssReaderScope(
         val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
             blockStyle.copy(textAlign = CssTextAlign.Justify)
         } else blockStyle
-        return resolved(style.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight })
+        return resolved(style.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight },
+            preserveLineHeight = !heading && !structured && !relativeSize)
     }
 
     private fun CssStyle.withParagraphSpacing(flow: InlineFlow, structured: Boolean): CssStyle {
@@ -162,10 +163,13 @@ internal class CssReaderScope(
         return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
     }
 
-    private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle {
+    private fun resolved(style: CssStyle, multiplier: Float? = null, preserveLineHeight: Boolean = false): CssReaderTextStyle {
         resolvedStyle = style
+        // 普通正文只覆盖字号；作者长度及百分比行高沿用作者阶段的绝对值。
+        val size = if (preserveLineHeight) css.fontSize else style.fontSize
         return CssReaderTextStyle(style,
-            authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize.takeUnless { authoredTable }), multiplier)
+            authored.localReaderLineHeight(lineHeightDeclaration, size,
+                reader.fontSize.takeUnless { authoredTable || preserveLineHeight }), multiplier)
     }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {

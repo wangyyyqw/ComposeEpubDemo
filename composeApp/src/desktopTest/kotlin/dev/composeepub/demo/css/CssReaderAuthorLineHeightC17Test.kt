@@ -1,0 +1,100 @@
+package dev.composeepub.demo.css
+
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.position.progressBookEntries
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+class CssReaderAuthorLineHeightC17Test {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `只改阅读字号时普通段落保留作者百分比和长度行高`() {
+        for (declaration in listOf("130%", "1.3em", "2.6ex", "calc(1em + 4.8px)", "20.8px")) {
+            chapter("p { line-height:$declaration }") { chapter ->
+                val authored = paragraph(prepareChapterStyles(chapter, 16f, null).root)
+                val reading = paragraph(prepareChapterStyles(chapter, 16f, null, reader()).root)
+                println("C17 样式：声明=$declaration；作者字号=${authored.style.fontSize}；作者行高=${authored.style.lineHeight}；阅读字号=${reading.style.fontSize}；阅读行高=${reading.style.lineHeight}")
+                assertEquals(16f, authored.style.fontSize)
+                assertEquals(18f, reading.style.fontSize)
+                assertEquals(authored.style.lineHeight, reading.style.lineHeight, declaration)
+                assertEquals(20.8f, reading.style.lineHeight, declaration)
+                assertEquals(authored.sourcePath, reading.sourcePath)
+            }
+        }
+    }
+
+    @Test
+    fun `正式分页消费作者绝对行高且与等值像素输入保持相同行框和CFI`() {
+        chapter("p { line-height:130% }") { chapter ->
+            val actualRoot = styleChapter(chapter, reader(), 16f, null)
+            val actual = paginateChapter(chapter, actualRoot, 300, 300, measurer, trimTextEdges = false)
+            val lines = actual.flatMap { it.lines }
+            println("C17 几何：读取行高=${paragraph(actualRoot).style.lineHeight}；实际行框xywh=${lines.map { listOf(it.rect.left, it.rect.top, it.rect.width, it.rect.height) }}；基线=${lines.map { it.baseline }}；CFI=${actual.map { it.firstCfi to it.endCfi }}")
+            assertEquals(3, lines.size)
+            chapter("p { line-height:20.8px }") { referenceChapter ->
+                val reference = paginateChapter(referenceChapter, styleChapter(referenceChapter, reader(), 16f, null),
+                    300, 300, measurer, trimTextEdges = false)
+                assertEquals(reference.map { it.sourceText }, actual.map { it.sourceText })
+                assertEquals(reference.map { it.firstCfi to it.endCfi }, actual.map { it.firstCfi to it.endCfi })
+                reference.flatMap { it.lines }.zip(lines).forEach { (expected, observed) ->
+                    assertEquals(expected.rect, observed.rect)
+                    assertEquals(expected.baseline, observed.baseline)
+                }
+            }
+            assertEquals(20.8f, lines[1].baseline - lines[0].baseline, .5f)
+            assertEquals(20.8f, lines[2].baseline - lines[1].baseline, .5f)
+        }
+    }
+
+    @Test
+    fun `阅读倍数无单位继承与局部行内百分比仍按最终字号解算`() {
+        for (height in listOf(null, 1.6f)) {
+            chapter("p { line-height:1.3 } span { font-size:.9em; line-height:90% }") { chapter ->
+                val paragraph = paragraph(styleChapter(chapter, reader(height), 16f, null))
+                assertEquals(18f * (height ?: 1.3f), assertNotNull(paragraph.style.lineHeight), .001f)
+                val span = paragraph.children.filterIsInstance<StyledElement>().single { it.tag == "span" }
+                assertEquals(16.2f, span.style.fontSize, .001f)
+                assertEquals(14.58f, assertNotNull(span.style.lineHeight), .001f)
+            }
+        }
+    }
+
+    @Test
+    fun `作者容器继承与局部相对段落保持既有缩放边界`() {
+        chapter("body { line-height:130% } p { line-height:inherit }") { chapter ->
+            val root = styleChapter(chapter, reader(), 16f, null)
+            assertEquals(20.8f, assertNotNull(paragraph(root).style.lineHeight), .001f)
+        }
+        chapter("p { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
+            val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))
+            assertEquals(18f, paragraph.style.fontSize)
+            assertEquals(18.72f, assertNotNull(paragraph.style.lineHeight), .001f)
+        }
+        chapter(".local { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
+            val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))
+            assertEquals(16.2f, paragraph.style.fontSize, .001f)
+            assertEquals(21.06f, assertNotNull(paragraph.style.lineHeight), .001f)
+        }
+    }
+
+    private fun reader(lineHeight: Float? = null) = CssReaderStyle(
+        fontSize = 18f, lineHeightMultiplier = lineHeight, justifyUnspecifiedProse = false,
+    )
+
+    private fun paragraph(root: StyledElement): StyledElement = root.children.filterIsInstance<StyledElement>()
+        .single { it.tag == "body" }.children.filterIsInstance<StyledElement>().single { it.tag == "p" }
+
+    private fun chapter(css: String, paragraphClass: String = "", test: (EpubChapter) -> Unit) {
+        val entries = progressBookEntries(listOf("<p class=\"$paragraphClass\">首行<br/>次行<br/><span>末行</span></p>"),
+            "html,body,p { margin:0; padding:0 } $css")
+        withEpubBook(entries) { book -> test(book.loadChapter(0)) }
+    }
+}

@@ -633,9 +633,9 @@ private class ChapterFlow(
                     val measured = if (node.hasEmptyInlineBoxContent()) {
                         node.measureEmptyInlineBox(box, style.imageAlignment(parent), outer.sourceOffset)
                     } else measureInlineContent(node, box, style.imageAlignment(parent), outer)
-                    // 非空盒的背景只由真实边框盒绘制，原生对象的字体背景不能覆盖边框。
+                    // 盒背景统一由真实边框盒绘制，避免原生占位背景绕过整盒透明度。
                     outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
-                        span(style, background.takeIf { measured.content == null }), sourceBoundary = inlineBox)
+                        span(style, null), sourceBoundary = inlineBox)
                 }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }

@@ -83,7 +83,9 @@ private fun ReaderPage.hasScrollContent(): Boolean =
         firstCfi != null || endCfi != null
 
 private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
-    if (preserveScrollViewport || paintGroups.isNotEmpty() || galleries.isNotEmpty()) return true
+    if (preserveScrollViewport || galleries.isNotEmpty()) return true
+    // 局部原子 opacity 只做合成，不扩大绘制边界。其他效果组继续保留原视口。
+    if (paintGroups.any { !isLocalAtomicOpacity(it) }) return true
     if ((lines + tableLines).any {
             !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
                 it.verticalRubies.isNotEmpty()
@@ -94,6 +96,11 @@ private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
     return images.any { it.rect.left <= page.left && it.rect.top <= page.top &&
         it.rect.right >= page.right && it.rect.bottom >= page.bottom }
 }
+
+private fun ReaderPage.isLocalAtomicOpacity(group: ReaderPaintGroup): Boolean =
+    group.opacity < 1f && group.clipPath == null && group.contentClip == null &&
+        group.filters.isEmpty() && group.backdropFilters.isEmpty() && group.transforms.isEmpty() &&
+        group.borders == null && inlineBoxes.any { it.paintGroupId == group.id && it.rect == group.borderBox }
 
 private fun ReaderPage.flowHeight(): Float {
     val measured = flowExtent.takeIf { it.isFinite() && it >= 0f } ?: 0f
