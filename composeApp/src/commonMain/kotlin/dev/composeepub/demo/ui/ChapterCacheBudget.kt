@@ -79,6 +79,8 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
     private fun appendPage(page: ReaderPage) {
         bytes += 160L + page.sourceText.length * 2L + (page.firstCfi.orEmpty().length + page.endCfi.orEmpty().length) * 2L
         bytes += page.backgrounds.size * 40L + page.borders.size * 96L + page.textSlices.size * 40L
+        bytes += page.inlineBoxes.sumOf { 80L + (it.domPath?.size ?: 0) * 4L + it.cfi.orEmpty().length * 2L }
+        bytes += page.paintGroups.count { it.contentClip != null } * 96L
         // 背景和边框对象已有固定元数据估算；补计其位图，作者整页背景单独计一条固定记录。
         page.backgrounds.forEach { it.image?.bitmap?.let(::addBitmap) }
         page.authorPageBackgroundImage?.let { image ->

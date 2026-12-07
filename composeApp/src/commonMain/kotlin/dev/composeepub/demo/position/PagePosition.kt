@@ -24,14 +24,17 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
     if (!viewport.contains(position)) return null
     for (image in images.asReversed()) {
         val path = image.domPath ?: continue
-        if (image.contentRect.contains(position)) {
-            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.contentRect.intersect(viewport))
+        val bounds = inlineContentBounds(image.contentRect, image.paintGroupId)
+        if (bounds.contains(position)) {
+            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, bounds.intersect(viewport))
         }
     }
     for (box in inlineBoxes.asReversed()) {
+        if (box.hasContent) continue
         val path = box.domPath ?: continue
-        if (box.rect.contains(position)) {
-            return ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, box.rect.intersect(viewport))
+        val bounds = inlineContentBounds(box.rect, box.paintGroupId)
+        if (bounds.contains(position)) {
+            return ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, bounds.intersect(viewport))
         }
     }
     for (gallery in galleries.asReversed()) {
@@ -54,9 +57,16 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
     for (line in (lines + this.tableLines).asReversed()) {
         if (!line.rect.contains(position)) continue
         val glyph = line.sourceGlyphs(line.firstOffset, line.endOffset)
-            .firstOrNull { it.rect.contains(position) } ?: continue
+            .firstOrNull { inlineContentBounds(it.rect, line.paintGroupId).contains(position) } ?: continue
         return ReaderPageHit(glyph.offset, glyph.point, index.pointAt(glyph.point.sourcePath, glyph.point.offset),
-            glyph.rect.intersect(viewport))
+            inlineContentBounds(glyph.rect, line.paintGroupId).intersect(viewport))
+    }
+    for (box in inlineBoxes.asReversed()) {
+        val path = box.domPath ?: continue
+        val bounds = inlineContentBounds(box.rect, box.paintGroupId)
+        if (box.hasContent && bounds.contains(position)) {
+            return ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, bounds.intersect(viewport))
+        }
     }
     return null
 }
@@ -66,12 +76,13 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     if (start >= end || start >= endOffset || end <= firstOffset) return emptyList()
     val viewport = viewport
     val text = (lines + tableLines).asSequence().filter { it.firstOffset < end && it.endOffset > start }
-        .flatMap { it.sourceGlyphs(start, end) }
+        .flatMap { line -> line.sourceGlyphs(start, end).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) } }
         .map { it.offset to it.rect }
     val imageOffsets = (lines + tableLines).asSequence().flatMap { it.sourceMarkers.asSequence() }
         .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
         .mapNotNull { it.domPath }.toSet()
-    val objects = images.asSequence().filter { it.domPath in imageOffsets }.map { it.anchorOffset to it.contentRect }
+    val objects = images.asSequence().filter { it.domPath in imageOffsets }
+        .map { it.anchorOffset to inlineContentBounds(it.contentRect, it.paintGroupId) }
     return (text + objects).sortedBy { it.first }.mapNotNull { (_, bounds) ->
         bounds.intersect(viewport).takeUnless(Rect::isEmpty)
     }.toList()
@@ -79,7 +90,9 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
-    val text = (lines + tableLines).asSequence().flatMap { it.sourceGlyphs(it.firstOffset, it.endOffset) }
+    val text = (lines + tableLines).asSequence().flatMap { line ->
+        line.sourceGlyphs(line.firstOffset, line.endOffset).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) }
+    }
         .filter { glyph ->
             // 逐片段判交，不能用跨节点包围区间覆盖中间隐藏内容。
             (glyph.point.sourceOrder(range.end) < 0 && range.start.sourceOrder(glyph.endPoint) < 0) ||
@@ -91,11 +104,14 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
         .map { it.point to it.rect }
     val objects = images.asSequence().mapNotNull { image ->
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
-        (point to image.contentRect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
+        (point to inlineContentBounds(image.contentRect, image.paintGroupId))
+            .takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
     val atomicObjects = inlineBoxes.asSequence().mapNotNull { box ->
+        if (box.hasContent) return@mapNotNull null
         val point = box.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
-        (point to box.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
+        (point to inlineContentBounds(box.rect, box.paintGroupId))
+            .takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
     val galleryObjects = buildList {
         for (gallery in galleries) {
@@ -136,6 +152,17 @@ internal fun DocumentPoint.sourceOrder(other: DocumentPoint): Int {
 }
 
 private val ReaderPage.viewport: Rect get() = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+
+/** 裁剪链来自同一封页载荷，不按相邻文字坐标猜测盒归属。 */
+private fun ReaderPage.inlineContentBounds(bounds: Rect, groupId: Int?): Rect {
+    var result = bounds
+    var group = paintGroups.firstOrNull { it.id == groupId }
+    while (group != null) {
+        group.contentClip?.let { result = result.intersect(it) }
+        group = paintGroups.firstOrNull { it.id == group?.parentId }
+    }
+    return result
+}
 
 private data class SourceGlyph(
     val offset: Int,

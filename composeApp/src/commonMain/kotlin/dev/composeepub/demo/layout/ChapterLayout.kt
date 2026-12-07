@@ -505,10 +505,12 @@ private class ChapterFlow(
         return true
     }
 
-    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
+    private inner class BlockContent(private val block: StyledElement, private val box: FlowBox,
+        private val atomicOffset: Int? = null, private val precedingSource: Boolean = false,
+        private val leadingSourceSpace: Boolean = false) {
         private var content: InlineContent? = null
         private var firstParagraph = true
-        private val blockImages = if (block.style.writingMode == CssWritingMode.HorizontalTb) {
+        private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
         } else emptySet()
 
@@ -517,7 +519,7 @@ private class ChapterFlow(
             when (node) {
                 is StyledText -> inline().addText(
                     node.text, span(owner.style, background, owner === backgroundRoot),
-                    owner.style.whiteSpace, node.sourcePath,
+                    owner.style.whiteSpace, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
                 )
                 is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
             }
@@ -557,7 +559,7 @@ private class ChapterFlow(
         }
 
         fun takeParagraph(): InlineParagraph? {
-            val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
+            val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish(preserveObjectSources = atomicOffset != null)
             content = null
             return paragraph
         }
@@ -609,13 +611,24 @@ private class ChapterFlow(
                             style.margin.top.resolve(box.width), style.margin.right.resolve(box.width),
                             style.margin.bottom.resolve(box.width), style.margin.left.resolve(box.width),
                         ) else InlineImageMargins()
-                        inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent), margins)
+                        if (atomicOffset != null && style.visibility != CssVisibility.Visible) {
+                            val outer = inline()
+                            outer.addBox(InlineBox(0, outer.sourceOffset, null, style, image.size.width, image.size.height,
+                                margins.left, margins.right, margins.top, margins.bottom, style.imageAlignment(parent)),
+                                span(style, null), sourceBoundary = false)
+                        } else inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent), margins)
                     }
                 }
-                inlineBox && style.writingMode == CssWritingMode.HorizontalTb && node.hasEmptyInlineBoxContent() -> {
+                style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
+                    (inlineBox && node.hasEmptyInlineBoxContent() || block.style.writingMode == CssWritingMode.HorizontalTb &&
+                        !node.hasEmptyInlineBoxContent() && node.supportsInlineBoxContent(checkCancellation)) -> {
                     val outer = inline()
-                    outer.addBox(node.measureEmptyInlineBox(box, style.imageAlignment(parent), outer.sourceOffset),
-                        span(style, background))
+                    val measured = if (node.hasEmptyInlineBoxContent()) {
+                        node.measureEmptyInlineBox(box, style.imageAlignment(parent), outer.sourceOffset)
+                    } else measureInlineContent(node, box, style.imageAlignment(parent), outer)
+                    // 非空盒的背景只由真实边框盒绘制，原生对象的字体背景不能覆盖边框。
+                    outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
+                        span(style, background.takeIf { measured.content == null }), sourceBoundary = inlineBox)
                 }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
@@ -649,11 +662,66 @@ private class ChapterFlow(
         private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle =
             paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
-        private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
+        private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
+            atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace).also { content = it }
+    }
+
+    private fun measureInlineContent(node: StyledElement, containing: FlowBox,
+        alignment: InlineImageAlignment, outer: InlineContent): InlineBox {
+        checkCancellation()
+        val offset = outer.sourceOffset
+        val style = node.style
+        val empty = node.measureEmptyInlineBox(containing, alignment, offset)
+        val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
+        val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
+        val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
+        val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
+        val root = node.copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
+        fun content(width: Float): InlineParagraph {
+            val flow = BlockContent(root, containing.copy(left = 0f, width = width, trimTextEdges = false,
+                paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor)), offset,
+                outer.hasPrecedingSource, outer.allowsLeadingSourceSpace)
+            root.children.forEach { flow.visit(it, root, null) }
+            return flow.takeParagraph() ?: InlineContent(offset).finish()
+        }
+        var width = style.resolveBoxWidth(containing.width)
+        var paragraph = content(width)
+        if (style.width == null) {
+            val natural = paragraphs.measureInlineBox(paragraph, root.style, containing.copy(left = 0f, width = width, trimTextEdges = false))
+            val preferred = (natural.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right + empty.marginLeft + empty.marginRight
+            val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
+            width = style.resolveBoxWidth(containing.width, available)
+            paragraph = content(width)
+        }
+        val lines = paragraphs.measureInlineBox(paragraph, root.style, containing.copy(left = 0f, width = width, trimTextEdges = false))
+        val naturalHeight = lines.sumOf { it.box.height.toDouble() }.toFloat()
+        val height = style.resolveBoxHeight(containing.width, naturalHeight, containing.height)
+        val last = lines.lastOrNull()
+        val baseline = top + naturalHeight - (last?.box?.height ?: 0f) + (last?.box?.ascent ?: 0f)
+        checkCancellation()
+        return empty.copy(width = width + left + right, height = height + top + bottom,
+            content = InlineBoxContent(paragraph, lines, left, top, baseline,
+                Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
     }
 }
 
-/** 本段只收束空盒；含正文、图片、生成内容或保留空白的盒继续走既有构流。 */
+/** 仅接入冻结的横排文字／图片／嵌套行内盒入口；复杂块流沿既有路径保留正文。 */
+private fun StyledElement.supportsInlineBoxContent(checkCancellation: () -> Unit): Boolean {
+    checkCancellation()
+    if (style.writingMode != CssWritingMode.HorizontalTb || style.float != CssFloat.None ||
+        style.position != CssPosition.Static) return false
+    return children.all { child ->
+        checkCancellation()
+        when (child) {
+            is StyledText -> true
+            is StyledElement -> child.style.display == CssDisplay.None ||
+                child.style.display in setOf(CssDisplay.Inline, CssDisplay.InlineBlock) &&
+                child.supportsInlineBoxContent(checkCancellation)
+        }
+    }
+}
+
+/** 纯折叠空白沿用已验证的零来源空盒路径。 */
 private fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { child ->
     when (child) {
         is StyledText -> style.whiteSpace in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap) &&

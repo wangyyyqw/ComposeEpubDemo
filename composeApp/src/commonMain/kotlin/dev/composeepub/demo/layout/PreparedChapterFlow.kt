@@ -582,14 +582,19 @@ private class PreparedReferenceMeter {
             else -> emptyList()
         }
         for (measured in lines) {
-            layout(measured.line.textLayout, delta)
-            measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
-            measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
-            measured.rubies.forEach { layout(it.layout, delta) }
-            measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
+            resources(measured, delta)
         }
         if (event is PreparedImage) event.image.bitmap?.let { bitmap(it, delta) }
         if (event is PreparedFloatImage) event.image.bitmap?.let { bitmap(it, delta) }
+    }
+
+    private fun resources(measured: MeasuredLine, delta: Int) {
+        layout(measured.line.textLayout, delta)
+        measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
+        measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
+        measured.rubies.forEach { layout(it.layout, delta) }
+        measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
+        measured.boxes.forEach { box -> box.box.content?.lines?.forEach { resources(it, delta) } }
     }
 
     private fun layout(value: TextLayoutResult, delta: Int) {
@@ -626,7 +631,9 @@ private fun MeasuredLine.preparedBytes(): Long =
     192L + sourceText.length * 2L + line.sourceRuns.sumOf {
         160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
     } + line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L } +
-        line.verticalGlyphs.size * 96L + line.verticalRubies.sumOf { 48L + it.glyphs.size * 96L }
+        line.verticalGlyphs.size * 96L + line.verticalRubies.sumOf { 48L + it.glyphs.size * 96L } +
+        boxes.sumOf { placed -> 160L + (placed.box.domPath?.size ?: 0) * 4L +
+            (placed.box.content?.let { content -> 96L + content.paragraph.sourceText.length * 2L + content.lines.sumOf { it.preparedBytes() } } ?: 0L) }
 
 private fun ReaderPage.estimatedPreparedBytes(): Long = 160L + sourceText.length * 2L +
     lines.sumOf { it.preparedBytes() } + tableLines.sumOf { it.preparedBytes() } + images.size * 144L +

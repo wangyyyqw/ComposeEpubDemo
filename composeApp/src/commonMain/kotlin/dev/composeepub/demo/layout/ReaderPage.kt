@@ -136,6 +136,8 @@ internal data class ReaderPaintGroup(
     val padding: CssInsets = CssInsets(),
     val margin: CssInsets = CssInsets(),
     val backdropFilters: List<CssFilter> = emptyList(),
+    /** 固定高度的行内原子内容裁剪；与命中和选区共享实际内容盒。 */
+    val contentClip: Rect? = null,
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -495,6 +497,13 @@ private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, group: Reader
 }
 
 private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val bounds = group.contentClip
+    if (bounds != null) {
+        clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawReaderShapeClippedGroup(page, group, paint) }
+    } else drawReaderShapeClippedGroup(page, group, paint)
+}
+
+private fun DrawScope.drawReaderShapeClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     val clip = group.clipPath
     if (clip != null) {
         val reference = clipReferenceBox(clip, group.borderBox, group.borders ?: CssBorders(), group.padding)

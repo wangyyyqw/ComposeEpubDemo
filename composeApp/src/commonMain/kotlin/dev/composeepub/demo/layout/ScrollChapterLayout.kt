@@ -142,7 +142,7 @@ private fun ReaderPage.copyForScroll(
         authorPageBackgroundImage = authorPageBackgroundImage,
         rubies = rubies.map { it.copy(origin = it.origin + shift) },
         tableLines = tableLines.map { it.translatedForScroll(shift, 0f) },
-        paintGroups = paintGroups.map { it.copy(borderBox = it.borderBox.translate(shift)) },
+        paintGroups = paintGroups.map { it.copy(borderBox = it.borderBox.translate(shift), contentClip = it.contentClip?.translate(shift)) },
         authorPageOpacity = authorPageOpacity,
         galleries = galleries.map { it.copy(rect = it.rect.translate(shift)) },
         flowExtent = extent,

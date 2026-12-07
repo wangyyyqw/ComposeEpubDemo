@@ -7,7 +7,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 
-/** 空原子盒仅占布局对象位置，不消耗来源码元。尺寸均来自正式 CSS 盒模型。 */
+/** 原子盒在宿主布局串中只占一个对象；内部来源和测量结果独立保留。 */
 internal data class InlineBox(
     val layoutOffset: Int,
     val anchorOffset: Int,
@@ -20,10 +20,11 @@ internal data class InlineBox(
     val marginTop: Float,
     val marginBottom: Float,
     val alignment: InlineImageAlignment,
+    val content: InlineBoxContent? = null,
 ) {
     val outerWidth get() = (marginLeft + width + marginRight).coerceAtLeast(0f)
     val outerHeight get() = (marginTop + height + marginBottom).coerceAtLeast(0f)
-    val ascent get() = if (alignment.align == CssVerticalAlign.Baseline) outerHeight - alignment.shift
+    val ascent get() = if (alignment.align == CssVerticalAlign.Baseline) (content?.baseline?.plus(marginTop) ?: outerHeight) - alignment.shift
         else alignment.ascent(outerHeight)
 
     fun placed(left: Float, baseline: Float, line: LineBox): MeasuredInlineBox {
@@ -39,12 +40,25 @@ internal data class InlineBox(
 
 internal data class MeasuredInlineBox(val box: InlineBox, val rect: Rect)
 
+/** 内部内容坐标以边框盒左上角为原点，来源偏移仍属于原章节。 */
+internal data class InlineBoxContent(
+    val paragraph: InlineParagraph,
+    val lines: List<MeasuredLine>,
+    val left: Float,
+    val top: Float,
+    val baseline: Float,
+    val clip: Rect? = null,
+)
+
 /** 与绘制共享的实际边框盒，用于零长度正文的链接／脚注命中。 */
 data class ReaderInlineBox(
     val anchorOffset: Int,
     val domPath: List<Int>?,
     val cfi: String?,
     val rect: Rect,
+    /** 非空盒的文字和图片有独立命中几何，盒背景只作为空隙命中的回退。 */
+    val hasContent: Boolean = false,
+    val paintGroupId: Int? = null,
 )
 
 internal fun StyledElement.measureEmptyInlineBox(

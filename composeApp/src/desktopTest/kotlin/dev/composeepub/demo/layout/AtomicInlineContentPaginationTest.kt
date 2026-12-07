@@ -1,0 +1,361 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.boundsForRange
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.ApplicationFontAsset
+import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.ChapterPayloadMeter
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import java.io.File
+import java.util.concurrent.CancellationException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import okio.ByteString.Companion.toByteString
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+import javax.imageio.ImageIO
+
+class AtomicInlineContentPaginationTest {
+    @Test
+    fun `非空盒保留真实内部布局和背景边框且原文CFI逐字可命中`() {
+        render("<p>前<span class='atom'>盒<b>内😀</b>文</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val atom = page.inlineBoxes.single()
+            assertEquals(74f, atom.rect.width, .01f)
+            assertTrue(page.tableLines.isNotEmpty())
+            assertEquals(1, page.lines.sumOf { it.textLayout.layoutInput.placeholders.size })
+            assertTrue(page.lines.all { "盒" !in it.textLayout.layoutInput.text.text })
+            assertEquals(atom.rect, page.backgrounds.single { it.color == Color.Yellow }.rect)
+            assertEquals(atom.rect, page.borders.single().rect)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertEquals("前盒内😀文后", source)
+            assertLeafHits(chapter, pages, source)
+            assertEquals(page.lines.single().baseline, page.tableLines.last().baseline, .01f)
+            val index = ChapterPageIndex(chapter, pages)
+            for (line in page.tableLines) assertEquals(0, index.exactPageForCfi(assertNotNull(line.firstCfi)))
+        }
+    }
+
+    @Test
+    fun `外部整体换行和跨页一次消费内部原文`() {
+        render("<p>前前前前<span class='atom'>盒内文字盒内文字</span>后后后后后后后后</p>", width = 112, height = 47) { chapter, pages, source, _ ->
+            assertEquals(1, pages.sumOf { it.inlineBoxes.size })
+            val page = pages.single { it.inlineBoxes.isNotEmpty() }
+            assertEquals(4f, page.inlineBoxes.single().rect.left, .01f)
+            assertTrue(page.tableLines.size >= 2)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            for ((a, b) in pages.zipWithNext()) assertEquals(a.endOffset, b.firstOffset)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `真实嵌套原子盒递归测量绘制来源且硬换行不泄漏至外部`() {
+        render("<p>前<span class='atom' style='width:100px'>甲<span class='atom' style='width:22px;background:red'>乙<br/>丙</span>丁</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals(2, page.inlineBoxes.size)
+            assertEquals(1, page.lines.size)
+            assertEquals(32f, page.inlineBoxes.last().rect.width, .01f)
+            assertEquals("前甲乙\n丙丁后", source)
+            assertEquals(source, page.sourceText)
+            assertLeafHits(chapter, pages, source)
+            assertTrue(page.tableLines.any { it.hardBreak })
+        }
+    }
+
+    @Test
+    fun `内部图片保留内容框占位原文元素CFI并进入预算`() {
+        render("<p>前<span class='atom'>甲<img src='missing.png' style='width:13px;height:9px;margin:2px 3px'/>乙</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val image = page.images.single()
+            assertEquals(1, page.inlineBoxes.size)
+            assertEquals(13f, image.contentRect.width, .01f)
+            assertEquals(9f, image.contentRect.height, .01f)
+            val hit = assertNotNull(page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter)))
+            assertEquals(image.domPath, hit.point.sourcePath)
+            assertEquals(image.cfi, hit.cfi)
+            assertEquals("前甲\uFFFC乙后", source)
+            assertEquals(source, page.sourceText)
+            assertEquals(image.contentRect, page.boundsForRange(image.anchorOffset, image.anchorOffset + 1).single())
+            val estimate = ChapterPayloadMeter(chapter).apply { append(pages) }.estimate(emptyMap())
+            assertEquals(1, estimate.bitmapBytes.size)
+            assertTrue(estimate.bytes > source.length * 26L)
+            assertLeafHits(chapter, pages, source)
+        }
+        render("<p><span class='atom'><img src='missing.png' style='width:13px;height:9px'/></span></p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals("", source)
+            assertEquals(source, page.sourceText)
+            assertEquals(0 to 0, page.firstOffset to page.endOffset)
+            val image = page.images.single()
+            assertEquals(image.cfi, assertNotNull(page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))).cfi)
+            assertTrue((page.lines + page.tableLines).all { it.firstOffset == 0 && it.endOffset == 0 })
+            assertEquals(1, page.inlineBoxes.size)
+        }
+    }
+
+    @Test
+    fun `隐藏文本只保留内部占位且可见后代保持原文来源`() {
+        render("<p>前<span class='atom' style='width:120px'>甲<span style='visibility:hidden'>藏<b style='visibility:visible'>乙</b></span>丙</span>后</p>") { chapter, pages, source, _ ->
+            assertEquals("前甲乙丙后", source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `隐藏非空盒保留作者尺寸但不添加来源或命中`() {
+        for (body in listOf("<p>前<span class='atom' style='visibility:hidden'>藏</span>后</p>",
+            "<p>前 <span class='atom' style='visibility:hidden'>藏</span></p>")) {
+            render(body) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val atom = page.inlineBoxes.single()
+                assertEquals(74f, atom.rect.width, .01f)
+                assertEquals(source, page.sourceText)
+                assertTrue(page.backgrounds.isEmpty() && page.borders.isEmpty())
+                assertTrue(page.hitTest(atom.rect.center, ChapterCfiIndex(chapter)) == null)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+        render("<p>前<span class='atom'>甲<img src='missing.png' style='width:13px;height:9px;visibility:hidden'/>乙</span>后</p>") { chapter, pages, source, _ ->
+            assertEquals("前甲乙后", source)
+            assertEquals(source, pages.single().sourceText)
+            assertTrue(pages.single().images.isEmpty())
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `盒内边界空白和段首硬换行不改变原文坐标`() {
+        for (body in listOf(
+            "<p>前<span class='atom'> 甲 </span>后</p>",
+            "<p>前<span class='atom'><br/>甲</span>后</p>",
+            "<p><span class='atom' style='white-space:pre-wrap'>\n甲</span>后</p>",
+            "<p>前<span class='atom'>甲<span class='atom'> 乙 </span>丙</span>后</p>",
+        )) render(body) { chapter, pages, source, _ ->
+            assertEquals(source, pages.joinToString("") { it.sourceText }, body)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `声明矮盒使用同一内容裁剪限制绘制字符图片命中与滚动复制`() {
+        render("<p>前<span class='atom' style='width:30px;height:14px'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val atom = page.inlineBoxes.single()
+            assertEquals(24f, atom.rect.height, .01f)
+            val clip = assertNotNull(page.paintGroups.single { it.contentClip != null }.contentClip)
+            val interiorStart = atom.anchorOffset
+            val interiorEnd = source.length - 1
+            assertTrue(page.boundsForRange(interiorStart, interiorEnd).all {
+                it.left >= clip.left && it.top >= clip.top && it.right <= clip.right && it.bottom <= clip.bottom
+            })
+            val image = page.images.single()
+            assertTrue(image.contentRect.top > clip.bottom)
+            val hit = page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))
+            assertTrue(hit?.point?.sourcePath != image.domPath)
+            val scroll = ScrollChapterLayout.fromPages(chapter.spineIndex, pages).segments.single().content
+            assertEquals(page.paintGroups.map { it.contentClip }, scroll.paintGroups.map { it.contentClip })
+            assertEquals(source, page.sourceText)
+            val night = prepareReaderPagePaint(page, ReaderPaintPalette(Color.Black, Color.White))
+            assertTrue(raster(page, night).isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `非空盒垂直对齐以实际内部布局高度和宿主行盒放置`() {
+        var reference = emptyList<ReaderLine>()
+        // 同字体、同内容宽的无原子盒普通段落，独立从公开分页入口测自然行盒；不读受测盒的内部高度。
+        render("<p style='width:64px'>甲<br/>乙</p>", naturalReference = true) { _, pages, _, _ ->
+            val plain = pages.single()
+            assertTrue(plain.inlineBoxes.isEmpty() && plain.lines.all { it.textLayout.layoutInput.placeholders.isEmpty() })
+            reference = plain.lines
+            assertEquals(2, reference.size)
+            assertEquals(18f, reference.first().textLayout.layoutInput.style.fontSize.value, .01f)
+            assertEquals(18f * 1.6f, reference.first().textLayout.layoutInput.style.lineHeight.value, .01f)
+        }
+        val inset = 3f + 2f // 作者 padding 与 border；冻结 BoxModel.borderBoxHeight 在实测内容高上相加。
+        val contentHeight = reference.last().rect.bottom - reference.first().rect.top
+        // 冻结 line_breaker._xHeightFor 未声明 font-size-adjust 时取宿主字号的 0.5 倍，middle 再取一半。
+        val halfXHeight = reference.first().textLayout.layoutInput.style.fontSize.value * .5f / 2f
+        for (alignment in listOf("baseline", "middle", "top", "bottom")) {
+            render("<p>前<span class='atom' style='vertical-align:$alignment'>甲<br/>乙</span>后</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                val host = page.lines.single()
+                val atom = page.inlineBoxes.single().rect
+                val inner = page.tableLines
+                assertEquals(contentHeight + inset * 2f, atom.height, .01f)
+                assertEquals(reference.size, inner.size)
+                for ((expected, actual) in reference.zip(inner)) {
+                    assertEquals(expected.rect.height, actual.rect.height, .01f)
+                    assertEquals(atom.top + inset + expected.rect.top - reference.first().rect.top, actual.rect.top, .01f)
+                    assertEquals(atom.top + inset + expected.baseline - reference.first().rect.top, actual.baseline, .01f)
+                }
+                when (alignment) {
+                    "baseline" -> assertEquals(host.baseline, inner.last().baseline, .01f)
+                    "middle" -> assertEquals(host.baseline - halfXHeight, atom.center.y, .01f)
+                    "top" -> assertEquals(host.rect.top, atom.top, .01f)
+                    "bottom" -> assertEquals(host.rect.bottom, atom.bottom, .01f)
+                }
+                assertEquals(source, page.sourceText)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun `作者minmax宽度空白与隐藏后代不重复原文`() {
+        render("<p>前 <span class='atom' style='width:100px;min-width:45px;max-width:50px'> 甲 <b style='display:none'>删</b>乙 </span> 后</p>") { chapter, pages, source, _ ->
+            assertEquals(60f, pages.single().inlineBoxes.single().rect.width, .01f)
+            assertEquals("前 甲 乙 后", source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertLeafHits(chapter, pages, source)
+        }
+        render("<p><span class='atom' style='width:auto;min-width:25px;max-width:45px;white-space:pre-wrap'>甲\n乙 丙</span></p>") { chapter, pages, source, _ ->
+            assertTrue(pages.single().inlineBoxes.single().rect.width in 35f..55f)
+            assertEquals(source, pages.single().sourceText)
+            assertEquals(2, pages.single().tableLines.size)
+            assertEquals(pages.single().inlineBoxes.single().rect.width + 8f, pages.single().lines.single().rect.width, .01f)
+            assertTrue(pages.single().tableLines.any { it.hardBreak })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `主题真实重测保持内部字形几何且正式画布确实绘制内容`() {
+        render("<p>前<span class='atom' style='width:100px'>甲<b>乙</b>丙</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertTrue(page.tableLines.isNotEmpty())
+            val day = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            val night = prepareReaderPagePaint(page, ReaderPaintPalette(Color.Black, Color.White))
+            for (line in page.tableLines) for (run in line.sourceRuns) {
+                val painted = night.layoutFor(line.textLayout)
+                for (offset in run.layoutStart until run.layoutEnd) {
+                    assertEquals(line.textLayout.getBoundingBox(offset), painted.getBoundingBox(offset))
+                }
+            }
+            val all = raster(page, day)
+            val pixels = checkNotNull(ImageIO.read(all.inputStream()))
+            val atom = page.inlineBoxes.single().rect
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                if (pixels.getRGB(x, y) == 0xFFFFFF00.toInt()) {
+                    assertTrue(x + .5f in atom.left..atom.right && y + .5f in atom.top..atom.bottom,
+                        "原生占位不得在真实盒外重复画黄色背景")
+                }
+            }
+            val without = ReaderPage(page.spineIndex, page.chapterPath, page.viewportWidth, page.viewportHeight,
+                page.firstOffset, page.endOffset, page.sourceText, page.firstCfi, page.endCfi, page.lines, page.images,
+                page.backgrounds, page.textSlices.filter { slice -> page.tableLines.none { it.textLayout === slice.layout } }, page.borders)
+            val bare = raster(without, day)
+            assertTrue(!all.contentEquals(bare))
+            System.getProperty("b14.evidence")?.let { path ->
+                File(path).mkdirs()
+                File(path, "inline-content-day.png").writeBytes(all)
+                File(path, "inline-content-without-inner-text.png").writeBytes(bare)
+                File(path, "inline-content-night.png").writeBytes(raster(page, night))
+            }
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun `超高原子盒不拆正文且裁剪取消稳定页不改变最终来源`() {
+        val body = "<p>前</p><p><span class='atom' style='width:40px;height:300px'>甲乙丙丁戊己庚辛壬癸</span>后</p><p>尾</p>"
+        render(body, width = 112, height = 60) { chapter, pages, source, paginate ->
+            assertEquals(1, pages.sumOf { it.inlineBoxes.size })
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertTrue(pages.all { page -> page.boundsForRange(0, source.length).all { it.bottom <= 60f && it.top >= 0f } })
+            var checks = 0
+            assertFailsWith<CancellationException> { paginate({ if (++checks == 24) throw CancellationException("测试取消") }, null) }
+            val stable = mutableListOf<ReaderPage>()
+            val again = paginate({}, { batch, _ -> stable += batch })
+            assertEquals(pages.map { it.sourceText }, again.map { it.sourceText })
+            assertEquals(again.map { it.sourceText }, stable.map { it.sourceText })
+            assertEquals(ChapterTextCoordinates(chapter, prepareChapterStyles(chapter).root).text.length, source.length)
+        }
+    }
+
+    private fun assertLeafHits(chapter: EpubChapter, pages: List<ReaderPage>, source: String) {
+        val cfi = ChapterCfiIndex(chapter)
+        for (page in pages) for (line in page.lines + page.tableLines) for (run in line.sourceRuns) {
+            val text = line.textLayout.layoutInput.text.text
+            assertEquals(source.substring(run.firstOffset, run.endOffset), text.substring(run.layoutStart, run.layoutEnd))
+            for (offset in run.layoutStart until run.layoutEnd) {
+                if (text[offset].isLowSurrogate() || text[offset].isWhitespace()) continue
+                val global = run.firstOffset + offset - run.layoutStart
+                val visible = line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin).intersect(line.rect)
+                    .intersect(Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat()))
+                if (visible.isEmpty) continue
+                val bounds = page.boundsForRange(global, global + 1).single()
+                val hit = assertNotNull(page.hitTest(bounds.center, cfi))
+                assertEquals(global, hit.offset)
+                assertEquals(cfi.pointAt(run.domPath, run.domStart + offset - run.layoutStart), hit.cfi)
+                assertNotNull(cfi.resolve(assertNotNull(hit.cfi)))
+            }
+        }
+    }
+
+    private fun raster(page: ReaderPage, paint: ReaderPagePaint): ByteArray {
+        val surface = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight)
+        try {
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
+                drawRect(paint.palette.background)
+                drawReaderPage(page, paint)
+            }
+            return surface.makeImageSnapshot().use { image -> checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes } }
+        } finally { surface.close() }
+    }
+
+    private fun render(body: String, width: Int = 220, height: Int = 180, naturalReference: Boolean = false,
+        test: (EpubChapter, List<ReaderPage>, String, (() -> Unit, ((List<ReaderPage>, Boolean) -> Unit)?) -> List<ReaderPage>) -> Unit) {
+        val css = "html,body,p{margin:0;padding:0}body{font-size:16px;line-height:27.2px}" +
+            ".atom{display:inline-block;width:64px;padding:3px;border:2px solid blue;margin:0 4px;background:yellow}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null,
+                readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f), loadResource = book::readResource)
+            val bytes = syntheticTrueTypeFont()
+            val platform = desktopReaderFontPlatform(ApplicationFontSupply(listOf(400, 700).map { weight ->
+                ApplicationFontAsset("atomic-content-$weight.ttf", "builtin_song", weight, FontStyle.Normal,
+                    bytes.size.toLong(), bytes.toByteString().sha256().hex())
+            }) { bytes })
+            val resolver = platform.createResolver()
+            val fonts = platform.bookFonts(lazyOf(resolver))
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
+                val bitmap = ImageBitmap(13, 9)
+                val paginate = { cancel: () -> Unit, stable: ((List<ReaderPage>, Boolean) -> Unit)? ->
+                    paginateChapterWithCancellation(chapter, styled.root, width, height, measurer,
+                        fontFamilyFor = lease.resolve, trimTextEdges = true, checkCancellation = cancel,
+                        onStablePages = stable, imageFor = { bitmap })
+                }
+                val pages = if (naturalReference) paginateChapter(chapter, styled.root, width, height, measurer,
+                    fontFamilyFor = lease.resolve, trimTextEdges = false, imageFor = { bitmap }) else paginate({}, null)
+                test(chapter, pages, ChapterTextCoordinates(chapter, styled.root).text, paginate)
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+}

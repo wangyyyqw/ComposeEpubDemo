@@ -130,7 +130,15 @@ internal class ParagraphLayout(
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        val (measured, metrics) = measuredLines(paragraph, css, box)
+        return measureParagraph(paragraph, css, box, null)
+    }
+
+    /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
+    fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
+        measureParagraph(paragraph, css, box, ceil(box.width).toInt().coerceAtLeast(1))
+
+    private fun measureParagraph(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
+        val (measured, metrics) = measuredLines(paragraph, css, box, nativeWidth)
         val original = center(measured, css, box)
         checkCancellation()
         val justified = justification.apply(original, css, box.width, paragraph)
@@ -318,18 +326,18 @@ internal class ParagraphLayout(
         paragraph, css, box, VerticalParagraphLayout(measurer, checkCancellation),
     ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
 
-    private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): Pair<List<MeasuredLine>, TextLineMetrics> {
-        val result = layout(paragraph, css, box.width)
+    private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null): Pair<List<MeasuredLine>, TextLineMetrics> {
+        val result = layout(paragraph, css, box.width, nativeWidth)
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
         val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         return sources.lines(result, left) to metrics
     }
 
-    private fun layout(paragraph: InlineParagraph, css: CssStyle, width: Float): TextLayoutResult {
+    private fun layout(paragraph: InlineParagraph, css: CssStyle, width: Float, nativeWidth: Int?): TextLayoutResult {
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
-        val widthPixels = floor(width).toInt().coerceAtLeast(1)
+        val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
         checkCancellation()
         val result = measurer.measure(
             text = paragraph.text.relativeFontSizes(css.fontSize),
@@ -446,7 +454,7 @@ private class LineSources(
             firstOffset = offset,
             endOffset = endOffset,
             rect = layout.lineRect(index, left, checkCancellation, trimWhitespace = false,
-                usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()),
+                usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()).withContentBoxes(boxes, left),
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
@@ -482,25 +490,40 @@ private class LineSources(
             boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) })
     }
 
+    /** 纯原子段落的原生 visibleEnd 可能为零，外部行框仍须包含真实占位。 */
+    private fun Rect.withContentBoxes(boxes: List<Pair<InlineBox, Float>>, x: Float): Rect {
+        val content = boxes.filter { it.first.content != null }
+        if (content.isEmpty()) return this
+        val start = content.minOf { x + it.second }
+        val end = content.maxOf { x + it.second + it.first.outerWidth }
+        return copy(left = if (width > 0f) minOf(left, start) else start, right = maxOf(right, end))
+    }
+
     private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
         val text = runs.firstOrNull()
-        val objectMarker = markers.firstOrNull { it.isImageAnchor && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE) }
-        return objectMarker?.let(::imageAnchor) ?:
+        val objectMarker = markers.firstOrNull { it.isObjectAnchor(boxes) && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE) }
+        return objectMarker?.let { objectAnchor(it, boxes, false) } ?:
             text?.let { cfi.pointAt(it.domPath, it.domStart) } ?: boxes.firstOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
     private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
         val text = runs.lastOrNull()
-        val objectMarker = markers.lastOrNull { it.isImageAnchor && it.layoutOffset >= (text?.layoutEnd ?: 0) }
-        return objectMarker?.let(::imageAnchor) ?: text?.let { run ->
+        val objectMarker = markers.lastOrNull { it.isObjectAnchor(boxes) && it.layoutOffset >= (text?.layoutEnd ?: 0) }
+        return objectMarker?.let { objectAnchor(it, boxes, true) } ?: text?.let { run ->
             val alias = run.aliases.lastOrNull { it.layoutOffset == run.layoutEnd - 1 }
             if (alias != null) cfi.pointAt(alias.domPath, alias.domEnd) else cfi.pointAt(run.domPath, run.domEnd)
         } ?: boxes.lastOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
-    private fun imageAnchor(marker: ReaderSourceMarker): String? = marker.domPath?.let { cfi.pointAt(it) }
+    private fun objectAnchor(marker: ReaderSourceMarker, boxes: List<Pair<InlineBox, Float>>, end: Boolean): String? {
+        val lines = boxes.firstOrNull { it.first.layoutOffset == marker.layoutOffset }?.first?.content?.lines
+        return (if (end) lines?.lastOrNull()?.line?.endCfi else lines?.firstOrNull()?.line?.firstCfi)
+            ?: marker.domPath?.let { cfi.pointAt(it) }
+    }
 
-    private val ReaderSourceMarker.isImageAnchor get() = kind == ReaderSourceMarkerKind.Image && domPath != null
+    private fun ReaderSourceMarker.isObjectAnchor(boxes: List<Pair<InlineBox, Float>>): Boolean = domPath != null &&
+        (kind == ReaderSourceMarkerKind.Image || kind == ReaderSourceMarkerKind.InlineBox &&
+            boxes.any { it.first.layoutOffset == layoutOffset && it.first.content != null })
 
     private fun stylesInLine(start: Int, end: Int): List<AnnotatedString.Range<InlineStyle>> {
         val styles = paragraph.styles

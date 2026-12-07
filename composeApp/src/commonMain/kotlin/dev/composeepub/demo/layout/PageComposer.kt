@@ -471,18 +471,59 @@ internal class PageComposer(
         for (image in measured.images) draft.images += image.copy(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
-        for (placed in measured.boxes) {
-            val atomic = placed.box
-            val bounds = placed.rect.translate(imageDelta)
-            val anchor = atomic.domPath?.let { cfi.pointAt(it) }
-            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds)
-            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = groupId))
-            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = groupId))
-        }
+        placeInlineBoxes(measured.boxes, imageDelta, groupId)
         addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
+    }
+
+    private fun placeInlineBoxes(boxes: List<MeasuredInlineBox>, delta: Offset, groupId: Int?) {
+        for (placed in boxes) {
+            checkCancellation()
+            val atomic = placed.box
+            val bounds = placed.rect.translate(delta)
+            val anchor = atomic.domPath?.let { cfi.pointAt(it) }
+            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, groupId)
+            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = groupId))
+            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = groupId))
+            val content = atomic.content ?: continue
+            val contentGroup = content.clip?.let { clip ->
+                val id = nextPaintGroupId++
+                draft.floatPaintGroups += ReaderPaintGroup(id, groupId, 1f, draft.nextOrder(),
+                    contentClip = clip.translate(bounds.topLeft))
+                id
+            } ?: groupId
+            var top = bounds.top + content.top
+            for (line in content.lines) {
+                placeInlineContentLine(line, bounds.left + content.left, top, contentGroup)
+                top += line.box.height
+            }
+        }
+    }
+
+    /** 内部行只发布独立几何和绘制带；来源及正文流位置已由宿主的原子标记一次消费。 */
+    private fun placeInlineContentLine(measured: MeasuredLine, left: Float, top: Float, groupId: Int?) {
+        checkCancellation()
+        val line = measured.line
+        val delta = Offset(left, top + measured.box.ascent - line.baseline)
+        val origin = line.layoutOrigin + delta
+        val order = draft.nextOrder()
+        draft.tableLines += line.translated(delta).copy(
+            rect = Rect(line.rect.left + left, top, line.rect.right + left, top + measured.box.height),
+            paintGroupId = groupId, paintOrder = order,
+        )
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
+        for (ruby in measured.rubies) {
+            val point = ruby.origin + delta
+            draft.slices += ReaderTextSlice(ruby.layout, point, point.y, point.y + ruby.layout.size.height,
+                groupId, draft.nextOrder())
+        }
+        val imageDelta = Offset(origin.x, delta.y)
+        for (image in measured.images) draft.images += image.copy(
+            rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
+        )
+        placeInlineBoxes(measured.boxes, imageDelta, groupId)
     }
 
     /** 列共用一个纵向流片段；只有列带超宽或列长超高时才按本页余高重排。 */

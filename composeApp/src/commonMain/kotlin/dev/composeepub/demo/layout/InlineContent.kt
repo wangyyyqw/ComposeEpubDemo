@@ -149,7 +149,11 @@ private fun ReaderSourceRun.intersectForSlice(start: Int, end: Int): ReaderSourc
     )
 }
 
-internal class InlineContent(private val firstOffset: Int) {
+internal class InlineContent(private val firstOffset: Int,
+    private val atomicSources: Boolean = false,
+    private val precedingSource: Boolean = false,
+    private val leadingSourceSpace: Boolean = false,
+) {
     private val text = StringBuilder()
     private val sourceText = StringBuilder()
     private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
@@ -157,6 +161,9 @@ internal class InlineContent(private val firstOffset: Int) {
     private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
     private val images = mutableListOf<InlineImage>()
     val sourceOffset get() = firstOffset + sourceText.length
+    val hasPrecedingSource get() = sourceText.isNotEmpty() || precedingSource
+    val allowsLeadingSourceSpace get() = if (sourceText.isEmpty()) leadingSourceSpace else
+        sourceText.last() != '\n' && (sourceText.last() != ' ' || inlineBoxBoundary)
     private val boxes = mutableListOf<InlineBox>()
     private var hasSourceText = false
     private var pendingSpace: PendingSpace? = null
@@ -210,7 +217,7 @@ internal class InlineContent(private val firstOffset: Int) {
             val ch = if (c == '\r' || c == '\u000C') '\n' else c
             when {
                 ch == '\n' && (preserve || whiteSpace == CssWhiteSpace.PreLine) -> {
-                    pendingSpace = null
+                    if (atomicSources) emitSpace() else pendingSpace = null
                     marker('\n', style, path, start, end)
                 }
                 !preserve && (ch == ' ' || ch == '\t' || ch == '\n') -> {
@@ -242,29 +249,34 @@ internal class InlineContent(private val firstOffset: Int) {
         marker('\uFFFC', style.copy(isImage = true), path)
     }
 
-    fun addBox(box: InlineBox, style: InlineStyle) {
-        emitSpace()
+    fun addBox(box: InlineBox, style: InlineStyle, sourceBoundary: Boolean = true) {
+        if (sourceBoundary) emitSpace()
         val position = text.length
         boxes += box.copy(layoutOffset = position)
+        val start = sourceOffset
+        box.content?.paragraph?.let { paragraph ->
+            sourceText.append(paragraph.sourceText)
+            if (paragraph.sourceText.any { !it.isWhitespace() && it != '\uFFFC' }) hasSourceText = true
+        }
         sourceMarkers += ReaderSourceMarker(ReaderSourceMarkerKind.InlineBox, position,
-            sourceOffset, sourceOffset, box.domPath)
+            start, sourceOffset, box.domPath)
         // 真实排版对象的占位仅存在于布局串；原文与 CFI 不增加任何虚构码元。
         append('\uFFFC', style.copy(isImage = true), null, 0, 0)
     }
 
-    fun finish(): InlineParagraph {
+    fun finish(preserveObjectSources: Boolean = false): InlineParagraph {
         closeSpan()
         closePaint()
         val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
-        if (hasSourceText) return InlineParagraph(
+        if (hasSourceText || preserveObjectSources) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(), boxes.toList(),
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.toList())
+            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) })
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
@@ -272,7 +284,9 @@ internal class InlineContent(private val firstOffset: Int) {
         val layoutOffset = text.length
         val offset = sourceOffset
         // 段首的 br 只提供一个空行。来自文本节点的换行按原文保留。
-        if (path != null && (kind == ReaderSourceMarkerKind.Image || start != null || sourceText.isNotEmpty())) {
+        val consumesSource = if (atomicSources && kind == ReaderSourceMarkerKind.HardBreak) hasPrecedingSource
+            else kind == ReaderSourceMarkerKind.Image || start != null || sourceText.isNotEmpty()
+        if (path != null && consumesSource) {
             sourceText.append(ch)
         }
         sourceMarkers += ReaderSourceMarker(kind, layoutOffset, offset, sourceOffset, path, start, end)
@@ -280,7 +294,7 @@ internal class InlineContent(private val firstOffset: Int) {
     }
 
     private fun queueSpace(style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
-        if (isEmpty && !inlineBoxBoundary || text.lastOrNull() == '\n') return
+        if (isEmpty && !inlineBoxBoundary && !leadingSourceSpace || text.lastOrNull() == '\n') return
         val pending = pendingSpace ?: PendingSpace(style).also { pendingSpace = it }
         if (path == null) return
         val previous = pending.sources.lastOrNull()
@@ -294,6 +308,11 @@ internal class InlineContent(private val firstOffset: Int) {
     private fun emitSpace() {
         val pending = pendingSpace ?: return
         pendingSpace = null
+        // 内部排版去掉起点折叠空白，但宿主已有正文时仍保留其真实来源码元。
+        if (atomicSources && text.isEmpty()) {
+            if (leadingSourceSpace && pending.sources.isNotEmpty()) sourceText.append(' ')
+            return
+        }
         if (text.lastOrNull() == '\n' || text.lastOrNull() == ' ' && !inlineBoxBoundary) return
         val source = pending.sources.firstOrNull()
         append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0)
@@ -338,6 +357,22 @@ internal class InlineContent(private val firstOffset: Int) {
         if (paintStart < text.length) paintSpans += AnnotatedString.Range(paint, paintStart, text.length)
     }
 }
+
+/** 纯图片／纯空白段落沿用零长度章锚点，内部几何与真实图片元素 CFI 保留。 */
+private fun InlineBox.withObjectSources(offset: Int): InlineBox = copy(anchorOffset = offset,
+    content = content?.let { content ->
+        content.copy(paragraph = content.paragraph.copy(firstOffset = offset, sourceText = "", sourceRuns = emptyList(),
+            sourceMarkers = content.paragraph.sourceMarkers.map { it.copy(firstOffset = offset, endOffset = offset) },
+            images = content.paragraph.images.map { it.copy(anchorOffset = offset) },
+            boxes = content.paragraph.boxes.map { it.withObjectSources(offset) }),
+            lines = content.lines.map { measured ->
+                measured.copy(sourceText = "", line = measured.line.copy(firstOffset = offset, endOffset = offset,
+                    sourceRuns = emptyList(), sourceMarkers = measured.line.sourceMarkers.map {
+                        it.copy(firstOffset = offset, endOffset = offset)
+                    }), images = measured.images.map { it.copy(anchorOffset = offset) },
+                    boxes = measured.boxes.map { it.copy(box = it.box.withObjectSources(offset)) })
+            })
+    })
 
 private class RubyCapture(val start: Int) {
     val parts = mutableListOf<String>()

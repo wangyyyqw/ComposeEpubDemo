@@ -43,12 +43,16 @@ class TextDecorationPropagationTest {
             "<s>丁</s><span style='display:inline-block'>庚</span>戊</span>己</p><p>末</p>"
         fixture(body) { styled, pages ->
             assertTrue(styled.withId("none").style.textDecorationLines.isEmpty())
-            val rendered = pages.flatMap { it.lines }.flatMap { line ->
+            // 原子盒内部独立排版；按原文来源读取全部真实行，宿主对象占位不属于正文。
+            val rendered = pages.flatMap { it.lines + it.tableLines }.flatMap { line ->
                 val text = line.textLayout.layoutInput.text
-                (line.layoutStart until line.layoutEnd).map { offset ->
-                    text[offset].toString() to text.spanStyles.single { offset >= it.start && offset < it.end }.item.textDecoration
+                line.sourceRuns.flatMap { run ->
+                    (run.layoutStart until run.layoutEnd).map { offset ->
+                        (run.firstOffset + offset - run.layoutStart) to (text[offset].toString() to
+                            text.spanStyles.single { offset >= it.start && offset < it.end }.item.textDecoration)
+                    }
                 }
-            }
+            }.sortedBy { it.first }.map { it.second }
             assertEquals(listOf("甲", "乙", "丙", "丁", "庚", "戊", "己", "末"), rendered.map { it.first })
             assertEquals(listOf(null, TextDecoration.Underline, TextDecoration.Underline, both, null,
                 TextDecoration.Underline, null, null), rendered.map { it.second })
