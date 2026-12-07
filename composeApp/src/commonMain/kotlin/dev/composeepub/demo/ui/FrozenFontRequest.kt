@@ -17,8 +17,8 @@ internal class FrozenFontRequest(
     val sequence = listOfNotNull(primary) + fallback
 
     companion object {
-        private val defaultChain = listOf("builtin_song", "builtin_hei", "Noto Serif CJK SC", "Noto Sans CJK SC")
-        private val sansChain = listOf(
+        val defaultChain = listOf("builtin_song", "builtin_hei", "Noto Serif CJK SC", "Noto Sans CJK SC")
+        val sansChain = listOf(
             "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "builtin_hei",
         )
         private val aliases = buildMap {

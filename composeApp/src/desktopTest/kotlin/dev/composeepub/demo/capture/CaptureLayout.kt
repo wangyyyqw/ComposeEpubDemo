@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.TextUnit
@@ -15,6 +16,7 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderRuby
 import dev.composeepub.demo.layout.ReaderVerticalGlyph
 import dev.composeepub.demo.layout.ReaderVerticalRuby
+import dev.composeepub.demo.layout.translated
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.verticalPositionRect
 import java.util.Locale
@@ -25,10 +27,11 @@ internal fun captureChapter(
     paint: (ReaderPage, String) -> Unit,
 ): CaptureJson {
     val cfi = ChapterCfiIndex(chapter)
+    val sourceLines = pages.flatMap { it.lines + it.tableLines }.groupBy { it.textLayout }
     val records = pages.mapIndexed { index, page ->
         val name = String.format(Locale.ROOT, "s%03d-p%03d.png", chapter.spineIndex, index)
         paint(page, name)
-        capturePage(page, index, name, cfi)
+        capturePage(page, index, name, cfi, sourceLines)
     }
     val original = pages.joinToString("") { it.sourceText }
     return mapOf(
@@ -42,18 +45,23 @@ internal fun captureChapter(
     )
 }
 
-private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex): CaptureJson {
+private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex,
+    sourceLines: Map<TextLayoutResult, List<ReaderLine>>): CaptureJson {
     val images = page.images.groupBy { it.resourcePath }
+    val lines = capturePaintedLines(page, sourceLines)
     return mapOf(
         "index" to index,
         "startCfi" to page.firstCfi,
         "endCfi" to page.endCfi,
         "sourceRange" to listOf(page.firstOffset, page.endOffset),
-        "lines" to page.lines.map(::captureLine),
+        "lines" to lines.map(::captureLine),
         "objects" to page.images.map { image ->
             mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
                 "ref" to image.resourcePath, "rect" to image.rect.values())
-        } + page.rubies.map { captureRuby(it, page.lines[it.lineIndex], cfi) } + page.lines.flatMapIndexed { lineIndex, line ->
+        } + page.rubies.map { ruby ->
+            val line = page.lines[ruby.lineIndex]
+            captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi)
+        } + lines.flatMapIndexed { lineIndex, line ->
             line.verticalRubies.map { captureVerticalRuby(it, line, lineIndex, cfi) }
         },
         "images" to images.map { (path, placements) ->
@@ -62,6 +70,21 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
         "warnings" to page.imageWarnings(),
         "png" to png,
     )
+}
+
+/** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
+internal fun capturePaintedLines(page: ReaderPage, sourceLines: Map<TextLayoutResult, List<ReaderLine>>): List<ReaderLine> {
+    val lines = (page.lines + page.tableLines).toMutableList()
+    // 重复表头及跨页续格只有实际绘制 slice；用同一真实 TLR 的来源行平移，不能重造 CFI 或源区间。
+    for (slice in page.textSlices) for (source in sourceLines[slice.layout].orEmpty()) {
+        if (source.textLayout !== slice.layout) continue
+        val line = source.translated(slice.origin - source.layoutOrigin)
+        if (line.rect.bottom <= slice.top || line.rect.top >= slice.bottom) continue
+        if (lines.any { it.textLayout === line.textLayout && it.layoutOrigin == line.layoutOrigin &&
+            it.layoutStart == line.layoutStart && it.layoutEnd == line.layoutEnd }) continue
+        lines += line.copy(paintOrder = slice.paintOrder, paintGroupId = slice.paintGroupId)
+    }
+    return lines.sortedBy { it.paintOrder }
 }
 
 private fun ReaderPage.imageWarnings(): List<String> =

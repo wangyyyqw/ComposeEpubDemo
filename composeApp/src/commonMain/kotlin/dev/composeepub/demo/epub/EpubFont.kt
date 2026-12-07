@@ -9,8 +9,8 @@ import okio.FileSystem
 /** 字体清单项，包含规范包内路径及归一化的清单媒体类型。 */
 data class EpubFontRef(val path: String, val mediaType: String)
 
-/** 字体文件的包内路径、按文件结构识别的媒体类型，以及还原后的字节。 */
-data class EpubFont(val path: String, val mediaType: String, val bytes: ByteArray)
+/** 已读到的非空字体字节；媒体类型为空表示还原后结构损坏或无法识别，仍保留来源已选中的状态。 */
+data class EpubFont(val path: String, val mediaType: String?, val bytes: ByteArray)
 
 internal class EpubFonts(
     val refs: List<EpubFontRef>,
@@ -29,13 +29,13 @@ internal class EpubFonts(
         val scheme = protection[path]
         val key = scheme?.let { keys[it] ?: return null }
         val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_RESOURCE_BYTES) ?: return null
+        if (bytes.isEmpty()) return null
         if (scheme != null && key != null) {
             for (index in 0 until minOf(bytes.size, scheme.prefixSize)) {
                 bytes[index] = bytes[index] xor key[index % key.size]
             }
         }
-        val mediaType = bytes.detectEpubFontMediaType() ?: return null
-        return EpubFont(path, mediaType, bytes)
+        return EpubFont(path, bytes.detectEpubFontMediaType(), bytes)
     }
 }
 

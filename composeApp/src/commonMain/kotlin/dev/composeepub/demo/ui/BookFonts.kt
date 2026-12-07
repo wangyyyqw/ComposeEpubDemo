@@ -22,9 +22,10 @@ internal class ReaderFontPlatform(
     val createResolver: () -> FontFamily.Resolver,
     val buildChain: BookFontChainBuilder? = null,
     val applicationFonts: ApplicationFontSupply? = null,
+    val systemFont: BookSystemFontResolver? = null,
     private val createFont: (BookFontRequest) -> LoadedBookFont,
 ) {
-    fun bookFonts(resolver: Lazy<FontFamily.Resolver>) = BookFonts(applicationFonts, buildChain) { load(it, resolver.value) }
+    fun bookFonts(resolver: Lazy<FontFamily.Resolver>) = BookFonts(applicationFonts, buildChain, systemFont) { load(it, resolver.value) }
 
     fun load(request: BookFontRequest, resolver: FontFamily.Resolver): LoadedBookFont? {
         var candidate: LoadedBookFont? = null
@@ -40,7 +41,7 @@ internal class ReaderFontPlatform(
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            // 平台解码失败时继续尝试同一声明中的后续来源。
+            // 平台解码失败不算加载成功；是否终止已选中的 src 由章节能力路径决定。
         } finally {
             candidate?.release?.invoke()
         }
@@ -59,6 +60,7 @@ internal class BookFontChain(
     val systemFallback: String?,
     val styles: Set<Pair<FontWeight, FontStyle>>,
     val explicitFamilyCount: Int = families.size,
+    private val variantFaces: Map<Pair<FontWeight, FontStyle>, List<Font>>? = null,
 ) {
     var limitation: String? = null
         private set
@@ -73,6 +75,7 @@ internal class BookFontChain(
 
     /** local face 先参与声明的样式/字重选择，再展开其真实文件或固定系统族。 */
     fun facesFor(weight: FontWeight, style: FontStyle): List<Font> {
+        variantFaces?.let { return it[weight to style].orEmpty() }
         val selected = families.mapIndexedNotNull { index, faces ->
             val styled = faces.filter { it.style == style }.ifEmpty { faces }
             styled.minByOrNull { fontWeightOrder(it.weight.weight, weight.weight) }
@@ -93,6 +96,12 @@ internal class LocalBookFont(
 }
 
 internal typealias BookFontChainBuilder = (BookFontChain) -> FontFamily?
+
+internal class ResolvedBookSystemFont(val font: Font, val family: String)
+internal typealias BookSystemFontResolver = (String, FontWeight, FontStyle) -> ResolvedBookSystemFont?
+
+/** 冻结注册器保留首个非空来源的声明；原生解码失败不能改选同一 src 或同变体的早期声明。 */
+private class UnloadedBookFont(override val weight: FontWeight, override val style: FontStyle) : Font
 
 internal class BookFontRequest(val bytes: ByteArray, val weight: FontWeight, val style: FontStyle, val variable: Boolean) {
     val variations = if (variable) FontVariation.Settings(FontVariation.weight(weight.weight)) else FontVariation.Settings()
@@ -117,14 +126,15 @@ private data class RequestedFontFamily(
     val name: String, val domain: FontSourceDomain, val generic: FontFamily?, val implicit: Boolean = false,
 )
 
-private class FontSource(val loaded: LoadedBookFont?, val bytes: Long, var references: Int = 0)
+private class FontSource(val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, var references: Int = 0)
 
 internal class BookFonts(
     private val applicationFonts: ApplicationFontSupply? = null,
     private val buildChain: BookFontChainBuilder? = null,
+    private val systemFont: BookSystemFontResolver? = null,
     private val loadFont: (BookFontRequest) -> LoadedBookFont?,
 ) {
-    constructor(chain: BookFontChainBuilder?, load: (BookFontRequest) -> LoadedBookFont?) : this(null, chain, load)
+    constructor(chain: BookFontChainBuilder?, load: (BookFontRequest) -> LoadedBookFont?) : this(null, chain, null, load)
 
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
     private val legacySources = mutableSetOf<FontSourceKey>()
@@ -169,6 +179,7 @@ internal class BookFonts(
     private fun resolver(
         chapter: StyledChapter, record: (BookFontResolution) -> Unit = {}, resolve: (FontSourceKey) -> Font?,
     ): (List<String>) -> FontFamily? {
+        if (systemFont != null) return FrozenChapterFonts(chapter, record, resolve)::resolve
         if (chapter.fontFaces.isEmpty() && applicationFonts == null) return { null }
         val faces = chapter.fontFaces.groupBy { it.family.lowercase() }
         val applicationFaces = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
@@ -239,6 +250,76 @@ internal class BookFonts(
         return built ?: first
     }
 
+    /** macOS 完整能力路径；其他平台保留既有组链边界。 */
+    private inner class FrozenChapterFonts(
+        chapter: StyledChapter, private val record: (BookFontResolution) -> Unit,
+        private val acquire: (FontSourceKey) -> Font?,
+    ) {
+        private val book = chapter.fontFaces.groupBy { it.family.lowercase() }
+        private val application = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
+        private val styles = chapter.root.fontStyles()
+        private val weights = styles.mapTo(hashSetOf()) { it.first.weight }
+        private val families = mutableMapOf<Pair<String, FontSourceDomain>, List<Font>>()
+        private val resolved = mutableMapOf<List<String>, FontFamily?>()
+
+        private fun fonts(name: String, domain: FontSourceDomain): List<Font> = families.getOrPut(name.lowercase() to domain) {
+            (if (domain == FontSourceDomain.Book) book else application)[name.lowercase()]
+                ?.let { family(it, weights, domain, application, acquire) }.orEmpty()
+        }
+
+        fun resolve(names: List<String>): FontFamily? {
+            val key = names.map(String::lowercase)
+            if (key in resolved) return resolved[key]
+            val bookFaces = names.associateWith { fonts(it, FontSourceDomain.Book) }
+            val variants = styles.map { (weight, style) -> variant(names, bookFaces, weight, style) }
+            val chain = BookFontChain(emptyList(), null, styles,
+                variantFaces = variants.associate { it.first to it.second })
+            val result = checkNotNull(buildChain).invoke(chain)
+            val reports = variants.map { it.third }
+            record(BookFontResolution(names.toList(), reports.firstOrNull()?.requested.orEmpty(),
+                reports.flatMap { it.loaded }.distinct(), reports.flatMap { it.unresolved }.distinct(), emptyList(),
+                bookFaces.values.flatten().filterIsInstance<LocalBookFont>().map { it.selection }.distinct(),
+                chain.limitation, reports))
+            resolved[key] = result
+            return result
+        }
+
+        private fun variant(
+            names: List<String>, bookFaces: Map<String, List<Font>>, weight: FontWeight, style: FontStyle,
+        ): Triple<Pair<FontWeight, FontStyle>, List<Font>, BookFontVariantResolution> {
+            val selected = bookFaces.mapValues { (_, faces) -> faces.matching(weight, style) }
+            val nativeNames = names.map { name -> (selected[name] as? LocalBookFont)?.selection?.alias ?: name }
+            val registered = bookFaces.filterValues { it.isNotEmpty() }.keys
+                .filter { selected[it] !is LocalBookFont }.mapTo(hashSetOf(), String::lowercase)
+            val requested = FrozenFontRequest(nativeNames, registered).sequence
+            val actual = mutableListOf<Font>()
+            val loaded = mutableListOf<String>()
+            val missing = mutableListOf<String>()
+            val systems = mutableListOf<BookSystemFontResolution>()
+            requested.forEachIndexed { index, name ->
+                val declared = names.getOrNull(index)?.let(selected::get)
+                val font = resolveFace(declared, name, weight, style, systems)
+                if (font == null) missing += name else { actual += font; loaded += name }
+            }
+            return Triple(weight to style, actual, BookFontVariantResolution(weight.weight, style, requested, loaded, missing, systems))
+        }
+
+        private fun resolveFace(
+            declared: Font?, name: String, weight: FontWeight, style: FontStyle,
+            systems: MutableList<BookSystemFontResolution>,
+        ): Font? {
+            if (declared is UnloadedBookFont) return null
+            if (declared is LocalBookFont) {
+                if (!declared.selection.defaultCovered) return null
+                declared.fonts.matching(weight, style)?.let { return it }
+            } else if (declared != null) return declared
+            fonts(name, FontSourceDomain.Application).matching(weight, style)?.let { return it }
+            val system = checkNotNull(systemFont).invoke(name, weight, style)
+            systems += BookSystemFontResolution(name, system?.family)
+            return system?.font
+        }
+    }
+
     private fun family(
         faces: List<CssFontFace>, weights: Set<Int>, domain: FontSourceDomain,
         applicationFaces: Map<String, List<CssFontFace>>, resolve: (FontSourceKey) -> Font?,
@@ -265,11 +346,15 @@ internal class BookFonts(
         applicationFaces: Map<String, List<CssFontFace>>, resolve: (FontSourceKey) -> Font?,
     ): Font? {
         for (source in face.sources) when (source) {
-            is CssFontSource.Resource -> resolve(request.copy(path = source.path))?.let { return it }
+            is CssFontSource.Resource -> {
+                val key = request.copy(path = source.path)
+                resolve(key)?.let { return it }
+                if (systemFont != null && loaded[key]?.readable == true) return UnloadedBookFont(request.weight, request.style)
+            }
             is CssFontSource.Local -> {
                 val alias = FrozenFontRequest.localAlias(source.name) ?: continue
                 val sources = linkedMapOf<FontSourceKey, Font>()
-                if (alias == "builtin_song") for (asset in applicationFaces[alias].orEmpty()) {
+                if (alias == "builtin_song" || systemFont != null) for (asset in applicationFaces[alias].orEmpty()) {
                     val assetStyle = if (asset.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
                     for (resource in asset.sources.filterIsInstance<CssFontSource.Resource>()) {
                         val key = FontSourceKey(resource.path, FontWeight(asset.weight.first), assetStyle, false, FontSourceDomain.Application)
@@ -291,7 +376,7 @@ internal class BookFonts(
                 } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
                 val font = supported?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
-                FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong())
+                FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(), resource?.bytes?.isNotEmpty() == true)
             }
             source.references++
         }
@@ -324,6 +409,9 @@ private fun fontWeightOrder(candidate: Int, requested: Int): Int = when {
     requested < 400 && candidate <= requested || requested > 500 && candidate >= requested -> kotlin.math.abs(candidate - requested)
     else -> 1000 + kotlin.math.abs(candidate - requested)
 }
+
+private fun List<Font>.matching(weight: FontWeight, style: FontStyle): Font? =
+    filter { it.style == style }.ifEmpty { this }.minByOrNull { fontWeightOrder(it.weight.weight, weight.weight) }
 
 private val nativeBookFontTypes = setOf("font/otf", "font/ttf", "font/collection")
 

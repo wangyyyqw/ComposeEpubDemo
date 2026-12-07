@@ -1,4 +1,5 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+@file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 
 package dev.composeepub.demo.ui
 
@@ -16,18 +17,33 @@ import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.FontCache
 import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.text.platform.PlatformFont
+import androidx.compose.ui.text.platform.SystemFont
 import dev.composeepub.demo.layout.composeFamily
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontSlant
+import org.jetbrains.skia.FontWidth
 
 /** 组链与排版必须共用同一 Skia 字体集合，避免别名落回另一个 resolver 的系统字体。 */
 internal fun desktopReaderFontPlatform(applicationFonts: ApplicationFontSupply? = null): ReaderFontPlatform {
     val backend = DesktopBookFontBackend()
-    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::loadFont)
+    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont)
 }
 
 @Composable
-internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform = remember { desktopReaderFontPlatform() }
+internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform = remember {
+    val supply = if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) desktopApplicationFontSupply() else null
+    desktopReaderFontPlatform(supply)
+}
+
+/** 构建任务按固定清单打包；运行时继续校验许可和实际请求到的字节身份。 */
+internal fun desktopApplicationFontSupply(
+    loader: ClassLoader = DesktopBookFontBackend::class.java.classLoader,
+): ApplicationFontSupply {
+    fun read(path: String) = loader.getResourceAsStream("reader-fonts/$path")?.use { it.readBytes() }
+    val manifest = checkNotNull(read("manifest.tsv")) { "桌面正式字体清单缺失" }.decodeToString()
+    return applicationFontSupply(manifest, ::read)
+}
 
 /** Compose 1.9.3 的文件族只选一个 face；在平台边界为每个实际样式缓存完整 Skia 别名链。 */
 private class DesktopBookFontBackend {
@@ -39,11 +55,22 @@ private class DesktopBookFontBackend {
     )
 
     fun loadFont(request: BookFontRequest): LoadedBookFont {
-        // Compose 文件加载器会把解码失败替成系统字体；先验证真实字节，src 才能继续尝试下一来源。
+        // 拒绝 Compose 将损坏文件伪装成系统字体；公共冻结路径保留已选来源并终止该 src。
         Data.makeFromBytes(request.bytes).use { data ->
             checkNotNull(FontMgr.default.makeFromData(data)) { "Skia 无法解码书内字体" }.close()
         }
         return request.inMemory(::Font)
+    }
+
+    fun systemFont(name: String, weight: FontWeight, style: FontStyle): ResolvedBookSystemFont? {
+        val requested = org.jetbrains.skia.FontStyle(weight.weight, FontWidth.NORMAL,
+            if (style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT)
+        val matched = FontMgr.default.matchFamilyStyle(name, requested) ?: return null
+        return matched.use {
+            val font = SystemFont(name, weight, style)
+            val registered = fonts.load(font)
+            ResolvedBookSystemFont(font, checkNotNull(registered.typeface).familyName)
+        }
     }
 
     fun buildChain(chain: BookFontChain): FontFamily? {
@@ -56,11 +83,13 @@ private class DesktopBookFontBackend {
                 } else listOf(fonts.load(font as PlatformFont))
             }
             val tail = chain.systemFallback?.let { fonts.loadPlatformTypes(listOf(it).composeFamily(), weight, style) }
-            val aliases = (selected + listOfNotNull(tail)).flatMap { it.aliases }.distinct()
-            if (aliases.isEmpty()) return chain.reject("桌面字体链没有可注册的字体来源")
+            val registered = (selected + listOfNotNull(tail)).ifEmpty {
+                listOf(fonts.loadPlatformTypes(FontFamily.Default, weight, style))
+            }
+            val aliases = registered.flatMap { it.aliases }.distinct()
             val face = DesktopChainFont(weight, style)
             // 原生集合本就保留已注册字体到 resolver 释放；链也随该 resolver 存活，不能被 16 项 LRU 淘汰成首族。
-            typefaces.put(face, loader, FontLoadResult(selected.firstOrNull()?.typeface ?: tail?.typeface, aliases), forever = true)
+            typefaces.put(face, loader, FontLoadResult(registered.first().typeface, aliases), forever = true)
             face
         }
         return faces.takeIf { it.isNotEmpty() }?.let(::FontFamily)

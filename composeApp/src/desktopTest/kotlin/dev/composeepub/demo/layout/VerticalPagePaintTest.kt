@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -27,6 +28,32 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class VerticalPagePaintTest {
+    @Test
+    fun `末片靠右平移后注音原点仍将红色像素绘入基文右侧字格`() {
+        val body = "<p>甲乙丙丁戊己庚辛<ruby>山<rt>H</rt></ruby>水</p>"
+        val css = "html,body,p {margin:0;padding:0} p {font-family:monospace;font-size:16px;line-height:24px;" +
+            "writing-mode:vertical-rl;height:32px;margin-left:10px;margin-right:10px} rt {font-size:12px;color:red}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 100, 100, measurer, trimTextEdges = false)
+            assertEquals(2, pages.size)
+            assertEquals("甲乙丙丁戊己庚辛山水", pages.joinToString("") { it.sourceText })
+            val page = pages.last()
+            val line = page.lines.single()
+            assertEquals(Rect(66f, 0f, 90f, 32f), line.rect)
+            val ruby = line.verticalRubies.single().glyphs.single()
+            assertEquals(Rect(84f, 2f, 96f, 14f), ruby.rect)
+            val pixels = raster(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
+            val ink = pixels.indices.filter { pixels[it] == Color.Red.toArgb() }
+            assertTrue(ink.isNotEmpty(), "注音必须产生真实红色字形像素")
+            val bounds = Rect(ink.minOf { it % 100 }.toFloat(), ink.minOf { it / 100 }.toFloat(),
+                ink.maxOf { it % 100 } + 1f, ink.maxOf { it / 100 } + 1f)
+            assertTrue(bounds.left >= ruby.rect.left - .5f && bounds.right <= ruby.rect.right + .5f)
+            assertTrue(bounds.top >= ruby.rect.top - .5f && bounds.bottom <= ruby.rect.bottom + .5f)
+        }
+    }
+
     @Test
     fun `主题真实重测正立侧躺合并数字及竖排注音且不回写页几何来源`() {
         val body = "<p>甲AB<span style='text-combine-upright:digits'>1234</span>" +

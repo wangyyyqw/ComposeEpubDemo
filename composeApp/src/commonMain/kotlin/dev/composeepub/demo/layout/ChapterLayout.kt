@@ -286,6 +286,13 @@ private class ChapterFlow(
 
     private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
+        // 冻结竖排从 body 构流；html 只提供继承样式，不再叠加一层页面内缩。
+        if (node.tag == "html" && node.sourcePath?.isEmpty() == true && style.writingMode != CssWritingMode.HorizontalTb) {
+            val flow = BlockContent(node, parent)
+            node.children.forEach { flow.visit(it, node, null) }
+            flow.flush()
+            return
+        }
         if (style.float != CssFloat.None && node.isImage()) {
             val image = images.resolve(node, parent)
             if (image.size.width > 0f && image.size.height > 0f) {

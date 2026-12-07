@@ -454,14 +454,14 @@ internal class PageComposer(
         checkCancellation()
         advanceLeading()
         if (draft.hasContent && flowTop(false) + cloneBottom(emptyList()) >= height) writePage()
-        var layout = verticalLayout(measured, box, specifiedHeight, endings)
+        var layout = verticalLayout(measured, specifiedHeight, endings)
         if (layout.chunks.isEmpty()) return
         if (draft.hasContent && flowTop(false) + layout.extent + tailExtent(layout.extent, endings) +
             cloneBottom(endings) > height + fitPolicy.tolerance
         ) {
             writePage()
             if (!trimTextEdges) clearMargin()
-            layout = verticalLayout(measured, box, specifiedHeight, endings)
+            layout = verticalLayout(measured, specifiedHeight, endings)
         }
         for ((index, chunk) in layout.chunks.withIndex()) {
             checkCancellation()
@@ -472,20 +472,20 @@ internal class PageComposer(
     }
 
     private fun verticalLayout(
-        measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>,
+        measured: MeasuredVerticalParagraph, specifiedHeight: Float?, endings: List<PreparedBox>,
     ): VerticalPageLayout {
         val tail = endings.sumOf { it.insetBottom.toDouble() }.toFloat() + cloneBottom(endings)
         val available = (height - flowTop(false) - tail).coerceAtLeast(1f)
         val initial = measured.initialColumns
         val initialHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
         val split = initialHeight > available + fitPolicy.tolerance ||
-            initial.sumOf { it.line.rect.width.toDouble() } > box.width + fitPolicy.tolerance
+            initial.sumOf { it.line.rect.width.toDouble() } > width + fitPolicy.tolerance
         val columns = if (split) measured.measure(available) else initial
         if (columns.isEmpty()) return VerticalPageLayout(emptyList(), 0f, split)
         val longest = columns.maxOf { it.line.rect.height }
         // 固定引擎重排列只推进真实最长列；作者高度已用于选列长，不再成为额外补白。
         val extent = if (split) minOf(available, longest) else maxOf(longest, specifiedHeight ?: 0f)
-        return VerticalPageLayout(if (split) verticalChunks(columns, box.width) else listOf(columns), extent, split)
+        return VerticalPageLayout(if (split) verticalChunks(columns, width.toFloat()) else listOf(columns), extent, split)
     }
 
     private fun verticalChunks(columns: List<MeasuredLine>, maxWidth: Float): List<List<MeasuredLine>> = buildList {
@@ -505,13 +505,17 @@ internal class PageComposer(
     }
 
     private fun placeVerticalChunk(columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>) {
-        val (top) = place(LineBox(0f, layout.extent), endings, omitLeading = layout.split)
+        val (top) = place(LineBox(0f, layout.extent, trimMargin = trimTextEdges), endings, omitLeading = layout.split)
+        val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
+        val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
+            (box.width - bandWidth).coerceAtLeast(0f)
+        } else 0f
         var cursor = 0f
         for (measured in columns) {
             checkCancellation()
             val line = measured.line
             val x = if (line.writingMode == CssWritingMode.VerticalRl)
-                box.left + box.width - cursor - line.rect.width else box.left + cursor
+                bandLeft + bandWidth - cursor - line.rect.width else bandLeft + cursor
             val delta = Offset(x, top)
             val groupId = currentPaintGroupId()
             val order = draft.nextOrder()

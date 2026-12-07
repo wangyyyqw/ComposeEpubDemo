@@ -29,7 +29,10 @@ internal class MeasuredVerticalParagraph(
     val firstOffset get() = paragraph.firstOffset
     val endOffset get() = firstOffset + sourceText.length
     val writingMode get() = style.writingMode
-    val initialColumns: List<MeasuredLine> = measure(box.height)
+    // 冻结入口初排列长使用内容宽；只有分页确认溢出后才以页内可用高重排。
+    val initialColumns: List<MeasuredLine> = vertical.apply(
+        paragraph, style, measureLines((style.height?.let { box.height } ?: box.width).coerceAtLeast(1f)),
+    )
 
     fun measure(availableHeight: Float): List<MeasuredLine> {
         val declaredHeight = style.height?.let { box.height }

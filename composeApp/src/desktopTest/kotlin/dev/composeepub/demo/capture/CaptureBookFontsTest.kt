@@ -16,12 +16,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.jetbrains.skia.FontMgr
 import org.junit.Assume.assumeTrue
 
 class CaptureBookFontsTest {
     @Test
-    fun `桌面采集实际解码书内字体并在损坏来源后续试且章节退出释放来源`() {
+    fun `冻结首个非空损坏src终止选择而非改读下一字体且章节退出释放来源`() {
         val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")
         assumeTrue("真实采集字体验证需设置 COMPOSE_EPUB_CAPTURE_FONTS", directory != null)
         val root = File(checkNotNull(directory))
@@ -39,18 +38,15 @@ class CaptureBookFontsTest {
                 }) { resolve ->
                     val family = assertNotNull(resolve(listOf("书内黑", "serif")))
                     val actual = fonts.resolver.resolve(family, FontWeight.Normal, FontStyle.Normal, FontSynthesis.None).value as FontLoadResult
-                    checkNotNull(FontMgr.default.makeFromFile(File(root, "SourceHanSansSC-Bold.otf").absolutePath)).use { expected ->
-                        assertEquals(expected.familyName, assertNotNull(actual.typeface).familyName,
-                            "采集须实际使用书内黑体而非默认宋体")
-                        assertTrue(actual.typeface!!.isBold, "书内来源应为粗体文件")
-                    }
+                    assertTrue(assertNotNull(actual.typeface).familyName.contains("Serif"), "损坏首来源后由追加宋体补字")
                     val request = fonts.requests.values.single()
                     assertEquals("production-desktop-application-supply", request["mode"])
-                    assertEquals("书内黑", (request["loadedFamilies"] as List<*>).first())
+                    assertEquals("builtin_song", (request["loadedFamilies"] as List<*>).first())
+                    assertTrue("书内黑" in request["unresolved"] as List<*>, "原生解码失败不能伪装已加载")
                     assertNull(request["chainLimitation"])
                 }
             }
-            assertEquals(listOf("broken.otf", "book.otf", "broken.otf", "book.otf"), reads,
+            assertEquals(listOf("broken.otf", "broken.otf"), reads,
                 "退出章节后必须释放 lease，下次章节重新取得来源")
         } finally { fonts.close() }
     }

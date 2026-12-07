@@ -68,7 +68,16 @@ internal data class BookFontResolution(
     val declared: List<String>, val requested: List<String>, val loaded: List<String>,
     val unresolved: List<String>, val unattempted: List<String>,
     val locals: List<BookFontLocalResolution> = emptyList(), val chainLimitation: String? = null,
+    val variants: List<BookFontVariantResolution> = emptyList(),
 )
+
+/** 主族及追加链可能随 local face 的字重样式变化；汇总字段不能代替逐变体执行记录。 */
+internal data class BookFontVariantResolution(
+    val weight: Int, val style: FontStyle, val requested: List<String>, val loaded: List<String>,
+    val unresolved: List<String>, val systems: List<BookSystemFontResolution>,
+)
+
+internal data class BookSystemFontResolution(val requested: String, val resolved: String?)
 
 /** 书内声明身份与真实应用字节来源分开；命中 local 不等于实际绘制 glyph。 */
 internal data class BookFontLocalResolution(

@@ -79,6 +79,10 @@ val prepareReaderFontAssets by tasks.registering {
     }
 }
 
+if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) {
+    kotlin.sourceSets.getByName("desktopMain").resources.srcDir(prepareReaderFontAssets)
+}
+
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(prepareReaderFontAssets)
 }

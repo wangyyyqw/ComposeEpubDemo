@@ -333,6 +333,7 @@ class VerticalParagraphLayoutTest {
 
     private class Fixture(val layout: ParagraphLayout, val paragraph: InlineParagraph, val css: CssStyle, val box: FlowBox) {
         val vertical = layout.vertical(paragraph, css, box)
-        fun horizontalLines() = layout.measure(paragraph, css, box.copy(width = box.height))
+        // 冻结初排只在作者声明 height 时使用列高，否则横排参考与竖排共用内容宽。
+        fun horizontalLines() = layout.measure(paragraph, css, box.copy(width = if (css.height != null) box.height else box.width))
     }
 }

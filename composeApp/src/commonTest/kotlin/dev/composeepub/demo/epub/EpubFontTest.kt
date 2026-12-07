@@ -55,7 +55,7 @@ class EpubFontTest {
     }
 
     @Test
-    fun unusableFontsFallThroughAndChaptersRemainReadable() {
+    fun `正式字体读取区分非空损坏与不可读取并保留保护和格式边界`() {
         val original = syntheticTrueTypeFont()
         val entries = fontBook(
             listOf(
@@ -66,6 +66,7 @@ class EpubFontTest {
                 FontEntry("truncated.ttf", "font/ttf", original.copyOf(160)),
                 FontEntry("invalid.ttf", "font/ttf", "坏字体".encodeToByteArray()),
                 FontEntry("missing.ttf", "font/ttf", null),
+                FontEntry("empty.ttf", "font/ttf", byteArrayOf()),
                 FontEntry("unknown.pfb", "font/x-type1", original),
             ),
             identifier = "urn:demo:another-book",
@@ -73,9 +74,16 @@ class EpubFontTest {
         withEpubBook(entries) { book ->
             assertEquals("html", book.loadChapter(0).root.tag)
             assertContentEquals(original, book.readFont("OPS/Fonts/plain.ttf")?.bytes)
-            for (name in listOf("drm.ttf", "wrong-key.ttf", "invalid-uuid.ttf", "truncated.ttf", "invalid.ttf", "missing.ttf", "unknown.pfb")) {
+            for (name in listOf("drm.ttf", "invalid-uuid.ttf", "missing.ttf", "empty.ttf", "unknown.pfb")) {
                 assertNull(book.readFont("OPS/Fonts/$name"), name)
             }
+            for (name in listOf("wrong-key.ttf", "truncated.ttf", "invalid.ttf")) {
+                val font = assertNotNull(book.readFont("OPS/Fonts/$name"), name)
+                assertNull(font.mediaType, name)
+                assertEquals("OPS/Fonts/$name", font.path)
+            }
+            assertContentEquals(original.copyOf(160), book.readFont("OPS/Fonts/truncated.ttf")?.bytes)
+            assertContentEquals("坏字体".encodeToByteArray(), book.readFont("OPS/Fonts/invalid.ttf")?.bytes)
             assertNull(book.readFont("https://example.org/plain.ttf"))
             book.close()
             assertFailsWith<IllegalStateException> { book.readFont("OPS/Fonts/plain.ttf") }

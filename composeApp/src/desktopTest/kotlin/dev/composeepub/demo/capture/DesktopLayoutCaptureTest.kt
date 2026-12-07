@@ -29,6 +29,7 @@ import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.FrozenFontRequest
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
 import java.security.MessageDigest
@@ -209,8 +210,8 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
         "justifyUnspecifiedProse" to viewport.readerStyle.justifyUnspecifiedProse,
     ),
     "fonts" to fonts,
-    "defaultFallback" to listOf("builtin_song", "builtin_hei", "platform"),
-    "sansFallback" to listOf("builtin_hei", "platform"),
+    "defaultFallback" to FrozenFontRequest.defaultChain,
+    "sansFallback" to FrozenFontRequest.sansChain,
     "paperArgb" to 0xffffffffL,
 )
 
@@ -246,6 +247,11 @@ internal class CaptureFonts(directory: File) {
                     "declared" to names, "requested" to request.requested, "loadedFamilies" to request.loaded,
                     "unresolved" to request.unresolved, "unattempted" to request.unattempted,
                     "chainLimitation" to request.chainLimitation,
+                    "variants" to request.variants.map { variant -> mapOf(
+                        "weight" to variant.weight, "style" to if (variant.style == FontStyle.Italic) "italic" else "normal",
+                        "requested" to variant.requested, "loadedFamilies" to variant.loaded, "unresolved" to variant.unresolved,
+                        "systemFamilies" to variant.systems.map { mapOf("requested" to it.requested, "resolved" to it.resolved) },
+                    ) },
                     "mode" to "production-desktop-application-supply", "supply" to "m0-four-sourcehan-files",
                     "glyphVerdict" to "unsupported",
                 )

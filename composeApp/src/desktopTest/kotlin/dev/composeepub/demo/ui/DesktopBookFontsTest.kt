@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssFontFace
+import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
@@ -27,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Surface
@@ -71,18 +73,17 @@ class DesktopBookFontsTest {
     }
 
     @Test
-    fun `单书内族后serif和monospace按各自真实generic补字`() {
+    fun `冻结generic不截断其后显式书内族且缺字按顺序补字`() {
         val fixture = DesktopFontFixture(frozenFonts())
         val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)
         try {
-            val text = fixture.distinguishableGenericText()
-            for ((name, reference) in listOf("serif" to FontFamily.Serif, "monospace" to FontFamily.Monospace)) {
-                val family = assertNotNull(lease.resolve(listOf("书宋", name)))
-                for ((weight, style) in desktopFontStyles) {
-                    assertContentEquals(fixture.paint(reference, text, weight, style), fixture.paint(family, text, weight, style),
-                        "书内族缺字应使用真实 $name / $weight / $style")
-                }
+            val family = assertNotNull(lease.resolve(listOf("书宋", "monospace", "书黑")))
+            for ((weight, style) in desktopFontStyles) {
+                fixture.assertPaint(family, "书宋", "甲", weight, style)
+                fixture.assertPaint(family, "书黑", "炷", weight, style)
             }
+            assertTrue("书黑" in lease.resolutions.single().loaded)
+            assertTrue(lease.resolutions.single().variants.all { "monospace" in it.unresolved })
         } finally { lease.close(); fixture.fonts.close() }
     }
 
@@ -101,19 +102,128 @@ class DesktopBookFontsTest {
             assertTrue(lease.sourceBytes.keys.any { it.domain == FontSourceDomain.Application })
         } finally { lease.close(); fixture.fonts.close() }
     }
+
+    @Test
+    fun `默认和黑体完整请求按真实系统字体记录可用及缺失族`() {
+        val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
+        val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)
+        try {
+            for (names in listOf(emptyList(), listOf("sans-serif"), listOf("Definitely Missing Face", "Heiti SC"))) {
+                val family = assertNotNull(lease.resolve(names))
+                val result = lease.resolutions.last()
+                assertTrue(result.variants.all { it.requested == FrozenFontRequest(names).sequence })
+                if (names == listOf("sans-serif")) {
+                    fixture.assertPaint(family, "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
+                    for (variant in result.variants) {
+                        for (name in listOf("PingFang SC", "Heiti SC", "Microsoft YaHei")) {
+                            assertEquals(systemFamily(name), variant.systems.single { it.requested == name }.resolved, name)
+                        }
+                    }
+                } else if (names.isEmpty()) {
+                    fixture.assertPaint(family, "书宋", "甲", FontWeight.Normal, FontStyle.Normal)
+                    fixture.assertPaint(family, "书黑", "炷", FontWeight.Normal, FontStyle.Normal)
+                } else {
+                    assertFalse("Definitely Missing Face" in result.loaded)
+                    assertTrue(result.variants.all { "Definitely Missing Face" in it.unresolved })
+                    if (systemFamily(names.last()) != null) fixture.assertSystemPaint(family, names.last(), "甲")
+                    else {
+                        assertTrue(result.variants.all { names.last() in it.unresolved })
+                        fixture.assertPaint(family, "书宋", "甲", FontWeight.Normal, FontStyle.Normal)
+                    }
+                }
+            }
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
+    fun `正式供应未注册黑体时sans链首个真实可用系统族实际绘制`() {
+        val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true, applicationBlack = false)
+        val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)
+        try {
+            val family = assertNotNull(lease.resolve(listOf("sans-serif")))
+            val first = FrozenFontRequest.sansChain.firstOrNull { systemFamily(it) != null }
+            if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) assertEquals("PingFang SC", first)
+            if (first != null) fixture.assertSystemPaint(family, first, "甲")
+            assertTrue(lease.resolutions.single().variants.all { it.loaded.firstOrNull() == first && "builtin_hei" in it.unresolved })
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
+    fun `混合URL和local的主族及尾链按每个真实字重样式选择`() {
+        val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
+        val chapter = fixture.chapter.copy(fontFaces = fixture.chapter.fontFaces + listOf(
+            CssFontFace("混合", listOf(CssFontSource.Resource("SourceHanSerifSC-Regular.otf"))),
+            CssFontFace("混合", listOf(CssFontSource.Local("黑体")), 700..700),
+            CssFontFace("混合", listOf(CssFontSource.Local("宋体")), style = CssFontFaceStyle.Italic),
+        ))
+        val lease = fixture.fonts.chapterLease(chapter, fixture::read)
+        try {
+            val family = assertNotNull(lease.resolve(listOf("混合")))
+            for ((weight, style) in desktopFontStyles) {
+                val black = style == FontStyle.Normal && weight.weight > 400
+                fixture.assertPaint(family, if (black) "书黑" else "书宋", "甲", weight, style)
+                val report = lease.resolutions.single().variants.single { it.weight == weight.weight && it.style == style }
+                val expected = if (black) FrozenFontRequest(listOf("sans-serif")).sequence
+                    else if (style == FontStyle.Italic) FrozenFontRequest(listOf("serif")).sequence
+                    else FrozenFontRequest(listOf("混合"), setOf("混合")).sequence
+                assertEquals(expected, report.requested)
+            }
+            assertTrue(lease.resolutions.single().locals.any { it.alias == "builtin_hei" && it.sources.isNotEmpty() })
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
+    fun `正式classpath清单许可及两款Moyu字节身份可读并用于默认章节lease`() {
+        assumeTrue("正式Moyu资产验收仅适用于macOS", System.getProperty("os.name").startsWith("Mac", ignoreCase = true))
+        val supply = desktopApplicationFontSupply()
+        assertEquals(setOf("builtin_song"), supply.faces.mapTo(hashSetOf()) { it.family })
+        val platform = desktopReaderFontPlatform(supply)
+        val resolver = platform.createResolver()
+        val fonts = platform.bookFonts(lazyOf(resolver))
+        val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), emptyList())
+        val lease = fonts.chapterLease(chapter) { error("默认应用字体不能读取EPUB") }
+        try {
+            assertNotNull(lease.resolve(emptyList()))
+            val expected = listOf("MoyuSerif-Regular.otf", "MoyuSerif-Bold.otf")
+            for (name in expected) assertNotNull(supply.readFont(name), name)
+            assertEquals(expected.toSet(), lease.sourceBytes.keys.mapTo(hashSetOf()) { it.path })
+            assertTrue(lease.sourceBytes.keys.all { it.domain == FontSourceDomain.Application })
+        } finally { lease.close(); fonts.close() }
+        assertTrue(lease.sourceBytes.isEmpty())
+    }
+
+    @Test
+    fun `未知local继续URL而已知黑和楷终止src且保留各自覆盖语义`() {
+        val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
+        val faces = listOf("未知" to "Definitely Missing Local", "黑" to "黑体", "楷" to "楷体").map { (name, local) ->
+            CssFontFace(name, listOf(CssFontSource.Local(local), CssFontSource.Resource("SourceHanSansSC-Regular.otf")))
+        }
+        val reads = mutableListOf<String>()
+        val lease = fixture.fonts.chapterLease(fixture.chapter.copy(fontFaces = faces)) { path -> reads += path; fixture.read(path) }
+        try {
+            for (name in listOf("黑", "楷")) {
+                val family = assertNotNull(lease.resolve(listOf(name)))
+                fixture.assertPaint(family, if (name == "黑") "书黑" else "书宋", "甲", FontWeight.Normal, FontStyle.Normal)
+                assertTrue(reads.isEmpty(), "冻结已知local立即终止src")
+            }
+            fixture.assertPaint(assertNotNull(lease.resolve(listOf("未知"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
+            assertEquals(listOf("SourceHanSansSC-Regular.otf"), reads)
+            assertTrue(lease.resolutions.first { it.declared == listOf("楷") }.variants.all { "builtin_kai" in it.unresolved })
+        } finally { lease.close(); fixture.fonts.close() }
+    }
 }
 
 private val desktopFontStyles = listOf(400, 523, 700).flatMap { weight ->
     listOf(FontStyle.Normal, FontStyle.Italic).map { FontWeight(weight) to it }
 }
 
-private class DesktopFontFixture(directory: File, withApplicationFonts: Boolean = false) {
+private class DesktopFontFixture(directory: File, withApplicationFonts: Boolean = false, applicationBlack: Boolean = true) {
     private val files = listOf("书宋" to "SourceHanSerifSC", "书黑" to "SourceHanSansSC").flatMap { (family, stem) ->
         listOf(FontWeight.Normal to "Regular", FontWeight.Bold to "Bold").map { (weight, face) ->
             Triple(family, weight, File(directory, "$stem-$face.otf"))
         }
     }
-    private val supply = if (!withApplicationFonts) null else ApplicationFontSupply(files.map { (family, weight, file) ->
+    private val supply = if (!withApplicationFonts) null else ApplicationFontSupply(files.filter { applicationBlack || it.first == "书宋" }.map { (family, weight, file) ->
         ApplicationFontAsset(file.name, if (family == "书宋") "builtin_song" else "builtin_hei", weight.weight,
             FontStyle.Normal, file.length(), file.readBytes().desktopFontSha256())
     }) { path -> files.firstOrNull { it.third.name == path }?.third?.readBytes() }
@@ -152,16 +262,13 @@ private class DesktopFontFixture(directory: File, withApplicationFonts: Boolean 
         println("真实字体像素一致：$text / $expected / ${weight.weight} / $style / ${actual.desktopFontSha256()}")
     }
 
-    fun distinguishableGenericText(): String {
-        val missing = listOf("é", "ñ", "ø", "æ", "ß", "Ω", "Ж", "€", "−", "∑").filter { text ->
-            files.filter { it.first == "书宋" }.all { (_, _, file) ->
-                checkNotNull(FontMgr.default.makeFromFile(file.absolutePath)).use { it.getUTF32Glyph(text[0].code) == 0.toShort() }
-            }
+    fun assertSystemPaint(family: FontFamily, name: String, text: String) {
+        val native = checkNotNull(FontMgr.default.matchFamilyStyle(name, org.jetbrains.skia.FontStyle.NORMAL))
+        native.use {
+            val expected = FontFamily(androidx.compose.ui.text.platform.Typeface(it, "系统参考:$name"))
+            assertContentEquals(paint(expected, text, FontWeight.Normal, FontStyle.Normal),
+                paint(family, text, FontWeight.Normal, FontStyle.Normal), "须真实绘制 $name")
         }
-        return assertNotNull(missing.firstOrNull { text ->
-            !paint(FontFamily.Serif, text, FontWeight.Normal, FontStyle.Normal)
-                .contentEquals(paint(FontFamily.Monospace, text, FontWeight.Normal, FontStyle.Normal))
-        }, "必须找到书内字体缺字且两种系统族的像素可区分的实际字符")
     }
 
     fun paint(family: FontFamily, text: String, weight: FontWeight, style: FontStyle): ByteArray {
@@ -195,3 +302,6 @@ private fun frozenFonts(): File {
 
 private fun ByteArray.desktopFontSha256(): String = MessageDigest.getInstance("SHA-256").digest(this)
     .joinToString("") { "%02x".format(it) }
+
+private fun systemFamily(name: String): String? =
+    FontMgr.default.matchFamilyStyle(name, org.jetbrains.skia.FontStyle.NORMAL)?.use { it.familyName }

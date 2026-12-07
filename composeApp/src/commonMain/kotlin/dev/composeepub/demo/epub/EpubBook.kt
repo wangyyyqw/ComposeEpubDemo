@@ -136,7 +136,7 @@ class EpubBook private constructor(
         return EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation), uncompressedBytes)
     }
 
-    /** 按规范包内路径读取字体。缺失、不可读、格式损坏或受不支持加密保护时返回空值。 */
+    /** 缺失、不可读、空字节或保护无法还原时返回空值；非空损坏字体保留字节且媒体类型为空。 */
     fun readFont(path: String): EpubFont? {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val entry = normalizeEpubPath(path) ?: return null
