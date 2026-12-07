@@ -513,6 +513,7 @@ private class ChapterFlow(
         private val atomicOffset: Int? = null, private val precedingSource: Boolean = false,
         private val leadingSourceSpace: Boolean = false) {
         private var content: InlineContent? = null
+        private var rubyDepth = 0
         private var firstParagraph = true
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
@@ -563,6 +564,8 @@ private class ChapterFlow(
         }
 
         fun takeParagraph(): InlineParagraph? {
+            // 块后代先收口当前片段；后段在新原文起点重开，不把注音带过块边界。
+            repeat(rubyDepth) { content?.closeRuby() }
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish(preserveObjectSources = atomicOffset != null)
             content = null
             return paragraph
@@ -648,10 +651,11 @@ private class ChapterFlow(
                     span(style, background), style.rubyPosition, style.rubyAlign, style.direction,
                 ))
                 "ruby" -> {
-                    val capture = inline()
-                    capture.openRuby()
+                    inline().openRuby()
+                    rubyDepth++
                     visitChildren(node, background, inlineDepth)
-                    capture.closeRuby()
+                    inline().closeRuby()
+                    rubyDepth--
                 }
                 else -> return false
             }
@@ -667,7 +671,10 @@ private class ChapterFlow(
             paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
         private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
-            atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace).also { content = it }
+            atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace).also {
+            repeat(rubyDepth) { _ -> it.openRuby() }
+            content = it
+        }
     }
 
     private fun measureInlineContent(node: StyledElement, containing: FlowBox,
