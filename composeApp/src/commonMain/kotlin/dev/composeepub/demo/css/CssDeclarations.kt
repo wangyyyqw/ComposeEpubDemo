@@ -149,6 +149,8 @@ private fun expandPlainDeclaration(
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
     if (longhand != null) {
+        // 冻结宽高比只接受 inherit/initial/unset，revert 仍作为无效声明丢弃。
+        if (longhand == AspectRatio && keyword == CssKeyword.Revert) return emptyList()
         if (longhand == BoxDecorationBreak || longhand == WebkitBoxDecorationBreak) {
             // 固定引擎仅解析 inherit/initial/unset；revert 在这两个独立键中仍为普通值。
             val parsed = when (lower) {
@@ -268,6 +270,7 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
+    AspectRatio -> cssAspectRatio(lower)
     MixBlendMode -> cssMixBlendMode(lower)
     ClipPath -> if (lower == "none") CssKeyword.None else cssClipPath(value)
     Transform -> cssTransforms(value)

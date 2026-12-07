@@ -247,11 +247,13 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
     internal val paintGroupId: Int? = null,
     internal val paintOrder: Int = 0,
-    /** 整页 cover 时整张原图的浮点绘制框；绘制仍由页面视口裁切。 */
+    /** 实际内容绘制框；普通块图与整页 cover 均与布局框分离，绘制由页面视口裁切。 */
     internal val drawRect: Rect? = null,
     /** 资源缺失时是否绘制阅读器占位色。整页背景图可关闭以保留空白页。 */
     val drawMissingPlaceholder: Boolean = true,
-)
+) {
+    val contentRect: Rect get() = drawRect ?: rect
+}
 
 internal data class ReaderBackground(
     val color: Color?,
@@ -623,14 +625,14 @@ private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint:
 }
 
 private fun DrawScope.drawReaderImage(image: ReaderImage, palette: ReaderPaintPalette?) {
-    val rect = image.rect
+    val rect = image.contentRect
     val bitmap = image.bitmap
     if (bitmap == null) {
         if (image.drawMissingPlaceholder) {
             drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
         }
     } else {
-        val drawRect = image.drawRect ?: rect
+        val drawRect = rect
         withTransform({
             translate(drawRect.left, drawRect.top)
             scale(drawRect.width / bitmap.width, drawRect.height / bitmap.height, pivot = Offset.Zero)

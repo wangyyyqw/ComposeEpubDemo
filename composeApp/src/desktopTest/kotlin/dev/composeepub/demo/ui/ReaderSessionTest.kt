@@ -121,11 +121,11 @@ class ReaderSessionTest {
         val viewport = IntSize(200, 150)
         reader.setViewport(viewport, measurer)
         val legacy = awaitPage(reader)
-        assertEquals(18f, legacy.images.single().rect.width)
+        assertEquals(18f, legacy.images.single().contentRect.width)
         assertEquals(16.sp, legacy.lines.first().textLayout.layoutInput.style.fontSize)
         reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 17f))
         val first = awaitPage(reader)
-        assertEquals(16f, first.images.single().rect.width)
+        assertEquals(16f, first.images.single().contentRect.width)
         assertEquals(17.sp, first.lines.first().textLayout.layoutInput.style.fontSize)
         val cfi = reader.currentCfi
         val version = reader.navigationVersion

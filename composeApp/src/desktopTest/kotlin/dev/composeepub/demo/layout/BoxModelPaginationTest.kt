@@ -155,7 +155,7 @@ class BoxModelPaginationTest {
         val image = EpubElement("img", mapOf("src" to "picture.png", "width" to "400", "height" to "300"), emptyList())
         val chapter = chapter(css, image, paragraph("After"))
         val page = pages(chapter).single()
-        val rect = page.images.single().rect
+        val rect = page.images.single().contentRect
         assertEquals(15f, rect.left)
         assertEquals(15f, rect.top)
         assertEquals(Size(160f, 60f), rect.size)
@@ -166,7 +166,7 @@ class BoxModelPaginationTest {
         val natural = EpubElement("img", mapOf("src" to "picture.png"), emptyList())
         val large = chapter("img { display: block; width: 500px; padding: 10px; border: 5px solid red }", natural)
         val fitted = pages(large, 200) { ImageBitmap(400, 200) }.single()
-        assertEquals(Size(270f, 135f), fitted.images.single().rect.size)
+        assertEquals(Size(270f, 135f), fitted.images.single().contentRect.size)
         assertEquals(Size(300f, 165f), fitted.borders.single().rect.size)
     }
 

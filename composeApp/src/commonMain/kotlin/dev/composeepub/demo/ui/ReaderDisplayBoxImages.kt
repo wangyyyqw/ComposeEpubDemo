@@ -104,7 +104,7 @@ internal class ReaderDisplayBoxImages(
         for (page in pages) for (image in page.images) {
             context.ensureActive()
             val source = sources[image.resourcePath] ?: continue
-            val width = image.rect.width
+            val width = image.contentRect.width
             if (!width.isFinite() || width <= 0f) continue
             val target = ceil(width.toDouble() * ratio).coerceIn(1.0, source.intrinsicSize.width.toDouble()).toInt()
             targets[source.key] = maxOf(targets[source.key] ?: 0, target)
@@ -117,7 +117,7 @@ internal class ReaderDisplayBoxImages(
         val images = page.images.map { image ->
             context.ensureActive()
             val source = sources[image.resourcePath]
-            if (source == null || source.key !in bitmaps || image.rect.width <= 0f || !image.rect.width.isFinite()) image
+            if (source == null || source.key !in bitmaps || image.contentRect.width <= 0f || !image.contentRect.width.isFinite()) image
             else image.copy(bitmap = bitmaps[source.key]).also { changed = true }
         }
         return if (changed) page.withImages(images) else page

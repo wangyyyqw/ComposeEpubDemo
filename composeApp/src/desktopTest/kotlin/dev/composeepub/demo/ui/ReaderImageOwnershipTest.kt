@@ -281,9 +281,9 @@ class ReaderImageOwnershipTest {
                         val image = pages.flatMap { it.images }.single()
                         assertNotSame(first, assertNotNull(image.bitmap))
                         val page = pages.single { image in it.images }
-                        val secondPixel = paintDisplayBoxPage(page).getRGB(image.rect.center.x.toInt(), image.rect.center.y.toInt())
+                        val secondPixel = paintDisplayBoxPage(page).getRGB(image.contentRect.center.x.toInt(), image.contentRect.center.y.toInt())
                         val old = firstPages.flatMap { it.images }.single()
-                        val firstPixel = paintDisplayBoxPage(firstPages.single { old in it.images }).getRGB(old.rect.center.x.toInt(), old.rect.center.y.toInt())
+                        val firstPixel = paintDisplayBoxPage(firstPages.single { old in it.images }).getRGB(old.contentRect.center.x.toInt(), old.contentRect.center.y.toInt())
                         assertEquals(0xffc93333.toInt(), secondPixel)
                         assertNotEquals(firstPixel, secondPixel)
                         assertEquals(1, resources.imageUsage.bitmapCount, "旧书仍活跃，两书域也不得混用")

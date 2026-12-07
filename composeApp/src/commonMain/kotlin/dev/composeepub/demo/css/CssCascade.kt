@@ -249,6 +249,7 @@ internal class CssStyleComputer(
             listStyleString = listType().text,
             listStylePosition = computed(ListStylePosition, inherited.listStylePosition, CssListStylePosition.Outside),
             listStyleImage = computed(ListStyleImage, inherited.listStyleImage, null),
+            aspectRatio = computed(AspectRatio, inherited.aspectRatio, null),
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content, customProperties)

@@ -40,7 +40,7 @@ class ChapterPageIndexTest {
         assertEquals(0, index.pageForPoint(first))
         assertEquals(1, index.pageForCfi(assertNotNull(cfi.pointAt(second.sourcePath))))
         val one = assertNotNull(cfi.rangeAt(first, second))
-        assertEquals(listOf(ChapterPageBounds(0, listOf(pages[0].images.single().rect))), index.boundsForCfiRange(one))
+        assertEquals(listOf(ChapterPageBounds(0, listOf(pages[0].images.single().contentRect))), index.boundsForCfiRange(one))
         val both = assertNotNull(cfi.rangeAt(first, end))
         assertEquals(pages.indices.toList(), index.boundsForCfiRange(both).map { it.pageIndex })
         assertEquals(0, index.pageForCfi(both))
@@ -48,7 +48,7 @@ class ChapterPageIndexTest {
         for ((pageIndex, page) in pages.withIndex()) {
             assertEquals(page.images.single().cfi, index.cfiForPage(pageIndex))
             assertEquals(pageIndex, index.pageForCfi(assertNotNull(index.cfiForPage(pageIndex))))
-            val hit = assertNotNull(index.hitTest(pageIndex, page.images.single().rect.center))
+            val hit = assertNotNull(index.hitTest(pageIndex, page.images.single().contentRect.center))
             assertEquals(pageIndex, index.pageForCfi(assertNotNull(hit.cfi)))
             // 旧整数区间仍是半开字符范围，不把零长度块图伪装成一个字符。
             assertTrue(page.boundsForRange(0, 1).isEmpty())

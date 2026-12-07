@@ -315,7 +315,7 @@ class RetainedDecorationPaginationTest {
                 assertEquals(hit.point, index.resolve(assertNotNull(hit.cfi)))
             }
             for (picture in page.images) {
-                assertEquals(picture.cfi, assertNotNull(page.hitTest(picture.rect.center, index)).cfi)
+                assertEquals(picture.cfi, assertNotNull(page.hitTest(picture.contentRect.center, index)).cfi)
             }
         }
         return Result(pages, usage)

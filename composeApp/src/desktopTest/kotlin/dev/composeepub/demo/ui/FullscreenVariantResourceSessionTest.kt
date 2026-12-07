@@ -355,8 +355,8 @@ class FullscreenVariantResourceSessionTest {
             val old = resources.prepare(chapter.path, styled) { book.readResource(it) }
             val legacy = paginateChapter(chapter, styled.root, 100, 200, measurer, imageFor = old::get)
             val legacyImage = legacy.flatMap { it.images }.single()
-            assertEquals(3f, legacyImage.rect.width)
-            assertEquals(2f, legacyImage.rect.height)
+            assertEquals(3f, legacyImage.contentRect.width)
+            assertEquals(2f, legacyImage.contentRect.height)
             // 独立完整解码原图，经旧公开入口建立几何基线，不消费待验证的元数据。
             val baseline = paginateChapter(chapter, styled.root, 100, 200, measurer) { path ->
                 book.readResource(path)?.let(::decode)
@@ -381,8 +381,8 @@ class FullscreenVariantResourceSessionTest {
                 assertEquals(before.images.map { it.copy(bitmap = null) }, after.images.map { it.copy(bitmap = null) })
             }
             val image = current.flatMap { it.images }.single()
-            assertEquals(12f, image.rect.width)
-            assertEquals(8f, image.rect.height)
+            assertEquals(12f, image.contentRect.width)
+            assertEquals(8f, image.contentRect.height)
             val thumbnail = assertNotNull(image.bitmap)
             assertEquals(IntSize(3, 2), IntSize(thumbnail.width, thumbnail.height))
             assertEquals(legacyImage.domPath, image.domPath)

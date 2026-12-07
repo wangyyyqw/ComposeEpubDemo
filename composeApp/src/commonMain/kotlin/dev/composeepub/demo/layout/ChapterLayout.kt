@@ -356,7 +356,10 @@ private class ChapterFlow(
             } else if (table != null) {
                 prepared.table(table, activeBox.content)
             } else if (image != null) {
-                prepared.image(node, image, activeBox.content)
+                val layoutWidth = if (style.position == CssPosition.Absolute || style.position == CssPosition.Fixed) {
+                    image.size.width
+                } else viewportWidth.toFloat()
+                prepared.image(node, image, activeBox.content, layoutWidth)
             } else {
                 val flow = BlockContent(node, activeBox.content)
                 node.children.forEach { child -> flow.visit(child, node, null) }
@@ -502,9 +505,9 @@ private class ChapterFlow(
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox) {
         private var content: InlineContent? = null
         private var firstParagraph = true
-        private val imageOnly = if (block.style.writingMode == CssWritingMode.HorizontalTb) {
-            block.onlyFlowImage(checkCancellation)
-        } else null
+        private val blockImages = if (block.style.writingMode == CssWritingMode.HorizontalTb) {
+            block.standaloneFlowImages(checkCancellation)
+        } else emptySet()
 
         fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
             checkCancellation()
@@ -585,7 +588,7 @@ private class ChapterFlow(
                 else previousDecorations + style.textDecorationLines
             val background = style.backgroundColor ?: inheritedBackground
             when {
-                node === imageOnly -> {
+                node in blockImages -> {
                     flush()
                     block(node, box)
                 }
@@ -674,6 +677,25 @@ private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledEl
         }
     }
     return image
+}
+
+/** 块兄弟之间的独立图片不生成字体行盒；正文行内图仍保留在同一段落中。 */
+private fun StyledElement.standaloneFlowImages(checkCancellation: () -> Unit): Set<StyledElement> {
+    onlyFlowImage(checkCancellation)?.let { return setOf(it) }
+    if (source != StyledElementSource.Document || style.position != CssPosition.Static ||
+        style.whiteSpace !in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)) return emptySet()
+    val result = mutableSetOf<StyledElement>()
+    for (child in children) {
+        checkCancellation()
+        when (child) {
+            is StyledText -> if (child.text.any { it !in " \t\r\n\u000c" }) return emptySet()
+            is StyledElement -> {
+                if (child.style.display == CssDisplay.None || child.flowRole(0) != FlowRole.Inline) continue
+                result += child.onlyFlowImage(checkCancellation) ?: return emptySet()
+            }
+        }
+    }
+    return result
 }
 
 private fun StyledElement.supportsBasicTextFloat(): Boolean {

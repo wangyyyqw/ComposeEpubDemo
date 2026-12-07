@@ -152,8 +152,8 @@ class ReaderImageResourcesTest {
                 assertSame(placed[0].bitmap, placed[1].bitmap)
                 assertTrue(placed.all { it.bitmap?.width == 2 && it.bitmap?.height == 1 })
                 val first = placed.first()
-                assertEquals(2f, first.rect.width / first.rect.height)
-                assertEquals(0xffef2319.toInt(), paint(pages.first()).getRGB(first.rect.center.x.toInt(), first.rect.center.y.toInt()))
+                assertEquals(2f, first.contentRect.width / first.contentRect.height)
+                assertEquals(0xffef2319.toInt(), paint(pages.first()).getRGB(first.contentRect.center.x.toInt(), first.contentRect.center.y.toInt()))
                 resources.close()
             }
         }

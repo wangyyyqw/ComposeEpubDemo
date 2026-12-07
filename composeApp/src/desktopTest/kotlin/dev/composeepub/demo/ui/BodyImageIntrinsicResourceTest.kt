@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,9 +11,12 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ChapterImages
+import dev.composeepub.demo.layout.FlowBox
 import dev.composeepub.demo.layout.FullscreenImageVariant
 import dev.composeepub.demo.layout.ReaderImage
 import dev.composeepub.demo.layout.ReaderPage
@@ -64,7 +68,7 @@ class BodyImageIntrinsicResourceTest {
         assertBodyGeometry(originalBodyPages(book, viewport), actual)
         val page = actual.single { it.images.isNotEmpty() }
         val image = page.images.single()
-        assertEquals(Size(120f, 80f), image.rect.size)
+        assertEquals(Size(120f, 80f), image.contentRect.size)
         val legacy = legacyBodyPages(book, prepared, viewport)
         assertBodyGeometry(thumbnailBodyPages(book, viewport), legacy)
         assertTrue(page.lines.last().rect.top > legacy.single().lines.last().rect.top)
@@ -86,9 +90,21 @@ class BodyImageIntrinsicResourceTest {
         for ((attributes, size) in cases) {
             bodyFixture(bodyEntries("<p>前文</p><img src='picture.png' $attributes/><p>后文</p>")) { book, resources ->
                 val viewport = IntSize(180, 250)
-                val pages = bodyPages(book, prepareBody(book, resources, viewport), viewport)
+                val prepared = prepareBody(book, resources, viewport)
+                val chapter = book.loadChapter(0)
+                val root = prepareChapterStyles(chapter).root
+                val node = generateSequence(listOf(root)) { nodes ->
+                    nodes.flatMap { it.children.filterIsInstance<StyledElement>() }.takeIf { it.isNotEmpty() }
+                }.flatten().single { it.tag == "img" }
+                val resolved = ChapterImages(chapter.path, viewport.height.toFloat(), prepared.bitmaps::get) {
+                    prepared.metadata[it]?.intrinsicSize
+                }.resolve(node, FlowBox(0f, viewport.width.toFloat(), viewport.height.toFloat(), false))
+                assertEquals(size, resolved.size)
+                val pages = bodyPages(book, prepared, viewport)
                 assertBodyGeometry(originalBodyPages(book, viewport), pages)
-                assertEquals(size, pages.flatMap { it.images }.single().rect.size)
+                val image = pages.flatMap { it.images }.single()
+                // 解析尺寸逐位精确；页内矩形按原尺寸构造，避免端点相减引入第二次舍入。
+                assertEquals(Rect(image.contentRect.topLeft, size), image.contentRect)
             }
         }
         val content = "<p>前文</p><div style='width:90px;padding:5px;border:2px solid'><img src='picture.png'/></div><p>后文</p>"
@@ -168,7 +184,7 @@ class BodyImageIntrinsicResourceTest {
             val page = bodyPages(book, prepared, viewport).single()
             val image = page.images.single()
             assertNull(image.bitmap)
-            assertEquals(Size(120f, 80f), image.rect.size)
+            assertEquals(Size(120f, 80f), image.contentRect.size)
             assertTrue(image.drawMissingPlaceholder)
             assertTrue(page.sourceText.contains("前文") && page.sourceText.contains("后文"))
             assertNotEquals(0xffffffff.toInt(), bodyPixel(paintBody(page), image, .5f))
@@ -190,7 +206,7 @@ class BodyImageIntrinsicResourceTest {
             assertSame(prepared.bitmaps[key], prepared.bitmaps["OPS/Images/原 图.PNG"])
             val pages = bodyPages(book, prepared, viewport)
             assertBodyGeometry(originalBodyPages(book, viewport), pages)
-            assertEquals(Size(120f, 80f), pages.flatMap { it.images }.single().rect.size)
+            assertEquals(Size(120f, 80f), pages.flatMap { it.images }.single().contentRect.size)
         }
     }
 
@@ -292,7 +308,7 @@ class BodyImageIntrinsicResourceTest {
                 assertTrue(reader.isCfiOnCurrentPage(cfi))
                 val page = assertNotNull(reader.currentPage)
                 val image = page.images.single { it.cfi == cfi }
-                assertEquals(Size(90f, 60f), image.rect.size)
+                assertEquals(Size(90f, 60f), image.contentRect.size)
                 assertEquals(IntSize(31, 21), image.bitmap?.let { IntSize(it.width, it.height) })
                 assertBodyCfi(book, page, image)
                 assertEquals(0xff386641.toInt(), bodyPixel(paintBody(page), image, .25f))
@@ -400,7 +416,7 @@ private fun assertBodyGeometry(expected: List<ReaderPage>, actual: List<ReaderPa
 private fun assertBodyCfi(book: EpubBook, page: ReaderPage, image: ReaderImage) {
     val index = ChapterCfiIndex(book.loadChapter(0))
     assertEquals(DocumentPoint(assertNotNull(image.domPath), null), index.resolve(assertNotNull(image.cfi)))
-    assertEquals(image.cfi, page.hitTest(image.rect.center, index)?.cfi)
+    assertEquals(image.cfi, page.hitTest(image.contentRect.center, index)?.cfi)
 }
 
 private suspend fun awaitBodyChapter(reader: ReaderSession): List<ReaderPage> = withTimeout(3_000) {
@@ -458,7 +474,7 @@ private fun paintBody(page: ReaderPage): BufferedImage = Surface.makeRasterN32Pr
 }
 
 private fun bodyPixel(pixels: BufferedImage, image: ReaderImage, xFraction: Float): Int =
-    pixels.getRGB((image.rect.left + image.rect.width * xFraction).toInt(), image.rect.center.y.toInt())
+    pixels.getRGB((image.contentRect.left + image.contentRect.width * xFraction).toInt(), image.contentRect.center.y.toInt())
 
 private fun assertBodyPixels(expected: List<ReaderPage>, actual: List<ReaderPage>) {
     for ((before, after) in expected.zip(actual)) {

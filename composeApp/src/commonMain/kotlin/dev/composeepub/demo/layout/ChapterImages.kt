@@ -42,7 +42,7 @@ internal class ChapterImages(
         val intrinsicSize = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
         if (intrinsicSize == null && bitmap == null) return ResolvedImage(path, null, missingSize(style, containingBox))
         val naturalSize = intrinsicSize ?: checkNotNull(bitmap).let { IntSize(it.width, it.height) }
-        val ratio = naturalSize.width.toFloat() / naturalSize.height
+        val ratio = style.aspectRatio ?: (naturalSize.width.toFloat() / naturalSize.height)
         val naturalWidth = naturalSize.width.toFloat()
         val declaredHeight = style.height?.let { style.resolveBoxHeight(containingBox.width, 0f, containingBox.height) }
         val autoWidth = declaredHeight?.times(ratio) ?: naturalWidth
@@ -63,9 +63,15 @@ internal class ChapterImages(
         val heightLimit = minOf(viewportHeight, style.maxHeight?.resolve(viewportHeight) ?: viewportHeight).coerceAtLeast(0f)
         val declaredWidth = style.width?.let { style.resolveBoxWidth(box.width) }?.coerceAtMost(widthLimit)
         val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, viewportHeight) }?.coerceAtMost(heightLimit)
-        val width = declaredWidth ?: widthLimit
+        val ratio = style.aspectRatio
+        val width = (declaredWidth ?: if (declaredHeight != null && ratio != null) declaredHeight * ratio else widthLimit)
+            .coerceAtMost(widthLimit)
         // 冻结无声明时为页高的六成；只有一边声明时，缺边不假定正方形。
-        val height = declaredHeight ?: if (declaredWidth == null) heightLimit * .6f else minOf(width * .75f, heightLimit)
+        val height = declaredHeight ?: when {
+            ratio != null -> minOf(width / ratio, heightLimit)
+            declaredWidth == null -> heightLimit * .6f
+            else -> minOf(width * .75f, heightLimit)
+        }
         val inset = style.padding.left.resolve(box.width) + style.padding.right.resolve(box.width) + style.border.horizontal
         val margins = style.margin.left.resolve(box.width) + style.margin.right.resolve(box.width)
         val available = (box.width - inset - margins).coerceAtLeast(0f)

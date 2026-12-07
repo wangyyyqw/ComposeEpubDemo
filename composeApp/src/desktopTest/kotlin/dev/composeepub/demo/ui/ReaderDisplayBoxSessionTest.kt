@@ -53,15 +53,15 @@ class ReaderDisplayBoxSessionTest {
             assertEquals(listOf(121), targets.toList())
             assertEquals(IntSize(121, 81), IntSize(bitmap.width, bitmap.height))
             assertEquals(0, originals.get(), "可靠头的纯正文不得先完整解码")
-            assertEquals(60.25f, image.rect.width)
+            assertEquals(60.25f, image.contentRect.width)
             assertDisplayBoxGeometry(referenceDisplayBoxPages(book, measurer, viewport), pages)
             val cfi = ChapterCfiIndex(book.loadChapter(0))
             assertEquals(DocumentPoint(assertNotNull(image.domPath), null), cfi.resolve(assertNotNull(image.cfi)))
             val page = pages.single { image in it.images }
             assertSame(bitmap, page.images.single().bitmap)
             val pixels = paintDisplayBoxPage(page)
-            assertEquals(0xff386641.toInt(), pixels.getRGB((image.rect.left + image.rect.width / 4).toInt(), image.rect.center.y.toInt()))
-            assertEquals(0xff7353a5.toInt(), pixels.getRGB((image.rect.left + image.rect.width * 3 / 4).toInt(), image.rect.center.y.toInt()))
+            assertEquals(0xff386641.toInt(), pixels.getRGB((image.contentRect.left + image.contentRect.width / 4).toInt(), image.contentRect.center.y.toInt()))
+            assertEquals(0xff7353a5.toInt(), pixels.getRGB((image.contentRect.left + image.contentRect.width * 3 / 4).toInt(), image.contentRect.center.y.toInt()))
         }
     }
 
@@ -97,8 +97,8 @@ class ReaderDisplayBoxSessionTest {
         reader.setViewport(viewport, measurer, devicePixelRatio = .5f)
         val pages = awaitDisplayBoxChapter(reader)
         val image = displayBoxImages(pages).single()
-        assertEquals(120f, image.rect.width)
-        assertEquals(80f, image.rect.height)
+        assertEquals(120f, image.contentRect.width)
+        assertEquals(80f, image.contentRect.height)
         assertEquals(IntSize(60, 40), image.bitmap?.let { IntSize(it.width, it.height) })
         assertDisplayBoxGeometry(referenceDisplayBoxPages(book, measurer, viewport), pages)
     }
@@ -116,14 +116,14 @@ class ReaderDisplayBoxSessionTest {
             reader.setViewport(IntSize(200, 220), measurer)
             val images = displayBoxImages(awaitDisplayBoxChapter(reader))
             assertEquals(listOf(40, 120), targets.toList())
-            val small = images.single { it.rect.width == 40f }
+            val small = images.single { it.contentRect.width == 40f }
             assertEquals(40, assertNotNull(small.bitmap).width)
-            assertSame(small.bitmap, images.single { it.rect.width == 20f }.bitmap)
-            val large = images.filter { it.rect.width == 120f }
+            assertSame(small.bitmap, images.single { it.contentRect.width == 20f }.bitmap)
+            val large = images.filter { it.contentRect.width == 120f }
             assertEquals(2, large.size)
             assertEquals(120, assertNotNull(large.first().bitmap).width)
             assertSame(large.first().bitmap, large.last().bitmap)
-            assertSame(large.first().bitmap, images.single { it.rect.width == 80f }.bitmap)
+            assertSame(large.first().bitmap, images.single { it.contentRect.width == 80f }.bitmap)
             assertNotSame(small.bitmap, large.first().bitmap)
             assertEquals(5, images.map { it.cfi }.distinct().size)
         }
@@ -194,7 +194,7 @@ class ReaderDisplayBoxSessionTest {
                 reader.setViewport(IntSize(160, 250), measurer, devicePixelRatio = 2f)
                 val newest = displayBoxImages(awaitDisplayBoxChapter(reader)).single()
                 assertEquals(1L, release.count, "新准备完成时旧解码仍被阻塞，证明不占worker")
-                assertEquals(80f, newest.rect.width)
+                assertEquals(80f, newest.contentRect.width)
                 assertEquals(160, assertNotNull(newest.bitmap).width)
                 assertEquals(cfi, reader.currentCfi)
                 assertTrue(reader.isCfiOnCurrentPage(cfi))
@@ -228,8 +228,8 @@ class ReaderDisplayBoxSessionTest {
                 else {
                     assertEquals(listOf(60), targets.toList())
                     assertNull(image.bitmap)
-                    assertEquals(120f, image.rect.width)
-                    assertEquals(80f, image.rect.height)
+                    assertEquals(120f, image.contentRect.width)
+                    assertEquals(80f, image.contentRect.height)
                 }
             }
         }
@@ -245,7 +245,7 @@ class ReaderDisplayBoxSessionTest {
             reader.setViewport(IntSize(200, 250), measurer, devicePixelRatio = 2f)
             val image = displayBoxImages(awaitDisplayBoxChapter(reader)).single()
             assertEquals(0, calls.get())
-            assertEquals(30f, image.rect.width)
+            assertEquals(30f, image.contentRect.width)
             assertEquals(120, assertNotNull(image.bitmap).width)
         }
     }
@@ -272,7 +272,7 @@ class ReaderDisplayBoxSessionTest {
                 val image = displayBoxImages(awaitDisplayBoxChapter(reader)).single()
                 assertEquals(0, calls.get())
                 assertEquals(1, requests.get())
-                assertEquals(30f, image.rect.width)
+                assertEquals(30f, image.contentRect.width)
                 assertEquals(120, assertNotNull(image.bitmap).width)
             }
         } finally { server.stop(0) }

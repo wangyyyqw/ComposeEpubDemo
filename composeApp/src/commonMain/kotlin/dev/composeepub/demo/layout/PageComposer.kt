@@ -550,7 +550,7 @@ internal class PageComposer(
         draft.bottomTrim = 0f
     }
 
-    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, endings: List<PreparedBox>) {
+    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
         checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
         val (top) = place(LineBox(0f, image.size.height), endings)
@@ -566,9 +566,12 @@ internal class PageComposer(
         }
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
+        val contentRect = Rect(Offset(x, top), image.size)
+        val layoutRect = Rect(x, top, x + layoutWidth, top + image.size.height)
         draft.images += ReaderImage(
-            offset, path, anchor, image.path, Rect(Offset(x, top), image.size), image.bitmap,
+            offset, path, anchor, image.path, layoutRect, image.bitmap,
             currentPaintGroupId(), draft.nextOrder(),
+            drawRect = contentRect.takeUnless { it == layoutRect },
         )
         draft.recordAnchors(anchor, anchor)
         publishStable()

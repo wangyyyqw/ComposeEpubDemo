@@ -45,6 +45,30 @@ import kotlin.test.assertTrue
 /** common 假计划只验证准入、页面消费和真实任务生命周期，不代表 Android BitmapFactory 验收。 */
 class ReaderPixelDecodeAdmissionTest {
     @Test
+    fun `正文双框按内容宽采样和计费且绑定保留布局框`() {
+        val targets = ConcurrentLinkedQueue<Int>()
+        val peaks = ConcurrentLinkedQueue<Long>()
+        withPixelResources(limit = 48_000L, planner = { bytes, width ->
+            targets.add(assertNotNull(width))
+            fakePixelPlan(bytes, width)?.also { peaks.add(it.peakEstimatedPixelBytes) }
+        }) { f ->
+            val prepared = f.prepare(f.lease())
+            val drafts = f.drafts(prepared)
+            val before = drafts.flatMap { it.images }.single()
+            assertEquals(200f, before.rect.width)
+            assertEquals(60f, before.contentRect.width)
+            val pages = assertNotNull(prepared.displayBoxes).bind(drafts, 1f)
+            val after = pages.flatMap { it.images }.single()
+            assertEquals(listOf(60), targets.toList())
+            assertEquals(listOf(48_000L), peaks.toList())
+            assertEquals(IntSize(60, 40), assertNotNull(after.bitmap).let { IntSize(it.width, it.height) })
+            assertEquals(9_600L, f.resources.imageUsage.estimatedBitmapBytes)
+            assertPixelGeometry(drafts, pages)
+            assertEquals(1, f.decodes.get())
+        }
+    }
+
+    @Test
     fun `48000精确允许而47999拒绝且Session正文几何CFI与complete不变`() {
         var reference: List<ReaderPage>? = null
         for (limit in listOf(48_000L, 47_999L)) {
@@ -63,7 +87,7 @@ class ReaderPixelDecodeAdmissionTest {
                         val bitmap = assertNotNull(image.bitmap)
                         assertEquals(IntSize(60, 40), IntSize(bitmap.width, bitmap.height))
                         val pixels = paintDisplayBoxPage(pages.single { image in it.images })
-                        assertEquals(0xff386641.toInt(), pixels.getRGB((image.rect.left + image.rect.width / 4).toInt(), image.rect.center.y.toInt()))
+                        assertEquals(0xff386641.toInt(), pixels.getRGB((image.contentRect.left + image.contentRect.width / 4).toInt(), image.contentRect.center.y.toInt()))
                         assertEquals(1, f.decodes.get())
                         reference = pages
                     } else {
@@ -495,8 +519,8 @@ class ReaderPixelDecodeAdmissionTest {
                 reader.setViewport(IntSize(200, 250), measurer)
                 baseline = awaitDisplayBoxChapter(reader)
                 val image = displayBoxImages(baseline).single()
-                assertEquals(120f, image.rect.width)
-                assertEquals(80f, image.rect.height)
+                assertEquals(120f, image.contentRect.width)
+                assertEquals(80f, image.contentRect.height)
                 assertEquals(120, assertNotNull(image.bitmap).width)
             }
         }
@@ -509,8 +533,8 @@ class ReaderPixelDecodeAdmissionTest {
                     val pages = awaitDisplayBoxChapter(reader)
                     assertPixelGeometry(baseline, pages)
                     val image = displayBoxImages(pages).single()
-                    assertEquals(120f, image.rect.width)
-                    assertEquals(80f, image.rect.height)
+                    assertEquals(120f, image.contentRect.width)
+                    assertEquals(80f, image.contentRect.height)
                     assertNotNull(image.cfi)
                     assertEquals(admitted, image.bitmap != null)
                     assertFalse(reader.currentChapterPending)

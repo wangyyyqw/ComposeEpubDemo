@@ -33,6 +33,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BorderBlockStartColor, BorderBlockEndColor, BorderInlineStartColor, BorderInlineEndColor,
     BorderImage,
     BreakBefore, BreakAfter, BreakInside, Content, BoxDecorationBreak, WebkitBoxDecorationBreak,
+    AspectRatio,
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
@@ -65,6 +66,23 @@ internal fun cssListPosition(value: String): CssListStylePosition? = when (value
     "outside" -> CssListStylePosition.Outside
     else -> null
 }
+
+/** 冻结宽高比接受前置 auto、单数或斜线两侧的有限正数；不接受单独 auto。 */
+internal fun cssAspectRatio(raw: String): Float? {
+    val value = raw.trim().lowercase().removePrefix("auto").trim()
+    val parts = value.split('/')
+    if (parts.size > 2) return null
+    fun positive(token: String): Double? {
+        val number = token.trim()
+        if (!ASPECT_RATIO_NUMBER.matches(number)) return null
+        return number.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    }
+    val numerator = positive(parts[0]) ?: return null
+    val denominator = if (parts.size == 2) positive(parts[1]) ?: return null else 1.0
+    return (numerator / denominator).toFloat()
+}
+
+private val ASPECT_RATIO_NUMBER = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?")
 
 /** CSS `mix-blend-mode`；分页阅读器只建模冻结引擎支持的六种模式。 */
 enum class CssMixBlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }

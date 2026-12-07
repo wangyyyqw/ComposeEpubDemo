@@ -61,8 +61,9 @@ class MissingImagePaginationTest {
             withChapter("<p>前</p><p><img src='missing.png' $attributes/></p><p>后</p>") { book, chapter ->
                 val pages = paginate(book, chapter)
                 val image = pages.flatMap { it.images }.single()
-                assertEquals(size.width, image.rect.width, .5f, attributes)
-                assertEquals(size.height, image.rect.height, .5f, attributes)
+                assertEquals(size.width, image.contentRect.width, .5f, attributes)
+                assertEquals(size.height, image.contentRect.height, .5f, attributes)
+                assertEquals(300f, image.rect.width, .5f, attributes)
                 assertSource(chapter, pages, "前后")
             }
         }
@@ -76,8 +77,9 @@ class MissingImagePaginationTest {
                 val pages = paginate(book, chapter)
                 val image = pages.flatMap { it.images }.single()
                 assertEquals(17f, image.rect.left, .5f)
-                assertEquals(size.width, image.rect.width, .5f)
-                assertEquals(size.height, image.rect.height, .5f)
+                assertEquals(size.width, image.contentRect.width, .5f)
+                assertEquals(size.height, image.contentRect.height, .5f)
+                assertEquals(300f, image.rect.width, .5f)
                 assertSource(chapter, pages, "前后")
             }
         }

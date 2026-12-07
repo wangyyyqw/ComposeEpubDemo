@@ -23,8 +23,8 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
     if (!viewport.contains(position)) return null
     for (image in images.asReversed()) {
         val path = image.domPath ?: continue
-        if (image.rect.contains(position)) {
-            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.rect.intersect(viewport))
+        if (image.contentRect.contains(position)) {
+            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, image.contentRect.intersect(viewport))
         }
     }
     for (box in inlineBoxes.asReversed()) {
@@ -70,7 +70,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     val imageOffsets = (lines + tableLines).asSequence().flatMap { it.sourceMarkers.asSequence() }
         .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
         .mapNotNull { it.domPath }.toSet()
-    val objects = images.asSequence().filter { it.domPath in imageOffsets }.map { it.anchorOffset to it.rect }
+    val objects = images.asSequence().filter { it.domPath in imageOffsets }.map { it.anchorOffset to it.contentRect }
     return (text + objects).sortedBy { it.first }.mapNotNull { (_, bounds) ->
         bounds.intersect(viewport).takeUnless(Rect::isEmpty)
     }.toList()
@@ -90,7 +90,7 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
         .map { it.point to it.rect }
     val objects = images.asSequence().mapNotNull { image ->
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null
-        (point to image.rect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
+        (point to image.contentRect).takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
     val atomicObjects = inlineBoxes.asSequence().mapNotNull { box ->
         val point = box.domPath?.let { DocumentPoint(it, null) } ?: return@mapNotNull null

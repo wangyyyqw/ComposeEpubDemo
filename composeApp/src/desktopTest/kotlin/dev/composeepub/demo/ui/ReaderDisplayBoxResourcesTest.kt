@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
@@ -9,6 +10,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
+import dev.composeepub.demo.layout.withImages
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -28,6 +30,55 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderDisplayBoxResourcesTest {
+    @Test
+    fun `同源有效内容不向零宽非有限内容绑定位图`() {
+        val targets = CopyOnWriteArrayList<Int>()
+        withOwnershipResources(ownershipSpec(), sample = { bytes, width ->
+            targets += width
+            sampleDisplayBoxBitmap(bytes, width)
+        }) { book, resources ->
+            val prepared = ownershipPreparation(book, resources, null)
+            try {
+                val draft = ownershipDrafts(book, prepared).single { it.images.isNotEmpty() }
+                val image = draft.images.single()
+                val content = image.contentRect
+                for (right in listOf(content.left, Float.NaN, Float.POSITIVE_INFINITY)) {
+                    val invalid = image.copy(drawRect = Rect(content.left, content.top, right, content.bottom))
+                    val before = draft.withImages(listOf(image, invalid))
+                    val after = assertNotNull(prepared.displayBoxes).bind(listOf(before), 1f).single()
+                    assertEquals(200f, invalid.rect.width)
+                    assertEquals(60, assertNotNull(after.images.first().bitmap).width)
+                    assertSame(invalid, after.images.last(), "有效同源已解码也不能绕过内容框绑定校验")
+                    assertDisplayBoxCopyFields(before, after)
+                }
+                assertEquals(listOf(60), targets.toList())
+            } finally { prepared.displayBoxes?.clear() }
+        }
+    }
+
+    @Test
+    fun `内容有效时采样绑定不受零宽布局框误拒绝`() {
+        val targets = CopyOnWriteArrayList<Int>()
+        withOwnershipResources(ownershipSpec(), sample = { bytes, width ->
+            targets += width
+            sampleDisplayBoxBitmap(bytes, width)
+        }) { book, resources ->
+            val prepared = ownershipPreparation(book, resources, null)
+            try {
+                val draft = ownershipDrafts(book, prepared).single { it.images.isNotEmpty() }
+                val image = draft.images.single()
+                val layout = image.rect
+                val placed = image.copy(rect = Rect(layout.left, layout.top, layout.left, layout.bottom),
+                    drawRect = image.contentRect)
+                val before = draft.withImages(listOf(placed))
+                val after = assertNotNull(prepared.displayBoxes).bind(listOf(before), 1f).single()
+                assertEquals(listOf(60), targets.toList())
+                assertEquals(60, assertNotNull(after.images.single().bitmap).width)
+                assertDisplayBoxCopyFields(before, after)
+            } finally { prepared.displayBoxes?.clear() }
+        }
+    }
+
     @Test
     fun `Archive别名正文背景边框只读一次原字节且绑定保留全部页面字段`() =
         withDisplayBoxBook(DisplayBoxBookSpec(

@@ -100,8 +100,10 @@ internal class PreparedVertical(
     override fun consume(pages: PageComposer) = pages.vertical(measured, box, specifiedHeight, endings)
 }
 
-internal class PreparedImage(val node: StyledElement, val image: ResolvedImage, val box: FlowBox) : PreparedContent() {
-    override fun consume(pages: PageComposer) = pages.image(node, image, box, endings)
+internal class PreparedImage(
+    val node: StyledElement, val image: ResolvedImage, val box: FlowBox, val layoutWidth: Float,
+) : PreparedContent() {
+    override fun consume(pages: PageComposer) = pages.image(node, image, box, layoutWidth, endings)
 }
 
 internal class PreparedFloatImage(
@@ -293,8 +295,8 @@ internal class PreparedChapterFlow(
         emitContent(PreparedVertical(measured, box, specifiedHeight, owner))
     }
 
-    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox) {
-        if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box))
+    fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float) {
+        if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box, layoutWidth))
     }
 
     fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {

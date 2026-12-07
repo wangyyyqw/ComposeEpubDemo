@@ -127,6 +127,8 @@ data class CssStyle(
     val listStyleString: String? = null,
     val listStylePosition: CssListStylePosition = CssListStylePosition.Outside,
     val listStyleImage: String? = null,
+    /** 作者首选宽高比；未声明或重置时为 null，不默认继承。 */
+    val aspectRatio: Float? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

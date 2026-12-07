@@ -1,0 +1,182 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.DocumentPoint
+import dev.composeepub.demo.position.DocumentRange
+import dev.composeepub.demo.position.boundsForDocumentRange
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.ApplicationFontAsset
+import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import okio.ByteString.Companion.toByteString
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+
+class BlockImageGeometryTest {
+    @Test
+    fun `figure独立图片不产生字体行盒而caption直接接实际图片高度`() {
+        render("<p>前</p><figure><img width='64' height='64' src='missing.png'/>" +
+            "<figcaption>图注</figcaption></figure><p>后</p>") { chapter, pages, source ->
+            val page = pages.single()
+            val image = page.images.single()
+            assertEquals(Size(220f, 64f), image.rect.size)
+            assertEquals(Size(64f, 64f), image.contentRect.size)
+            assertEquals(78f, image.contentRect.left, .01f)
+            assertEquals(3, page.lines.size)
+            assertFalse(page.lines.any { it.sourceRuns.isEmpty() })
+            assertEquals(image.contentRect.bottom, page.lines[1].rect.top, .01f)
+            assertEquals("前图注后", source)
+            assertEquals(source, page.sourceText)
+            val cfi = ChapterCfiIndex(chapter)
+            assertNotNull(cfi.resolve(assertNotNull(image.cfi)))
+            assertEquals(image.contentRect, assertNotNull(page.hitTest(image.contentRect.center, cfi)).rect)
+            assertEquals(null, page.hitTest(Offset(image.contentRect.right + 5f, image.contentRect.center.y), cfi))
+            val imagePath = assertNotNull(image.domPath)
+            assertEquals(listOf(image.contentRect), page.boundsForDocumentRange(DocumentRange(
+                DocumentPoint(imagePath, null), DocumentPoint(imagePath.dropLast(1) + (imagePath.last() + 1), null),
+            )))
+            assertTrue(page.withImages(page.images).images.single().contentRect == image.contentRect)
+        }
+    }
+
+    @Test
+    fun `全宽普通图片保持单框且不建立重复内容框`() {
+        render("<figure><img width='220' height='20' src='missing.png'/><figcaption>注</figcaption></figure>") { _, pages, _ ->
+            val image = pages.single().images.single()
+            assertEquals(Size(220f, 20f), image.rect.size)
+            assertEquals(image.rect, image.contentRect)
+            assertEquals(null, image.drawRect)
+        }
+    }
+
+    @Test
+    fun `正文行内图片仍使用一个来源占位且不提升为独立图片块`() {
+        render("<p>甲<img width='18' height='18' src='missing.png'/>乙</p>") { _, pages, source ->
+            val page = pages.single()
+            assertEquals("甲\uFFFC乙", source)
+            assertEquals(source, page.sourceText)
+            assertEquals(1, page.lines.size)
+            assertEquals(Size(18f, 18f), page.images.single().rect.size)
+            assertEquals(page.images.single().rect, page.images.single().contentRect)
+        }
+    }
+
+    @Test
+    fun `缺图及有固有尺寸图片均按正式aspectRatio补齐缺边而显式双边保持`() {
+        val cases = listOf(
+            "style='width:80px;aspect-ratio:2'" to Size(80f, 40f),
+            "style='height:30px;aspect-ratio:2'" to Size(60f, 30f),
+            "style='aspect-ratio:2'" to Size(220f, 110f),
+            "width='80' height='30' style='aspect-ratio:2'" to Size(80f, 30f),
+        )
+        for ((attrs, expected) in cases) render("<figure><img src='missing.png' $attrs/>" +
+            "<figcaption>注</figcaption></figure>") { _, pages, _ ->
+            assertEquals(expected, pages.flatMap { it.images }.single().contentRect.size, attrs)
+        }
+        for ((attrs, expected) in cases) render("<figure><img src='known.png' $attrs/>" +
+            "<figcaption>注</figcaption></figure>") { _, pages, _ ->
+            val naturalExpected = if (attrs == "style='aspect-ratio:2'") Size(100f, 50f) else expected
+            assertEquals(naturalExpected, pages.flatMap { it.images }.single().contentRect.size, attrs)
+        }
+    }
+
+    @Test
+    fun `缺图绘制使用实际内容框而不填满布局框的空白`() {
+        for (name in listOf("missing.png", "known.png")) render("<figure><img width='64' height='64' src='$name'/>" +
+            "<figcaption>注</figcaption></figure>") { _, pages, _ ->
+            val page = pages.single()
+            val image = page.images.single()
+            val pixels = Surface.makeRasterN32Premul(220, 180).use { surface ->
+                CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(220f, 180f)) {
+                    drawRect(Color.White)
+                    drawReaderPage(page)
+                }
+                surface.makeImageSnapshot().use { snapshot ->
+                    checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+                }
+            }
+            val content = image.contentRect.center
+            assertTrue(pixels.getRGB(content.x.toInt(), content.y.toInt()) != -1)
+            assertEquals(-1, pixels.getRGB((image.contentRect.right + 10f).toInt(), content.y.toInt()))
+        }
+    }
+
+    @Test
+    fun `独立图片按实际高度跨页且来源和图注连续`() {
+        render("<p>一</p><p>二</p><p>三</p><p>四</p><figure>" +
+            "<img width='80' height='120' src='missing.png'/><figcaption>图注</figcaption></figure><p>后</p>") { _, pages, source ->
+            assertEquals(2, pages.size)
+            assertTrue(pages.first().images.isEmpty())
+            val image = pages[1].images.single()
+            assertEquals(Size(220f, 120f), image.rect.size)
+            assertEquals(Size(80f, 120f), image.contentRect.size)
+            assertEquals(image.contentRect.bottom, pages[1].lines.first().rect.top, .01f)
+            assertEquals("一二三四图注后", source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+        }
+    }
+
+    @Test
+    fun `图片相邻文字和硬换行保留原行内来源`() {
+        for ((body, expected) in listOf(
+            "<figure>前<img width='18' height='18' src='missing.png'/><figcaption>注</figcaption></figure>" to "前\uFFFC注",
+            "<p><img width='18' height='18' src='missing.png'/><br/>后</p>" to "\uFFFC\n后",
+        )) render(body) { _, pages, source ->
+            assertEquals(expected, source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertEquals(Size(18f, 18f), pages.flatMap { it.images }.single().rect.size)
+        }
+    }
+
+    private fun render(body: String, test: (EpubChapter, List<ReaderPage>, String) -> Unit) {
+        val css = "html,body,p,figure,figcaption {margin:0;padding:0} " +
+            "body {font-size:16px;line-height:27.2px} figure {text-align:center}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null,
+                readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f), loadResource = book::readResource)
+            val bytes = syntheticTrueTypeFont()
+            val platform = desktopReaderFontPlatform(ApplicationFontSupply(listOf(400, 700).map { weight ->
+                ApplicationFontAsset("block-image-$weight.ttf", "builtin_song", weight, FontStyle.Normal,
+                    bytes.size.toLong(), bytes.toByteString().sha256().hex())
+            }) { bytes })
+            val resolver = platform.createResolver()
+            val fonts = platform.bookFonts(lazyOf(resolver))
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                val pages = paginateChapter(chapter, styled.root, 220, 180,
+                    TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = lease.resolve, trimTextEdges = false) {
+                    if (it.endsWith("known.png")) ImageBitmap(100, 100).also { image ->
+                        CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr,
+                            androidx.compose.ui.graphics.Canvas(image), Size(100f, 100f)) { drawRect(Color.Red) }
+                    } else null
+                }
+                test(chapter, pages, ChapterTextCoordinates(chapter, styled.root).text)
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+}
