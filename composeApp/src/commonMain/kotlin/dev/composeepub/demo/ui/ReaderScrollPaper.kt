@@ -404,4 +404,3 @@ private class ScrollFootnoteController(
         popup = null
     }
 }
-
