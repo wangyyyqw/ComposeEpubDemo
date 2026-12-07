@@ -30,6 +30,41 @@ import kotlin.test.assertTrue
 
 class ReaderScrollSessionTest {
     @Test
+    fun `恢复对账拒绝旧目标和旧代次且只更新视口不改CFI`() = withScrollSession(
+        listOf("<p id='body'>${"末页恢复与继续滚动。".repeat(120)}</p>"),
+    ) { reader, book, measurer, positions ->
+        reader.setViewport(IntSize(150, 90), measurer)
+        awaitScrollPage { reader.currentPage != null && !reader.currentChapterPending }
+        reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+
+        val target = assertNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(listOf(1, 0, 0), 900))
+        reader.navigate(ReaderNavigationTarget.Cfi(target))
+        awaitScrollPage { reader.navigationState == ReaderNavigationState.Idle && reader.scrollRestorePosition != null }
+        val expected = assertNotNull(reader.scrollRestorePosition)
+        assertEquals(target, reader.currentCfi)
+        val previous = reader.scrollPages.last { it.chapterIndex == 0 && it.pageIndex < expected.pageIndex }
+        val actual = ReaderScrollViewport(0, previous.pageIndex, previous.segment.extent / 2f, expected.navigationVersion)
+
+        assertFalse(reader.acknowledgeScrollRestore(actual, expected.copy()), "相同坐标的旧目标不能冒充当前请求")
+        assertFalse(reader.acknowledgeScrollRestore(actual.copy(navigationVersion = expected.navigationVersion - 1), expected))
+        reader.navigate(ReaderNavigationTarget.Cfi(target))
+        val latest = assertNotNull(reader.scrollRestorePosition)
+        assertFalse(reader.acknowledgeScrollRestore(actual, expected), "旧导航代次不能清除新恢复目标")
+        val notifications = positions.size
+        assertTrue(reader.acknowledgeScrollRestore(actual.copy(navigationVersion = latest.navigationVersion), latest))
+        assertNull(reader.scrollRestorePosition)
+        assertEquals(target, reader.currentCfi, "程序恢复的钳制结果不能改写原文锚点")
+        reader.flushScrollPosition()
+        assertEquals(notifications, positions.size)
+
+        val last = reader.scrollPages.last { it.chapterIndex == 0 }
+        reader.stageScrollPosition(0, last.pageIndex, 0f, reader.navigationVersion)
+        assertTrue(reader.currentCfi != target)
+        reader.flushScrollPosition()
+        assertEquals(reader.currentCfi, positions.last())
+    }
+
+    @Test
     fun `滚动暂存立即更新CFI进度且合并为一次持久通知`() = withScrollSession(
         listOf("<p>${"滚动会话验证正文。".repeat(80)}</p>"),
     ) { reader, book, measurer, positions ->
@@ -216,7 +251,7 @@ private fun scrollHit(
     error("邻章脚注链接没有出现在滚动切片中")
 }
 
-private fun withScrollSession(
+internal fun withScrollSession(
     bodies: List<String>,
     test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
 ) = withEpubBook(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }")) { book ->

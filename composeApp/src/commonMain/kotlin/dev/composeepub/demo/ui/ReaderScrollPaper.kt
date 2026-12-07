@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,9 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -48,8 +47,13 @@ import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+private data class ScrollPaperSnapshot(
+    val viewport: ReaderScrollViewport?,
+    val restoring: Boolean,
+    val isScrollInProgress: Boolean,
+)
 
 /**
  * 连续模式只把稳定切片放入 LazyColumn；每个切片的高度来自 CSS extent，而不是分页视口高度。
@@ -61,10 +65,10 @@ internal fun ReaderScrollPaper(
     modifier: Modifier,
     preferences: ReaderPreferences,
     interaction: ReaderPaperInteraction,
+    list: LazyListState = rememberLazyListState(),
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, volumeKeyPaging = false) { }
     val density = LocalDensity.current
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
     var restoreInFlight by remember(reader) { mutableStateOf<ReaderScrollViewport?>(null) }
@@ -86,11 +90,8 @@ internal fun ReaderScrollPaper(
     }
     val pages = reader.scrollPages
     val palette = preferences.readerPalette(isSystemInDarkTheme())
-    val contentTop = geometry.contentOrigin.y / density.density
-    val contentBottom = (
-        paperSize.height / density.density - contentTop - geometry.viewport.height / density.density
-    ).coerceAtLeast(0f)
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
+    var acknowledgedRestore by remember(reader) { mutableStateOf<ReaderScrollViewport?>(null) }
     DisposableEffect(footnotes) { onDispose { footnotes.dismiss() } }
     DisposableEffect(reader) { onDispose { reader.flushScrollPosition() } }
 
@@ -106,66 +107,93 @@ internal fun ReaderScrollPaper(
             restoreInFlight = null
             return@LaunchedEffect
         }
+        acknowledgedRestore = null
         val index = pages.indexOfFirst { it.chapterIndex == restore.chapterIndex && it.pageIndex == restore.pageIndex }
         if (index < 0) return@LaunchedEffect
-        restoreInFlight = null
-        if (list.firstVisibleItemIndex == index &&
-            kotlin.math.abs(list.firstVisibleItemScrollOffset / density.density - restore.offset) < 1f
-        ) return@LaunchedEffect
         restoreInFlight = restore
-        list.scrollToItem(index, cssToPx(restore.offset, density.density))
+        if (list.firstVisibleItemIndex != index ||
+            kotlin.math.abs(list.firstVisibleItemScrollOffset / density.density - restore.offset) >= 1f
+        ) list.scrollToItem(index, cssToPx(restore.offset, density.density))
+        val actual = currentScrollViewport(pages, list, density.density, restore.navigationVersion)
+        if (actual != null && reader.acknowledgeScrollRestore(actual, restore)) {
+            acknowledgedRestore = actual
+            restoreInFlight = null
+        }
     }
     LaunchedEffect(reader, pages, density.density) {
-        snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
-            .distinctUntilChanged()
-            .collectLatest { (index, offsetPx) ->
-                val restore = restoreInFlight
-                if (restore != null) {
-                    val restoreIndex = pages.indexOfFirst {
-                        it.chapterIndex == restore.chapterIndex && it.pageIndex == restore.pageIndex
-                    }
-                    if (index == restoreIndex && kotlin.math.abs(offsetPx / density.density - restore.offset) < 1f) {
-                        restoreInFlight = null
-                    }
-                    return@collectLatest
-                }
-                val page = pages.getOrNull(index) ?: return@collectLatest
-                footnotes.dismiss()
-                val offset = offsetPx / density.density
-                val version = reader.navigationVersion
-                reader.stageScrollPosition(page.chapterIndex, page.pageIndex, offset, version)
-                delay(300)
-                if (reader.navigationVersion == version) reader.flushScrollPosition()
+        snapshotFlow {
+            ScrollPaperSnapshot(
+                currentScrollViewport(pages, list, density.density, reader.navigationVersion),
+                restoreInFlight != null || reader.scrollRestorePosition != null,
+                list.isScrollInProgress,
+            )
+        }.collectLatest { snapshot ->
+            if (snapshot.restoring) return@collectLatest
+            val actual = snapshot.viewport ?: return@collectLatest
+            val acknowledged = acknowledgedRestore
+            if (acknowledged != null) {
+                if (actual == acknowledged || !snapshot.isScrollInProgress) return@collectLatest
+                // 布局重测产生的位置变化不是用户滚动；等真实列表手势位移才释放恢复锚点。
+                acknowledgedRestore = null
             }
+            if (restoreInFlight != null || reader.scrollRestorePosition != null) return@collectLatest
+            footnotes.dismiss()
+            reader.stageScrollPosition(actual.chapterIndex, actual.pageIndex, actual.offset, actual.navigationVersion)
+            delay(300)
+            if (reader.navigationVersion == actual.navigationVersion) reader.flushScrollPosition()
+        }
     }
     LaunchedEffect(reader, list, pages) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { pages.getOrNull(it.index)?.chapterIndex }.distinct() }
             .collectLatest { chapters -> chapters.forEach(reader::prepareScrollChapter) }
     }
 
+    val tapHandler = rememberUpdatedState<(Offset) -> Unit> { position ->
+        val point = position - geometry.contentOrigin
+        val viewport = list.layoutInfo.viewportSize
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull {
+            point.x >= 0f && point.x < viewport.width && point.y >= 0f && point.y < viewport.height &&
+                point.y >= it.offset && point.y < it.offset + it.size
+        }
+        val page = item?.let { pages.getOrNull(it.index) }
+        val hit = if (item != null && page != null) reader.hitTestScrollPage(
+            page.chapterIndex, page.pageIndex,
+            Offset(point.x / density.density, (point.y - item.offset) / density.density),
+        ) else null
+        val xFraction = if (paperSize.width > 0) position.x / paperSize.width else .5f
+        val yFraction = if (paperSize.height > 0) position.y / paperSize.height else .5f
+        val action = preferences.tapZones?.actionAt(xFraction, yFraction)
+            ?: when (readerTapRegion(xFraction, yFraction, preferences.fullScreenTapNext)) {
+                ReaderTapRegion.Previous -> ReaderTapAction.PreviousPage
+                ReaderTapRegion.Next -> ReaderTapAction.NextPage
+                ReaderTapRegion.Menu -> ReaderTapAction.Menu
+            }
+        if (hit != null && page != null) {
+            footnotes.open(page, page.segment.content, hit, action == ReaderTapAction.Menu, interaction.onOpenMenu)
+        } else if (action == ReaderTapAction.Menu) {
+            footnotes.dismiss()
+            interaction.onOpenMenu()
+        }
+    }
     Box(
-        modifier.fillMaxSize().background(palette.background).onSizeChanged { paperSize = it },
+        modifier.fillMaxSize().background(palette.background).onSizeChanged { paperSize = it }
+            .scrollPaperTap(reader, interaction.enabled, tapHandler)
+            .semantics {
+                paneTitle = reader.title
+                customActions = if (interaction.enabled) listOf(
+                    CustomAccessibilityAction("打开阅读菜单") { interaction.onOpenMenu(); true },
+                ) else emptyList()
+            },
     ) {
         ScrollPaperList(
             reader = reader,
             pages = pages,
             list = list,
             palette = palette,
-            density = density.density,
-            fullScreenTapNext = preferences.fullScreenTapNext,
-            tapZones = preferences.tapZones,
-            interaction = interaction,
-            footnotes = footnotes,
-            rootSize = paperSize,
             modifier = Modifier.fillMaxSize()
                 .padding(start = preferences.margins.left.dp, end = preferences.margins.right.dp,
-                    top = contentTop.dp, bottom = contentBottom.dp)
-                .semantics {
-                    paneTitle = reader.title
-                    customActions = if (interaction.enabled) listOf(
-                        CustomAccessibilityAction("打开阅读菜单") { interaction.onOpenMenu(); true },
-                    ) else emptyList()
-                },
+                    top = (geometry.contentOrigin.y / density.density).dp,
+                    bottom = continuousContentBottomDp(paperSize, density.density, geometry).dp),
         )
         ReaderCornerOverlay(
             reader = reader,
@@ -183,37 +211,28 @@ internal fun ReaderScrollPaper(
     }
 }
 
+internal fun continuousContentBottomDp(
+    paperSize: IntSize,
+    density: Float,
+    geometry: ReaderPaperGeometry,
+): Float {
+    return (paperSize.height / density - geometry.contentOrigin.y / density - geometry.viewport.height)
+        .coerceAtLeast(0f)
+}
+
 @Composable
 private fun ScrollPaperList(
     reader: ReaderSession,
     pages: List<ReaderScrollPage>,
     list: LazyListState,
     palette: ReaderPaintPalette,
-    density: Float,
-    fullScreenTapNext: Boolean,
-    tapZones: ReaderTapZones?,
-    interaction: ReaderPaperInteraction,
-    footnotes: ScrollFootnoteController,
-    rootSize: IntSize,
     modifier: Modifier,
 ) {
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             val content = page.segment.content
             val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
-            ScrollPaperSegment(
-                reader = reader,
-                page = page,
-                content = content,
-                extent = extent,
-                palette = palette,
-                density = density,
-                fullScreenTapNext = fullScreenTapNext,
-                tapZones = tapZones,
-                interaction = interaction,
-                footnotes = footnotes,
-                rootSize = rootSize,
-            )
+            ScrollPaperSegment(reader, page, content, extent, palette)
         }
     }
 }
@@ -225,25 +244,12 @@ private fun ScrollPaperSegment(
     content: ReaderPage,
     extent: Float,
     palette: ReaderPaintPalette,
-    density: Float,
-    fullScreenTapNext: Boolean,
-    tapZones: ReaderTapZones?,
-    interaction: ReaderPaperInteraction,
-    footnotes: ScrollFootnoteController,
-    rootSize: IntSize,
 ) {
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, palette, reader.fontResolver) { prepareReaderPagePaint(content, palette) }
     val lines = content.lines
-    var itemOrigin by remember { mutableStateOf(Offset.Zero) }
     Canvas(
         Modifier.fillMaxWidth().height(extent.dp)
-            .onGloballyPositioned { coordinates ->
-                itemOrigin = coordinates.positionInRoot()
-            }
-            .scrollPaperTap(
-                reader, page, content, density, itemOrigin, rootSize, fullScreenTapNext, tapZones, interaction, footnotes,
-            )
             .semantics {
                 if (lines.isNotEmpty()) text = AnnotatedString(lines.joinToString("\n") { line ->
                     line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
@@ -261,55 +267,30 @@ private fun ScrollPaperSegment(
     }
 }
 
-@Composable
 private fun Modifier.scrollPaperTap(
     reader: ReaderSession,
-    page: ReaderScrollPage,
-    content: ReaderPage,
-    density: Float,
-    itemOrigin: Offset,
-    rootSize: IntSize,
-    fullScreenTapNext: Boolean,
-    tapZones: ReaderTapZones?,
-    interaction: ReaderPaperInteraction,
-    footnotes: ScrollFootnoteController,
-): Modifier {
-    val currentPage by rememberUpdatedState(page)
-    val currentContent by rememberUpdatedState(content)
-    val currentDensity by rememberUpdatedState(density)
-    val currentOrigin by rememberUpdatedState(itemOrigin)
-    val currentRootSize by rememberUpdatedState(rootSize)
-    val currentInteraction by rememberUpdatedState(interaction)
-    return pointerInput(reader, footnotes, page.chapterIndex, page.pageIndex,
-        interaction.enabled, fullScreenTapNext, tapZones) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            // 父列表接管滚动后取消点击；不消费按下，保留原生滚动手势。
-            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-            val activePage = currentPage
-            val activeInteraction = currentInteraction
-            if (!activeInteraction.enabled) return@awaitEachGesture
-            val rootPoint = currentOrigin + up.position
-            val root = currentRootSize
-            val xFraction = if (root.width > 0) rootPoint.x / root.width else .5f
-            val yFraction = if (root.height > 0) rootPoint.y / root.height else .5f
-            val point = Offset(up.position.x / currentDensity, up.position.y / currentDensity)
-            val hit = reader.hitTestScrollPage(activePage.chapterIndex, activePage.pageIndex, point)
-            val action = tapZones?.actionAt(xFraction, yFraction)
-                ?: when (readerTapRegion(xFraction, yFraction, fullScreenTapNext)) {
-                    ReaderTapRegion.Previous -> ReaderTapAction.PreviousPage
-                    ReaderTapRegion.Next -> ReaderTapAction.NextPage
-                    ReaderTapRegion.Menu -> ReaderTapAction.Menu
-                }
-            if (hit != null) {
-                footnotes.open(activePage, currentContent, hit,
-                    action == ReaderTapAction.Menu, activeInteraction.onOpenMenu)
-            } else if (action == ReaderTapAction.Menu) {
-                footnotes.dismiss()
-                activeInteraction.onOpenMenu()
-            }
-        }
+    enabled: Boolean,
+    onTap: State<(Offset) -> Unit>,
+): Modifier = pointerInput(reader, enabled) {
+    if (!enabled) return@pointerInput
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        // 子列表消费拖动后取消点击；不消费按下，保留原生滚动手势。
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        onTap.value(up.position)
     }
+}
+
+private fun currentScrollViewport(
+    pages: List<ReaderScrollPage>,
+    list: LazyListState,
+    density: Float,
+    navigationVersion: Int,
+): ReaderScrollViewport? {
+    val page = pages.getOrNull(list.firstVisibleItemIndex) ?: return null
+    return ReaderScrollViewport(
+        page.chapterIndex, page.pageIndex, list.firstVisibleItemScrollOffset / density, navigationVersion,
+    )
 }
 
 /** 计算分页命中几何到紧凑切片实际绘制几何的纵向平移。 */

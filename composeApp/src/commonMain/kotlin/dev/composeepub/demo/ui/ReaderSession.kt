@@ -532,6 +532,25 @@ internal class ReaderSession(
         if (changedChapter) retainNearbyChapters(retrySkipped = true)
     }
 
+    /** 程序化恢复完成后只确认列表的实际视口；不以被钳制的位置重选原文锚点。 */
+    fun acknowledgeScrollRestore(actual: ReaderScrollViewport, expected: ReaderScrollViewport): Boolean {
+        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady || navigation != null ||
+            scope.coroutineContext[Job]?.isActive == false ||
+            expected.navigationVersion != navigationVersion || scrollRestore !== expected ||
+            actual.navigationVersion != navigationVersion || actual.offset < 0f || !actual.offset.isFinite() ||
+            actual.chapterIndex !in nearbyChapterIndices()
+        ) return false
+        val ready = chapters[actual.chapterIndex] as? ChapterPages.Ready ?: return false
+        val segment = scrollState(actual.chapterIndex, ready).layout.segments.firstOrNull {
+            it.pageIndex == actual.pageIndex
+        } ?: return false
+        if (actual.offset > segment.extent) return false
+        stagedScroll = actual
+        scrollRestore = null
+        scrollRestorePending = false
+        return true
+    }
+
     /** 将当前滚动位置一次性通知宿主；当前 CFI 在 stage 后即已可读。 */
     fun flushScrollPosition() {
         if (!scrollPositionDirty) return

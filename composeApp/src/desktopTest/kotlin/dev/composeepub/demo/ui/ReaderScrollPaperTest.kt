@@ -1,0 +1,215 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
+package dev.composeepub.demo.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.navigation.ReaderNavigationTarget
+import dev.composeepub.demo.position.ChapterCfiIndex
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.Surface
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ReaderScrollPaperTest {
+    @Test
+    fun `正式纸面在一倍二倍三倍密度下与会话视口等高`() = withScrollSession(
+        listOf("<p>密度下的会话视口。</p>"),
+    ) { reader, _, _, _ ->
+        for (density in listOf(1f, 2f, 3f)) withPaperScene(reader, density = density) { paper ->
+            paper.settle()
+            val sessionHeight = assertNotNull(reader.currentPage).viewportHeight
+            val actualHeight = paper.list.layoutInfo.viewportSize.height
+            assertEquals((sessionHeight * density).roundToInt(), actualHeight,
+                "density=$density 时正式 LazyColumn 可见高度须与 session 的 CSS 视口一致")
+        }
+    }
+
+    @Test
+    fun `短书中央空白可以打开菜单且二倍密度下正文链接仍正确命中`() = withScrollSession(
+        listOf("<p><a href='#target'>跳转链接</a></p><p id='target'>目标文本</p>"),
+    ) { reader, book, _, _ ->
+        withPaperScene(reader, density = 2f) { paper ->
+            paper.settle()
+            assertTrue(reader.scrollPages.sumOf { it.segment.extent.toDouble() } < paper.cssSize.height / 3f,
+                "测试正文须短于中央菜单区，确保点击的是空白")
+            paper.tap(Offset(paper.size.width / 2f, paper.size.height / 2f))
+            assertEquals(1, paper.menuOpens)
+
+            val initialCfi = assertNotNull(reader.currentCfi)
+            val initialVersion = reader.navigationVersion
+            paper.tap(paper.linkPoint(book))
+            paper.settle()
+            assertEquals(initialVersion + 1, reader.navigationVersion, "正文链接只分派一次导航")
+            assertNotEquals(initialCfi, reader.currentCfi)
+            assertEquals(1, paper.menuOpens, "链接点击不能额外触发菜单")
+        }
+    }
+
+    @Test
+    fun `短末页恢复钳制保留CFI且后续真实拖动继续保存并取消菜单点击`() = withScrollSession(
+        listOf("<p>${"末页恢复与继续滚动。".repeat(90)}</p><p id='last' style='break-before:page'>尾部目标文字。</p>"),
+    ) { reader, book, _, positions ->
+        withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+            paper.settle()
+            val last = reader.scrollPages.last()
+            assertTrue(last.segment.extent < paper.list.layoutInfo.viewportSize.height,
+                "目标须位于不能顶端对齐的短末页")
+            val run = last.segment.content.lines.last().sourceRuns.last()
+            val target = assertNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(run.domPath, run.domStart))
+            reader.navigate(ReaderNavigationTarget.Cfi(target))
+            val expected = assertNotNull(reader.scrollRestorePosition)
+            val notifications = positions.size
+            paper.settle()
+
+            val actual = paper.viewport()
+            assertFalse(actual.chapterIndex == expected.chapterIndex && actual.pageIndex == expected.pageIndex &&
+                kotlin.math.abs(actual.offset - expected.offset) < 1f, "必须实际触发列表边界钳制")
+            assertNull(reader.scrollRestorePosition, "被钳制也必须结束恢复")
+            assertEquals(target, reader.currentCfi)
+            assertEquals(notifications, positions.size, "恢复对账不能通知错误位置")
+            repeat(5) { paper.frame() }
+            assertEquals(target, reader.currentCfi, "恢复结束后的静止快照不能改写原文锚点")
+            assertTrue(paper.list.canScrollBackward)
+
+            paper.drag(
+                Offset(paper.size.width / 2f, paper.size.height * .35f),
+                Offset(paper.size.width / 2f, paper.size.height * .65f),
+            )
+            paper.settle()
+            paper.until { reader.currentCfi != target && positions.lastOrNull() == reader.currentCfi }
+            assertNotEquals(actual, paper.viewport(), "必须发生真实列表位移")
+            assertEquals(0, paper.menuOpens, "在中央菜单区释放拖动也不能误判为点击")
+            assertTrue(positions.size > notifications, "恢复后的用户位置仍应保存")
+        }
+    }
+}
+
+private fun paperPreferences() = ReaderPreferences(
+    readingLayoutMode = ReadingLayoutMode.ContinuousScroll,
+    cornerInfo = ReaderCornerInfo(
+        topLeft = ReaderCornerContent.Hidden,
+        topRight = ReaderCornerContent.Hidden,
+        bottomLeft = ReaderCornerContent.Hidden,
+        bottomRight = ReaderCornerContent.Hidden,
+    ),
+    showDeviceStatus = false,
+)
+
+private suspend fun withPaperScene(
+    reader: ReaderSession,
+    density: Float = 1f,
+    cssSize: IntSize = IntSize(360, 600),
+    test: suspend (ScrollPaperScene) -> Unit,
+) {
+    val size = IntSize((cssSize.width * density).roundToInt(), (cssSize.height * density).roundToInt())
+    val scene = CanvasLayersComposeScene(size = size, density = Density(density), coroutineContext = coroutineContext)
+    val surface = Surface.makeRasterN32Premul(size.width, size.height)
+    try {
+        val paper = ScrollPaperScene(reader, scene, surface, cssSize, size, density)
+        reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+        scene.setContent {
+            ReaderScrollPaper(reader, Modifier.fillMaxSize(), paperPreferences(),
+                ReaderPaperInteraction({ paper.menuOpens++ }, enabled = true), paper.list)
+        }
+        test(paper)
+    } finally {
+        scene.close()
+        surface.close()
+    }
+}
+
+private class ScrollPaperScene(
+    val reader: ReaderSession,
+    val scene: ComposeScene,
+    val surface: Surface,
+    val cssSize: IntSize,
+    val size: IntSize,
+    val density: Float,
+) {
+    val list = LazyListState()
+    var menuOpens = 0
+    private var eventTime = 0L
+
+    suspend fun frame() {
+        // 只驱动正式 Compose 布局和手势，不导出图像。
+        scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+        delay(1)
+    }
+
+    suspend fun until(ready: () -> Boolean) = withTimeout(5_000) {
+        do { frame() } while (!ready())
+    }
+
+    suspend fun settle() = until {
+        reader.currentPage != null && !reader.currentChapterPending &&
+            reader.navigationState == ReaderNavigationState.Idle && reader.scrollRestorePosition == null && list.layoutInfo.visibleItemsInfo.isNotEmpty() &&
+            !list.isScrollInProgress && !scene.hasInvalidations()
+    }
+
+    fun viewport(): ReaderScrollViewport {
+        val page = reader.scrollPages[list.firstVisibleItemIndex]
+        return ReaderScrollViewport(page.chapterIndex, page.pageIndex,
+            list.firstVisibleItemScrollOffset / density, reader.navigationVersion)
+    }
+
+    fun linkPoint(book: EpubBook): Offset {
+        val geometry = readerPaperGeometry(size, density, paperPreferences().margins,
+            paperPreferences().cornerInfo, showDeviceStatus = false)
+        for (item in list.layoutInfo.visibleItemsInfo) {
+            val page = reader.scrollPages[item.index]
+            val linkPath = book.loadChapter(page.chapterIndex).links.firstOrNull()?.sourcePath ?: continue
+            for (line in page.segment.content.lines) for (run in line.sourceRuns) {
+                if (run.domPath.take(linkPath.size) != linkPath) continue
+                val bounds = line.textLayout.getBoundingBox(run.layoutStart).translate(line.layoutOrigin)
+                if (!bounds.isEmpty) return geometry.contentOrigin +
+                    Offset(bounds.center.x * density, item.offset + bounds.center.y * density)
+            }
+        }
+        error("正文没有可点击链接")
+    }
+
+    private fun send(type: PointerEventType, point: Offset, pressed: Boolean) {
+        eventTime += 32
+        scene.sendPointerEvent(type, point, timeMillis = eventTime, type = PointerType.Touch,
+            buttons = PointerButtons(if (pressed) 1 else 0))
+    }
+
+    suspend fun tap(point: Offset) {
+        send(PointerEventType.Press, point, true)
+        frame()
+        send(PointerEventType.Release, point, false)
+        frame()
+    }
+
+    suspend fun drag(from: Offset, to: Offset) {
+        send(PointerEventType.Press, from, true)
+        frame()
+        repeat(5) { index ->
+            send(PointerEventType.Move, from + (to - from) * ((index + 1) / 5f), true)
+            frame()
+        }
+        send(PointerEventType.Release, to, false)
+        frame()
+    }
+}
