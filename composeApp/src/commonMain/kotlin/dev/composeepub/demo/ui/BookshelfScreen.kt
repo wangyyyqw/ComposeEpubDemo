@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,8 @@ import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.ShelfGroup
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfSort
+import dev.composeepub.demo.library.ShelfStack
+import dev.composeepub.demo.library.ShelfTag
 import dev.composeepub.demo.library.TxtChapterPreview
 import dev.composeepub.demo.library.projectShelf
 
@@ -74,6 +77,7 @@ internal data class BookshelfState(
     val pendingRemovalCount: Int = 0,
     val importSummary: String? = null,
     val txtImportPreview: TxtImportPreview? = null,
+    val tags: List<ShelfTag> = emptyList(),
 )
 
 internal data class TxtImportPreview(
@@ -94,29 +98,55 @@ internal class BookshelfActions(
 )
 
 @Composable
-internal fun BookshelfScreen(state: BookshelfState, actions: BookshelfActions, onQueryChange: (String) -> Unit, groups: ShelfGroupActions, selection: ShelfSelectionActions) {
+internal fun BookshelfScreen(
+    state: BookshelfState,
+    actions: BookshelfActions,
+    onQueryChange: (String) -> Unit,
+    groups: ShelfGroupActions,
+    selection: ShelfSelectionActions,
+    tags: ShelfTagActions,
+    onBack: (@Composable (enabled: Boolean, action: () -> Unit) -> Unit)? = null,
+) {
     var settings by remember { mutableStateOf(false) }
+    var managingTags by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<BookEntry?>(null) }
     var details by remember { mutableStateOf<BookEntry?>(null) }
+    val stackContext = ShelfStackViewContext(state.activeGroupId, state.query, state.preferences.tagStacking, state.selection.active)
+    var rememberedStackNavigation by remember { mutableStateOf(ShelfStackNavigation(stackContext)) }
+    val stackNavigation = rememberedStackNavigation.forContext(stackContext)
+    SideEffect { rememberedStackNavigation = stackNavigation }
     val visible = remember(state.books, state.preferences, state.query, state.activeGroupId) {
         projectShelf(state.books, state.preferences, state.query, state.activeGroupId)
+    }
+    val stacks = remember(visible, state.tags, stackContext.stackingEnabled, stackContext.selectionActive) {
+        shelfStacksForVisibleBooks(visible, state.tags, stackContext.stackingEnabled, stackContext.selectionActive)
+    }
+    val expandedStackExists = stackNavigation.expandedStack(stacks) != null
+    onBack?.invoke(expandedStackExists || state.loading != null || state.selection.active) {
+        if (state.loading != null || state.selection.active) actions.onCancel()
+        else if (expandedStackExists) rememberedStackNavigation = stackNavigation.back()
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         BookshelfHeader(state, actions.onImport)
         ShelfSearch(state.query, state.ready && state.loading == null, onQueryChange)
-        ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, selection.onToggleMode)
+        ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, { managingTags = true }, selection.onToggleMode)
         ShelfGroupControls(state, groups)
         ShelfOperation(state, actions)
         Box(Modifier.weight(1f)) {
-            ShelfBooks(state, visible, actions, { moving = it }, { details = it }) { onQueryChange("") }
+            ShelfBooks(state, visible, stacks, stackNavigation.expandedTagId, actions, { moving = it }, { details = it },
+                onOpenStack = { rememberedStackNavigation = stackNavigation.enter(it) },
+                onBackFromStack = { rememberedStackNavigation = stackNavigation.back() },
+                onClear = { onQueryChange("") })
         }
         ShelfSelectionControls(state, selection, groups)
     }
+    if (managingTags) ShelfTagManagerDialog(state, tags) { managingTags = false }
     if (settings) ShelfSettings(state, actions.onPreferencesChange) { settings = false }
     state.txtImportPreview?.let { TxtImportPreviewDialog(it, actions.onConfirmTxtPreview, actions.onCancelTxtPreview) }
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
-    details?.let { book ->
-        BookDetailDialog(book, state.covers[book.id], { details = null }, actions.onUpdateMetadata) { updated ->
+    details?.let { original ->
+        val book = state.books.firstOrNull { it.id == original.id } ?: original
+        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata) { updated ->
             details = updated
         }
     }
@@ -169,13 +199,24 @@ private fun ShelfSearch(query: String, enabled: Boolean, onChange: (String) -> U
 }
 
 @Composable
-private fun ShelfToolbar(state: BookshelfState, onChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit, onSettings: () -> Unit, onSelect: () -> Unit) {
+private fun ShelfToolbar(
+    state: BookshelfState,
+    onChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
+    onSettings: () -> Unit,
+    onTags: () -> Unit,
+    onSelect: () -> Unit,
+) {
     val enabled = state.ready && state.loading == null
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = onSettings, enabled = enabled) { Text("书架设置") }
-        TextButton(onClick = onSelect, enabled = enabled && state.books.isNotEmpty()) { Text(if (state.selection.active) "退出多选" else "多选") }
-        TextButton(onClick = { onChange { it.copy(grid = !it.grid) } }, enabled = enabled) {
-            Text(if (state.preferences.grid) "列表视图" else "宫格视图")
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onSettings, enabled = enabled) { Text("书架设置") }
+            TextButton(onClick = onTags, enabled = enabled) { Text("标签管理") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onSelect, enabled = enabled && state.books.isNotEmpty()) { Text(if (state.selection.active) "退出多选" else "多选") }
+            TextButton(onClick = { onChange { it.copy(grid = !it.grid) } }, enabled = enabled) {
+                Text(if (state.preferences.grid) "列表视图" else "宫格视图")
+            }
         }
     }
 }
@@ -204,12 +245,32 @@ private fun ShelfOperation(state: BookshelfState, actions: BookshelfActions) {
 private fun ShelfBooks(
     state: BookshelfState,
     visible: List<BookEntry>,
+    stacks: List<ShelfStack>,
+    expandedTagId: String?,
     actions: BookshelfActions,
     onGroup: (BookEntry) -> Unit,
     onDetails: (BookEntry) -> Unit,
+    onOpenStack: (String) -> Unit,
+    onBackFromStack: () -> Unit,
     onClear: () -> Unit,
 ) {
+    val expandedStack = expandedTagId?.let { id -> stacks.firstOrNull { it.tag?.id == id } }
     when {
+        expandedStack != null -> Column(Modifier.fillMaxSize()) {
+            ShelfStackPageHeader(expandedStack, state.loading == null, onBackFromStack)
+            if (state.preferences.grid) LazyVerticalGrid(
+                columns = GridCells.Adaptive(144.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) { items(expandedStack.books, key = { it.id }) { BookCard(it, state, actions, onGroup, onDetails) } }
+            else LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) { items(expandedStack.books, key = { it.id }) { BookRow(it, state, actions, onGroup, onDetails) } }
+        }
         state.ready && state.books.isEmpty() && state.groups.isEmpty() -> EmptyBookshelf(Modifier.fillMaxSize())
         visible.isEmpty() && state.ready -> NoMatchingBooks(state.query, onClear)
         state.preferences.grid -> LazyVerticalGrid(
@@ -218,12 +279,22 @@ private fun ShelfBooks(
             contentPadding = PaddingValues(bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) { items(visible, key = { it.id }) { BookCard(it, state, actions, onGroup, onDetails) } }
+        ) {
+            items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
+                if (stack.tag == null) BookCard(stack.books.single(), state, actions, onGroup, onDetails)
+                else ShelfStackCard(stack, state, onOpenStack)
+            }
+        }
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) { items(visible, key = { it.id }) { BookRow(it, state, actions, onGroup, onDetails) } }
+        ) {
+            items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
+                if (stack.tag == null) BookRow(stack.books.single(), state, actions, onGroup, onDetails)
+                else ShelfStackRow(stack, state, onOpenStack)
+            }
+        }
     }
 }
 
@@ -322,18 +393,22 @@ private fun BookRow(
 @Composable
 private fun BookDetailDialog(
     book: BookEntry,
+    state: BookshelfState,
+    tags: ShelfTagActions,
     cover: ImageBitmap?,
     onDismiss: () -> Unit,
     onSave: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
     onBookUpdated: (BookEntry) -> Unit,
 ) {
     var editing by remember(book.id) { mutableStateOf(false) }
+    var editingTags by remember(book.id) { mutableStateOf(false) }
     var draft by remember(book.id) { mutableStateOf(BookMetadataDraft(book.title, book.author)) }
     var saving by remember(book.id) { mutableStateOf(false) }
     var error by remember(book.id) { mutableStateOf<String?>(null) }
+    val enabled = !saving && state.loading == null
 
     AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
+        onDismissRequest = { if (enabled) onDismiss() },
         title = { Text("书籍概览") },
         confirmButton = {
             if (editing) {
@@ -342,7 +417,7 @@ private fun BookDetailDialog(
                         draft = draft.cancel(book)
                         error = null
                         editing = false
-                    }, enabled = !saving) { Text("取消编辑") }
+                    }, enabled = enabled) { Text("取消编辑") }
                     TextButton(onClick = {
                         if (draft.title.isBlank()) {
                             error = "书名不能为空。"
@@ -359,16 +434,16 @@ private fun BookDetailDialog(
                                 }
                             }
                         }
-                    }, enabled = !saving) { Text(if (saving) "保存中…" else "保存") }
+                    }, enabled = enabled) { Text(if (saving) "保存中…" else "保存") }
                 }
             } else {
                 Row {
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    TextButton(onClick = onDismiss, enabled = enabled) { Text("关闭") }
                     TextButton(onClick = {
                         draft = BookMetadataDraft(book.title, book.author)
                         error = null
                         editing = true
-                    }) { Text("编辑信息") }
+                    }, enabled = enabled) { Text("编辑信息") }
                 }
             }
         },
@@ -384,7 +459,7 @@ private fun BookDetailDialog(
                         onValueChange = { draft = draft.copy(title = it); error = null },
                         label = { Text("书名") },
                         singleLine = true,
-                        enabled = !saving,
+                        enabled = enabled,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -392,17 +467,25 @@ private fun BookDetailDialog(
                         onValueChange = { draft = draft.copy(author = it); error = null },
                         label = { Text("作者（可留空）") },
                         singleLine = true,
-                        enabled = !saving,
+                        enabled = enabled,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
                     Text(book.title, style = MaterialTheme.typography.titleMedium)
                     Text(book.author.ifBlank { "佚名" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (!editing) {
+                    Text("标签", style = MaterialTheme.typography.titleSmall)
+                    val names = state.tags.filter { it.id in book.tagIds }.map { it.name }
+                    Text(if (names.isEmpty()) "尚未添加标签" else names.joinToString("、"),
+                        style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { editingTags = true }, enabled = enabled) { Text("编辑标签") }
+                }
                 error?.let { ReaderNotice(it, Modifier.fillMaxWidth()) }
             }
         },
     )
+    if (editingTags) ShelfBookTagsDialog(state, book, tags) { editingTags = false }
 }
 
 internal data class BookMetadataDraft(val title: String, val author: String) {
@@ -467,6 +550,8 @@ private fun ShelfSettings(state: BookshelfState, onChange: ((ShelfPreferences) -
                     if (preferences.sort == ShelfSort.Title) "按书名排序时不调整新书位置" else null)
                 ToggleOption("显示书名", preferences.showTitles, enabled,
                     { value -> onChange { it.copy(showTitles = value) } }, "仅影响宫格视图")
+                ToggleOption("标签叠加", preferences.tagStacking, enabled,
+                    { value -> onChange { it.copy(tagStacking = value) } }, "同一标签下至少有两本书时显示为可展开书堆；多选时仍逐本显示")
                 state.error?.let { ReaderNotice(it) }
             }
         },

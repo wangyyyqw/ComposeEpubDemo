@@ -143,7 +143,7 @@ class LibraryStoreTest {
         val directory = root / "library"
         FileSystem.SYSTEM.createDirectories(directory)
         val input = writeBook(root / "input.epub", "新书", "作者")
-        for (xml in listOf("<library version='1'><book>", "<library version='5'></library>", "<library version='2'><shelf grid='错误'/></library>")) {
+        for (xml in listOf("<library version='1'><book>", "<library version='6'></library>", "<library version='2'><shelf grid='错误'/></library>")) {
             FileSystem.SYSTEM.write(directory / "index.xml") { writeUtf8(xml) }
             val store = LibraryStore(directory)
             var cleaned = false
@@ -168,7 +168,7 @@ class LibraryStoreTest {
     }
 
     @Test
-    fun `v1升级v4保留SHA封面CFI与旧索引次序且不补造时间`() = withDirectory { root ->
+    fun `v1升级v5保留SHA封面CFI与旧索引次序且不补造时间`() = withDirectory { root ->
         val directory = root / "library"
         val store = LibraryStore(directory, now = { 100 })
         val a = store.importBook(writeBook(root / "a.epub", "旧书甲", "作者甲"))
@@ -187,7 +187,7 @@ class LibraryStoreTest {
         val preferences = migrated.updatePreferences { it.copy(grid = false, pinnedIds = listOf(a.id)) }
         val restarted = LibraryStore(directory)
         assertEquals(LibrarySnapshot(expected, preferences), restarted.snapshot())
-        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"5\""))
         for (entry in restarted.books()) {
             assertTrue(FileSystem.SYSTEM.exists(restarted.bookPath(entry)))
             assertContentEquals(cover, restarted.cover(entry))
@@ -361,7 +361,7 @@ class LibraryStoreTest {
         val group = migrated.createGroup("新分组", b.id)
         val restarted = LibraryStore(directory)
         assertEquals(LibrarySnapshot(expected.map { if (it.id == b.id) it.copy(groupId = group.id) else it }, preferences, listOf(group)), restarted.snapshot())
-        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"5\""))
         for (book in restarted.books()) {
             assertTrue(FileSystem.SYSTEM.exists(restarted.bookPath(book)))
             assertContentEquals(cover, restarted.cover(book))
@@ -487,7 +487,7 @@ class LibraryStoreTest {
     }
 
     @Test
-    fun `v3三书迁移v4保全组序时间CFI封面及置顶`() = withDirectory { root ->
+    fun `v3三书迁移v5保全组序时间CFI封面及置顶`() = withDirectory { root ->
         val directory = root / "library"
         val initial = LibraryStore(directory, now = { 100 })
         val a = initial.importBook(writeBook(root / "a.epub", "甲", "作者甲"))
@@ -500,14 +500,14 @@ class LibraryStoreTest {
         initial.setGroupOrder(listOf(second.id, first.id))
         val previous = initial.snapshot()
         val xml = FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }
-        FileSystem.SYSTEM.write(directory / "index.xml") { writeUtf8(xml.replace("version=\"4\"", "version=\"3\"")) }
+        FileSystem.SYSTEM.write(directory / "index.xml") { writeUtf8(xml.replace("version=\"5\"", "version=\"3\"")) }
 
         val migrated = LibraryStore(directory, now = { 500 })
         assertEquals(previous, migrated.snapshot())
         migrated.removeBooks(setOf(b.id))
         val expected = previous.copy(books = previous.books.map { if (it.id == b.id) it.copy(removedAt = 500) else it })
         assertEquals(expected, LibraryStore(directory).snapshot())
-        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"4\""))
+        assertTrue(FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }.contains("version=\"5\""))
         for (book in expected.books) assertContentEquals(cover, migrated.cover(book))
         assertTrue(FileSystem.SYSTEM.exists(migrated.bookPath(a)))
     }

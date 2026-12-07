@@ -31,6 +31,8 @@ import dev.composeepub.demo.library.BookMetadataException
 import dev.composeepub.demo.library.LibraryStore
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfGroupException
+import dev.composeepub.demo.library.ShelfTag
+import dev.composeepub.demo.library.ShelfTagException
 import dev.composeepub.demo.library.TxtChapterPreview
 import dev.composeepub.demo.library.TxtImportException
 import dev.composeepub.demo.library.convertTxtFile
@@ -97,8 +99,6 @@ fun ReaderApp(
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
-    if (session == null) onBack?.invoke(picker.shelf.loading != null || picker.shelf.selection.active, picker::leave)
-
     MaterialTheme(colorScheme = ReaderColors) {
         Box(
             Modifier.fillMaxSize().background(ReaderBackground)
@@ -123,6 +123,8 @@ fun ReaderApp(
                     onQueryChange = picker::search,
                     groups = ShelfGroupActions(picker::selectGroup, picker::saveGroup, picker::deleteGroup, picker::moveBooks, picker::reorderGroups),
                     selection = ShelfSelectionActions(picker::toggleSelection, picker::selectAll, picker::removeSelected),
+                    tags = ShelfTagActions(picker::createTag, picker::renameTag, picker::deleteTag, picker::setBookTags),
+                    onBack = onBack,
                 )
             } else {
                 ReadingScreenWithMenu(session, picker::leave,
@@ -161,6 +163,7 @@ internal class ReaderPicker(
     private var progressSave: Job? = null
     private var preferencesSave: Job? = null
     private var metadataSave: Job? = null
+    private var tagSave: Job? = null
     private var txtPreviewDecision: CompletableDeferred<Boolean>? = null
     private var closed = false
     private val coverOwner = coverResources?.takeIf { planImageDecode != null }
@@ -391,6 +394,87 @@ internal class ReaderPicker(
 
     fun search(query: String) { shelf = shelf.copy(query = query) }
 
+    fun createTag(name: String, onResult: (ShelfTag?, String?) -> Unit) = tagEdit(
+        onResult,
+        resolveCommitted = { library.snapshot().tags.firstOrNull { it.name == name.trim() }?.takeIf { name.isNotBlank() } },
+    ) { library.createTag(name) }
+
+    fun renameTag(id: String, name: String, onResult: (Boolean, String?) -> Unit) =
+        tagEdit<Boolean>({ saved, failure -> onResult(saved == true, failure) },
+            resolveCommitted = { true.takeIf { name.isNotBlank() && library.snapshot().tags.any { it.id == id && it.name == name.trim() } } }) {
+            library.renameTag(id, name)
+            true
+        }
+
+    fun deleteTag(id: String, onResult: (Boolean, String?) -> Unit) =
+        tagEdit<Boolean>({ deleted, failure -> onResult(deleted == true, failure) },
+            resolveCommitted = { true.takeIf { library.snapshot().tags.none { it.id == id } } }) {
+            library.deleteTag(id)
+            true
+        }
+
+    fun setBookTags(bookId: String, tagIds: Set<String>, newTagNames: List<String>, onResult: (BookEntry?, String?) -> Unit) =
+        tagEdit(onResult, resolveCommitted = { resolvedBookTags(bookId, tagIds, newTagNames) }) {
+            library.setBookTags(bookId, tagIds, newTagNames)
+        }
+
+    private suspend fun resolvedBookTags(bookId: String, tagIds: Set<String>, newNames: List<String>): BookEntry? {
+        val snapshot = library.snapshot()
+        val names = newNames.map(String::trim).toSet()
+        val nameIds = snapshot.tags.filter { it.name in names }.map { it.id }.toSet()
+        if (nameIds.size != names.size) return null
+        return snapshot.books.firstOrNull { it.id == bookId && it.removedAt == null && it.tagIds == tagIds + nameIds }
+    }
+
+    /** 取消或失败后按快照核对提交结果，再刷新 UI 并释放调用方忙碌态。 */
+    private fun <T : Any> tagEdit(
+        onResult: (T?, String?) -> Unit,
+        resolveCommitted: suspend () -> T?,
+        action: suspend () -> T,
+    ) {
+        if (closed || shelf.loading != null || tagSave != null || operation != null || metadataSave?.isActive == true) {
+            onResult(null, "书架正忙，请稍后重试。")
+            return
+        }
+        shelf = shelf.copy(loading = "正在保存标签…", error = null, importSummary = null)
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var saved: T? = null
+            var failure: String? = null
+            var wasCancelled = false
+            try {
+                ensureActive()
+                // 保持提交前可取消；原子替换后的结果由 finally 核对已发布快照。
+                saved = action()
+            } catch (_: CancellationException) {
+                wasCancelled = true
+            } catch (error: Exception) {
+                failure = if (error is ShelfTagException) error.message else "标签保存失败，草稿已保留，请检查设备存储空间后重试。"
+            } finally {
+                withContext(NonCancellable) {
+                    if (wasCancelled && saved == null) {
+                        try {
+                            saved = resolveCommitted()
+                            if (saved != null) failure = null
+                        } catch (_: Exception) {
+                            failure = failure ?: "无法确认标签操作结果，请重新载入书架后重试。"
+                        }
+                    }
+                    try {
+                        refresh()
+                    } catch (_: Exception) {
+                        failure = failure ?: "书架刷新失败，请重新载入书架确认标签状态。"
+                        shelf = shelf.copy(error = failure)
+                    }
+                }
+                if (wasCancelled && saved == null && failure == null) failure = "标签操作已取消，草稿已保留；已发布状态已刷新。"
+                tagSave = null
+                shelf = shelf.copy(loading = null)
+                onResult(saved.takeIf { failure == null }, failure)
+            }
+        }
+        if (!job.isCompleted) tagSave = job
+    }
+
     fun updateBookMetadata(id: String, title: String, author: String, onResult: (BookEntry?, String?) -> Unit) {
         if (metadataSave?.isActive == true) {
             onResult(null, "书籍信息正在保存，请稍后重试。")
@@ -479,7 +563,7 @@ internal class ReaderPicker(
     }
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
-        if (closed || operation?.isActive == true) return
+        if (closed || operation != null || tagSave != null) return
         shelf = shelf.copy(loading = message, error = null, importSummary = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -505,6 +589,11 @@ internal class ReaderPicker(
 
     fun leave() {
         val job = operation
+        if (tagSave != null) {
+            shelf = shelf.copy(loading = "正在取消…")
+            tagSave?.cancel()
+            return
+        }
         if (job == null) {
             if (shelf.selection.active) shelf = shelf.copy(selection = ShelfSelection())
             return
@@ -539,7 +628,7 @@ internal class ReaderPicker(
                 val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
                 val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
                 shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
-                    activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
+                    tags = snapshot.tags, activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
             }
         }
         val owner = coverOwner

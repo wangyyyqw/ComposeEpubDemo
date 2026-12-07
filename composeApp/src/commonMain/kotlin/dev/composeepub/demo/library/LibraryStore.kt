@@ -176,6 +176,83 @@ internal class LibraryStore(
         }
     }
 
+    suspend fun createTag(name: String): ShelfTag = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val normalized = tagName(name)
+            current.tags.firstOrNull { it.name == normalized }?.let { return@withLock it }
+            val tag = newTag(normalized, current.tags)
+            currentCoroutineContext().ensureActive()
+            publish(current.copy(tags = current.tags + tag))
+            tag
+        }
+    }
+
+    suspend fun renameTag(id: String, name: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            val normalized = tagName(name)
+            val tag = current.tags.firstOrNull { it.id == id } ?: throw ShelfTagException("标签不存在")
+            if (tag.name == normalized) return@withLock
+            if (current.tags.any { it.name == normalized }) throw ShelfTagException("已存在同名标签，请使用其他名称")
+            currentCoroutineContext().ensureActive()
+            publish(current.copy(tags = current.tags.map { if (it.id == id) it.copy(name = normalized) else it }))
+        }
+    }
+
+    /** 同次发布标签删除及全部关联清理，软移除书籍也不能在恢复时复活标签。 */
+    suspend fun deleteTag(id: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = load()
+            if (current.tags.none { it.id == id }) return@withLock
+            currentCoroutineContext().ensureActive()
+            publish(current.copy(
+                books = current.books.map { if (id in it.tagIds) it.copy(tagIds = it.tagIds - id) else it },
+                tags = current.tags.filterNot { it.id == id },
+            ))
+        }
+    }
+
+    /** 整书选择与新标签一次提交；入队前复制输入，失败不留下新标签或半关联。 */
+    suspend fun setBookTags(bookId: String, tagIds: Set<String>, newTagNames: List<String> = emptyList()): BookEntry {
+        val requestedIds = tagIds.toSet()
+        val requestedNames = newTagNames.toList()
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val current = load()
+                val book = current.books.firstOrNull { it.id == bookId && it.removedAt == null }
+                    ?: throw ShelfTagException("书籍不存在或已移除")
+                if (!current.tags.map { it.id }.toSet().containsAll(requestedIds)) throw ShelfTagException("标签不存在")
+                val names = requestedNames.map(::tagName)
+                val byName = current.tags.associateBy { it.name }.toMutableMap()
+                val created = mutableListOf<ShelfTag>()
+                val selected = requestedIds.toMutableSet()
+                names.forEach { name ->
+                    val tag = byName.getOrPut(name) { newTag(name, current.tags + created).also { created.add(it) } }
+                    selected.add(tag.id)
+                }
+                val updated = book.copy(tagIds = selected.toSet())
+                if (updated != book) {
+                    currentCoroutineContext().ensureActive()
+                    publish(current.copy(
+                        books = current.books.map { if (it.id == bookId) updated else it },
+                        tags = current.tags + created,
+                    ))
+                }
+                updated
+            }
+        }
+    }
+
+    private fun newTag(name: String, existing: List<ShelfTag>): ShelfTag {
+        val createdAt = now()
+        var id: String
+        do {
+            id = "tag-$createdAt-${Random.nextLong().toULong().toString(16)}"
+        } while (existing.any { it.id == id })
+        return ShelfTag(id, name, createdAt)
+    }
+
     suspend fun cover(book: BookEntry): ByteArray? = withContext(Dispatchers.IO) {
         if (!book.hasCover) return@withContext null
         val path = directory / book.id / "cover"
@@ -347,12 +424,13 @@ internal class LibraryStore(
         }
     }
 
-    private fun publish(snapshot: LibrarySnapshot) {
+    private suspend fun publish(snapshot: LibrarySnapshot) {
         val temporary = directory / "index.xml.tmp"
         try {
             val index = libraryIndex(snapshot).encodeToByteArray()
             if (index.size > MAX_LIBRARY_INDEX_BYTES) throw IOException("书库索引过大")
             files.write(temporary) { write(index) }
+            currentCoroutineContext().ensureActive()
             files.atomicMove(temporary, directory / "index.xml")
             cached = snapshot
         } finally {
@@ -375,23 +453,32 @@ private fun groupName(name: String, groups: List<ShelfGroup>, exceptId: String? 
     return normalized
 }
 
+private fun tagName(name: String): String {
+    val normalized = name.trim()
+    if (normalized.isEmpty()) throw ShelfTagException("标签名称不能为空")
+    return normalized
+}
+
 private fun parseLibraryIndex(xml: String): LibrarySnapshot {
     val document = Parser.xmlParser().setTrackPosition(true).parseInput(xml, "")
     val root = document.children().singleOrNull()
-    if (root == null || root.normalName() != "library" || root.attr("version") !in setOf("1", "2", "3", "4") || !root.isExplicitlyClosedTree(xml)) {
+    if (root == null || root.normalName() != "library" || root.attr("version") !in setOf("1", "2", "3", "4", "5") || !root.isExplicitlyClosedTree(xml)) {
         throw IOException("书库索引损坏或版本不受支持")
     }
     val ids = mutableSetOf<String>()
     val version = root.attr("version").toInt()
     val settings = root.children().filter { it.normalName() == "shelf" }
-    val allowed = setOfNotNull("book", "shelf".takeIf { version >= 2 }, "group".takeIf { version >= 3 })
+    val allowed = setOfNotNull("book", "shelf".takeIf { version >= 2 }, "group".takeIf { version >= 3 }, "tag".takeIf { version >= 5 })
     if (settings.size > 1 || root.children().any { it.normalName() !in allowed }) {
         throw IOException("书库索引结构损坏")
     }
     val groups = parseGroups(root)
+    val tags = parseTags(root)
     val books = root.children().filter { it.normalName() == "book" }.map { parseBook(it, ids, version) }
     if (books.any { book -> book.groupId != null && groups.none { it.id == book.groupId } }) throw IOException("书籍分组不存在")
-    return LibrarySnapshot(books, settings.singleOrNull()?.let { parsePreferences(it, version) } ?: ShelfPreferences(), groups)
+    val tagIds = tags.map { it.id }.toSet()
+    if (books.any { !tagIds.containsAll(it.tagIds) }) throw IOException("书籍标签不存在")
+    return LibrarySnapshot(books, settings.singleOrNull()?.let { parsePreferences(it, version) } ?: ShelfPreferences(), groups, tags)
 }
 
 private fun parseGroups(root: Element): List<ShelfGroup> {
@@ -408,6 +495,23 @@ private fun parseGroups(root: Element): List<ShelfGroup> {
     }
 }
 
+private fun parseTags(root: Element): List<ShelfTag> {
+    val ids = mutableSetOf<String>()
+    val names = mutableSetOf<String>()
+    return root.children().filter { it.normalName() == "tag" }.map { element ->
+        val id = element.attr("id")
+        val nameElement = element.children().singleOrNull()
+        val name = nameElement?.wholeText()?.trim()
+        val createdAt = element.attr("createdAt").toLongOrNull()
+        if (!id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) || !ids.add(id) ||
+            nameElement == null || nameElement.normalName() != "name" || nameElement.children().isNotEmpty() ||
+            name.isNullOrEmpty() || !names.add(name) || createdAt == null) {
+            throw IOException("书架标签损坏")
+        }
+        ShelfTag(id, name, createdAt)
+    }
+}
+
 private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): BookEntry {
     val id = element.attr("id")
     val title = element.children().firstOrNull { it.normalName() == "title" }?.wholeText()
@@ -420,7 +524,19 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
         addedAt = if (version >= 2) element.optionalTime("addedAt") else null,
         lastReadAt = if (version >= 2) element.optionalTime("lastReadAt") else null,
         groupId = if (version >= 3) element.attr("group").takeIf(String::isNotEmpty) else null,
-        removedAt = if (version >= 4) element.optionalTime("removedAt") else null)
+        removedAt = if (version >= 4) element.optionalTime("removedAt") else null,
+        tagIds = parseBookTagIds(element, version))
+}
+
+private fun parseBookTagIds(element: Element, version: Int): Set<String> {
+    val ids = mutableSetOf<String>()
+    element.children().filter { it.normalName() == "tag-ref" }.forEach { reference ->
+        val id = reference.wholeText()
+        if (version < 5 || reference.children().isNotEmpty() || !id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) || !ids.add(id)) {
+            throw IOException("书籍标签损坏")
+        }
+    }
+    return ids
 }
 
 private fun Element.optionalTime(name: String): Long? {
@@ -439,23 +555,32 @@ private fun parsePreferences(element: Element, version: Int): ShelfPreferences {
         showTitles = element.booleanAttribute("showTitles"),
         pinnedIds = element.children().filter { it.normalName() == "pin" }.map { it.wholeText() }.distinct(),
         groupOrder = element.children().filter { it.normalName() == "group-ref" }.map { it.wholeText() }.distinct(),
+        tagStacking = if (version >= 5) element.optionalBooleanAttribute("tagStacking", default = false) else false,
     )
 }
 
 private fun Element.booleanAttribute(name: String): Boolean =
     if (!hasAttr(name)) true else attr(name).toBooleanStrictOrNull() ?: throw IOException("书架设置损坏")
 
+private fun Element.optionalBooleanAttribute(name: String, default: Boolean): Boolean =
+    if (!hasAttr(name)) default else attr(name).toBooleanStrictOrNull() ?: throw IOException("书架设置损坏")
+
 private fun libraryIndex(snapshot: LibrarySnapshot): String = buildString {
-    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><library version=\"4\">")
+    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><library version=\"5\">")
     snapshot.books.forEach { appendBook(it) }
     snapshot.groups.forEach { group ->
         append("<group id=\"").append(group.id).append("\" createdAt=\"").append(group.createdAt).append("\"><name>")
         append(group.name.xmlText()).append("</name></group>")
     }
+    snapshot.tags.forEach { tag ->
+        append("<tag id=\"").append(tag.id).append("\" createdAt=\"").append(tag.createdAt).append("\"><name>")
+        append(tag.name.xmlText()).append("</name></tag>")
+    }
     val preferences = snapshot.preferences
     append("<shelf sort=\"").append(preferences.sort.value)
     append("\" newBooksFirst=\"").append(preferences.newBooksFirst)
-    append("\" grid=\"").append(preferences.grid).append("\" showTitles=\"").append(preferences.showTitles).append("\">")
+    append("\" grid=\"").append(preferences.grid).append("\" showTitles=\"").append(preferences.showTitles)
+    append("\" tagStacking=\"").append(preferences.tagStacking).append("\">")
     preferences.pinnedIds.forEach { append("<pin>").append(it.xmlText()).append("</pin>") }
     preferences.groupOrder.forEach { append("<group-ref>").append(it.xmlText()).append("</group-ref>") }
     append("</shelf>")
@@ -471,6 +596,7 @@ private fun StringBuilder.appendBook(book: BookEntry) {
     append('>')
     append("<title>").append(book.title.xmlText()).append("</title><author>").append(book.author.xmlText()).append("</author>")
     book.cfi?.let { append("<cfi>").append(it.xmlText()).append("</cfi>") }
+    book.tagIds.sorted().forEach { append("<tag-ref>").append(it).append("</tag-ref>") }
     append("</book>")
 }
 

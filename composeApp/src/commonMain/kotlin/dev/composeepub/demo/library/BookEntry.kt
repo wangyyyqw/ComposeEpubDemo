@@ -13,6 +13,7 @@ internal data class BookEntry(
     val groupId: String? = null,
     /** 软移除时间；保留身份、封面和阅读数据，重导入同 SHA 原书时清空。 */
     val removedAt: Long? = null,
+    val tagIds: Set<String> = emptySet(),
 )
 
 internal data class BookRemovalResult(val removedIds: Set<String>, val cleanupPendingIds: Set<String>)
