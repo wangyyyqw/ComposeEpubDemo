@@ -490,73 +490,59 @@ internal fun DrawScope.drawCurl3dPageTurn(
     } ?: return false
 
     drawImage(matching.adjacentImage)
+    val shadows = PageTurnCurl3dShadowGeometry.resolve(geometry)
     withTransform({ if (mirrored) mirrorPageTurnGeometry(size.width) }) {
-        for (layer in Curl3dMeshLayer.entries) {
-            val isBack = layer == Curl3dMeshLayer.CylinderBack || layer == Curl3dMeshLayer.Back
-            drawCurl3dMeshLayer(
-                geometry = geometry,
-                layer = layer,
-                texture = if (isBack) matching.adjacentImage else matching.currentImage,
-                mirrored = mirrored,
-            )
+        drawCurl3dShadowMesh(shadows.dropShadow)
+        for (batch in PageTurnCurl3dMesh.resolve(geometry)) {
+            drawCurl3dMeshBatch(batch, geometry, matching.currentImage, currentPaint.palette.background, mirrored)
         }
+        drawCurl3dShadowMesh(shadows.selfShadow)
     }
     return true
 }
 
-private enum class Curl3dMeshLayer { Front, CylinderFront, CylinderBack, Back }
-
-private fun DrawScope.drawCurl3dMeshLayer(
+private fun DrawScope.drawCurl3dMeshBatch(
+    batch: PageTurnCurl3dMeshBatch,
     geometry: PageTurnCurl3dGeometry,
-    layer: Curl3dMeshLayer,
-    texture: ImageBitmap,
+    currentImage: ImageBitmap,
+    paperColor: Color,
     mirrored: Boolean,
 ) {
-    fun belongsToLayer(triangle: PageTurnCurl3dTriangle): Boolean = when (layer) {
-        Curl3dMeshLayer.Front -> triangle.face == PageTurnCurl3dFace.FRONT
-        Curl3dMeshLayer.CylinderFront -> triangle.face == PageTurnCurl3dFace.CYLINDER &&
-            triangle.averageNormalZ(geometry) > 0.1f
-        Curl3dMeshLayer.CylinderBack -> triangle.face == PageTurnCurl3dFace.CYLINDER &&
-            triangle.averageNormalZ(geometry) <= 0.1f
-        Curl3dMeshLayer.Back -> triangle.face == PageTurnCurl3dFace.BACK
+    if (batch.indices.isEmpty()) return
+    val vertices = batch.vertices
+    val positions = vertices.map { it.projectedPosition }
+    val textureCoordinates = vertices.map {
+        Offset(if (mirrored) geometry.size.width - it.sourcePosition.x else it.sourcePosition.x, it.sourcePosition.y)
     }
-
-    val positions = mutableListOf<Offset>()
-    val textureCoordinates = mutableListOf<Offset>()
-    val colors = mutableListOf<Color>()
-    val indices = mutableListOf<Int>()
-    val localIndices = mutableMapOf<Int, Int>()
-
-    fun vertexIndex(sourceIndex: Int, face: PageTurnCurl3dFace): Int {
-        localIndices[sourceIndex]?.let { return it }
-        val vertex = geometry.vertices[sourceIndex]
-        val sourceX = if (face == PageTurnCurl3dFace.BACK) {
-            geometry.size.width - vertex.sourcePosition.x
-        } else vertex.sourcePosition.x
-        positions += vertex.projectedPosition
-        textureCoordinates += Offset(
-            if (mirrored) geometry.size.width - sourceX else sourceX,
-            vertex.sourcePosition.y,
+    val lighting = vertices.map { vertex ->
+        if (batch.isBackMaterial) {
+            (0.5f + 0.5f * kotlin.math.abs(vertex.normalZ)).coerceIn(0.5f, 1f)
+        } else {
+            (0.55f + 0.45f * kotlin.math.abs(vertex.normalZ) -
+                0.035f * vertex.normalXY.x - 0.02f * vertex.normalXY.y).coerceIn(0.5f, 1f)
+        }
+    }
+    val colors = lighting.map { light -> Color(light, light, light) }
+    if (batch.isBackMaterial) {
+        drawCurl3dMesh(
+            positions, textureCoordinates, lighting.map { paperColor.multiplyRgb(it) }, batch.indices,
         )
-        val light = (0.55f + 0.45f * kotlin.math.abs(vertex.normalZ) -
-            0.035f * vertex.normalXY.x - 0.02f * vertex.normalXY.y).coerceIn(0.5f, 1f)
-        colors += Color(light, light, light)
-        return positions.lastIndex.also { localIndices[sourceIndex] = it }
-    }
-
-    for (triangle in geometry.triangles) {
-        if (!belongsToLayer(triangle)) continue
-        indices += vertexIndex(triangle.a, triangle.face)
-        indices += vertexIndex(triangle.b, triangle.face)
-        indices += vertexIndex(triangle.c, triangle.face)
-    }
-    if (indices.isNotEmpty()) {
-        drawCurl3dMesh(positions, textureCoordinates, colors, indices, texture)
+        drawCurl3dMesh(
+            positions, textureCoordinates, lighting.map { Color(it, it, it, 0.05f) }, batch.indices, currentImage,
+        )
+    } else {
+        drawCurl3dMesh(positions, textureCoordinates, colors, batch.indices, currentImage)
     }
 }
 
-private fun PageTurnCurl3dTriangle.averageNormalZ(geometry: PageTurnCurl3dGeometry): Float =
-    (geometry.vertices[a].normalZ + geometry.vertices[b].normalZ + geometry.vertices[c].normalZ) / 3f
+private fun Color.multiplyRgb(multiplier: Float) = Color(
+    red * multiplier, green * multiplier, blue * multiplier, alpha,
+)
+
+private fun DrawScope.drawCurl3dShadowMesh(mesh: PageTurnCurl3dShadowMesh) {
+    if (mesh.indices.isEmpty()) return
+    drawCurl3dMesh(mesh.positions, List(mesh.positions.size) { Offset.Zero }, mesh.colors, mesh.indices)
+}
 
 private fun androidx.compose.ui.graphics.drawscope.DrawTransform.mirrorPageTurnGeometry(width: Float) {
     translate(width, 0f)

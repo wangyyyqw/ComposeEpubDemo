@@ -39,10 +39,12 @@ internal fun DrawScope.drawCurl3dMesh(
     drawIntoCanvas { canvas ->
         val paint = Paint().apply {
             color = Color.White
-            filterQuality = FilterQuality.Medium
+            filterQuality = FilterQuality.None
             shader = texture?.let { ImageShader(it, TileMode.Clamp, TileMode.Clamp) }
         }
-        canvas.drawVertices(vertices, BlendMode.SrcOver, paint)
+        // Skia 将 shader 作为 src、插值顶点色作为 dst；Modulate 逐通道相乘。
+        // 纹理为空时，白色 paint 与顶点色相乘仍得到顶点色，SrcOver 则留给画布合成。
+        canvas.drawVertices(vertices, BlendMode.Modulate, paint)
         paint.shader = null
     }
 }

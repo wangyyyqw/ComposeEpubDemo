@@ -133,7 +133,7 @@ class ReaderPaperAppearanceTest {
 
     @OptIn(InternalComposeUiApi::class)
     @Test
-    fun `真实Skia快照绘制圆柱纹理与邻页纸背`() = runBlocking {
+    fun `真实Skia快照绘制圆柱纹理与纸色纸背透印`() = runBlocking {
         val current = page("body { background: red }")
         val adjacent = page("body { background-image: linear-gradient(to right, red, blue) }")
         val palette = ReaderAppearance().resolve(false).palette
@@ -151,7 +151,7 @@ class ReaderPaperAppearanceTest {
 
             assertEquals(0xFFFF0000.toInt(), image.getRGB(30, 100))
             val backFace = Color(image.getRGB(85, 100))
-            assertTrue(backFace.red > backFace.blue, "纸背 UV 应保持正向采样，得到 $backFace")
+            assertTrue(backFace.red > backFace.green, "纸背应以纸色为底并少量透印当前页，得到 $backFace")
             val bottomPage = Color(image.getRGB(220, 100))
             assertTrue(bottomPage.blue > bottomPage.red, "底页应保持其渐变纹理，得到 $bottomPage")
 
