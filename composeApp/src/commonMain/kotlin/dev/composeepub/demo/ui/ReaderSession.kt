@@ -27,6 +27,7 @@ import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
+import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
@@ -63,6 +64,7 @@ internal data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
+    val layoutContract: ChapterLayoutContract,
 )
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
@@ -576,15 +578,22 @@ internal class ReaderSession(
     ) {
         val viewport = if (contentSize.width > 0 && contentSize.height > 0)
             IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
-        setViewport(viewport, measurer, readerStyle, devicePixelRatio)
+        setPagination(viewport, measurer, readerStyle, devicePixelRatio,
+            ChapterLayoutContract.FrozenPublication)
     }
 
     fun setViewport(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
+    ) = setPagination(viewport, measurer, readerStyle, devicePixelRatio,
+        ChapterLayoutContract.RawViewport)
+
+    private fun setPagination(
+        viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
+        layoutContract: ChapterLayoutContract,
     ) {
         require(devicePixelRatio.isFinite() && devicePixelRatio > 0f)
         val request = if (viewport.width > 0 && viewport.height > 0)
-            Pagination(viewport, measurer, readerStyle, devicePixelRatio) else null
+            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract) else null
         if (pagination == request) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         clearSearchHighlight()
@@ -1033,6 +1042,7 @@ internal class ReaderSession(
                 checkCancellation = { context.ensureActive() },
                 imageMetadataFor = { path -> images?.metadata?.get(path) },
                 fullscreenVariant = images?.fullscreenVariant,
+                layoutContract = request.layoutContract,
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     if (!complete && (!firstSent || pending.size >= 8)) {

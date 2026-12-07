@@ -56,11 +56,16 @@ internal class PageBand(
     var parentGroupId: Int? = null
 }
 
-private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false) {
+private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false,
+    var pendingTop: Boolean = false, var sliceEnded: Boolean = false, var hasFlowContent: Boolean = false) {
     val band get() = box.band
 }
-private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false, val order: Int = 0)
+private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false,
+    val order: Int = 0, val publication: Boolean = false)
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
+/** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
+private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
+    val leading: Float, val trailing: Float, val split: Boolean)
 private data class MulticolCursor(val item: Int = 0, val line: Int = 0, val started: Boolean = false)
 private data class MulticolPiece(
     val item: Int,
@@ -95,6 +100,7 @@ internal class PageComposer(
     private val preserveScrollViewport: Boolean = false,
     /** 浮动章节自然换页保留待消费段距，独立于整章文字裁边开关。 */
     private val preservePageStartMargin: Boolean = trimTextEdges,
+    private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -116,6 +122,20 @@ internal class PageComposer(
         private set
     private val position get() = flowPosition + leading + pendingMargin
     private var nextPaintGroupId = 1
+    var publicationSpecialAxis = false
+        private set
+
+    fun configurePublicationSpecialAxis() {
+        check(layoutContract == ChapterLayoutContract.FrozenPublication && pages.isEmpty() && !draft.hasContent)
+        publicationSpecialAxis = true
+    }
+
+    /** 冻结实际figure组先按原占高检查，普通div不调用此入口。 */
+    fun publicationGroup(extent: Float) {
+        if (draft.hasContent && extent > height - used + fitPolicy.tolerance && extent <= height + fitPolicy.tolerance) {
+            breakPage()
+        }
+    }
 
     /** 已准备的当前帧页流末端，保留普通流末尾尚未由后继事件消费的段距。 */
     internal val flowExtentForCurrentPage: Float get() = flowTop(trimMargin = false)
@@ -129,7 +149,7 @@ internal class PageComposer(
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
         val startLeading = leading + pendingMargin
-        if (box.insetTop > 0f) {
+        if (!publicationSpecialAxis && box.insetTop > 0f) {
             leading += pendingMargin + box.insetTop
             clearMargin()
         }
@@ -143,14 +163,23 @@ internal class PageComposer(
         }
         box.band.parentGroupId = parentGroup
         box.band.ownerGroupId = box.band.effectGroupId ?: parentGroup
-        activeBands += ActiveBand(box, position, startLeading)
+        val start = if (publicationSpecialAxis) position + publicationPendingTop() + box.insetTop else position
+        activeBands += ActiveBand(box, start, startLeading, pendingTop = publicationSpecialAxis)
     }
 
     fun endBlock(box: PreparedBox, endings: List<PreparedBox>) {
         checkCancellation()
         val active = activeBands.last()
         check(active.box === box)
+        if (publicationSpecialAxis && active.sliceEnded) {
+            activeBands.removeLast()
+            acceptedEnds = acceptedEnds - box
+            publishStable()
+            return
+        }
+        consumePublicationTop()
         val band = box.band
+        val beforeRange = draft.bands[band]
         val measured = (position - active.start).toFloat().coerceAtLeast(0f)
         val difference = box.resolveHeight(measured) - measured
         if (difference < 0f && !active.continued) {
@@ -166,7 +195,8 @@ internal class PageComposer(
         val trailing = difference.coerceAtLeast(0f) + box.insetBottom
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
         draft.bands[band]?.let { range ->
-            draft.bands[band] = range.copy(bottom = maxOf(range.top, used), ends = true)
+            val bottom = if (range.publication) beforeRange?.let { it.bottom + difference } ?: range.bottom else used
+            draft.bands[band] = range.copy(bottom = maxOf(range.top, bottom), ends = true)
         }
         activeBands.removeLast()
         acceptedEnds = acceptedEnds - box
@@ -230,7 +260,7 @@ internal class PageComposer(
         var remaining = extent
         advanceLeading()
         if (accepted && flowTop(false) + extent <= height + fitPolicy.tolerance) {
-            advanceSpace(extent)
+            advanceSpace(extent, endings)
             return
         }
         do {
@@ -238,7 +268,7 @@ internal class PageComposer(
             val top = flowTop(trimMargin = false)
             val finalTail = tailExtent(remaining, endings) + cloneBottom(endings + activeBands.last().box)
             if (top + remaining + finalTail <= height + fitPolicy.tolerance) {
-                advanceSpace(remaining)
+                advanceSpace(remaining, endings)
                 remaining = 0f
             } else {
                 val bottom = cloneBottom(emptyList())
@@ -249,7 +279,7 @@ internal class PageComposer(
                 val fitsDecoration = repeatedTop + bottom < height
                 val capacity = (height - top - if (fitsDecoration) bottom else 0f).coerceAtLeast(0f)
                 val part = minOf(remaining, capacity)
-                advanceSpace(part)
+                advanceSpace(part, if (part == remaining) endings else emptyList())
                 remaining -= part
                 if (remaining > 0f) writePage(repeatDecoration = fitsDecoration)
             }
@@ -257,9 +287,9 @@ internal class PageComposer(
         acceptedEnds = endings.toSet()
     }
 
-    private fun advanceSpace(extent: Float) {
+    private fun advanceSpace(extent: Float, endings: List<PreparedBox> = emptyList()) {
         val top = flowTop(trimMargin = false)
-        paintBands(top, top + extent)
+        paintBands(top, top + extent, endings)
         flowPosition += top - used + extent - cloneLeading
         used = top + extent
         draft.bottomTrim = 0f
@@ -529,6 +559,10 @@ internal class PageComposer(
     /** 列共用一个纵向流片段；只有列带超宽或列长超高时才按本页余高重排。 */
     fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>) {
         checkCancellation()
+        if (publicationSpecialAxis) {
+            publicationVertical(measured, box, specifiedHeight, endings)
+            return
+        }
         advanceLeading()
         var layout = verticalLayout(measured, specifiedHeight, endings)
         if (layout.chunks.isEmpty()) return
@@ -590,9 +624,13 @@ internal class PageComposer(
         columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>, clip: Boolean,
     ) {
         val (top) = place(LineBox(0f, layout.extent, trimMargin = trimTextEdges), endings, omitLeading = layout.split)
+        appendVerticalColumns(columns, box, top, layout.extent, clip)
+    }
+
+    private fun appendVerticalColumns(columns: List<MeasuredLine>, box: FlowBox, top: Float, extent: Float, clip: Boolean) {
         val fragment = if (clip) ReaderVerticalFragment(
             columns.first().line.firstOffset, columns.last().line.endOffset,
-            Rect(0f, top, width.toFloat(), top + layout.extent),
+            Rect(0f, top, width.toFloat(), top + extent),
         ) else null
         val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
         val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
@@ -617,6 +655,77 @@ internal class PageComposer(
             cursor += line.rect.width
         }
         draft.bottomTrim = 0f
+    }
+
+    private fun publicationVertical(
+        measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>,
+    ) {
+        val available = (height - used).coerceAtLeast(0f)
+        val blockLeading = leading + pendingMargin + publicationPendingTop()
+        val blockTrailing = endings.sumOf { it.insetBottom.toDouble() }.toFloat()
+        val initial = measured.publicationInitialColumns
+        val contentHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
+        val split = contentHeight > available + 2f || initial.sumOf { it.line.rect.width.toDouble() } > width + 2f
+        val columns = if (split) {
+            val columnLength = measured.publicationColumnLength(available, blockLeading)
+            measured.measurePublicationColumn(columnLength)
+        } else initial
+        if (columns.isEmpty()) return
+        val extent = if (split) minOf(available, blockLeading + columns.maxOf { it.line.rect.height } + blockTrailing)
+            else blockLeading + contentHeight + blockTrailing
+        val slices = (if (split) verticalChunks(columns, width.toFloat()) else listOf(columns)).map {
+            PreparedSlice(it, extent, if (split) 0f else blockLeading, if (split) 0f else blockTrailing, split)
+        }
+        if (!split && draft.hasContent && extent > available + 2f) writePage()
+        val starts = activeBands.filter { !it.hasFlowContent }.map { it.box }.toSet()
+        // 已进入片的内缩只消费一次；实际值仍保存在PreparedBox和容器身份中供画框。
+        activeBands.forEach { it.pendingTop = false; if (it.box in endings) it.sliceEnded = true }
+        leading = 0f
+        cloneLeading = 0f
+        clearMargin()
+        for ((index, slice) in slices.withIndex()) {
+            checkCancellation()
+            if (index > 0) writePage()
+            val top = used
+            publicationBands(top, slice.height, slice.leading, slice.trailing, endings, starts)
+            appendVerticalColumns(slice.columns, box, top + slice.leading, slice.height - slice.leading - slice.trailing,
+                slice.split && measured.initialColumns.none { it.line.verticalRubies.isNotEmpty() })
+            publishStable()
+        }
+        // 冻结循环只追加与封页；全部chunk完成后才累加一次，保留中间usedHeight=0的真实页。
+        used += extent
+        flowPosition += extent
+        acceptedEnds = endings.toSet()
+    }
+
+    private fun publicationPendingTop(): Float = activeBands.sumOf {
+        if (it.pendingTop) it.box.insetTop.toDouble() else 0.0
+    }.toFloat()
+
+    private fun consumePublicationTop() {
+        if (!publicationSpecialAxis) return
+        leading += publicationPendingTop()
+        activeBands.forEach { it.pendingTop = false }
+    }
+
+    /** 冻结_containerFlowBounds；续片只有clone才封到页底，真实首末不由页高推断。 */
+    private fun publicationBands(
+        y: Float, extent: Float, sliceLeading: Float, sliceTrailing: Float, endings: List<PreparedBox>,
+        starts: Set<PreparedBox> = activeBands.filter { !it.hasFlowContent }.map { it.box }.toSet(),
+    ) {
+        for (active in activeBands) {
+            checkCancellation()
+            val range = draft.bands[active.band]
+            if (range?.ends == true) continue
+            val first = active.box in starts
+            val last = active.box in endings
+            val top = if (first) y + sliceLeading - active.box.insetTop else y
+            val bottom = y + extent - if (last) sliceTrailing - active.box.insetBottom else 0f
+            draft.bands[active.band] = if (range == null) {
+                BandRange(top, maxOf(top, bottom), first, last, draft.nextOrder(), publication = true)
+            } else range.copy(bottom = maxOf(range.top, bottom), ends = last)
+            active.hasFlowContent = true
+        }
     }
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
@@ -1224,6 +1333,7 @@ internal class PageComposer(
     }
 
     private fun place(box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false): Pair<Float, Float> {
+        consumePublicationTop()
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
         if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom + trailing > height + fitPolicy.tolerance) {
             writePage()
@@ -1241,7 +1351,7 @@ internal class PageComposer(
         val contentTop = if (omitLeading) used else top
         flowPosition += top - used + extent - cloneLeading
         used = top + extent
-        paintBands(top, used)
+        paintBands(top, used, endings)
         leading = 0f
         cloneLeading = 0f
         acceptedEnds = endings.toSet()
@@ -1258,6 +1368,7 @@ internal class PageComposer(
         val before = after
         for (box in endings) {
             val active = activeBands.firstOrNull { it.box === box } ?: continue
+            if (publicationSpecialAxis && active.sliceEnded) continue
             val measured = (after - active.start).toFloat().coerceAtLeast(0f)
             after += (box.resolveHeight(measured) - measured).coerceAtLeast(0f) + box.insetBottom
         }
@@ -1268,7 +1379,11 @@ internal class PageComposer(
         if (active.box !in endings) active.band.container?.takeIf { it.clone }?.bottom?.toDouble() ?: 0.0 else 0.0
     }.toFloat()
 
-    private fun paintBands(top: Float, bottom: Float) {
+    private fun paintBands(top: Float, bottom: Float, endings: List<PreparedBox> = emptyList()) {
+        if (publicationSpecialAxis) {
+            publicationBands(top, bottom - top, 0f, 0f, endings)
+            return
+        }
         if (bottom <= top && leading <= 0f && cloneLeading <= 0f) return
         var outerTop = 0f
         for (active in activeBands) {
@@ -1398,7 +1513,7 @@ internal class PageComposer(
         for (active in activeBands) {
             checkCancellation()
             draft.bands[active.band]?.let { range ->
-                draft.bands[active.band] = range.copy(bottom = maxOf(range.top, height - outerBottom))
+                if (!range.publication) draft.bands[active.band] = range.copy(bottom = maxOf(range.top, height - outerBottom))
                 active.continued = true
                 outerBottom += active.band.container?.takeIf { it.clone }?.bottom ?: 0f
             }

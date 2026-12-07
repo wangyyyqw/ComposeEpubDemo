@@ -161,14 +161,45 @@ private class PreparedClear(val clear: CssClear) : PreparedEvent {
 }
 
 private class PreparedGroup(
-    val events: List<PreparedEvent>, val avoid: Boolean, val keepAfter: Boolean,
+    val events: List<PreparedEvent>, val avoid: Boolean, val keepAfter: Boolean, val figure: Boolean,
 ) : PreparedEvent {
-    override fun consume(pages: PageComposer) = pages.keepTogether(avoid) {
-        events.forEachIndexed { index, event ->
-            keepWithNext(events.subList(index, events.size), pages, complete = true)
-            event.consume(pages)
+    override fun consume(pages: PageComposer) {
+        // figure才是冻结整组；普通div的avoid不能包住竖排拆列后再试排搬页。
+        val vertical = pages.publicationSpecialAxis && events.any(::containsVertical)
+        if (pages.publicationSpecialAxis && figure) pages.publicationGroup(events.publicationExtent())
+        pages.keepTogether(avoid && !(pages.publicationSpecialAxis && (vertical || figure))) {
+            events.forEachIndexed { index, event ->
+                keepWithNext(events.subList(index, events.size), pages, complete = true)
+                event.consume(pages)
+            }
         }
     }
+}
+
+private fun containsVertical(event: PreparedEvent): Boolean = event is PreparedVertical ||
+    event is PreparedGroup && event.events.any(::containsVertical)
+
+/** 组首检查使用原测量占高；不以试拆后的页数倒推figure身份。 */
+private fun List<PreparedEvent>.publicationExtent(): Float {
+    val natural = sumOf { event ->
+        when (event) {
+            is PreparedGroup -> event.events.publicationExtent()
+            is PreparedBegin -> event.box.insetTop
+            is PreparedEnd -> event.box.insetBottom + if (!event.box.hasContent) event.box.resolveHeight(0f) else 0f
+            is PreparedMargin -> event.value
+            is PreparedParagraph -> event.lines.sumOf { it.box.height.toDouble() }.toFloat()
+            is PreparedLine -> event.measured.box.height
+            is PreparedVertical -> maxOf(event.measured.publicationInitialColumns.maxOfOrNull { it.line.rect.height } ?: 0f,
+                event.specifiedHeight ?: 0f)
+            is PreparedImage -> event.image.size.height
+            is PreparedGallery -> event.gallery.rect.height
+            else -> 0f
+        }.toDouble()
+    }.toFloat()
+    val box = filterIsInstance<PreparedBegin>().firstOrNull()?.box ?: return natural
+    val content = (natural - box.insetTop - box.insetBottom - box.marginTop - box.marginBottom).coerceAtLeast(0f)
+    // 原测量组占高必须消费真实作者height/min/max，不能只把文字自然行高相加。
+    return natural + box.resolveHeight(content) - content
 }
 
 internal data class PreparedTextBlock(val box: PreparedBox, val paragraph: PreparedParagraph) {
@@ -220,11 +251,14 @@ internal class PreparedChapterFlow(
     private val checkCancellation: () -> Unit,
     private val observer: ((PreparedFlowUsage) -> Unit)?,
     initialOffset: Int = 0,
+    private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
 ) {
     private val preflight = inspectFlow(root, checkCancellation)
+    private val floatFlow = root.hasFloatFlow(checkCancellation)
     // 冻结浮动分页整章按完整行盒判定页底，清除浮动后也不使用普通章节的两像素余量。
     private var policy = when {
-        root.hasFloatFlow(checkCancellation) -> ChapterFitPolicy.FloatStrict0
+        layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis -> ChapterFitPolicy.Pending
+        floatFlow -> ChapterFitPolicy.FloatStrict0
         preflight.mayClone -> ChapterFitPolicy.Pending
         else -> ChapterFitPolicy.NormalTolerance2
     }
@@ -234,6 +268,8 @@ internal class PreparedChapterFlow(
     private val meter = PreparedReferenceMeter()
     private var retained = 0
     private var cloned = 0
+    private var actualSpecialAxis = false
+    private val retainedBands = mutableListOf<PageBand>()
     var offset = initialOffset
         private set
 
@@ -242,7 +278,8 @@ internal class PreparedChapterFlow(
     }
 
     fun block(box: PreparedBox, content: () -> Unit) {
-        val capture = box.needsCapture || box.node.style.breakAfterAvoid
+        val capture = box.needsCapture || box.node.style.breakAfterAvoid ||
+            layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"
         if (capture) captures.add(mutableListOf())
         boxes += box
         emit(PreparedMargin(box.marginTop))
@@ -253,6 +290,7 @@ internal class PreparedChapterFlow(
         closeBox(box)
         val end = PreparedEnd(box)
         if (!box.hasContent && box.hasEmptyExtent) {
+            if (box.node.style.hasSpecialAxis()) actualSpecialAxis = true
             for (parent in boxes.dropLast(1)) parent.lastContent = end
         }
         emit(end)
@@ -266,7 +304,8 @@ internal class PreparedChapterFlow(
         if (capture) {
             val events = captures.removeLast()
             markHeightOverflow(box, events)
-            emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid))
+            emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
+                box.node.tag == "figure"))
         }
     }
 
@@ -312,10 +351,14 @@ internal class PreparedChapterFlow(
         if (!box.hasBlockChild || !box.retains) return
         val clone = box.node.style.clonesDecoration()
         box.band.container = RetainedContainer(box.insetTop, box.insetBottom, clone)
+        if (layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis) retainedBands += box.band
+        if (box.node.style.hasSpecialAxis()) actualSpecialAxis = true
         retained++
         if (clone) {
             cloned++
-            if (policy == ChapterFitPolicy.Pending && preflight.horizontal) decide(ChapterFitPolicy.CloneStrict0)
+            if (policy == ChapterFitPolicy.Pending && preflight.horizontal &&
+                !(layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis)
+            ) decide(ChapterFitPolicy.CloneStrict0)
         }
     }
 
@@ -385,6 +428,12 @@ internal class PreparedChapterFlow(
     }
 
     private fun emitContent(event: PreparedContent) {
+        // 只认正式输出块与真实容器链；行内声明和零输出候选不决定政策。
+        if (event is PreparedVertical || event is PreparedMulticol || boxes.lastOrNull()?.node?.style?.hasSpecialAxis() == true ||
+            event is PreparedImage && event.node.style.hasSpecialAxis() ||
+            event is PreparedFloatImage && event.node.style.hasSpecialAxis() ||
+            event is PreparedFloatBox && event.node.style.hasSpecialAxis()
+        ) actualSpecialAxis = true
         for (box in boxes) {
             box.lastContent = event
             box.hasContent = true
@@ -395,8 +444,22 @@ internal class PreparedChapterFlow(
     fun breakPage() = emit(PreparedBreak())
 
     fun finish() {
+        if (layoutContract == ChapterLayoutContract.FrozenPublication && actualSpecialAxis) {
+            val replacements = mutableMapOf<RetainedContainer, RetainedContainer>()
+            for (band in retainedBands) {
+                checkCancellation()
+                val original = checkNotNull(band.container)
+                band.container = replacements.getOrPut(original) { RetainedContainer(original.top, original.bottom, false) }
+            }
+            cloned = 0
+            pages.configurePublicationSpecialAxis()
+        }
         if (policy == ChapterFitPolicy.Pending) decide(
-            if (cloned > 0) ChapterFitPolicy.CloneStrict0 else ChapterFitPolicy.NormalTolerance2,
+            when {
+                floatFlow -> ChapterFitPolicy.FloatStrict0
+                cloned > 0 -> ChapterFitPolicy.CloneStrict0
+                else -> ChapterFitPolicy.NormalTolerance2
+            },
         )
         drain(complete = true)
     }
@@ -406,6 +469,7 @@ internal class PreparedChapterFlow(
         pending.clear()
         captures.clear()
         boxes.clear()
+        retainedBands.clear()
         meter.clear()
         report()
     }
@@ -414,6 +478,7 @@ internal class PreparedChapterFlow(
         check(policy == ChapterFitPolicy.Pending)
         policy = value
         pages.setFitPolicy(value)
+        report()
     }
 
     private fun emit(event: PreparedEvent) {
@@ -487,7 +552,10 @@ private fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: w
     else -> border.horizontal + border.vertical > 0f
 }
 
-private data class FlowPreflight(var mayClone: Boolean = false, var horizontal: Boolean = true)
+private fun CssStyle.hasSpecialAxis(): Boolean = writingMode != CssWritingMode.HorizontalTb ||
+    (columnCount ?: 1) > 1 || columnWidth != null
+
+private data class FlowPreflight(var mayClone: Boolean = false, var horizontal: Boolean = true, var maySpecialAxis: Boolean = false)
 
 private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): FlowPreflight {
     val result = FlowPreflight()
@@ -495,6 +563,7 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         checkCancellation()
         if (node.style.display == CssDisplay.None || node.tag in setOf("rt", "rtc", "rp", "br")) return
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
+        if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)
         if (role != FlowRole.Inline && parent != null) {
             if (parent.retainsFlowRole(role == FlowRole.PromotedBlock) && parent.style.clonesDecoration()) result.mayClone = true

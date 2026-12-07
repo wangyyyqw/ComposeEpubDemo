@@ -34,6 +34,9 @@ internal class MeasuredVerticalParagraph(
     val initialColumns: List<MeasuredLine> = vertical.apply(
         paragraph, style, measureLines(columnLength(style.height?.let { box.height } ?: box.width)),
     )
+    // 不在准备事件上懒持有第二组TLR；未含图片的列直接复用，图片列只投影几何。
+    val publicationInitialColumns: List<MeasuredLine>
+        get() = vertical.publicationImages(paragraph, style, initialColumns)
 
     fun measure(availableHeight: Float): List<MeasuredLine> {
         val declaredHeight = style.height?.let { box.height }
@@ -41,6 +44,19 @@ internal class MeasuredVerticalParagraph(
             if (declaredHeight > 0f && declaredHeight <= availableHeight) declaredHeight else availableHeight
         } else minOf(box.height, availableHeight)
         return vertical.apply(paragraph, style, measureLines(columnLength(height)))
+    }
+
+    /** 冻结作者height以当页available解析，放不下才扣除块leading。 */
+    fun publicationColumnLength(available: Float, leading: Float): Float {
+        val declared = style.height?.resolve(available)
+        return declared?.takeIf { it > 0f && it <= available } ?: (available - leading).coerceAtLeast(1f)
+    }
+
+    /** 已选好列长；仅屏蔽作者height，auto仍保留原3em下限。 */
+    fun measurePublicationColumn(columnLength: Float): List<MeasuredLine> {
+        val adjusted = style.copy(height = null)
+        val minimum = if (adjusted.width == null && adjusted.display != CssDisplay.InlineBlock) adjusted.fontSize * 3f else 1f
+        return vertical.applyPublication(paragraph, adjusted, measureLines(columnLength.coerceAtLeast(minimum)))
     }
 
     // 冻结断行对 auto 正文保留 3em；作者列高、宽度和行内块保留请求值。
@@ -61,6 +77,55 @@ internal class VerticalParagraphLayout(
             checkCancellation()
             VerticalColumnLayout(measurer, paragraph, css, line, checkCancellation).measure(width)
         }
+    }
+
+    fun applyPublication(paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>): List<MeasuredLine> =
+        publicationImages(paragraph, css, apply(paragraph, css, lines))
+
+    fun publicationImages(paragraph: InlineParagraph, css: CssStyle, columns: List<MeasuredLine>): List<MeasuredLine> {
+        if (paragraph.images.isEmpty() || columns.isEmpty()) return columns
+        val input = columns.first().line.textLayout.layoutInput
+        val advance = if (css.textOrientation == CssTextOrientation.Upright) css.fontSize else {
+            // 正式TextPainter沿用系统逐字回退；不能把测试绑定的禁回退行为带入产品。
+            measurer.measure(
+                AnnotatedString("\uFFFC"), style = input.style.copy(lineHeight = TextUnit.Unspecified,
+                    textIndent = TextIndent.None, textAlign = TextAlign.Left,
+                    letterSpacing = 0.sp, textDecoration = TextDecoration.None),
+                overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection,
+                density = input.density, fontFamilyResolver = input.fontFamilyResolver,
+                skipCache = true,
+            ).verticalTextBounds().width
+        }
+        return columns.map { measured ->
+            checkCancellation()
+            val line = measured.line
+            val images = paragraph.images.filter { it.layoutOffset in line.layoutStart until line.layoutEnd }
+            if (images.isEmpty()) measured else projectPublicationImages(measured, images, advance)
+        }
+    }
+
+    private fun projectPublicationImages(measured: MeasuredLine, images: List<InlineImage>, advance: Float): MeasuredLine {
+        val line = measured.line
+        fun shiftBefore(offset: Int): Float = images.indices.sumOf { index ->
+            if (images[index].layoutOffset < offset) (advance - measured.images[index].rect.height).toDouble() else 0.0
+        }.toFloat()
+        val glyphs = line.verticalGlyphs.map { glyph ->
+            val delta = Offset(0f, shiftBefore(glyph.layoutStart))
+            if (delta == Offset.Zero) glyph else glyph.copy(rect = glyph.rect.translate(delta), origin = glyph.origin + delta)
+        }
+        val rubies = line.verticalRubies.map { ruby ->
+            val bases = line.verticalGlyphs.filter { it.layoutStart >= ruby.baseStart && it.layoutEnd <= ruby.baseEnd }
+            val delta = Offset(0f, (shiftBefore(bases.first().layoutStart) + shiftBefore(bases.last().layoutStart)) / 2f)
+            if (delta == Offset.Zero) ruby else ruby.copy(glyphs = ruby.glyphs.map {
+                it.copy(rect = it.rect.translate(delta), origin = it.origin + delta)
+            })
+        }
+        return measured.copy(line = line.copy(
+            rect = line.rect.copy(bottom = line.rect.bottom + shiftBefore(line.layoutEnd)),
+            verticalGlyphs = glyphs, verticalRubies = rubies,
+        ), images = measured.images.mapIndexed { index, image ->
+            image.copy(rect = image.rect.translate(0f, shiftBefore(images[index].layoutOffset)))
+        })
     }
 
     private fun columnWidth(paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>): Float {
@@ -138,6 +203,7 @@ private class VerticalColumnLayout(
             }
         }
     }
+
 
     private fun styleAt(offset: Int): InlineStyle {
         val ranges = paragraph.styles

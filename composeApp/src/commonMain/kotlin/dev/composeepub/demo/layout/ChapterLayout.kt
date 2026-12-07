@@ -85,6 +85,8 @@ internal fun paginateChapterWithCancellation(
     checkCancellation, onStablePages, onPreparedFlowUsage, imageFor = imageFor,
 )
 
+internal enum class ChapterLayoutContract { RawViewport, FrozenPublication }
+
 /** 新元数据入口独立命名，保留旧内部位置参数及末尾图片 lambda 的源兼容。 */
 internal fun paginateChapterWithImageMetadata(
     chapter: EpubChapter,
@@ -99,6 +101,7 @@ internal fun paginateChapterWithImageMetadata(
     onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
     imageMetadataFor: (String) -> EpubImageMetadata? = { null },
     fullscreenVariant: FullscreenImageVariant? = null,
+    layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -196,10 +199,11 @@ internal fun paginateChapterWithImageMetadata(
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
-        preservePageStartMargin = trimTextEdges || hasFloatFlow)
+        preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
-    val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
+    val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage,
+        layoutContract = layoutContract)
     var failure: Throwable? = null
     try {
         ChapterFlow(
