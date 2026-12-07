@@ -129,6 +129,8 @@ data class CssStyle(
     val listStyleImage: String? = null,
     /** 作者首选宽高比；未声明或重置时为 null，不默认继承。 */
     val aspectRatio: Float? = null,
+    /** 本块可整块容纳时，与后继块首行一起避开页底。 */
+    val breakAfterAvoid: Boolean = false,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

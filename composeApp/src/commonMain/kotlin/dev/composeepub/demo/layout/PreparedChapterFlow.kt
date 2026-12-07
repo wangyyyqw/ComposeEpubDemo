@@ -160,8 +160,57 @@ private class PreparedClear(val clear: CssClear) : PreparedEvent {
     override fun consume(pages: PageComposer) = pages.clearFloat(clear)
 }
 
-private class PreparedGroup(val events: List<PreparedEvent>, val avoid: Boolean) : PreparedEvent {
-    override fun consume(pages: PageComposer) = pages.keepTogether(avoid) { events.forEach { it.consume(pages) } }
+private class PreparedGroup(
+    val events: List<PreparedEvent>, val avoid: Boolean, val keepAfter: Boolean,
+) : PreparedEvent {
+    override fun consume(pages: PageComposer) = pages.keepTogether(avoid) {
+        events.forEachIndexed { index, event ->
+            keepWithNext(events.subList(index, events.size), pages, complete = true)
+            event.consume(pages)
+        }
+    }
+}
+
+internal data class PreparedTextBlock(val box: PreparedBox, val paragraph: PreparedParagraph) {
+    val height get() = box.insetTop + box.resolveHeight(paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()) + box.insetBottom
+}
+
+/** 仅匹配真实构流产生的普通横排文字叶块，不猜测容器、浮动或表格的首片。 */
+private fun textBlock(events: List<PreparedEvent>): PreparedTextBlock? {
+    if (events.size != 5 || events[0] !is PreparedMargin || events[4] !is PreparedMargin) return null
+    val box = (events[1] as? PreparedBegin)?.box ?: return null
+    val paragraph = events[2] as? PreparedParagraph ?: return null
+    if ((events[3] as? PreparedEnd)?.box !== box || box.hasBlockChild ||
+        box.node.style.writingMode != CssWritingMode.HorizontalTb || box.node.style.float != CssFloat.None ||
+        box.node.style.position != CssPosition.Static || box.node.style.display != CssDisplay.Block
+    ) return null
+    return PreparedTextBlock(box, paragraph)
+}
+
+/** 最多保留当前叶块与后继叶块，等后继的闭合边界确认单行尾部占高。 */
+private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, complete: Boolean): Boolean {
+    val current = (events.firstOrNull() as? PreparedGroup)?.takeIf { it.keepAfter } ?: return true
+    val block = textBlock(current.events) ?: return true
+    val following = events.getOrNull(1) ?: return complete
+    val next: PreparedTextBlock
+    val after: Int
+    if (following is PreparedGroup) {
+        next = textBlock(following.events) ?: return true
+        after = 2
+    } else {
+        val types = listOf(PreparedMargin::class, PreparedBegin::class, PreparedParagraph::class, PreparedEnd::class, PreparedMargin::class)
+        for (index in types.indices) {
+            val event = events.getOrNull(index + 1) ?: return complete
+            if (event::class != types[index]) return true
+        }
+        next = textBlock(events.subList(1, 6)) ?: return true
+        after = 6
+    }
+    val boundary = events.getOrNull(after)
+    if (boundary == null && !complete) return false
+    val trailing = if (boundary == null || boundary is PreparedEnd) next.box.marginBottom else 0f
+    pages.keepWithNext(block, next, trailing)
+    return true
 }
 
 /** 普通块立即消费；未决政策、装饰块及 avoid 只暂存正式测量结果，试排不再次加载资源。 */
@@ -188,7 +237,7 @@ internal class PreparedChapterFlow(
     }
 
     fun block(box: PreparedBox, content: () -> Unit) {
-        val capture = box.needsCapture
+        val capture = box.needsCapture || box.node.style.breakAfterAvoid
         if (capture) captures.add(mutableListOf())
         boxes += box
         emit(PreparedMargin(box.marginTop))
@@ -212,7 +261,7 @@ internal class PreparedChapterFlow(
         if (capture) {
             val events = captures.removeLast()
             markHeightOverflow(box, events)
-            emit(PreparedGroup(events, box.node.style.breakInsideAvoid))
+            emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid))
         }
     }
 
@@ -344,7 +393,7 @@ internal class PreparedChapterFlow(
         if (policy == ChapterFitPolicy.Pending) decide(
             if (cloned > 0) ChapterFitPolicy.CloneStrict0 else ChapterFitPolicy.NormalTolerance2,
         )
-        drain()
+        drain(complete = true)
     }
 
     /** 取消、资源异常、稳定页观察者异常均走相同释放入口，且原异常不被诊断回调覆盖。 */
@@ -368,7 +417,7 @@ internal class PreparedChapterFlow(
         if (capture != null) {
             capture += event
             meter.add(event)
-        } else if (policy == ChapterFitPolicy.Pending || pending.isNotEmpty()) {
+        } else if (policy == ChapterFitPolicy.Pending || pending.isNotEmpty() || event is PreparedGroup && event.keepAfter) {
             pending += event
             meter.add(event)
             if (policy != ChapterFitPolicy.Pending) drain()
@@ -379,15 +428,17 @@ internal class PreparedChapterFlow(
         report()
     }
 
-    private fun drain() {
+    private fun drain(complete: Boolean = false) {
         while (pending.isNotEmpty()) {
             checkCancellation()
+            if (pending.first() is PreparedGroup && (pending.first() as PreparedGroup).keepAfter &&
+                !keepWithNext(pending.take(7), pages, complete)
+            ) break
             val event = pending.first()
             event.consume(pages)
             pending.removeFirst()
             meter.remove(event)
         }
-        pending.clear()
         report()
     }
 

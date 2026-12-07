@@ -163,6 +163,11 @@ internal class CssStyleComputer(
         val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
         val (emphasisStyle, emphasisString) = textEmphasis()
         val borderSpacing = computedBorderSpacing()
+        val breakAfter = computed(BreakAfter, when {
+            inherited.breakAfter -> CssBreakAfter.Force
+            inherited.breakAfterAvoid -> CssBreakAfter.Avoid
+            else -> CssBreakAfter.Auto
+        }, CssBreakAfter.Auto)
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val style = CssStyle(
@@ -203,7 +208,8 @@ internal class CssStyleComputer(
             width = length(Width, if (axes.vertical) BlockSize else InlineSize, ::parentDimension),
             height = length(Height, if (axes.vertical) InlineSize else BlockSize, ::parentDimension),
             breakBefore = computed(BreakBefore, inherited.breakBefore, false),
-            breakAfter = computed(BreakAfter, inherited.breakAfter, false),
+            breakAfter = breakAfter == CssBreakAfter.Force,
+            breakAfterAvoid = breakAfter == CssBreakAfter.Avoid,
             writingMode = writingMode,
             textIndentLength = indent,
             visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),

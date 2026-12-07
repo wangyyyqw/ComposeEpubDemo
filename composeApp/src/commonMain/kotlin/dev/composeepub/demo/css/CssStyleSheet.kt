@@ -203,7 +203,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         abbr[title] { text-decoration: dotted underline }
         rt { font-size: 50%; text-indent: 0 }
         big { font-size: larger }
-        h1, h2, h3, h4, h5, h6 { font-weight: bold }
+        h1, h2, h3, h4, h5, h6 { font-weight: bold; page-break-after: avoid }
         h1 { font-size: 2em; margin-block: .67em }
         h2 { font-size: 1.5em; margin-block: .83em }
         h3 { font-size: 1.17em; margin-block: 1em }

@@ -211,6 +211,21 @@ internal class PageComposer(
 
     private fun spansPages(first: Int): Boolean = pages.size > first + 1 || pages.size == first + 1 && draft.hasContent
 
+    /** 使用正式行盒与折叠段距判断标题及后继首行；不把页尾文字裁切额度当成组容量。 */
+    fun keepWithNext(current: PreparedTextBlock, next: PreparedTextBlock, nextTrailing: Float) {
+        if (!draft.hasContent || draft.hasFloats || current.box.node.style.breakAfter || next.box.node.style.breakBefore) return
+        val topMargin = maxOf(positiveMargin, current.box.marginTop) + minOf(negativeMargin, current.box.marginTop)
+        val currentExtent = leading + cloneLeading + topMargin + current.height
+        val between = maxOf(0f, current.box.marginBottom, next.box.marginTop) + minOf(0f, current.box.marginBottom, next.box.marginTop)
+        val firstHeight = next.paragraph.lines.first().box.height
+        val nextExtent = between + if (next.paragraph.lines.size == 1) {
+            next.height + nextTrailing
+        } else next.box.insetTop + firstHeight
+        val pairExtent = currentExtent + nextExtent
+        val limit = height + fitPolicy.tolerance
+        if (used + currentExtent <= limit && pairExtent <= limit && used + pairExtent > limit) breakPage()
+    }
+
     private fun space(extent: Float, accepted: Boolean = false, endings: List<PreparedBox> = emptyList()) {
         var remaining = extent
         advanceLeading()

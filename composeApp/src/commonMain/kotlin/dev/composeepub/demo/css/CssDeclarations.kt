@@ -331,7 +331,11 @@ private fun parseLonghand(
     ListStyleImage -> if (lower == "none") CssKeyword.None else parseBackgroundUrl(value, basePath)
     RubyPosition -> cssRubyPosition(lower)
     RubyAlign -> cssRubyAlign(lower)
-    BreakBefore, BreakAfter -> parseBreak(lower)
+    BreakBefore -> parseBreak(lower)
+    BreakAfter -> when (lower) {
+        "avoid", "avoid-page" -> CssBreakAfter.Avoid
+        else -> parseBreak(lower)?.let { if (it) CssBreakAfter.Force else CssBreakAfter.Auto }
+    }
     BreakInside -> when (lower) {
         "avoid", "avoid-page" -> true
         "auto", "avoid-column", "avoid-region" -> false
@@ -435,6 +439,8 @@ private fun parseBreak(value: String): Boolean? = when (value) {
     "auto", "avoid", "avoid-page", "column", "avoid-column", "region", "avoid-region" -> false
     else -> null
 }
+
+internal enum class CssBreakAfter { Auto, Force, Avoid }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
     if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal
