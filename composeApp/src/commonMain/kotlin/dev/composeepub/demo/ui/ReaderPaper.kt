@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -33,6 +34,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -45,6 +47,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
@@ -65,6 +69,9 @@ import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.drawReaderPage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
 
@@ -254,7 +261,25 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     // 缓存只属于当前/过渡两页；最终 TLR 和 resolver 换代时重新派生真实绘制段落。
     val currentPaint = remember(current, palette, reader.fontResolver) { current?.let { prepareReaderPagePaint(it, palette) } }
     val adjacentPaint = remember(adjacent, palette, reader.fontResolver) { adjacent?.let { prepareReaderPagePaint(it, palette) } }
-    Canvas(Modifier.fillMaxSize().onSizeChanged { turn.updatePaperSize(Size(it.width.toFloat(), it.height.toFloat())) }.semantics {
+    val snapshotDensity = LocalDensity.current.let { Density(it.density, it.fontScale) }
+    val layoutDirection = LocalLayoutDirection.current
+    var canvasPixelSize by remember { mutableStateOf(IntSize.Zero) }
+    val navigationVersion = reader.navigationVersion
+    val captureBessel = if (current != null && adjacent != null && turn.offset != 0f &&
+        canvasPixelSize.width > 0 && canvasPixelSize.height > 0
+    ) turn.besselGeometry(Size(canvasPixelSize.width.toFloat(), canvasPixelSize.height.toFloat())) != null else false
+    val currentHighlights = reader.searchHighlightRects
+    val currentSnapshotKey = if (captureBessel) current?.let { page -> currentPaint?.let { paint ->
+        ReaderPageSnapshotKey(page, paint, canvasPixelSize, snapshotDensity, layoutDirection, inset, currentHighlights)
+    } } else null
+    val adjacentSnapshotKey = if (captureBessel) adjacent?.let { page -> adjacentPaint?.let { paint ->
+        ReaderPageSnapshotKey(page, paint, canvasPixelSize, snapshotDensity, layoutDirection, inset, emptyList())
+    } } else null
+    val snapshots = rememberBesselPageSnapshots(currentSnapshotKey, adjacentSnapshotKey, navigationVersion)
+    Canvas(Modifier.fillMaxSize().onSizeChanged {
+        canvasPixelSize = it
+        turn.updatePaperSize(Size(it.width.toFloat(), it.height.toFloat()))
+    }.semantics {
         val lines = reader.currentPage?.lines.orEmpty()
         if (lines.isNotEmpty()) {
             text = AnnotatedString(lines.joinToString("\n") { line ->
@@ -275,6 +300,10 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
                 highlights = reader.searchHighlightRects,
                 geometry = bessel,
                 mirrored = turn.besselMirrored,
+                snapshots = snapshots?.takeIf {
+                    reader.navigationVersion == navigationVersion && reader.currentPage === page &&
+                        turn.target?.let(reader::pageAt) === adjacent
+                },
             )
             return@Canvas
         }
@@ -310,7 +339,51 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     }
 }
 
-/** 用现有 ReaderPage 绘制正面和反射纸背，不生成整页位图。 */
+internal data class BesselPageSnapshots(
+    val currentKey: ReaderPageSnapshotKey,
+    val currentImage: ImageBitmap,
+    val adjacentKey: ReaderPageSnapshotKey,
+    val adjacentImage: ImageBitmap,
+)
+
+@Composable
+private fun rememberBesselPageSnapshots(
+    currentKey: ReaderPageSnapshotKey?,
+    adjacentKey: ReaderPageSnapshotKey?,
+    navigationVersion: Int,
+): BesselPageSnapshots? {
+    val graphicsContext = LocalGraphicsContext.current
+    val cache = remember(graphicsContext) { ReaderPageSnapshotCache() }
+    var snapshots by remember(cache, currentKey, adjacentKey, navigationVersion) { mutableStateOf<BesselPageSnapshots?>(null) }
+    DisposableEffect(cache, currentKey, adjacentKey, navigationVersion) {
+        cache.retain(if (currentKey != null && adjacentKey != null) setOf(currentKey, adjacentKey) else emptySet())
+        // 换键、结束翻页及离开组合都立即换代，旧的图层读回不能回填。
+        onDispose { cache.clear() }
+    }
+    LaunchedEffect(cache, currentKey, adjacentKey, navigationVersion) {
+        if (currentKey == null || adjacentKey == null) return@LaunchedEffect
+        try {
+            val currentImage = cache.capture(currentKey, graphicsContext) {
+                drawPaperPage(currentKey.page, 0f, currentKey.contentOrigin, currentKey.paint, currentKey.highlights)
+            }
+            val adjacentImage = cache.capture(adjacentKey, graphicsContext) {
+                drawPaperPage(adjacentKey.page, 0f, adjacentKey.contentOrigin, adjacentKey.paint, adjacentKey.highlights)
+            }
+            currentCoroutineContext().ensureActive()
+            if (currentImage != null && adjacentImage != null) {
+                snapshots = BesselPageSnapshots(currentKey, currentImage, adjacentKey, adjacentImage)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 图层捕获失败只放弃优化，仍绘制真实页面。
+            snapshots = null
+        }
+    }
+    return snapshots
+}
+
+/** 快照必须两页同时匹配；未就绪或换键时沿用真实页面绘制，几何与阴影共用。 */
 internal fun DrawScope.drawBesselPageTurn(
     current: ReaderPage,
     adjacent: ReaderPage,
@@ -321,11 +394,22 @@ internal fun DrawScope.drawBesselPageTurn(
     highlights: List<Rect>,
     geometry: PageTurnBesselGeometry,
     mirrored: Boolean,
+    snapshots: BesselPageSnapshots? = null,
 ) {
+    val pixelSize = IntSize(size.width.toInt(), size.height.toInt())
+    val drawDensity = Density(density, fontScale)
+    val matching = snapshots?.takeIf {
+        it.currentKey == ReaderPageSnapshotKey(current, currentPaint, pixelSize, drawDensity, layoutDirection, inset, highlights) &&
+            it.adjacentKey == ReaderPageSnapshotKey(adjacent, adjacentPaint, pixelSize, drawDensity, layoutDirection, inset, emptyList())
+    }
+    fun DrawScope.drawCurrentPage() {
+        if (matching != null) drawImage(matching.currentImage)
+        else drawPaperPage(current, 0f, inset, currentPaint, highlights)
+    }
     val front = geometry.frontPath()
     val back = geometry.backPath(front)
     val sheet = Path.combine(PathOperation.Union, front, back)
-    drawPaperPage(adjacent, 0f, inset, adjacentPaint)
+    if (matching != null) drawImage(matching.adjacentImage) else drawPaperPage(adjacent, 0f, inset, adjacentPaint)
 
     withTransform({
         if (mirrored) mirrorPageTurnGeometry(size.width)
@@ -333,9 +417,9 @@ internal fun DrawScope.drawBesselPageTurn(
     }) {
         if (mirrored) {
             withTransform({ mirrorPageTurnGeometry(size.width) }) {
-                drawPaperPage(current, 0f, inset, currentPaint, highlights)
+                drawCurrentPage()
             }
-        } else drawPaperPage(current, 0f, inset, currentPaint, highlights)
+        } else drawCurrentPage()
     }
 
     withTransform({
@@ -346,7 +430,7 @@ internal fun DrawScope.drawBesselPageTurn(
             transform(geometry.reflectionMatrix())
             if (mirrored) mirrorPageTurnGeometry(size.width)
         }) {
-            drawPaperPage(current, 0f, inset, currentPaint, highlights)
+            drawCurrentPage()
         }
         drawRect(palette.background.copy(alpha = 0.78f))
         val crease = Path().apply {

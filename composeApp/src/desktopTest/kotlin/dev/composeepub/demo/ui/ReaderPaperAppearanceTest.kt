@@ -1,9 +1,12 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.SkiaGraphicsContext
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
@@ -19,17 +22,19 @@ import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPagePaint
-import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReaderPaperAppearanceTest {
@@ -79,18 +84,86 @@ class ReaderPaperAppearanceTest {
         val geometry = requireNotNull(
             PageTurnBesselGeometry.resolve(Size(240f, 200f), Offset(140f, 100f), horizontal = true),
         )
-        val currentPaint = prepareReaderPagePaint(current, palette)
-        val adjacentPaint = prepareReaderPagePaint(adjacent, palette)
+        val currentKey = snapshotKey(current, prepareReaderPagePaint(current, palette))
+        val adjacentKey = snapshotKey(adjacent, prepareReaderPagePaint(adjacent, palette))
 
-        val forward = besselPaper(current, adjacent, geometry, false, palette, currentPaint, adjacentPaint)
+        val forward = besselPaper(currentKey, adjacentKey, geometry, false)
         assertEquals(0xFFFF0000.toInt(), forward.getRGB(100, 100))
         assertRedTint(forward.getRGB(160, 100))
         assertEquals(0xFF0000FF.toInt(), forward.getRGB(205, 100))
 
-        val backward = besselPaper(current, adjacent, geometry, true, palette, currentPaint, adjacentPaint)
+        val backward = besselPaper(currentKey, adjacentKey, geometry, true)
         assertEquals(0xFF0000FF.toInt(), backward.getRGB(30, 100))
         assertRedTint(backward.getRGB(80, 100))
         assertEquals(0xFFFF0000.toInt(), backward.getRGB(180, 100))
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun `真实Skia快照沿用贝塞尔正反向颜色层级`() = runBlocking {
+        val current = page("body { background: red }")
+        val adjacent = page("body { background: blue }")
+        val palette = ReaderAppearance().resolve(false).palette
+        val geometry = requireNotNull(
+            PageTurnBesselGeometry.resolve(Size(240f, 200f), Offset(140f, 100f), horizontal = true),
+        )
+        val currentKey = snapshotKey(current, prepareReaderPagePaint(current, palette))
+        val adjacentKey = snapshotKey(adjacent, prepareReaderPagePaint(adjacent, palette))
+        val context = SkiaGraphicsContext()
+        val cache = ReaderPageSnapshotCache()
+        try {
+            val snapshots = cache.capturePages(currentKey, adjacentKey, context)
+
+            val forward = besselPaper(currentKey, adjacentKey, geometry, false, snapshots)
+            assertEquals(0xFFFF0000.toInt(), forward.getRGB(100, 100))
+            assertRedTint(forward.getRGB(160, 100))
+            assertEquals(0xFF0000FF.toInt(), forward.getRGB(205, 100))
+
+            val backward = besselPaper(currentKey, adjacentKey, geometry, true, snapshots)
+            assertEquals(0xFF0000FF.toInt(), backward.getRGB(30, 100))
+            assertRedTint(backward.getRGB(80, 100))
+            assertEquals(0xFFFF0000.toInt(), backward.getRGB(180, 100))
+
+            assertEquals(0, context.activeGraphicsLayersCount)
+        } finally {
+            cache.clear()
+            context.dispose()
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun `贝塞尔高亮换键立即回退且捕获中清理不会回填旧图`() = runBlocking {
+        val palette = ReaderAppearance().resolve(false).palette
+        val current = page("body { background: red }")
+        val adjacent = page("body { background: blue }")
+        val currentKey = snapshotKey(current, prepareReaderPagePaint(current, palette))
+        val adjacentKey = snapshotKey(adjacent, prepareReaderPagePaint(adjacent, palette))
+        val highlightedKey = snapshotKey(current, currentKey.paint, listOf(Rect(0f, 0f, 100f, 80f)))
+        val geometry = requireNotNull(PageTurnBesselGeometry.resolve(Size(240f, 200f), Offset(140f, 100f), horizontal = true))
+        val context = SkiaGraphicsContext()
+        val cache = ReaderPageSnapshotCache()
+        try {
+            val snapshots = cache.capturePages(currentKey, adjacentKey, context)
+            for (mirrored in listOf(false, true)) {
+                val fallback = besselPaper(highlightedKey, adjacentKey, geometry, mirrored, snapshots)
+                val direct = besselPaper(highlightedKey, adjacentKey, geometry, mirrored)
+                for (x in listOf(30, 80, 100, 160, 180, 205)) assertEquals(direct.getRGB(x, 100), fallback.getRGB(x, 100))
+            }
+            assertTrue(besselPaper(highlightedKey, adjacentKey, geometry, false, snapshots).getRGB(100, 100) != Color.Red.toArgb())
+            cache.retain(setOf(highlightedKey, adjacentKey))
+            assertNull(cache.get(currentKey))
+            assertNull(cache.capture(highlightedKey, context) {
+                drawPaperPage(current, 0f, highlightedKey.contentOrigin, highlightedKey.paint, highlightedKey.highlights)
+                cache.clear()
+            })
+            assertNull(cache.get(highlightedKey))
+            assertEquals(0, cache.usage.entries)
+            assertEquals(0, context.activeGraphicsLayersCount)
+        } finally {
+            cache.clear()
+            context.dispose()
+        }
     }
 
     private fun page(css: String = ""): ReaderPage {
@@ -116,24 +189,41 @@ class ReaderPaperAppearanceTest {
         }
 
     private fun besselPaper(
-        current: ReaderPage,
-        adjacent: ReaderPage,
+        current: ReaderPageSnapshotKey,
+        adjacent: ReaderPageSnapshotKey,
         geometry: PageTurnBesselGeometry,
         mirrored: Boolean,
-        palette: ReaderPaintPalette,
-        currentPaint: ReaderPagePaint,
-        adjacentPaint: ReaderPagePaint,
+        snapshots: BesselPageSnapshots? = null,
     ): BufferedImage = Surface.makeRasterN32Premul(240, 200).use { surface ->
         CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 200f)) {
             drawBesselPageTurn(
-                current, adjacent, Offset(20f, 20f), currentPaint, adjacentPaint, palette,
-                emptyList(), geometry, mirrored,
+                current.page, adjacent.page, current.contentOrigin, current.paint, adjacent.paint, current.paint.palette,
+                current.highlights, geometry, mirrored, snapshots,
             )
         }
         surface.makeImageSnapshot().use { image ->
             checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
         }
     }
+
+    private suspend fun ReaderPageSnapshotCache.capturePages(
+        current: ReaderPageSnapshotKey,
+        adjacent: ReaderPageSnapshotKey,
+        context: GraphicsContext,
+    ): BesselPageSnapshots {
+        retain(setOf(current, adjacent))
+        val currentImage = assertNotNull(capture(current, context) {
+            drawPaperPage(current.page, 0f, current.contentOrigin, current.paint, current.highlights)
+        })
+        val adjacentImage = assertNotNull(capture(adjacent, context) {
+            drawPaperPage(adjacent.page, 0f, adjacent.contentOrigin, adjacent.paint, adjacent.highlights)
+        })
+        return BesselPageSnapshots(current, currentImage, adjacent, adjacentImage)
+    }
+
+    private fun snapshotKey(page: ReaderPage, paint: ReaderPagePaint, highlights: List<Rect> = emptyList()) = ReaderPageSnapshotKey(
+        page, paint, IntSize(240, 200), Density(2f), LayoutDirection.Ltr, Offset(20f, 20f), highlights,
+    )
 
     private fun assertRedTint(argb: Int) {
         val red = argb ushr 16 and 0xff
