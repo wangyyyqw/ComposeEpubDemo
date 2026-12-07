@@ -51,6 +51,16 @@ internal enum class PageTurnMode(val id: String, val label: String) {
     }
 }
 
+/** 阅读内容的布局方式，与页面切换动画独立持久化。 */
+internal enum class ReadingLayoutMode(val id: String, val label: String) {
+    Paged("paged", "分页"),
+    ContinuousScroll("scroll", "连续滚动");
+
+    companion object {
+        fun fromId(id: String): ReadingLayoutMode? = entries.firstOrNull { it.id == id }
+    }
+}
+
 /** 每个角独立配置；默认保留章节名、章内页码和全书进度。 */
 internal data class ReaderCornerInfo(
     val topLeft: ReaderCornerContent = ReaderCornerContent.ChapterTitle,
@@ -90,6 +100,7 @@ internal data class ReaderPreferences(
     val cornerInfo: ReaderCornerInfo = ReaderCornerInfo(),
     val showDeviceStatus: Boolean = true,
     val pageTurnMode: PageTurnMode = PageTurnMode.Cover,
+    val readingLayoutMode: ReadingLayoutMode = ReadingLayoutMode.Paged,
     val inkMode: Boolean = false,
 ) {
     val noAnimationPageTurn: Boolean get() = pageTurnMode == PageTurnMode.None

@@ -162,6 +162,8 @@ internal fun paginateChapterWithImageMetadata(
                 sourceText = "",
                 firstCfi = imageCfi,
                 endCfi = imageCfi,
+                preserveScrollViewport = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout ||
+                    chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
                 lines = emptyList(),
                 images = listOf(ReaderImage(
                     anchorOffset = 0,
@@ -187,7 +189,9 @@ internal fun paginateChapterWithImageMetadata(
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
-        borderImageFor = images::borderImage)
+        borderImageFor = images::borderImage,
+        preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
+            chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges)
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
@@ -787,4 +791,7 @@ private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
     paintGroups = paintGroups,
     authorPageOpacity = authorPageOpacity,
     galleries = galleries,
+    flowExtent = flowExtent,
+    tailTextTrim = tailTextTrim,
+    preserveScrollViewport = preserveScrollViewport,
 )

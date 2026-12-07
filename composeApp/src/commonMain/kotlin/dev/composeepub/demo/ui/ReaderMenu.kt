@@ -107,6 +107,9 @@ internal fun ReadingScreenWithMenu(
     ReaderSystemBars(menu.layer != ReaderMenuLayer.Reading, darkIcons = settings.preferences.inkMode || !appearance.isDark)
     onBack?.invoke(true, actions.back)
     LaunchedEffect(reader.navigationVersion) { turn.reset() }
+    LaunchedEffect(reader, settings.preferences.readingLayoutMode) {
+        reader.setReadingLayoutMode(settings.preferences.readingLayoutMode)
+    }
     LaunchedEffect(reader.navigationState, menu.navigationPending) { menu.settleNavigation(reader.navigationState) }
     LaunchedEffect(menu.layer) {
         if (menu.layer == ReaderMenuLayer.Reading) focus.requestFocus()
@@ -119,6 +122,7 @@ internal fun ReadingScreenWithMenu(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) { actions.back(); true }
                 else if (menu.layer != ReaderMenuLayer.Reading) false
+                else if (settings.preferences.readingLayoutMode == ReadingLayoutMode.ContinuousScroll) false
                 else when (event.key) {
                     Key.DirectionLeft, Key.PageUp -> turn.navigate(-1)
                     Key.DirectionRight, Key.PageDown -> turn.navigate(1)
@@ -126,8 +130,16 @@ internal fun ReadingScreenWithMenu(
                 }
             }.focusRequester(focus).focusable(),
     ) {
-        ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences,
-            ReaderPaperInteraction(menu::open, menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading))
+        val interaction = ReaderPaperInteraction(
+            menu::open,
+            menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading,
+        )
+        when (settings.preferences.readingLayoutMode) {
+            ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences, interaction)
+            ReadingLayoutMode.ContinuousScroll -> ReaderScrollPaper(
+                reader, Modifier.fillMaxSize(), settings.preferences, interaction,
+            )
+        }
         ReaderMenu(reader, menu, actions, settings, bookmarks, search)
     }
 }

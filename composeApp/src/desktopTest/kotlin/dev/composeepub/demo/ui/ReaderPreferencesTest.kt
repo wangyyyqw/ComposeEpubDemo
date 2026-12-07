@@ -25,6 +25,7 @@ class ReaderPreferencesTest {
         val snapshot = ReaderPreferencesStore(directory / "new").load()
         assertEquals(ReaderPreferences(20f, 1.6f, ReaderContentMargins(10f, 8f, 10f, 8f)), snapshot.preferences)
         assertEquals(PageTurnMode.Cover, snapshot.preferences.pageTurnMode)
+        assertEquals(ReadingLayoutMode.Paged, snapshot.preferences.readingLayoutMode)
         assertEquals(ReaderTapZones.Defaults, snapshot.preferences.tapZones)
         assertNull(snapshot.error)
         assertFalse(FileSystem.SYSTEM.exists(directory / "new"))
@@ -158,6 +159,34 @@ class ReaderPreferencesTest {
         assertNull(snapshot.error)
         assertEquals(10f, snapshot.preferences.paragraphSpacingPx)
         assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+    }
+
+    @Test
+    fun `旧v1缺少阅读布局模式时默认为分页且不静默改写`() = withDirectory { directory ->
+        val xml = preferencesXml()
+        FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertNull(snapshot.error)
+        assertEquals(ReadingLayoutMode.Paged, snapshot.preferences.readingLayoutMode)
+        assertEquals(xml, FileSystem.SYSTEM.read(directory / "reader-preferences.xml") { readUtf8() })
+    }
+
+    @Test
+    fun `阅读布局模式往返且独立于翻页模式`() = withDirectory { directory ->
+        val path = directory / "reader-preferences.xml"
+        val store = ReaderPreferencesStore(directory)
+        assertEquals(listOf("paged", "scroll"), ReadingLayoutMode.entries.map { it.id })
+        for (pageTurnMode in PageTurnMode.entries) {
+            for (layoutMode in ReadingLayoutMode.entries) {
+                val selected = ReaderPreferences(pageTurnMode = pageTurnMode, readingLayoutMode = layoutMode)
+                store.save(selected)
+                val restored = ReaderPreferencesStore(directory).load().preferences
+                assertEquals(selected, restored)
+                assertEquals(pageTurnMode, restored.pageTurnMode)
+                assertEquals(layoutMode, restored.readingLayoutMode)
+                assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("reading-layout-mode=\"${layoutMode.id}\""))
+            }
+        }
     }
 
     @Test

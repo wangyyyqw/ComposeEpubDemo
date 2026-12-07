@@ -59,6 +59,12 @@ class ReaderPage internal constructor(
     internal val authorPageOpacity: Float = 1f,
     /** 多帧画廊以单个原子占位参与本页绘制；帧正文仍保留独立普通页载荷。 */
     internal val galleries: List<ReaderGallery> = emptyList(),
+    /** 分页器在本页真实流中消费的高度；未提供时由滚动布局从绘制几何回退推导。 */
+    internal val flowExtent: Float = Float.NaN,
+    /** writePage 实际裁掉的页尾普通文字行高留白。 */
+    internal val tailTextTrim: Float = 0f,
+    /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
+    internal val preserveScrollViewport: Boolean = false,
 )
 
 /** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
@@ -71,6 +77,9 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = Read
     authorPageBackground = authorPageBackground, authorPageGradient = authorPageGradient,
     authorPageBackgroundImage = authorPageBackgroundImage, rubies = rubies, tableLines = tableLines,
     paintGroups = paintGroups, authorPageOpacity = authorPageOpacity, galleries = galleries,
+    flowExtent = flowExtent,
+    tailTextTrim = tailTextTrim,
+    preserveScrollViewport = preserveScrollViewport,
 )
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
@@ -150,6 +159,10 @@ data class ReaderLine internal constructor(
     internal val continuationSafe: Boolean = false,
     /** 横排行接续裁切使用不含行高 leading 的内容字形度量；未观测时安全回退整页。 */
     internal val continuationBounds: Rect? = null,
+    /** 分页器实际应用到本页首部的文字 trim；仅本页首行可能非零。 */
+    internal val textTopTrim: Float = 0f,
+    /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
+    internal val textBottomTrim: Float = 0f,
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */

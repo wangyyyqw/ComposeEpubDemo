@@ -47,7 +47,7 @@ internal class ReaderBookmarkController(
     } else ReaderBookmarkPanelState.Ready(bookmarks, pendingIds, error)
 
     val currentPageBookmarks: List<ReaderBookmark> get() = bookmarks.filter {
-        it.chapterIndex == reader.currentChapterIndex && reader.isCfiOnCurrentPage(it.cfi)
+        reader.isCfiOnCurrentPage(it.cfi)
     }
 
     val canToggle: Boolean get() = !closed && lifetime.isActive && loaded && !busy && reader.currentPage != null &&

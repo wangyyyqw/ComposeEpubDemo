@@ -96,6 +96,9 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     TextButton(onClick = {
         change(draft.copy(fullScreenTapNext = false, tapZones = ReaderTapZones.Defaults))
     }, enabled = enabled) { Text("恢复默认点击区域") }
+    ReaderReadingLayoutModeChoice(draft.readingLayoutMode, enabled) {
+        change(draft.copy(readingLayoutMode = it))
+    }
     ReaderPageTurnModeChoice(draft.pageTurnMode, enabled) { change(draft.copy(pageTurnMode = it)) }
     ReaderPreferenceToggle("墨水屏模式", draft.inkMode, enabled,
         { change(draft.copy(inkMode = it)) }, "正文文字采用黑白高对比，书籍背景与图像保留原色，并强制无动画（保留所选翻页模式）")
@@ -114,6 +117,41 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     }
     TextButton(onClick = { restoreDefaultReaderSettings(draft, change) }, enabled = enabled) {
         Text("恢复全部默认设置")
+    }
+}
+
+@Composable
+private fun ReaderReadingLayoutModeChoice(
+    mode: ReadingLayoutMode,
+    enabled: Boolean,
+    onSelect: (ReadingLayoutMode) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("阅读布局")
+        Box {
+            TextButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    contentDescription = "阅读布局"
+                    stateDescription = "当前：${mode.label}"
+                },
+            ) { Text(mode.label) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                ReadingLayoutMode.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = { expanded = false; onSelect(option) },
+                        enabled = enabled,
+                    )
+                }
+            }
+        }
     }
 }
 

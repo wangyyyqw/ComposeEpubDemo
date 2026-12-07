@@ -91,6 +91,7 @@ internal class PageComposer(
     initialOffset: Int = 0,
     private val backgroundImageFor: (CssStyle) -> ReaderBackgroundImage? = { null },
     private val borderImageFor: (CssStyle) -> ReaderBorderImage? = { null },
+    private val preserveScrollViewport: Boolean = false,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -423,6 +424,8 @@ internal class PageComposer(
         val order = draft.nextOrder()
         draft.lines += line.copy(
             rect = rect, baseline = baseline, layoutOrigin = origin,
+            textTopTrim = topTrim,
+            textBottomTrim = box.trimBottom,
             paintGroupId = groupId, paintOrder = order,
             continuationBounds = if (line.continuationSafe && box.contentAscent > 0f && box.contentDescent >= 0f) {
                 Rect(
@@ -1293,6 +1296,7 @@ internal class PageComposer(
 
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
+        val tailTextTrim = draft.bottomTrim
         if (draft.bottomTrim > 0f) {
             val index = draft.bottomTrimLineIndex ?: draft.lines.lastIndex
             val line = draft.lines[index]
@@ -1342,6 +1346,9 @@ internal class PageComposer(
             paintGroups,
             authorPageOpacity,
             draft.galleries,
+            flowExtent = flowTop(trimMargin = false),
+            tailTextTrim = tailTextTrim,
+            preserveScrollViewport = preserveScrollViewport,
         )
         draft = PageDraft(offset)
         floats.clear()

@@ -70,7 +70,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     }
     if (root.attr("version") != "1") throw IOException("阅读设置版本不受支持；原文件已保留。")
     val requiredAttributes = setOf("version", "font-size", "line-height", "left", "top", "right", "bottom")
-    val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging", "device-status", "no-animation-page-turn", "page-turn-mode", "ink-mode")
+    val optionalAttributes = setOf("paragraph-spacing", "full-screen-next", "keep-screen-on", "volume-key-paging", "device-status", "no-animation-page-turn", "page-turn-mode", "reading-layout-mode", "ink-mode")
     val attributes = root.attributes().asList().map { it.key }.toSet()
     val unsupportedAttributes = attributes - requiredAttributes - optionalAttributes
     val children = root.children()
@@ -90,6 +90,12 @@ private fun parsePreferences(xml: String): ReaderPreferences {
     } else {
         PageTurnMode.SlideHorizontal
     }
+    val readingLayoutMode = if (root.hasAttr("reading-layout-mode")) {
+        ReadingLayoutMode.fromId(root.attr("reading-layout-mode"))
+            ?: throw IOException("阅读布局模式无效；原文件已保留。")
+    } else {
+        ReadingLayoutMode.Paged
+    }
     return ReaderPreferences(
         fontSizePx = root.number("font-size"),
         lineHeightMultiplier = root.number("line-height"),
@@ -105,6 +111,7 @@ private fun parsePreferences(xml: String): ReaderPreferences {
         // 旧文件未选择设备状态时保持原显示，不覆盖其四角及边距配置。
         showDeviceStatus = root.boolean("device-status"),
         pageTurnMode = pageTurnMode,
+        readingLayoutMode = readingLayoutMode,
         inkMode = root.boolean("ink-mode"),
     )
 }
@@ -182,7 +189,7 @@ private fun Element.color(name: String): UInt {
 }
 
 private fun ReaderPreferences.toXml(): String = buildString {
-    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging" device-status="$showDeviceStatus" no-animation-page-turn="$noAnimationPageTurn" page-turn-mode="${pageTurnMode.id}" ink-mode="$inkMode">""")
+    append("""<reader-preferences version="1" font-size="$fontSizePx" line-height="$lineHeightMultiplier" paragraph-spacing="$paragraphSpacingPx" left="${margins.left}" top="${margins.top}" right="${margins.right}" bottom="${margins.bottom}" full-screen-next="$fullScreenTapNext" keep-screen-on="$keepScreenOn" volume-key-paging="$volumeKeyPaging" device-status="$showDeviceStatus" no-animation-page-turn="$noAnimationPageTurn" page-turn-mode="${pageTurnMode.id}" reading-layout-mode="${readingLayoutMode.id}" ink-mode="$inkMode">""")
     append("<corners")
     for (slot in ReaderCornerSlot.entries) {
         append(" ${slot.xmlAttribute}=\"${cornerInfo.contentAt(slot).xmlValue}\"")

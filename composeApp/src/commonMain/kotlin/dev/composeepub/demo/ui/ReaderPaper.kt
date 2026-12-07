@@ -181,7 +181,7 @@ private fun PaperContent(
 }
 
 @Composable
-private fun BoxScope.ReaderCornerOverlay(
+internal fun BoxScope.ReaderCornerOverlay(
     reader: ReaderSession,
     cornerInfo: ReaderCornerInfo,
     palette: ReaderPaintPalette,

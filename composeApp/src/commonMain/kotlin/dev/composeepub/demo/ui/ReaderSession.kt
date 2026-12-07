@@ -25,12 +25,15 @@ import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
+import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.ReaderPageHit
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.search.ChapterSearchText
 import dev.composeepub.demo.search.ReaderSearchHit
 import dev.composeepub.demo.search.ReaderSearchSource
@@ -80,6 +83,13 @@ private data class ChapterPageDraft(
     val fontBytes: Map<FontSourceKey, Long>, val complete: Boolean,
 )
 
+private data class ScrollChapterState(
+    val pageCount: Int,
+    val layout: ScrollChapterLayout,
+    val index: ChapterScrollIndex,
+    val hitIndex: ChapterCfiIndex,
+)
+
 private sealed interface ChapterPages {
     data object Loading : ChapterPages
     data object Failed : ChapterPages
@@ -124,9 +134,10 @@ internal class ReaderSession(
     private val jobs = mutableMapOf<Int, Job>()
     private var pagination: Pagination? = null
     private var chapters by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
+    private val scrollLayouts = mutableMapOf<Int, ScrollChapterState>()
     private var chapterIndex by mutableIntStateOf(initialCfi?.let(book::chapterIndexForCfi) ?: 0)
     private var pageIndex by mutableIntStateOf(0)
-    private var anchorCfi: String? = null
+    private var anchorCfi: String? by mutableStateOf(null)
     private var pendingCfi: String? = initialCfi
     // 无原文来源页的空锚点也算已初始化，重排不能重新选取另一页的页首。
     private var anchorInitialized = false
@@ -137,15 +148,35 @@ internal class ReaderSession(
     private var activeSearchHighlight: SearchHighlightRequest? = null
     private var highlightTimer: Job? = null
     private var searchHighlightState by mutableStateOf<ReaderSearchHighlight?>(null)
+    private var stagedScroll by mutableStateOf<ReaderScrollViewport?>(null)
+    private var scrollPositionDirty = false
+    private var pendingScrollNotification: String? = null
+    private var scrollRestore by mutableStateOf<ReaderScrollViewport?>(null)
+    private var scrollRestorePending = true
     var navigationState: ReaderNavigationState by mutableStateOf(ReaderNavigationState.Idle)
         private set
     /** UI 在发起菜单跳转时应重置已有翻页手势；等待期间 commit 不接收旧翻页结果。 */
     var navigationVersion by mutableIntStateOf(0)
         private set
+    private var layoutMode by mutableStateOf(ReadingLayoutMode.Paged)
+    val readingLayoutMode: ReadingLayoutMode get() = layoutMode
     val currentChapterIndex: Int get() = chapterIndex
     val chapterCount: Int get() = book.chapters.size
+    /** 当前及邻章已发布的滚动片段；窗口范围与分页会话的章节缓存一致。 */
+    val scrollPages: List<ReaderScrollPage>
+        get() = nearbyChapterIndices().flatMap { index ->
+            val ready = chapters[index] as? ChapterPages.Ready ?: return@flatMap emptyList()
+            val state = scrollState(index, ready)
+            state.layout.segments.map { ReaderScrollPage(index, it.pageIndex, it) }
+        }
+    /** 仅由程序化导航、重排和模式切换设置；用户 stage 不产生新的回位目标。 */
+    val scrollRestorePosition: ReaderScrollViewport? get() = scrollRestore?.takeIf {
+        readingLayoutMode == ReadingLayoutMode.ContinuousScroll && navigation == null && currentPage != null &&
+            it.navigationVersion == navigationVersion
+    }
     /** 当前已提交页在本章 Session 实际页序中的一基序号；加载中不显示估算值。 */
     val currentChapterPageNumber: Int? get() = currentPage?.let { pageIndex + 1 }
+        ?.takeIf { readingLayoutMode != ReadingLayoutMode.ContinuousScroll }
     /** 只在整章封页成功后显示总页数，部分发布期间不把当前批次数当作总数。 */
     val currentChapterPageCount: Int? get() = if (currentPage == null) null else
         (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete && !it.failed }?.pages?.size
@@ -189,14 +220,27 @@ internal class ReaderSession(
     fun hitTestCurrentPage(position: Offset): ReaderPageHit? =
         (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.hitTest(pageIndex, position)
 
+    /** 连续滚动命中指定片段；坐标仍是片段内容的页内 CSS 坐标。 */
+    fun hitTestScrollPage(chapterIndex: Int, pageIndex: Int, position: Offset): ReaderPageHit? {
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
+        val state = scrollState(chapterIndex, ready)
+        val segment = state.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return null
+        return segment.content.hitTest(position, state.hitIndex)
+    }
+
     /** 页面正文手势先同步筛选最近链接，只让真正的脚注/尾注进入异步资源路径。 */
-    fun isFootnoteHit(hit: ReaderPageHit): Boolean {
+    fun isFootnoteHit(hit: ReaderPageHit): Boolean = isFootnoteHit(hit, chapterIndex)
+
+    /** 邻章切片命中必须沿该章 DOM 查链接，不改变当前阅读位置。 */
+    fun isFootnoteHit(hit: ReaderPageHit, chapterIndex: Int): Boolean {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
         return ready.coordinates.nearestLink(hit.point.sourcePath)?.kind in setOf(EpubLinkKind.Footnote, EpubLinkKind.Endnote)
     }
 
     /** 只把实际命中且可解析到 spine 文档的普通链接交给正式会话导航。 */
-    fun documentTargetFromHit(hit: ReaderPageHit): EpubDocumentTarget? {
+    fun documentTargetFromHit(hit: ReaderPageHit): EpubDocumentTarget? = documentTargetFromHit(hit, chapterIndex)
+
+    fun documentTargetFromHit(hit: ReaderPageHit, chapterIndex: Int): EpubDocumentTarget? {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
         val link = ready.coordinates.nearestLink(hit.point.sourcePath) ?: return null
         if (link.kind != EpubLinkKind.Link && link.kind != EpubLinkKind.Backlink) return null
@@ -301,8 +345,13 @@ internal class ReaderSession(
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
         ready: ChapterPages.Ready,
-    ): Boolean = chapterIndex == expectedChapterIndex && navigationVersion == expectedNavigationVersion &&
-        currentPage === page && (chapters[expectedChapterIndex] as? ChapterPages.Ready)?.chapter === ready.chapter
+    ): Boolean {
+        if (navigationVersion != expectedNavigationVersion || expectedChapterIndex !in nearbyChapterIndices() ||
+            (chapters[expectedChapterIndex] as? ChapterPages.Ready) !== ready) return false
+        return if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
+            ready.pages.any { it === page }
+        } else chapterIndex == expectedChapterIndex && currentPage === page
+    }
 
     private suspend fun ensureFootnoteRequestCurrent(
         page: ReaderPage,
@@ -399,9 +448,97 @@ internal class ReaderSession(
 
     /** 用当前分页的正式来源索引命中整页，包含重排内点、块图及零长度硬换行。 */
     fun isCfiOnCurrentPage(cfi: String): Boolean {
-        if (currentPage == null || book.chapterIndexForCfi(cfi) != chapterIndex) return false
+        if (currentPage == null) return false
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
+            val viewport = stagedScroll ?: scrollRestore ?: return false
+            val height = pagination?.viewport?.height?.toFloat() ?: return false
+            return isCfiVisibleInScroll(cfi, viewport.chapterIndex, viewport.pageIndex, viewport.offset, height)
+        }
+        if (book.chapterIndexForCfi(cfi) != chapterIndex) return false
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
         return ready.pageForCfi(cfi) == pageIndex
+    }
+
+    /** 滚动视口中的 CFI 可见性按真实片段偏移判断，不把整页视为可见。 */
+    fun isCfiVisibleInScroll(
+        cfi: String, chapterIndex: Int, pageIndex: Int, offset: Float, viewportHeight: Float,
+    ): Boolean {
+        if (!offset.isFinite() || offset < 0f || !viewportHeight.isFinite() || viewportHeight <= 0f) return false
+        val targetChapterIndex = book.chapterIndexForCfi(cfi) ?: return false
+        if (chapterIndex !in nearbyChapterIndices() || targetChapterIndex !in nearbyChapterIndices()) return false
+        val viewportReady = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
+        val viewportState = scrollState(chapterIndex, viewportReady)
+        val viewportSegment = viewportState.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return false
+        if (offset > viewportSegment.extent) return false
+        val targetReady = chapters[targetChapterIndex] as? ChapterPages.Ready ?: return false
+        val targetState = scrollState(targetChapterIndex, targetReady)
+        val target = targetState.index.positionForCfi(cfi, allowNearest = false) ?: return false
+        val targetOffset = visibleChapterOffset(targetChapterIndex, target.pageIndex, target.offset) ?: return false
+        val viewportTop = visibleChapterOffset(chapterIndex, viewportSegment.pageIndex, offset) ?: return false
+        return targetOffset + target.extent > viewportTop && targetOffset < viewportTop + viewportHeight
+    }
+
+    /** 切换布局不重做分页；滚动侧先合并用户位置，再以稳定 CFI 建立新代次目标。 */
+    fun setReadingLayoutMode(mode: ReadingLayoutMode) {
+        if (readingLayoutMode == mode) return
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
+        layoutMode = mode
+        navigationVersion++
+        scrollRestore = null
+        scrollRestorePending = true
+        if (navigation == null) currentCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
+        stagedScroll = scrollRestore
+    }
+
+    /** 为列表边缘准备邻章，失败或预算拒绝时允许下次再次尝试。 */
+    fun prepareScrollChapter(index: Int) {
+        if (index !in nearbyChapterIndices()) return
+        prepareTarget(PageTarget(index, 0))
+    }
+
+    /** 暂存滚动首可见片段；不会触发每帧持久化回调。 */
+    fun stageScrollPosition(chapterIndex: Int, pageIndex: Int, offset: Float, expectedNavigationVersion: Int) {
+        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady ||
+            scope.coroutineContext[Job]?.isActive == false) return
+        if (expectedNavigationVersion != navigationVersion || navigation != null) return
+        if (chapterIndex !in nearbyChapterIndices()) return
+        if (!offset.isFinite() || offset < 0f) return
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
+        val state = scrollState(chapterIndex, ready)
+        val segment = state.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return
+        if (offset > segment.extent) return
+        val viewport = ReaderScrollViewport(chapterIndex, pageIndex, offset, navigationVersion)
+        val restored = scrollRestore?.let {
+            it.chapterIndex == chapterIndex && it.pageIndex == pageIndex && kotlin.math.abs(it.offset - offset) < 1f
+        } == true
+        stagedScroll = viewport
+        scrollRestore = null
+        scrollRestorePending = false
+        if (restored) return
+        val cfi = state.index.cfiAt(pageIndex, offset) ?: return
+        val changedChapter = this.chapterIndex != chapterIndex
+        val changedCfi = anchorCfi != cfi
+        this.chapterIndex = chapterIndex
+        this.pageIndex = pageIndex
+        anchorCfi = cfi
+        pendingCfi = null
+        anchorInitialized = true
+        positionReady = true
+        updateProgress(ready)
+        if (changedCfi) {
+            scrollPositionDirty = true
+            pendingScrollNotification = cfi
+        }
+        if (changedChapter) retainNearbyChapters(retrySkipped = true)
+    }
+
+    /** 将当前滚动位置一次性通知宿主；当前 CFI 在 stage 后即已可读。 */
+    fun flushScrollPosition() {
+        if (!scrollPositionDirty) return
+        val cfi = pendingScrollNotification ?: anchorCfi ?: return
+        scrollPositionDirty = false
+        pendingScrollNotification = null
+        onPositionChanged(cfi)
     }
 
     /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
@@ -421,18 +558,22 @@ internal class ReaderSession(
         val request = if (viewport.width > 0 && viewport.height > 0)
             Pagination(viewport, measurer, readerStyle, devicePixelRatio) else null
         if (pagination == request) return
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         clearSearchHighlight()
         pagination = request
         navigationVersion++
+        scrollRestore = null
         resetChapters()
     }
 
     /** 恢复任意章节的原文位置；坏包路径回书首，坏正文端点回目标章首，成功后才通知持久化。 */
     fun restoreCfi(cfi: String) {
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         clearSearchHighlight()
         navigation = null
         navigationState = ReaderNavigationState.Idle
         navigationVersion++
+        scrollRestore = null
         chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
         pageIndex = 0
         pendingCfi = cfi
@@ -444,6 +585,10 @@ internal class ReaderSession(
         jobs.values.toList().forEach { it.cancel() }
         jobs.clear()
         chapters = emptyMap()
+        scrollLayouts.clear()
+        scrollRestore = null
+        scrollRestorePending = true
+        stagedScroll = null
         positionReady = false
         explicitChapter = null
         prepareChapter(chapterIndex)
@@ -452,20 +597,30 @@ internal class ReaderSession(
 
     /** 菜单导航以目标章 Ready 为提交点；失败、取消和过期结果不改变旧稳定页或 CFI。 */
     fun navigate(target: ReaderNavigationTarget) {
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         clearSearchHighlight()
         navigationVersion++
+        scrollRestore = null
+        scrollRestorePending = true
+        stagedScroll = null
         val request = navigationRequest(target)
         navigation = request
         explicitChapter = null
         navigationState = if (request == null) ReaderNavigationState.Failed(target) else ReaderNavigationState.Loading(target)
         retainNearbyChapters()
-        if (request == null) return
+        if (request == null) {
+            if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+                setScrollRestoreForCfi(chapterIndex, it)
+            }
+            return
+        }
         val state = chapters[request.chapterIndex]
         if (state is ChapterPages.Ready && !state.failed) finishNavigation(request.chapterIndex, state)
         else {
             if (state.hasFailed() || state == ChapterPages.BudgetSkipped) {
                 jobs.remove(request.chapterIndex)?.cancel()
                 chapters = chapters - request.chapterIndex
+                scrollLayouts.remove(request.chapterIndex)
             }
             prepareChapter(request.chapterIndex)
         }
@@ -481,7 +636,11 @@ internal class ReaderSession(
         navigation = null
         navigationState = ReaderNavigationState.Idle
         navigationVersion++
+        scrollRestore = null
         retainNearbyChapters()
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+            setScrollRestoreForCfi(chapterIndex, it)
+        }
     }
 
     private fun navigationRequest(target: ReaderNavigationTarget): NavigationRequest? {
@@ -523,6 +682,7 @@ internal class ReaderSession(
         if (failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped) {
             jobs.remove(target.chapterIndex)?.cancel()
             chapters = chapters - target.chapterIndex
+            scrollLayouts.remove(target.chapterIndex)
         }
         applyBudget()
         prepareChapter(target.chapterIndex)
@@ -544,10 +704,51 @@ internal class ReaderSession(
         positionReady = true
         updateProgress(ready)
         retainNearbyChapters(retrySkipped = changedChapter)
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
+            setScrollRestoreForCfi(chapterIndex, it)
+        }
         anchorCfi?.let(onPositionChanged)
     }
 
     private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
+
+    private fun scrollState(index: Int, ready: ChapterPages.Ready): ScrollChapterState {
+        val cached = scrollLayouts[index]
+        if (cached != null && cached.pageCount == ready.pages.size) return cached
+        val layout = ScrollChapterLayout.fromPages(ready.chapter.spineIndex, ready.pages)
+        return ScrollChapterState(ready.pages.size, layout, ChapterScrollIndex(ready.chapter, layout),
+            ChapterCfiIndex(ready.chapter)).also {
+            scrollLayouts[index] = it
+        }
+    }
+
+    private fun visibleChapterOffset(chapter: Int, page: Int, offset: Float): Float? {
+        var result = 0f
+        for (index in nearbyChapterIndices()) {
+            val ready = chapters[index] as? ChapterPages.Ready ?: continue
+            val layout = scrollState(index, ready).layout
+            if (index == chapter) {
+                if (layout.segments.none { it.pageIndex == page }) return null
+                return result + layout.offsetOfPage(page) + offset
+            }
+            if (index < chapter) result += layout.extent
+        }
+        return null
+    }
+
+    private fun setScrollRestoreForCfi(index: Int, cfi: String) {
+        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady || navigation != null) return
+        val ready = chapters[index] as? ChapterPages.Ready ?: return
+        if (ready.pageForCfi(cfi) == null) return
+        val state = scrollState(index, ready)
+        val position = state.index.positionForCfi(cfi) ?: return
+        scrollRestore = ReaderScrollViewport(index, position.pageIndex, position.offset, navigationVersion)
+        stagedScroll = scrollRestore
+        scrollRestorePending = false
+    }
+
+    private fun nearbyChapterIndices(): IntRange = (chapterIndex - 1).coerceAtLeast(0)..
+        (chapterIndex + 1).coerceAtMost(book.chapters.lastIndex)
 
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
@@ -601,6 +802,9 @@ internal class ReaderSession(
         val notifyPosition = publish(index, result)
         applyBudget()
         if (navigation?.chapterIndex == index) finishNavigation(index, result)
+        if (scrollRestorePending && index == chapterIndex && navigation == null) {
+            anchorCfi?.let { setScrollRestoreForCfi(index, it) }
+        }
         if (index == chapterIndex && result is ChapterPages.Ready) {
             activeSearchHighlight?.let { publishSearchHighlight(it, startTimer = false) }
         }
@@ -610,6 +814,7 @@ internal class ReaderSession(
 
     private fun publish(index: Int, result: ChapterPages): Boolean {
         var notifyPosition = false
+        scrollLayouts.remove(index)
         if (index == chapterIndex && result is ChapterPages.Ready && navigation?.chapterIndex != index) {
             val candidate = if (anchorInitialized) anchorCfi else pendingCfi
             val restoredPage = candidate?.let(result::pageForCfi)
@@ -633,13 +838,14 @@ internal class ReaderSession(
     }
 
     private fun retainNearbyChapters(retrySkipped: Boolean = false) {
-        val nearby = ((chapterIndex - 1)..(chapterIndex + 1)).filter { it in book.chapters.indices }
+        val nearby = nearbyChapterIndices().toList()
         val retained = nearby.toSet() + listOfNotNull(navigation?.chapterIndex)
         jobs.keys.filter { it !in retained }.forEach { jobs.remove(it)?.cancel() }
         chapters = chapters.filter { (index, state) -> index in retained && (!retrySkipped || state != ChapterPages.BudgetSkipped) }
         if (explicitChapter !in nearby) explicitChapter = null
         applyBudget()
         nearby.forEach(::prepareChapter)
+        scrollLayouts.keys.filter { it !in retained }.forEach(scrollLayouts::remove)
     }
 
     private fun fixedChapters(): Set<Int> = setOfNotNull(chapterIndex, explicitChapter, navigation?.chapterIndex)
@@ -672,6 +878,7 @@ internal class ReaderSession(
         updateProgress(result)
         navigation = null
         navigationState = ReaderNavigationState.Idle
+        setScrollRestoreForCfi(index, cfi)
         pendingSearchHighlight?.let { publishSearchHighlight(it) }
         retainNearbyChapters(retrySkipped = true)
         anchorCfi?.let(onPositionChanged)
@@ -682,6 +889,9 @@ internal class ReaderSession(
         navigation = null
         navigationState = ReaderNavigationState.Failed(request.target)
         retainNearbyChapters()
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+            setScrollRestoreForCfi(chapterIndex, it)
+        }
     }
 
     private fun updateProgress(ready: ChapterPages.Ready) {
@@ -703,6 +913,7 @@ internal class ReaderSession(
         }
         for (index in rejected) jobs.remove(index)?.cancel()
         chapters = chapters.mapValues { (index, state) -> if (index in rejected) ChapterPages.BudgetSkipped else state }
+        scrollLayouts.keys.filter { chapters[it] !is ChapterPages.Ready }.forEach(scrollLayouts::remove)
     }
 
     /** 一槽交付桥只持有一个已发送批次与一个合并尾批次；完成事件经 send 保证送达。 */

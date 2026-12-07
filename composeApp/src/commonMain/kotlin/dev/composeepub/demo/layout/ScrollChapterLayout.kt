@@ -1,0 +1,177 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import kotlin.math.ceil
+
+/** 连续滚动中的一页切片；内容仍是正式分页器产出的绘制和命中载荷。 */
+internal data class ScrollPageSegment(
+    val pageIndex: Int,
+    val content: ReaderPage,
+    val extent: Float,
+)
+
+/** 一章可直接供连续滚动列表使用的分页切片。 */
+internal class ScrollChapterLayout(
+    val spineIndex: Int,
+    val segments: List<ScrollPageSegment>,
+) {
+    val extent: Float get() = segments.sumOf { it.extent.toDouble() }.toFloat()
+
+    fun offsetOfPage(pageIndex: Int): Float {
+        var result = 0f
+        for (segment in segments) {
+            if (segment.pageIndex >= pageIndex) break
+            result += segment.extent
+        }
+        return result
+    }
+
+    fun pageAtOffset(offset: Float): Int {
+        if (segments.isEmpty()) return 0
+        var top = 0f
+        for (segment in segments) {
+            val bottom = top + segment.extent
+            if (offset < bottom) return segment.pageIndex
+            top = bottom
+        }
+        return segments.last().pageIndex
+    }
+
+    companion object {
+        fun fromPages(spineIndex: Int, pages: List<ReaderPage>): ScrollChapterLayout {
+            val visible = pages.mapIndexedNotNull { index, page ->
+                page.takeIf { it.hasScrollContent() }?.let { index to it }
+            }
+            if (visible.isEmpty()) return ScrollChapterLayout(spineIndex, emptyList())
+            val result = visible.mapIndexed { index, page ->
+                compactPage(
+                    page.second, page.first,
+                    first = index == 0, last = index == visible.lastIndex,
+                )
+            }
+            return ScrollChapterLayout(spineIndex, result)
+        }
+
+        private fun compactPage(page: ReaderPage, pageIndex: Int, first: Boolean, last: Boolean): ScrollPageSegment {
+            // 变换、滤镜、画廊和整页图的边界可能超出正常流高；保留原视口是安全的
+            // 退路，避免连续模式把复杂效果或固定页裁掉。
+            if (page.requiresConservativeScrollExtent()) {
+                val extent = maxOf(page.viewportHeight.toFloat(), page.flowHeight())
+                return ScrollPageSegment(pageIndex, page.copyForScroll(extent, 0f, 0f), extent)
+            }
+
+            val topTrim = if (first) 0f else page.lines.firstOrNull()?.textTopTrim ?: 0f
+            val tailTrim = page.tailTextTrim
+            val bottomRestore = if (!last) tailTrim else 0f
+            val flow = page.flowHeight()
+            val extent = (flow + topTrim).coerceAtLeast(1f)
+            val safeExtent = maxOf(extent, page.scrollGeometryExtent() + topTrim + bottomRestore)
+            return ScrollPageSegment(
+                pageIndex,
+                page.copyForScroll(safeExtent, topTrim, bottomRestore),
+                safeExtent,
+            )
+        }
+    }
+}
+
+private fun ReaderPage.hasScrollContent(): Boolean =
+    lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
+        backgrounds.isNotEmpty() || borders.isNotEmpty() || rubies.isNotEmpty() ||
+        paintGroups.isNotEmpty() || galleries.isNotEmpty() || sourceText.isNotEmpty() ||
+        firstCfi != null || endCfi != null
+
+private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
+    if (preserveScrollViewport || paintGroups.isNotEmpty() || galleries.isNotEmpty()) return true
+    if ((lines + tableLines).any {
+            !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
+                it.verticalRubies.isNotEmpty()
+        }) return true
+    if (lines.isNotEmpty() || tableLines.isNotEmpty() || textSlices.isNotEmpty()) return false
+    if (images.isEmpty()) return false
+    val page = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+    return images.any { it.rect.left <= page.left && it.rect.top <= page.top &&
+        it.rect.right >= page.right && it.rect.bottom >= page.bottom }
+}
+
+private fun ReaderPage.flowHeight(): Float {
+    val measured = flowExtent.takeIf { it.isFinite() && it >= 0f } ?: 0f
+    return maxOf(measured, scrollGeometryExtent())
+}
+
+/** 不把分页器用来填满视口的作者背景带当作真实流高。 */
+private fun ReaderPage.scrollGeometryExtent(): Float = maxOf(
+    lines.maxOfOrNull { it.rect.bottom } ?: 0f,
+    tableLines.maxOfOrNull { it.rect.bottom } ?: 0f,
+    images.maxOfOrNull { it.rect.bottom } ?: 0f,
+    borders.maxOfOrNull { it.rect.bottom } ?: 0f,
+    rubies.maxOfOrNull { it.origin.y + it.layout.size.height } ?: 0f,
+    galleries.maxOfOrNull { it.rect.bottom } ?: 0f,
+).coerceAtLeast(0f)
+
+private fun ReaderPage.copyForScroll(
+    extent: Float,
+    topShift: Float,
+    bottomRestore: Float,
+): ReaderPage {
+    val lastTrimmedLine = lines.lastOrNull()?.takeIf { tailTextTrim > 0f }
+    val lastTrimmedBottom = lastTrimmedLine?.rect?.bottom
+    val shift = Offset(0f, topShift)
+    return ReaderPage(
+        spineIndex = spineIndex,
+        chapterPath = chapterPath,
+        viewportWidth = viewportWidth,
+        viewportHeight = ceil(extent.coerceAtLeast(1f)).toInt(),
+        firstOffset = firstOffset,
+        endOffset = endOffset,
+        sourceText = sourceText,
+        firstCfi = firstCfi,
+        endCfi = endCfi,
+        lines = lines.mapIndexed { index, line ->
+            line.translatedForScroll(shift, bottomRestore.takeIf { index == lines.lastIndex } ?: 0f)
+        },
+        images = images.map { image -> image.copy(
+            rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
+        ) },
+        backgrounds = backgrounds.map { it.copy(rect = it.rect.translate(shift)) },
+        textSlices = textSlices.map { it.translatedForScroll(shift) },
+        borders = borders.map { it.copy(rect = it.rect.translate(shift)) },
+        authorPageBackground = authorPageBackground,
+        authorPageGradient = authorPageGradient,
+        authorPageBackgroundImage = authorPageBackgroundImage,
+        rubies = rubies.map { it.copy(origin = it.origin + shift) },
+        tableLines = tableLines.map { it.translatedForScroll(shift, 0f) },
+        paintGroups = paintGroups.map { it.copy(borderBox = it.borderBox.translate(shift)) },
+        authorPageOpacity = authorPageOpacity,
+        galleries = galleries.map { it.copy(rect = it.rect.translate(shift)) },
+        flowExtent = extent,
+        tailTextTrim = tailTextTrim,
+        preserveScrollViewport = preserveScrollViewport,
+    )
+}
+
+private fun ReaderLine.translatedForScroll(
+    shift: Offset,
+    bottomRestore: Float,
+): ReaderLine {
+    val rect = rect.translate(shift)
+    return copy(
+        rect = if (bottomRestore > 0f) rect.copy(bottom = rect.bottom + bottomRestore) else rect,
+        baseline = baseline + shift.y,
+        layoutOrigin = layoutOrigin + shift,
+        continuationBounds = continuationBounds?.translate(shift),
+        verticalGlyphs = verticalGlyphs.map { it.translated(shift) },
+        verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(shift) }) },
+    )
+}
+
+private fun ReaderTextSlice.translatedForScroll(shift: Offset): ReaderTextSlice = copy(
+    origin = origin + shift,
+    top = top + shift.y,
+    bottom = bottom + shift.y,
+)
+
+private fun ReaderVerticalGlyph.translated(delta: Offset): ReaderVerticalGlyph = copy(
+    rect = rect.translate(delta), origin = origin + delta,
+)
