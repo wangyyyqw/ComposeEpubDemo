@@ -146,7 +146,7 @@ private class ChapterStyler(
         if (readerStyle != null) readerStyles[path to source] = ReaderStyleEntry(computed, cascade)
     }
 
-    // 作者树只算一次。以完整作者流判定正文资格，再自顶向下应用阅读字号，盒模型不重新解算。
+    // 作者树只算一次；正文保留作者盒，行内后缀的相对边距从最终父字号解算。
     private fun resolveReaderStyle(
         node: StyledElement, reader: CssReaderStyle, parent: CssReaderScope? = null, ownerPath: List<Int> = emptyList(),
     ): StyledElement {
@@ -154,7 +154,7 @@ private class ChapterStyler(
         val path = node.sourcePath ?: ownerPath
         val entry = readerStyles.getValue(path to node.source)
         val scope = if (node.source == StyledElementSource.Document) {
-            CssReaderScope(node, entry.computed, entry.cascade, parent, reader, checkCancellation)
+            CssReaderScope(node, entry.computed, entry.cascade, parent, reader, baseFontSize, checkCancellation)
         } else null
         checkCancellation()
         val text = scope?.textStyle(node.children) ?: checkNotNull(parent).generatedStyle(entry.computed, entry.cascade)

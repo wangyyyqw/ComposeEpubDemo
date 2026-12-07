@@ -201,6 +201,7 @@ internal fun paginateChapterWithImageMetadata(
     try {
         ChapterFlow(
             chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images,
+            ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimTextEdges,
         )
             .block(styledRoot, rootBox)
@@ -255,6 +256,7 @@ private class ChapterFlow(
     private val prepared: PreparedChapterFlow,
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
+    private val markers: ListMarkerLayout,
     private val checkCancellation: () -> Unit,
     private val backgroundRoot: StyledElement?,
     private val cfi: ChapterCfiIndex,
@@ -267,6 +269,9 @@ private class ChapterFlow(
     private val tables = TableLayout(paragraphs, images, checkCancellation)
     private val flexes = FlexLayout(paragraphs, images, checkCancellation)
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation)
+    private val lists = mutableListOf<ListMarkerContext>()
+    private var pendingMarker: PendingMarker? = null
+    private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement, var consumed: Boolean = false)
 
     fun block(
         node: StyledElement,
@@ -278,11 +283,17 @@ private class ChapterFlow(
         val style = node.style
         if (style.display == CssDisplay.None) return
         val previousDecorations = textDecorationLines
+        val list = if (node.tag == "ul" || node.tag == "ol") ListMarkerContext(node.tag == "ol", lists.size).also { lists += it } else null
+        val previousMarker = pendingMarker
+        if (list != null) pendingMarker = null
+        if (node.tag == "li") lists.lastOrNull()?.let { pendingMarker = PendingMarker(it, node) }
         textDecorationLines = previousDecorations + style.textDecorationLines
         if (style.breakBefore) prepared.breakPage()
         placeBlock(node, parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         textDecorationLines = previousDecorations
+        pendingMarker = previousMarker
+        if (list != null) lists.removeAt(lists.lastIndex)
     }
 
     private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
@@ -375,7 +386,7 @@ private class ChapterFlow(
             val framePrepared = PreparedChapterFlow(cell, framePages, checkCancellation, null, nextOffset)
             try {
                 ChapterFlow(
-                    chapter, framePrepared, paragraphs, images, checkCancellation, null, cfi,
+                    chapter, framePrepared, paragraphs, images, markers, checkCancellation, null, cfi,
                     viewportWidth, viewportHeight, trimTextEdges, textDecorationLines,
                 )
                     .block(cell, contentBox.copy(height = containingBox.height.coerceAtLeast(1f)))
@@ -527,10 +538,14 @@ private class ChapterFlow(
                         return
                     }
                 }
-                val lines = paragraphs.measure(paragraph, block.style, box)
+                val marker = takeListMarker()
+                val css = if (marker != null && block.style.listStylePosition == dev.composeepub.demo.css.CssListStylePosition.Inside) {
+                    block.style.copy(textIndent = marker.insideIndent, textIndentLength = dev.composeepub.demo.css.CssLength(marker.insideIndent))
+                } else block.style
+                val lines = paragraphs.measure(paragraph, css, box).withListMarker(marker)
                 checkCancellation()
-                prepared.paragraph(paragraph, block.style, box, lines) { start, width ->
-                    paragraphs.measureFrom(paragraph, block.style, box.copy(width = width), start)
+                prepared.paragraph(paragraph, css, box, lines) { start, width ->
+                    paragraphs.measureFrom(paragraph, css, box.copy(width = width), start).withListMarker(marker.takeIf { start == 0 })
                 }
             }
         }
@@ -539,6 +554,15 @@ private class ChapterFlow(
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
             content = null
             return paragraph
+        }
+
+        private fun takeListMarker(): ReaderListMarker? {
+            val pending = pendingMarker?.takeUnless { it.consumed } ?: return null
+            pending.consumed = true
+            val style = block.style
+            val text = pending.context.next(style)
+            if ((text.isEmpty() && style.listStyleImage == null) || style.visibility != CssVisibility.Visible) return null
+            return markers.prepare(text, pending.owner.sourcePath, style, box.paintBackground, style.listStyleImage?.let(images::background))
         }
 
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
@@ -608,7 +632,7 @@ private class ChapterFlow(
 
         // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
         private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle =
-            paragraphs.span(style.copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
+            paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
         private fun inline(): InlineContent = content ?: InlineContent(prepared.offset).also { content = it }
     }
@@ -750,7 +774,7 @@ private class BlockBox(
     val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val content = FlowBox(
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
-        parent.trimTextEdges && style.allowsTextEdgeTrim(ignoreBackground = pageBackground) &&
+        parent.trimTextEdges && style.listTextEdgeStyle().allowsTextEdgeTrim(ignoreBackground = pageBackground) &&
             style.border.horizontal + style.border.vertical == 0f &&
             style.minHeight == null && style.maxHeight == null,
         readerPaintBackground(

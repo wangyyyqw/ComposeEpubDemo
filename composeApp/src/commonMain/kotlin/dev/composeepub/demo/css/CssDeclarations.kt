@@ -50,7 +50,7 @@ internal fun parseCssDeclarations(
         val expanded = when {
             it.name.startsWith("--") -> listOf(CssCustomDeclaration(it.name, it.value, it.important))
             nextCssVariable(it.value, 0, checkCancellation) >= 0 -> {
-                val resourceValue = it.name in setOf("background", "background-image", "border-image", "border-image-source")
+                val resourceValue = it.name in setOf("background", "background-image", "border-image", "border-image-source", "list-style", "list-style-image")
                 val text = if (resourceValue) PENDING_URL.replace(it.value) { match ->
                     parseBackgroundUrl(match.value, basePath)?.let { url ->
                         "url(\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\")"
@@ -196,6 +196,10 @@ private fun expandPlainDeclaration(
             CssDeclaration(ColumnGap, values[1], important),
         )
     }
+    if (name == "list-style") {
+        if (keyword != null) return listOf(ListStyleType, ListStylePosition, ListStyleImage).map { CssDeclaration(it, keyword, important) }
+        return parseListStyle(value, basePath)?.map { (property, parsed) -> CssDeclaration(property, parsed, important) }.orEmpty()
+    }
     if (name == "columns") {
         if (keyword != null) {
             return listOf(
@@ -319,6 +323,9 @@ private fun parseLonghand(
     TableLayout -> cssTableLayout(lower)
     CaptionSide -> cssCaptionSide(lower)
     EmptyCells -> cssEmptyCells(lower)
+    ListStyleType -> cssListType(value) ?: CssKeyword.Inherit.takeIf { LIST_KEYWORD.matches(value) }
+    ListStylePosition -> cssListPosition(lower)
+    ListStyleImage -> if (lower == "none") CssKeyword.None else parseBackgroundUrl(value, basePath)
     RubyPosition -> cssRubyPosition(lower)
     RubyAlign -> cssRubyAlign(lower)
     BreakBefore, BreakAfter -> parseBreak(lower)
@@ -343,6 +350,39 @@ private fun parseLonghand(
 
 private fun parseSpacing(value: String): CssMeasure? = if (value == "normal") CssMeasure(0f, CssUnit.Px) else
     cssMeasure(value)?.takeUnless { it.unit == CssUnit.Percent }
+
+private val LIST_KEYWORD = Regex("[-_a-zA-Z\\u0080-\\uffff][-\\w\\u0080-\\uffff]*")
+
+/** 先完整校验简写，再按冻结规则给缺省长属性补 disc/outside/none。 */
+private fun parseListStyle(value: String, basePath: String?): Map<CssProperty, Any>? {
+    val result = mutableMapOf<CssProperty, Any>()
+    var none = 0
+    val words = value.cssWords()
+    if (words.isEmpty()) return null
+    for (word in words) {
+        if (word.equals("none", ignoreCase = true)) { none++; continue }
+        val type = cssListType(word)
+        val position = cssListPosition(word)
+        val image = parseBackgroundUrl(word, basePath)
+        val (key, parsed) = when {
+            type != null -> ListStyleType to type
+            position != null -> ListStylePosition to position
+            image != null -> ListStyleImage to image
+            else -> return null
+        }
+        if (result.put(key, parsed) != null) return null
+    }
+    if (none > 2 || none > 0 && ListStyleType in result && ListStyleImage in result ||
+        none == 2 && (ListStyleType in result || ListStyleImage in result)) return null
+    if (none > 0) {
+        result.getOrPut(ListStyleType) { CssListType(CssListStyleType.None) }
+        result.getOrPut(ListStyleImage) { CssKeyword.None }
+    }
+    result.getOrPut(ListStyleType) { CssListType(CssListStyleType.Disc) }
+    result.getOrPut(ListStylePosition) { CssListStylePosition.Outside }
+    result.getOrPut(ListStyleImage) { CssKeyword.None }
+    return result
+}
 
 private fun parseDecorationLines(tokens: List<String>): Set<CssTextDecorationLine>? {
     if (tokens == listOf("none")) return emptySet()

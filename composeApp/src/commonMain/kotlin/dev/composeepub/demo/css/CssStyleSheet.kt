@@ -168,6 +168,17 @@ internal val UA_RULES: List<CssRule> = buildList {
         blockquote, figure { margin: 1em 40px }
         ul, ol, menu { padding-inline-start: 40px }
         li { display: list-item }
+        ul { list-style-type: disc }
+        ol { list-style-type: decimal }
+        ul[type=none], ol[type=none] { list-style-type: none }
+        ul[type=disc] { list-style-type: disc }
+        ul[type=circle] { list-style-type: circle }
+        ul[type=square] { list-style-type: square }
+        ol[type=decimal] { list-style-type: decimal }
+        ol[type=lower-roman] { list-style-type: lower-roman }
+        ol[type=upper-roman] { list-style-type: upper-roman }
+        ol[type=lower-alpha] { list-style-type: lower-alpha }
+        ol[type=upper-alpha] { list-style-type: upper-alpha }
         dd { margin-inline-start: 40px }
         table { display: table; border-spacing: 2px; border-collapse: separate }
         thead { display: table-header-group }

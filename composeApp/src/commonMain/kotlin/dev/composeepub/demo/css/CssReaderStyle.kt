@@ -5,7 +5,7 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 正文目标字号，单位为 CSS px。保留相对字号的文本块同步缩放自身 em/rem 外边距，其余作者盒尺寸不变。 */
+    /** 正文目标字号，单位为 CSS px。相对文本块缩放 em/rem 外边距，行内后缀从最终父字号解算边距，其余作者盒尺寸不变。 */
     val fontSize: Float? = null,
     /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
     val paragraphSpacing: Float? = null,
@@ -24,12 +24,14 @@ internal class CssReaderScope(
     element: StyledElement,
     private val authored: ComputedCss,
     private val cascade: CssCascade,
-    parent: CssReaderScope?,
+    private val parent: CssReaderScope?,
     private val reader: CssReaderStyle,
+    private val rootFontSize: Float,
     checkCancellation: () -> Unit,
 ) {
     private val tag = element.tag
     private val css = authored.style
+    private var resolvedStyle = css
     // 冻结表格入口直接使用作者链样式，表题与格内后代沿用同一字体排版。
     private val authoredTable: Boolean = parent?.authoredTable == true || css.display in TABLE_DISPLAYS
     private val heading = tag in HEADINGS
@@ -78,6 +80,7 @@ internal class CssReaderScope(
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
+        if (css.display in INLINE_DISPLAYS) return resolved(used.withInlineMargins())
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
         if (flow.text.isBlank()) return resolved(css)
@@ -120,9 +123,45 @@ internal class CssReaderScope(
         return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
     }
 
-    private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle = CssReaderTextStyle(
-        style, authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize.takeUnless { authoredTable }), multiplier,
-    )
+    /** 冻结行内后缀在最终父字号上级联；rem 先用作者根，只有根字号声明再缩放相对边距。 */
+    private fun CssStyle.withInlineMargins(): CssStyle {
+        val parent = parent ?: return this
+        if (reader.fontSize == null) return this
+        val size = when (fontMeasure?.unit) {
+            null -> if (sizeDeclaration.inherits(CssProperty.FontSize)) parent.readingFontSize else rootFontSize
+            CssUnit.Px -> css.fontSize
+            CssUnit.Number -> fontMeasure.value * rootFontSize
+            else -> fontMeasure.length(parent.readingFontSize, rootFontSize).resolve(parent.readingFontSize)
+        }
+        val scale = if (fontMeasure?.unit in setOf(CssUnit.Rem, CssUnit.Number) && size > 0f) fontSize / size else 1f
+        val axes = CssAxes(direction, writingMode)
+        val parentAxes = CssAxes(parent.resolvedStyle.direction, parent.resolvedStyle.writingMode)
+        val inherited = parent.resolvedStyle.margin.let { listOf(it.top, it.right, it.bottom, it.left) }
+        val values = listOf(margin.top, margin.right, margin.bottom, margin.left)
+        val margins = READER_PHYSICAL_MARGINS.mapIndexed { index, property ->
+            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
+            val declaration = cascade.winner(property, logical)
+            val measure = declaration?.value as? CssMeasure
+            when {
+                declaration.inherits(property) -> {
+                    val side = READER_PHYSICAL_MARGINS.indexOf(declaration?.property).takeIf { it >= 0 }
+                        ?: parentAxes.physicalAtLogical(READER_LOGICAL_MARGINS.indexOf(declaration?.property))
+                    inherited[side]
+                }
+                measure == null -> values[index]
+                else -> measure.length(size, rootFontSize).let { length ->
+                    if (measure.unit == CssUnit.Em || measure.unit == CssUnit.Rem) length.copy(value = length.value * scale) else length
+                }
+            }
+        }
+        return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
+    }
+
+    private fun resolved(style: CssStyle, multiplier: Float? = null): CssReaderTextStyle {
+        resolvedStyle = style
+        return CssReaderTextStyle(style,
+            authored.localReaderLineHeight(lineHeightDeclaration, style.fontSize, reader.fontSize.takeUnless { authoredTable }), multiplier)
+    }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
         val css = computed.style

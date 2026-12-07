@@ -18,6 +18,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
     BorderCollapse(true), BorderSpacing(true), TableLayout, CaptionSide(true), EmptyCells(true),
+    ListStyleType(true), ListStylePosition(true), ListStyleImage(true),
     MarginTop, MarginRight, MarginBottom, MarginLeft,
     MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
@@ -35,6 +36,35 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+internal data class CssListType(val type: CssListStyleType, val text: String? = null)
+
+internal fun cssListType(value: String): CssListType? {
+    val cursor = CssCursor(value.cssTrim())
+    if (cursor.next == '\'' || cursor.next == '"') {
+        val text = cursor.string() ?: return null
+        return CssListType(CssListStyleType.Custom, text).takeIf { cursor.next == null }
+    }
+    val type = when (value.lowercase()) {
+        "disc" -> CssListStyleType.Disc
+        "circle" -> CssListStyleType.Circle
+        "square" -> CssListStyleType.Square
+        "decimal", "decimal-leading-zero" -> CssListStyleType.Decimal
+        "lower-roman" -> CssListStyleType.LowerRoman
+        "upper-roman" -> CssListStyleType.UpperRoman
+        "lower-alpha", "lower-latin" -> CssListStyleType.LowerAlpha
+        "upper-alpha", "upper-latin" -> CssListStyleType.UpperAlpha
+        "none" -> CssListStyleType.None
+        else -> return null
+    }
+    return CssListType(type)
+}
+
+internal fun cssListPosition(value: String): CssListStylePosition? = when (value.lowercase()) {
+    "inside" -> CssListStylePosition.Inside
+    "outside" -> CssListStylePosition.Outside
+    else -> null
+}
 
 /** CSS `mix-blend-mode`；分页阅读器只建模冻结引擎支持的六种模式。 */
 enum class CssMixBlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }

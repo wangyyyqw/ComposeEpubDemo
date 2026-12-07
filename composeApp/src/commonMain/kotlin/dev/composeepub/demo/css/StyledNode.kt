@@ -123,6 +123,10 @@ data class CssStyle(
     val tableLayout: CssTableLayout = CssTableLayout.Auto,
     val captionSide: CssCaptionSide = CssCaptionSide.Top,
     val emptyCells: CssEmptyCells = CssEmptyCells.Show,
+    val listStyleType: CssListStyleType = CssListStyleType.Disc,
+    val listStyleString: String? = null,
+    val listStylePosition: CssListStylePosition = CssListStylePosition.Outside,
+    val listStyleImage: String? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -190,6 +194,10 @@ enum class CssTableLayout { Auto, Fixed }
 enum class CssCaptionSide { Top, Bottom }
 
 enum class CssEmptyCells { Show, Hide }
+
+enum class CssListStyleType { Disc, Circle, Square, Decimal, LowerRoman, UpperRoman, LowerAlpha, UpperAlpha, None, Custom }
+
+enum class CssListStylePosition { Outside, Inside }
 
 /** 计算后的水平／垂直边框间距；百分比不是合法 border-spacing。 */
 data class CssBorderSpacing(

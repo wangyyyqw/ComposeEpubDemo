@@ -28,7 +28,8 @@ internal fun captureChapter(
     paint: (ReaderPage, String) -> Unit,
 ): CaptureJson {
     val cfi = ChapterCfiIndex(chapter)
-    val sourceLines = pages.flatMap { it.lines + it.tableLines }.groupBy { it.textLayout }
+    // 普通行已完整位于page.lines；只有表格重绘slice需要跨页来源投影。
+    val sourceLines = pages.flatMap { it.tableLines }.groupBy { it.textLayout }
     val observed = styles ?: CaptureStyles(null)
     val records = pages.mapIndexed { index, page ->
         val name = String.format(Locale.ROOT, "s%03d-p%03d.png", chapter.spineIndex, index)
@@ -135,6 +136,9 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
         cursor = run.layoutEnd
     }
     generated += generatedIn(text, cursor, line.layoutEnd, line.layoutStart)
+    line.listMarker?.let { marker ->
+        generated += mapOf("at" to 0, "text" to marker.text, "kind" to "listMarker")
+    }
     val displayed = text.substring(line.layoutStart, line.layoutEnd)
     return mapOf(
         "sourceRanges" to sourceRanges(line),

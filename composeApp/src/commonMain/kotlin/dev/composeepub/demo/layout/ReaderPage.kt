@@ -163,6 +163,7 @@ data class ReaderLine internal constructor(
     internal val textTopTrim: Float = 0f,
     /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
     internal val textBottomTrim: Float = 0f,
+    internal val listMarker: ReaderListMarker? = null,
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
@@ -344,7 +345,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
         for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
         for (line in lines) {
             if (line.paintGroupId == groupId &&
-                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty())
+                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() || line.listMarker != null)
             ) add(ReaderPaintStep.Line(line))
         }
         for (ruby in page.rubies) {
@@ -375,7 +376,10 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
                 step.slice, page, paint,
                 clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
             )
-            is ReaderPaintStep.Line -> drawReaderLineDecorations(step.line, paint)
+            is ReaderPaintStep.Line -> {
+                step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
+                drawReaderLineDecorations(step.line, paint)
+            }
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
             is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
             is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)

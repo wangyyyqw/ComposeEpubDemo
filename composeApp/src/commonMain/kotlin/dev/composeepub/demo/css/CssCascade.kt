@@ -245,6 +245,10 @@ internal class CssStyleComputer(
             tableLayout = computed(TableLayout, inherited.tableLayout, CssTableLayout.Auto),
             captionSide = computed(CaptionSide, inherited.captionSide, CssCaptionSide.Top),
             emptyCells = computed(EmptyCells, inherited.emptyCells, CssEmptyCells.Show),
+            listStyleType = listType().type,
+            listStyleString = listType().text,
+            listStylePosition = computed(ListStylePosition, inherited.listStylePosition, CssListStylePosition.Outside),
+            listStyleImage = computed(ListStyleImage, inherited.listStyleImage, null),
         )
         val content = computed(Content, parent.content, null)
         return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content, customProperties)
@@ -259,6 +263,10 @@ internal class CssStyleComputer(
             if (length.calculation == null) length else length.resolveOrNull(0f)?.let(::CssLength)
         }
     }
+
+    private fun listType(): CssListType = computed(
+        ListStyleType, CssListType(inherited.listStyleType, inherited.listStyleString), CssListType(CssListStyleType.Disc),
+    )
 
     private fun flexBasisContent(): Boolean {
         val declaration = cascade.winner(FlexBasis)
