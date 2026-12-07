@@ -19,6 +19,18 @@ internal data class InlineImage(
     val domPath: List<Int>?,
     val image: ResolvedImage,
     val alignment: InlineImageAlignment,
+    val margins: InlineImageMargins = InlineImageMargins(),
+) {
+    val outerWidth: Float get() = (image.size.width + margins.left + margins.right).coerceAtLeast(0f)
+    val outerHeight: Float get() = (image.size.height + margins.top + margins.bottom).coerceAtLeast(0f)
+}
+
+/** 作者图片的已解算外边距；占位计入边距，内容绘制框仍保持原尺寸。 */
+internal data class InlineImageMargins(
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+    val left: Float = 0f,
 )
 
 internal data class InlineImageAlignment(
@@ -222,9 +234,10 @@ internal class InlineContent(private val firstOffset: Int) {
         style: InlineStyle,
         path: List<Int>?,
         alignment: InlineImageAlignment = InlineImageAlignment(),
+        margins: InlineImageMargins = InlineImageMargins(),
     ) {
         emitSpace()
-        images += InlineImage(text.length, sourceOffset, path, image, alignment)
+        images += InlineImage(text.length, sourceOffset, path, image, alignment, margins)
         marker('\uFFFC', style.copy(isImage = true), path)
     }
 

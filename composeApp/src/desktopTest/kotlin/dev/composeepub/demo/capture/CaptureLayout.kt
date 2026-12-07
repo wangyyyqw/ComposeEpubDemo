@@ -1,7 +1,6 @@
 package dev.composeepub.demo.capture
 
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssWritingMode
@@ -28,13 +27,11 @@ internal fun captureChapter(
     paint: (ReaderPage, String) -> Unit,
 ): CaptureJson {
     val cfi = ChapterCfiIndex(chapter)
-    // 普通行已完整位于page.lines；只有表格重绘slice需要跨页来源投影。
-    val sourceLines = pages.flatMap { it.tableLines }.groupBy { it.textLayout }
     val observed = styles ?: CaptureStyles(null)
     val records = pages.mapIndexed { index, page ->
         val name = String.format(Locale.ROOT, "s%03d-p%03d.png", chapter.spineIndex, index)
         paint(page, name)
-        capturePage(page, index, name, cfi, sourceLines, observed)
+        capturePage(page, index, name, cfi, observed)
     }
     val original = pages.joinToString("") { it.sourceText }
     return mapOf(
@@ -50,9 +47,9 @@ internal fun captureChapter(
 }
 
 private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex,
-    sourceLines: Map<TextLayoutResult, List<ReaderLine>>, styles: CaptureStyles): CaptureJson {
+    styles: CaptureStyles): CaptureJson {
     val images = page.images.groupBy { it.resourcePath }
-    val lines = capturePaintedLines(page, sourceLines)
+    val lines = capturePaintedLines(page)
     val painted = prepareReaderPagePaint(page, capturePalette)
     return mapOf(
         "index" to index,
@@ -78,16 +75,17 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
 }
 
 /** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
-internal fun capturePaintedLines(page: ReaderPage, sourceLines: Map<TextLayoutResult, List<ReaderLine>>): List<ReaderLine> {
+internal fun capturePaintedLines(page: ReaderPage): List<ReaderLine> {
     val lines = (page.lines + page.tableLines).toMutableList()
-    // 重复表头及跨页续格只有实际绘制 slice；用同一真实 TLR 的来源行平移，不能重造 CFI 或源区间。
-    for (slice in page.textSlices) for (source in sourceLines[slice.layout].orEmpty()) {
-        if (source.textLayout !== slice.layout) continue
-        val line = source.translated(slice.origin - source.layoutOrigin)
-        if (line.rect.bottom <= slice.top || line.rect.top >= slice.bottom) continue
-        if (lines.any { it.textLayout === line.textLayout && it.layoutOrigin == line.layoutOrigin &&
-            it.layoutStart == line.layoutStart && it.layoutEnd == line.layoutEnd }) continue
-        lines += line.copy(paintOrder = slice.paintOrder, paintGroupId = slice.paintGroupId)
+    for (slice in page.textSlices) {
+        // 正式行与其 slice 共用绘制次序；已有来源时不得把同 TLR 的其他行再次投影。
+        if (page.tableLines.any { it.textLayout === slice.layout && it.layoutOrigin == slice.origin &&
+                it.paintOrder == slice.paintOrder && it.paintGroupId == slice.paintGroupId }) continue
+        // 重复表头和续格只投影生成该 slice 的真实源行，不从共享 TLR 或几何交集猜来源。
+        for (source in slice.tableSources) {
+            val line = source.translated(slice.origin - source.layoutOrigin)
+            lines += line.copy(paintOrder = slice.paintOrder, paintGroupId = slice.paintGroupId)
+        }
     }
     return lines.sortedBy { it.paintOrder }
 }

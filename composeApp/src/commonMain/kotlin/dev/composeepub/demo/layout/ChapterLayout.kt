@@ -187,14 +187,15 @@ internal fun paginateChapterWithImageMetadata(
     }
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let { images.backgroundImage(it) }
-    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimTextEdges,
+    val trimFlowTextEdges = trimTextEdges && !styledRoot.hasFloatFlow(checkCancellation)
+    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)
-    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges,
+    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
     var failure: Throwable? = null
@@ -202,7 +203,7 @@ internal fun paginateChapterWithImageMetadata(
         ChapterFlow(
             chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
-            checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimTextEdges,
+            checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
         )
             .block(styledRoot, rootBox)
         prepared.finish()
@@ -602,7 +603,11 @@ private class ChapterFlow(
                 node.isImage() -> {
                     val image = images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
-                        inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent))
+                        val margins = if (style.writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
+                            style.margin.top.resolve(box.width), style.margin.right.resolve(box.width),
+                            style.margin.bottom.resolve(box.width), style.margin.left.resolve(box.width),
+                        ) else InlineImageMargins()
+                        inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent), margins)
                     }
                 }
                 inlineBox && style.writingMode == CssWritingMode.HorizontalTb && node.hasEmptyInlineBoxContent() -> {

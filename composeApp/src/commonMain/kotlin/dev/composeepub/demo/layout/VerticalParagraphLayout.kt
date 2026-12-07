@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssRubyPosition
+import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
@@ -31,7 +32,7 @@ internal class MeasuredVerticalParagraph(
     val writingMode get() = style.writingMode
     // 冻结入口初排列长使用内容宽；只有分页确认溢出后才以页内可用高重排。
     val initialColumns: List<MeasuredLine> = vertical.apply(
-        paragraph, style, measureLines((style.height?.let { box.height } ?: box.width).coerceAtLeast(1f)),
+        paragraph, style, measureLines(columnLength(style.height?.let { box.height } ?: box.width)),
     )
 
     fun measure(availableHeight: Float): List<MeasuredLine> {
@@ -39,8 +40,13 @@ internal class MeasuredVerticalParagraph(
         val height = if (declaredHeight != null) {
             if (declaredHeight > 0f && declaredHeight <= availableHeight) declaredHeight else availableHeight
         } else minOf(box.height, availableHeight)
-        return vertical.apply(paragraph, style, measureLines(height.coerceAtLeast(1f)))
+        return vertical.apply(paragraph, style, measureLines(columnLength(height)))
     }
+
+    // 冻结断行对 auto 正文保留 3em；作者列高、宽度和行内块保留请求值。
+    private fun columnLength(requested: Float): Float = requested.coerceAtLeast(
+        if (style.height == null && style.width == null && style.display != CssDisplay.InlineBlock) style.fontSize * 3f else 1f,
+    )
 }
 
 /** 断行与来源由正式水平 TLR 提供；这里只将每条已断行结果转换为列和逐 scalar 绘制几何。 */

@@ -441,7 +441,8 @@ private class LineSources(
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
-            rect = layout.lineRect(index, left, checkCancellation, trimWhitespace = false, usePlaceholders = boxes.isNotEmpty()),
+            rect = layout.lineRect(index, left, checkCancellation, trimWhitespace = false,
+                usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()),
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
@@ -526,7 +527,7 @@ private class LineSources(
             val image = paragraph.images[imageIndex]
             imageIndex++
             val rect = layout.placeholderRects[placeholderIndices.getValue(image.layoutOffset)] ?: continue
-            add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.image.size.height))
+            add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.outerHeight))
         }
     }
 
@@ -549,7 +550,7 @@ private fun TextLayoutResult.supportsContinuationBands(): Boolean {
         }
 }
 
-internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, val height: Float = item.image.size.height) {
+internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, val height: Float = item.outerHeight) {
 
     fun place(baseline: Float, line: LineBox, cfi: ChapterCfiIndex): ReaderImage {
         val top = when (item.alignment.align) {
@@ -559,7 +560,7 @@ internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, 
         }
         return ReaderImage(
             item.anchorOffset, item.domPath, item.domPath?.let { cfi.pointAt(it) },
-            item.image.path, Rect(Offset(left, top), item.image.size), item.image.bitmap,
+            item.image.path, Rect(Offset(left + item.margins.left, top + item.margins.top), item.image.size), item.image.bitmap,
         )
     }
 }
@@ -622,8 +623,8 @@ private fun TextLayoutResult.lineRect(
 }
 
 private fun InlineImage.placeholder(vertical: Boolean) = AnnotatedString.Range(
-    Placeholder((if (vertical) image.size.height else image.size.width).sp,
-        (if (vertical) image.size.width else image.size.height).sp, PlaceholderVerticalAlign.AboveBaseline),
+    Placeholder((if (vertical) image.size.height else outerWidth).sp,
+        (if (vertical) image.size.width else outerHeight).sp, PlaceholderVerticalAlign.AboveBaseline),
     layoutOffset, layoutOffset + 1,
 )
 

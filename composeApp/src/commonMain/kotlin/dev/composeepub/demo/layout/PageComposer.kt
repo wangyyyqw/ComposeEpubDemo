@@ -472,7 +472,6 @@ internal class PageComposer(
     fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>) {
         checkCancellation()
         advanceLeading()
-        if (draft.hasContent && flowTop(false) + cloneBottom(emptyList()) >= height) writePage()
         var layout = verticalLayout(measured, specifiedHeight, endings)
         if (layout.chunks.isEmpty()) return
         if (draft.hasContent && flowTop(false) + layout.extent + tailExtent(layout.extent, endings) +
@@ -494,7 +493,8 @@ internal class PageComposer(
         measured: MeasuredVerticalParagraph, specifiedHeight: Float?, endings: List<PreparedBox>,
     ): VerticalPageLayout {
         val tail = endings.sumOf { it.insetBottom.toDouble() }.toFloat() + cloneBottom(endings)
-        val available = (height - flowTop(false) - tail).coerceAtLeast(1f)
+        // 零余高也先重排并切列；测量列长下限不应凭空增加流占高或提前换页。
+        val available = (height - flowTop(false) - tail).coerceAtLeast(0f)
         val initial = measured.initialColumns
         val initialHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
         val split = initialHeight > available + fitPolicy.tolerance ||
@@ -502,8 +502,11 @@ internal class PageComposer(
         val columns = if (split) measured.measure(available) else initial
         if (columns.isEmpty()) return VerticalPageLayout(emptyList(), 0f, split)
         val longest = columns.maxOf { it.line.rect.height }
-        // 固定引擎重排列只推进真实最长列；作者高度已用于选列长，不再成为额外补白。
-        val extent = if (split) minOf(available, longest) else maxOf(longest, specifiedHeight ?: 0f)
+        // clone 装饰盒必须按真实列高试放，才能在 3em 下限超过余高时搬页并重排。
+        val preserveColumnHeight = activeBands.any { it.band.container?.clone == true }
+        val extent = if (split) {
+            if (preserveColumnHeight) longest else minOf(available, longest)
+        } else maxOf(longest, specifiedHeight ?: 0f)
         return VerticalPageLayout(if (split) verticalChunks(columns, width.toFloat()) else listOf(columns), extent, split)
     }
 
@@ -1119,10 +1122,11 @@ internal class PageComposer(
         if (last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
             abs(last.bottom - top) < 0.01f
         ) {
-            draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
+            draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom, tableSources = last.tableSources + line)
         } else {
             draft.slices += ReaderTextSlice(
                 line.textLayout, line.layoutOrigin, top, bottom, line.paintGroupId, line.paintOrder,
+                tableSources = listOf(line),
             )
         }
     }

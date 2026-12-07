@@ -30,6 +30,8 @@ internal class CssReaderScope(
     checkCancellation: () -> Unit,
 ) {
     private val tag = element.tag
+    private val image = tag == "img" || tag == "image" ||
+        tag == "object" && element.attributes["data"]?.isNotBlank() == true
     private val css = authored.style
     private var resolvedStyle = css
     // 冻结表格入口直接使用作者链样式，表题与格内后代沿用同一字体排版。
@@ -80,7 +82,10 @@ internal class CssReaderScope(
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-        if (css.display in INLINE_DISPLAYS) return resolved(used.withInlineMargins())
+        // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
+        if (css.display in INLINE_DISPLAYS) return resolved(
+            if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
+        )
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
         if (flow.text.isBlank()) return resolved(css)

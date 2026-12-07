@@ -281,6 +281,8 @@ internal data class ReaderTextSlice(
     val bottom: Float,
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
+    /** 表格生成该绘制带时的真实源行；续绘保留引用，坐标以各源行的 layoutOrigin 为基准。 */
+    val tableSources: List<ReaderLine> = emptyList(),
 )
 
 /** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
