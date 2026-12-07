@@ -16,6 +16,7 @@ from unittest.mock import patch
 import zlib
 
 import capture_android
+import capture_compose
 from capture_validation import validate_capture
 import compare_layout
 
@@ -140,6 +141,30 @@ class CaptureValidationTest(unittest.TestCase):
         candidate = deepcopy(self.data)
         candidate["input"]["sha256"] = "0" * 64
         self.assertEqual(2, self.compare(candidate))
+
+
+class DesktopCaptureSourcesTest(unittest.TestCase):
+    def test_desktop_backend_changes_are_part_of_production_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            desktop = root / "composeApp/src/desktopMain/kotlin/DesktopBookFonts.kt"
+            common = root / "composeApp/src/commonMain/kotlin/BookFonts.kt"
+            capture = root / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture/Capture.kt"
+            script = root / "tools/capture_compose.py"
+            for path in (desktop, common, capture, script,
+                         *(root / "tools" / name for name in ("capture_presets.py", "capture_validation.py", "compare_layout.py"))):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("初始源码\n", encoding="utf-8")
+            with patch.multiple(capture_compose, ROOT=root, __file__=str(script)):
+                production, tool = capture_compose.source_digests()
+                desktop.write_text("真实 macOS 字体回退已变更\n", encoding="utf-8")
+                changed_production, same_tool = capture_compose.source_digests()
+                self.assertNotEqual(production, changed_production)
+                self.assertEqual(tool, same_tool)
+                capture.write_text("采集入口已变更\n", encoding="utf-8")
+                same_production, changed_tool = capture_compose.source_digests()
+                self.assertEqual(changed_production, same_production)
+                self.assertNotEqual(tool, changed_tool)
 
 
 class AndroidCaptureFailureTest(unittest.TestCase):

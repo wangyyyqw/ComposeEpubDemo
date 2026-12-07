@@ -108,7 +108,8 @@ class EpubBook private constructor(
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val normalized = normalizeEpubPath(path)
             ?: return EpubImageMetadata(path, false, null, null)
-        val entry = try { zip.findEpubEntry(normalized) } catch (_: IOException) {
+        // 探测原始归档键，不把缺失的全屏候选恢复成其他目录的同名资源。
+        val entry = try { zip.findEpubEntry(normalized, recoverFileName = false) } catch (_: IOException) {
             checkCancellation()
             return EpubImageMetadata(normalized, null, null, null)
         }

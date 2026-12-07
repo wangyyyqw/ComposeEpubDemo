@@ -27,7 +27,8 @@ def source_digest(sources):
 
 def source_digests():
     desktop_tests = ROOT / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture"
-    production = (ROOT / "composeApp/src/commonMain").rglob("*.kt")
+    production = [source for target in ("commonMain", "desktopMain")
+                  for source in (ROOT / f"composeApp/src/{target}").rglob("*.kt")]
     capture_sources = [*desktop_tests.rglob("*.kt"), Path(__file__).resolve(),
                        *(ROOT / "tools" / name for name in ("capture_presets.py", "capture_validation.py", "compare_layout.py"))]
     return source_digest(production), source_digest(capture_sources)
@@ -67,7 +68,7 @@ def capture(args):
         env["COMPOSE_EPUB_CAPTURE_OUT"] = str(staged)
         subprocess.run([*gradle, ":composeApp:desktopTest", "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True)
         if source_digests() != (digest, capture_digest):
-            raise ValueError("采集期间公共源码或采集源码发生变化，请在源码稳定后复采")
+            raise ValueError("采集期间公共、桌面或采集源码发生变化，请在源码稳定后复采")
         for path in inputs:
             validate_capture(staged / path.stem, path)
         staged.rename(out)

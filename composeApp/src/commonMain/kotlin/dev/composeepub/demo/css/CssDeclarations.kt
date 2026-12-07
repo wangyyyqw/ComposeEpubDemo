@@ -3,7 +3,24 @@ package dev.composeepub.demo.css
 import dev.composeepub.demo.css.CssProperty.*
 import dev.composeepub.demo.epub.resolveEpubPath
 
-internal data class CssDeclaration(val property: CssProperty, val value: Any, val important: Boolean = false)
+internal sealed interface CssParsedDeclaration {
+    val property: CssProperty?
+    val value: Any
+    val important: Boolean
+}
+
+internal data class CssDeclaration(
+    override val property: CssProperty, override val value: Any, override val important: Boolean = false,
+) : CssParsedDeclaration
+
+internal data class CssCustomDeclaration(
+    val name: String, override val value: String, override val important: Boolean,
+) : CssParsedDeclaration {
+    override val property: CssProperty? get() = null
+}
+
+/** 含 var() 的声明先保留原值，元素级联完成后再展开和校验。 */
+internal data class CssPendingValue(val name: String, val text: String, val basePath: String?)
 
 internal data class CssRawDeclaration(val name: String, val value: String, val important: Boolean)
 
@@ -11,13 +28,14 @@ internal fun rawCssDeclarations(source: String, checkCancellation: () -> Unit = 
     for (chunk in source.cssSplit(";", checkCancellation)) {
         checkCancellation()
         val cursor = CssCursor(chunk, checkCancellation)
-        val name = cursor.readTo(":").cssTrim().lowercase()
+        val rawName = cursor.readTo(":").cssTrim()
+        val name = if (rawName.startsWith("--")) rawName else rawName.lowercase()
         if (cursor.take() == null) continue
         val parts = cursor.remainder.cssSplit("!", checkCancellation)
         val important = parts.size == 2 && parts[1].cssTrim().equals("important", ignoreCase = true)
         if (parts.size > 1 && !important) continue
         val value = parts[0].cssTrim()
-        if (value.isNotEmpty()) add(CssRawDeclaration(name, value, important))
+        if (value.isNotEmpty() || name.startsWith("--")) add(CssRawDeclaration(name, value, important))
     }
 }
 
@@ -25,13 +43,40 @@ internal fun parseCssDeclarations(
     source: String,
     checkCancellation: () -> Unit = {},
     basePath: String? = null,
-): List<CssDeclaration> =
+): List<CssParsedDeclaration> =
     rawCssDeclarations(source, checkCancellation).flatMap {
         checkCancellation()
-        val expanded = expandDeclaration(it.name, it.value, it.important, basePath)
+        val expanded = when {
+            it.name.startsWith("--") -> listOf(CssCustomDeclaration(it.name, it.value, it.important))
+            nextCssVariable(it.value, 0, checkCancellation) >= 0 -> {
+                val pending = CssPendingValue(it.name, it.value, basePath)
+                expandDeclaration(it.name, "unset", it.important, basePath).map { declaration ->
+                    checkCancellation()
+                    declaration.copy(value = pending)
+                }
+            }
+            else -> expandDeclaration(it.name, it.value, it.important, basePath)
+        }
         checkCancellation()
         expanded
     }
+
+internal fun CssDeclaration.resolveVariables(
+    variables: Map<String, String>, checkCancellation: () -> Unit,
+): CssDeclaration {
+    val pending = value as? CssPendingValue ?: return this
+    checkCancellation()
+    val text = substituteCssVariables(pending.text, variables, checkCancellation)
+    val resolved = text?.takeIf(String::isNotEmpty)?.let {
+        expandDeclaration(pending.name, it, important, pending.basePath).firstOrNull { value -> value.property == property }
+    }
+    checkCancellation()
+    // 无效的计算期赢家必须重置，不能让被覆盖的有效旧值重新胜出。
+    val reset = if (resolved == null) {
+        expandDeclaration(pending.name, "unset", important, pending.basePath).firstOrNull { it.property == property }
+    } else null
+    return copy(value = resolved?.value ?: reset?.value ?: CssKeyword.Unset)
+}
 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
     (if (property == WebkitBoxDecorationBreak) "-" else "") +
@@ -86,6 +131,7 @@ private fun expandDeclaration(
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
     if (name == "flex") {
+        if (keyword != null) return listOf(FlexGrow, FlexShrink, FlexBasis).map { CssDeclaration(it, keyword, important) }
         val (grow, shrink, basis) = cssFlexShorthand(value) ?: return emptyList()
         return listOf(
             CssDeclaration(FlexGrow, grow, important),
@@ -94,6 +140,7 @@ private fun expandDeclaration(
         )
     }
     if (name == "flex-flow") {
+        if (keyword != null) return listOf(FlexDirection, FlexWrap).map { CssDeclaration(it, keyword, important) }
         val words = value.cssWords()
         if (words.isEmpty() || words.size > 2) return emptyList()
         var direction: CssFlexDirection? = null
@@ -109,6 +156,7 @@ private fun expandDeclaration(
         }
     }
     if (name == "gap") {
+        if (keyword != null) return listOf(RowGap, ColumnGap).map { CssDeclaration(it, keyword, important) }
         val values = parseBox(listOf(RowGap, ColumnGap), lower) ?: return emptyList()
         return listOf(
             CssDeclaration(RowGap, values[0], important),

@@ -49,7 +49,9 @@ internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
     } ?: throw IOException("EPUB 条目大小与 ZIP 目录不一致「$path」")
 }
 
-internal fun FileSystem.findEpubEntry(path: String): Pair<Path, FileMetadata>? {
+internal fun FileSystem.findEpubEntry(path: String): Pair<Path, FileMetadata>? = findEpubEntry(path, recoverFileName = true)
+
+internal fun FileSystem.findEpubEntry(path: String, recoverFileName: Boolean): Pair<Path, FileMetadata>? {
     val exactPath = "/$path".toPath()
     val exact = metadataOrNull(exactPath)
     if (exact != null) return exact.takeIf { it.isRegularFile }?.let { exactPath to it }
@@ -60,10 +62,19 @@ internal fun FileSystem.findEpubEntry(path: String): Pair<Path, FileMetadata>? {
         candidates = candidates.flatMap { parent ->
             listOrNull(parent).orEmpty().filter { it.name.equals(segment, ignoreCase = true) }
         }
-        if (candidates.isEmpty()) return null
+        if (candidates.isEmpty()) break
     }
-    val entry = candidates.singleOrNull() ?: return null
-    return metadataOrNull(entry)?.takeIf { it.isRegularFile }?.let { entry to it }
+    if (candidates.size > 1) return null
+    candidates.singleOrNull()?.let { entry ->
+        metadataOrNull(entry)?.takeIf { it.isRegularFile }?.let { return entry to it }
+    }
+    if (!recoverFileName) return null
+
+    // 路径和大小写均未命中时恢复错误目录引用；同名多资源保持未解析。
+    val matches = listRecursively("/".toPath()).filter { it.name == exactPath.name }
+        .mapNotNull { entry -> metadataOrNull(entry)?.takeIf { it.isRegularFile }?.let { entry to it } }
+        .take(2).toList()
+    return matches.singleOrNull()
 }
 
 internal fun FileSystem.readOptionalEpubEntry(path: String, limit: Long): ByteArray? = try {
@@ -78,10 +89,21 @@ internal fun ByteArray.decodeEpubText(): String {
     return when {
         first == 0xfe && second == 0xff -> decodeUtf16(2, bigEndian = true)
         first == 0xff && second == 0xfe -> decodeUtf16(2, bigEndian = false)
-        first == 0 && second != null && second in 1..127 -> decodeUtf16(0, bigEndian = true)
-        second == 0 && first != null && first in 1..127 -> decodeUtf16(0, bigEndian = false)
-        else -> decodeToString().removePrefix("\uFEFF")
+        first == 0xef && second == 0xbb && getOrNull(2)?.toInt()?.and(0xff) == 0xbf -> decodeToString(startIndex = 3)
+        looksLikeUtf16(bigEndian = false) -> decodeUtf16(0, bigEndian = false)
+        looksLikeUtf16(bigEndian = true) -> decodeUtf16(0, bigEndian = true)
+        else -> decodeToString()
     }
+}
+
+// 与冻结引擎共用的探测规则一致，允许无 BOM 的文本以非 ASCII 选择器开头。
+private fun ByteArray.looksLikeUtf16(bigEndian: Boolean): Boolean {
+    val count = minOf(size, 64)
+    if (count < 4) return false
+    val start = if (bigEndian) 0 else 1
+    var zeros = 0
+    for (index in start until count step 2) if (this[index] == 0.toByte()) zeros++
+    return zeros >= count / 4
 }
 
 private fun ByteArray.decodeUtf16(start: Int, bigEndian: Boolean): String {
@@ -93,6 +115,6 @@ private fun ByteArray.decodeUtf16(start: Int, bigEndian: Boolean): String {
             val codeUnit = if (bigEndian) (first shl 8) or second else (second shl 8) or first
             append(codeUnit.toChar())
         }
-        if ((bytes.size - start) % 2 != 0) append('\uFFFD')
+        // 冻结引擎忽略不完整的末尾单字节，原有 UTF-16 码元和代理对保持不变。
     }
 }

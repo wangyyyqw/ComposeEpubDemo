@@ -432,27 +432,18 @@ private class ChapterFlow(
         )
     }
 
-    /** 只把扁平、可容纳于单页的普通文本块提升为浮动；复杂子树沿原块流安全回退。 */
+    /** 可容纳于单页的行内文本块提升为浮动；原子盒及块级子树仍沿原块流回退。 */
     private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
-        if (!node.supportsBasicTextFloat()) return false
-
-        val textNodes = node.children.filterIsInstance<StyledText>()
-        if (textNodes.isEmpty() || textNodes.size != node.children.size || textNodes.any { it.sourcePath == null }) return false
+        if (!node.supportsBasicTextFloat() || !node.hasOnlyTextFloatInlines(checkCancellation)) return false
 
         val blockBackground = readerPaintBackground(
             parent.paintBackground,
             style.backgroundColor.takeIf { style.visibility == CssVisibility.Visible },
         )
-        val inline = InlineContent(prepared.offset)
-        val textStyle = paragraphs.span(
-            style.copy(textDecorationLines = textDecorationLines),
-            background = null,
-            blockBackground = blockBackground,
-            pageBackground = node === backgroundRoot,
-        )
-        textNodes.forEach { text -> inline.addText(text.text, textStyle, style.whiteSpace, text.sourcePath) }
-        val paragraph = inline.finish()
+        val content = BlockContent(node, parent.copy(paintBackground = blockBackground))
+        node.children.forEach { content.visit(it, node, null) }
+        val paragraph = content.takeParagraph() ?: return false
         if (paragraph.text.isEmpty() || paragraph.sourceText.isBlank()) return false
 
         val intrinsic = paragraphs.intrinsicWidths(paragraph, style)
@@ -502,8 +493,7 @@ private class ChapterFlow(
 
         fun flush() {
             checkCancellation()
-            val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
-            content = null
+            val paragraph = takeParagraph()
             if (paragraph != null) {
                 checkCancellation()
                 val applyInitialLetter = firstParagraph
@@ -527,6 +517,12 @@ private class ChapterFlow(
                     paragraphs.measureFrom(paragraph, block.style, box.copy(width = width), start)
                 }
             }
+        }
+
+        fun takeParagraph(): InlineParagraph? {
+            val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish()
+            content = null
+            return paragraph
         }
 
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
@@ -608,6 +604,28 @@ private fun StyledElement.supportsBasicTextFloat(): Boolean {
         style.backgroundColor == null && style.backgroundGradient == null &&
         style.border.horizontal + style.border.vertical == 0f &&
         style.borderImage == null && source == StyledElementSource.Document
+}
+
+/** 复用正式行内构流前先排除会触发块事件或丢失独立盒绘制的子树。 */
+private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit): Boolean = children.all { child ->
+    checkCancellation()
+    when (child) {
+        is StyledText -> child.sourcePath != null
+        is StyledElement -> {
+            val css = child.style
+            css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
+                css.display == CssDisplay.Inline && css.float == CssFloat.None && css.clear == CssClear.None &&
+                css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
+                css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
+                css.opacity == 1f && css.mixBlendMode == CssMixBlendMode.Normal && css.clipPath == null &&
+                css.transforms.isEmpty() && css.filters.isEmpty() && css.backdropFilters.isEmpty() &&
+                css.backgroundImageUrl == null && css.backgroundGradient == null && css.borderImage == null &&
+                css.border.horizontal + css.border.vertical == 0f &&
+                listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
+                !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&
+                child.hasOnlyTextFloatInlines(checkCancellation)
+        }
+    }
 }
 
 /** rtc 作为整体捕获，内部 rt 直接连接；独立 rt 之间的空格由 InlineContent 添加。 */

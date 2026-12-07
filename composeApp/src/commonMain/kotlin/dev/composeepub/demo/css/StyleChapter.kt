@@ -106,14 +106,14 @@ private class ChapterStyler(
             cascade.add(declarations, CssOrigin.Inline)
         }
         checkCancellation()
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize).compute()
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation).compute()
         checkCancellation()
         rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
         val rootFont = chapterRootFont ?: computed.style.fontSize
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
             val rules = matched[source] ?: return null
-            val result = CssStyleComputer(rules, computed, rootFont, baseFontSize).compute()
+            val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
             checkCancellation()
             val content = result.content ?: return null
             if (result.style.display == CssDisplay.None) return null

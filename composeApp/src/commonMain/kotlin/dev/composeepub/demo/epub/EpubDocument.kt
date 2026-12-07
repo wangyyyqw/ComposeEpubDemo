@@ -248,12 +248,18 @@ private fun readStyleSheets(
                 val href = element.attr("href").takeIf(String::isNotBlank) ?: continue
                 val target = resolveEpubPath(path, href) ?: continue
                 checkCancellation()
-                val bytes = zip.readOptionalEpubEntry(target, limit) ?: continue
+                val actual = try {
+                    zip.findEpubEntry(target)?.first?.toString()?.removePrefix("/")
+                } catch (_: IOException) {
+                    null
+                } ?: continue
+                checkCancellation()
+                val bytes = zip.readOptionalEpubEntry(actual, limit) ?: continue
                 checkCancellation()
                 remaining -= bytes.size
                 val css = bytes.decodeEpubText()
                 checkCancellation()
-                EpubStyleSheet(target, css, media)
+                EpubStyleSheet(actual, css, media)
             }
             else -> continue
         }

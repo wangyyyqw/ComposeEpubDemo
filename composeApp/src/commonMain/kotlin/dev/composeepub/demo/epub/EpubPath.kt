@@ -4,7 +4,7 @@ import okio.Buffer
 
 /** 以包内文件路径为基准解析引用，返回可用于读取 ZIP 条目的路径。 */
 fun resolveEpubPath(basePath: String, href: String): String? {
-    val reference = href.trim().substringBefore('#').substringBefore('?')
+    val reference = href.trim().substringBefore('#').substringBefore('?').replace('\\', '/')
     if (reference.isEmpty()) return normalizeEpubPath(basePath)
 
     val decoded = decodePercentEscapes(reference, rejectEncodedSlash = true) ?: return null

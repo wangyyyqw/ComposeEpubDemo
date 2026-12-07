@@ -2,13 +2,13 @@ package dev.composeepub.demo.css
 
 import dev.composeepub.demo.css.CssProperty.*
 
-private data class CssCandidate(
-    val declaration: CssDeclaration,
+private data class CssCandidate<T : CssParsedDeclaration>(
+    val declaration: T,
     val origin: CssOrigin,
     val specificity: CssSpecificity,
     val order: Int,
     val locallyScoped: Boolean,
-) : Comparable<CssCandidate> {
+) : Comparable<CssCandidate<*>> {
     private val priority: Int = when {
         !declaration.important -> origin.ordinal
         origin == CssOrigin.UserAgent -> 6
@@ -16,24 +16,72 @@ private data class CssCandidate(
         else -> 4
     }
 
-    override fun compareTo(other: CssCandidate): Int =
-        compareValuesBy(this, other, CssCandidate::priority, CssCandidate::specificity, CssCandidate::order)
+    override fun compareTo(other: CssCandidate<*>): Int =
+        compareValuesBy(this, other, { it.priority }, { it.specificity }, { it.order })
 }
 
 internal class CssCascade {
-    private val winners = arrayOfNulls<CssCandidate>(CssProperty.entries.size)
-    private val uaWinners = arrayOfNulls<CssCandidate>(CssProperty.entries.size)
+    private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
+    private val uaWinners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
+    private val customWinners = mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
+    private var hasVariableValues = false
     private var order = 0
 
     fun add(
-        declarations: List<CssDeclaration>, origin: CssOrigin,
+        declarations: List<CssParsedDeclaration>, origin: CssOrigin,
         specificity: CssSpecificity = CssSpecificity(), locallyScoped: Boolean = false,
     ) {
         for (declaration in declarations) {
-            val candidate = CssCandidate(declaration, origin, specificity, order++, locallyScoped)
-            val key = declaration.property.ordinal
-            winners[key] = best(winners[key], candidate)
-            if (origin == CssOrigin.UserAgent) uaWinners[key] = best(uaWinners[key], candidate)
+            val sequence = order++
+            when (declaration) {
+                is CssCustomDeclaration -> {
+                    val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
+                    customWinners[declaration.name] = checkNotNull(best(customWinners[declaration.name], candidate))
+                }
+                is CssDeclaration -> {
+                    if (declaration.value is CssPendingValue) hasVariableValues = true
+                    val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
+                    val key = declaration.property.ordinal
+                    winners[key] = best(winners[key], candidate)
+                    if (origin == CssOrigin.UserAgent) uaWinners[key] = best(uaWinners[key], candidate)
+                }
+            }
+        }
+    }
+
+    fun resolveVariables(parent: Map<String, String>, checkCancellation: () -> Unit): Map<String, String> {
+        if (customWinners.isEmpty() && parent.isEmpty()) {
+            resolveVariableValues(emptyMap(), checkCancellation)
+            return emptyMap()
+        }
+        val variables = parent.toMutableMap()
+        for ((name, candidate) in customWinners) {
+            checkCancellation()
+            val value = candidate.declaration.value.cssTrim()
+            when (value.lowercase()) {
+                "initial" -> variables.remove(name)
+                "inherit", "unset" -> Unit
+                else -> variables[name] = value
+            }
+        }
+        val resolved = buildMap {
+            for ((name, value) in variables) {
+                checkCancellation()
+                substituteCssVariables(value, variables, checkCancellation, mutableSetOf(name))?.let { put(name, it) }
+            }
+        }
+        resolveVariableValues(resolved, checkCancellation)
+        return resolved
+    }
+
+    private fun resolveVariableValues(variables: Map<String, String>, checkCancellation: () -> Unit) {
+        if (!hasVariableValues) return
+        for (candidates in listOf(winners, uaWinners)) {
+            for ((index, candidate) in candidates.withIndex()) {
+                checkCancellation()
+                if (candidate == null || candidate.declaration.value !is CssPendingValue) continue
+                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveVariables(variables, checkCancellation))
+            }
         }
     }
 
@@ -56,14 +104,14 @@ internal class CssCascade {
         return winner.origin != CssOrigin.UserAgent && !winner.declaration.inherits(Color)
     }
 
-    private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate? {
+    private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
         val ua = best(uaWinners[property.ordinal], logical?.let { uaWinners[it.ordinal] })
         return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
     }
 
-    private fun best(first: CssCandidate?, second: CssCandidate?): CssCandidate? = when {
+    private fun <T : CssParsedDeclaration> best(first: CssCandidate<T>?, second: CssCandidate<T>?): CssCandidate<T>? = when {
         first == null -> second
         second == null || first > second -> first
         else -> second
@@ -78,6 +126,7 @@ internal data class ComputedCss(
     val style: CssStyle,
     val lineHeight: CssLineHeight?,
     val content: List<CssContentPart>? = null,
+    val customProperties: Map<String, String> = emptyMap(),
 )
 
 internal class CssStyleComputer(
@@ -85,7 +134,9 @@ internal class CssStyleComputer(
     private val parent: ComputedCss,
     chapterRootFont: Float?,
     private val baseFontSize: Float,
+    checkCancellation: () -> Unit = {},
 ) {
+    private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
     private val inherited = parent.style
     private val fontSize = fontSize(chapterRootFont ?: baseFontSize)
     private val rootFont = chapterRootFont ?: fontSize
@@ -184,7 +235,7 @@ internal class CssStyleComputer(
             emptyCells = computed(EmptyCells, inherited.emptyCells, CssEmptyCells.Show),
         )
         val content = computed(Content, parent.content, null)
-        return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content)
+        return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content, customProperties)
     }
 
     private fun flexBasis(): CssLength? {

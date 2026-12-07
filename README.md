@@ -16,6 +16,8 @@
 
 桌面安装包位于模块的 `build/compose/binaries/main/` 下。Windows 工作流在 GitHub Windows runner 上验证共享引擎并构建 MSI 与便携分发；窗口启动检查仅在手动触发并勾选 `run_window_smoke` 时执行，默认关闭。
 
+macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`，验证后再打 DMG。本机使用 Homebrew OpenJDK 17 时，Compose 的 vendor 检查会拦截打包；可在命令中加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，生成后必须实际启动检查。验收期间可用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/ComposeEpubDemo`，让书库写入独立目录。
+
 ### Android 离线字体输入
 
 Android 构建需要预先准备 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`。固定来源为 Spectacular 提交 `9da4dc26870cc849df83b3e770aa829e7a96ba65` 的 `apps/reader_mobile/assets/fonts/`，三个文件的字节数和 SHA-256 以 `composeApp/reader-fonts.tsv` 为准；不要使用当前工作树或其他同名字体替代。
@@ -34,6 +36,8 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 此供应目前接入正式 Android 阅读路径，来源加载记录不代表最终 glyph 身份。M0 对照采集所需的四份思源字体仍由采集工具独立配置，不与这里的两份 Moyu 字体混用。
 
 ## 验证与复现
+
+当前 EPUB 引擎复刻以 macOS 为验收平台，分段进度与保留差异见 [实施与验收台账](docs/实施与验收台账.md)。桌面测试、Flutter 对照采集及本地 `.app` 启动分别提供引擎、排版一致性和正式宿主证据；每项只按实际结果记录。
 
 - `./gradlew --offline :composeApp:desktopTest` 验证 EPUB、CSS 和原文位置。
 - `python3 tools/build_mixed_epub.py --help` 查看合成 EPUB 的生成方式。

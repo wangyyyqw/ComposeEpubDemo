@@ -6,7 +6,7 @@ import dev.composeepub.demo.epub.resolveEpubPath
 
 internal enum class CssOrigin { UserAgent, Presentation, Author, Inline }
 
-internal data class CssRule(val selector: CssSelector, val declarations: List<CssDeclaration>, val origin: CssOrigin)
+internal data class CssRule(val selector: CssSelector, val declarations: List<CssParsedDeclaration>, val origin: CssOrigin)
 
 internal data class CssAuthorStyles(val rules: List<CssRule>, val fontFaces: List<CssFontFace>)
 

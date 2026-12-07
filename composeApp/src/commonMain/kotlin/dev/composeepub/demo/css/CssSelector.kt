@@ -182,6 +182,9 @@ private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
     "first-child" -> CssSelectorTest(CLASS) { it.siblingIndex == 1 }
     "last-child" -> CssSelectorTest(CLASS) { it.siblingIndex == it.siblingCount }
     "only-child" -> CssSelectorTest(CLASS) { it.siblingCount == 1 }
+    "first-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingIndex() == 1 }
+    "last-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingIndex() == it.typeSiblingCount() }
+    "only-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingCount() == 1 }
     "empty" -> CssSelectorTest(CLASS) { context ->
         context.element.children.all { it is EpubText && it.text.isEmpty() }
     }
@@ -194,7 +197,7 @@ private fun functionalPseudo(name: String, arguments: String, checkCancellation:
     checkCancellation()
     val test = when (name) {
         "is", "not", "where" -> selectorListTest(name, arguments, checkCancellation)
-        "nth-child", "nth-last-child" -> nthChildTest(name, arguments)
+        "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type" -> nthChildTest(name, arguments)
         else -> null
     }
     checkCancellation()
@@ -225,7 +228,10 @@ private fun nthChildTest(name: String, arguments: String): CssSelectorTest? {
         else -> parseNthExpression(value) ?: return null
     }
     return CssSelectorTest(CLASS) {
-        val index = if (name == "nth-child") it.siblingIndex else it.siblingCount + 1 - it.siblingIndex
+        val typed = name.endsWith("of-type")
+        val forward = if (typed) it.typeSiblingIndex() else it.siblingIndex
+        val count = if (typed) it.typeSiblingCount() else it.siblingCount
+        val index = if (name.startsWith("nth-last-")) count + 1 - forward else forward
         val distance = index.toLong() - offset
         if (factor == 0) distance == 0L else distance % factor == 0L && distance / factor >= 0L
     }
@@ -242,6 +248,13 @@ private fun parseNthExpression(value: String): Pair<Int, Int>? {
     val offset = (parts[2] + parts[3]).ifEmpty { "0" }.toIntOrNull() ?: return null
     return factor to offset
 }
+
+private fun CssElementContext.typeSiblingIndex(): Int =
+    generateSequence(previous) { it.previous }.count { it.tag == tag } + 1
+
+private fun CssElementContext.typeSiblingCount(): Int = parent?.element?.children?.count {
+    it is EpubElement && it.tag.equals(tag, ignoreCase = true)
+} ?: 1
 
 private fun String.cssSpaceTokens(): List<String> = split(' ', '\t', '\n', '\r', '\u000C')
 

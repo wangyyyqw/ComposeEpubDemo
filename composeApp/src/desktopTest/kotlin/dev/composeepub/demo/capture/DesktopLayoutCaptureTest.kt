@@ -11,14 +11,15 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.css.StyledChapter
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
@@ -26,13 +27,15 @@ import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.ui.ApplicationFontAsset
+import dev.composeepub.demo.ui.ApplicationFontSupply
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -95,14 +98,13 @@ class DesktopLayoutCaptureTest {
         val originalLocale = Locale.getDefault()
         try {
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
-            val resolver = createFontFamilyResolver()
-            runBlocking { fonts.families.values.forEach { resolver.preload(it) } }
-            val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
+            val measurer = TextMeasurer(fonts.resolver, cssDensity, LayoutDirection.Ltr)
             for (input in inputs.lineSequence()) {
                 val file = File(input)
                 captureBook(file, File(output, file.nameWithoutExtension), fonts, measurer, viewport)
             }
         } finally {
+            fonts.close()
             Locale.setDefault(originalLocale)
         }
     }
@@ -110,6 +112,7 @@ class DesktopLayoutCaptureTest {
 
 private fun captureBook(input: File, output: File, fonts: CaptureFonts, measurer: TextMeasurer, viewport: CaptureViewport) {
     check(output.mkdir()) { "无法创建采集目录 $output" }
+    fonts.requests.clear()
     val book = EpubBook.open(input.absolutePath.toPath())
     val layout = try {
         bookLayout(input, book, viewport, fonts, captureChapters(book, output, fonts, measurer, viewport))
@@ -127,19 +130,21 @@ private fun captureChapters(
     viewport: CaptureViewport,
 ): List<CaptureJson> = book.chapters.indices.map { index ->
     val chapter = book.loadChapter(index)
-    val styled = styleChapter(
+    val styled = prepareChapterStyles(
         chapter, readerStyle = viewport.readerStyle, baseFontSize = BASE_FONT_SIZE,
         baseLineHeight = null, loadResource = book::readResource,
     )
-    val pages = paginateChapter(
-        chapter, styled, viewport.width, viewport.height, measurer,
-        fontFamilyFor = fonts::resolve, trimTextEdges = TRIM_TEXT_EDGES,
-    ) { path ->
-        book.readResource(path)?.let { bytes ->
-            runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+    fonts.withChapter(styled, book::readFont) { resolve ->
+        val pages = paginateChapter(
+            chapter, styled.root, viewport.width, viewport.height, measurer,
+            fontFamilyFor = resolve, trimTextEdges = TRIM_TEXT_EDGES,
+        ) { path ->
+            book.readResource(path)?.let { bytes ->
+                runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+            }
         }
+        captureChapter(chapter, pages) { page, name -> paintPng(page, File(output, name), viewport.pageSize) }
     }
-    captureChapter(chapter, pages) { page, name -> paintPng(page, File(output, name), viewport.pageSize) }
 }
 
 private fun bookLayout(
@@ -204,12 +209,12 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
         "justifyUnspecifiedProse" to viewport.readerStyle.justifyUnspecifiedProse,
     ),
     "fonts" to fonts,
-    "defaultFallback" to listOf("builtin_song", "platform"),
+    "defaultFallback" to listOf("builtin_song", "builtin_hei", "platform"),
     "sansFallback" to listOf("builtin_hei", "platform"),
     "paperArgb" to 0xffffffffL,
 )
 
-private class CaptureFonts(directory: File) {
+internal class CaptureFonts(directory: File) {
     val requests = linkedMapOf<List<String>, CaptureJson>()
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
         .flatMap { (family, stem) ->
@@ -218,28 +223,38 @@ private class CaptureFonts(directory: File) {
             }
         }
 
-    val families = faces.groupBy(Face::family).mapValues { (_, faces) ->
-        FontFamily(*faces.map { Font(it.file, it.weight) }.toTypedArray())
-    }
+    // 仅替换验收输入，章节字体解析、组链与释放均走正式 macOS 后端。
+    private val supply = ApplicationFontSupply(faces.map { face ->
+        ApplicationFontAsset(face.file.name, face.family, face.weight.weight, FontStyle.Normal,
+            face.file.length(), face.file.sha256())
+    }) { path -> faces.firstOrNull { it.file.name == path }?.file?.readBytes() }
+    private val platform = desktopReaderFontPlatform(supply)
+    val resolver = platform.createResolver()
+    private val production = platform.bookFonts(lazyOf(resolver))
 
     val records = faces.map { face ->
         mapOf("family" to face.family, "weight" to face.weight.weight, "file" to face.file.name, "sha256" to face.file.sha256())
     }
 
-    fun resolve(names: List<String>): FontFamily? {
-        val family = names.firstOrNull()?.lowercase(Locale.ROOT)
-        val registered = when (family) {
-            null, "serif", "builtin_song", "source han serif sc", "sourcehanserifsc" -> "builtin_song"
-            "sans-serif", "system-ui", "builtin_hei", "source han sans sc", "sourcehansanssc" -> "builtin_hei"
-            else -> null
-        }
-        val resolved = registered?.let(families::getValue) ?: names.composeFamily()
-        requests[names.toList()] = mapOf(
-            "declared" to names, "primary" to (registered ?: resolved.toString()),
-            "fallback" to listOf("platform"),
-        )
-        return resolved
+    fun <T> withChapter(chapter: StyledChapter, readFont: (String) -> EpubFont?, block: ((List<String>) -> FontFamily?) -> T): T {
+        val lease = production.chapterLease(chapter, readFont)
+        return try {
+            block { names ->
+                val resolved = lease.resolve(names)
+                val request = lease.resolutions.first { it.declared.map(String::lowercase) == names.map(String::lowercase) }
+                requests[names.toList()] = mapOf(
+                    "declared" to names, "requested" to request.requested, "loadedFamilies" to request.loaded,
+                    "unresolved" to request.unresolved, "unattempted" to request.unattempted,
+                    "chainLimitation" to request.chainLimitation,
+                    "mode" to "production-desktop-application-supply", "supply" to "m0-four-sourcehan-files",
+                    "glyphVerdict" to "unsupported",
+                )
+                resolved ?: names.composeFamily()
+            }
+        } finally { lease.close() }
     }
+
+    fun close() = production.close()
 
     private data class Face(val family: String, val weight: FontWeight, val file: File)
 }

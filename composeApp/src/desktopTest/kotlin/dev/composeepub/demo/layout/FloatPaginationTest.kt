@@ -1,8 +1,11 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
@@ -159,6 +162,100 @@ class FloatPaginationTest {
             assertTrue(wrapped.all { it.rect.right <= 230f + 0.5f })
             assertTrue(after.rect.top >= floatBottom - 0.5f)
             assertEquals(floatText + wrapText + afterText, page.sourceText)
+        }
+    }
+
+    @Test
+    fun `行内粗斜体换行及颜色保留在真实浮动中并保持CFI`() {
+        val floatText = "AB😀C\nDE"
+        val bodyText = "后续文字绕过富文本浮动并在浮动结束后恢复整行。".repeat(6)
+        val body = "<div class='float'>A<strong>B😀</strong><em>C</em><br/>D<span style='color:red'>E</span></div>" +
+            "<p>$bodyText</p>"
+        val css = "html,body,p {margin:0;padding:0} body {font-size:16px;line-height:20px;text-align:left} " +
+            ".float {float:left;width:92px;margin-right:8px}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val page = paginateChapter(chapter, styleChapter(chapter), 320, 500, measurer, trimTextEdges = false).single()
+            val floating = page.lines.filter { it.textLayout.layoutInput.text.text == floatText }
+            val following = page.lines.filter { it.firstOffset >= floatText.length }
+            assertEquals(2, floating.size)
+            val bottom = floating.maxOf { it.rect.bottom }
+            val wrapped = following.filter { it.rect.top < bottom - .5f }
+            assertTrue(wrapped.isNotEmpty())
+            assertTrue(wrapped.all { it.rect.left >= 100f - .5f })
+            assertTrue(following.any { it.rect.top >= bottom - .5f && it.rect.left < .5f })
+            val spans = floating.first().textLayout.layoutInput.text.spanStyles
+            assertTrue(spans.any { it.item.fontWeight == FontWeight.Bold })
+            assertTrue(spans.any { it.item.fontStyle == FontStyle.Italic })
+            assertTrue(spans.any { it.item.color == Color.Red })
+            assertEquals(floatText + bodyText, page.sourceText)
+            val cfi = ChapterCfiIndex(chapter)
+            for (line in floating) {
+                assertNotNull(cfi.resolve(assertNotNull(line.firstCfi)))
+                assertNotNull(cfi.resolve(assertNotNull(line.endCfi)))
+            }
+            val hit = assertNotNull(page.hitTest(floating.first().rect.center, cfi))
+            assertTrue(hit.offset < floatText.length)
+            assertNotNull(cfi.resolve(assertNotNull(hit.cfi)))
+        }
+    }
+
+    @Test
+    fun `页底富文本右浮整体移至次页且padding外边距和clear进入绕排`() {
+        val floatText = "AB\nC"
+        val bodyText = "右浮左侧绕排正文。"
+        val body = "<p class='before'>前</p><div class='float'><b>AB</b><br/><span>C</span></div>" +
+            "<p>$bodyText</p><div class='clear'></div><p>清除后</p>"
+        val css = "html,body,p {margin:0;padding:0} body {font-size:16px;line-height:20px;text-align:left} " +
+            ".before {height:60px} .float {float:right;width:80px;padding:2px;margin:4px 6px 8px 4px} " +
+            ".clear {clear:both}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 320, 100, measurer, trimTextEdges = false)
+            assertEquals(2, pages.size)
+            assertEquals("前", pages.first().sourceText)
+            assertEquals("前$floatText${bodyText}清除后", pages.joinToString("") { it.sourceText })
+            val last = pages.last()
+            val floating = last.lines.filter { it.textLayout.layoutInput.text.text == floatText }
+            assertEquals(2, floating.size)
+            assertTrue(floating.all { it.rect.left >= 232f - .5f })
+            assertEquals(6f, floating.first().rect.top, .01f)
+            val wrapped = last.lines.single { it.textLayout.layoutInput.text.text == bodyText }
+            assertTrue(wrapped.rect.top < floating.last().rect.bottom)
+            assertTrue(wrapped.rect.right <= 226f + .5f)
+            val after = last.lines.single { it.textLayout.layoutInput.text.text == "清除后" }
+            assertTrue(after.rect.top >= floating.last().rect.bottom + 10f - .5f)
+            val cfi = ChapterCfiIndex(chapter)
+            var offset = 0
+            for (page in pages) {
+                assertEquals(offset, page.firstOffset)
+                offset = page.endOffset
+                assertNotNull(cfi.resolve(assertNotNull(page.firstCfi)))
+                assertNotNull(cfi.resolve(assertNotNull(page.endCfi)))
+            }
+            assertEquals(pages.joinToString("") { it.sourceText }.length, offset)
+        }
+    }
+
+    @Test
+    fun `浮动含块级子树时继续按正式块流保留背景来源和分页`() {
+        val floating = "块内文字😀。".repeat(6)
+        val following = "后续正文。".repeat(4)
+        val body = "<div class='float'><span style='display:block;background:yellow'>$floating</span></div>" +
+            "<p>$following</p>"
+        val css = "html,body,p {margin:0;padding:0} body {font-size:16px;line-height:20px;text-align:left} " +
+            ".float {float:left;width:90px}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 320, 100, measurer, trimTextEdges = false)
+            assertTrue(pages.size > 1)
+            assertEquals(floating + following, pages.joinToString("") { it.sourceText })
+            assertTrue(pages.flatMap { it.backgrounds }.any { it.color == Color.Yellow })
+            val cfi = ChapterCfiIndex(chapter)
+            for (page in pages) {
+                assertNotNull(cfi.resolve(assertNotNull(page.firstCfi)))
+                assertNotNull(cfi.resolve(assertNotNull(page.endCfi)))
+            }
         }
     }
 

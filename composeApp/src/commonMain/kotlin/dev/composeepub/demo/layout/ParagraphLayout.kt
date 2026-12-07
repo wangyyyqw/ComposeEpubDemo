@@ -36,6 +36,7 @@ import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.position.ChapterCfiIndex
+import kotlin.math.ceil
 import kotlin.math.floor
 
 internal val cssDensity = Density(1f, 1f)
@@ -263,7 +264,7 @@ internal class ParagraphLayout(
         return DropCapLayout(capMeasured, shifted, rest, capWidth, gap)
     }
 
-    /** 表格列宽第一遍测量：不换行宽度与逐字可断的最小内容宽。 */
+    /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
     fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
         val family = family(css)
         val text = paragraph.text.relativeFontSizes(css.fontSize)
@@ -282,14 +283,19 @@ internal class ParagraphLayout(
             skipCache = true,
         )
         checkCancellation()
+        val maximum = natural.size.width.toFloat()
+        if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
+            return IntrinsicWidths(maximum, maximum)
+        }
+        val minimumText = paragraph.minContentText(checkCancellation)
         val minimum = measurer.measure(
-            text = text,
+            text = minimumText.text.relativeFontSizes(css.fontSize),
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
-            softWrap = true,
-            placeholders = placeholders,
+            softWrap = false,
+            placeholders = minimumText.images.map { it.placeholder(css.writingMode != CssWritingMode.HorizontalTb) },
             constraints = Constraints.fitPrioritizingWidth(
-                minWidth = 1, maxWidth = 1, minHeight = 0, maxHeight = Constraints.Infinity,
+                minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = Constraints.Infinity,
             ),
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
             density = cssDensity,
@@ -299,9 +305,12 @@ internal class ParagraphLayout(
         var minimumWidth = 0f
         for (line in 0 until minimum.lineCount) {
             checkCancellation()
-            minimumWidth = maxOf(minimumWidth, minimum.lineRect(line, 0f, checkCancellation).width)
+            minimumWidth = maxOf(minimumWidth, minimum.lineRect(
+                line, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true,
+            ).width)
         }
-        return IntrinsicWidths(minimumWidth, natural.size.width.toFloat())
+        // 正式 TLR 以整数约束排版；最小分配宽须容纳完整 advance，避免 floor 后再次拆词。
+        return IntrinsicWidths(ceil(minimumWidth), maximum)
     }
 
     fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox) = MeasuredVerticalParagraph(
