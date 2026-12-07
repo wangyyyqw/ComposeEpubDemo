@@ -146,6 +146,10 @@ data class ReaderLine internal constructor(
     internal val paintOrder: Int = 0,
     /** 行基础计算 CSS 的有序字族列表；null 表示未观测，不据此推断实际字形字体。 */
     val baseFontFamilies: List<String>? = null,
+    /** 当前文字样式没有阴影、背景或装饰等超出字体度量的绘制效果。 */
+    internal val continuationSafe: Boolean = false,
+    /** 横排行接续裁切使用不含行高 leading 的内容字形度量；未观测时安全回退整页。 */
+    internal val continuationBounds: Rect? = null,
 )
 
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
@@ -172,6 +176,7 @@ data class ReaderVerticalRuby internal constructor(
 /** 翻页和试排只复制几何，真实 TLR 及来源保持共享。 */
 internal fun ReaderLine.translated(delta: Offset): ReaderLine = copy(
     rect = rect.translate(delta), baseline = baseline + delta.y, layoutOrigin = layoutOrigin + delta,
+    continuationBounds = continuationBounds?.translate(delta),
     verticalGlyphs = verticalGlyphs.map { it.translated(delta) },
     verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(delta) }) },
 )

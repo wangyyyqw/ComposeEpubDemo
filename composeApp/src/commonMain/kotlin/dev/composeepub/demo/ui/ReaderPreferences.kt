@@ -42,6 +42,7 @@ internal enum class PageTurnMode(val id: String, val label: String) {
     CoverStack("coverStack", "堆叠覆盖"),
     SimulationBessel("simulationBessel", "贝塞尔仿真"),
     Simulation3d("simulation3d", "3D"),
+    Continuation("continuation", "接续"),
     SlideHorizontal("slideHorizontal", "水平滑动"),
     None("none", "无动画");
 

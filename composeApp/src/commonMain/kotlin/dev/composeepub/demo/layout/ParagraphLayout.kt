@@ -402,14 +402,22 @@ private class LineSources(
         val trailingEmpty = last > 0 && layout.getLineStart(last) == paragraph.text.length &&
             paragraph.text.text.endsWith('\n')
         val count = if (trailingEmpty) last else layout.lineCount
+        val continuationSafe = layout.supportsContinuationBands()
         return List(count) { index ->
             checkCancellation()
             val end = if (index + 1 < count) layout.getLineStart(index + 1) else paragraph.text.length
-            line(layout, index, end, left, index == count - 1)
+            line(layout, index, end, left, index == count - 1, continuationSafe)
         }
     }
 
-    private fun line(layout: TextLayoutResult, index: Int, end: Int, left: Float, last: Boolean): MeasuredLine {
+    private fun line(
+        layout: TextLayoutResult,
+        index: Int,
+        end: Int,
+        left: Float,
+        last: Boolean,
+        continuationSafe: Boolean,
+    ): MeasuredLine {
         val start = layout.getLineStart(index)
         val runs = runsInLine(start, end)
         val images = imagesInLine(layout, end)
@@ -430,6 +438,7 @@ private class LineSources(
             layoutEnd = end,
             textLayout = layout,
             layoutOrigin = Offset(left, 0f),
+            continuationSafe = continuationSafe,
             emphasisRuns = styles.mapNotNull { range ->
                 range.item.emphasis?.let {
                     AnnotatedString.Range(it, maxOf(range.start, start), minOf(range.end, end))
@@ -503,6 +512,16 @@ private class LineSources(
             add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.image.size.height))
         }
     }
+}
+
+private fun TextLayoutResult.supportsContinuationBands(): Boolean {
+    val style = layoutInput.style
+    return style.textDecoration == null && style.shadow == null &&
+        style.background == androidx.compose.ui.graphics.Color.Unspecified &&
+        layoutInput.text.spanStyles.none { range ->
+            range.item.textDecoration != null || range.item.shadow != null ||
+                range.item.background != androidx.compose.ui.graphics.Color.Unspecified
+        }
 }
 
 internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, val height: Float = item.image.size.height) {

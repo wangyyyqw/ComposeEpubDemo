@@ -22,6 +22,8 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
 import kotlin.math.min
 
+private const val CONTINUATION_EDGE_GUARD = 1f
+
 internal class PageBand(
     val color: Color?,
     val gradient: dev.composeepub.demo.css.CssGradient?,
@@ -422,6 +424,14 @@ internal class PageComposer(
         draft.lines += line.copy(
             rect = rect, baseline = baseline, layoutOrigin = origin,
             paintGroupId = groupId, paintOrder = order,
+            continuationBounds = if (line.continuationSafe && box.contentAscent > 0f && box.contentDescent >= 0f) {
+                Rect(
+                    rect.left,
+                    baseline - box.contentAscent - CONTINUATION_EDGE_GUARD,
+                    rect.right,
+                    baseline + box.contentDescent + CONTINUATION_EDGE_GUARD,
+                )
+            } else null,
         )
         for (ruby in measured.rubies) draft.rubies += ReaderRuby(
             ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex,

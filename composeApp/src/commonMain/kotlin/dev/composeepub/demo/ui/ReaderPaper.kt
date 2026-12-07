@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -270,9 +271,23 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         canvasPixelSize.width > 0 && canvasPixelSize.height > 0 && when (turn.mode) {
             PageTurnMode.SimulationBessel -> turn.besselGeometry(snapshotSize) != null
             PageTurnMode.Simulation3d -> pageTurnMeshAvailable() && turn.curl3dGeometry(snapshotSize) != null
+            PageTurnMode.Continuation -> true
             else -> false
         }
     val currentHighlights = reader.searchHighlightRects
+    val continuationMode = turn.mode == PageTurnMode.Continuation
+    val continuationGeometries = remember(
+        current, adjacent, continuationMode, canvasPixelSize, inset, snapshotDensity.density,
+    ) {
+        if (!continuationMode || current == null || adjacent == null ||
+            canvasPixelSize.width <= 0 || canvasPixelSize.height <= 0
+        ) null else {
+            PageTurnContinuationGeometries(
+                origin = PageTurnContinuationGeometry.resolve(current, snapshotSize, inset, snapshotDensity.density),
+                target = PageTurnContinuationGeometry.resolve(adjacent, snapshotSize, inset, snapshotDensity.density),
+            )
+        }
+    }
     val currentSnapshotKey = if (captureTurnSnapshots) current?.let { page -> currentPaint?.let { paint ->
         ReaderPageSnapshotKey(page, paint, canvasPixelSize, snapshotDensity, layoutDirection, inset, currentHighlights)
     } } else null
@@ -294,6 +309,27 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
         val page = current ?: return@Canvas
         val bessel = turn.besselGeometry(size)
         val curl3d = if (pageTurnMeshAvailable()) turn.curl3dGeometry(size) else null
+        if (turn.mode == PageTurnMode.Continuation && adjacent != null && turn.offset != 0f &&
+            continuationGeometries != null
+        ) {
+            val matchedSnapshots = snapshots?.takeIf {
+                reader.navigationVersion == navigationVersion && reader.currentPage === page &&
+                    turn.target?.let(reader::pageAt) === adjacent
+            }
+            if (drawContinuationPageTurn(
+                    current = page,
+                    adjacent = adjacent,
+                    currentPaint = checkNotNull(currentPaint),
+                    adjacentPaint = checkNotNull(adjacentPaint),
+                    inset = inset,
+                    highlights = reader.searchHighlightRects,
+                    progress = kotlin.math.abs(turn.offset),
+                    direction = if ((turn.offset < 0f) == (layoutDirection == LayoutDirection.Ltr)) 1f else -1f,
+                    originGeometry = continuationGeometries.origin,
+                    targetGeometry = continuationGeometries.target,
+                    snapshots = matchedSnapshots,
+                )) return@Canvas
+        }
         if (turn.mode == PageTurnMode.Simulation3d && adjacent != null && curl3d != null && turn.offset != 0f) {
             val matchedSnapshots = snapshots?.takeIf {
                 reader.navigationVersion == navigationVersion && reader.currentPage === page &&
@@ -367,6 +403,62 @@ internal data class PageTurnSnapshots(
     val adjacentKey: ReaderPageSnapshotKey,
     val adjacentImage: ImageBitmap,
 )
+
+/** 快照页面对应的两份接续条带；页面、视口或缩放变化时由组合层重新计算。 */
+internal data class PageTurnContinuationGeometries(
+    val origin: PageTurnContinuationGeometry,
+    val target: PageTurnContinuationGeometry,
+)
+
+/** 接续模式移动缓存纸面条带；无匹配快照时由调用方沿用原翻页绘制路径。 */
+internal fun DrawScope.drawContinuationPageTurn(
+    current: ReaderPage,
+    adjacent: ReaderPage,
+    currentPaint: ReaderPagePaint,
+    adjacentPaint: ReaderPagePaint,
+    inset: Offset,
+    highlights: List<Rect>,
+    progress: Float,
+    direction: Float,
+    originGeometry: PageTurnContinuationGeometry,
+    targetGeometry: PageTurnContinuationGeometry,
+    snapshots: PageTurnSnapshots?,
+): Boolean {
+    if (!progress.isFinite() || !direction.isFinite() || direction == 0f) return false
+    val pixelSize = IntSize(size.width.toInt(), size.height.toInt())
+    val drawDensity = Density(density, fontScale)
+    val matching = snapshots?.takeIf {
+        it.currentKey == ReaderPageSnapshotKey(current, currentPaint, pixelSize, drawDensity, layoutDirection, inset, highlights) &&
+            it.adjacentKey == ReaderPageSnapshotKey(adjacent, adjacentPaint, pixelSize, drawDensity, layoutDirection, inset, emptyList())
+    } ?: return false
+
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    if (clampedProgress <= 0f) {
+        drawImage(matching.currentImage, filterQuality = FilterQuality.Low)
+        return true
+    }
+    if (clampedProgress >= 1f) {
+        drawImage(matching.adjacentImage, filterQuality = FilterQuality.Low)
+        return true
+    }
+
+    drawRect(currentPaint.palette.background)
+    fun DrawScope.drawParts(image: ImageBitmap, geometry: PageTurnContinuationGeometry, outgoing: Boolean) {
+        for (part in geometry.parts) {
+            val localProgress = geometry.progressFor(part, clampedProgress, outgoing, direction)
+            val shift = if (outgoing) -direction * localProgress * size.width
+            else direction * (1f - localProgress) * size.width
+            translate(shift, 0f) {
+                clipRect(part.clip.left, part.clip.top, part.clip.right, part.clip.bottom) {
+                    drawImage(image, filterQuality = FilterQuality.Low)
+                }
+            }
+        }
+    }
+    drawParts(matching.currentImage, originGeometry, outgoing = true)
+    drawParts(matching.adjacentImage, targetGeometry, outgoing = false)
+    return true
+}
 
 @Composable
 private fun rememberPageTurnSnapshots(

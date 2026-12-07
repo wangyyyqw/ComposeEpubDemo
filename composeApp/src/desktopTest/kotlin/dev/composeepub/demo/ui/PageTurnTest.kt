@@ -43,6 +43,24 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun `接续模式向目标方向过渡并提交相邻页`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            turn.mode = PageTurnMode.Continuation
+            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
+            val initial = assertNotNull(reader.currentCfi)
+
+            assertTrue(turn.navigate(1))
+            await { turn.offset < 0f }
+            clock.resume()
+            await { reader.currentCfi != initial && turn.offset == 0f }
+
+            assertEquals(2, positions.size)
+            assertEquals(reader.currentCfi, positions.last())
+        }
+    }
+
+    @Test
     fun `3D模式将角点与中央抓点投影到右页缘圆柱网格`() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, _ ->

@@ -19,6 +19,8 @@ internal data class LineBox(
     val trimTop: Float = 0f,
     val trimBottom: Float = 0f,
     val trimMargin: Boolean = false,
+    val contentAscent: Float = 0f,
+    val contentDescent: Float = 0f,
 )
 
 /** 只有已提升为整纸背景的真实 body 可以忽略背景；其他装饰条件不变。 */
@@ -95,6 +97,8 @@ internal class TextLineMetrics(
             if (canTrim) (used.ascent - content.ascent).coerceAtLeast(0f) else 0f,
             if (canTrim) (used.descent - content.descent).coerceAtLeast(0f) else 0f,
             canTrim,
+            content.ascent,
+            content.descent,
         )
     }
 

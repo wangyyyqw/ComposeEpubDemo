@@ -1,6 +1,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,8 +19,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val EdgeResistance = 0.16f
+private const val PageTurnSettleDurationMillis = 190
+private const val ContinuationSettleDurationMillis = 620
 
 private val PageTurnMode.usesCurlGeometry: Boolean
     get() = this == PageTurnMode.SimulationBessel || this == PageTurnMode.Simulation3d
@@ -284,7 +288,19 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
                 besselDown?.y ?: startTouch.y,
             )
         } else null
-        animate(offset, destination, animationSpec = tween(durationMillis = 190)) { value, _ ->
+        val continuation = mode == PageTurnMode.Continuation
+        val durationMillis = if (continuation) {
+            (ContinuationSettleDurationMillis * abs(destination - startOffset))
+                .roundToInt().coerceIn(120, ContinuationSettleDurationMillis)
+        } else {
+            PageTurnSettleDurationMillis
+        }
+        val animationSpec: AnimationSpec<Float> = if (continuation) {
+            tween(durationMillis = durationMillis, easing = androidx.compose.animation.core.LinearEasing)
+        } else {
+            tween(durationMillis = durationMillis)
+        }
+        animate(offset, destination, animationSpec = animationSpec) { value, _ ->
             checkVersion(version)
             pageOffset = value
             if (startTouch != null && endTouch != null && destination != startOffset) {

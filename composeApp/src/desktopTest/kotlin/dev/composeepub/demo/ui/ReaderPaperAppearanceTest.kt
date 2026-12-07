@@ -35,6 +35,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.math.roundToInt
 import kotlin.test.assertTrue
 
 class ReaderPaperAppearanceTest {
@@ -168,6 +169,65 @@ class ReaderPaperAppearanceTest {
 
     @OptIn(InternalComposeUiApi::class)
     @Test
+    fun `真实Skia接续整页回退按前后方向移动并保留纸底`() = runBlocking {
+        val current = page("body { background: red }")
+        val adjacent = page("body { background: blue }")
+        val palette = ReaderAppearance().resolve(false).palette
+        val currentPaint = prepareReaderPagePaint(current, palette)
+        val adjacentPaint = prepareReaderPagePaint(adjacent, palette)
+        val currentKey = snapshotKey(current, currentPaint)
+        val adjacentKey = snapshotKey(adjacent, adjacentPaint)
+        val size = Size(240f, 200f)
+        val originGeometry = PageTurnContinuationGeometry.resolve(current, size, currentKey.contentOrigin, 2f)
+        val targetGeometry = PageTurnContinuationGeometry.resolve(adjacent, size, adjacentKey.contentOrigin, 2f)
+        assertEquals(1, originGeometry.parts.size, "作者整页背景需整页安全回退")
+        val context = SkiaGraphicsContext()
+        val cache = ReaderPageSnapshotCache()
+        try {
+            val snapshots = cache.capturePages(currentKey, adjacentKey, context)
+
+            val forward = continuationPaper(
+                currentKey, adjacentKey, originGeometry, targetGeometry, progress = 0.5f, direction = 1f,
+                snapshots = snapshots,
+            )
+            assertEquals(0xFFFF0000.toInt(), forward.getRGB(30, 100))
+            assertEquals(0xFF0000FF.toInt(), forward.getRGB(210, 100))
+
+            val backward = continuationPaper(
+                currentKey, adjacentKey, originGeometry, targetGeometry, progress = 0.5f, direction = -1f,
+                snapshots = snapshots,
+            )
+            assertEquals(0xFF0000FF.toInt(), backward.getRGB(30, 100))
+            assertEquals(0xFFFF0000.toInt(), backward.getRGB(210, 100))
+            assertEquals(0, context.activeGraphicsLayersCount)
+        } finally {
+            cache.clear()
+            context.dispose()
+        }
+    }
+
+    @Test
+    fun `Skia正文墨迹不跨接续行带分界`() {
+        val page = wrappedPage()
+        val palette = ReaderAppearance().resolve(false).palette
+        val geometry = PageTurnContinuationGeometry.resolve(page, Size(240f, 200f), Offset(20f, 20f), 2f)
+        val image = paper(page, ReaderAppearance())
+
+        assertTrue(page.lines.size >= 2)
+        assertTrue(geometry.parts.size >= 2)
+        for (part in geometry.parts.dropLast(1)) {
+            val boundary = part.clip.bottom.roundToInt()
+            for (x in geometry.body.left.toInt() until geometry.body.right.toInt()) {
+                assertEquals(
+                    palette.background.toArgb(), image.getRGB(x, boundary),
+                    "接续分界 y=$boundary 不应裁到或穿过 Skia 正文墨迹（x=$x）",
+                )
+            }
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
     fun `贝塞尔高亮换键立即回退且捕获中清理不会回填旧图`() = runBlocking {
         val palette = ReaderAppearance().resolve(false).palette
         val current = page("body { background: red }")
@@ -210,6 +270,18 @@ class ReaderPaperAppearanceTest {
             listOf(EpubStyleSheet(path, "body,p { margin:0 } p { font-size:18px;line-height:24px } $css")))
         val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
         return paginateChapter(chapter, styleChapter(chapter), 100, 80, measurer, trimTextEdges = false).single()
+    }
+
+    private fun wrappedPage(): ReaderPage {
+        val path = "EPUB/wrapped-paper.xhtml"
+        val text = "这是一段很长的普通中文正文，强制在同一个段落内部自动换行，并用真实的 Skia 绘制检查接续条带的水平分界不会切到汉字墨迹。"
+        val root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(
+            EpubElement("p", emptyMap(), listOf(EpubText(text))),
+        ))))
+        val chapter = EpubChapter(0, path, root,
+            listOf(EpubStyleSheet(path, "body,p { margin:0 } p { font-size:18px;line-height:32px }")))
+        val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+        return paginateChapter(chapter, styleChapter(chapter), 100, 80, measurer, trimTextEdges = false).first()
     }
 
     private fun paper(page: ReaderPage, appearance: ReaderAppearance, highlights: List<Rect> = emptyList()): BufferedImage =
@@ -263,6 +335,37 @@ class ReaderPaperAppearanceTest {
             )
         }
         assertTrue(painted, "匹配快照应绘制 3D 纹理网格")
+        surface.makeImageSnapshot().use { image ->
+            checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+        }
+    }
+
+    private fun continuationPaper(
+        current: ReaderPageSnapshotKey,
+        adjacent: ReaderPageSnapshotKey,
+        originGeometry: PageTurnContinuationGeometry,
+        targetGeometry: PageTurnContinuationGeometry,
+        progress: Float,
+        direction: Float,
+        snapshots: PageTurnSnapshots,
+    ): BufferedImage = Surface.makeRasterN32Premul(240, 200).use { surface ->
+        var painted = false
+        CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 200f)) {
+            painted = drawContinuationPageTurn(
+                current = current.page,
+                adjacent = adjacent.page,
+                currentPaint = current.paint,
+                adjacentPaint = adjacent.paint,
+                inset = current.contentOrigin,
+                highlights = current.highlights,
+                progress = progress,
+                direction = direction,
+                originGeometry = originGeometry,
+                targetGeometry = targetGeometry,
+                snapshots = snapshots,
+            )
+        }
+        assertTrue(painted, "匹配快照应绘制接续条带")
         surface.makeImageSnapshot().use { image ->
             checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
         }
