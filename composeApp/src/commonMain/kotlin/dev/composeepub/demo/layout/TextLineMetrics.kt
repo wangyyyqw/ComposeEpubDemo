@@ -7,11 +7,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWritingMode
 import kotlin.math.roundToInt
+import kotlin.math.abs
 
 internal data class LineBox(
     val ascent: Float,
@@ -42,7 +44,7 @@ internal class TextLineMetrics(
     private val naturalStyle = input.style.copy(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )
-    private val strut by lazy { natural(AnnotatedString("x")).withLeading(css.lineHeight) }
+    private val strut by lazy { leading(AnnotatedString("x"), css.lineHeight) }
 
     /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
     fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
@@ -76,9 +78,10 @@ internal class TextLineMetrics(
             if (from >= until || run.item.isImage) continue
             val raw = natural(text.subSequence(from, until))
             content = content.merge(raw)
-            used = used.merge(raw.withLeading(run.item.lineHeight))
+            used = used.merge(leading(text.subSequence(from, until), run.item.lineHeight, raw))
             canTrim = canTrim && run.item.trimTextEdges
         }
+        val textHeight = used.height(css.lineHeight)
         var edgeAlignedHeight = 0f
         for (image in images) {
             val alignment = image.item.alignment
@@ -102,7 +105,11 @@ internal class TextLineMetrics(
             }
             canTrim = false
         }
-        val height = maxOf(used.height(css.lineHeight), edgeAlignedHeight, 1f)
+        // 图片和原子盒继续保留实际小数尺寸；原生文字行高取整不作用于外部盒。
+        val measuredHeight = if (css.lineHeight != null && (images.isNotEmpty() || boxes.isNotEmpty())) {
+            maxOf(textHeight, used.ascent + used.descent)
+        } else used.height(css.lineHeight)
+        val height = maxOf(measuredHeight, edgeAlignedHeight, 1f)
         return LineBox(
             used.ascent, height,
             if (canTrim) (used.ascent - content.ascent).coerceAtLeast(0f) else 0f,
@@ -124,6 +131,27 @@ internal class TextLineMetrics(
         checkCancellation()
         return FontExtents(raw.ascent, raw.descent)
     }
+
+    private fun leading(
+        text: AnnotatedString,
+        lineHeight: Float?,
+        raw: FontExtents = natural(text),
+    ): FontExtents {
+        if (lineHeight == null) return raw
+        checkCancellation()
+        val layout = measurer.measure(
+            text = text, style = naturalStyle.copy(lineHeight = lineHeight.sp),
+            overflow = TextOverflow.Visible, softWrap = false,
+            layoutDirection = input.layoutDirection, density = cssDensity,
+        )
+        checkCancellation()
+        // Android 的公开塑形扩展只返回自然范围，沿用其既有 leading 规则。
+        if (platformNaturalFontExtents(layout.layoutInput) != null) return raw.withLeading(lineHeight)
+        // 同一完整 run 的公开光标保留原生逐字体 leading 合并，不能先合并自然上下沿。
+        val bounds = layout.getCursorRect(0)
+        checkCancellation()
+        return FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+    }
 }
 
 internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
@@ -139,7 +167,11 @@ private data class FontExtents(val ascent: Float, val descent: Float) {
     // normal 与冻结引擎一致：两侧各自取整；自然 baseline 仍保留原始小数。
     fun height(lineHeight: Float?): Float = if (lineHeight == null) {
         (ascent.roundToInt() + descent.roundToInt()).toFloat()
-    } else ascent + descent
+    } else {
+        val measured = (ascent + descent).roundToInt().toFloat()
+        // 与冻结产品相同：只把接近作者行高的原生取整还原为小数；fallback 扩展仍保留。
+        if (abs(measured - lineHeight) <= .6f) lineHeight else measured
+    }
 
     fun withLeading(lineHeight: Float?): FontExtents {
         if (lineHeight == null) return this
