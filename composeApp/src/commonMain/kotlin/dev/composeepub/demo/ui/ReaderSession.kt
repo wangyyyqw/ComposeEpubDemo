@@ -570,6 +570,15 @@ internal class ReaderSession(
     fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
         if (pages.isEmpty()) null else imageResources?.imageLease(ReaderImageOwnerKind.Presenting)?.also { it.retain(pages) }
 
+    /** 已扣边距的实测正文沿用冻结来源的80/120下限；非正尺寸仍暂停分页。 */
+    fun setEpubContentSize(
+        contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
+    ) {
+        val viewport = if (contentSize.width > 0 && contentSize.height > 0)
+            IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
+        setViewport(viewport, measurer, readerStyle, devicePixelRatio)
+    }
+
     fun setViewport(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
     ) {

@@ -97,7 +97,7 @@ internal fun ReaderScrollPaper(
 
     LaunchedEffect(reader, geometry.viewport, style, density.density) {
         if (geometry.viewport.width > 0 && geometry.viewport.height > 0) {
-            reader.setViewport(geometry.viewport, measurer, style, density.density)
+            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density)
         }
     }
     LaunchedEffect(reader.navigationVersion) { footnotes.dismiss() }

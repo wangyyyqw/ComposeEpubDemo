@@ -124,7 +124,7 @@ internal fun ReaderPaper(
     }
     LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density) {
         turn.reset()
-        reader.setViewport(geometry.viewport, measurer, readerStyle, density.density)
+        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density)
     }
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
