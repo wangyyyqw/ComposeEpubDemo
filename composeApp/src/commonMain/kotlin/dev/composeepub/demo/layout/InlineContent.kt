@@ -52,6 +52,7 @@ internal data class InlineStyle(
     val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
     val emphasis: ReaderTextEmphasis? = null,
     val wordSpacing: Float = 0f,
+    val hasAuthoredProseSpacing: Boolean = false,
 )
 
 internal data class RubyStyle(
@@ -347,7 +348,7 @@ private class RubyCapture(val start: Int) {
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
-    emphasis == other.emphasis && wordSpacing == other.wordSpacing
+    emphasis == other.emphasis && wordSpacing == other.wordSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing
 
 /** 只给可软断行的 Unicode Zs 空白加词距；折叠态空白先规范为 U+0020。 */
 private fun Char.isWordSeparator(): Boolean = this == ' ' || this in WORD_SPACING_SEPARATORS

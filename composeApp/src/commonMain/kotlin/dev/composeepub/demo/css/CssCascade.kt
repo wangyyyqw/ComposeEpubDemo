@@ -114,6 +114,11 @@ internal class CssCascade {
         return winner.origin != CssOrigin.UserAgent && !winner.declaration.inherits(Color)
     }
 
+    fun hasExplicitAuthorWinner(property: CssProperty, hasParent: Boolean = true): Boolean {
+        val winner = winningCandidate(property, null) ?: return false
+        return winner.origin != CssOrigin.UserAgent && (!hasParent || !winner.declaration.inherits(property))
+    }
+
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
@@ -157,7 +162,7 @@ internal class CssStyleComputer(
 
     init { cascade.resolveLengthContext(fontSize, checkCancellation) }
 
-    fun compute(): ComputedCss {
+    fun compute(hasParent: Boolean = true): ComputedCss {
         val color = color()
         val lineHeight = lineHeight()
         val indent = length(TextIndent, parentLength = { inherited.textIndentLength }) ?: CssLength(0f)
@@ -201,6 +206,11 @@ internal class CssStyleComputer(
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
+            textJustify = textJustify(),
+            textAlignLast = textAlignLast(hasParent),
+            hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
+            hasAuthoredProseSpacing = inherited.hasAuthoredProseSpacing ||
+                listOf(LetterSpacing, WordSpacing, TextJustify).any { cascade.hasExplicitAuthorWinner(it, hasParent) },
             direction = direction,
             whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
             margin = insets(isMargin = true),
@@ -269,6 +279,19 @@ internal class CssStyleComputer(
             val length = measure.length(fontSize, if (measure.unit == CssUnit.Calc) 16f else rootFont)
             if (length.calculation == null) length else length.resolveOrNull(0f)?.let(::CssLength)
         }
+    }
+
+    private fun textJustify(): CssTextJustify = when (val value = cascade.winner(TextJustify)?.value) {
+        CssKeyword.Initial -> CssTextJustify.Auto
+        is CssTextJustifyValue -> value.mode ?: inherited.textJustify
+        else -> inherited.textJustify
+    }
+
+    private fun textAlignLast(hasParent: Boolean): CssTextAlign? = when (val value = cascade.winner(TextAlignLast)?.value) {
+        CssKeyword.Initial -> CssTextAlign.Start
+        CssKeyword.Inherit, CssKeyword.Unset -> if (hasParent) inherited.textAlignLast else CssTextAlign.Start
+        is CssTextAlignLastValue -> value.align ?: inherited.textAlignLast
+        else -> inherited.textAlignLast
     }
 
     private fun listType(): CssListType = computed(

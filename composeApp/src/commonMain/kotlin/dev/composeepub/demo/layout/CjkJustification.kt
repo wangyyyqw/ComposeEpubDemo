@@ -1,149 +1,168 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
+import dev.composeepub.demo.css.CssTextJustify
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 
-/**
- * 在原生断点和自然行框确定之后补齐 CJK 间隙。最终单行排版同时用于绘制和位置查询。
- * 本段只接收正体 BMP 汉字、明确列出的全角标点、全角空格和可打印 ASCII；ASCII
- * 连续段内部不拆字距。跨度只放行颜色、装饰和字体族差异，其他排版差异、脚本、
- * 复杂字簇和图片保持原生结果；原跨度始终保留在最终测量输入中。
- */
+/** 原断点及垂直行盒确定后，最终单行 TLR 共同驱动绘制、盒位置与原文命中。 */
 internal class CjkJustification(
     private val measurer: TextMeasurer,
     private val checkCancellation: () -> Unit = {},
 ) {
-    fun apply(lines: List<MeasuredLine>, css: CssStyle, width: Float, rubies: List<InlineRuby> = emptyList()): List<MeasuredLine> {
+    private data class MeasureKey(val text: AnnotatedString, val input: TextLayoutInput, val mode: CssTextJustify)
+    private val layouts = linkedMapOf<MeasureKey, TextLayoutResult>()
+
+    fun apply(lines: List<MeasuredLine>, css: CssStyle, width: Float, paragraph: InlineParagraph): List<MeasuredLine> {
         checkCancellation()
-        if (!css.canJustifyCjk()) return lines
+        if (css.writingMode != CssWritingMode.HorizontalTb) return lines
+        val lastMayJustify = css.textJustify == CssTextJustify.JustifyAll || css.textAlignLast == CssTextAlign.Justify
         return lines.mapIndexed { index, measured ->
             checkCancellation()
-            if (index == lines.lastIndex || measured.line.hardBreak || measured.images.isNotEmpty()) measured
-            else justify(measured, width, rubies)
+            val final = index == lines.lastIndex || measured.line.hardBreak
+            val align = if (final) css.textAlignLast ?: css.textAlign.takeUnless { it == CssTextAlign.Justify }
+                ?: CssTextAlign.Start else css.textAlign
+            val stretch = align == CssTextAlign.Justify || final && lastMayJustify
+            if (!stretch && !(final && css.textAlignLast != null) && !(css.textAlign == CssTextAlign.Justify && !final)) measured
+            else align(measured, css, width, paragraph, align, stretch && (!final || lastMayJustify))
         }
     }
 
-    private fun justify(measured: MeasuredLine, width: Float, rubies: List<InlineRuby>): MeasuredLine {
+    private fun align(
+        measured: MeasuredLine, css: CssStyle, width: Float, paragraph: InlineParagraph,
+        align: CssTextAlign, stretch: Boolean,
+    ): MeasuredLine {
         val line = measured.line
         val input = line.textLayout.layoutInput
         val text = input.text.subSequence(line.layoutStart, line.layoutEnd)
-        if (!text.canJustifyCjk(input.style.toSpanStyle(), checkCancellation)) return measured
-        val natural = measureLine(text, input)
-        val naturalWidth = natural.lineRect(0, 0f, checkCancellation).width
-        // 冻结引擎锁住 ruby 内及两侧的 cluster 结束边界，不把基文拆散拉伸。
-        val gaps = (0 until text.text.trimEnd().length - 1).filter { offset ->
-            checkCancellation()
-            !(text[offset].isAsciiWordPart() && text[offset + 1].isAsciiWordPart()) && rubies.none {
-                checkCancellation()
-                line.layoutStart + offset + 1 in it.start..it.end
-            }
+        val placeholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
+            .map { AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart) }
+        val singleInput = input.copyForJustification(placeholders)
+        val natural = measureLine(text, singleInput, css.textJustify)
+        val naturalWidth = natural.justifyBounds(checkCancellation).width
+        val indent = if (measured.flowStart == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
+            css.textIndentLength.resolve(width)
+        } else 0f
+        val slack = width - indent - naturalWidth
+        val gaps = if (stretch) cjkJustifyGapOffsets(text.text, css.textJustify, checkCancellation).filter { offset ->
+            val boundary = line.layoutStart + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
+            paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
+        } else emptyList()
+        val layout = if (slack > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, slack, gaps, css.textJustify)
+            else natural
+        val bounds = layout.justifyBounds(checkCancellation)
+        // 冻结居中/靠右的起点由自然宽计算；justify-all 不会抹掉这个偏移。
+        val fraction = when (align) {
+            CssTextAlign.Center -> .5f
+            CssTextAlign.Right -> 1f
+            CssTextAlign.Start -> if (css.direction == CssDirection.Rtl) 1f else 0f
+            CssTextAlign.End -> if (css.direction == CssDirection.Rtl) 0f else 1f
+            else -> 0f
         }
-        // 沿用实际首字位置，既不重复施加正缩进，也不钳掉合法负缩进。
-        val targetWidth = width - line.rect.left
-        val layout = when {
-            gaps.isEmpty() -> natural
-            targetWidth <= naturalWidth -> return measured
-            else -> stretch(text, input, naturalWidth, targetWidth, gaps) ?: return measured
-        }
-        val bounds = layout.lineRect(0, 0f, checkCancellation)
-        val origin = Offset(line.rect.left - bounds.left, 0f)
-        return measured.copy(line = line.withLayout(layout, origin, checkCancellation))
+        val origin = Offset(indent + slack * fraction - bounds.left, line.baseline - layout.firstBaseline)
+        val final = line.withLayout(layout, origin, checkCancellation)
+        val imageOffsets = paragraph.images.filter {
+            it.layoutOffset in line.layoutStart until line.layoutEnd &&
+                line.textLayout.placeholderRects[input.placeholders.indexOfFirst { slot -> slot.start == it.layoutOffset }] != null
+        }.map { it.layoutOffset }
+        return measured.copy(line = final,
+            images = measured.images.mapIndexed { index, image ->
+                val dx = placeholderShift(input, layout, line, imageOffsets[index])
+                image.copy(rect = image.rect.translate(dx, 0f), drawRect = image.drawRect?.translate(dx, 0f))
+            },
+            boxes = measured.boxes.map { box ->
+                box.copy(rect = box.rect.translate(placeholderShift(input, layout, line, box.box.layoutOffset), 0f))
+            })
+    }
+
+    private fun placeholderShift(input: TextLayoutInput, final: TextLayoutResult, line: ReaderLine, offset: Int): Float {
+        val before = input.placeholders.indexOfFirst { it.start == offset }
+        val after = final.layoutInput.placeholders.indexOfFirst { it.start == offset - line.layoutStart }
+        return checkNotNull(final.placeholderRects[after]).left - checkNotNull(line.textLayout.placeholderRects[before]).left
     }
 
     private fun stretch(
-        text: AnnotatedString,
-        input: TextLayoutInput,
-        naturalWidth: Float,
-        targetWidth: Float,
-        gaps: List<Int>,
-    ): TextLayoutResult? {
-        val extra = targetWidth - naturalWidth
-        val spacing = extra / gaps.size
-        val first = measureLine(text.withGapSpacing(spacing, gaps, checkCancellation), input)
-        val growth = first.lineRect(0, 0f, checkCancellation).width - naturalWidth
-        if (growth <= 0f) return null
-        // 平台对字距跨度首尾的裁切不同，以真实 TLR 的增量换算，不补固定像素。
-        return measureLine(text.withGapSpacing(spacing * extra / growth, gaps, checkCancellation), input)
+        text: AnnotatedString, input: TextLayoutInput, naturalWidth: Float, extra: Float, gaps: List<Int>, mode: CssTextJustify,
+    ): TextLayoutResult {
+        val base = input.style.toSpanStyle()
+        // 零增量与采样使用完全相同的跨度和连字状态，避免跨越平台的正字距塑形分支。
+        val zero = measureLine(text.withGapSpacing(0f, gaps, base), input, mode)
+        val zeroWidth = zero.justifyBounds(checkCancellation).width
+        // 至少采样一单位字距，避免平台把极小字距视作零；斜率来自完整单行 TLR。
+        val spacing = maxOf(extra / gaps.size, 1f)
+        val sample = measureLine(text.withGapSpacing(spacing, gaps, base), input, mode)
+        val growth = sample.justifyBounds(checkCancellation).width - zeroWidth
+        if (growth <= 0f) return zero
+        val target = naturalWidth + extra
+        val corrected = spacing * (target - zeroWidth) / growth
+        return measureLine(text.withGapSpacing(corrected, gaps, base), input, mode)
     }
 
-    internal fun measureLine(text: AnnotatedString, input: TextLayoutInput): TextLayoutResult {
+    internal fun measureLine(text: AnnotatedString, input: TextLayoutInput, mode: CssTextJustify = CssTextJustify.Auto): TextLayoutResult {
         checkCancellation()
-        return measurer.measure(
-            // 原段的缩进和对齐已经由 line.rect.left 与最终 origin 持有。切片须从局部零点测量，
-            // 否则 intrinsic 宽度不含缩进却再次扣缩进，可截断末字并触发原生 Justify 二次拉伸。
+        val key = MeasureKey(text, input, mode)
+        layouts[key]?.let { return it }
+        val layout = measurer.measure(
             text = text, style = input.style.copy(textAlign = TextAlign.Left, textIndent = TextIndent.None),
-            overflow = TextOverflow.Visible, softWrap = false,
-            maxLines = 1, layoutDirection = input.layoutDirection, density = input.density, skipCache = true,
-        ).also { checkCancellation() }
-    }
-}
-
-private fun CssStyle.canJustifyCjk(): Boolean =
-    textAlign == CssTextAlign.Justify && direction == CssDirection.Ltr && !italic &&
-        writingMode == CssWritingMode.HorizontalTb && letterSpacing == 0f && wordSpacing == 0f &&
-        whiteSpace != CssWhiteSpace.Pre && whiteSpace != CssWhiteSpace.NoWrap
-
-private fun AnnotatedString.canJustifyCjk(base: SpanStyle, checkCancellation: () -> Unit): Boolean {
-    if (length < 2 || !text.all { checkCancellation(); it.isSimpleCjk() || it in ' '..'~' } ||
-        text.none { checkCancellation(); it.isSimpleHan() }) return false
-    val style = spanStyles.firstOrNull()?.item ?: return false
-    val metrics = base.merge(style).justificationMetrics()
-    return spanStyles.all {
+            placeholders = input.placeholders, overflow = TextOverflow.Visible, softWrap = false,
+            maxLines = 1, layoutDirection = input.layoutDirection, density = input.density,
+            fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
+        )
         checkCancellation()
-        val span = it.item
-        span.baselineShift == null && span.textGeometricTransform == null && span.fontStyle != FontStyle.Italic &&
-            (span.letterSpacing == 0.sp || span.letterSpacing == TextUnit.Unspecified) &&
-            base.merge(span).justificationMetrics() == metrics
+        if (layouts.size >= 32) layouts.remove(layouts.keys.first())
+        layouts[key] = layout
+        return layout
+    }
+
+    private fun AnnotatedString.withGapSpacing(spacing: Float, gaps: List<Int>, base: SpanStyle): AnnotatedString {
+        val builder = AnnotatedString.Builder(this)
+        for (offset in gaps) {
+            checkCancellation()
+            var style = base
+            for (range in spanStyles) if (offset >= range.start && offset < range.end) style = style.merge(range.item)
+            val fontSize = if (style.fontSize.isEm) style.fontSize.value * base.fontSize.value else style.fontSize.value
+            val current = when {
+                style.letterSpacing.isSp -> style.letterSpacing.value
+                style.letterSpacing.isEm -> style.letterSpacing.value * fontSize
+                else -> 0f
+            }
+            val end = offset + if (text.justifyCodePointAt(offset) > 0xffff) 2 else 1
+            // 正字距会关闭这些连字；显式固定后，校正为负时也不会重新合并而改变宽度常量。
+            val features = listOfNotNull(style.fontFeatureSettings, "liga 0, clig 0").joinToString(", ")
+            builder.addStyle(SpanStyle(letterSpacing = (current + spacing).sp, fontFeatureSettings = features), offset, end)
+        }
+        return builder.toAnnotatedString()
     }
 }
 
-private fun SpanStyle.justificationMetrics(): SpanStyle = copy(color = Color.Unspecified, textDecoration = null, fontFamily = null)
+private fun TextLayoutInput.copyForJustification(placeholders: List<AnnotatedString.Range<androidx.compose.ui.text.Placeholder>>) =
+    TextLayoutInput(text, style, placeholders, maxLines, softWrap, overflow, density, layoutDirection, fontFamilyResolver, constraints)
 
-private fun Char.isSimpleCjk(): Boolean =
-    isSimpleHan() || this == '\u3000' || this in "、。，．；：？！「」『』（）〔〕【】《》〈〉"
-
-private fun Char.isSimpleHan(): Boolean = this in '\u3400'..'\u4dbf' || this in '\u4e00'..'\u9fff'
-
-/** 冻结 auto 规则把 ASCII 标点也视作连续词的一部分，空格仍提供可拉伸边界。 */
-private fun Char.isAsciiWordPart(): Boolean = this in '!'..'~'
-
-private fun AnnotatedString.withGapSpacing(spacing: Float, gaps: List<Int>, checkCancellation: () -> Unit): AnnotatedString {
-    val builder = AnnotatedString.Builder(this)
-    // 当前快路径每个字符都是完整 BMP 字簇；仅在允许的边界左侧加字距，词内及末字之后不加。
-    for (offset in gaps) {
-        checkCancellation()
-        builder.addStyle(SpanStyle(letterSpacing = spacing.sp), offset, offset + 1)
-    }
-    return builder.toAnnotatedString()
-}
+private fun TextLayoutResult.justifyBounds(checkCancellation: () -> Unit) =
+    lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
 
 private fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, checkCancellation: () -> Unit): ReaderLine {
     val start = layoutStart
+    val bounds = layout.justifyBounds(checkCancellation)
     return copy(
-        rect = layout.lineRect(0, origin.x, checkCancellation), baseline = layout.firstBaseline,
+        rect = rect.copy(left = bounds.left + origin.x, right = bounds.right + origin.x),
         layoutStart = 0, layoutEnd = layoutEnd - start, textLayout = layout, layoutOrigin = origin,
         sourceRuns = sourceRuns.map { run ->
             checkCancellation()
-            run.copy(
-                layoutStart = run.layoutStart - start, layoutEnd = run.layoutEnd - start,
-                aliases = run.aliases.map { checkCancellation(); it.copy(layoutOffset = it.layoutOffset - start) },
-            )
+            run.copy(layoutStart = run.layoutStart - start, layoutEnd = run.layoutEnd - start,
+                aliases = run.aliases.map { checkCancellation(); it.copy(layoutOffset = it.layoutOffset - start) })
         },
         sourceMarkers = sourceMarkers.map { checkCancellation(); it.copy(layoutOffset = it.layoutOffset - start) },
         emphasisRuns = emphasisRuns.mapNotNull { range ->

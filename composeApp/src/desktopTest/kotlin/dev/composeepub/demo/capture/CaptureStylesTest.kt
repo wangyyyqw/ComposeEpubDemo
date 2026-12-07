@@ -133,7 +133,7 @@ class CaptureStylesTest {
             "p {margin-left:10%;padding-left:calc(2% + 1px);text-decoration:underline}", "ABC") { data, _ ->
             val line = data.records("pages").single().records("lines").single()
             val style = line["style"] as Map<*, *>
-            assertNull(style["textJustify"])
+            assertEquals("auto", style["textJustify"])
             assertNull((style["margin"] as List<*>)[0])
             assertNull((style["padding"] as List<*>)[0])
             assertEquals("underline", style["textDecoration"])
@@ -141,8 +141,21 @@ class CaptureStylesTest {
             assertTrue(line.records("layoutSpans").any { (it["style"] as Map<*, *>)["baselineShiftMultiplier"] != null })
             val limitations = data["unsupportedStyleFields"] as List<*>
             assertTrue(limitations.any { it.toString().contains("baselineShift") })
-            assertTrue(limitations.any { it.toString().contains("textJustify") })
+            assertTrue(limitations.none { it.toString().contains("textJustify") })
             assertTrue(limitations.any { it.toString().contains("包含块") })
+        }
+    }
+
+    @Test
+    fun `采集从正式计算值投影全部textJustify模式`() {
+        for ((mode, expected) in listOf("auto" to "auto", "normal" to "auto", "none" to "auto",
+            "inter-word" to "interWord", "inter-character" to "interCharacter", "distribute" to "distribute", "justify-all" to "justifyAll")) {
+            render("<p>山川海河暮云归鸟</p>", "p{text-align:justify;text-justify:$mode}", "山川海河暮云归鸟") { data, _ ->
+                val styles = data.records("pages").flatMap { it.records("lines") }.map { it["style"] as Map<*, *> }
+                assertTrue(styles.isNotEmpty())
+                assertTrue(styles.all { it["textJustify"] == expected })
+                assertTrue((data["unsupportedStyleFields"] as List<*>).none { it.toString().contains("textJustify") })
+            }
         }
     }
 

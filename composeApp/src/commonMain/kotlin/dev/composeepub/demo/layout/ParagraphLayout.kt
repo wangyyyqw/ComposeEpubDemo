@@ -65,6 +65,7 @@ internal class ParagraphLayout(
             textCombineUpright = css.textCombineUpright,
             emphasis = emphasis(css, paint, family(css)),
             wordSpacing = css.wordSpacing,
+            hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
         )
     }
 
@@ -132,7 +133,7 @@ internal class ParagraphLayout(
         val (measured, metrics) = measuredLines(paragraph, css, box)
         val original = center(measured, css, box)
         checkCancellation()
-        val justified = justification.apply(original, css, box.width, paragraph.rubies)
+        val justified = justification.apply(original, css, box.width, paragraph)
         checkCancellation()
         return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
     }
@@ -173,7 +174,7 @@ internal class ParagraphLayout(
             textIndent = 0f,
             textIndentLength = dev.composeepub.demo.css.CssLength(0f),
         )
-        return measuredLines(sliced, adjusted, box).first
+        return measure(sliced, adjusted, box)
     }
 
     /**
@@ -222,15 +223,15 @@ internal class ParagraphLayout(
         val capWidth = capLayout.size.width.toFloat().coerceAtLeast(1f)
         val gap = css.fontSize * 0.25f
         val reducedWidth = (box.width - capWidth - gap).coerceAtLeast(1f)
-        val narrow = measuredLines(body, css, box.copy(width = reducedWidth)).first
+        val narrow = measure(body, css, box.copy(width = reducedWidth))
         val firstLines = if (narrow.size <= lines) narrow else narrow.take(lines)
-        val prefixEnd = firstLines.lastOrNull()?.line?.layoutEnd ?: 0
+        val prefixEnd = firstLines.lastOrNull()?.flowEnd ?: 0
         val rest = if (prefixEnd < body.text.length) {
-            measuredLines(
+            measure(
                 body.slice(prefixEnd, body.text.length),
                 css.copy(textIndent = 0f, textIndentLength = dev.composeepub.demo.css.CssLength(0f)),
                 box,
-            ).first
+            )
         } else {
             emptyList()
         }
@@ -391,6 +392,9 @@ internal data class MeasuredLine(
     val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
     val rubies: List<MeasuredRuby> = emptyList(),
     val boxes: List<MeasuredInlineBox> = emptyList(),
+    /** 原段布局边界，最终 TLR 切片归零后仍供续片推进与首字下沉消费。 */
+    val flowStart: Int = line.layoutStart,
+    val flowEnd: Int = line.layoutEnd,
 )
 
 private class LineSources(
@@ -581,7 +585,7 @@ private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
 internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: () -> Unit = {}): Rect =
     lineRect(index, x, checkCancellation, trimWhitespace = false, usePlaceholders = false)
 
-private fun TextLayoutResult.lineRect(
+internal fun TextLayoutResult.lineRect(
     index: Int,
     x: Float,
     checkCancellation: () -> Unit,

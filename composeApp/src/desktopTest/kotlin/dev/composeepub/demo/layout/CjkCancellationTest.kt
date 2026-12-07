@@ -24,17 +24,17 @@ class CjkCancellationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun `同段多行重测在部分工作后取消且未取消结果严格等值`() = withFixture(2048, 240.6f) { css, lines, _ ->
+    fun `同段多行重测在部分工作后取消且未取消结果严格等值`() = withFixture(2048, 240.6f) { css, lines, paragraph ->
         assertTrue(lines.size > 20)
-        assertCancellable(css, lines, 240.6f)
+        assertCancellable(css, lines, 240.6f, paragraph)
     }
 
     @Test
-    fun `长行与大量ruby屏障的间隙检查可在内部取消`() = withFixture(512, 4096.6f) { css, lines, inline ->
+    fun `长行与大量ruby屏障的间隙检查可在内部取消`() = withFixture(512, 4096.6f) { css, lines, paragraph ->
         assertTrue(lines.first().line.layoutEnd - lines.first().line.layoutStart > 128)
-        val style = RubyStyle(inline, css.rubyPosition, css.rubyAlign, css.direction)
+        val style = RubyStyle(paragraph.styles.first().item, css.rubyPosition, css.rubyAlign, css.direction)
         val rubies = (0 until 512 step 2).map { InlineRuby(it, it + 1, "shan", style) }
-        assertCancellable(css, lines, 4096.6f, rubies)
+        assertCancellable(css, lines, 4096.6f, paragraph.copy(rubies = rubies))
     }
 
     @Test
@@ -60,10 +60,10 @@ class CjkCancellationTest {
         }
     }
 
-    private fun assertCancellable(css: CssStyle, lines: List<MeasuredLine>, width: Float, rubies: List<InlineRuby> = emptyList()) {
-        val expected = CjkJustification(measurer).apply(lines, css, width, rubies)
+    private fun assertCancellable(css: CssStyle, lines: List<MeasuredLine>, width: Float, paragraph: InlineParagraph) {
+        val expected = CjkJustification(measurer).apply(lines, css, width, paragraph)
         var completeWork = 0
-        val complete = CjkJustification(measurer, { completeWork++ }).apply(lines, css, width, rubies)
+        val complete = CjkJustification(measurer, { completeWork++ }).apply(lines, css, width, paragraph)
         assertTrue(completeWork > lines.sumOf { it.line.layoutEnd - it.line.layoutStart })
         assertEquals(expected.map(::snapshot), complete.map(::snapshot))
         for (fraction in listOf(0.25, 0.5, 0.75)) {
@@ -72,7 +72,7 @@ class CjkCancellationTest {
             val actual = assertFailsWith<CancellationException> {
                 CjkJustification(measurer, {
                     if (++partialWork >= completeWork * fraction) throw cancellation
-                }).apply(lines, css, width, rubies)
+                }).apply(lines, css, width, paragraph)
             }
             assertSame(cancellation, actual)
             assertTrue(partialWork in 1 until completeWork)
@@ -88,7 +88,7 @@ class CjkCancellationTest {
             (line.layoutStart until line.layoutEnd).map(line.textLayout::getBoundingBox))
     }
 
-    private fun withFixture(length: Int, width: Float, test: (CssStyle, List<MeasuredLine>, InlineStyle) -> Unit) {
+    private fun withFixture(length: Int, width: Float, test: (CssStyle, List<MeasuredLine>, InlineParagraph) -> Unit) {
         withEpubBook(progressBookEntries(listOf("<p>${"山".repeat(length)}</p>"), baseCss)) { book ->
             val chapter = book.loadChapter(0)
             val p = checkNotNull(styleChapter(chapter).paragraph())
@@ -97,9 +97,10 @@ class CjkCancellationTest {
             val inline = paragraphs.span(p.style, null)
             val content = InlineContent(0)
             content.addText(source.text, inline, p.style.whiteSpace, source.sourcePath)
-            val lines = paragraphs.measure(content.finish(), p.style, FlowBox(0f, width, 200f, false))
+            val paragraph = content.finish()
+            val lines = paragraphs.measure(paragraph, p.style, FlowBox(0f, width, 200f, false))
             assertTrue(lines.size > 1)
-            test(p.style.copy(textAlign = CssTextAlign.Justify), lines, inline)
+            test(p.style.copy(textAlign = CssTextAlign.Justify), lines, paragraph)
         }
     }
 

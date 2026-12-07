@@ -185,6 +185,7 @@ internal class CssReaderScope(
 
     private fun canJustify(flow: InlineFlow): Boolean = (tag == "p" || tag == "div") &&
         !alignmentSpecified && !proseExcluded && !flow.hasBlock && !flow.hasBreak &&
+        !css.hasAuthoredProseSpacing && !flow.hasAuthoredSpacing &&
         css.whiteSpace == CssWhiteSpace.Normal && css.writingMode == CssWritingMode.HorizontalTb &&
         css.direction == CssDirection.Ltr
 }
@@ -240,6 +241,8 @@ private class InlineFlow {
         private set
     var hasBlock = false
         private set
+    var hasAuthoredSpacing = false
+        private set
 
     fun append(nodes: List<StyledNode>, whiteSpace: CssWhiteSpace, checkCancellation: () -> Unit): Unit {
         for (node in nodes) {
@@ -259,7 +262,10 @@ private class InlineFlow {
                     node.tag in setOf("rt", "rtc", "rp") -> Unit
                     node.style.display !in INLINE_DISPLAYS -> hasBlock = true
                     node.tag in REPLACED_TAGS -> hasImage = true
-                    else -> append(node.children, node.style.whiteSpace, checkCancellation)
+                    else -> {
+                        hasAuthoredSpacing = hasAuthoredSpacing || node.style.hasAuthoredProseSpacing
+                        append(node.children, node.style.whiteSpace, checkCancellation)
+                    }
                 }
             }
         }

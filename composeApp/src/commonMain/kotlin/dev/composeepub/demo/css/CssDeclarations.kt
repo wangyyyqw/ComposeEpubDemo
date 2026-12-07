@@ -149,6 +149,15 @@ private fun expandPlainDeclaration(
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
     if (longhand != null) {
+        // 冻结 text-justify 的 revert 是非法赢家，回父计算值，不回 UA。
+        if (longhand == TextJustify) {
+            val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextJustify(lower)
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
+        if (longhand == TextAlignLast) {
+            val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: CssTextAlignLastValue(cssTextAlign(lower))
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         // 冻结宽高比只接受 inherit/initial/unset，revert 仍作为无效声明丢弃。
         if (longhand == AspectRatio && keyword == CssKeyword.Revert) return emptyList()
         if (longhand == BoxDecorationBreak || longhand == WebkitBoxDecorationBreak) {
@@ -291,6 +300,8 @@ private fun parseLonghand(
     FontFamily -> cssFontFamilies(value)
     LetterSpacing, WordSpacing -> parseSpacing(lower)
     TextIndent -> cssMeasure(lower)
+    TextJustify -> cssTextJustify(lower)
+    TextAlignLast -> CssTextAlignLastValue(cssTextAlign(lower))
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     Position -> cssPosition(lower)

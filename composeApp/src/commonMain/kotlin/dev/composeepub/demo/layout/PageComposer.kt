@@ -318,7 +318,7 @@ internal class PageComposer(
         var probeIndex = 0
         while (start < textLength) {
             checkCancellation()
-            while (probeIndex < paragraph.lines.lastIndex && start >= paragraph.lines[probeIndex].line.layoutEnd) {
+            while (probeIndex < paragraph.lines.lastIndex && start >= paragraph.lines[probeIndex].flowEnd) {
                 probeIndex++
             }
             val probe = paragraph.lines.getOrNull(probeIndex) ?: paragraph.lines.last()
@@ -360,13 +360,13 @@ internal class PageComposer(
             var consumed = 0
             for ((index, current) in take.withIndex()) {
                 checkCancellation()
-                val end = start + current.line.layoutEnd
+                val end = start + current.flowEnd
                 line(
                     current, paragraph.box.left + left,
                     if (end >= textLength && index == take.lastIndex) endings else emptyList(),
                 )
-                if (current.line.layoutEnd <= 0) break
-                consumed += current.line.layoutEnd
+                if (current.flowEnd <= 0) break
+                consumed = current.flowEnd
             }
             if (consumed <= 0) break
             start += consumed

@@ -209,7 +209,7 @@ class CjkJustificationTest {
     }
 
     @Test
-    fun `代理对不支持脚本及复杂跨度保留原生排版`() {
+    fun `代理对各脚本及复杂跨度使用最终单行排版并保留来源`() {
         val cases = listOf(
             listOf(EpubText("山😀$prose$prose")),
             listOf(EpubText("山䷀$prose$prose")),
@@ -221,13 +221,16 @@ class CjkJustificationTest {
         for (content in cases) {
             val chapter = chapter("", *content.toTypedArray())
             val page = pages(chapter).single()
+            val reference = pages(chapter("text-align:left", *content.toTypedArray())).single()
             val first = page.lines.first()
             val text = content.joinToString("") { if (it is EpubText) it.text else "的雾" }
-            assertEquals(text, first.textLayout.layoutInput.text.text)
-            assertTrue(first.textLayout.lineCount > 1)
+            val old = reference.lines.first()
+            assertEquals(old.textLayout.layoutInput.text.text.substring(old.layoutStart, old.layoutEnd), first.textLayout.layoutInput.text.text)
+            assertEquals(1, first.textLayout.lineCount)
             assertFinalLayout(page, first)
             assertEquals(text, page.sourceText)
             assertNotNull(first.firstCfi)
+            assertUnchangedSource(listOf(reference), listOf(page), text)
         }
         val emojiChapter = chapter("", EpubText("山😀$prose$prose"))
         val emojiPage = pages(emojiChapter).single()
@@ -237,12 +240,14 @@ class CjkJustificationTest {
     }
 
     @Test
-    fun `RTL和作者字距不进入新增CJK快路径`() {
+    fun `RTL作者字距及斜体由正式单行测量消费且保留原断点`() {
         for (css in listOf("direction: rtl", "letter-spacing: 1px", "font-style: italic")) {
             val page = pages(chapter(css, EpubText(prose.repeat(2)))).single()
             val layout = page.lines.first().textLayout
-            assertTrue(layout.lineCount > 1)
-            page.lines.forEach { assertSame(layout, it.textLayout) }
+            assertEquals(1, layout.lineCount)
+            val reference = pages(chapter("$css;text-align:left", EpubText(prose.repeat(2)))).single()
+            assertUnchangedSource(listOf(reference), listOf(page), prose.repeat(2))
+            page.lines.forEach { assertFinalLayout(page, it) }
         }
     }
 

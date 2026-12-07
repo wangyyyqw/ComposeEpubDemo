@@ -116,7 +116,6 @@ internal class CaptureStyles(
         val plan = if (families != null && weight != null && fontStyle != null) fontVariant(families, weight, fontStyle) else null
         if (css == null) unsupported += "style：部分行或生成文本缺少唯一的正式样式节点，CSS字段为空"
         if (plan == null) unsupported += "style.fontFamily/fontFallback：未取得该请求变体的真实lease记录"
-        unsupported += "style.textJustify：生产CssStyle尚未建模，无法恢复"
         if (!span.color.isSpecified) unsupported += "style.colorArgb：TLR无统一基础颜色，不能用首个子跨度冒充"
         return mapOf(
             "fontFamilies" to families, "fontSize" to css?.fontSize, "usedFontSize" to size,
@@ -124,7 +123,8 @@ internal class CaptureStyles(
             // 此处是本次真实请求链，不宣称该族提供了实际glyph。
             "fontFamily" to plan?.requested?.firstOrNull(), "fontFallback" to plan?.requested?.drop(1),
             "lineHeight" to css?.lineHeight, "direction" to css?.direction?.name?.lowercase(),
-            "writingMode" to writingMode, "textAlign" to css?.textAlign?.name?.lowercase(), "textJustify" to null,
+            "writingMode" to writingMode, "textAlign" to css?.textAlign?.name?.lowercase(),
+            "textJustify" to css?.textJustify?.name?.replaceFirstChar(Char::lowercaseChar),
             "textIndent" to css?.textIndentLength?.pixels("textIndent"),
             "whiteSpace" to css?.whiteSpace?.let { if (it == CssWhiteSpace.NoWrap) "nowrap" else it.name.replaceFirstChar(Char::lowercaseChar) },
             "letterSpacing" to (css?.letterSpacing ?: span.letterSpacing.cssPx()), "wordSpacing" to css?.wordSpacing,

@@ -9,6 +9,7 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceAlias
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ReaderVerticalGlyph
+import dev.composeepub.demo.layout.justifyGraphemeBoundaries
 
 /** 页内命中对应的章节 UTF-16 偏移、原文节点和实际绘制区域。 */
 data class ReaderPageHit(
@@ -146,6 +147,9 @@ private data class SourceGlyph(
 
 private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph> = sequence {
     val text = textLayout.layoutInput.text.text
+    val clusters = if (writingMode == CssWritingMode.HorizontalTb) {
+        justifyGraphemeBoundaries(text.substring(layoutStart, layoutEnd), {}).map { it + layoutStart }
+    } else null
     var verticalIndex = 0
     for (run in sourceRuns) {
         val first = maxOf(start, run.firstOffset)
@@ -154,7 +158,9 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
 
         val layoutEnd = run.layoutStart + last - run.firstOffset
         var layoutOffset = run.layoutStart + first - run.firstOffset
-        if (layoutOffset > run.layoutStart && text[layoutOffset].isLowSurrogate()) layoutOffset--
+        if (clusters != null) {
+            layoutOffset = maxOf(run.layoutStart, clusters.last { it <= layoutOffset })
+        } else if (layoutOffset > run.layoutStart && text[layoutOffset].isLowSurrogate()) layoutOffset--
         while (layoutOffset < layoutEnd) {
             val delta = layoutOffset - run.layoutStart
             val point = DocumentPoint(run.domPath, run.domStart + delta)
@@ -167,7 +173,7 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
             }.intersect(rect)
             val surrogatePair = text[layoutOffset].isHighSurrogate() &&
                 text.getOrNull(layoutOffset + 1)?.isLowSurrogate() == true
-            layoutOffset += if (surrogatePair) 2 else 1
+            layoutOffset = clusters?.first { it > layoutOffset } ?: (layoutOffset + if (surrogatePair) 2 else 1)
             // 多个原始空白折成一个显示空格时，整个原始区间都指向该字形。
             val domEnd = if (layoutOffset >= run.layoutEnd) run.domEnd else run.domStart + layoutOffset - run.layoutStart
             if (!bounds.isEmpty) yield(SourceGlyph(

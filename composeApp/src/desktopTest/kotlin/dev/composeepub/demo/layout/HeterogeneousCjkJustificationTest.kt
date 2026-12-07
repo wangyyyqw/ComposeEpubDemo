@@ -103,7 +103,7 @@ class HeterogeneousCjkJustificationTest {
     }
 
     @Test
-    fun `复杂字符和非同量级字体跨度保持原排除路径`() {
+    fun `复杂字符和非同量级字体跨度使用真实单行布局且保留来源度量`() {
         val cases = listOf(
             listOf(span("color:red", "山😀"), EpubText(prose.repeat(2))),
             listOf(span("color:red", "山e\u0301"), EpubText(prose.repeat(2))),
@@ -112,8 +112,11 @@ class HeterogeneousCjkJustificationTest {
             listOf(span("font-weight:bold", "山间"), EpubText(prose.repeat(2))),
         )
         for (content in cases) {
-            val line = pages(chapter("", content)).first().lines.first()
-            assertTrue(line.textLayout.lineCount > 1)
+            val source = chapter("", content)
+            val actual = pages(source)
+            assertEquals(1, actual.first().lines.first().textLayout.lineCount)
+            assertSource(pages(chapter("text-align:left", content)), actual)
+            assertGeometry(actual, source)
         }
     }
 
@@ -167,7 +170,9 @@ class HeterogeneousCjkJustificationTest {
             assertTrue(page.textSlices.any { it.layout === line.textLayout && it.origin == line.layoutOrigin })
             val row = line.textLayout.getLineForOffset(line.layoutStart)
             assertEquals(line.baseline, line.textLayout.getLineBaseline(row) + line.layoutOrigin.y, .001f)
+            val clusters = justifyGraphemeBoundaries(display(line), {}).map { it + line.layoutStart }
             for (run in line.sourceRuns) for (offset in run.layoutStart until run.layoutEnd) {
+                if (offset !in clusters) continue
                 val source = run.firstOffset + offset - run.layoutStart
                 val bounds = line.textLayout.getBoundingBox(offset).translate(line.layoutOrigin).intersect(line.rect)
                     .intersect(Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat()))

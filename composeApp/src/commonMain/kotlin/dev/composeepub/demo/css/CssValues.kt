@@ -34,9 +34,23 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BorderImage,
     BreakBefore, BreakAfter, BreakInside, Content, BoxDecorationBreak, WebkitBoxDecorationBreak,
     AspectRatio,
+    TextJustify(true), TextAlignLast(true),
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+/** 非法值作为真实赢家保留，到计算期回父值，不能恢复低优先级声明。 */
+internal data class CssTextJustifyValue(val mode: CssTextJustify?)
+internal data class CssTextAlignLastValue(val align: CssTextAlign?)
+
+internal fun cssTextJustify(value: String): CssTextJustifyValue = CssTextJustifyValue(when (value.trim().lowercase()) {
+    "auto", "normal" -> CssTextJustify.Auto
+    "inter-word" -> CssTextJustify.InterWord
+    "inter-character" -> CssTextJustify.InterCharacter
+    "distribute" -> CssTextJustify.Distribute
+    "justify-all" -> CssTextJustify.JustifyAll
+    else -> null
+})
 
 internal data class CssListType(val type: CssListStyleType, val text: String? = null)
 

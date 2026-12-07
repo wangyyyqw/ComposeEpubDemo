@@ -131,6 +131,13 @@ data class CssStyle(
     val aspectRatio: Float? = null,
     /** 本块可整块容纳时，与后继块首行一起避开页底。 */
     val breakAfterAvoid: Boolean = false,
+    val textJustify: CssTextJustify = CssTextJustify.Auto,
+    /** null 表示未声明；冻结显式 auto 解析为 Start。 */
+    val textAlignLast: CssTextAlign? = null,
+    /** 本元素的非 UA 显式赢家；inherit/unset 不算局部显式值。 */
+    val hasExplicitTextJustify: Boolean = false,
+    /** 祖先或本元素的作者字词距/两端对齐声明，供普通正文自动补距屏蔽。 */
+    val hasAuthoredProseSpacing: Boolean = false,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
@@ -147,6 +154,8 @@ enum class CssDisplay {
 }
 
 enum class CssTextAlign { Start, End, Left, Right, Center, Justify }
+
+enum class CssTextJustify { Auto, InterWord, InterCharacter, Distribute, JustifyAll }
 
 enum class CssPosition { Static, Relative, Absolute, Fixed, Sticky }
 
