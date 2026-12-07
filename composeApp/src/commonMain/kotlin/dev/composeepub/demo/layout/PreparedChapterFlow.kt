@@ -20,7 +20,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
-    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f),
+    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f),
 }
 
 /** 只估算调用期准备队列持有的引用及共享布局/位图，不是 RSS 或内存硬上限。 */
@@ -222,7 +222,12 @@ internal class PreparedChapterFlow(
     initialOffset: Int = 0,
 ) {
     private val preflight = inspectFlow(root, checkCancellation)
-    private var policy = if (preflight.mayClone) ChapterFitPolicy.Pending else ChapterFitPolicy.NormalTolerance2
+    // 冻结浮动分页整章按完整行盒判定页底，清除浮动后也不使用普通章节的两像素余量。
+    private var policy = when {
+        root.hasFloatFlow(checkCancellation) -> ChapterFitPolicy.FloatStrict0
+        preflight.mayClone -> ChapterFitPolicy.Pending
+        else -> ChapterFitPolicy.NormalTolerance2
+    }
     private val pending = ArrayDeque<PreparedEvent>()
     private val captures = mutableListOf<MutableList<PreparedEvent>>()
     private val boxes = mutableListOf<PreparedBox>()
