@@ -47,6 +47,13 @@ internal class ParagraphLayout(
     private val fontFamilyFor: (List<String>) -> FontFamily?,
     private val checkCancellation: () -> Unit = {},
 ) {
+    private var runFonts: FontRunResolver? = null
+
+    constructor(measurer: TextMeasurer, cfi: ChapterCfiIndex, fontFamilyFor: (List<String>) -> FontFamily?,
+        checkCancellation: () -> Unit, projectRuns: Boolean) : this(measurer, cfi, fontFamilyFor, checkCancellation) {
+        if (projectRuns) runFonts = (fontFamilyFor as? FontRunResolver)?.takeIf { it.supportsFontRuns }
+    }
+
     private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
     private val justification = CjkJustification(measurer, checkCancellation)
@@ -127,6 +134,41 @@ internal class ParagraphLayout(
 
     private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
         fontFamilyFor(css.fontFamilies) ?: css.fontFamilies.composeFamily()
+    }
+
+    /** 按每个行内 owner 的完整族表选覆盖，只在最终文本上投影单族。 */
+    private fun projectedText(text: AnnotatedString, css: CssStyle): AnnotatedString {
+        val resolver = runFonts ?: return text
+        val base = family(css)
+        val builder = AnnotatedString.Builder(text)
+        val cuts = (listOf(0, text.length) + text.spanStyles.flatMap { listOf(it.start, it.end) }).distinct().sorted()
+        for ((start, end) in cuts.zipWithNext()) {
+            checkCancellation()
+            val owner = text.spanStyles.lastOrNull { it.start <= start && it.end >= end }?.item
+            val faces = resolver.facesFor(owner?.fontFamily ?: base, owner?.fontWeight ?: FontWeight(css.fontWeight),
+                owner?.fontStyle ?: if (css.italic) FontStyle.Italic else FontStyle.Normal)
+            val local = text.text.substring(start, end)
+            var offset = 0
+            var runStart = 0
+            var previous: FontRunFace? = null
+            fun add(until: Int, face: FontRunFace?) {
+                if (face !== previous) {
+                    previous?.let { builder.addStyle(SpanStyle(fontFamily = it.family()), start + runStart, start + offset) }
+                    runStart = offset
+                    previous = face
+                }
+                offset = until
+            }
+            for (clusterEnd in resolver.clusterEnds(local)) {
+                val points = local.fontCodePoints(offset, clusterEnd)
+                val face = faces.firstOrNull { candidate -> points.all(candidate.covers) }
+                if (face != null || points.size == 1) add(clusterEnd, face) else {
+                    for (point in points) add(offset + if (point > 0xFFFF) 2 else 1, faces.firstOrNull { it.covers(point) })
+                }
+            }
+            previous?.let { builder.addStyle(SpanStyle(fontFamily = it.family()), start + runStart, end) }
+        }
+        return builder.toAnnotatedString()
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
@@ -219,7 +261,7 @@ internal class ParagraphLayout(
         capBuilder.addStyle(capStyle, 0, capText.length)
         style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
         val capLayout = measurer.measure(
-            text = capBuilder.toAnnotatedString(),
+            text = projectedText(capBuilder.toAnnotatedString(), css),
             style = css.toTextStyle(box.width, family(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
@@ -276,7 +318,7 @@ internal class ParagraphLayout(
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
     fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
         val family = family(css)
-        val text = paragraph.text.relativeFontSizes(css.fontSize)
+        val text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize)
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
         val natural = measurer.measure(
             text = text,
@@ -298,7 +340,7 @@ internal class ParagraphLayout(
         }
         val minimumText = paragraph.minContentText(checkCancellation)
         val minimum = measurer.measure(
-            text = minimumText.text.relativeFontSizes(css.fontSize),
+            text = projectedText(minimumText.text, css).relativeFontSizes(css.fontSize),
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
@@ -322,9 +364,12 @@ internal class ParagraphLayout(
         return IntrinsicWidths(ceil(minimumWidth), maximum)
     }
 
-    fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox) = MeasuredVerticalParagraph(
-        paragraph, css, box, VerticalParagraphLayout(measurer, checkCancellation),
-    ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
+    fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
+        val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
+        return MeasuredVerticalParagraph(
+            projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
+        ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
+    }
 
     private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null): Pair<List<MeasuredLine>, TextLineMetrics> {
         val result = layout(paragraph, css, box.width, nativeWidth)
@@ -364,7 +409,7 @@ internal class ParagraphLayout(
         val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
         checkCancellation()
         val result = measurer.measure(
-            text = paragraph.text.relativeFontSizes(css.fontSize),
+            text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize),
             style = css.toTextStyle(width, family(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
@@ -385,6 +430,16 @@ internal class ParagraphLayout(
 }
 
 internal data class IntrinsicWidths(val minimum: Float, val maximum: Float)
+
+private fun String.fontCodePoints(start: Int, end: Int): List<Int> = buildList {
+    var offset = start
+    while (offset < end) {
+        val first = this@fontCodePoints[offset++]
+        add(if (first.isHighSurrogate() && offset < end && this@fontCodePoints[offset].isLowSurrogate()) {
+            0x10000 + ((first.code - 0xD800) shl 10) + (this@fontCodePoints[offset++].code - 0xDC00)
+        } else first.code)
+    }
+}
 
 internal data class DropCapLayout(
     val cap: MeasuredLine,

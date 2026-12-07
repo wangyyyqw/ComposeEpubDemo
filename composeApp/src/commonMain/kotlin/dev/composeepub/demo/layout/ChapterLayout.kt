@@ -207,7 +207,8 @@ internal fun paginateChapterWithImageMetadata(
     var failure: Throwable? = null
     try {
         ChapterFlow(
-            chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation), images,
+            chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation,
+                projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
         )

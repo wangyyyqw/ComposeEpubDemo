@@ -20,6 +20,7 @@ import androidx.compose.ui.text.platform.PlatformFont
 import androidx.compose.ui.text.platform.SystemFont
 import dev.composeepub.demo.layout.composeFamily
 import org.jetbrains.skia.Data
+import org.jetbrains.skia.BreakIterator
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
@@ -27,7 +28,14 @@ import org.jetbrains.skia.FontWidth
 /** 组链与排版必须共用同一 Skia 字体集合，避免别名落回另一个 resolver 的系统字体。 */
 internal fun desktopReaderFontPlatform(applicationFonts: ApplicationFontSupply? = null): ReaderFontPlatform {
     val backend = DesktopBookFontBackend()
-    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont)
+    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont).also {
+        it.fontRunClusters = { text ->
+            BreakIterator.makeCharacterInstance().use { iterator ->
+                iterator.setText(text)
+                buildList { var end = iterator.next(); while (end != BreakIterator.DONE) { add(end); end = iterator.next() } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -56,10 +64,13 @@ private class DesktopBookFontBackend {
 
     fun loadFont(request: BookFontRequest): LoadedBookFont {
         // 拒绝 Compose 将损坏文件伪装成系统字体；公共冻结路径保留已选来源并终止该 src。
-        Data.makeFromBytes(request.bytes).use { data ->
-            checkNotNull(FontMgr.default.makeFromData(data)) { "Skia 无法解码书内字体" }.close()
+        val typeface = Data.makeFromBytes(request.bytes).use { data ->
+            checkNotNull(FontMgr.default.makeFromData(data)) { "Skia 无法解码书内字体" }
         }
-        return request.inMemory(::Font)
+        val loaded = request.inMemory(::Font)
+        return LoadedBookFont(loaded.font) { loaded.release(); typeface.close() }.also {
+            it.covers = { point -> typeface.getUTF32Glyph(point).toInt() != 0 }
+        }
     }
 
     fun systemFont(name: String, weight: FontWeight, style: FontStyle): ResolvedBookSystemFont? {
