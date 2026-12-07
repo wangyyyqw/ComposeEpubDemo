@@ -93,6 +93,8 @@ internal class PageComposer(
     private val backgroundImageFor: (CssStyle) -> ReaderBackgroundImage? = { null },
     private val borderImageFor: (CssStyle) -> ReaderBorderImage? = { null },
     private val preserveScrollViewport: Boolean = false,
+    /** 浮动章节自然换页保留待消费段距，独立于整章文字裁边开关。 */
+    private val preservePageStartMargin: Boolean = trimTextEdges,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -1169,7 +1171,7 @@ internal class PageComposer(
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
         if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom + trailing > height + fitPolicy.tolerance) {
             writePage()
-            if (!trimTextEdges) clearMargin()
+            if (!preservePageStartMargin) clearMargin()
             trailing = tailExtent(box.height, endings) + cloneBottom(endings)
         }
         advanceLeading()

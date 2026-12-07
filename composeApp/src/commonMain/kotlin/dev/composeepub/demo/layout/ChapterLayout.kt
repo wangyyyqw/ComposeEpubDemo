@@ -187,14 +187,16 @@ internal fun paginateChapterWithImageMetadata(
     }
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let { images.backgroundImage(it) }
-    val trimFlowTextEdges = trimTextEdges && !styledRoot.hasFloatFlow(checkCancellation)
+    val hasFloatFlow = styledRoot.hasFloatFlow(checkCancellation)
+    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
-            chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)
+            chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
+        preservePageStartMargin = trimTextEdges || hasFloatFlow)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage)
