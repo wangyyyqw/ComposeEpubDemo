@@ -61,6 +61,7 @@ import dev.composeepub.demo.library.ShelfSort
 import dev.composeepub.demo.library.ShelfStack
 import dev.composeepub.demo.library.ShelfTag
 import dev.composeepub.demo.library.TxtChapterPreview
+import dev.composeepub.demo.library.TxtChapterRule
 import dev.composeepub.demo.library.projectShelf
 
 internal data class BookshelfState(
@@ -78,6 +79,8 @@ internal data class BookshelfState(
     val importSummary: String? = null,
     val txtImportPreview: TxtImportPreview? = null,
     val tags: List<ShelfTag> = emptyList(),
+    val txtRules: List<TxtChapterRule> = emptyList(),
+    val txtRuleError: String? = null,
 )
 
 internal data class TxtImportPreview(
@@ -95,6 +98,7 @@ internal class BookshelfActions(
     val onConfirmTxtPreview: () -> Unit,
     val onCancelTxtPreview: () -> Unit,
     val onPreferencesChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
+    val txtRules: TxtRuleActions,
 )
 
 @Composable
@@ -109,6 +113,8 @@ internal fun BookshelfScreen(
 ) {
     var settings by remember { mutableStateOf(false) }
     var managingTags by remember { mutableStateOf(false) }
+    var managingTxtRules by remember { mutableStateOf(false) }
+    var previewingTxtRules by remember { mutableStateOf<BookEntry?>(null) }
     var moving by remember { mutableStateOf<BookEntry?>(null) }
     var details by remember { mutableStateOf<BookEntry?>(null) }
     val stackContext = ShelfStackViewContext(state.activeGroupId, state.query, state.preferences.tagStacking, state.selection.active)
@@ -129,7 +135,7 @@ internal fun BookshelfScreen(
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         BookshelfHeader(state, actions.onImport)
         ShelfSearch(state.query, state.ready && state.loading == null, onQueryChange)
-        ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, { managingTags = true }, selection.onToggleMode)
+        ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, { managingTags = true }, { managingTxtRules = true }, selection.onToggleMode)
         ShelfGroupControls(state, groups)
         ShelfOperation(state, actions)
         Box(Modifier.weight(1f)) {
@@ -141,12 +147,17 @@ internal fun BookshelfScreen(
         ShelfSelectionControls(state, selection, groups)
     }
     if (managingTags) ShelfTagManagerDialog(state, tags) { managingTags = false }
+    if (managingTxtRules) TxtRuleManagerDialog(state, actions.txtRules) { managingTxtRules = false }
+    previewingTxtRules?.let { book ->
+        TxtRulePreviewDialog(book, state, actions.txtRules) { previewingTxtRules = null }
+    }
     if (settings) ShelfSettings(state, actions.onPreferencesChange) { settings = false }
     state.txtImportPreview?.let { TxtImportPreviewDialog(it, actions.onConfirmTxtPreview, actions.onCancelTxtPreview) }
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
     details?.let { original ->
         val book = state.books.firstOrNull { it.id == original.id } ?: original
-        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata) { updated ->
+        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata,
+            onPreviewTxtRules = { details = null; previewingTxtRules = book }) { updated ->
             details = updated
         }
     }
@@ -204,6 +215,7 @@ private fun ShelfToolbar(
     onChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
     onSettings: () -> Unit,
     onTags: () -> Unit,
+    onTxtRules: () -> Unit,
     onSelect: () -> Unit,
 ) {
     val enabled = state.ready && state.loading == null
@@ -211,6 +223,7 @@ private fun ShelfToolbar(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onSettings, enabled = enabled) { Text("书架设置") }
             TextButton(onClick = onTags, enabled = enabled) { Text("标签管理") }
+            TextButton(onClick = onTxtRules, enabled = enabled) { Text("TXT 规则") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onSelect, enabled = enabled && state.books.isNotEmpty()) { Text(if (state.selection.active) "退出多选" else "多选") }
@@ -398,6 +411,7 @@ private fun BookDetailDialog(
     cover: ImageBitmap?,
     onDismiss: () -> Unit,
     onSave: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
+    onPreviewTxtRules: () -> Unit,
     onBookUpdated: (BookEntry) -> Unit,
 ) {
     var editing by remember(book.id) { mutableStateOf(false) }
@@ -475,6 +489,7 @@ private fun BookDetailDialog(
                     Text(book.author.ifBlank { "佚名" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!editing) {
+                    TextButton(onClick = onPreviewTxtRules, enabled = enabled) { Text("预览 TXT 规则") }
                     Text("标签", style = MaterialTheme.typography.titleSmall)
                     val names = state.tags.filter { it.id in book.tagIds }.map { it.name }
                     Text(if (names.isEmpty()) "尚未添加标签" else names.joinToString("、"),

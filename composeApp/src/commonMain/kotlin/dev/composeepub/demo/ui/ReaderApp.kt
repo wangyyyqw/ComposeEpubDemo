@@ -34,9 +34,17 @@ import dev.composeepub.demo.library.ShelfGroupException
 import dev.composeepub.demo.library.ShelfTag
 import dev.composeepub.demo.library.ShelfTagException
 import dev.composeepub.demo.library.TxtChapterPreview
+import dev.composeepub.demo.library.TxtChapterRule
+import dev.composeepub.demo.library.TxtChapterRuleException
+import dev.composeepub.demo.library.CompiledTxtChapterRule
 import dev.composeepub.demo.library.TxtImportException
+import dev.composeepub.demo.library.TxtRuleHeading
+import dev.composeepub.demo.library.TxtRulePreview
+import dev.composeepub.demo.library.TxtRuleStore
 import dev.composeepub.demo.library.convertTxtFile
+import dev.composeepub.demo.library.extractEpubPreviewText
 import dev.composeepub.demo.library.previewTxtFile
+import dev.composeepub.demo.library.previewTxtChapters
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import kotlinx.coroutines.CancellationException
@@ -93,7 +101,10 @@ fun ReaderApp(
     val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
     DisposableEffect(coverResources) { onDispose { coverResources?.close() } }
     val picker = remember(libraryDirectory, coverResources) {
-        ReaderPicker(scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory), sampleImage, planImageDecode, coverResources)
+        ReaderPicker(
+            scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory),
+            sampleImage, planImageDecode, coverResources, txtRuleStore = TxtRuleStore(libraryDirectory),
+        )
     }
     DisposableEffect(picker) { onDispose { picker.close() } }
     val fontPlatform = rememberReaderFontPlatform()
@@ -119,6 +130,7 @@ fun ReaderApp(
                         onConfirmTxtPreview = picker::confirmTxtPreview,
                         onCancelTxtPreview = picker::cancelTxtPreview,
                         onPreferencesChange = picker::changePreferences,
+                        txtRules = TxtRuleActions(picker::saveTxtRule, picker::deleteTxtRule, picker::setTxtRuleAutoEnabled, picker::previewTxtRule),
                     ),
                     onQueryChange = picker::search,
                     groups = ShelfGroupActions(picker::selectGroup, picker::saveGroup, picker::deleteGroup, picker::moveBooks, picker::reorderGroups),
@@ -144,6 +156,7 @@ internal class ReaderPicker(
     private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     private val coverResources: BookshelfCoverResources? = null,
+    private val txtRuleStore: TxtRuleStore? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -164,6 +177,7 @@ internal class ReaderPicker(
     private var preferencesSave: Job? = null
     private var metadataSave: Job? = null
     private var tagSave: Job? = null
+    private var txtRuleJob: Job? = null
     private var txtPreviewDecision: CompletableDeferred<Boolean>? = null
     private var closed = false
     private val coverOwner = coverResources?.takeIf { planImageDecode != null }
@@ -173,6 +187,16 @@ internal class ReaderPicker(
         val settings = preferencesStore.load()
         readerPreferences = settings.preferences
         readerPreferencesError = settings.error
+        if (txtRuleStore != null) {
+            try {
+                val rules = txtRuleStore.load()
+                if (!closed) shelf = shelf.copy(txtRules = rules, txtRuleError = null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (!closed) shelf = shelf.copy(txtRuleError = "TXT 规则加载失败，原文件已保留；可重试载入书架。")
+            }
+        }
         refresh()
         shelf = shelf.copy(ready = true)
     }
@@ -418,6 +442,137 @@ internal class ReaderPicker(
             library.setBookTags(bookId, tagIds, newTagNames)
         }
 
+    fun saveTxtRule(rule: TxtChapterRule, onResult: (TxtChapterRule?, String?) -> Unit) = txtRuleEdit(
+        onResult,
+        resolveCommitted = { rules -> rules.firstOrNull { it.id == rule.id }?.takeIf { it == rule } },
+    ) { requireTxtRuleStore().save(rule) }
+
+    fun deleteTxtRule(id: String, onResult: (Boolean, String?) -> Unit) = txtRuleEdit(
+        { result, error -> onResult(result == true, error) },
+        resolveCommitted = { rules -> true.takeIf { rules.none { it.id == id } } },
+    ) {
+        requireTxtRuleStore().delete(id)
+        true
+    }
+
+    fun setTxtRuleAutoEnabled(id: String, enabled: Boolean, onResult: (Boolean, String?) -> Unit) = txtRuleEdit(
+        { result, error -> onResult(result == true, error) },
+        resolveCommitted = { rules -> true.takeIf { rules.any { it.id == id && it.autoEnabled == enabled } } },
+    ) {
+        requireTxtRuleStore().setAutoEnabled(id, enabled)
+        true
+    }
+
+    fun previewTxtRule(bookId: String, ruleId: String, onResult: (TxtRulePreview?, String?) -> Unit) = txtRuleTask(onResult) {
+        val entry = library.books().firstOrNull { it.id == bookId }
+            ?: throw IllegalArgumentException("书籍不存在或已从书架移除。")
+        val rule = requireTxtRuleStore().load().firstOrNull { it.id == ruleId }
+            ?: throw IllegalArgumentException("TXT 规则不存在，请重新载入规则列表。")
+        withContext(Dispatchers.IO) {
+            var book: EpubBook? = null
+            try {
+                currentCoroutineContext().ensureActive()
+                val compiledRule = rule.compile()
+                val openedBook = EpubBook.open(library.bookPath(entry))
+                book = openedBook
+                val context = currentCoroutineContext()
+                val headings = buildList {
+                    for (index in openedBook.chapters.indices) {
+                        context.ensureActive()
+                        val chapterHeadings = previewEpubChapter(openedBook, index, compiledRule) { context.ensureActive() }
+                        addAll(chapterHeadings.second.map { it.copy(textIndex = chapterHeadings.first) })
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                TxtRulePreview(headings)
+            } finally {
+                withContext(NonCancellable) { book?.close() }
+            }
+        }
+    }
+
+    private fun <T : Any> txtRuleEdit(
+        onResult: (T?, String?) -> Unit,
+        resolveCommitted: (List<TxtChapterRule>) -> T?,
+        action: suspend () -> T,
+    ) {
+        if (!canStartTxtRuleTask()) {
+            if (!closed) onResult(null, "书架正忙，请稍后重试；草稿已保留。")
+            return
+        }
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var result: T? = null
+            var failure: String? = null
+            var wasCancelled = false
+            try {
+                ensureActive()
+                result = action()
+            } catch (_: CancellationException) {
+                wasCancelled = true
+            } catch (error: Exception) {
+                failure = txtRuleFailure(error)
+            } finally {
+                withContext(NonCancellable) {
+                    if (!closed) {
+                        try {
+                            val rules = refreshTxtRules()
+                            if (wasCancelled && result == null) {
+                                result = resolveCommitted(rules)
+                                if (result != null) failure = null
+                            }
+                        } catch (_: Exception) {
+                            failure = failure ?: "规则操作已完成，但列表刷新失败；草稿已保留，请重新载入书架。"
+                        }
+                    }
+                }
+                if (wasCancelled && result == null && failure == null) failure = "规则操作已取消，草稿已保留。"
+                txtRuleJob = null
+                if (!closed) onResult(result.takeIf { failure == null }, failure)
+            }
+        }
+        txtRuleJob = job.takeIf { it.isActive }
+    }
+
+    private suspend fun refreshTxtRules(): List<TxtChapterRule> {
+        val rules = requireTxtRuleStore().load()
+        if (!closed) shelf = shelf.copy(txtRules = rules, txtRuleError = null)
+        return rules
+    }
+
+    private fun <T : Any> txtRuleTask(onResult: (T?, String?) -> Unit, action: suspend () -> T) {
+        if (!canStartTxtRuleTask()) {
+            if (!closed) onResult(null, "书架正忙，请稍后重试。")
+            return
+        }
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var result: T? = null
+            var failure: String? = null
+            try {
+                ensureActive()
+                result = action()
+            } catch (_: CancellationException) {
+                failure = "规则预览已取消。"
+            } catch (error: Exception) {
+                failure = txtRuleFailure(error)
+            } finally {
+                txtRuleJob = null
+                if (!closed) onResult(result.takeIf { failure == null }, failure)
+            }
+        }
+        txtRuleJob = job.takeIf { it.isActive }
+    }
+
+    private fun canStartTxtRuleTask(): Boolean =
+        !closed && shelf.loading == null && txtRuleJob == null && operation == null && tagSave == null && metadataSave?.isActive != true
+
+    private fun requireTxtRuleStore(): TxtRuleStore =
+        txtRuleStore ?: throw IllegalStateException("TXT 规则存储不可用。")
+
+    private fun txtRuleFailure(error: Exception): String = when (error) {
+        is TxtChapterRuleException -> error.message ?: "TXT 规则无效。"
+        else -> error.message?.takeIf(String::isNotBlank) ?: "TXT 规则操作失败；草稿已保留，请检查设备存储空间后重试。"
+    }
+
     private suspend fun resolvedBookTags(bookId: String, tagIds: Set<String>, newNames: List<String>): BookEntry? {
         val snapshot = library.snapshot()
         val names = newNames.map(String::trim).toSet()
@@ -432,7 +587,7 @@ internal class ReaderPicker(
         resolveCommitted: suspend () -> T?,
         action: suspend () -> T,
     ) {
-        if (closed || shelf.loading != null || tagSave != null || operation != null || metadataSave?.isActive == true) {
+        if (closed || shelf.loading != null || tagSave != null || txtRuleJob != null || operation != null || metadataSave?.isActive == true) {
             onResult(null, "书架正忙，请稍后重试。")
             return
         }
@@ -563,7 +718,7 @@ internal class ReaderPicker(
     }
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
-        if (closed || operation != null || tagSave != null) return
+        if (closed || operation != null || tagSave != null || txtRuleJob != null) return
         shelf = shelf.copy(loading = message, error = null, importSummary = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -614,6 +769,7 @@ internal class ReaderPicker(
         closed = true
         shelf = shelf.copy(covers = emptyMap())
         coverOwner?.close()
+        txtRuleJob?.cancel()
         leave()
     }
 
@@ -711,6 +867,17 @@ internal class ReaderPicker(
             }
         }
     }
+}
+
+private fun previewEpubChapter(
+    book: EpubBook,
+    index: Int,
+    rule: CompiledTxtChapterRule,
+    checkCancellation: () -> Unit,
+): Pair<Int, List<TxtRuleHeading>> {
+    val chapter = book.loadChapterWithCancellation(index, checkCancellation)
+    val text = extractEpubPreviewText(chapter, checkCancellation)
+    return chapter.spineIndex to previewTxtChapters(listOf(text), rule).headings
 }
 
 @Composable
