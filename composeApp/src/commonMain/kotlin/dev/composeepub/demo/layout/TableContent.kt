@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.AnnotatedString
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssStyle
@@ -51,10 +52,25 @@ internal class TableCellContentBuilder(
     private val paragraphs = mutableListOf<TableCellParagraph>()
     private var current: InlineContent? = null
     private var offset = startOffset
+    private var cellSource = false
 
     fun build(cell: StyledElement, box: FlowBox): TableCellContent {
+        cellSource = cell.tag in setOf("td", "th", "caption") ||
+            cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
         visitChildren(cell, cell.style, cell.style.backgroundColor, 0, box, cell.style)
         flush()
+        if (cellSource) for (index in 0 until paragraphs.lastIndex) {
+            val block = paragraphs[index]
+            val paragraph = block.paragraph
+            if (paragraph.text.text.endsWith('\n')) continue
+            val end = paragraph.firstOffset + paragraph.sourceText.length
+            paragraphs[index] = block.copy(paragraph = paragraph.copy(
+                text = paragraph.text + AnnotatedString("\n"),
+                sourceMarkers = paragraph.sourceMarkers + ReaderSourceMarker(
+                    ReaderSourceMarkerKind.HardBreak, paragraph.text.length, end, end, null,
+                ),
+            ))
+        }
         return TableCellContent(cell, paragraphs.toList(), startOffset, offset)
     }
 
@@ -98,6 +114,10 @@ internal class TableCellContentBuilder(
         val background = style.backgroundColor ?: inheritedBackground
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
+            // 与正文聚合一致：显式块先提升，标签自身不再拦截其正文。
+            style.display == CssDisplay.Block &&
+                (node.tag in setOf("rt", "rtc", "rp") || cellSource && !node.isImage()) ->
+                visitBlock(node, style, background, box)
             node.tag in setOf("rt", "rtc", "rp") -> visitRuby(
                 node, style, background, inlineDepth, box, paragraphStyle,
             )
@@ -160,9 +180,27 @@ internal class TableCellContentBuilder(
         current = null
         if (content.isEmpty) return
         checkCancellation()
-        val paragraph = content.finish()
+        val paragraph = cellParagraph(content.finish()) ?: return
         paragraphs += TableCellParagraph(paragraph, requireNotNull(currentStyleSnapshot))
         offset += paragraph.sourceText.length
+    }
+
+    /** 格内 trim 保留 DOM 码元；段间换行只进入布局，不消耗章内作者原文。 */
+    private fun cellParagraph(paragraph: InlineParagraph): InlineParagraph? {
+        if (!cellSource) return paragraph
+        val text = paragraph.text.text
+        val first = text.indexOfFirst { !it.isWhitespace() }
+        if (first < 0) return paragraph.takeIf { it.boxes.isNotEmpty() }
+        val last = text.indexOfLast { !it.isWhitespace() } + 1
+        val trimmed = if (paragraph.boxes.isEmpty()) paragraph.slice(first, last) else paragraph
+        val delta = offset - trimmed.firstOffset
+        return trimmed.copy(
+            firstOffset = offset,
+            sourceRuns = trimmed.sourceRuns.map { it.copy(firstOffset = it.firstOffset + delta, endOffset = it.endOffset + delta) },
+            sourceMarkers = trimmed.sourceMarkers.map { it.copy(firstOffset = it.firstOffset + delta, endOffset = it.endOffset + delta) },
+            images = trimmed.images.map { it.copy(anchorOffset = it.anchorOffset + delta) },
+            boxes = trimmed.boxes.map { it.copy(anchorOffset = it.anchorOffset + delta) },
+        )
     }
 
     private var currentStyleSnapshot: CssStyle? = null
@@ -220,7 +258,7 @@ internal fun measureTableCellContent(
         y += if (index == 0) topMargin else maxOf(previousBottomMargin, topMargin)
         val measured = paragraphs.measure(
             block.paragraph, block.style, FlowBox(0f, width, Float.MAX_VALUE, trimTextEdges = false),
-        )
+        ).closeCellBreak(block.paragraph)
         measured.forEachIndexed { lineIndex, measuredLine ->
             checkCancellation()
             val trimTop = if (lineIndex == 0) measuredLine.box.trimTop else 0f
@@ -244,4 +282,21 @@ internal fun measureTableCellContent(
     }
     y += previousBottomMargin
     return TableCellContentLayout(y.coerceAtLeast(0f), lines)
+}
+
+/** 桌面 TLR 将尾换行报成独立空行；格内分段把该边界附回上一真实行，不增加流高。 */
+private fun List<MeasuredLine>.closeCellBreak(paragraph: InlineParagraph): List<MeasuredLine> {
+    val marker = paragraph.sourceMarkers.lastOrNull()?.takeIf {
+        it.kind == ReaderSourceMarkerKind.HardBreak && it.domPath == null && it.firstOffset == it.endOffset
+    } ?: return this
+    if (size < 2 || last().line.layoutStart != marker.layoutOffset) return this
+    val previous = this[lastIndex - 1]
+    val boundary = last()
+    return dropLast(2) + previous.copy(
+        line = previous.line.copy(
+            layoutEnd = boundary.line.layoutEnd, hardBreak = true,
+            sourceMarkers = previous.line.sourceMarkers + boundary.line.sourceMarkers,
+        ),
+        flowEnd = boundary.flowEnd,
+    )
 }

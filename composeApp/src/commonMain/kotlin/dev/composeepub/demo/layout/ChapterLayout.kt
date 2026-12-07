@@ -513,6 +513,7 @@ private class ChapterFlow(
         private val atomicOffset: Int? = null, private val precedingSource: Boolean = false,
         private val leadingSourceSpace: Boolean = false) {
         private var content: InlineContent? = null
+        private val rubyText = RubyTextBuffer()
         private var rubyDepth = 0
         private var firstParagraph = true
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
@@ -605,8 +606,6 @@ private class ChapterFlow(
                     block(node, box)
                 }
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
-                // 注音标签从不成为正文；与独立原文坐标的忽略规则保持一致。
-                node.tag in setOf("rt", "rtc", "rp") -> visitRuby(node, background, inlineDepth)
                 node.flowRole(inlineDepth) != FlowRole.Inline -> {
                     flush()
                     block(node, box, node.flowRole(inlineDepth) == FlowRole.PromotedBlock)
@@ -671,7 +670,7 @@ private class ChapterFlow(
             paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
 
         private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
-            atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace).also {
+            atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace, rubyText = rubyText).also {
             repeat(rubyDepth) { _ -> it.openRuby() }
             content = it
         }

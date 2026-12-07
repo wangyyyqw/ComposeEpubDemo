@@ -12,6 +12,7 @@ import dev.composeepub.demo.css.CssRubyAlign
 import dev.composeepub.demo.css.CssRubyPosition
 import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
+import kotlin.jvm.JvmOverloads
 
 internal data class InlineImage(
     val layoutOffset: Int,
@@ -149,10 +150,11 @@ private fun ReaderSourceRun.intersectForSlice(start: Int, end: Int): ReaderSourc
     )
 }
 
-internal class InlineContent(private val firstOffset: Int,
+internal class InlineContent @JvmOverloads constructor(private val firstOffset: Int,
     private val atomicSources: Boolean = false,
     private val precedingSource: Boolean = false,
     private val leadingSourceSpace: Boolean = false,
+    private val rubyText: RubyTextBuffer = RubyTextBuffer(),
 ) {
     private val text = StringBuilder()
     private val sourceText = StringBuilder()
@@ -193,18 +195,21 @@ internal class InlineContent(private val firstOffset: Int,
     }
 
     fun captureRubyText(raw: String, style: RubyStyle) {
-        val capture = rubyStack.lastOrNull() ?: return
         val value = raw.trim().takeIf { it.isNotEmpty() } ?: return
-        if (capture.parts.isEmpty()) capture.style = style
-        capture.parts += value
+        if (rubyText.parts.isEmpty()) rubyText.style = style
+        rubyText.parts += value
     }
 
     fun closeRuby() {
         val capture = rubyStack.removeLast()
-        val style = capture.style ?: return
+        val style = rubyText.style
+        val annotation = rubyText.parts.joinToString(" ")
+        rubyText.parts.clear()
+        rubyText.style = null
+        if (style == null) return
         // 首段只支持 flat ruby；嵌套仍保留基文，但不冒充多级注音。
         if (rubyStack.isEmpty() && !capture.nested && text.length > capture.start) {
-            rubies += InlineRuby(capture.start, text.length, capture.parts.joinToString(" "), style)
+            rubies += InlineRuby(capture.start, text.length, annotation, style)
         }
     }
 
@@ -374,9 +379,13 @@ private fun InlineBox.withObjectSources(offset: Int): InlineBox = copy(anchorOff
             })
     })
 
-private class RubyCapture(val start: Int) {
+/** 同一块聚合器的暂存注音可跨正文片段；子块使用自己的缓冲，收口即消费。 */
+internal class RubyTextBuffer {
     val parts = mutableListOf<String>()
     var style: RubyStyle? = null
+}
+
+private class RubyCapture(val start: Int) {
     var nested = false
 }
 

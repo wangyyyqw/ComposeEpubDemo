@@ -24,6 +24,7 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
     )
     private val cfi = ChapterCfiIndex(chapter)
     private val root = chapter.root
+    /** 独立锚点串保留格内段间分隔；它与分页 sourceText 的偏移通过 DOM/CFI 对接，不能直接互换。 */
     val text: String = data.text
     private val runs = data.runs
     private val elements = data.elements
@@ -138,7 +139,8 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
     fun walk(node: StyledElement) {
         checkCancellation()
         if (node.source != StyledElementSource.Document || node.style.display == CssDisplay.None ||
-            node.sourcePath in hidden || node.tag in ignoredTags) return
+            node.sourcePath in hidden || node.tag in ignoredTags ||
+            node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
         val blockLevel = node.style.display !in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
         if (blockLevel) flush()
         val cell = node.tag in setOf("td", "th", "caption")
@@ -315,4 +317,4 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
 private fun StyledElement.isImageLeaf(): Boolean = tag == "img" || tag == "image" ||
     tag == "object" && !attributes["data"].isNullOrBlank()
 
-private val ignoredTags = setOf("head", "script", "style", "noscript", "rt", "rtc", "rp")
+private val ignoredTags = setOf("head", "script", "style", "noscript")

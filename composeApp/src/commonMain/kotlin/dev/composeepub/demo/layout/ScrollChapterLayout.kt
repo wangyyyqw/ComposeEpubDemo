@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import kotlin.math.ceil
 
 /** 连续滚动中的一页切片；内容仍是正式分页器产出的绘制和命中载荷。 */
@@ -84,8 +85,8 @@ private fun ReaderPage.hasScrollContent(): Boolean =
 
 private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
     if (preserveScrollViewport || galleries.isNotEmpty()) return true
-    // 局部原子 opacity 只做合成，不扩大绘制边界。其他效果组继续保留原视口。
-    if (paintGroups.any { !isLocalAtomicOpacity(it) }) return true
+    // 不透明度只合成，矩形内容裁剪只缩小可见范围；真实流高和越界仍由几何下界保留。
+    if (paintGroups.any { it.hasComplexScrollEffect() }) return true
     if ((lines + tableLines).any {
             !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
                 it.verticalRubies.isNotEmpty()
@@ -97,25 +98,44 @@ private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
         it.rect.right >= page.right && it.rect.bottom >= page.bottom }
 }
 
-private fun ReaderPage.isLocalAtomicOpacity(group: ReaderPaintGroup): Boolean =
-    group.opacity < 1f && group.clipPath == null && group.contentClip == null &&
-        group.filters.isEmpty() && group.backdropFilters.isEmpty() && group.transforms.isEmpty() &&
-        group.borders == null && inlineBoxes.any { it.paintGroupId == group.id && it.rect == group.borderBox }
-
 private fun ReaderPage.flowHeight(): Float {
     val measured = flowExtent.takeIf { it.isFinite() && it >= 0f } ?: 0f
     return maxOf(measured, scrollGeometryExtent())
 }
 
+private fun ReaderPaintGroup.hasComplexScrollEffect(): Boolean =
+    clipPath != null || filters.isNotEmpty() || backdropFilters.isNotEmpty() || transforms.isNotEmpty()
+
 /** 不把分页器用来填满视口的作者背景带当作真实流高。 */
-private fun ReaderPage.scrollGeometryExtent(): Float = maxOf(
-    lines.maxOfOrNull { it.rect.bottom } ?: 0f,
-    tableLines.maxOfOrNull { it.rect.bottom } ?: 0f,
-    images.maxOfOrNull { it.rect.bottom } ?: 0f,
-    borders.maxOfOrNull { it.rect.bottom } ?: 0f,
-    rubies.maxOfOrNull { it.origin.y + it.layout.size.height } ?: 0f,
-    galleries.maxOfOrNull { it.rect.bottom } ?: 0f,
-).coerceAtLeast(0f)
+private fun ReaderPage.scrollGeometryExtent(): Float {
+    // 简单组按实际父链裁剪绘制几何；自然内容造成的宿主流高仍由 flowExtent 保留。
+    val groups = if (paintGroups.any { it.contentClip != null } && paintGroups.none { it.hasComplexScrollEffect() }) {
+        paintGroups.associateBy { it.id }
+    } else emptyMap()
+    fun bottom(rect: Rect, groupId: Int?): Float {
+        var bounds = rect
+        var id = groupId
+        while (id != null) {
+            val group = groups[id] ?: break
+            group.contentClip?.let {
+                bounds = bounds.intersect(it)
+                if (bounds.isEmpty) return 0f
+            }
+            id = group.parentId
+        }
+        return bounds.bottom
+    }
+    return maxOf(
+        lines.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        tableLines.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        images.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        borders.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        rubies.maxOfOrNull {
+            bottom(Rect(it.origin, Size(it.layout.size.width.toFloat(), it.layout.size.height.toFloat())), lines.getOrNull(it.lineIndex)?.paintGroupId)
+        } ?: 0f,
+        galleries.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+    ).coerceAtLeast(0f)
+}
 
 private fun ReaderPage.copyForScroll(
     extent: Float,

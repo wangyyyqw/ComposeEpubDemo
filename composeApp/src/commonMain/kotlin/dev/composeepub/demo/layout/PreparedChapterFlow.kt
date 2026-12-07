@@ -531,7 +531,7 @@ internal enum class FlowRole { Inline, Block, PromotedBlock }
 
 /** 与正式 flush 分派相同；跨过行内祖先的是子块，行内前后文仍使用原段落。 */
 internal fun StyledElement.flowRole(inlineDepth: Int): FlowRole = when {
-    tag in setOf("br", "rt", "rtc", "rp") || style.display == CssDisplay.None ||
+    tag == "br" || tag in setOf("rt", "rtc", "rp") && style.display != CssDisplay.Block || style.display == CssDisplay.None ||
         style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock -> FlowRole.Inline
     inlineDepth > 0 || style.display == CssDisplay.Block && tag !in parsedBlockTags -> FlowRole.PromotedBlock
     else -> FlowRole.Block
@@ -561,7 +561,8 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
     val result = FlowPreflight()
     fun visit(node: StyledElement, parent: StyledElement?, inlineDepth: Int) {
         checkCancellation()
-        if (node.style.display == CssDisplay.None || node.tag in setOf("rt", "rtc", "rp", "br")) return
+        if (node.style.display == CssDisplay.None || node.tag == "br" ||
+            node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)
