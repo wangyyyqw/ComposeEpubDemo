@@ -331,7 +331,31 @@ internal class ParagraphLayout(
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
         val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
-        return sources.lines(result, left) to metrics
+        return sources.lines(result, left).map(::textEdges) to metrics
+    }
+
+    /** 页尾按关闭首尾行高扩展后的整行总高裁边，不能把自然光标下沿当成总高。 */
+    private fun textEdges(measured: MeasuredLine): MeasuredLine {
+        val box = measured.box
+        if (!box.trimMargin || measured.images.isNotEmpty() || measured.boxes.isNotEmpty()) return measured
+        val line = measured.line
+        val input = line.textLayout.layoutInput
+        val end = line.layoutEnd - if (line.hardBreak) 1 else 0
+        checkCancellation()
+        val trimmed = measurer.measure(
+            text = input.text.subSequence(line.layoutStart, end),
+            style = input.style.copy(
+                textIndent = TextIndent.None, textAlign = TextAlign.Start,
+                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+            ),
+            overflow = TextOverflow.Visible, softWrap = false,
+            layoutDirection = input.layoutDirection, density = cssDensity,
+        )
+        checkCancellation()
+        // 复用正式自然上沿；这里只读公开总高，不另取单行 baseline 或外推首行差值。
+        val descent = trimmed.multiParagraph.height - box.contentAscent
+        val bottom = (box.height - box.ascent - descent).coerceAtLeast(0f)
+        return measured.copy(box = box.copy(trimBottom = bottom))
     }
 
     private fun layout(paragraph: InlineParagraph, css: CssStyle, width: Float, nativeWidth: Int?): TextLayoutResult {

@@ -70,19 +70,28 @@ internal class VerticalParagraphLayout(
     private val measurer: TextMeasurer,
     private val checkCancellation: () -> Unit = {},
 ) {
-    fun apply(paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>): List<MeasuredLine> {
+    fun apply(paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>): List<MeasuredLine> =
+        apply(paragraph, css, lines, null)
+
+    private fun apply(
+        paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>, orientation: CssTextOrientation?,
+    ): List<MeasuredLine> {
         if (lines.isEmpty()) return emptyList()
         val width = columnWidth(paragraph, css, lines).coerceAtLeast(1f)
         return lines.map { line ->
             checkCancellation()
-            VerticalColumnLayout(measurer, paragraph, css, line, checkCancellation).measure(width)
+            VerticalColumnLayout(measurer, paragraph, css, line, checkCancellation, orientation).measure(width)
         }
     }
 
     fun applyPublication(paragraph: InlineParagraph, css: CssStyle, lines: List<MeasuredLine>): List<MeasuredLine> =
         publicationImages(paragraph, css, apply(paragraph, css, lines))
 
-    fun publicationImages(paragraph: InlineParagraph, css: CssStyle, columns: List<MeasuredLine>): List<MeasuredLine> {
+    fun publicationImages(paragraph: InlineParagraph, css: CssStyle, initial: List<MeasuredLine>): List<MeasuredLine> {
+        // 固定正式入口用段落方向决定逐字度量；字号、字重和间距仍取原行内样式。
+        val columns = if (paragraph.styles.any { checkCancellation(); it.item.textOrientation != css.textOrientation }) {
+            apply(paragraph, css, initial, css.textOrientation)
+        } else initial
         if (paragraph.images.isEmpty() || columns.isEmpty()) return columns
         val input = columns.first().line.textLayout.layoutInput
         val advance = if (css.textOrientation == CssTextOrientation.Upright) css.fontSize else {
@@ -156,6 +165,7 @@ private class VerticalColumnLayout(
     private val css: CssStyle,
     private val measured: MeasuredLine,
     private val checkCancellation: () -> Unit,
+    private val orientation: CssTextOrientation?,
 ) {
     private val input = measured.line.textLayout.layoutInput
     private val text = paragraph.text.text
@@ -228,7 +238,7 @@ private class VerticalColumnLayout(
 
     private fun glyph(start: Int, end: Int, style: InlineStyle): ReaderVerticalGlyph {
         val combined = end - start > 1 && text[start] in '0'..'9'
-        val upright = combined || when (style.textOrientation) {
+        val upright = combined || when (orientation ?: style.textOrientation) {
             CssTextOrientation.Upright -> true
             CssTextOrientation.Sideways -> false
             CssTextOrientation.Mixed -> text.scalarAt(start).isVerticalUpright()
