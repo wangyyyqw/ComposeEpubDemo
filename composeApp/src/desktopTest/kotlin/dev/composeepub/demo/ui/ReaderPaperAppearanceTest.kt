@@ -133,6 +133,41 @@ class ReaderPaperAppearanceTest {
 
     @OptIn(InternalComposeUiApi::class)
     @Test
+    fun `真实Skia快照绘制圆柱纹理与邻页纸背`() = runBlocking {
+        val current = page("body { background: red }")
+        val adjacent = page("body { background-image: linear-gradient(to right, red, blue) }")
+        val palette = ReaderAppearance().resolve(false).palette
+        val geometry = requireNotNull(
+            PageTurnCurl3dGeometry.resolve(Size(240f, 200f), Offset(240f, 100f), Offset(80f, 100f)),
+        )
+        assertTrue(geometry.active)
+        val currentKey = snapshotKey(current, prepareReaderPagePaint(current, palette))
+        val adjacentKey = snapshotKey(adjacent, prepareReaderPagePaint(adjacent, palette))
+        val context = SkiaGraphicsContext()
+        val cache = ReaderPageSnapshotCache()
+        try {
+            val snapshots = cache.capturePages(currentKey, adjacentKey, context)
+            val image = curl3dPaper(currentKey, adjacentKey, geometry, false, snapshots)
+
+            assertEquals(0xFFFF0000.toInt(), image.getRGB(30, 100))
+            val backFace = Color(image.getRGB(85, 100))
+            assertTrue(backFace.red > backFace.blue, "纸背 UV 应保持正向采样，得到 $backFace")
+            val bottomPage = Color(image.getRGB(220, 100))
+            assertTrue(bottomPage.blue > bottomPage.red, "底页应保持其渐变纹理，得到 $bottomPage")
+
+            val mirrored = curl3dPaper(currentKey, adjacentKey, geometry, true, snapshots)
+            assertEquals(0xFFFF0000.toInt(), mirrored.getRGB(210, 100))
+            val mirroredBottom = Color(mirrored.getRGB(85, 100))
+            assertTrue(mirroredBottom.red > mirroredBottom.blue, "反向底页内容不应随纸张镜像，得到 $mirroredBottom")
+            assertEquals(0, context.activeGraphicsLayersCount)
+        } finally {
+            cache.clear()
+            context.dispose()
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
     fun `贝塞尔高亮换键立即回退且捕获中清理不会回填旧图`() = runBlocking {
         val palette = ReaderAppearance().resolve(false).palette
         val current = page("body { background: red }")
@@ -193,7 +228,7 @@ class ReaderPaperAppearanceTest {
         adjacent: ReaderPageSnapshotKey,
         geometry: PageTurnBesselGeometry,
         mirrored: Boolean,
-        snapshots: BesselPageSnapshots? = null,
+        snapshots: PageTurnSnapshots? = null,
     ): BufferedImage = Surface.makeRasterN32Premul(240, 200).use { surface ->
         CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 200f)) {
             drawBesselPageTurn(
@@ -206,11 +241,38 @@ class ReaderPaperAppearanceTest {
         }
     }
 
+    private fun curl3dPaper(
+        current: ReaderPageSnapshotKey,
+        adjacent: ReaderPageSnapshotKey,
+        geometry: PageTurnCurl3dGeometry,
+        mirrored: Boolean,
+        snapshots: PageTurnSnapshots,
+    ): BufferedImage = Surface.makeRasterN32Premul(240, 200).use { surface ->
+        var painted = false
+        CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 200f)) {
+            painted = drawCurl3dPageTurn(
+                current.page,
+                adjacent.page,
+                current.paint,
+                adjacent.paint,
+                current.contentOrigin,
+                current.highlights,
+                geometry,
+                mirrored,
+                snapshots,
+            )
+        }
+        assertTrue(painted, "匹配快照应绘制 3D 纹理网格")
+        surface.makeImageSnapshot().use { image ->
+            checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+        }
+    }
+
     private suspend fun ReaderPageSnapshotCache.capturePages(
         current: ReaderPageSnapshotKey,
         adjacent: ReaderPageSnapshotKey,
         context: GraphicsContext,
-    ): BesselPageSnapshots {
+    ): PageTurnSnapshots {
         retain(setOf(current, adjacent))
         val currentImage = assertNotNull(capture(current, context) {
             drawPaperPage(current.page, 0f, current.contentOrigin, current.paint, current.highlights)
@@ -218,7 +280,7 @@ class ReaderPaperAppearanceTest {
         val adjacentImage = assertNotNull(capture(adjacent, context) {
             drawPaperPage(adjacent.page, 0f, adjacent.contentOrigin, adjacent.paint, adjacent.highlights)
         })
-        return BesselPageSnapshots(current, currentImage, adjacent, adjacentImage)
+        return PageTurnSnapshots(current, currentImage, adjacent, adjacentImage)
     }
 
     private fun snapshotKey(page: ReaderPage, paint: ReaderPagePaint, highlights: List<Rect> = emptyList()) = ReaderPageSnapshotKey(

@@ -124,6 +124,8 @@ private fun ReaderPageTurnModeChoice(
     onSelect: (PageTurnMode) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val available = pageTurnMeshAvailable()
+    val visibleMode = if (mode == PageTurnMode.Simulation3d && !available) PageTurnMode.SlideHorizontal else mode
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -136,11 +138,11 @@ private fun ReaderPageTurnModeChoice(
                 enabled = enabled,
                 modifier = Modifier.semantics {
                     contentDescription = "翻页模式"
-                    stateDescription = "当前：${mode.label}"
+                    stateDescription = "当前：${visibleMode.label}"
                 },
-            ) { Text(mode.label) }
+            ) { Text(visibleMode.label) }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                PageTurnMode.entries.forEach { option ->
+                PageTurnMode.entries.filter { available || it != PageTurnMode.Simulation3d }.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.label) },
                         onClick = { expanded = false; onSelect(option) },

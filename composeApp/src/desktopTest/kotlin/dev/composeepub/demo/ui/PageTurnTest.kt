@@ -43,6 +43,30 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun `3D模式将角点与中央抓点投影到右页缘圆柱网格`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, _ ->
+            turn.mode = PageTurnMode.Simulation3d
+            turn.updatePaperSize(Size(80f, 50f))
+            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
+
+            turn.startDrag(Offset(75f, 2f), Size(80f, 50f))
+            turn.dragBy(-0.4f, Offset(43f, 4f))
+            val corner = assertNotNull(turn.curl3dGeometry(Size(80f, 50f)))
+            assertEquals(Offset(80f, 0f), corner.grab)
+            assertEquals(Offset(43f, 4f), corner.touch)
+            assertTrue(corner.active)
+            assertTrue(corner.vertices.any { it.height > 0f })
+
+            turn.startDrag(Offset(40f, 25f), Size(80f, 50f))
+            turn.dragBy(-0.2f, Offset(25f, 45f))
+            val center = assertNotNull(turn.curl3dGeometry(Size(80f, 50f)))
+            assertEquals(Offset(80f, 25f), center.grab)
+            assertEquals(Offset(25f, 25f), center.touch)
+        }
+    }
+
+    @Test
     fun `贝塞尔模式跟随真实触点并在释放后提交目标页`() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->

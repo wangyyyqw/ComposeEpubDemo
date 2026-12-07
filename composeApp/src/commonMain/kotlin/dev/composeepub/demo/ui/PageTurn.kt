@@ -21,6 +21,9 @@ import kotlin.math.abs
 
 private const val EdgeResistance = 0.16f
 
+private val PageTurnMode.usesCurlGeometry: Boolean
+    get() = this == PageTurnMode.SimulationBessel || this == PageTurnMode.Simulation3d
+
 internal data class PageTurnPaintGeometry(
     val currentShift: Float,
     val adjacentShift: Float,
@@ -106,6 +109,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         (target ?: pending)?.let { reader.pageAt(it) == null && !reader.failed(it) } == true)
 
     val besselMirrored: Boolean get() = besselDirection < 0
+    val curlMirrored: Boolean get() = besselMirrored
 
     fun updatePaperSize(size: Size) {
         if (paperSize != size) paperSize = size
@@ -118,11 +122,20 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         return PageTurnBesselGeometry.resolve(size, canonical, besselTop, besselHorizontal)
     }
 
+    fun curl3dGeometry(size: Size): PageTurnCurl3dGeometry? {
+        if (mode != PageTurnMode.Simulation3d) return null
+        val point = besselTouch ?: return null
+        val canonicalX = if (besselMirrored) size.width - point.x else point.x
+        val touch = Offset(canonicalX, if (besselHorizontal) size.height / 2f else point.y)
+        val grabY = if (besselHorizontal) size.height / 2f else if (besselTop) 0f else size.height
+        return PageTurnCurl3dGeometry.resolve(size, Offset(size.width, grabY), touch)
+    }
+
     fun startDrag(position: Offset? = null, size: Size? = null) {
         if (!canTurn()) return
         interrupt()
         dragging = true
-        if (mode == PageTurnMode.SimulationBessel) {
+        if (mode.usesCurlGeometry) {
             if (size != null) paperSize = size
             val down = position ?: besselDown ?: Offset(paperSize.width, paperSize.height / 2f)
             besselDirection = if (offset > 0f) -1 else 1
@@ -141,7 +154,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         if (!dragging) return
         val previous = target
         dragOffset = (dragOffset + delta).coerceIn(-1f, 1f)
-        if (mode == PageTurnMode.SimulationBessel) {
+        if (mode.usesCurlGeometry) {
             if (dragOffset != 0f) besselDirection = if (dragOffset < 0f) 1 else -1
             if (position != null) besselTouch = position
         }
@@ -187,7 +200,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     }
 
     private fun prepareBesselNavigation(direction: Int) {
-        if (mode != PageTurnMode.SimulationBessel || paperSize == Size.Zero) return
+        if (!mode.usesCurlGeometry || paperSize == Size.Zero) return
         besselDirection = if (direction < 0) -1 else 1
         val x = if (direction < 0) 0f else paperSize.width
         val point = Offset(x, paperSize.height / 2f)
@@ -265,7 +278,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         if (offset == destination) return
         val startOffset = offset
         val startTouch = besselTouch
-        val endTouch = if (mode == PageTurnMode.SimulationBessel && startTouch != null) {
+        val endTouch = if (mode.usesCurlGeometry && startTouch != null) {
             if (destination == 0f) besselDown ?: startTouch else Offset(
                 if (destination < 0f) -paperSize.width else 2f * paperSize.width,
                 besselDown?.y ?: startTouch.y,

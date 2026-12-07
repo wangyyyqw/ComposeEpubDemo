@@ -265,17 +265,21 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     val layoutDirection = LocalLayoutDirection.current
     var canvasPixelSize by remember { mutableStateOf(IntSize.Zero) }
     val navigationVersion = reader.navigationVersion
-    val captureBessel = if (current != null && adjacent != null && turn.offset != 0f &&
-        canvasPixelSize.width > 0 && canvasPixelSize.height > 0
-    ) turn.besselGeometry(Size(canvasPixelSize.width.toFloat(), canvasPixelSize.height.toFloat())) != null else false
+    val snapshotSize = Size(canvasPixelSize.width.toFloat(), canvasPixelSize.height.toFloat())
+    val captureTurnSnapshots = current != null && adjacent != null && turn.offset != 0f &&
+        canvasPixelSize.width > 0 && canvasPixelSize.height > 0 && when (turn.mode) {
+            PageTurnMode.SimulationBessel -> turn.besselGeometry(snapshotSize) != null
+            PageTurnMode.Simulation3d -> pageTurnMeshAvailable() && turn.curl3dGeometry(snapshotSize) != null
+            else -> false
+        }
     val currentHighlights = reader.searchHighlightRects
-    val currentSnapshotKey = if (captureBessel) current?.let { page -> currentPaint?.let { paint ->
+    val currentSnapshotKey = if (captureTurnSnapshots) current?.let { page -> currentPaint?.let { paint ->
         ReaderPageSnapshotKey(page, paint, canvasPixelSize, snapshotDensity, layoutDirection, inset, currentHighlights)
     } } else null
-    val adjacentSnapshotKey = if (captureBessel) adjacent?.let { page -> adjacentPaint?.let { paint ->
+    val adjacentSnapshotKey = if (captureTurnSnapshots) adjacent?.let { page -> adjacentPaint?.let { paint ->
         ReaderPageSnapshotKey(page, paint, canvasPixelSize, snapshotDensity, layoutDirection, inset, emptyList())
     } } else null
-    val snapshots = rememberBesselPageSnapshots(currentSnapshotKey, adjacentSnapshotKey, navigationVersion)
+    val snapshots = rememberPageTurnSnapshots(currentSnapshotKey, adjacentSnapshotKey, navigationVersion)
     Canvas(Modifier.fillMaxSize().onSizeChanged {
         canvasPixelSize = it
         turn.updatePaperSize(Size(it.width.toFloat(), it.height.toFloat()))
@@ -289,6 +293,24 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     }) {
         val page = current ?: return@Canvas
         val bessel = turn.besselGeometry(size)
+        val curl3d = if (pageTurnMeshAvailable()) turn.curl3dGeometry(size) else null
+        if (turn.mode == PageTurnMode.Simulation3d && adjacent != null && curl3d != null && turn.offset != 0f) {
+            val matchedSnapshots = snapshots?.takeIf {
+                reader.navigationVersion == navigationVersion && reader.currentPage === page &&
+                    turn.target?.let(reader::pageAt) === adjacent
+            }
+            if (drawCurl3dPageTurn(
+                    current = page,
+                    adjacent = adjacent,
+                    currentPaint = checkNotNull(currentPaint),
+                    adjacentPaint = checkNotNull(adjacentPaint),
+                    inset = inset,
+                    highlights = reader.searchHighlightRects,
+                    geometry = curl3d,
+                    mirrored = turn.curlMirrored,
+                    snapshots = matchedSnapshots,
+                )) return@Canvas
+        }
         if (adjacent != null && bessel != null && turn.offset != 0f) {
             drawBesselPageTurn(
                 current = page,
@@ -339,7 +361,7 @@ private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offse
     }
 }
 
-internal data class BesselPageSnapshots(
+internal data class PageTurnSnapshots(
     val currentKey: ReaderPageSnapshotKey,
     val currentImage: ImageBitmap,
     val adjacentKey: ReaderPageSnapshotKey,
@@ -347,14 +369,14 @@ internal data class BesselPageSnapshots(
 )
 
 @Composable
-private fun rememberBesselPageSnapshots(
+private fun rememberPageTurnSnapshots(
     currentKey: ReaderPageSnapshotKey?,
     adjacentKey: ReaderPageSnapshotKey?,
     navigationVersion: Int,
-): BesselPageSnapshots? {
+): PageTurnSnapshots? {
     val graphicsContext = LocalGraphicsContext.current
     val cache = remember(graphicsContext) { ReaderPageSnapshotCache() }
-    var snapshots by remember(cache, currentKey, adjacentKey, navigationVersion) { mutableStateOf<BesselPageSnapshots?>(null) }
+    var snapshots by remember(cache, currentKey, adjacentKey, navigationVersion) { mutableStateOf<PageTurnSnapshots?>(null) }
     DisposableEffect(cache, currentKey, adjacentKey, navigationVersion) {
         cache.retain(if (currentKey != null && adjacentKey != null) setOf(currentKey, adjacentKey) else emptySet())
         // 换键、结束翻页及离开组合都立即换代，旧的图层读回不能回填。
@@ -371,7 +393,7 @@ private fun rememberBesselPageSnapshots(
             }
             currentCoroutineContext().ensureActive()
             if (currentImage != null && adjacentImage != null) {
-                snapshots = BesselPageSnapshots(currentKey, currentImage, adjacentKey, adjacentImage)
+                snapshots = PageTurnSnapshots(currentKey, currentImage, adjacentKey, adjacentImage)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -394,7 +416,7 @@ internal fun DrawScope.drawBesselPageTurn(
     highlights: List<Rect>,
     geometry: PageTurnBesselGeometry,
     mirrored: Boolean,
-    snapshots: BesselPageSnapshots? = null,
+    snapshots: PageTurnSnapshots? = null,
 ) {
     val pixelSize = IntSize(size.width.toInt(), size.height.toInt())
     val drawDensity = Density(density, fontScale)
@@ -447,6 +469,94 @@ internal fun DrawScope.drawBesselPageTurn(
         drawPath(crease, Color.Black.copy(alpha = 0.16f), style = Stroke(width = 2f))
     }
 }
+
+/** 无纹理网格能力或快照失效时返回 false，由调用方继续走现有实时绘制路径。 */
+internal fun DrawScope.drawCurl3dPageTurn(
+    current: ReaderPage,
+    adjacent: ReaderPage,
+    currentPaint: ReaderPagePaint,
+    adjacentPaint: ReaderPagePaint,
+    inset: Offset,
+    highlights: List<Rect>,
+    geometry: PageTurnCurl3dGeometry,
+    mirrored: Boolean,
+    snapshots: PageTurnSnapshots?,
+): Boolean {
+    val pixelSize = IntSize(size.width.toInt(), size.height.toInt())
+    val drawDensity = Density(density, fontScale)
+    val matching = snapshots?.takeIf {
+        it.currentKey == ReaderPageSnapshotKey(current, currentPaint, pixelSize, drawDensity, layoutDirection, inset, highlights) &&
+            it.adjacentKey == ReaderPageSnapshotKey(adjacent, adjacentPaint, pixelSize, drawDensity, layoutDirection, inset, emptyList())
+    } ?: return false
+
+    drawImage(matching.adjacentImage)
+    withTransform({ if (mirrored) mirrorPageTurnGeometry(size.width) }) {
+        for (layer in Curl3dMeshLayer.entries) {
+            val isBack = layer == Curl3dMeshLayer.CylinderBack || layer == Curl3dMeshLayer.Back
+            drawCurl3dMeshLayer(
+                geometry = geometry,
+                layer = layer,
+                texture = if (isBack) matching.adjacentImage else matching.currentImage,
+                mirrored = mirrored,
+            )
+        }
+    }
+    return true
+}
+
+private enum class Curl3dMeshLayer { Front, CylinderFront, CylinderBack, Back }
+
+private fun DrawScope.drawCurl3dMeshLayer(
+    geometry: PageTurnCurl3dGeometry,
+    layer: Curl3dMeshLayer,
+    texture: ImageBitmap,
+    mirrored: Boolean,
+) {
+    fun belongsToLayer(triangle: PageTurnCurl3dTriangle): Boolean = when (layer) {
+        Curl3dMeshLayer.Front -> triangle.face == PageTurnCurl3dFace.FRONT
+        Curl3dMeshLayer.CylinderFront -> triangle.face == PageTurnCurl3dFace.CYLINDER &&
+            triangle.averageNormalZ(geometry) > 0.1f
+        Curl3dMeshLayer.CylinderBack -> triangle.face == PageTurnCurl3dFace.CYLINDER &&
+            triangle.averageNormalZ(geometry) <= 0.1f
+        Curl3dMeshLayer.Back -> triangle.face == PageTurnCurl3dFace.BACK
+    }
+
+    val positions = mutableListOf<Offset>()
+    val textureCoordinates = mutableListOf<Offset>()
+    val colors = mutableListOf<Color>()
+    val indices = mutableListOf<Int>()
+    val localIndices = mutableMapOf<Int, Int>()
+
+    fun vertexIndex(sourceIndex: Int, face: PageTurnCurl3dFace): Int {
+        localIndices[sourceIndex]?.let { return it }
+        val vertex = geometry.vertices[sourceIndex]
+        val sourceX = if (face == PageTurnCurl3dFace.BACK) {
+            geometry.size.width - vertex.sourcePosition.x
+        } else vertex.sourcePosition.x
+        positions += vertex.projectedPosition
+        textureCoordinates += Offset(
+            if (mirrored) geometry.size.width - sourceX else sourceX,
+            vertex.sourcePosition.y,
+        )
+        val light = (0.55f + 0.45f * kotlin.math.abs(vertex.normalZ) -
+            0.035f * vertex.normalXY.x - 0.02f * vertex.normalXY.y).coerceIn(0.5f, 1f)
+        colors += Color(light, light, light)
+        return positions.lastIndex.also { localIndices[sourceIndex] = it }
+    }
+
+    for (triangle in geometry.triangles) {
+        if (!belongsToLayer(triangle)) continue
+        indices += vertexIndex(triangle.a, triangle.face)
+        indices += vertexIndex(triangle.b, triangle.face)
+        indices += vertexIndex(triangle.c, triangle.face)
+    }
+    if (indices.isNotEmpty()) {
+        drawCurl3dMesh(positions, textureCoordinates, colors, indices, texture)
+    }
+}
+
+private fun PageTurnCurl3dTriangle.averageNormalZ(geometry: PageTurnCurl3dGeometry): Float =
+    (geometry.vertices[a].normalZ + geometry.vertices[b].normalZ + geometry.vertices[c].normalZ) / 3f
 
 private fun androidx.compose.ui.graphics.drawscope.DrawTransform.mirrorPageTurnGeometry(width: Float) {
     translate(width, 0f)

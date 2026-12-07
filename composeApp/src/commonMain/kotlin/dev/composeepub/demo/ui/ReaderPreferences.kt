@@ -41,6 +41,7 @@ internal enum class PageTurnMode(val id: String, val label: String) {
     Cover("cover", "覆盖"),
     CoverStack("coverStack", "堆叠覆盖"),
     SimulationBessel("simulationBessel", "贝塞尔仿真"),
+    Simulation3d("simulation3d", "3D"),
     SlideHorizontal("slideHorizontal", "水平滑动"),
     None("none", "无动画");
 
@@ -91,7 +92,11 @@ internal data class ReaderPreferences(
     val inkMode: Boolean = false,
 ) {
     val noAnimationPageTurn: Boolean get() = pageTurnMode == PageTurnMode.None
-    val effectivePageTurnMode: PageTurnMode get() = if (inkMode) PageTurnMode.None else pageTurnMode
+    val effectivePageTurnMode: PageTurnMode get() = when {
+        inkMode -> PageTurnMode.None
+        pageTurnMode == PageTurnMode.Simulation3d && !pageTurnMeshAvailable() -> PageTurnMode.SlideHorizontal
+        else -> pageTurnMode
+    }
 
     val isFullScreenTapNext: Boolean get() = tapZones?.isFullScreenNext ?: fullScreenTapNext
 
