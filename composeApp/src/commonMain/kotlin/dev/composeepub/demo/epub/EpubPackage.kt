@@ -36,6 +36,7 @@ internal class EpubPackage(
 )
 
 private class ManifestItem(
+    val href: String,
     val path: String?,
     val mediaType: String,
     val fallbackId: String,
@@ -72,7 +73,7 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     if (spine.isEmpty()) return null
 
     val metadata = opf.childNamed("metadata")
-    val bookMetadata = readBookMetadata(zip, metadata, manifest)
+    val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine)
     val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
@@ -187,23 +188,92 @@ private fun readExtensionDimension(
 
 private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)
 
-private fun readBookMetadata(zip: FileSystem, metadata: Element?, manifest: Map<String, ManifestItem>): BookMetadata {
+private fun readBookMetadata(
+    zip: FileSystem,
+    metadata: Element?,
+    manifest: Map<String, ManifestItem>,
+    opfPath: String,
+    spine: List<EpubSpineItem>,
+): BookMetadata {
     val title = metadata?.children()?.firstNotNullOfOrNull {
         it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
     }
     val author = metadata?.children().orEmpty().filter { it.localName() == "creator" }
         .map { it.text().trim() }.filter(String::isNotEmpty).joinToString("、")
-    val legacyCover = metadata?.children()?.firstOrNull {
+    val coverReference = metadata?.children()?.firstOrNull {
         it.localName() == "meta" && it.attr("name").equals("cover", ignoreCase = true)
-    }?.attr("content")?.trim()?.let(manifest::get)
-    val cover = (manifest.values.filter { it.isCover } + listOfNotNull(legacyCover)).firstNotNullOfOrNull { item ->
-        try {
-            item.path?.takeIf { item.mediaType.startsWith("image/") }
-                ?.let { zip.findEpubEntry(it)?.first?.toString()?.removePrefix("/") }
-        } catch (_: IOException) { null }
+    }?.attr("content")?.trim()?.takeIf(String::isNotEmpty)
+    val epub3Cover = manifest.values.firstNotNullOfOrNull { item ->
+        if (!item.isCover || !item.mediaType.startsWith("image/") || item.href.trim().startsWith("//")) {
+            return@firstNotNullOfOrNull null
+        }
+        item.path?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
     }
+    val epub2Cover = coverReference?.let { reference ->
+        val byId = manifest[reference]?.let { item ->
+            item.path?.takeIf { item.mediaType.startsWith("image/") && !item.href.trim().startsWith("//") }
+                ?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
+        }
+        byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }
+    }
+    val cover = epub3Cover ?: epub2Cover ?: readSpineCover(zip, spine, manifest)
     return BookMetadata(title, author, cover)
 }
+
+private fun readSpineCover(
+    zip: FileSystem,
+    spine: List<EpubSpineItem>,
+    manifest: Map<String, ManifestItem>,
+): String? = spine.asSequence()
+    .filter { it.linear && it.isXhtmlForCoverFallback() }
+    .mapNotNull { item ->
+        val chapter = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES)?.decodeEpubText()
+            ?: return@mapNotNull null
+        val href = firstImageHref(chapter) ?: return@mapNotNull null
+        val imagePath = resolveCoverReference(item.path, href) ?: return@mapNotNull null
+        existingCoverPath(zip, imagePath, manifest)
+    }
+    .firstOrNull()
+
+private fun resolveCoverReference(basePath: String, href: String): String? {
+    val reference = href.trim()
+    if (reference.startsWith("//")) return null
+    return resolveEpubPath(basePath, reference)
+}
+
+private fun existingCoverPath(
+    zip: FileSystem,
+    path: String,
+    manifest: Map<String, ManifestItem>,
+    knownImage: Boolean = false,
+): String? {
+    val extension = path.substringAfterLast('.', "").lowercase()
+    if (!knownImage && extension !in coverImageExtensions &&
+        manifest.values.none { it.path == path && it.mediaType.startsWith("image/") }
+    ) return null
+    return try {
+        zip.findEpubEntry(path)?.first?.toString()?.removePrefix("/")
+    } catch (_: IOException) {
+        null
+    }
+}
+
+private fun EpubSpineItem.isXhtmlForCoverFallback(): Boolean = when (mediaType) {
+    "application/xhtml+xml", "text/html" -> true
+    "", "application/octet-stream" -> path.substringAfterLast('.').lowercase() in coverChapterExtensions
+    else -> false
+}
+
+private fun firstImageHref(xhtml: String): String? = firstImageHrefPattern.find(xhtml)
+    ?.groupValues?.getOrNull(1)?.trim()?.takeIf(String::isNotEmpty)
+
+private val firstImageHrefPattern = Regex(
+    """<(?:img|image)\b[^>]*?\b(?:xlink:)?(?:src|href)\s*=\s*["']([^"']+)["']""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val coverImageExtensions = setOf("apng", "avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp")
+private val coverChapterExtensions = setOf("xhtml", "html", "htm")
 
 private fun Element.publicationIdentifier(id: String): String? {
     if (id.isEmpty()) return null
@@ -217,6 +287,7 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
         if (item.localName() != "item" || id.isEmpty() || id in this) continue
         val href = item.attr("href").takeIf(String::isNotBlank)
         put(id, ManifestItem(
+            href = href.orEmpty(),
             path = href?.let { resolveEpubPath(path, it) },
             mediaType = item.attr("media-type").substringBefore(';').trim().lowercase(),
             fallbackId = item.attr("fallback").trim(),
