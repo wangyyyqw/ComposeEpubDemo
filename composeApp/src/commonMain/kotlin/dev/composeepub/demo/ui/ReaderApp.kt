@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,7 @@ fun ReaderApp(
     pickBooks: (suspend () -> List<PickedBookSelection>?)? = null,
     sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
+    onLifecycleReady: (((suspend () -> Unit)?, (suspend () -> String?)?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
@@ -107,7 +109,14 @@ fun ReaderApp(
             sampleImage, planImageDecode, coverResources, txtRuleStore = TxtRuleStore(libraryDirectory),
         )
     }
-    DisposableEffect(picker) { onDispose { picker.close() } }
+    val lifecycleCallback by rememberUpdatedState(onLifecycleReady)
+    DisposableEffect(picker) {
+        lifecycleCallback?.invoke(picker::flushProgress, picker::closeAndJoin)
+        onDispose {
+            picker.close()
+            lifecycleCallback?.invoke(null, null)
+        }
+    }
     val fontPlatform = rememberReaderFontPlatform()
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
@@ -773,6 +782,21 @@ internal class ReaderPicker(
         coverOwner?.close()
         txtRuleJob?.cancel()
         leave()
+    }
+
+    /** 后台只提交当前纸面并等待已排队的进度，保持阅读会话及资源。 */
+    suspend fun flushProgress() {
+        session?.flushScrollPosition()
+        progressSave?.join()
+    }
+
+    /** 宿主退出前等待原有 read.finally 完成保存与资源释放；错误沿书架原提示返回。 */
+    suspend fun closeAndJoin(): String? {
+        val reading = operation
+        close()
+        reading?.join()
+        progressSave?.join()
+        return shelf.error
     }
 
     private suspend fun refresh() {
