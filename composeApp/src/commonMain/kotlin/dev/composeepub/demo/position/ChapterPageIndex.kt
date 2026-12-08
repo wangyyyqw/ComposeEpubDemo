@@ -60,7 +60,9 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         val next = anchors.getOrNull(first)
         if (next?.start == point) return next.pageIndex
         val previous = anchors.getOrNull(first - 1)
-        if (previous != null && point.sourceOrder(previous.end) < 0) return previous.pageIndex
+        if (previous != null && point.sourceOrder(previous.end) < 0) {
+            return coveringPage(point, first)
+        }
         return next?.pageIndex ?: previous?.pageIndex
     }
 
@@ -81,19 +83,25 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
                 val middle = (first + last) ushr 1
                 if (anchors[middle].start.sourceOrder(point) <= 0) first = middle + 1 else last = middle
             }
-            var index = first - 1
-            var found: Int? = null
-            while (index >= 0) {
-                val anchor = anchors[index--]
-                if (anchor.start.sourcePath != point.sourcePath) break
-                if (anchor.start == point || point.sourceOrder(anchor.end) < 0) found = anchor.pageIndex
-            }
-            found
+            coveringPage(point, first)
         }
 
-    /** 返回该页第一个实际原文来源的点 CFI；纯图和硬换行也可作锚点，无来源页或非法页返回空值。 */
-    fun cfiForPage(pageIndex: Int): String? = anchors.firstOrNull { it.pageIndex == pageIndex }?.start?.let {
+    /** 页首沿用本页首次消费的原文；重复绘制来源不替换续读锚点，纯图和硬换行仍可作锚点。 */
+    fun cfiForPage(pageIndex: Int): String? = anchors.firstOrNull { it.pageIndex == pageIndex && it.pageAnchor }?.start?.let {
         cfiIndex.pointAt(it.sourcePath, it.offset)
+    }
+
+    private fun coveringPage(point: DocumentPoint, before: Int): Int? {
+        var index = before - 1
+        var found: Int? = null
+        while (index >= 0) {
+            val anchor = anchors[index--]
+            if (anchor.start.sourcePath != point.sourcePath) break
+            if (anchor.start == point || point.sourceOrder(anchor.end) < 0) {
+                found = minOf(found ?: anchor.pageIndex, anchor.pageIndex)
+            }
+        }
+        return found
     }
 
     /** 半开原文范围覆盖的实际字形及图片框；无效、反向或空范围返回空列表。 */
@@ -113,20 +121,27 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private fun isValid(point: DocumentPoint): Boolean = cfiIndex.pointAt(point.sourcePath, point.offset) != null
 }
 
-private data class PageSourceAnchor(val pageIndex: Int, val start: DocumentPoint, val end: DocumentPoint)
+private data class PageSourceAnchor(
+    val pageIndex: Int,
+    val start: DocumentPoint,
+    val end: DocumentPoint,
+    val pageAnchor: Boolean = true,
+)
 
 private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
-    for (line in lines + tableLines) {
+    val primary = (lines + tableLines).toHashSet()
+    for (line in positionLines(checkCancellation)) {
         checkCancellation()
+        val pageAnchor = line in primary
         for (run in line.sourceRuns) {
             checkCancellation()
             add(PageSourceAnchor(
-                pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd),
+                pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd), pageAnchor,
             ))
             for (alias in run.aliases) {
                 checkCancellation()
                 add(PageSourceAnchor(
-                    pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd),
+                    pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd), pageAnchor,
                 ))
             }
         }
@@ -134,7 +149,7 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Un
             checkCancellation()
             val path = marker.domPath ?: continue
             if (marker.kind == ReaderSourceMarkerKind.HardBreak || marker.kind == ReaderSourceMarkerKind.InlineBox) add(PageSourceAnchor(
-                pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd),
+                pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd), pageAnchor,
             ))
         }
     }
