@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 class ReaderChapterPageCountTest {
     @Test
-    fun `章内总页数只在完整封页后公布且关书后隐藏`() = withEpubBook(pageCountEntries()) { book ->
+    fun `章内总页数只在完整封页后公布且取消后保留已知总数`() = withEpubBook(pageCountEntries()) { book ->
         runBlocking {
             val started = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
@@ -53,7 +53,7 @@ class ReaderChapterPageCountTest {
                 assertEquals(3, reader.currentChapterPageCount)
                 assertEquals(1, reader.currentChapterPageNumber)
                 job.cancelAndJoin()
-                assertNull(reader.currentChapterPageCount)
+                assertEquals(3, reader.currentChapterPageCount, "冻结Flutter取消后保留已交付页与已知总数")
             } finally {
                 release.countDown()
                 job.cancelAndJoin()
