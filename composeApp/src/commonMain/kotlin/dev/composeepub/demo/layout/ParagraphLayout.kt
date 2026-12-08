@@ -195,7 +195,22 @@ internal class ParagraphLayout(
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
             skipCache = true)
         checkCancellation()
-        return result.multiParagraph.maxIntrinsicWidth
+        // 仅测 tab 的当前硬行前缀（LF 已清零）或冻结拉丁 token；CR 按原字形保留。
+        // intrinsic 会向上取整，行沿会漏尾空格；完整字符框同时保留空白与双向视觉边缘。
+        var maximum = 0f
+        for (line in 0 until result.lineCount) {
+            var left = Float.POSITIVE_INFINITY
+            var right = Float.NEGATIVE_INFINITY
+            for (offset in result.getLineStart(line) until result.getLineEnd(line, visibleEnd = false)) {
+                checkCancellation()
+                val bounds = result.getBoundingBox(offset)
+                if (bounds.width <= 0f) continue
+                left = minOf(left, bounds.left)
+                right = maxOf(right, bounds.right)
+            }
+            if (left != Float.POSITIVE_INFINITY) maximum = maxOf(maximum, right - left)
+        }
+        return maximum
     }
 
     private fun measureParagraph(input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
