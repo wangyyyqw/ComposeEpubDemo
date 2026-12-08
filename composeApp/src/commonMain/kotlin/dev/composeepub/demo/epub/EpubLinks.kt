@@ -55,7 +55,9 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
         } else null
         val direct = element.directNote()
         if (!href.isNullOrBlank() || direct != null) {
-            add(EpubLink(path, href?.trim(), element.noteText(includeBacklinks = true, checkCancellation = checkCancellation), element.referenceKind(direct),
+            val label = element.noteText(includeBacklinks = true, checkCancellation = checkCancellation)
+                .replace("\uFFFC", "").replace(whitespace, " ").trim()
+            add(EpubLink(path, href?.trim(), label, element.referenceKind(direct),
                 direct?.let { it.text ?: it.imageSource }))
         }
         if (element.tag in ignoredNoteTags) return
