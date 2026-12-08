@@ -201,13 +201,63 @@ class PaintGroupScrollTest {
     }
 
     @Test
-    fun `复合效果固定页画廊竖排及整页图继续原策略`() {
+    fun `变换滤镜与形状裁剪按自然切片高度紧凑且保留绘制载荷`() {
         for (effect in listOf("transform:translateY(170px)", "filter:blur(3px)",
             "backdrop-filter:blur(3px)", "clip-path:inset(1px)")) {
             for (content in listOf("甲A甲", clipped)) {
-                render("<div style='opacity:.5;$effect'><p>$content</p></div>") { assertEquals(180f, scroll.extent) }
+                render("<div style='opacity:.5;$effect'><p>$content</p></div>") {
+                    val actual = this
+                    render("<div style='opacity:.5'><p>$content</p></div>") { sameScroll(this, actual) }
+                    val page = pages.single()
+                    assertTrue(page.paintGroups.any { it.transforms.isNotEmpty() || it.filters.isNotEmpty() ||
+                        it.backdropFilters.isNotEmpty() || it.clipPath != null })
+                    assertTrue(scroll.extent < 180f)
+                    assertEquals(page.flowExtent, scroll.extent, .5f)
+                    assertEquals(page.paintGroups, scroll.segments.single().content.paintGroups)
+                }
             }
         }
+    }
+
+    @Test
+    fun `复杂效果不解除嵌套原子内容裁剪也不计入不可见内部越界`() {
+        for (effect in listOf("transform:translateY(170px)", "filter:blur(3px)",
+            "backdrop-filter:blur(3px)", "clip-path:inset(1px)")) {
+            val body = "<div style='opacity:.5;%s'><p><span class='atom' " +
+                "style='width:55px;height:12px;vertical-align:top'>甲$clipped" + "甲</span></p></div>"
+            render(body.format(effect)) {
+                val actual = this
+                render(body.format("")) { sameScroll(this, actual) }
+                val page = pages.single()
+                assertEquals(2, page.paintGroups.count { it.contentClip != null })
+                assertTrue(page.tableLines.last().rect.bottom > page.flowExtent + .5f)
+                assertEquals(page.flowExtent, scroll.extent, .5f)
+                assertEquals(24f, scroll.extent, .5f)
+                assertEquals(page.paintGroups, scroll.segments.single().content.paintGroups)
+            }
+        }
+    }
+
+    @Test
+    fun `跨页复杂效果恢复文字接缝并保留全部CFI及组框平移`() {
+        val text = "甲A甲A甲A甲A甲A甲A甲A甲A甲A甲A甲A甲A".repeat(5)
+        for (effect in listOf("transform:translateY(2px)", "filter:grayscale(.5)", "clip-path:inset(1px)")) {
+            render("<p style='opacity:.5;$effect'>$text</p>", height = 55) {
+                val actual = this
+                render("<p style='opacity:.5'>$text</p>", height = 55) { sameScroll(this, actual) }
+                assertTrue(pages.size > 1)
+                for ((index, segment) in scroll.segments.withIndex()) {
+                    val page = pages[index]
+                    val dy = if (index == 0) 0f else page.lines.first().textTopTrim
+                    assertEquals(page.paintGroups.map { it.copy(borderBox = it.borderBox.translate(Offset(0f, dy))) },
+                        segment.content.paintGroups)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `固定页画廊竖排及整页图继续原策略`() {
         render("<p>$atom</p>", fixed = true) {
             assertTrue(pages.single().preserveScrollViewport)
             assertEquals(180f, scroll.extent)

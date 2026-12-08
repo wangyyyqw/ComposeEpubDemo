@@ -55,8 +55,7 @@ internal class ScrollChapterLayout(
         }
 
         private fun compactPage(page: ReaderPage, pageIndex: Int, first: Boolean, last: Boolean): ScrollPageSegment {
-            // 变换、滤镜、画廊和整页图的边界可能超出正常流高；保留原视口是安全的
-            // 退路，避免连续模式把复杂效果或固定页裁掉。
+            // 固定页、画廊和特殊文字仍保留原视口；绘制组效果不改变分页切片的排版高度。
             if (page.requiresConservativeScrollExtent()) {
                 val extent = maxOf(page.viewportHeight.toFloat(), page.flowHeight())
                 return ScrollPageSegment(pageIndex, page.copyForScroll(extent, 0f, 0f), extent)
@@ -85,8 +84,6 @@ private fun ReaderPage.hasScrollContent(): Boolean =
 
 private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
     if (preserveScrollViewport || galleries.isNotEmpty()) return true
-    // 不透明度只合成，矩形内容裁剪只缩小可见范围；真实流高和越界仍由几何下界保留。
-    if (paintGroups.any { it.hasComplexScrollEffect() }) return true
     if ((lines + tableLines).any {
             !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
                 it.verticalRubies.isNotEmpty()
@@ -103,13 +100,10 @@ private fun ReaderPage.flowHeight(): Float {
     return maxOf(measured, scrollGeometryExtent())
 }
 
-private fun ReaderPaintGroup.hasComplexScrollEffect(): Boolean =
-    clipPath != null || filters.isNotEmpty() || backdropFilters.isNotEmpty() || transforms.isNotEmpty()
-
 /** 不把分页器用来填满视口的作者背景带当作真实流高。 */
 private fun ReaderPage.scrollGeometryExtent(): Float {
-    // 简单组按实际父链裁剪绘制几何；自然内容造成的宿主流高仍由 flowExtent 保留。
-    val groups = if (paintGroups.any { it.contentClip != null } && paintGroups.none { it.hasComplexScrollEffect() }) {
+    // 内容盒按实际父链裁剪几何，绘制变换和滤镜不增加流占位；自然内容流高仍由 flowExtent 保留。
+    val groups = if (paintGroups.any { it.contentClip != null }) {
         paintGroups.associateBy { it.id }
     } else emptyMap()
     fun bottom(rect: Rect, groupId: Int?): Float {

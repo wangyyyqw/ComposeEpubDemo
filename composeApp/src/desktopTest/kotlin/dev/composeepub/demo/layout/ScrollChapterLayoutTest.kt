@@ -60,7 +60,7 @@ class ScrollChapterLayoutTest {
     }
 
     @Test
-    fun `纯图保留命中来源而复杂效果保留固定视口`() {
+    fun `纯图保留命中来源且透明效果按真实流高紧凑`() {
         val imageChapter = chapter("img { display:block; width:45px; height:60px; margin:0 }") {
             listOf(EpubElement("img", mapOf("id" to "figure", "src" to "figure.png"), emptyList()))
         }
@@ -90,7 +90,8 @@ class ScrollChapterLayoutTest {
         val page = paginate(effectChapter, 300, 180).single()
         assertTrue(page.paintGroups.isNotEmpty())
         val segment = ScrollChapterLayout.fromPages(effectChapter.spineIndex, listOf(page)).segments.single()
-        assertEquals(page.viewportHeight.toFloat(), segment.extent)
+        assertEquals(page.flowExtent, segment.extent, .05f)
+        assertTrue(segment.extent < page.viewportHeight)
 
         val fixedChapter = effectChapter.copy(
             layoutExtension = EpubLayoutExtension(layout = EpubLayoutType.FixedPage),
