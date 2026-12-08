@@ -24,26 +24,26 @@ internal class MeasuredVerticalParagraph(
     private val style: CssStyle,
     val box: FlowBox,
     private val vertical: VerticalParagraphLayout,
-    private val measureLines: (Float) -> List<MeasuredLine>,
+    private val measureLines: (Float) -> Pair<InlineParagraph, List<MeasuredLine>>,
 ) {
     val sourceText get() = paragraph.sourceText
     val firstOffset get() = paragraph.firstOffset
     val endOffset get() = firstOffset + sourceText.length
     val writingMode get() = style.writingMode
     // 冻结入口初排列长使用内容宽；只有分页确认溢出后才以页内可用高重排。
-    val initialColumns: List<MeasuredLine> = vertical.apply(
-        paragraph, style, measureLines(columnLength(style.height?.let { box.height } ?: box.width)),
-    )
+    private val initial = measureLines(columnLength(style.height?.let { box.height } ?: box.width))
+    val initialColumns: List<MeasuredLine> = vertical.apply(initial.first, style, initial.second)
     // 不在准备事件上懒持有第二组TLR；未含图片的列直接复用，图片列只投影几何。
     val publicationInitialColumns: List<MeasuredLine>
-        get() = vertical.publicationImages(paragraph, style, initialColumns)
+        get() = vertical.publicationImages(initial.first, style, initialColumns)
 
     fun measure(availableHeight: Float): List<MeasuredLine> {
         val declaredHeight = style.height?.let { box.height }
         val height = if (declaredHeight != null) {
             if (declaredHeight > 0f && declaredHeight <= availableHeight) declaredHeight else availableHeight
         } else minOf(box.height, availableHeight)
-        return vertical.apply(paragraph, style, measureLines(columnLength(height)))
+        val measured = measureLines(columnLength(height))
+        return vertical.apply(measured.first, style, measured.second)
     }
 
     /** 冻结作者height以当页available解析，放不下才扣除块leading。 */
@@ -56,7 +56,8 @@ internal class MeasuredVerticalParagraph(
     fun measurePublicationColumn(columnLength: Float): List<MeasuredLine> {
         val adjusted = style.copy(height = null)
         val minimum = if (adjusted.width == null && adjusted.display != CssDisplay.InlineBlock) adjusted.fontSize * 3f else 1f
-        return vertical.applyPublication(paragraph, adjusted, measureLines(columnLength.coerceAtLeast(minimum)))
+        val measured = measureLines(columnLength.coerceAtLeast(minimum))
+        return vertical.applyPublication(measured.first, adjusted, measured.second)
     }
 
     // 冻结断行对 auto 正文保留 3em；作者列高、宽度和行内块保留请求值。
@@ -200,7 +201,10 @@ private class VerticalColumnLayout(
         val end = measured.line.layoutEnd - if (measured.line.hardBreak) 1 else 0
         while (offset < end) {
             checkCancellation()
-            if (text[offset] == '\uFFFC') {
+            if (text[offset] == '\u200B' && paragraph.layoutMap?.let { it.sourceAt(offset) == it.sourceAt(offset + 1) } == true) {
+                // 原生软点零 advance；竖排逐字绘制也不能将它扩成一个 em。
+                offset++
+            } else if (text[offset] == '\uFFFC') {
                 val image = measured.images[imageIndex++]
                 add(VerticalPiece(image.rect.height, image = image))
                 offset++

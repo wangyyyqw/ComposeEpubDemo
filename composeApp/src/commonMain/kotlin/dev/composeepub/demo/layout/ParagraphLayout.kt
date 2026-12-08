@@ -184,6 +184,9 @@ internal class ParagraphLayout(
         paragraph.displayTransformed(css.textTransform, checkCancellation)
             .expandedTabs(css.tabSize, { measureAdvance(it, css) }, checkCancellation)
 
+    private fun softBreakText(paragraph: InlineParagraph, css: CssStyle, width: Float): InlineParagraph =
+        paragraph.softBreaks(css, width, { measureAdvance(it, css) }, checkCancellation)
+
     private fun measureAdvance(text: String, css: CssStyle): Float {
         checkCancellation()
         val result = measurer.measure(AnnotatedString(text),
@@ -195,7 +198,8 @@ internal class ParagraphLayout(
         return result.multiParagraph.maxIntrinsicWidth
     }
 
-    private fun measureParagraph(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
+    private fun measureParagraph(input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
+        val paragraph = softBreakText(input, css, box.width)
         val (measured, metrics) = measuredLines(paragraph, css, box, nativeWidth)
         val original = center(measured, css, box)
         checkCancellation()
@@ -269,7 +273,7 @@ internal class ParagraphLayout(
         val body = paragraph.slice(capEnd, paragraph.text.length)
         if (body.text.isEmpty()) return null
 
-        val baseLines = measuredLines(body, css, box).first
+        val baseLines = measuredLines(softBreakText(body, css, box.width), css, box).first
         if (baseLines.isEmpty()) return null
         val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
         val capHeight = firstLineHeight * lines
@@ -336,7 +340,7 @@ internal class ParagraphLayout(
     }
 
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
-    fun intrinsicWidths(input: InlineParagraph, css: CssStyle): IntrinsicWidths {
+    fun intrinsicWidths(input: InlineParagraph, css: CssStyle, table: Boolean = false): IntrinsicWidths {
         val paragraph = measurementText(input, css)
         val family = family(css)
         val text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize)
@@ -359,7 +363,8 @@ internal class ParagraphLayout(
         if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
             return IntrinsicWidths(maximum, maximum)
         }
-        val minimumText = paragraph.minContentText(checkCancellation)
+        val minimumParagraph = if (table) paragraph else softBreakText(paragraph, css, Float.POSITIVE_INFINITY)
+        val minimumText = minimumParagraph.minContentText(css, table, checkCancellation)
         val minimum = measurer.measure(
             text = projectedText(minimumText.text, css).relativeFontSizes(css.fontSize),
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
@@ -390,7 +395,11 @@ internal class ParagraphLayout(
         val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
-        ) { height -> measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false)).first }
+        ) { height ->
+            val prepared = softBreakText(paragraph, css, height)
+            val content = if (runFonts == null) prepared else prepared.copy(text = projectedText(prepared.text, css))
+            content to measuredLines(prepared, css, box.copy(width = height, trimTextEdges = false)).first
+        }
     }
 
     private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null): Pair<List<MeasuredLine>, TextLineMetrics> {

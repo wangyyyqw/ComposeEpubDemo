@@ -8,7 +8,8 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
-    Direction(true), WhiteSpace(true), TabSize(true), WritingMode(true), Visibility(true), WordSpacing(true),
+    Direction(true), WhiteSpace(true), TabSize(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
+    WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
@@ -44,6 +45,36 @@ internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
 internal data class CssTextTransformValue(val mode: CssTextTransform?)
 internal data class CssTabSizeValue(val size: Int?)
+internal data class CssWordBreakValue(val mode: CssWordBreak?)
+internal data class CssOverflowWrapValue(val mode: CssOverflowWrap?)
+internal data class CssLineBreakValue(val mode: CssLineBreak?)
+
+enum class CssWordBreak { Normal, BreakAll, KeepAll }
+enum class CssOverflowWrap { Normal, BreakWord, Anywhere }
+enum class CssLineBreak { Auto, Loose, Normal, Strict, Anywhere }
+
+internal fun cssWordBreak(value: String): CssWordBreakValue = CssWordBreakValue(when (value) {
+    "normal" -> CssWordBreak.Normal
+    "break-all" -> CssWordBreak.BreakAll
+    "keep-all" -> CssWordBreak.KeepAll
+    else -> null
+})
+
+internal fun cssOverflowWrap(value: String): CssOverflowWrapValue = CssOverflowWrapValue(when (value) {
+    "normal" -> CssOverflowWrap.Normal
+    "break-word" -> CssOverflowWrap.BreakWord
+    "anywhere" -> CssOverflowWrap.Anywhere
+    else -> null
+})
+
+internal fun cssLineBreak(value: String): CssLineBreakValue = CssLineBreakValue(when (value) {
+    "auto" -> CssLineBreak.Auto
+    "loose" -> CssLineBreak.Loose
+    "normal" -> CssLineBreak.Normal
+    "strict" -> CssLineBreak.Strict
+    "anywhere" -> CssLineBreak.Anywhere
+    else -> null
+})
 
 internal fun cssTabSize(value: String): CssTabSizeValue {
     val size = if (TAB_SIZE_EM.matches(value)) value.dropLast(2).toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
