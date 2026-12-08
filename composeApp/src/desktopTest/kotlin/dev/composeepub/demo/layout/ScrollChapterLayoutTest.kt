@@ -90,7 +90,7 @@ class ScrollChapterLayoutTest {
         val page = paginate(effectChapter, 300, 180).single()
         assertTrue(page.paintGroups.isNotEmpty())
         val segment = ScrollChapterLayout.fromPages(effectChapter.spineIndex, listOf(page)).segments.single()
-        assertEquals(page.flowExtent, segment.extent, .05f)
+        assertEquals(page.lines.single().rect.bottom, segment.extent, .05f)
         assertTrue(segment.extent < page.viewportHeight)
 
         val fixedChapter = effectChapter.copy(
