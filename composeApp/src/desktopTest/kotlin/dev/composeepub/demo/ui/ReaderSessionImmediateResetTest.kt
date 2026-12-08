@@ -37,7 +37,7 @@ class ReaderSessionImmediateResetTest {
     fun `立即取消已封页多章后连续改宽和恢复CFI只发布新页`() = withImmediateReader { fixture ->
         fixture.completeBothChapters()
         fixture.reader.commit(PageTarget(0, 1))
-        val anchor = assertNotNull(fixture.reader.currentCfi)
+        val anchor = assertNotNull(fixture.reader.readingCfi)
         val saved = fixture.positions.toList()
         for (width in listOf(260, 220, 320)) {
             val previous = fixture.pages()
@@ -58,7 +58,7 @@ class ReaderSessionImmediateResetTest {
     fun `立即恢复CFI取消已封页多章后仍能重排及跨章恢复`() = withImmediateReader { fixture ->
         fixture.completeBothChapters()
         fixture.reader.commit(PageTarget(0, 1))
-        val firstAnchor = assertNotNull(fixture.reader.currentCfi)
+        val firstAnchor = assertNotNull(fixture.reader.readingCfi)
         val previous = fixture.pages()
         fixture.reader.restoreCfi(firstAnchor)
         fixture.assertReset()
@@ -66,7 +66,7 @@ class ReaderSessionImmediateResetTest {
         fixture.assertCurrent(320, firstAnchor, previous)
         fixture.reader.jumpToChapter(1)
         fixture.awaitComplete(1)
-        val secondAnchor = assertNotNull(fixture.reader.currentCfi)
+        val secondAnchor = assertNotNull(fixture.reader.readingCfi)
         fixture.reader.setViewport(IntSize(240, 160), fixture.measurer)
         fixture.awaitComplete(1)
         fixture.assertCurrent(240, secondAnchor, previous)
@@ -102,9 +102,9 @@ class ReaderSessionImmediateResetTest {
             fixture.awaitComplete()
             val current = assertNotNull(fixture.reader.currentPage)
             assertEquals(280, current.viewportWidth)
-            assertEquals(fixture.firstCfi, fixture.reader.currentCfi)
+            assertEquals(fixture.firstCfi, fixture.reader.readingCfi)
             assertTrue(fixture.reader.isCfiOnCurrentPage(fixture.firstCfi))
-            assertEquals(listOf(fixture.reader.currentCfi), fixture.positions)
+            assertEquals(listOf(fixture.reader.readingCfi), fixture.positions)
             assertTrue(fixture.pages().all { it.viewportWidth == 280 })
         }
     }
@@ -211,7 +211,7 @@ private class ImmediateResetFixture(
     fun assertCurrent(width: Int, anchor: String, previous: List<ReaderPage>) {
         val page = assertNotNull(reader.currentPage)
         assertEquals(width, page.viewportWidth)
-        assertEquals(anchor, reader.currentCfi)
+        assertEquals(anchor, reader.readingCfi)
         assertTrue(reader.isCfiOnCurrentPage(anchor))
         assertTrue(pages().all { candidate -> candidate.viewportWidth == width && previous.none { it === candidate } })
     }

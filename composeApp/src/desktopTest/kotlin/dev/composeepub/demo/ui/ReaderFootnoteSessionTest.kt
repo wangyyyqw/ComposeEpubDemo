@@ -275,7 +275,7 @@ class ReaderFootnoteSessionTest {
         assertFalse(menuOpened, "有效站内链接应优先于自定义无动作区域并导航")
         assertEquals(1, fixture.reader.currentChapterIndex)
         val expectedCfi = assertNotNull(ChapterCfiIndex(fixture.book.loadChapter(1)).cfiForFragment("target"))
-        assertEquals(expectedCfi, fixture.reader.currentCfi, "导航应落到链接片段而不是目标章首")
+        assertEquals(expectedCfi, fixture.reader.readingCfi, "导航应落到链接片段而不是目标章首")
         assertEquals(ReaderNavigationState.Idle, fixture.reader.navigationState)
         controller.dismiss()
     }
