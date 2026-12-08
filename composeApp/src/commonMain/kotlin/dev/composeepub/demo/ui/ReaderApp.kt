@@ -47,6 +47,7 @@ import dev.composeepub.demo.library.previewTxtFile
 import dev.composeepub.demo.library.previewTxtChapters
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
+import dev.composeepub.demo.position.ReaderPosition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -810,17 +811,17 @@ internal class ReaderPicker(
         publish(if (operation?.isCancelled == true) previousCovers.filterKeys { it in currentBookIds } else covers)
     }
 
-    private fun savePosition(entry: BookEntry, cfi: String, markRead: Boolean) {
+    private fun savePosition(entry: BookEntry, position: ReaderPosition, markRead: Boolean) {
         val previous = progressSave
         progressSave = scope.launch {
             previous?.join()
-            persistPosition(entry.id, cfi, markRead)
+            persistPosition(entry.id, position, markRead)
         }
     }
 
-    private suspend fun persistPosition(id: String, cfi: String, markRead: Boolean = false) {
+    private suspend fun persistPosition(id: String, position: ReaderPosition, markRead: Boolean = false) {
         try {
-            library.saveProgress(id, cfi, markRead)
+            library.saveProgress(id, position.cfi, markRead, position.pageHint)
             shelf = shelf.copy(books = library.books())
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -841,7 +842,8 @@ internal class ReaderPicker(
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             coroutineScope {
                 reader = ReaderSession(book, decodeImage, fonts, fontResolver, this,
-                    initialCfi = entry.cfi, onPositionChanged = {
+                    initialCfi = entry.cfi, initialPageHint = entry.pageHint, contentRevision = entry.id,
+                    onReadingPositionChanged = {
                         val markRead = firstPosition
                         firstPosition = false
                         savePosition(entry, it, markRead)
@@ -855,7 +857,7 @@ internal class ReaderPicker(
             images.close()
             withContext(NonCancellable) {
                 progressSave?.join()
-                reader?.currentCfi?.let { persistPosition(entry.id, it, markRead = true) }
+                reader?.currentPosition?.let { persistPosition(entry.id, it, markRead = true) }
             }
             withContext(NonCancellable + Dispatchers.IO) {
                 try {

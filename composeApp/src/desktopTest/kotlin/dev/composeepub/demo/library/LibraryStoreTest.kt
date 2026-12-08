@@ -1,6 +1,7 @@
 package dev.composeepub.demo.library
 
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.position.ReaderPageHint
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -11,6 +12,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -29,6 +31,47 @@ import okio.Source
 import okio.SYSTEM
 
 class LibraryStoreTest {
+    @Test
+    fun `页号提示作为既有CFI可选属性保存且旧保存清除提示`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory)
+        val book = store.importBook(writeBook(root / "input.epub", "页号", "作者"))
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        val hint = ReaderPageHint(3, book.id)
+        store.saveProgress(book.id, cfi, pageHint = hint)
+        assertEquals(book.copy(cfi = cfi, pageHint = hint), LibraryStore(directory).books().single())
+        val xml = FileSystem.SYSTEM.read(directory / "index.xml") { readUtf8() }
+        assertTrue(xml.contains("version=\"5\""))
+        assertTrue(xml.contains("<cfi pageIndex=\"3\" contentRevision=\"${book.id}\">$cfi</cfi>"))
+        store.saveProgress(book.id, cfi)
+        assertNull(LibraryStore(directory).books().single().pageHint)
+        assertEquals(cfi, LibraryStore(directory).books().single().cfi)
+    }
+
+    @Test
+    fun `旧版本无提示和损坏提示都保留有效CFI及书库`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory)
+        val book = store.importBook(writeBook(root / "input.epub", "旧位置", "作者"))
+        val cfi = "epubcfi(/6/2!/4/2/1:7)"
+        store.saveProgress(book.id, cfi)
+        val index = directory / "index.xml"
+        val xml = FileSystem.SYSTEM.read(index) { readUtf8() }
+        for (version in 1..5) {
+            val legacy = if (version == 1) xml.substringBefore("<shelf") + "</library>" else xml
+            FileSystem.SYSTEM.write(index) { writeUtf8(legacy.replace("version=\"5\"", "version=\"$version\"")) }
+            assertEquals(cfi, LibraryStore(directory).books().single().cfi)
+            assertNull(LibraryStore(directory).books().single().pageHint)
+        }
+        for (attributes in listOf("pageIndex='-1' contentRevision='${book.id}'", "pageIndex='坏' contentRevision='${book.id}'",
+            "pageIndex='1'", "pageIndex='1' contentRevision='${"0".repeat(64)}'", "contentRevision='${book.id}'")) {
+            FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace("<cfi>", "<cfi $attributes>")) }
+            val restored = LibraryStore(directory).books().single()
+            assertEquals(cfi, restored.cfi)
+            assertNull(restored.pageHint, attributes)
+        }
+    }
+
     @Test
     fun `两本真实EPUB及封面进度在重建书库后保留且关闭阅读不删原书`() = withDirectory { root ->
         val first = writeBook(root / "first.epub", "甲 &amp; 乙", "作者甲")

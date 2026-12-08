@@ -22,7 +22,7 @@ import org.jetbrains.skia.Image
 
 class RepeatedImagePositionTest {
     @Test
-    fun `真实重复行内图不替换正文页首且各页命中选区和图片CFI仍可达`() {
+    fun `真实重复行内图进入可见页首且各页命中选区和图片CFI仍可达`() {
         val image = "<img id='picture' src='picture.png' width='14' height='10'/>"
         for (header in listOf(image + "H😀", "H😀$image")) {
             val rows = (0..7).joinToString("") { "<tr><td>row${it}😀</td></tr>" }
@@ -32,6 +32,7 @@ class RepeatedImagePositionTest {
                 val cfi = ChapterCfiIndex(chapter)
                 val path = chapter.resolveFragment("picture")
                 val value = assertNotNull(cfi.pointAt(path))
+                val visible = pages.first().textSlices.flatMap { it.tableSources }.first().firstCfi
                 for ((ordinal, page) in pages.withIndex()) {
                     val placed = page.images.single { it.domPath == path }
                     assertNotNull(placed.bitmap)
@@ -40,15 +41,16 @@ class RepeatedImagePositionTest {
                     val marker = page.positionLines().flatMap { it.sourceMarkers }
                         .single { it.kind == ReaderSourceMarkerKind.Image && it.domPath == path }
                     assertEquals(listOf(placed.contentRect), page.boundsForRange(marker.firstOffset, marker.endOffset))
-                    assertEquals(page.firstCfi, index.cfiForPage(ordinal), "第 $ordinal 页保存正文原锚点")
-                    assertEquals(ordinal, index.pageForCfi(assertNotNull(index.cfiForPage(ordinal))))
-                    if (ordinal > 0) assertTrue(index.cfiForPage(ordinal) != value)
+                    assertEquals(visible, index.cfiForPage(ordinal), "第 $ordinal 页保存真实表头锚点")
+                    assertEquals(0, index.pageForCfi(assertNotNull(index.cfiForPage(ordinal))))
+                    assertTrue(index.containsCfi(ordinal, value))
+                    if (ordinal > 0) assertTrue(page.firstCfi != visible, "正文页首仍是首次消费的来源")
                 }
                 assertEquals(0, index.pageForCfi(value))
                 assertEquals(0, index.exactPageForCfi(value))
                 val retained = ChapterPageIndex(chapter, pages.drop(1))
                 assertEquals(0, retained.pageForCfi(value))
-                assertEquals(pages[1].firstCfi, retained.cfiForPage(0))
+                assertEquals(visible, retained.cfiForPage(0))
                 assertEquals(1, pages.sumOf { page -> page.sourceText.count { it == '\uFFFC' } })
             }
         }

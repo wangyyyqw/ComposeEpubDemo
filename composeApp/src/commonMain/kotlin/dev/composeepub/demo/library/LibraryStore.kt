@@ -7,6 +7,7 @@ import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.isExplicitlyClosedTree
 import dev.composeepub.demo.position.comparePointCfis
+import dev.composeepub.demo.position.ReaderPageHint
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -278,11 +279,12 @@ internal class LibraryStore(
         }
     }
 
-    suspend fun saveProgress(id: String, cfi: String, markRead: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun saveProgress(id: String, cfi: String, markRead: Boolean = false, pageHint: ReaderPageHint? = null) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = load()
             val entry = current.books.firstOrNull { it.id == id } ?: return@withLock
-            val updated = entry.copy(cfi = cfi, lastReadAt = if (markRead) now() else entry.lastReadAt)
+            val hint = pageHint?.takeIf { it.pageIndex >= 0 && it.contentRevision == entry.id }
+            val updated = entry.copy(cfi = cfi, pageHint = hint, lastReadAt = if (markRead) now() else entry.lastReadAt)
             if (entry == updated) return@withLock
             publish(current.copy(books = current.books.map { if (it.id == id) updated else it }))
         }
@@ -525,7 +527,13 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
         lastReadAt = if (version >= 2) element.optionalTime("lastReadAt") else null,
         groupId = if (version >= 3) element.attr("group").takeIf(String::isNotEmpty) else null,
         removedAt = if (version >= 4) element.optionalTime("removedAt") else null,
-        tagIds = parseBookTagIds(element, version))
+        tagIds = parseBookTagIds(element, version),
+        pageHint = element.children().firstOrNull { it.normalName() == "cfi" }?.let { cfi ->
+            val page = cfi.attr("pageIndex").toIntOrNull()?.takeIf { it >= 0 }
+            val revision = cfi.attr("contentRevision").takeIf { it == id }
+            if (cfi.wholeText().isBlank() || page == null || revision == null) null
+            else ReaderPageHint(page, revision, cfi.attr("layoutFingerprint").takeIf(String::isNotBlank))
+        })
 }
 
 private fun parseBookTagIds(element: Element, version: Int): Set<String> {
@@ -595,7 +603,14 @@ private fun StringBuilder.appendBook(book: BookEntry) {
     book.removedAt?.let { append(" removedAt=\"").append(it).append('"') }
     append('>')
     append("<title>").append(book.title.xmlText()).append("</title><author>").append(book.author.xmlText()).append("</author>")
-    book.cfi?.let { append("<cfi>").append(it.xmlText()).append("</cfi>") }
+    book.cfi?.let { cfi ->
+        append("<cfi")
+        book.pageHint?.let { hint ->
+            append(" pageIndex=\"").append(hint.pageIndex).append("\" contentRevision=\"").append(hint.contentRevision).append('"')
+            hint.layoutFingerprint?.let { append(" layoutFingerprint=\"").append(it.xmlText().replace("\"", "&quot;")).append('"') }
+        }
+        append('>').append(cfi.xmlText()).append("</cfi>")
+    }
     book.tagIds.sorted().forEach { append("<tag-ref>").append(it).append("</tag-ref>") }
     append("</book>")
 }
