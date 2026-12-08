@@ -57,7 +57,7 @@ internal fun prepareFootnotePopupWithCancellation(
     chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
 ): StyledElement? {
-    val context = popupElementContext(chapter.root, referencePath, checkCancellation) ?: return null
+    val context = elementContextAt(chapter.root, referencePath, true, checkCancellation) ?: return null
     val styled = prepareStyledChapter(chapter, if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
         if (readerStyle == null) DEFAULT_LINE_HEIGHT else null, readerStyle, loadResource, context, checkCancellation)
     var root = styled.root
@@ -74,11 +74,11 @@ internal fun prepareFootnotePopupWithCancellation(
 }
 
 // 只构造目标祖先与所需前兄弟，不复制整章图；兄弟共享正确父上下文且不进入 hover 集合。
-private fun popupElementContext(
-    root: EpubElement, path: List<Int>, checkCancellation: () -> Unit,
+private fun elementContextAt(
+    root: EpubElement, path: List<Int>, hovered: Boolean, checkCancellation: () -> Unit,
 ): CssElementContext? {
     checkCancellation()
-    var context = CssElementContext(root, isHovered = true)
+    var context = CssElementContext(root, isHovered = hovered)
     for (index in path) {
         checkCancellation()
         val children = context.element.children
@@ -88,11 +88,125 @@ private fun popupElementContext(
         for (childIndex in 0..index) {
             checkCancellation()
             val child = children[childIndex] as? EpubElement ?: continue
-            previous = CssElementContext(child, context, previous, count, isHovered = childIndex == index)
+            previous = CssElementContext(child, context, previous, count, isHovered = hovered && childIndex == index)
         }
         context = checkNotNull(previous)
     }
     return context
+}
+
+/** 生成失败后，按冻结最近 id 精简树收集引用可见内容；不把属性中的原注文套引用样式。 */
+internal fun prepareDirectFootnoteFallbackWithCancellation(
+    chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
+    loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
+): StyledElement? {
+    val context = footnoteTreeContext(chapter, referencePath, checkCancellation) ?: return null
+    val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+    val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
+    val lineHeight = readerStyle?.lineHeightMultiplier ?: DEFAULT_LINE_HEIGHT.takeIf { readerStyle == null }
+    val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
+        fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) })
+    val rules = UA_RULES + author.rules
+    val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation)
+    val html = chapter.root.takeIf { it.tag == "html" }
+    val styled = styler.styleFootnote(context, defaults, html)
+    return FootnoteStyleIdentities(rules, checkCancellation).restore(styled, context)
+}
+
+private fun footnoteTreeContext(
+    chapter: EpubChapter, path: List<Int>, checkCancellation: () -> Unit,
+): CssElementContext? {
+    var element = chapter.root
+    val chain = mutableListOf(element)
+    for (index in path) {
+        checkCancellation()
+        element = element.children.getOrNull(index) as? EpubElement ?: return null
+        chain += element
+    }
+    val nearest = chain.indices.reversed().firstOrNull { depth ->
+        checkCancellation()
+        val node = chain[depth]
+        if (node.attributes["id"]?.trim()?.isNotEmpty() == true) true
+        else if (node.tag == "body") return null else false
+    } ?: return null
+    val body = chain.firstOrNull { it.tag == "body" } ?: return null
+    val id = checkNotNull(chain[nearest].attributes["id"]).trim()
+    val original = firstFootnoteIdContext(CssElementContext(body), id, checkCancellation) ?: return null
+    val compact = compactFootnoteTree(chain[nearest], path.drop(nearest), checkCancellation)
+    // 冻结链替换末节点，却不改原父的 children；替换根没有原兄弟身份，外层链仍保留。
+    return CssElementContext(compact, original.parent, siblingCount = original.siblingCount,
+        isSiblingMember = original.parent == null)
+}
+
+private fun firstFootnoteIdContext(
+    context: CssElementContext, id: String, checkCancellation: () -> Unit,
+): CssElementContext? {
+    checkCancellation()
+    if (context.element.attributes["id"]?.trim() == id) return context
+    val children = context.element.children.mapNotNull { checkCancellation(); it as? EpubElement }
+    var previous: CssElementContext? = null
+    for (child in children) {
+        checkCancellation()
+        val current = CssElementContext(child, context, previous, children.size)
+        firstFootnoteIdContext(current, id, checkCancellation)?.let { return it }
+        previous = current
+    }
+    return null
+}
+
+private fun compactFootnoteTree(
+    root: EpubElement, path: List<Int>, checkCancellation: () -> Unit,
+): EpubElement {
+    checkCancellation()
+    if (path.isEmpty()) return root
+    return root.copy(children = root.children.mapIndexedNotNull { index, child ->
+        checkCancellation()
+        if (child !is EpubElement) null
+        else if (index == path.first()) compactFootnoteTree(child, path.drop(1), checkCancellation)
+        else child.copy(children = emptyList())
+    })
+}
+
+/** 只复用本次精简树中冻结 chainStyle 的样式身份，不进入普通章节样式缓存。 */
+private class FootnoteStyleIdentities(rules: List<CssRule>, private val checkCancellation: () -> Unit) {
+    private val groups = mutableListOf<MutableList<CssRule>>().apply {
+        for (rule in rules) {
+            checkCancellation()
+            if (rule.selector.source != StyledElementSource.Document) continue
+            val group = firstOrNull { checkCancellation(); it.first().declarations === rule.declarations }
+            if (group == null) add(mutableListOf(rule)) else group.add(rule)
+        }
+    }.filter { group -> group.any { checkCancellation(); it.selector.usesTreePosition } }
+    private val identities = mutableMapOf<CssElementContext, Int>()
+    private val styles = mutableMapOf<String, CssStyle>()
+
+    fun restore(node: StyledElement, context: CssElementContext): StyledElement {
+        checkCancellation()
+        val key = generateSequence(context) { it.parent }.toList().asReversed().joinToString(">") { view ->
+            checkCancellation()
+            val attrs = view.element.attributes.keys.sorted().joinToString(";") { name ->
+                checkCancellation(); "$name=${view.element.attributes.getValue(name)}"
+            }
+            val positioned = groups.any { group -> group.any { checkCancellation(); it.selector.isRuleCandidate(view) } }
+            val identity = if (positioned) identities.getOrPut(view) { identities.size }.toString() else ""
+            "${view.tag}|$attrs|$identity"
+        }
+        // 新精简 view 不在冻结 retainedContainers 中；本次所有链共享同一外层原链及 containingWidth。
+        val style = styles.getOrPut(key) { node.style }
+        val raw = context.element.children
+        val count = raw.count { checkCancellation(); it is EpubElement }
+        var previous: CssElementContext? = null
+        val children = node.children.map { child ->
+            checkCancellation()
+            if (child !is StyledElement || child.source != StyledElementSource.Document) child else {
+                val index = checkNotNull(child.sourcePath).last()
+                val current = CssElementContext(raw[index] as EpubElement, context, previous, count)
+                previous = current
+                restore(child, current)
+            }
+        }
+        return node.copy(style = style, children = children)
+    }
 }
 
 private fun prepareStyledChapter(
@@ -129,15 +243,45 @@ private class ChapterStyler(
     private val checkCancellation: () -> Unit,
 ) {
     private val chapterPath = chapter.path
+    private var footnote = false
     private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
         checkCancellation()
         val styled = style(CssElementContext(root), emptyList(), defaults)
+        return finishReaderStyle(styled, defaults)
+    }
+
+    private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
         val reader = readerStyle ?: return styled
         val reading = resolveReaderStyle(styled, reader)
         return resolveReaderLineHeight(reading, defaults.lineHeight, defaults.lineHeight, emptyList())
+    }
+
+    fun styleFootnote(context: CssElementContext, defaults: ComputedCss, html: EpubElement?): StyledElement {
+        footnote = true
+        val chain = generateSequence(context) { it.parent }.toList().asReversed()
+        val prefixes = mutableListOf<StyledElement>()
+        var parent = defaults
+        var rootFont: Float? = null
+        fun prefix(view: CssElementContext) {
+            val path = List(prefixes.size) { 0 }
+            val (computed) = computeElement(view, path, parent, rootFont)
+            parent = computed
+            rootFont = rootFont ?: computed.style.fontSize
+            prefixes += StyledElement(view.tag, view.element.attributes, computed.style, emptyList(), sourcePath = path)
+        }
+        html?.let { prefix(CssElementContext(it)) }
+        chain.dropLast(1).forEach { checkCancellation(); prefix(it) }
+        var result = style(context, List(prefixes.size) { 0 }, parent, rootFont)
+        for (ancestor in prefixes.asReversed()) {
+            checkCancellation()
+            result = ancestor.copy(children = listOf(result))
+        }
+        result = finishReaderStyle(result, defaults)
+        repeat(prefixes.size) { checkCancellation(); result = result.children.filterIsInstance<StyledElement>().single() }
+        return result
     }
 
     private fun style(
@@ -146,24 +290,7 @@ private class ChapterStyler(
         parent: ComputedCss,
         chapterRootFont: Float? = null,
     ): StyledElement {
-        checkCancellation()
-        val matched = matchRules(context)
-        val cascade = matched.getValue(StyledElementSource.Document)
-        cascade.add(presentationalHints(context), CssOrigin.Presentation)
-        checkCancellation()
-        val inline = context.element.attributes["style"]
-        if (!inline.isNullOrBlank()) {
-            checkCancellation()
-            val declarations = parseCssDeclarations(
-                CssCursor(inline, checkCancellation).withoutComments(), checkCancellation, basePath = chapterPath,
-            )
-            checkCancellation()
-            cascade.add(declarations, CssOrigin.Inline)
-        }
-        checkCancellation()
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation).compute(hasParent = path.isNotEmpty())
-        checkCancellation()
-        rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
+        val (computed, matched) = computeElement(context, path, parent, chapterRootFont)
         val rootFont = chapterRootFont ?: computed.style.fontSize
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
@@ -188,8 +315,32 @@ private class ChapterStyler(
             }
         }
         checkCancellation()
-        val style = if (path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
+        val style = if (!footnote && path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
         return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path)
+    }
+
+    private fun computeElement(
+        context: CssElementContext, path: List<Int>, parent: ComputedCss, chapterRootFont: Float?,
+    ): Pair<ComputedCss, Map<StyledElementSource, CssCascade>> {
+        checkCancellation()
+        val matched = matchRules(context)
+        val cascade = matched.getValue(StyledElementSource.Document)
+        cascade.add(presentationalHints(context), CssOrigin.Presentation)
+        checkCancellation()
+        val inline = context.element.attributes["style"]
+        if (!inline.isNullOrBlank()) {
+            checkCancellation()
+            val declarations = parseCssDeclarations(
+                CssCursor(inline, checkCancellation).withoutComments(), checkCancellation, basePath = chapterPath,
+            )
+            checkCancellation()
+            cascade.add(declarations, CssOrigin.Inline)
+        }
+        checkCancellation()
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation).compute(hasParent = path.isNotEmpty())
+        checkCancellation()
+        rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
+        return computed to matched
     }
 
     private fun rememberReaderInput(
@@ -217,7 +368,7 @@ private class ChapterStyler(
             if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
         }
         checkCancellation()
-        val style = if (path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
+        val style = if (!footnote && path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
         return node.copy(style = style, children = children)
     }
 

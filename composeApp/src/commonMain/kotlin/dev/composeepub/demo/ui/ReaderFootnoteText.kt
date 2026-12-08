@@ -57,6 +57,13 @@ internal fun readerFootnoteDisplayText(
             it.source == StyledElementSource.Document && it.sourcePath == target
         } ?: return null
     }
+    return readerStyledFootnoteDisplayText(root, label, checkCancellation)
+}
+
+/** 链接定义与直接注释精简树共用同一逐 token 收集和标签剥离顺序。 */
+internal fun readerStyledFootnoteDisplayText(
+    root: StyledElement, label: String, checkCancellation: () -> Unit,
+): String? {
     val collector = FootnoteTextCollector(checkCancellation)
     // 定义根仍参加弹窗收集；正文隐藏的 display/visibility 只过滤其后代。
     collector.visit(root, isRoot = true)
