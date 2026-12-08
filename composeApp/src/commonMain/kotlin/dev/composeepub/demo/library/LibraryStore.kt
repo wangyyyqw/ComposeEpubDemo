@@ -283,7 +283,9 @@ internal class LibraryStore(
         mutex.withLock {
             val current = load()
             val entry = current.books.firstOrNull { it.id == id } ?: return@withLock
-            val hint = pageHint?.takeIf { it.pageIndex >= 0 && it.contentRevision == entry.id }
+            val hint = pageHint?.takeIf { it.pageIndex >= 0 && it.contentRevision == entry.id }?.let {
+                it.copy(scrollOffset = it.scrollOffset?.takeIf { offset -> offset.isFinite() && offset >= 0f })
+            }
             val updated = entry.copy(cfi = cfi, pageHint = hint, lastReadAt = if (markRead) now() else entry.lastReadAt)
             if (entry == updated) return@withLock
             publish(current.copy(books = current.books.map { if (it.id == id) updated else it }))
@@ -532,7 +534,8 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
             val page = cfi.attr("pageIndex").toIntOrNull()?.takeIf { it >= 0 }
             val revision = cfi.attr("contentRevision").takeIf { it == id }
             if (cfi.wholeText().isBlank() || page == null || revision == null) null
-            else ReaderPageHint(page, revision, cfi.attr("layoutFingerprint").takeIf(String::isNotBlank))
+            else ReaderPageHint(page, revision, cfi.attr("layoutFingerprint").takeIf(String::isNotBlank),
+                cfi.attr("scrollOffset").toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f })
         })
 }
 
@@ -608,6 +611,7 @@ private fun StringBuilder.appendBook(book: BookEntry) {
         book.pageHint?.let { hint ->
             append(" pageIndex=\"").append(hint.pageIndex).append("\" contentRevision=\"").append(hint.contentRevision).append('"')
             hint.layoutFingerprint?.let { append(" layoutFingerprint=\"").append(it.xmlText().replace("\"", "&quot;")).append('"') }
+            hint.scrollOffset?.let { append(" scrollOffset=\"").append(it).append('"') }
         }
         append('>').append(cfi.xmlText()).append("</cfi>")
     }
