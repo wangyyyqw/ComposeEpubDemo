@@ -138,6 +138,8 @@ internal data class ReaderPaintGroup(
     val backdropFilters: List<CssFilter> = emptyList(),
     /** 固定高度的行内原子内容裁剪；与命中和选区共享实际内容盒。 */
     val contentClip: Rect? = null,
+    /** 正式滚动的自然效果参考盒；分页合成仍使用 [borderBox]。 */
+    val scrollRect: Rect? = null,
 )
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -276,6 +278,8 @@ internal data class ReaderBackground(
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
     val mixBlendMode: CssMixBlendMode = CssMixBlendMode.Normal,
+    /** 正式滚动的自然背景片；背景图尺寸和位置继续按该矩形解析。 */
+    val scrollRect: Rect? = null,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {

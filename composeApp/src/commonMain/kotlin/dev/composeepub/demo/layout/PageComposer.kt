@@ -1507,8 +1507,33 @@ internal class PageComposer(
         negativeMargin = 0f
     }
 
+    /** 封页才消费真实续尾；自然片不含后继待消费段距，也不改变原分页填满视口的画框。 */
+    private fun scrollDecorationRects(repeatDecoration: Boolean): Pair<Float, Map<PageBand, Rect>> {
+        if (layoutContract != ChapterLayoutContract.FrozenPublication) return flowTop(false) to emptyMap()
+        val continuing = activeBands.filter { active ->
+            draft.bands[active.band]?.let { !it.publication && !it.ends } == true
+        }
+        if (continuing.isEmpty()) return flowTop(false) to emptyMap()
+        val tails = continuing.map { active ->
+            if (repeatDecoration) active.band.container?.takeIf { it.clone }?.bottom ?: 0f else 0f
+        }
+        // 超页续首／留白片只消费已画出的范围；剩余leading必须交给下一片。
+        val bottom = if (repeatDecoration) used else maxOf(used, continuing.maxOf { draft.bands.getValue(it.band).bottom })
+        val extent = bottom + tails.sum()
+        var outerTail = 0f
+        val rects = continuing.mapIndexed { index, active ->
+            val band = active.band
+            val range = draft.bands.getValue(band)
+            val rect = band.rect(range.copy(bottom = maxOf(range.top, extent - outerTail)))
+            outerTail += tails[index]
+            band to rect
+        }.toMap()
+        return extent to rects
+    }
+
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
+        val (flowExtent, scrollRects) = scrollDecorationRects(repeatDecoration)
         val tailTextTrim = draft.bottomTrim
         if (draft.bottomTrim > 0f) {
             val index = draft.bottomTrimLineIndex ?: draft.lines.lastIndex
@@ -1529,6 +1554,7 @@ internal class PageComposer(
             else ReaderBackground(
                 band.color, band.rect(range), band.gradient, band.backgroundImage,
                 band.ownerGroupId, range.order, band.mixBlendMode,
+                scrollRects[band],
             )
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
@@ -1538,6 +1564,7 @@ internal class PageComposer(
             ReaderBorder(
                 sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
+                scrollRects[band],
             )
         } + draft.tableBorders
         val paintGroups = draft.bands.mapNotNull { (band, range) ->
@@ -1548,6 +1575,7 @@ internal class PageComposer(
                 band.borderBox.copy(top = range.top, bottom = range.bottom),
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
+                scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom) },
             )
         }.plus(draft.floatPaintGroups).distinctBy { it.id }
         pages += ReaderPage(
@@ -1559,7 +1587,7 @@ internal class PageComposer(
             paintGroups,
             authorPageOpacity,
             draft.galleries,
-            flowExtent = flowTop(trimMargin = false),
+            flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
