@@ -35,6 +35,8 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.CssFontKerning
+import dev.composeepub.demo.css.CssFontVariantCaps
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -894,6 +896,7 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily) = SpanS
     fontWeight = FontWeight(fontWeight),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
+    fontFeatureSettings = fontFeatureSettings(),
     letterSpacing = letterSpacing.sp,
     baselineShift = if (verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null) null else {
         BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / fontSize)
@@ -915,6 +918,7 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily) = TextStyle(
     fontWeight = FontWeight(fontWeight),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
+    fontFeatureSettings = fontFeatureSettings(),
     letterSpacing = letterSpacing.sp,
     lineHeight = lineHeight?.sp ?: TextUnit.Unspecified,
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
@@ -931,6 +935,19 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily) = TextStyle(
     // 保留原生塑形的小数字符 advance，测量结果继续直接用于页面绘制。
     textMotion = TextMotion.Animated,
 )
+
+private fun CssStyle.fontFeatureSettings(): String? = buildList {
+    when (fontVariantCaps) {
+        CssFontVariantCaps.Normal -> Unit
+        CssFontVariantCaps.SmallCaps -> add("smcp")
+        CssFontVariantCaps.AllSmallCaps -> add("smcp, c2sc")
+        CssFontVariantCaps.PetiteCaps -> add("pcap")
+        CssFontVariantCaps.AllPetiteCaps -> add("pcap, c2pc")
+        CssFontVariantCaps.Unicase -> add("unic")
+        CssFontVariantCaps.TitlingCaps -> add("titl")
+    }
+    if (fontKerning == CssFontKerning.None) add("kern 0")
+}.joinToString(", ").ifEmpty { null }
 
 private fun CssStyle.alignmentFraction(rtl: Boolean): Float = when (textAlign) {
     CssTextAlign.Left -> 0f

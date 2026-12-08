@@ -42,6 +42,12 @@ data class CssStyle(
     val fontSize: Float = DEFAULT_FONT_SIZE,
     val fontWeight: Int = 400,
     val italic: Boolean = false,
+    val fontVariantCaps: CssFontVariantCaps = CssFontVariantCaps.Normal,
+    val fontKerning: CssFontKerning = CssFontKerning.Auto,
+    /** 50%～200%；实际是否可变由所选字体决定。 */
+    val fontStretch: Float = 100f,
+    /** CSS 目标 x-height / em；null 对应 none。 */
+    val fontSizeAdjust: Float? = null,
     val lineHeight: Float? = fontSize * DEFAULT_LINE_HEIGHT,
     val fontFamilies: List<String> = emptyList(),
     val letterSpacing: Float = 0f,

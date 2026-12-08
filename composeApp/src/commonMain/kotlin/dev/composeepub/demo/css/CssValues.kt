@@ -7,6 +7,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
+    FontVariantCaps(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true),
@@ -66,6 +67,62 @@ internal data class CssTabSizeValue(val size: Int?)
 internal data class CssWordBreakValue(val mode: CssWordBreak?)
 internal data class CssOverflowWrapValue(val mode: CssOverflowWrap?)
 internal data class CssLineBreakValue(val mode: CssLineBreak?)
+
+enum class CssFontVariantCaps {
+    Normal, SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps,
+}
+
+enum class CssFontKerning { Auto, Normal, None }
+
+internal data class CssFontVariantCapsValue(val mode: CssFontVariantCaps?)
+internal data class CssFontKerningValue(val mode: CssFontKerning?)
+internal data class CssFontStretchValue(val percent: Float?)
+internal data class CssFontSizeAdjustValue(val ratio: Float?, val valid: Boolean = true)
+
+internal fun cssFontVariantCaps(value: String): CssFontVariantCapsValue =
+    CssFontVariantCapsValue(when (value.trim().lowercase()) {
+        "normal" -> CssFontVariantCaps.Normal
+        "small-caps" -> CssFontVariantCaps.SmallCaps
+        "all-small-caps" -> CssFontVariantCaps.AllSmallCaps
+        "petite-caps" -> CssFontVariantCaps.PetiteCaps
+        "all-petite-caps" -> CssFontVariantCaps.AllPetiteCaps
+        "unicase" -> CssFontVariantCaps.Unicase
+        "titling-caps" -> CssFontVariantCaps.TitlingCaps
+        else -> null
+    })
+
+internal fun cssFontKerning(value: String): CssFontKerningValue =
+    CssFontKerningValue(when (value.trim().lowercase()) {
+        "auto" -> CssFontKerning.Auto
+        "normal" -> CssFontKerning.Normal
+        "none" -> CssFontKerning.None
+        else -> null
+    })
+
+internal fun cssFontStretch(value: String): CssFontStretchValue {
+    val token = value.trim().lowercase()
+    val percent = when (token) {
+        "ultra-condensed" -> 50f
+        "extra-condensed" -> 62.5f
+        "condensed" -> 75f
+        "semi-condensed" -> 87.5f
+        "normal" -> 100f
+        "semi-expanded" -> 112.5f
+        "expanded" -> 125f
+        "extra-expanded" -> 150f
+        "ultra-expanded" -> 200f
+        else -> token.removeSuffix("%").toFloatOrNull()?.takeIf {
+            token.endsWith('%') && it.isFinite() && it in 50f..200f
+        }
+    }
+    return CssFontStretchValue(percent)
+}
+
+internal fun cssFontSizeAdjust(value: String): CssFontSizeAdjustValue {
+    val token = value.trim().lowercase()
+    val ratio = if (token == "none") null else token.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+    return CssFontSizeAdjustValue(ratio, token == "none" || ratio != null)
+}
 
 enum class CssWordBreak { Normal, BreakAll, KeepAll }
 enum class CssOverflowWrap { Normal, BreakWord, Anywhere }
