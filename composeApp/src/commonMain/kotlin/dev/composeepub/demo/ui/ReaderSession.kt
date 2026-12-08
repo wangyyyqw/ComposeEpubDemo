@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.DEFAULT_FONT_SIZE
 import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
+import dev.composeepub.demo.css.prepareFootnotePopupWithCancellation
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.CssWritingMode
@@ -342,16 +343,23 @@ internal class ReaderSession(
         }
     }
 
-    /** 只准备当前已命中的链接注释；整章样式树和导入资源不跨弹窗请求缓存。 */
+    /** 只准备当前已命中的注释；整章样式树和导入资源不跨弹窗请求缓存。 */
     private fun prepareFootnoteDisplay(
         resolved: EpubResolvedLink, readerStyle: CssReaderStyle?, checkCancellation: () -> Unit,
     ): EpubResolvedLink {
         val note = resolved.footnote ?: return resolved
-        val chapter = note.sourceChapter ?: return resolved
         val loadResource: (String) -> ByteArray? = { path ->
             checkCancellation()
             book.readResource(path).also { checkCancellation() }
         }
+        note.directReferenceChapter?.let { chapter ->
+            val text = note.directNoteText?.takeIf(String::isNotEmpty) ?: return resolved
+            val popup = prepareFootnotePopupWithCancellation(chapter, resolved.reference.sourcePath,
+                readerStyle, loadResource, checkCancellation)
+            val display = readerGeneratedFootnoteDisplayText(popup, text, checkCancellation)
+            return resolved.copy(footnote = note.copy(displayText = display))
+        }
+        val chapter = note.sourceChapter ?: return resolved
         val styled = readerStyle?.let {
             prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource, checkCancellation)
         } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,

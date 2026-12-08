@@ -3,11 +3,41 @@ package dev.composeepub.demo.ui
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.layout.transformText
+
+/** 只有生成内容包含未转换的原注文才替换显示；先全段转换，再执行冻结空白规则。 */
+internal fun readerGeneratedFootnoteDisplayText(
+    popup: StyledElement?, noteText: String, checkCancellation: () -> Unit,
+): String? {
+    checkCancellation()
+    if (popup == null || noteText.isEmpty() || popup.style.display == CssDisplay.None ||
+        popup.style.visibility != CssVisibility.Visible) return null
+    val generated = buildString {
+        for (child in popup.children) {
+            checkCancellation()
+            if (child is StyledText) append(child.text)
+        }
+    }
+    if (!generated.contains(noteText)) return null
+    val text = transformText(generated, popup.style.textTransform, checkCancellation)
+    val normalized = when (popup.style.whiteSpace) {
+        CssWhiteSpace.Pre, CssWhiteSpace.PreWrap -> text
+        CssWhiteSpace.PreLine -> text.split('\n').joinToString("\n") {
+            checkCancellation()
+            it.replace(generatedHorizontalSpace, " ").trim(::isFootnoteTrim)
+        }.trim(::isFootnoteTrim)
+        else -> text.replace(footnoteWhitespace, " ").trim(::isFootnoteTrim)
+    }
+    checkCancellation()
+    return normalized
+}
+
+private val generatedHorizontalSpace = Regex("[\\t\\u000C ]+")
 
 /** 冻结 9da4dc26870cc849df83b3e770aa829e7a96ba65 的 chapter_footnote_text.dart:27–249。
  * 逐原文 token 转换，不使用正文的整段转换。 */

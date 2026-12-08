@@ -780,6 +780,8 @@ internal data class CssMeasure(val value: Float, val unit: CssUnit, val calculat
 internal sealed interface CssContentPart {
     data class Text(val text: String) : CssContentPart
     data class Attribute(val name: String) : CssContentPart
+    /** 语法有效但尚无显示消费者的 token 仍参与级联，不能复活被覆盖的文字。 */
+    data object OpaqueContent : CssContentPart
 }
 
 private val MEASURE = Regex("([+-]?(?:[0-9]*\\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?)([a-z%]*)")
@@ -860,15 +862,49 @@ internal fun cssContent(value: String): List<CssContentPart>? = buildList {
         if (quoted != null) {
             add(CssContentPart.Text(quoted))
         } else {
-            if (!cursor.identifier().equals("attr", ignoreCase = true)) return null
-            val attribute = cursor.group('(', ')')?.cssTrim()?.let(::CssCursor) ?: return null
-            val name = attribute.identifier() ?: return null
-            if (attribute.next != null) return null
-            add(CssContentPart.Attribute(name))
+            when (cursor.identifier()?.lowercase()) {
+                "attr" -> {
+                    val attribute = cursor.group('(', ')')?.cssTrim()?.let(::CssCursor) ?: return null
+                    val name = attribute.identifier() ?: return null
+                    if (attribute.next != null) return null
+                    add(CssContentPart.Attribute(name))
+                }
+                "url" -> {
+                    cursor.urlArgument() ?: return null
+                    add(CssContentPart.OpaqueContent)
+                }
+                "counter" -> {
+                    if (!opaqueCounterContent(cursor, plural = false)) return null
+                    add(CssContentPart.OpaqueContent)
+                }
+                "counters" -> {
+                    if (!opaqueCounterContent(cursor, plural = true)) return null
+                    add(CssContentPart.OpaqueContent)
+                }
+                "open-quote", "close-quote", "no-open-quote", "no-close-quote" -> add(CssContentPart.OpaqueContent)
+                else -> return null
+            }
         }
         cursor.skipSpace()
     }
 }.takeIf { it.isNotEmpty() }
+
+private fun opaqueCounterContent(cursor: CssCursor, plural: Boolean): Boolean {
+    val arguments = cursor.group('(', ')')?.cssSplit(",") ?: return false
+    if (arguments.size !in (if (plural) 2..3 else 1..2)) return false
+    fun identifier(value: String): String? {
+        val input = CssCursor(value.cssTrim())
+        val name = input.identifier() ?: return null
+        return name.takeIf { input.next == null && it != "-" && !(it.startsWith('-') && it.getOrNull(1)?.isDigit() == true) }
+    }
+    val name = identifier(arguments.first()) ?: return false
+    if (name.lowercase() in setOf("none", "initial", "inherit", "unset", "revert", "revert-layer", "default")) return false
+    if (plural) {
+        val separator = CssCursor(arguments[1].cssTrim())
+        if (separator.string() == null || separator.next != null) return false
+    }
+    return arguments.size == (if (plural) 2 else 1) || identifier(arguments.last()) != null
+}
 
 internal fun cssDisplay(value: String): CssDisplay? = when (value.cssWords().joinToString(" ")) {
     "inline", "inline flow" -> CssDisplay.Inline

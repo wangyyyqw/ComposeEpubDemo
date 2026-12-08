@@ -50,6 +50,54 @@ internal fun prepareChapterStylesWithCancellation(
     readerStyle: CssReaderStyle?,
     loadResource: (String) -> ByteArray?,
     checkCancellation: () -> Unit,
+): StyledChapter = prepareStyledChapter(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, null, checkCancellation)
+
+/** 弹窗只让真实引用链参加 after 的 hover 匹配；正文及其父级仍按普通样式计算。 */
+internal fun prepareFootnotePopupWithCancellation(
+    chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
+    loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
+): StyledElement? {
+    val context = popupElementContext(chapter.root, referencePath, checkCancellation) ?: return null
+    val styled = prepareStyledChapter(chapter, if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
+        if (readerStyle == null) DEFAULT_LINE_HEIGHT else null, readerStyle, loadResource, context, checkCancellation)
+    var root = styled.root
+    for (depth in referencePath.indices) {
+        checkCancellation()
+        val path = referencePath.take(depth + 1)
+        root = root.children.filterIsInstance<StyledElement>().firstOrNull {
+            checkCancellation()
+            it.source == StyledElementSource.Document && it.sourcePath == path
+        } ?: return null
+    }
+    checkCancellation()
+    return root.children.filterIsInstance<StyledElement>().firstOrNull { it.source == StyledElementSource.After }
+}
+
+// 只构造目标祖先与所需前兄弟，不复制整章图；兄弟共享正确父上下文且不进入 hover 集合。
+private fun popupElementContext(
+    root: EpubElement, path: List<Int>, checkCancellation: () -> Unit,
+): CssElementContext? {
+    checkCancellation()
+    var context = CssElementContext(root, isHovered = true)
+    for (index in path) {
+        checkCancellation()
+        val children = context.element.children
+        if (children.getOrNull(index) !is EpubElement) return null
+        val count = children.count { checkCancellation(); it is EpubElement }
+        var previous: CssElementContext? = null
+        for (childIndex in 0..index) {
+            checkCancellation()
+            val child = children[childIndex] as? EpubElement ?: continue
+            previous = CssElementContext(child, context, previous, count, isHovered = childIndex == index)
+        }
+        context = checkNotNull(previous)
+    }
+    return context
+}
+
+private fun prepareStyledChapter(
+    chapter: EpubChapter, baseFontSize: Float, baseLineHeight: Float?, readerStyle: CssReaderStyle?,
+    loadResource: (String) -> ByteArray?, popupContext: CssElementContext?, checkCancellation: () -> Unit,
 ): StyledChapter {
     checkCancellation()
     val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
@@ -66,7 +114,7 @@ internal fun prepareChapterStylesWithCancellation(
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter, checkCancellation)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter, popupContext, checkCancellation)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces)
@@ -77,6 +125,7 @@ private class ChapterStyler(
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
     chapter: EpubChapter,
+    private val popupContext: CssElementContext?,
     private val checkCancellation: () -> Unit,
 ) {
     private val chapterPath = chapter.path
@@ -118,7 +167,10 @@ private class ChapterStyler(
         val rootFont = chapterRootFont ?: computed.style.fontSize
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
-            val rules = matched[source] ?: return null
+            val rules = if (source == StyledElementSource.After && popupContext?.element === context.element) {
+                matchRules(popupContext)[source]
+            } else matched[source]
+            if (rules == null) return null
             val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
             checkCancellation()
             val content = result.content ?: return null
@@ -247,7 +299,7 @@ private class ChapterStyler(
         context: CssElementContext,
         content: List<CssContentPart>,
         style: CssStyle,
-    ): StyledElement {
+    ): StyledElement? {
         checkCancellation()
         val text = buildString {
             for (part in content) {
@@ -255,6 +307,7 @@ private class ChapterStyler(
                 append(when (part) {
                     is CssContentPart.Text -> part.text
                     is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
+                    CssContentPart.OpaqueContent -> return null
                 })
             }
         }

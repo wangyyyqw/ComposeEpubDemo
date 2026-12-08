@@ -20,6 +20,7 @@ internal class CssElementContext(
     val parent: CssElementContext? = null,
     val previous: CssElementContext? = null,
     val siblingCount: Int = 1,
+    val isHovered: Boolean = false,
 ) {
     val siblingIndex: Int = (previous?.siblingIndex ?: 0) + 1
     val tag: String = element.tag.lowercase()
@@ -189,7 +190,8 @@ private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
         context.element.children.all { it is EpubText && it.text.isEmpty() }
     }
     "link", "any-link" -> CssSelectorTest(CLASS) { (it.tag == "a" || it.tag == "area") && "href" in it.element.attributes }
-    "active", "focus", "focus-visible", "focus-within", "hover", "visited", "target" -> CssSelectorTest(CLASS) { false }
+    "hover" -> CssSelectorTest(CLASS) { it.isHovered }
+    "active", "focus", "focus-visible", "focus-within", "visited", "target" -> CssSelectorTest(CLASS) { false }
     else -> null
 }
 
