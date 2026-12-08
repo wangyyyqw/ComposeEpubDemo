@@ -37,12 +37,12 @@ class EpubLinksCancellationTest {
     }
 
     @Test
-    fun `单个链接的嵌套标签文字在一半取消且Unicode换行顺序不变`() {
+    fun `单个链接的嵌套标签文字在一半取消且空白按引用标签规则归一化`() {
         val count = 512
         val label = (0 until count).joinToString("") { "<span>😀 $it<br/>值</span>" }
         withEpubBook(linkCancellationBookEntries("<a id='observed-label' href='#note'>$label</a>")) { book ->
             val expected = book.loadChapter(0).links
-            assertEquals((0 until count).joinToString("") { "😀 $it\n值" }, expected.single().label)
+            assertEquals((0 until count).joinToString("") { "😀 $it 值" }, expected.single().label)
             val cold = book.loadChapter(0)
             prepareChapterStyles(cold)
             val reads = EpubChildReads(count / 2)
@@ -67,7 +67,7 @@ class EpubLinksCancellationTest {
             "<noscript><a href='#ignored'>DROP</a></noscript>"
         withEpubBook(linkCancellationBookEntries(body)) { book ->
             val expected = listOf(
-                EpubLink(listOf(1, 0), "#n1", "注😀 A\n下一行↩", EpubLinkKind.Footnote),
+                EpubLink(listOf(1, 0), "#n1", "注😀 A 下一行↩", EpubLinkKind.Footnote),
                 EpubLink(listOf(1, 1), "#n2", "尾注", EpubLinkKind.Endnote),
                 EpubLink(listOf(1, 2), null, "[直]", EpubLinkKind.Footnote, "<p>直接注释</p>"),
                 EpubLink(listOf(1, 3), "#start", "返回", EpubLinkKind.Backlink),
