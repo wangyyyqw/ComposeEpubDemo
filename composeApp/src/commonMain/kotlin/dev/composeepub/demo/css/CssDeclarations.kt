@@ -158,6 +158,10 @@ private fun expandPlainDeclaration(
             val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: CssTextAlignLastValue(cssTextAlign(lower))
             return listOf(CssDeclaration(longhand, parsed, important))
         }
+        if (longhand == TextTransform) {
+            val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextTransform(lower)
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         // 冻结宽高比只接受 inherit/initial/unset，revert 仍作为无效声明丢弃。
         if (longhand == AspectRatio && keyword == CssKeyword.Revert) return emptyList()
         if (longhand == BoxDecorationBreak || longhand == WebkitBoxDecorationBreak) {
@@ -302,6 +306,7 @@ private fun parseLonghand(
     TextIndent -> cssMeasure(lower)
     TextJustify -> cssTextJustify(lower)
     TextAlignLast -> CssTextAlignLastValue(cssTextAlign(lower))
+    TextTransform -> cssTextTransform(lower)
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     Position -> cssPosition(lower)

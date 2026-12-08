@@ -172,12 +172,13 @@ internal class ParagraphLayout(
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        return measureParagraph(paragraph, css, box, null)
+        return measureParagraph(paragraph.displayTransformed(css.textTransform, checkCancellation), css, box, null)
     }
 
     /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
     fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
-        measureParagraph(paragraph, css, box, ceil(box.width).toInt().coerceAtLeast(1))
+        measureParagraph(paragraph.displayTransformed(css.textTransform, checkCancellation), css, box,
+            ceil(box.width).toInt().coerceAtLeast(1))
 
     private fun measureParagraph(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
         val (measured, metrics) = measuredLines(paragraph, css, box, nativeWidth)
@@ -219,20 +220,22 @@ internal class ParagraphLayout(
     fun measureFrom(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, start: Int): List<MeasuredLine> {
         if (start <= 0) return measure(paragraph, css, box)
         if (start >= paragraph.text.text.length) return emptyList()
-        val sliced = paragraph.slice(start, paragraph.text.text.length)
+        // 必须先转换完整原段；中词续片不能重新成为 capitalize 的词首。
+        val sliced = paragraph.displayTransformed(css.textTransform, checkCancellation).slice(start, paragraph.text.length)
         val adjusted = css.copy(
             textIndent = 0f,
             textIndentLength = dev.composeepub.demo.css.CssLength(0f),
         )
-        return measure(sliced, adjusted, box)
+        return measureParagraph(sliced, adjusted, box, null)
     }
 
     /**
      * 首字下沉的最小实现：只处理横向、段首单码点、无 ruby／图片的首字。
      * 前 [CssStyle.initialLetterLines] 行按首字宽度收窄，其余正文恢复全宽。
      */
-    fun measureWithDropCap(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): DropCapLayout? {
+    fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox): DropCapLayout? {
         val lines = css.initialLetterLines ?: return null
+        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
         if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
         val first = paragraph.text.text[0]
         if (first.isWhitespace() || first == '\uFFFC' || first == '\n') return null
@@ -273,14 +276,14 @@ internal class ParagraphLayout(
         val capWidth = capLayout.size.width.toFloat().coerceAtLeast(1f)
         val gap = css.fontSize * 0.25f
         val reducedWidth = (box.width - capWidth - gap).coerceAtLeast(1f)
-        val narrow = measure(body, css, box.copy(width = reducedWidth))
+        val narrow = measureParagraph(body, css, box.copy(width = reducedWidth), null)
         val firstLines = if (narrow.size <= lines) narrow else narrow.take(lines)
         val prefixEnd = firstLines.lastOrNull()?.flowEnd ?: 0
         val rest = if (prefixEnd < body.text.length) {
-            measure(
+            measureParagraph(
                 body.slice(prefixEnd, body.text.length),
                 css.copy(textIndent = 0f, textIndentLength = dev.composeepub.demo.css.CssLength(0f)),
-                box,
+                box, null,
             )
         } else {
             emptyList()
@@ -316,7 +319,8 @@ internal class ParagraphLayout(
     }
 
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
-    fun intrinsicWidths(paragraph: InlineParagraph, css: CssStyle): IntrinsicWidths {
+    fun intrinsicWidths(input: InlineParagraph, css: CssStyle): IntrinsicWidths {
+        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
         val family = family(css)
         val text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize)
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
@@ -364,7 +368,8 @@ internal class ParagraphLayout(
         return IntrinsicWidths(ceil(minimumWidth), maximum)
     }
 
-    fun vertical(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
+    fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
+        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
         val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
