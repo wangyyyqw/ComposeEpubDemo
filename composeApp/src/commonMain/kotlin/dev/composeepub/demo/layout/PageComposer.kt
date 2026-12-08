@@ -1561,7 +1561,8 @@ internal class PageComposer(
             draft.galleries,
             flowExtent = flowTop(trimMargin = false),
             tailTextTrim = tailTextTrim,
-            preserveScrollViewport = preserveScrollViewport,
+            // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
+            preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
         ).withInlineBoxes(draft.inlineBoxes.toList())
         draft = PageDraft(offset)
         floats.clear()
