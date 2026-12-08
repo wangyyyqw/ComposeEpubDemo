@@ -196,7 +196,7 @@ class ReaderDisplayBoxSessionTest {
                 assertEquals(1L, release.count, "新准备完成时旧解码仍被阻塞，证明不占worker")
                 assertEquals(80f, newest.contentRect.width)
                 assertEquals(160, assertNotNull(newest.bitmap).width)
-                assertEquals(cfi, reader.currentCfi)
+                assertEquals(cfi, reader.readingCfi)
                 assertTrue(reader.isCfiOnCurrentPage(cfi))
                 val saved = positions.toList()
                 release.countDown()
@@ -204,7 +204,7 @@ class ReaderDisplayBoxSessionTest {
                 yield()
                 assertSame(newest.bitmap, reader.currentPage?.images?.single()?.bitmap)
                 assertEquals(saved, positions)
-                assertEquals(cfi, reader.currentCfi)
+                assertEquals(cfi, reader.readingCfi)
             }
         } finally { release.countDown() }
     }

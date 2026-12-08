@@ -331,7 +331,7 @@ class ReaderPixelDecodeAdmissionTest {
                         reader.setViewport(IntSize(200, 270), measurer, devicePixelRatio = 2f)
                         val different = awaitDisplayBoxChapter(reader)
                         assertNull(different.flatMap { it.images }.single().bitmap, "不同 key 仍受旧真实任务峰值阻挡")
-                        assertEquals(cfi, reader.currentCfi)
+                        assertEquals(cfi, reader.readingCfi)
                         assertEquals(missing.copy(bitmap = null), different.flatMap { it.images }.single().copy(bitmap = null))
                         assertEquals(1L, release.count)
                         assertEquals(1, f.decodes.get())
@@ -339,7 +339,7 @@ class ReaderPixelDecodeAdmissionTest {
                         awaitPixelTasks(f.resources)
                         reader.setViewport(IntSize(200, 280), measurer)
                         assertNotNull(awaitDisplayBoxChapter(reader).flatMap { it.images }.single().bitmap)
-                        assertEquals(cfi, reader.currentCfi)
+                        assertEquals(cfi, reader.readingCfi)
                         assertEquals(2, f.decodes.get())
                     } finally { release.countDown() }
                 }

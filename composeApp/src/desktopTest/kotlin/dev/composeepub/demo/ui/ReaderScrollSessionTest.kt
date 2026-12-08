@@ -41,7 +41,7 @@ class ReaderScrollSessionTest {
         reader.navigate(ReaderNavigationTarget.Cfi(target))
         awaitScrollPage { reader.navigationState == ReaderNavigationState.Idle && reader.scrollRestorePosition != null }
         val expected = assertNotNull(reader.scrollRestorePosition)
-        assertEquals(target, reader.currentCfi)
+        assertEquals(target, reader.readingCfi)
         val previous = reader.scrollPages.last { it.chapterIndex == 0 && it.pageIndex < expected.pageIndex }
         val actual = ReaderScrollViewport(0, previous.pageIndex, previous.segment.extent / 2f, expected.navigationVersion)
 
@@ -53,7 +53,7 @@ class ReaderScrollSessionTest {
         val notifications = positions.size
         assertTrue(reader.acknowledgeScrollRestore(actual.copy(navigationVersion = latest.navigationVersion), latest))
         assertNull(reader.scrollRestorePosition)
-        assertEquals(target, reader.currentCfi, "程序恢复的钳制结果不能改写原文锚点")
+        assertEquals(target, reader.readingCfi, "程序恢复的钳制结果不能改写原文锚点")
         reader.flushScrollPosition()
         assertEquals(notifications, positions.size)
 
@@ -105,7 +105,7 @@ class ReaderScrollSessionTest {
         val target = assertNotNull(ChapterCfiIndex(book.loadChapter(2)).pointAt(listOf(1, 0, 0), 34))
         reader.navigate(ReaderNavigationTarget.Cfi(target))
         awaitScrollPage { reader.navigationState == ReaderNavigationState.Idle && reader.currentChapterIndex == 2 }
-        assertEquals(target, reader.currentCfi)
+        assertEquals(target, reader.readingCfi)
 
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         assertEquals(2, reader.scrollRestorePosition?.chapterIndex)
@@ -115,7 +115,7 @@ class ReaderScrollSessionTest {
 
         reader.setViewport(IntSize(125, 100), measurer)
         awaitScrollPage { reader.currentPage != null && reader.scrollRestorePosition != null }
-        assertEquals(target, reader.currentCfi)
+        assertEquals(target, reader.readingCfi)
         val afterReflow = assertNotNull(reader.scrollRestorePosition)
         assertEquals(2, afterReflow.chapterIndex)
         assertTrue(reader.isCfiVisibleInScroll(target, afterReflow.chapterIndex, afterReflow.pageIndex,
@@ -125,7 +125,7 @@ class ReaderScrollSessionTest {
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         val roundTrip = assertNotNull(reader.scrollRestorePosition)
         assertEquals(2, roundTrip.chapterIndex)
-        assertEquals(target, reader.currentCfi)
+        assertEquals(target, reader.readingCfi)
     }
 
     @Test
@@ -151,15 +151,15 @@ class ReaderScrollSessionTest {
         assertTrue(reader.scrollPages.all { it.chapterIndex in 1..3 })
         assertNull(reader.pageAt(PageTarget(0, 0)))
 
-        val stable = reader.currentCfi
+        val stable = reader.readingCfi
         reader.navigate(ReaderNavigationTarget.Chapter(5))
         reader.stageScrollPosition(2, chapterTwo.pageIndex, 0f, reader.navigationVersion)
-        assertEquals(stable, reader.currentCfi, "导航加载中不可提交旧列表位置")
+        assertEquals(stable, reader.readingCfi, "导航加载中不可提交旧列表位置")
         reader.cancelNavigation()
         reader.setReadingLayoutMode(ReadingLayoutMode.Paged)
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         reader.stageScrollPosition(1, next.pageIndex, 0f, oldVersion)
-        assertEquals(stable, reader.currentCfi)
+        assertEquals(stable, reader.readingCfi)
         assertFalse(reader.scrollPages.any { it.chapterIndex == 0 })
     }
 

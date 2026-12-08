@@ -86,7 +86,7 @@ class ReaderSessionTest {
             reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = initial.fontSizePx))
             awaitPage(reader)
             reader.commit(PageTarget(0, 3))
-            val anchor = assertNotNull(reader.currentCfi)
+            val anchor = assertNotNull(reader.readingCfi)
             val percent = assertNotNull(reader.readingPercent)
             val saved = positions.toList()
             val choices = listOf(ReaderPreferences(24f, 2f, ReaderContentMargins(3f, 6f, 31f, 9f)), initial)
@@ -102,7 +102,7 @@ class ReaderSessionTest {
                     page.lines.first().textLayout.layoutInput.style.lineHeight)
                 val pages = chapterPages(reader, 0)
                 assertSame(page, pages[assertNotNull(ChapterPageIndex(book.loadChapter(0), pages).pageForCfi(anchor))])
-                assertEquals(anchor, reader.currentCfi)
+                assertEquals(anchor, reader.readingCfi)
                 assertEquals(percent, reader.readingPercent)
                 assertEquals(saved, positions)
                 val version = reader.navigationVersion
@@ -309,7 +309,7 @@ class ReaderSessionTest {
             reader.setViewport(IntSize(width, 80), measurer)
             awaitPage(reader)
             assertTrue(reader.isCfiOnCurrentPage(far))
-            assertEquals(far, reader.currentCfi)
+            assertEquals(far, reader.readingCfi)
         }
     }
 
@@ -409,7 +409,7 @@ class ReaderSessionTest {
                 val pages = chapterPages(reader, 2)
                 val target = ChapterPageIndex(book.loadChapter(2), pages).pageForCfi(initial)
                 assertSame(page, reader.pageAt(PageTarget(2, assertNotNull(target))))
-                assertEquals(initial, reader.currentCfi)
+                assertEquals(initial, reader.readingCfi)
                 assertEquals(listOf(initial), positions)
             }
             reader.prepareTarget(PageTarget(1, 0))
@@ -438,7 +438,8 @@ class ReaderSessionTest {
             val previous = assertNotNull(reader.currentCfi)
             reader.restoreCfi(image)
             assertNull(reader.currentPage)
-            assertEquals(previous, reader.currentCfi)
+            assertNull(reader.currentCfi)
+            assertEquals(previous, reader.readingCfi)
             for (width in listOf(100, 140, 80)) {
                 reader.setViewport(IntSize(width, 50), measurer)
                 val page = awaitPage(reader)
@@ -446,7 +447,7 @@ class ReaderSessionTest {
                 assertEquals(0, page.firstOffset)
                 assertEquals(0, page.endOffset)
                 assertEquals("epubcfi(/6/8!/4/4[image1])", page.images.single().cfi)
-                assertEquals(image, reader.currentCfi)
+                assertEquals(image, reader.readingCfi)
                 assertEquals(listOf(previous, image), positions)
             }
             assertNull(reader.pageAt(PageTarget(0, 0)))
@@ -470,7 +471,7 @@ class ReaderSessionTest {
             assertEquals("A\n\nB", awaitPage(reader).sourceText)
             reader.setViewport(narrow, measurer)
             assertEquals(original.sourceText, awaitPage(reader).sourceText)
-            assertEquals(initial, reader.currentCfi)
+            assertEquals(initial, reader.readingCfi)
             assertEquals(listOf(initial), positions)
         }
     }
@@ -527,12 +528,13 @@ class ReaderSessionTest {
                 assertTrue(positions.isEmpty())
                 release.countDown()
                 assertEquals("OPS/chapter3.xhtml", awaitPage(reader).chapterPath)
-                assertEquals(target, reader.currentCfi)
+                assertEquals(target, reader.readingCfi)
                 assertEquals(listOf(target), positions)
                 reader.restoreCfi("epubcfi(/6/10[chapter4]!/4/2/1:0)")
                 withTimeout(5_000) { while (!reader.currentChapterFailed) delay(1) }
                 assertNull(reader.currentPage)
-                assertEquals(target, reader.currentCfi)
+                assertNull(reader.currentCfi)
+                assertEquals(target, reader.readingCfi)
                 assertEquals(listOf(target), positions)
             } finally {
                 release.countDown()
@@ -689,14 +691,14 @@ class ReaderSessionTest {
             assertEquals(3, reader.currentChapterIndex)
             assertEquals("OPS/chapter3.xhtml", reader.currentPage?.chapterPath)
             assertEquals(targetPercent, reader.readingPercent)
-            val targetCfi = assertNotNull(reader.currentCfi)
+            val targetCfi = assertNotNull(reader.readingCfi)
             assertEquals(listOf(firstCfi, targetCfi), positions)
             assertTrue(reader.cacheUsage.overBudget)
             assertEquals(setOf(3), reader.cacheUsage.retainedChapters)
             for (width in listOf(200, 80, 100)) {
                 reader.setViewport(IntSize(width, 44), measurer)
                 awaitPage(reader)
-                assertEquals(targetCfi, reader.currentCfi)
+                assertEquals(targetCfi, reader.readingCfi)
                 assertEquals(targetPercent, reader.readingPercent)
                 assertEquals(2, positions.size)
             }
@@ -743,7 +745,7 @@ class ReaderSessionTest {
             reader.jumpToTocEntry(EpubTocEntry("第二章正文", target))
             awaitNavigation(reader)
             assertEquals(2, reader.currentChapterIndex)
-            assertEquals("epubcfi(/6/6!/4/2[part])", reader.currentCfi)
+            assertEquals("epubcfi(/6/6!/4/2[part])", reader.readingCfi)
             assertEquals(2, positions.size)
             // 无效片段沿正式目录规则回目标章首，而不是回书首或失败。
             reader.navigate(ReaderNavigationTarget.Document(target.copy(fragment = "missing")))
@@ -821,15 +823,15 @@ class ReaderSessionTest {
         val chapter = book.loadChapter(2)
         val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
         assertEquals("A\n\nB", coordinates.text)
-        assertEquals(coordinates.cfiForRatio(0.5), reader.currentCfi)
+        assertEquals(coordinates.cfiForRatio(0.5), reader.readingCfi)
         assertTrue(assertNotNull(reader.currentPage).lines.any { line ->
             line.sourceMarkers.any { it.kind == ReaderSourceMarkerKind.HardBreak }
         })
-        val anchor = reader.currentCfi
+        val anchor = reader.readingCfi
         val percent = reader.readingPercent
         reader.setViewport(IntSize(200, 100), measurer)
         awaitPage(reader)
-        assertEquals(anchor, reader.currentCfi)
+        assertEquals(anchor, reader.readingCfi)
         assertEquals(percent, reader.readingPercent)
     }
 
@@ -858,7 +860,7 @@ class ReaderSessionTest {
             reader.setViewport(IntSize(100, 50), measurer)
             awaitPage(reader)
             assertTrue(book.progressIndex.totalWeight > 0)
-            assertEquals(note, reader.currentCfi)
+            assertEquals(note, reader.readingCfi)
             assertNull(reader.readingPercent)
         }
     }

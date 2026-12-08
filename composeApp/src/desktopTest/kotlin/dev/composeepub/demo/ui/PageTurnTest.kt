@@ -284,15 +284,15 @@ class PageTurnTest {
             val target = "epubcfi(/6/2[chapter0]!/4/2/1:100)"
             reader.navigate(ReaderNavigationTarget.Cfi(target))
             assertEquals(ReaderNavigationState.Idle, reader.navigationState)
-            assertEquals(target, reader.currentCfi)
+            assertEquals(target, reader.readingCfi)
             assertEquals(0f, turn.offset)
             assertNull(turn.target)
             clock.resume()
             repeat(40) { yield() }
             assertEquals(listOf(initial, target), positions)
-            assertEquals(target, reader.currentCfi)
+            assertEquals(target, reader.readingCfi)
             assertTrue(turn.navigate(-1))
-            await { reader.currentCfi != target && turn.offset == 0f }
+            await { reader.readingCfi != target && turn.offset == 0f }
             assertEquals(3, positions.size)
         }
     }
