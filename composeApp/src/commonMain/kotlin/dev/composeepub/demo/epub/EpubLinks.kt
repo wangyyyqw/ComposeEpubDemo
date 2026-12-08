@@ -29,6 +29,10 @@ data class EpubFootnote(
     val imagePaths: List<String>,
     val root: EpubElement,
     val definitionPath: List<Int>?,
+    /** 仅链接注释保留原目标章；显示准备沿原始路径计算整章样式，不重解析 DOM。 */
+    val sourceChapter: EpubChapter? = null,
+    /** 弹窗请求内生成的显示副本；原文、图片路径与链接来源保持不变。 */
+    val displayText: String? = null,
 )
 
 data class EpubResolvedLink(
@@ -142,7 +146,7 @@ private fun linkedFootnote(
     val kind = if (semantic >= 0) checkNotNull(chain[semantic].definitionKind())
         else if (note) reference.kind else EpubLinkKind.Footnote
     return EpubFootnote(kind, root.noteText(reference.label, checkCancellation = checkCancellation),
-        root.noteImages(chapter.path, checkCancellation), root, path.take(depth))
+        root.noteImages(chapter.path, checkCancellation), root, path.take(depth), sourceChapter = chapter)
 }
 
 private data class NoteTarget(val path: List<Int>, val fragment: String?, val recovered: Boolean)

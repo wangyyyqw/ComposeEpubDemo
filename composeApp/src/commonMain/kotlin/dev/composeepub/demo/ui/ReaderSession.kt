@@ -301,20 +301,40 @@ internal class ReaderSession(
         val context = currentCoroutineContext()
         context.ensureActive()
         val resolved = worker.withLock {
-            context.ensureActive()
-            if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
-            else book.resolveLinkWithCancellation(ready.chapter, nearest) {
+            val checkRequest = {
                 context.ensureActive()
                 if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
                     throw CancellationException("脚注所属页面已改变")
                 }
             }
+            context.ensureActive()
+            if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
+            else prepareFootnoteDisplay(book.resolveLinkWithCancellation(ready.chapter, nearest, checkRequest),
+                pagination?.readerStyle, checkRequest)
         }
         context.ensureActive()
         resolved?.takeIf {
             it.footnote != null && isFootnoteRequestCurrent(expectedPage, expectedChapterIndex,
                 expectedNavigationVersion, ready)
         }
+    }
+
+    /** 只准备当前已命中的链接注释；整章样式树和导入资源不跨弹窗请求缓存。 */
+    private fun prepareFootnoteDisplay(
+        resolved: EpubResolvedLink, readerStyle: CssReaderStyle?, checkCancellation: () -> Unit,
+    ): EpubResolvedLink {
+        val note = resolved.footnote ?: return resolved
+        val chapter = note.sourceChapter ?: return resolved
+        val loadResource: (String) -> ByteArray? = { path ->
+            checkCancellation()
+            book.readResource(path).also { checkCancellation() }
+        }
+        val styled = readerStyle?.let {
+            prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource, checkCancellation)
+        } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,
+            null, loadResource, checkCancellation)
+        val display = readerFootnoteDisplayText(note, styled.root, resolved.reference.label, checkCancellation)
+        return resolved.copy(footnote = note.copy(displayText = display))
     }
 
     internal fun footnoteImageLease(): ReaderImageOwnership.Lease? =

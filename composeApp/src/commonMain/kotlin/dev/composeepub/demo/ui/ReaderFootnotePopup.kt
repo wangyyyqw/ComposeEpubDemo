@@ -210,7 +210,7 @@ internal fun ReaderFootnoteDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(footnote.text.ifBlank { "（此注释没有文字内容）" },
+                    Text((footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" },
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                     if (footnote.imagePaths.isNotEmpty()) {
                         if (images == null) {
