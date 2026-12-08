@@ -147,11 +147,12 @@ class PageTurnPendingPagesTest {
     fun `关书取消作用域立即隐藏旧位移且不迟到保存位置`() = withPendingTurn { f ->
         f.start()
         val positions = f.positions.toList()
+        val visible = assertNotNull(f.reader.currentPage)
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
         awaitPendingCondition { f.turn.offset < 0f }
         f.job.cancel()
-        assertNull(f.reader.currentPage)
+        assertSame(visible, f.reader.currentPage, "已交付页保留只读，旧翻页交互仍须立即失效")
         assertEquals(0f, f.turn.offset)
         assertNull(f.turn.target)
         assertFalse(f.turn.waiting)

@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -88,9 +89,10 @@ class ApplicationFontSessionTest {
                 awaitApplicationPage { reader.currentPage != null && reader.currentPage !== old }
                 assertEquals(cfi, reader.currentCfi)
                 assertEquals(200, reader.currentPage?.viewportWidth)
+                val visible = assertNotNull(reader.currentPage)
                 job.cancelAndJoin()
                 assertEquals(0, fixture.active.get(), "任务必须先归还lease而不是依赖fonts.close")
-                assertNull(reader.currentPage)
+                assertSame(visible, reader.currentPage, "取消后仍可读取已交付页，字体lease仍由任务归还")
             } finally { job.cancelAndJoin(); fonts.close() }
             assertEquals(fixture.loads.get(), fixture.releases.get())
         } }

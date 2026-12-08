@@ -228,6 +228,8 @@ internal class ReaderSession(
         }
     }
 
+    /** 已交付页面在取消后仍可读取；交互必须另行检查会话任务是否存活。 */
+    val isActive: Boolean get() = scope.coroutineContext[Job]?.isActive != false
     val currentPage: ReaderPage? get() = if (positionReady) {
         pages(chapterIndex)?.getOrNull(pageIndex)
     } else null

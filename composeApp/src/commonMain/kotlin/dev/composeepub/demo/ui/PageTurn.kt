@@ -105,7 +105,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     private var dragging = false
     private var dragOffset = 0f
 
-    private val currentNavigation: Boolean get() = navigationVersion == reader.navigationVersion &&
+    private val currentNavigation: Boolean get() = reader.isActive && navigationVersion == reader.navigationVersion &&
         reader.navigationState !is ReaderNavigationState.Loading && reader.currentPage != null
     val target: PageTarget? get() = if (currentNavigation) reader.adjacent(directionOf(offset)) else null
     val error: Boolean get() = currentNavigation && (showError || target?.let(reader::failed) == true)
