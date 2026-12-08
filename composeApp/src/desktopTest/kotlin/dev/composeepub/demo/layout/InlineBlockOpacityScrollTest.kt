@@ -134,7 +134,8 @@ class InlineBlockOpacityScrollTest {
                 val actual = this
                 render("<p>甲A甲</p>") { assertSameScroll(this, actual) }
                 assertTrue(pages.single().paintGroups.isNotEmpty())
-                assertEquals(pages.single().flowExtent, scroll.extent, .5f)
+                assertEquals(16f, pages.single().lines.single().rect.bottom, .5f)
+                assertEquals(pages.single().lines.single().rect.bottom, scroll.extent, .5f)
                 assertTrue(scroll.extent < 180f)
                 assertEquals(pages.single().paintGroups, scroll.segments.single().content.paintGroups)
             }
