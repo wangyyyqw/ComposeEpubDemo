@@ -1277,17 +1277,17 @@ internal class PageComposer(
             checkCancellation()
             val pageLine = ownedTableLine(line.line.translated(origin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
-            if (!body) {
-                addTableSlice(pageLine, clip)
-                continue
-            }
-            draft.tableLines += pageLine
             line.images.forEach { image ->
                 val rect = image.rect.translate(origin)
                 if (rect.bottom > clip.top && rect.top < clip.bottom) {
                     draft.images += ownedImage(image.copy(rect = rect.intersect(clip)))
                 }
             }
+            if (!body) {
+                addTableSlice(pageLine, clip)
+                continue
+            }
+            draft.tableLines += pageLine
             addTableSlice(pageLine, clip)
             draft.sourceText.append(line.sourceText)
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
