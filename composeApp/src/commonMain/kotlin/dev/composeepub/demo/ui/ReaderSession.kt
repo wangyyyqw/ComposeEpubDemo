@@ -169,6 +169,7 @@ internal class ReaderSession(
     private var confirmedScroll: ReaderScrollViewport? = null
     private var scrollPositionDirty = false
     private var pendingScrollNotification: String? = null
+    private var viewportSnapshotProvider: (() -> ReaderScrollViewport?)? = null
     private var scrollRestore by mutableStateOf<ReaderScrollViewport?>(null)
     private var scrollRestorePending = true
     var navigationState: ReaderNavigationState by mutableStateOf(ReaderNavigationState.Idle)
@@ -591,8 +592,25 @@ internal class ReaderSession(
         return true
     }
 
-    /** 将当前滚动位置一次性通知宿主；当前 CFI 在 stage 后即已可读。 */
+    /** 保存前同步读取实际列表，补齐尚未进入帧合并窗口的最后一次位移。 */
+    fun registerViewportSnapshotProvider(provider: () -> ReaderScrollViewport?) {
+        viewportSnapshotProvider = provider
+    }
+
+    /** 旧纸面卸载只能解除自己的回调，不能删除接替它的新宿主。 */
+    fun unregisterViewportSnapshotProvider(provider: () -> ReaderScrollViewport?) {
+        if (viewportSnapshotProvider === provider) viewportSnapshotProvider = null
+    }
+
+    /** 先同步取得最后视口，再将当前滚动位置一次性通知宿主。 */
     fun flushScrollPosition() {
+        val latest = try {
+            viewportSnapshotProvider?.invoke()
+        } catch (_: Exception) {
+            // 视图已解绑或暂时无法采样时保留最后确认快照，继续原保存链。
+            null
+        }
+        latest?.let { stageScrollPosition(it.chapterIndex, it.pageIndex, it.offset, it.navigationVersion) }
         if (!scrollPositionDirty) return
         val cfi = pendingScrollNotification
         scrollPositionDirty = false
