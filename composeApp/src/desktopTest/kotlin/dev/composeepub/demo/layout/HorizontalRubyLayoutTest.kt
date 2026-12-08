@@ -65,21 +65,35 @@ class HorizontalRubyLayoutTest {
     }
 
     @Test
-    fun `rp隐藏与孤立注音均不进入正文且空基文不生成对象`() {
-        val f = fixture("<p>A<rt>orphan</rt><rp>(</rp><ruby>山<rt style='display:none'>hidden</rt>" +
-            "<rp>)</rp></ruby><ruby><rt>empty</rt></ruby><ruby>水<rt> </rt></ruby>B</p>")
+    fun `rp隐藏与孤立注音不进入正文且孤立注音附着下一非空基文`() {
+        val body = "<p>A<rt>orphan</rt><rp>(</rp><ruby>山<rt style='display:none'>hidden</rt>" +
+            "<rp>)</rp></ruby><ruby><rt>empty</rt></ruby><ruby>水<rt> </rt></ruby>B</p>"
+        val f = fixture(body)
         assertEquals("A山水B", f.text)
-        assertTrue(f.pages.single().rubies.isEmpty())
+        // 冻结 TextAggregator.captureRubyText/closeRuby 保留 orphan，隐藏与空基文不产生额外对象。
+        val ruby = f.pages.single().rubies.single()
+        assertEquals("orphan", ruby.layout.layoutInput.text.text)
+        assertEquals(1 to 2, ruby.baseStart to ruby.baseEnd)
+        val withoutOrphan = fixture(body.replace("<rt>orphan</rt>", ""))
+        assertEquals(f.text, withoutOrphan.text)
+        assertTrue(withoutOrphan.pages.single().rubies.isEmpty())
         assertSources(f)
+        assertSources(withoutOrphan)
     }
 
     @Test
-    fun `显式block的rt及rtc和rp也不污染正文或独立坐标`() {
-        val f = fixture("<p>A<ruby>山<rp>(</rp><rt>shan</rt><rp>)</rp></ruby>" +
-            "<ruby>水<rtc><rt>shui</rt></rtc></ruby>B</p>", Options(css = "rt,rtc,rp { display:block }"))
-        assertEquals("A山水B", f.text)
-        assertEquals(listOf("shan", "shui"), f.pages.single().rubies.map { it.layout.layoutInput.text.text })
+    fun `显式block的rt及rtc和rp先提升正文而普通行内形式保留注音`() {
+        val body = "<p>A<ruby>山<rp>(</rp><rt>shan</rt><rp>)</rp></ruby>" +
+            "<ruby>水<rtc><rt>shui</rt></rtc></ruby>B</p>"
+        val f = fixture(body, Options(css = "rt,rtc,rp { display:block }"))
+        // 冻结 TextAggregator 在注音分支前处理 display:block；括号和注音文字均成为正文。
+        assertEquals("A山(shan)水shuiB", f.text)
+        assertTrue(f.pages.all { it.rubies.isEmpty() })
+        val inline = fixture(body)
+        assertEquals("A山水B", inline.text)
+        assertEquals(listOf("shan", "shui"), inline.pages.single().rubies.map { it.layout.layoutInput.text.text })
         assertSources(f)
+        assertSources(inline)
     }
 
     @Test
@@ -195,7 +209,7 @@ class HorizontalRubyLayoutTest {
     }
 
     @Test
-    fun `硬换行只首行绘注音且嵌套和竖排不冒充flat水平实现`() {
+    fun `硬换行只首行绘注音且嵌套和竖排保留各自真实注音载荷`() {
         val f = fixture("<p><ruby>山<br/>水<rt>note</rt></ruby>後</p>")
         assertEquals(2, f.pages.single().lines.size)
         assertEquals(1, f.pages.single().rubies.size)
@@ -203,11 +217,21 @@ class HorizontalRubyLayoutTest {
         assertEquals("山\n水後", f.text)
         val nested = fixture("<p><ruby>山<ruby>水<rt>inner</rt></ruby><rt>outer</rt></ruby></p>")
         assertEquals("山水", nested.text)
-        assertTrue(nested.pages.single().rubies.isEmpty())
+        val annotations = nested.pages.single().rubies
+        assertEquals(listOf("inner", "outer"), annotations.map { it.layout.layoutInput.text.text })
+        assertEquals(listOf(1 to 2, 0 to 2), annotations.map { it.baseStart to it.baseEnd })
+        val unannotated = fixture("<p><ruby>山<ruby>水</ruby></ruby></p>")
+        assertEquals(nested.text, unannotated.text)
+        assertTrue(unannotated.pages.single().rubies.isEmpty())
         val vertical = fixture("<p><ruby>山<rt>note</rt></ruby></p>", Options(css = "p { writing-mode:vertical-rl }"))
         assertEquals("山", vertical.text)
         assertTrue(vertical.pages.single().rubies.isEmpty())
+        assertEquals("note", vertical.pages.single().lines.flatMap { it.verticalRubies }
+            .flatMap { it.glyphs }.joinToString("") { it.layout.layoutInput.text.text })
         assertSources(f)
+        assertSources(nested)
+        assertSources(unannotated)
+        assertSources(vertical)
     }
 
     @Test
