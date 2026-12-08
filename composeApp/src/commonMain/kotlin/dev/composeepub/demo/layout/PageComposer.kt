@@ -1279,8 +1279,17 @@ internal class PageComposer(
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             line.images.forEach { image ->
                 val rect = image.rect.translate(origin)
-                if (rect.bottom > clip.top && rect.top < clip.bottom) {
-                    draft.images += ownedImage(image.copy(rect = rect.intersect(clip)))
+                val imageVisible = rect.intersect(visible)
+                if (!imageVisible.isEmpty) {
+                    val owned = ownedImage(image.copy(rect = imageVisible, drawRect = image.drawRect?.translate(origin)))
+                    draft.images += if (imageVisible == rect) owned else {
+                        // 裁剪保留原始像素坐标；剩余框只供布局与命中，不能重新缩放整图。
+                        val groupId = nextPaintGroupId++
+                        draft.floatPaintGroups += ReaderPaintGroup(
+                            groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = visible,
+                        )
+                        owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(origin))
+                    }
                 }
             }
             if (!body) {
