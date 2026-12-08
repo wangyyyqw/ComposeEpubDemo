@@ -84,7 +84,7 @@ class RepeatedHeaderPositionSessionTest {
             awaitHeader { reopened.navigationState == ReaderNavigationState.Idle }
             assertEquals(1, reopened.currentChapterPageNumber)
             assertEquals(header, reopened.readingCfi)
-            assertEquals(header, reopened.currentCfi, "本段保留 currentCfi 的旧逻辑锚语义")
+            assertEquals(reopened.visibleCfi, reopened.currentCfi)
             assertTrue(reopened.visibleCfi != header, "首次页仍先显示表格之前的段落")
         }
     }

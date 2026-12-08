@@ -157,7 +157,7 @@ class ReaderImageOwnershipSessionTest {
                 f.reader.setViewport(IntSize(160, 250), f.measurer, devicePixelRatio = 2f)
                 awaitDisplayBoxChapter(f.reader)
                 assertEquals(160, f.reader.currentPage?.images?.single()?.bitmap?.width)
-                assertEquals(cfi, f.reader.currentCfi)
+                assertEquals(cfi, f.reader.readingCfi)
                 assertEquals(1L, release.count, "新目标不能持worker等待旧采样")
                 assertTrue(f.resources.imageUsage.retiringTasks >= 1)
                 release.countDown()

@@ -220,14 +220,24 @@ internal class ReaderSession(
     } else null
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
     val currentChapterPending: Boolean get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.let { !it.complete && !it.failed } == true
-    /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
-    val currentCfi: String? get() = anchorCfi
-    /** 兼容当前 currentCfi 的逻辑锚点语义；直接 CFI 导航后可以位于页内。 */
-    val readingCfi: String? get() = anchorCfi
-    /** 当前实际页首来源，与直接 CFI 导航保留的页内逻辑锚点分开。 */
-    val visibleCfi: String? get() = currentPage?.let {
-        (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.cfiForPage(pageIndex)
-    }
+    /** 当前视口的首个可见来源，供书签、目录等纸面定位使用。 */
+    val currentCfi: String?
+        get() {
+            if (currentPage == null) return null
+            if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
+                val viewport = stagedScroll?.takeIf { it.navigationVersion == navigationVersion }
+                    ?: scrollRestore?.takeIf { it.navigationVersion == navigationVersion }
+                if (viewport != null) {
+                    val ready = chapters[viewport.chapterIndex] as? ChapterPages.Ready ?: return null
+                    return scrollState(viewport.chapterIndex, ready).index.cfiAt(viewport.pageIndex, viewport.offset)
+                }
+            }
+            return (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.cfiForPage(pageIndex)
+        }
+    /** 直接 CFI 导航和重排保留的逻辑阅读锚点，可以位于可见行内部。 */
+    val readingCfi: String? get() = anchorCfi ?: currentCfi
+    /** 可见位置的显式别名；与逻辑阅读锚点分开。 */
+    val visibleCfi: String? get() = currentCfi
     /** 最后已确认的完整快照；关书取消分页后仍可保存，不临时拼接未就绪的页号。 */
     val currentPosition: ReaderPosition? get() = confirmedPosition
     override val searchChapterCount: Int get() = chapterCount
@@ -435,7 +445,7 @@ internal class ReaderSession(
         if (hit.sources.isNullOrEmpty()) return
         val request = SearchHighlightRequest(hit, cfi, navigationVersion)
         if (navigation?.target == ReaderNavigationTarget.Cfi(cfi)) pendingSearchHighlight = request
-        else if (navigationState == ReaderNavigationState.Idle && currentCfi == cfi) publishSearchHighlight(request)
+        else if (navigationState == ReaderNavigationState.Idle && readingCfi == cfi) publishSearchHighlight(request)
     }
 
     override fun clearSearchHighlight() {
@@ -448,7 +458,7 @@ internal class ReaderSession(
 
     private fun publishSearchHighlight(request: SearchHighlightRequest, startTimer: Boolean = true) {
         if (startTimer) pendingSearchHighlight = null
-        if (request.version != navigationVersion || request.hit.chapterIndex != chapterIndex || currentCfi != request.cfi) return
+        if (request.version != navigationVersion || request.hit.chapterIndex != chapterIndex || readingCfi != request.cfi) return
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
         val pages = checkNotNull(request.hit.sources).flatMap(ready.index::boundsForRange)
             .groupBy { it.pageIndex }.map { (page, bounds) -> ChapterPageBounds(page, bounds.flatMap { it.rects }.distinct()) }
@@ -508,7 +518,7 @@ internal class ReaderSession(
         navigationVersion++
         scrollRestore = null
         scrollRestorePending = true
-        if (navigation == null) currentCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
+        if (navigation == null) readingCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
         stagedScroll = scrollRestore
         if (positionReady) confirmPosition(notifyLegacy = false)
     }
@@ -674,7 +684,7 @@ internal class ReaderSession(
         navigationState = if (request == null) ReaderNavigationState.Failed(target) else ReaderNavigationState.Loading(target)
         retainNearbyChapters()
         if (request == null) {
-            if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+            if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingCfi?.let {
                 setScrollRestoreForCfi(chapterIndex, it)
             }
             return
@@ -704,7 +714,7 @@ internal class ReaderSession(
         navigationVersion++
         scrollRestore = null
         retainNearbyChapters()
-        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
     }
@@ -967,7 +977,7 @@ internal class ReaderSession(
         navigation = null
         navigationState = ReaderNavigationState.Failed(request.target)
         retainNearbyChapters()
-        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) currentCfi?.let {
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
     }

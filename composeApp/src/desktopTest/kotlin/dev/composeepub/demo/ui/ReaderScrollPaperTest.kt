@@ -15,9 +15,11 @@ import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterScrollIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
@@ -61,7 +63,8 @@ class ReaderScrollPaperTest {
             paper.tap(paper.linkPoint(book))
             paper.settle()
             assertEquals(initialVersion + 1, reader.navigationVersion, "正文链接只分派一次导航")
-            assertNotEquals(initialCfi, reader.currentCfi)
+            assertNotEquals(initialCfi, reader.readingCfi)
+            assertEquals(initialCfi, reader.currentCfi, "短书被真实列表边界钳制，首个可见行仍是原页首")
             assertEquals(1, paper.menuOpens, "链接点击不能额外触发菜单")
         }
     }
@@ -86,10 +89,15 @@ class ReaderScrollPaperTest {
             assertFalse(actual.chapterIndex == expected.chapterIndex && actual.pageIndex == expected.pageIndex &&
                 kotlin.math.abs(actual.offset - expected.offset) < 1f, "必须实际触发列表边界钳制")
             assertNull(reader.scrollRestorePosition, "被钳制也必须结束恢复")
-            assertEquals(target, reader.currentCfi)
+            assertEquals(target, reader.readingCfi)
+            val visible = ChapterScrollIndex(book.loadChapter(actual.chapterIndex), ScrollChapterLayout.fromPages(
+                actual.chapterIndex, reader.scrollPages.filter { it.chapterIndex == actual.chapterIndex }.map { it.segment.content },
+            )).cfiAt(actual.pageIndex, actual.offset)
+            assertEquals(assertNotNull(visible), reader.currentCfi)
+            assertNotEquals(target, reader.currentCfi, "可见首行必须服从真实列表钳制后的视口")
             assertEquals(notifications, positions.size, "恢复对账不能通知错误位置")
             repeat(5) { paper.frame() }
-            assertEquals(target, reader.currentCfi, "恢复结束后的静止快照不能改写原文锚点")
+            assertEquals(target, reader.readingCfi, "恢复结束后的静止快照不能改写原文锚点")
             assertTrue(paper.list.canScrollBackward)
 
             paper.drag(
@@ -97,7 +105,7 @@ class ReaderScrollPaperTest {
                 Offset(paper.size.width / 2f, paper.size.height * .65f),
             )
             paper.settle()
-            paper.until { reader.currentCfi != target && positions.lastOrNull() == reader.currentCfi }
+            paper.until { reader.readingCfi != target && positions.lastOrNull() == reader.readingCfi }
             assertNotEquals(actual, paper.viewport(), "必须发生真实列表位移")
             assertEquals(0, paper.menuOpens, "在中央菜单区释放拖动也不能误判为点击")
             assertTrue(positions.size > notifications, "恢复后的用户位置仍应保存")

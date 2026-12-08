@@ -117,16 +117,16 @@ class ReaderSearchSessionTest {
         awaitSearch { reader.navigationState !is ReaderNavigationState.Loading }
         assertEquals(ReaderNavigationState.Idle, reader.navigationState)
         assertEquals(2, reader.currentChapterIndex)
-        assertEquals(point, reader.currentCfi)
+        assertEquals(point, reader.readingCfi)
         assertTrue(reader.isCfiOnCurrentPage(point))
         fixture.layout(IntSize(260, 150))
-        assertEquals(point, reader.currentCfi)
+        assertEquals(point, reader.readingCfi)
         assertTrue(reader.isCfiOnCurrentPage(point))
         val page = reader.currentPage
         val bad = hit.copy(charOffset = hit.charOffset + 1)
         assertNull(reader.resolveSearchHit(bad))
         assertSame(page, reader.currentPage)
-        assertEquals(point, reader.currentCfi)
+        assertEquals(point, reader.readingCfi)
     }
 
     @Test
