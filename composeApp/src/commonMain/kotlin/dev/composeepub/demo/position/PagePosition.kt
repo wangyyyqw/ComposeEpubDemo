@@ -54,7 +54,7 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
             return hit.copy(rect = rect)
         }
     }
-    for (line in (lines + this.tableLines).asReversed()) {
+    for (line in positionLines().asReversed()) {
         if (!line.rect.contains(position)) continue
         val glyph = line.sourceGlyphs(line.firstOffset, line.endOffset)
             .firstOrNull { inlineContentBounds(it.rect, line.paintGroupId).contains(position) } ?: continue
@@ -73,12 +73,13 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
 
 /** 取得章内 UTF-16 半开区间覆盖的字形和行内图片框，按原文顺序返回。 */
 fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
-    if (start >= end || start >= endOffset || end <= firstOffset) return emptyList()
+    if (start >= end) return emptyList()
     val viewport = viewport
-    val text = (lines + tableLines).asSequence().filter { it.firstOffset < end && it.endOffset > start }
+    val sourceLines = positionLines()
+    val text = sourceLines.asSequence().filter { it.firstOffset < end && it.endOffset > start }
         .flatMap { line -> line.sourceGlyphs(start, end).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) } }
         .map { it.offset to it.rect }
-    val imageOffsets = (lines + tableLines).asSequence().flatMap { it.sourceMarkers.asSequence() }
+    val imageOffsets = sourceLines.asSequence().flatMap { it.sourceMarkers.asSequence() }
         .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
         .mapNotNull { it.domPath }.toSet()
     val objects = images.asSequence().filter { it.domPath in imageOffsets }
@@ -90,7 +91,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
-    val text = (lines + tableLines).asSequence().flatMap { line ->
+    val text = positionLines().asSequence().flatMap { line ->
         line.sourceGlyphs(line.firstOffset, line.endOffset).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) }
     }
         .filter { glyph ->
