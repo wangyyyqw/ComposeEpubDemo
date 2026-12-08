@@ -1242,8 +1242,17 @@ internal class PageComposer(
             draft.tableLines += pageLine
             line.images.forEach { image ->
                 val imageRect = image.rect.translate(contentOrigin)
-                if (imageRect.bottom > clip.top && imageRect.top < clip.bottom) {
-                    draft.images += ownedImage(image.copy(rect = imageRect.intersect(clip)))
+                val imageVisible = imageRect.intersect(clip)
+                if (!imageVisible.isEmpty) {
+                    val owned = ownedImage(image.copy(rect = imageVisible, drawRect = image.drawRect?.translate(contentOrigin)))
+                    draft.images += if (imageVisible == imageRect) owned else {
+                        // caption 沿用当前表格片段裁原像素，不能把整图压入剩余高度。
+                        val groupId = nextPaintGroupId++
+                        draft.floatPaintGroups += ReaderPaintGroup(
+                            groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = clip,
+                        )
+                        owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(contentOrigin))
+                    }
                 }
             }
             addTableSlice(pageLine, clip)
