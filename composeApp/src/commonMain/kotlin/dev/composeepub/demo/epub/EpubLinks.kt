@@ -33,6 +33,9 @@ data class EpubFootnote(
     val sourceChapter: EpubChapter? = null,
     /** 弹窗请求内生成的显示副本；原文、图片路径与链接来源保持不变。 */
     val displayText: String? = null,
+    /** 仅直接注释的请求内上下文；不冒充链接定义章或改变原注文。 */
+    internal val directReferenceChapter: EpubChapter? = null,
+    internal val directNoteText: String? = null,
 )
 
 data class EpubResolvedLink(
@@ -275,7 +278,8 @@ private fun directFootnote(reference: EpubLink, chapter: EpubChapter, checkCance
         root = root.copy(children = root.children + EpubElement("img", mapOf("src" to href), emptyList()))
     }
     return EpubFootnote(EpubLinkKind.Footnote, root.noteText(checkCancellation = checkCancellation),
-        root.noteImages(chapter.path, checkCancellation), root, null)
+        root.noteImages(chapter.path, checkCancellation), root, null,
+        directReferenceChapter = chapter, directNoteText = direct.text)
 }
 
 private fun EpubElement.elementChain(path: List<Int>, checkCancellation: () -> Unit = {}): List<EpubElement>? {
