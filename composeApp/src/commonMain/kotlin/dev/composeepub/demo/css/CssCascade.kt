@@ -144,6 +144,8 @@ internal data class ComputedCss(
     val lineHeight: CssLineHeight?,
     val content: List<CssContentPart>? = null,
     val customProperties: Map<String, String> = emptyMap(),
+    val counterReset: String? = null,
+    val counterIncrement: String? = null,
 )
 
 internal class CssStyleComputer(
@@ -302,7 +304,16 @@ internal class CssStyleComputer(
             aspectRatio = computed(AspectRatio, inherited.aspectRatio, null),
         )
         val content = computed(Content, parent.content, null)
-        return ComputedCss(CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style), lineHeight, content, customProperties)
+        val counterReset = (cascade.winner(CounterReset)?.value as? CssCounterDeclaration)?.raw
+        val counterIncrement = (cascade.winner(CounterIncrement)?.value as? CssCounterDeclaration)?.raw
+        return ComputedCss(
+            CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style),
+            lineHeight,
+            content,
+            customProperties,
+            counterReset,
+            counterIncrement,
+        )
     }
 
     private fun flexBasis(): CssLength? {
