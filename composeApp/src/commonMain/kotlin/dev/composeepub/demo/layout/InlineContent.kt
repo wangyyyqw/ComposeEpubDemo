@@ -12,6 +12,8 @@ import dev.composeepub.demo.css.CssRubyAlign
 import dev.composeepub.demo.css.CssRubyPosition
 import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.StyledElement
 import kotlin.jvm.JvmOverloads
 
 internal data class InlineImage(
@@ -75,6 +77,8 @@ internal data class InlineParagraph(
     val styles: List<AnnotatedString.Range<InlineStyle>>,
     val rubies: List<InlineRuby> = emptyList(),
     val boxes: List<InlineBox> = emptyList(),
+    val hasAuthoredInlineRuns: Boolean = false,
+    val layoutMap: Utf16TextMap? = null,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -99,7 +103,7 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         builder.toAnnotatedString(),
         firstOffset + sourceStart,
         sourceText.substring(sourceStart, sourceEnd),
-        sourceRuns.mapNotNull { it.intersectForSlice(start, textEnd) },
+        sourceRuns.mapNotNull { it.intersectLayout(start, textEnd, start) },
         sourceMarkers.mapNotNull { marker ->
             if (marker.layoutOffset !in start until textEnd) null
             else marker.copy(layoutOffset = marker.layoutOffset - start)
@@ -119,6 +123,8 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
             if (from < until) ruby.copy(start = from - start, end = until - start) else null
         },
         boxes.filter { it.layoutOffset in start until textEnd }.map { it.copy(layoutOffset = it.layoutOffset - start) },
+        hasAuthoredInlineRuns,
+        layoutMap?.window(start, textEnd),
     )
 }
 
@@ -126,29 +132,18 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
 internal fun InlineParagraph.sourceBoundaryAt(layoutOffset: Int): Int {
     var offset = firstOffset
     for (run in sourceRuns) if (run.layoutStart < layoutOffset) {
-        offset = maxOf(offset, run.firstOffset + minOf(layoutOffset - run.layoutStart, run.endOffset - run.firstOffset))
+        offset = maxOf(offset, run.firstOffset + run.sourceBoundary(minOf(layoutOffset, run.layoutEnd)))
     }
     for (marker in sourceMarkers) if (marker.layoutOffset < layoutOffset) offset = maxOf(offset, marker.endOffset)
     return offset.coerceIn(firstOffset, firstOffset + sourceText.length)
 }
 
-private fun ReaderSourceRun.intersectForSlice(start: Int, end: Int): ReaderSourceRun? {
-    val from = maxOf(layoutStart, start)
-    val until = minOf(layoutEnd, end)
-    if (from >= until) return null
-    val trimStart = from - layoutStart
-    val trimEnd = layoutEnd - until
-    return copy(
-        layoutStart = from - start,
-        layoutEnd = until - start,
-        firstOffset = firstOffset + trimStart,
-        endOffset = endOffset - trimEnd,
-        domStart = domStart + trimStart,
-        domEnd = domEnd - trimEnd,
-        aliases = aliases.filter { it.layoutOffset >= from && it.layoutOffset < end }
-            .map { it.copy(layoutOffset = it.layoutOffset - start) },
-    )
-}
+/** 固定聚合器先建 mark，最终解析器仅保留有本地显式计算属性的区间。 */
+internal fun StyledElement.createsAuthoredInlineRun(): Boolean = style.hasLocalDeclarations &&
+    (style.display == CssDisplay.InlineBlock || attributes.isNotEmpty() || tag in authoredStyleMarkTags)
+
+private val authoredStyleMarkTags = setOf("b", "strong", "em", "i", "u", "s", "strike", "del", "ins", "code",
+    "sub", "sup", "small", "big", "mark", "font", "cite", "q", "span", "ruby")
 
 internal class InlineContent @JvmOverloads constructor(private val firstOffset: Int,
     private val atomicSources: Boolean = false,
@@ -160,6 +155,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private val sourceText = StringBuilder()
     private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
     private val sourceRuns = mutableListOf<SourceRun>()
+    private var authoredInlineRuns = false
     private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
     private val images = mutableListOf<InlineImage>()
     val sourceOffset get() = firstOffset + sourceText.length
@@ -212,7 +208,8 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
     }
 
-    fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?) {
+    fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?, authoredRun: Boolean = false) {
+        if (raw.isNotEmpty() && authoredRun) authoredInlineRuns = true
         val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
         var start = 0
         while (start < raw.length) {
@@ -275,12 +272,12 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
-            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(), boxes.toList(),
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(), boxes.toList(), authoredInlineRuns,
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) })
+            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns)
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {

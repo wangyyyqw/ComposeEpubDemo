@@ -172,13 +172,28 @@ internal class ParagraphLayout(
     }
 
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        return measureParagraph(paragraph.displayTransformed(css.textTransform, checkCancellation), css, box, null)
+        return measureParagraph(measurementText(paragraph, css), css, box, null)
     }
 
     /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
     fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
-        measureParagraph(paragraph.displayTransformed(css.textTransform, checkCancellation), css, box,
+        measureParagraph(measurementText(paragraph, css), css, box,
             ceil(box.width).toInt().coerceAtLeast(1))
+
+    private fun measurementText(paragraph: InlineParagraph, css: CssStyle): InlineParagraph =
+        paragraph.displayTransformed(css.textTransform, checkCancellation)
+            .expandedTabs(css.tabSize, { measureAdvance(it, css) }, checkCancellation)
+
+    private fun measureAdvance(text: String, css: CssStyle): Float {
+        checkCancellation()
+        val result = measurer.measure(AnnotatedString(text),
+            style = css.toTextStyle(1f, family(css)).copy(textIndent = TextIndent.None),
+            overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
+            layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            skipCache = true)
+        checkCancellation()
+        return result.multiParagraph.maxIntrinsicWidth
+    }
 
     private fun measureParagraph(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
         val (measured, metrics) = measuredLines(paragraph, css, box, nativeWidth)
@@ -221,7 +236,8 @@ internal class ParagraphLayout(
         if (start <= 0) return measure(paragraph, css, box)
         if (start >= paragraph.text.text.length) return emptyList()
         // 必须先转换完整原段；中词续片不能重新成为 capitalize 的词首。
-        val sliced = paragraph.displayTransformed(css.textTransform, checkCancellation).slice(start, paragraph.text.length)
+        val prepared = measurementText(paragraph, css)
+        val sliced = prepared.slice(prepared.layoutMap?.displayAt(start) ?: start, prepared.text.length)
         val adjusted = css.copy(
             textIndent = 0f,
             textIndentLength = dev.composeepub.demo.css.CssLength(0f),
@@ -235,7 +251,7 @@ internal class ParagraphLayout(
      */
     fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox): DropCapLayout? {
         val lines = css.initialLetterLines ?: return null
-        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
+        val paragraph = measurementText(input, css)
         if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
         val first = paragraph.text.text[0]
         if (first.isWhitespace() || first == '\uFFFC' || first == '\n') return null
@@ -279,9 +295,10 @@ internal class ParagraphLayout(
         val narrow = measureParagraph(body, css, box.copy(width = reducedWidth), null)
         val firstLines = if (narrow.size <= lines) narrow else narrow.take(lines)
         val prefixEnd = firstLines.lastOrNull()?.flowEnd ?: 0
-        val rest = if (prefixEnd < body.text.length) {
+        val prefixDisplayEnd = body.layoutMap?.displayAt(prefixEnd) ?: prefixEnd
+        val rest = if (prefixDisplayEnd < body.text.length) {
             measureParagraph(
-                body.slice(prefixEnd, body.text.length),
+                body.slice(prefixDisplayEnd, body.text.length),
                 css.copy(textIndent = 0f, textIndentLength = dev.composeepub.demo.css.CssLength(0f)),
                 box, null,
             )
@@ -320,7 +337,7 @@ internal class ParagraphLayout(
 
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
     fun intrinsicWidths(input: InlineParagraph, css: CssStyle): IntrinsicWidths {
-        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
+        val paragraph = measurementText(input, css)
         val family = family(css)
         val text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize)
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
@@ -369,7 +386,7 @@ internal class ParagraphLayout(
     }
 
     fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
-        val paragraph = input.displayTransformed(css.textTransform, checkCancellation)
+        val paragraph = measurementText(input, css)
         val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
@@ -532,7 +549,7 @@ private class LineSources(
         val images = imagesInLine(layout, end)
         val boxes = boxesInLine(layout, end)
         val markers = markersInLine(end)
-        val endOffset = maxOf(runs.lastOrNull()?.endOffset ?: offset, markers.lastOrNull()?.endOffset ?: offset)
+        val endOffset = paragraph.sourceBoundaryAt(end)
         val styles = stylesInLine(start, end)
         val line = ReaderLine(
             firstOffset = offset,
@@ -571,7 +588,9 @@ private class LineSources(
             }
         }
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box,
-            boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) })
+            boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) },
+            flowStart = paragraph.layoutMap?.sourceAt(start) ?: start,
+            flowEnd = paragraph.layoutMap?.sourceAt(end) ?: end)
     }
 
     /** 纯原子段落的原生 visibleEnd 可能为零，外部行框仍须包含真实占位。 */
@@ -627,7 +646,7 @@ private class LineSources(
         val runs = paragraph.sourceRuns
         while (runIndex < runs.size && runs[runIndex].layoutStart < end) {
             val run = runs[runIndex]
-            if (run.layoutEnd > start) add(run.intersect(start, end))
+            if (run.layoutEnd > start) run.intersectLayout(start, end)?.let(::add)
             if (run.layoutEnd > end) break
             runIndex++
         }
@@ -674,19 +693,6 @@ internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, 
             item.image.path, Rect(Offset(left + item.margins.left, top + item.margins.top), item.image.size), item.image.bitmap,
         )
     }
-}
-
-private fun ReaderSourceRun.intersect(start: Int, end: Int): ReaderSourceRun {
-    if (start <= layoutStart && end >= layoutEnd) return this
-    val trimStart = (start - layoutStart).coerceAtLeast(0)
-    val trimEnd = (layoutEnd - end).coerceAtLeast(0)
-    // 多对一的空白映射只有一个测量码元，两端只会整体落在同一行。
-    return copy(
-        layoutStart = layoutStart + trimStart, layoutEnd = layoutEnd - trimEnd,
-        firstOffset = firstOffset + trimStart, endOffset = endOffset - trimEnd,
-        domStart = domStart + trimStart, domEnd = domEnd - trimEnd,
-        aliases = aliases.filter { it.layoutOffset in start until end },
-    )
 }
 
 internal fun TextLayoutResult.lineRect(index: Int, x: Float, checkCancellation: () -> Unit = {}): Rect =
