@@ -39,6 +39,7 @@ internal class TextLineMetrics(
     private val css: CssStyle,
     private val trimTextEdges: Boolean,
     private val checkCancellation: () -> Unit = {},
+    private val measuredMap: Utf16TextMap? = null,
 ) {
     private val input = layout.layoutInput
     private val text = input.text
@@ -55,7 +56,9 @@ internal class TextLineMetrics(
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)
             if (from >= until || run.item.isImage) continue
-            val raw = natural(text.subSequence(from, until))
+            val fragment = sourceText(from, until)
+            if (fragment.isEmpty()) continue
+            val raw = natural(fragment)
             result = result?.merge(raw) ?: raw
         }
         return result?.let { NaturalFontExtents(it.ascent, it.descent) }
@@ -72,14 +75,16 @@ internal class TextLineMetrics(
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         var used = strut
         var content = FontExtents(0f, 0f)
-        var canTrim = trimTextEdges && !hasRuby && (start until end).any { text.text[it] != '\uFFFC' && !text.text[it].isWhitespace() }
+        var canTrim = trimTextEdges && !hasRuby && sourceText(start, end).text.any { it != '\uFFFC' && !it.isWhitespace() }
         for (run in runs) {
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)
             if (from >= until || run.item.isImage) continue
-            val raw = natural(text.subSequence(from, until))
+            val fragment = sourceText(from, until)
+            if (fragment.isEmpty()) continue
+            val raw = natural(fragment)
             content = content.merge(raw)
-            used = used.merge(leading(text.subSequence(from, until), run.item.lineHeight, raw))
+            used = used.merge(leading(fragment, run.item.lineHeight, raw))
             canTrim = canTrim && run.item.trimTextEdges
         }
         // 固定引擎先以段落字体的 U+FFFC 合成文字行，再放入外部盒。
@@ -128,13 +133,18 @@ internal class TextLineMetrics(
         return LineBox(
             ascent, height,
             if (canTrim) (ascent - content.ascent).coerceAtLeast(0f) else 0f,
-            if (canTrim && images.isNotEmpty()) imageBottom(text.subSequence(start, end), ascent, height, images)
+            if (canTrim && images.isNotEmpty()) imageBottom(sourceText(start, end), ascent, height, images)
             else if (canTrim) (used.descent - content.descent).coerceAtLeast(0f) else 0f,
             canTrim,
             content.ascent,
             content.descent,
         )
     }
+
+    /** 行和跨度仍是计划坐标；字体只测原显示片段，禁止把插入 ZWSP 的回退指标算入正文。 */
+    private fun sourceText(start: Int, end: Int): AnnotatedString = text.subSequence(
+        measuredMap?.sourceAt(start) ?: start, measuredMap?.sourceAt(end) ?: end,
+    )
 
     /** 外部盒占位按段落样式塑形；盒内上标和字号不能再次扩展占位文字。 */
     private fun inlineText(start: Int, end: Int): AnnotatedString {

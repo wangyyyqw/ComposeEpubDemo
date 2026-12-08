@@ -66,8 +66,9 @@ private class TextMapWindow(
 internal fun Utf16TextMap.window(start: Int, end: Int): Utf16TextMap? {
     val inputStart = sourceAt(start)
     val length = sourceAt(end, ceiling = true) - inputStart
-    // 本组只扩展或插入；长度相等的窗口必为恒等片段。
-    return if (length == end - start) null else TextMapWindow(this, inputStart, start, length, end - start)
+    // 混合 SHY 替换与自动插点的等长窗口也可能含重复和跳跃边界，不能按总长抹掉映射。
+    val identity = length == end - start && (start..end).all { sourceAt(it) == inputStart + it - start }
+    return if (identity) null else TextMapWindow(this, inputStart, start, length, end - start)
 }
 
 internal fun composeTextMaps(first: Utf16TextMap?, next: Utf16TextMap?): Utf16TextMap? = when {

@@ -70,7 +70,9 @@ internal fun DrawScope.drawReaderTextEmphasis(lines: List<ReaderLine>, paint: Re
 private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: ReaderPagePaint?) {
     val layout = line.textLayout
     val text = layout.layoutInput.text.text
-    val limit = line.layoutEnd - if (line.hardBreak) 1 else 0
+    val hasMeasuredLineFeed = line.hardBreak && line.layoutEnd > line.layoutStart &&
+        text.getOrNull(line.layoutEnd - 1) == '\n'
+    val limit = line.layoutEnd - if (hasMeasuredLineFeed) 1 else 0
     var offset = line.layoutStart
     while (offset < limit) {
         val end = textEmphasisClusterEnd(text, offset, limit)

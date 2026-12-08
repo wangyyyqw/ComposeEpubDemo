@@ -184,8 +184,16 @@ internal class ParagraphLayout(
         paragraph.displayTransformed(css.textTransform, checkCancellation)
             .expandedTabs(css.tabSize, { measureAdvance(it, css) }, checkCancellation)
 
-    private fun softBreakText(paragraph: InlineParagraph, css: CssStyle, width: Float): InlineParagraph =
-        paragraph.softBreaks(css, width, { measureAdvance(it, css) }, checkCancellation)
+    private fun softBreakPlan(paragraph: InlineParagraph, css: CssStyle, width: Float): SoftHyphenPlan {
+        // 冻结纯正文强制 LF 属下一独立阶段；本段只进入正式 generic 的相反条件。
+        val pureAutomatic = css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && !paragraph.hasAuthoredInlineRuns &&
+            css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace != CssWhiteSpace.Pre &&
+            css.whiteSpace != CssWhiteSpace.NoWrap && css.wordBreak == dev.composeepub.demo.css.CssWordBreak.Normal &&
+            css.overflowWrap == dev.composeepub.demo.css.CssOverflowWrap.Normal &&
+            css.lineBreak != dev.composeepub.demo.css.CssLineBreak.Anywhere && '\u00AD' !in paragraph.text.text
+        return if (pureAutomatic) SoftHyphenPlan(paragraph.text.text)
+            else paragraph.softBreakPlan(css, width, { measureAdvance(it, css) }, checkCancellation)
+    }
 
     private fun measureAdvance(text: String, css: CssStyle): Float {
         checkCancellation()
@@ -214,13 +222,17 @@ internal class ParagraphLayout(
     }
 
     private fun measureParagraph(input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
-        val paragraph = softBreakText(input, css, box.width)
-        val (measured, metrics) = measuredLines(paragraph, css, box, nativeWidth)
+        val plan = softBreakPlan(input, css, box.width)
+        val paragraph = input.mappedDisplay(plan.text, plan.map)
+        val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan)
         val original = center(measured, css, box)
         checkCancellation()
-        val justified = justification.apply(original, css, box.width, paragraph)
+        val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input) } else original
+        val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
+        val justified = justification.apply(restored, css, box.width, alignedParagraph)
         checkCancellation()
-        return HorizontalRubyLayout(measurer, metrics, checkCancellation).apply(paragraph, original, justified, css.writingMode)
+        return HorizontalRubyLayout(measurer, metrics, checkCancellation)
+            .apply(paragraph, original, justified, css.writingMode, plan.map)
     }
 
     private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
@@ -288,7 +300,7 @@ internal class ParagraphLayout(
         val body = paragraph.slice(capEnd, paragraph.text.length)
         if (body.text.isEmpty()) return null
 
-        val baseLines = measuredLines(softBreakText(body, css, box.width), css, box).first
+        val baseLines = measuredLines(body, css, box).first
         if (baseLines.isEmpty()) return null
         val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
         val capHeight = firstLineHeight * lines
@@ -378,9 +390,15 @@ internal class ParagraphLayout(
         if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
             return IntrinsicWidths(maximum, maximum)
         }
-        val minimumParagraph = if (table) paragraph else softBreakText(paragraph, css, Float.POSITIVE_INFINITY)
-        val soft = softHyphenPlan(minimumParagraph.text.text, css.hyphens, checkCancellation)
-        val minimumText = minimumParagraph.mappedDisplay(soft.text, null)
+        // 表格独立 rune 近似不增加自动音节点；保留已有手动 SHY 与逐字最小宽合同。
+        val minimumCss = if (!table) css else css.copy(
+            hyphens = if (css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto) dev.composeepub.demo.css.CssHyphens.Manual else css.hyphens,
+            wordBreak = dev.composeepub.demo.css.CssWordBreak.Normal,
+            overflowWrap = dev.composeepub.demo.css.CssOverflowWrap.Normal,
+            lineBreak = dev.composeepub.demo.css.CssLineBreak.Auto,
+        )
+        val soft = paragraph.softBreakPlan(minimumCss, Float.POSITIVE_INFINITY, { measureAdvance(it, css) }, checkCancellation)
+        val minimumText = paragraph.mappedDisplay(soft.text, soft.map)
             .minContentText(css, table, checkCancellation, soft.points)
         val minimum = measurer.measure(
             text = projectedText(minimumText.text, css).relativeFontSizes(css.fontSize),
@@ -413,41 +431,70 @@ internal class ParagraphLayout(
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
         ) { height ->
-            val prepared = softBreakText(paragraph, css, height)
+            val plan = softBreakPlan(paragraph, css, height)
+            // 插入软点保留计划坐标并跳过零来源；原 SHY 仍按原字形逐字绘制。
+            val display = if (plan.replaced.isEmpty()) plan.text else buildString(plan.text.length) {
+                plan.text.forEachIndexed { index, char -> append(if (index in plan.replaced) '\u00AD' else char) }
+            }
+            val prepared = paragraph.mappedDisplay(display, plan.map)
             val content = if (runFonts == null) prepared else prepared.copy(text = projectedText(prepared.text, css))
-            content to measuredLines(prepared, css, box.copy(width = height, trimTextEdges = false)).first
+            content to measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false), plan = plan).first
         }
     }
 
-    private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null): Pair<List<MeasuredLine>, TextLineMetrics> {
-        // 冻结原始行内盒会关闭断词；后加的间距与文字跨度不属于这个门槛。
-        val plan = if (paragraph.boxes.isEmpty() && paragraph.images.isEmpty()) {
-            softHyphenPlan(paragraph.text.text, css.hyphens, checkCancellation)
-        } else SoftHyphenPlan(paragraph.text.text)
-        val prepared = paragraph.mappedDisplay(plan.text, null)
+    private fun measuredLines(
+        input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null,
+        plan: SoftHyphenPlan = softBreakPlan(input, css, box.width),
+    ): Pair<List<MeasuredLine>, TextLineMetrics> {
+        val prepared = input.mappedDisplay(plan.text, plan.map)
         val result = layout(prepared, css, box.width, nativeWidth)
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
-        // 只有等长 SHY 副本另取原显示串行度量；仍保留 transform/tab/已插软点。
-        // TextLineMetrics 按新行 start/end 截取同位置文字，不读取此布局的原行索引。
-        val sourceLayout = if (plan.points.isEmpty()) result else layout(paragraph, css, box.width, nativeWidth)
-        val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation)
+        // 指标仍按计划行界读取，但片段必须映回原显示输入；原 TLR 的行数和断点不参与读取。
+        // 原有独立 wrap 测量合同不在本段改写；真实 hyphens 计划才还原原显示行。
+        val changed = plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
+        val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
+        val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
+            if (changed) plan.map else null)
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
         return sources.lines(result, left).map { measured ->
-            val start = measured.line.layoutStart
-            val end = measured.line.layoutEnd
-            val display = if (plan.points.any { it in start until end }) paragraph.text.text.substring(start, end) else null
-            val edged = textEdges(if (display == null) measured else measured.copy(line = measured.line.copy(originalDisplayText = display)))
-            if (tail == null || !plan.hyphenated(edged.line.layoutEnd)) edged else {
-                val line = edged.line
+            val line = measured.line
+            val start = plan.map?.sourceAt(line.layoutStart) ?: line.layoutStart
+            val end = plan.map?.sourceAt(line.layoutEnd) ?: line.layoutEnd
+            val display = if (changed) sourceLayout.layoutInput.text.subSequence(start, end) else null
+            val edged = textEdges(measured.copy(line = line.copy(originalDisplayText = display, originalDisplayStart = start)))
+            if (tail == null || !plan.hyphenated(line.layoutEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
-                edged.copy(line = line.copy(
-                    rect = line.rect.copy(right = line.rect.right + tail.advance).translate(shift, 0f),
-                    layoutOrigin = line.layoutOrigin + Offset(shift, 0f),
+                edged.copy(line = edged.line.copy(
+                    rect = edged.line.rect.copy(right = edged.line.rect.right + tail.advance).translate(shift, 0f),
+                    layoutOrigin = edged.line.layoutOrigin + Offset(shift, 0f),
                     hyphenTail = tail.copy(offsetX = line.rect.width),
                 ))
             }
         } to metrics
+    }
+
+    /** 原生计划只决定断点；冻结 _result.text 与最终横排行绘制使用带原注解的真实显示片段。 */
+    private fun restoreDisplay(measured: MeasuredLine, paragraph: InlineParagraph): MeasuredLine {
+        val line = measured.line
+        val text = line.originalDisplayText ?: return measured
+        val start = line.originalDisplayStart
+        val end = start + text.length
+        val layout = justification.measureLine(text, line.textLayout.layoutInput)
+        val bounds = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
+        val origin = Offset(line.rect.left - bounds.left, line.baseline - layout.firstBaseline)
+        val final = line.withLayout(layout, origin, checkCancellation).copy(
+            layoutEnd = text.length,
+            sourceRuns = paragraph.sourceRuns.mapNotNull { it.intersectLayout(start, end, start) },
+            sourceMarkers = paragraph.sourceMarkers.filter { it.layoutOffset in start until end }
+                .map { it.copy(layoutOffset = it.layoutOffset - start) },
+            emphasisRuns = paragraph.styles.mapNotNull { range ->
+                val from = maxOf(start, range.start)
+                val until = minOf(end, range.end)
+                range.item.emphasis?.takeIf { from < until }?.let { AnnotatedString.Range(it, from - start, until - start) }
+            },
+        )
+        return measured.copy(line = final)
     }
 
     private fun hyphenTail(css: CssStyle): ReaderLineTail {
@@ -480,7 +527,8 @@ internal class ParagraphLayout(
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         checkCancellation()
         val trimmed = measurer.measure(
-            text = input.text.subSequence(line.layoutStart, end),
+            text = line.originalDisplayText?.let { if (it.text.endsWith('\n')) it.subSequence(0, it.length - 1) else it }
+                ?: input.text.subSequence(line.layoutStart, end),
             style = input.style.copy(
                 textIndent = TextIndent.None, textAlign = TextAlign.Start,
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
