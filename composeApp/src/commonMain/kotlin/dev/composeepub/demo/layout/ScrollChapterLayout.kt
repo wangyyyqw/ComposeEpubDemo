@@ -64,13 +64,14 @@ internal class ScrollChapterLayout(
             val topTrim = if (first) 0f else page.lines.firstOrNull()?.textTopTrim ?: 0f
             val tailTrim = page.tailTextTrim
             val bottomRestore = if (!last) tailTrim else 0f
-            val flow = page.flowHeight()
-            val extent = (flow + topTrim).coerceAtLeast(1f)
-            val safeExtent = maxOf(extent, page.scrollGeometryExtent() + topTrim + bottomRestore)
+            // 分页流高尚未扣页尾裁边；接缝只补回一次，章尾保留已裁后的高度。
+            val measured = page.flowExtent.takeIf { it.isFinite() && it >= 0f } ?: 0f
+            val flow = maxOf((measured - tailTrim).coerceAtLeast(0f), page.scrollGeometryExtent())
+            val extent = (flow + topTrim + bottomRestore).coerceAtLeast(1f)
             return ScrollPageSegment(
                 pageIndex,
-                page.copyForScroll(safeExtent, topTrim, bottomRestore),
-                safeExtent,
+                page.copyForScroll(extent, topTrim, bottomRestore),
+                extent,
             )
         }
     }
