@@ -21,6 +21,7 @@ internal class CssElementContext(
     val previous: CssElementContext? = null,
     val siblingCount: Int = 1,
     val isHovered: Boolean = false,
+    val isSiblingMember: Boolean = true,
 ) {
     val siblingIndex: Int = (previous?.siblingIndex ?: 0) + 1
     val tag: String = element.tag.lowercase()
@@ -36,6 +37,16 @@ internal data class CssSelector(
 ) {
     // 仅当前目标 compound 的限定用于区分局部组件和容器内正文基准。
     val locallyScoped: Boolean get() = compounds.last().any { it.locallyScoped }
+
+    // 仅供注释精简树恢复冻结样式身份；不改变正文的规则匹配或缓存。
+    val usesTreePosition: Boolean get() = combinators.any { it == '+' || it == '~' } ||
+        compounds.any { tests -> tests.any { it.usesTreePosition } }
+
+    fun isRuleCandidate(element: CssElementContext): Boolean {
+        val tests = compounds.last()
+        val bucket = tests.filter { it.candidateBucket != null }.maxByOrNull { it.candidateBucket!!.ordinal }
+        return bucket?.matches?.invoke(element) ?: true
+    }
 
     fun matches(element: CssElementContext): Boolean = matchesAt(compounds.lastIndex, element)
 
@@ -55,8 +66,12 @@ internal data class CssSelector(
 internal class CssSelectorTest(
     val specificity: CssSpecificity,
     val locallyScoped: Boolean = true,
+    val usesTreePosition: Boolean = false,
+    val candidateBucket: CssCandidateBucket? = null,
     val matches: (CssElementContext) -> Boolean,
 )
+
+internal enum class CssCandidateBucket { Tag, Class, Id }
 
 internal fun parseCssSelectors(source: String, checkCancellation: () -> Unit = {}): List<CssSelector>? =
     source.cssSplit(",", checkCancellation).map {
@@ -97,7 +112,7 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
         val tests = mutableListOf<CssSelectorTest>()
         val universal = cursor.next == '*'
         if (universal) cursor.take() else cursor.identifier()?.lowercase()?.let { tag ->
-            tests.add(CssSelectorTest(TYPE, locallyScoped = false) { it.tag == tag })
+            tests.add(CssSelectorTest(TYPE, locallyScoped = false, candidateBucket = CssCandidateBucket.Tag) { it.tag == tag })
         }
         while (pseudoElement == StyledElementSource.Document) {
             cursor.checkCancellation()
@@ -119,7 +134,8 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
     ): CssSelectorTest? {
         cursor.take()
         val name = cursor.identifier() ?: return null
-        return CssSelectorTest(specificity) { matches(it, name) }
+        val bucket = if (specificity == ID) CssCandidateBucket.Id else CssCandidateBucket.Class
+        return CssSelectorTest(specificity, candidateBucket = bucket) { matches(it, name) }
     }
 
     private fun pseudoTest(): CssSelectorTest? {
@@ -180,12 +196,12 @@ private fun matchCssAttribute(value: String, operator: Char, expected: String): 
 
 private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
     "root" -> CssSelectorTest(CLASS) { it.parent == null }
-    "first-child" -> CssSelectorTest(CLASS) { it.siblingIndex == 1 }
-    "last-child" -> CssSelectorTest(CLASS) { it.siblingIndex == it.siblingCount }
-    "only-child" -> CssSelectorTest(CLASS) { it.siblingCount == 1 }
-    "first-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingIndex() == 1 }
-    "last-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingIndex() == it.typeSiblingCount() }
-    "only-of-type" -> CssSelectorTest(CLASS) { it.typeSiblingCount() == 1 }
+    "first-child" -> positionTest { it.siblingIndex == 1 }
+    "last-child" -> positionTest { it.siblingIndex == it.siblingCount }
+    "only-child" -> positionTest { it.siblingCount == 1 }
+    "first-of-type" -> positionTest { it.typeSiblingIndex() == 1 }
+    "last-of-type" -> positionTest { it.typeSiblingIndex() == it.typeSiblingCount() }
+    "only-of-type" -> positionTest { it.typeSiblingCount() == 1 }
     "empty" -> CssSelectorTest(CLASS) { context ->
         context.element.children.all { it is EpubText && it.text.isEmpty() }
     }
@@ -194,6 +210,9 @@ private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
     "active", "focus", "focus-visible", "focus-within", "visited", "target" -> CssSelectorTest(CLASS) { false }
     else -> null
 }
+
+private fun positionTest(matches: (CssElementContext) -> Boolean) =
+    CssSelectorTest(CLASS, usesTreePosition = true) { it.isSiblingMember && matches(it) }
 
 private fun functionalPseudo(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
     checkCancellation()
@@ -217,7 +236,9 @@ private fun selectorListTest(name: String, arguments: String, checkCancellation:
     if (targets.isEmpty() || (name == "not" && targets.size != selectors.size)) return null
     val specificity = if (name == "where") CssSpecificity() else targets.maxOf { checkCancellation(); it.specificity }
     checkCancellation()
-    return CssSelectorTest(specificity) { element -> targets.any { it.matches(element) } != (name == "not") }
+    return CssSelectorTest(specificity, usesTreePosition = targets.any { it.usesTreePosition }) { element ->
+        targets.any { it.matches(element) } != (name == "not")
+    }
 }
 
 private val NTH_EXPRESSION = Regex("([+-]?\\d*)n(?: *([+-]) *(\\d+))?")
@@ -229,7 +250,7 @@ private fun nthChildTest(name: String, arguments: String): CssSelectorTest? {
         "even" -> 2 to 0
         else -> parseNthExpression(value) ?: return null
     }
-    return CssSelectorTest(CLASS) {
+    return positionTest {
         val typed = name.endsWith("of-type")
         val forward = if (typed) it.typeSiblingIndex() else it.siblingIndex
         val count = if (typed) it.typeSiblingCount() else it.siblingCount
