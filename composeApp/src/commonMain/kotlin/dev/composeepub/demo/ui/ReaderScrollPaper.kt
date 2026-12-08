@@ -31,6 +31,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.customActions
@@ -45,15 +48,10 @@ import androidx.compose.ui.platform.LocalDensity
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
+import dev.composeepub.demo.navigation.ReaderNavigationState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-
-private data class ScrollPaperSnapshot(
-    val viewport: ReaderScrollViewport?,
-    val restoring: Boolean,
-    val isScrollInProgress: Boolean,
-)
 
 /**
  * 连续模式只把稳定切片放入 LazyColumn；每个切片的高度来自 CSS extent，而不是分页视口高度。
@@ -89,11 +87,43 @@ internal fun ReaderScrollPaper(
         )
     }
     val pages = reader.scrollPages
+    val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
-    var acknowledgedRestore by remember(reader) { mutableStateOf<ReaderScrollViewport?>(null) }
+    // 真实消费后持续到下一次恢复：手势已结束或进入惯性仍可采样，程序钳制不能置位。
+    var userScrollVersion by remember(reader) { mutableStateOf<Int?>(null) }
+    val recordUserConsumption = rememberUpdatedState {
+        if (windowVersion == reader.navigationVersion && restoreInFlight == null &&
+            reader.scrollRestorePosition == null && reader.navigationState !is ReaderNavigationState.Loading
+        ) userScrollVersion = windowVersion
+    }
+    val userScroll = remember(reader) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) recordUserConsumption.value()
+                return Offset.Zero
+            }
+        }
+    }
+    val latestViewport = rememberUpdatedState<() -> ReaderScrollViewport?> {
+        val page = pages.getOrNull(list.firstVisibleItemIndex)
+        if (windowVersion != reader.navigationVersion || userScrollVersion != windowVersion ||
+            restoreInFlight != null || reader.scrollRestorePosition != null ||
+            reader.currentPage == null || reader.navigationState is ReaderNavigationState.Loading ||
+            page == null || list.layoutInfo.visibleItemsInfo.none {
+                it.index == list.firstVisibleItemIndex && it.key == scrollPageKey(page)
+            }
+        ) null else currentScrollViewport(pages, list, density.density, windowVersion)
+    }
+    val provider = remember(reader) { { latestViewport.value() } }
     DisposableEffect(footnotes) { onDispose { footnotes.dismiss() } }
-    DisposableEffect(reader) { onDispose { reader.flushScrollPosition() } }
+    DisposableEffect(reader, provider) {
+        reader.registerViewportSnapshotProvider(provider)
+        onDispose {
+            reader.flushScrollPosition()
+            reader.unregisterViewportSnapshotProvider(provider)
+        }
+    }
 
     LaunchedEffect(reader, geometry.viewport, style, density.density) {
         if (geometry.viewport.width > 0 && geometry.viewport.height > 0) {
@@ -107,7 +137,7 @@ internal fun ReaderScrollPaper(
             restoreInFlight = null
             return@LaunchedEffect
         }
-        acknowledgedRestore = null
+        userScrollVersion = null
         val index = pages.indexOfFirst { it.chapterIndex == restore.chapterIndex && it.pageIndex == restore.pageIndex }
         if (index < 0) return@LaunchedEffect
         restoreInFlight = restore
@@ -116,26 +146,12 @@ internal fun ReaderScrollPaper(
         ) list.scrollToItem(index, cssToPx(restore.offset, density.density))
         val actual = currentScrollViewport(pages, list, density.density, restore.navigationVersion)
         if (actual != null && reader.acknowledgeScrollRestore(actual, restore)) {
-            acknowledgedRestore = actual
             restoreInFlight = null
         }
     }
-    LaunchedEffect(reader, pages, density.density) {
-        snapshotFlow {
-            ScrollPaperSnapshot(
-                currentScrollViewport(pages, list, density.density, reader.navigationVersion),
-                restoreInFlight != null || reader.scrollRestorePosition != null,
-                list.isScrollInProgress,
-            )
-        }.collectLatest { snapshot ->
-            if (snapshot.restoring) return@collectLatest
-            val actual = snapshot.viewport ?: return@collectLatest
-            val acknowledged = acknowledgedRestore
-            if (acknowledged != null) {
-                if (actual == acknowledged || !snapshot.isScrollInProgress) return@collectLatest
-                // 布局重测产生的位置变化不是用户滚动；等真实列表手势位移才释放恢复锚点。
-                acknowledgedRestore = null
-            }
+    LaunchedEffect(reader, pages, windowVersion, density.density) {
+        snapshotFlow { latestViewport.value() }.collectLatest { actual ->
+            if (actual == null) return@collectLatest
             if (restoreInFlight != null || reader.scrollRestorePosition != null) return@collectLatest
             footnotes.dismiss()
             reader.stageScrollPosition(actual.chapterIndex, actual.pageIndex, actual.offset, actual.navigationVersion)
@@ -191,6 +207,7 @@ internal fun ReaderScrollPaper(
             list = list,
             palette = palette,
             modifier = Modifier.fillMaxSize()
+                .nestedScroll(userScroll)
                 .padding(start = preferences.margins.left.dp, end = preferences.margins.right.dp,
                     top = (geometry.contentOrigin.y / density.density).dp,
                     bottom = continuousContentBottomDp(paperSize, density.density, geometry).dp),

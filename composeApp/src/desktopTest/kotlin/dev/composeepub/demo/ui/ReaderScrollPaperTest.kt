@@ -127,10 +127,11 @@ private fun paperPreferences() = ReaderPreferences(
     showDeviceStatus = false,
 )
 
-private suspend fun withPaperScene(
+internal suspend fun withPaperScene(
     reader: ReaderSession,
     density: Float = 1f,
     cssSize: IntSize = IntSize(360, 600),
+    modifier: Modifier = Modifier,
     test: suspend (ScrollPaperScene) -> Unit,
 ) {
     val size = IntSize((cssSize.width * density).roundToInt(), (cssSize.height * density).roundToInt())
@@ -140,7 +141,7 @@ private suspend fun withPaperScene(
         val paper = ScrollPaperScene(reader, scene, surface, cssSize, size, density)
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         scene.setContent {
-            ReaderScrollPaper(reader, Modifier.fillMaxSize(), paperPreferences(),
+            ReaderScrollPaper(reader, Modifier.fillMaxSize().then(modifier), paperPreferences(),
                 ReaderPaperInteraction({ paper.menuOpens++ }, enabled = true), paper.list)
         }
         test(paper)
@@ -150,7 +151,7 @@ private suspend fun withPaperScene(
     }
 }
 
-private class ScrollPaperScene(
+internal class ScrollPaperScene(
     val reader: ReaderSession,
     val scene: ComposeScene,
     val surface: Surface,
