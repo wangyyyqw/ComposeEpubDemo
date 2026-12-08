@@ -185,14 +185,20 @@ internal class ParagraphLayout(
             .expandedTabs(css.tabSize, { measureAdvance(it, css) }, checkCancellation)
 
     private fun softBreakPlan(paragraph: InlineParagraph, css: CssStyle, width: Float): SoftHyphenPlan {
-        // 冻结纯正文强制 LF 属下一独立阶段；本段只进入正式 generic 的相反条件。
-        val pureAutomatic = css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && !paragraph.hasAuthoredInlineRuns &&
+        val pureAutomatic = css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto &&
+            !paragraph.hasAuthoredInlineRuns && paragraph.images.isEmpty() && paragraph.boxes.isEmpty() &&
             css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace != CssWhiteSpace.Pre &&
             css.whiteSpace != CssWhiteSpace.NoWrap && css.wordBreak == dev.composeepub.demo.css.CssWordBreak.Normal &&
             css.overflowWrap == dev.composeepub.demo.css.CssOverflowWrap.Normal &&
             css.lineBreak != dev.composeepub.demo.css.CssLineBreak.Anywhere && '\u00AD' !in paragraph.text.text
-        return if (pureAutomatic) SoftHyphenPlan(paragraph.text.text)
-            else paragraph.softBreakPlan(css, width, { measureAdvance(it, css) }, checkCancellation)
+        if (pureAutomatic) {
+            val indent = css.textIndentLength.resolve(width).coerceIn(-width, maxOf(0f, width - 1f))
+            return pureAutomaticHyphenPlan(
+                paragraph.text.text, width, width - indent, measureAdvance("\u2010", css),
+                { measureAdvance(it, css) }, checkCancellation,
+            )
+        }
+        return paragraph.softBreakPlan(css, width, { measureAdvance(it, css) }, checkCancellation)
     }
 
     private fun measureAdvance(text: String, css: CssStyle): Float {
@@ -461,7 +467,14 @@ internal class ParagraphLayout(
             val line = measured.line
             val start = plan.map?.sourceAt(line.layoutStart) ?: line.layoutStart
             val end = plan.map?.sourceAt(line.layoutEnd) ?: line.layoutEnd
-            val display = if (changed) sourceLayout.layoutInput.text.subSequence(start, end) else null
+            var display = if (changed) sourceLayout.layoutInput.text.subSequence(start, end) else null
+            if (display != null && plan.forcedAutomatic) {
+                var leading = 0
+                while (leading < display!!.length && display[leading].code in setOf(0x20, 0x09, 0x0C)) leading++
+                if (leading > 0) display = AnnotatedString.Builder(display!!).apply {
+                    addStyle(SpanStyle(fontSize = 0.sp), 0, leading)
+                }.toAnnotatedString()
+            }
             val edged = textEdges(measured.copy(line = line.copy(originalDisplayText = display, originalDisplayStart = start)))
             if (tail == null || !plan.hyphenated(line.layoutEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)

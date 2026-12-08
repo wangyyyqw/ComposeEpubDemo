@@ -12,6 +12,7 @@ internal data class SoftHyphenPlan(
     val points: Set<Int> = emptySet(),
     val map: Utf16TextMap? = null,
     val replaced: Set<Int> = emptySet(),
+    val forcedAutomatic: Boolean = false,
 ) {
     // 原生行末可能包含 ZWSP，也可能停在它之前；两种边界都属于同一断词点。
     fun hyphenated(end: Int): Boolean = end in points || end > 0 && end - 1 in points
@@ -88,7 +89,7 @@ private fun Char.isFrozenLatinToken(): Boolean = this in 'A'..'Z' || this in 'a'
     this == '\'' || this == '\u2019'
 
 /** 冻结 offsets 的精确单调边界；SHY 与插点混合时不能用均匀比例代替。 */
-private class SoftBreakTextMap(private val offsets: IntArray, override val inputLength: Int) : Utf16TextMap {
+internal class SoftBreakTextMap(private val offsets: IntArray, override val inputLength: Int) : Utf16TextMap {
     override val outputLength get() = offsets.lastIndex
     override fun sourceAt(display: Int, ceiling: Boolean): Int = offsets[display.coerceIn(0, outputLength)]
     override fun displayAt(source: Int): Int {
