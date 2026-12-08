@@ -8,6 +8,7 @@ import dev.composeepub.demo.library.ReaderBookmark
 import dev.composeepub.demo.library.ReaderBookmarkException
 import dev.composeepub.demo.library.readerBookmarkOrder
 import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.navigation.readerTocRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -59,15 +60,21 @@ internal class ReaderBookmarkController(
     /** 捕获点击瞬间的稳定锚点；同页多条书签全部取消，重排内点也通过正式索引命中。 */
     fun toggleCurrentPage() {
         if (!canToggle) return
+        reader.flushScrollPosition()
+        if (!canToggle) return
         val hits = currentPageBookmarks
         if (hits.isNotEmpty()) execute(BookmarkCommand.Remove(hits.map { it.id }))
         else {
             val cfi = reader.currentCfi ?: return
-            val page = reader.currentPage ?: return
-            val text = page.sourceText.replace(Regex("\\s+"), " ").trim().take(96)
-                .dropLastWhile { it.isHighSurrogate() }
-            val label = "第 ${reader.currentChapterIndex + 1} 章 · ${text.ifEmpty { if (page.images.isNotEmpty()) "图片" else "正文位置" }}"
-            execute(BookmarkCommand.Add(cfi, reader.currentChapterIndex, label))
+            val page = reader.currentPageIndex ?: return
+            val chapter = reader.currentChapterIndex
+            val titles = readerTocRows(reader.toc).map { it.entry }.filter { it.title.isNotBlank() }
+            val title = (titles.firstOrNull { it.target?.chapterIndex == chapter }
+                ?: titles.filter { (it.target?.chapterIndex ?: Int.MAX_VALUE) < chapter }
+                    .maxByOrNull { it.target!!.chapterIndex })?.title?.trim() ?: "第 ${chapter + 1} 章"
+            val line = reader.currentLineText
+            val label = "$title · 第 ${page + 1} 页" + if (line.isEmpty()) "" else " · $line"
+            execute(BookmarkCommand.Add(cfi, chapter, label))
         }
     }
 
