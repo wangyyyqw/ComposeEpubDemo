@@ -46,15 +46,8 @@ internal class CjkJustification(
     ): MeasuredLine {
         val line = measured.line
         val input = line.textLayout.layoutInput
-        val measuredText = input.text.subSequence(line.layoutStart, line.layoutEnd)
         // 冻结对齐与行绘制消费原显示串；SHY 与测量副本 ZWSP 的 gap 合同不同。
-        val text = line.originalDisplayText?.let { original -> AnnotatedString.Builder(original).apply {
-            measuredText.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
-            measuredText.paragraphStyles.forEach { addStyle(it.item, it.start, it.end) }
-            measuredText.getStringAnnotations(0, measuredText.length).forEach {
-                addStringAnnotation(it.tag, it.item, it.start, it.end)
-            }
-        }.toAnnotatedString() } ?: measuredText
+        val text = line.originalDisplayText ?: input.text.subSequence(line.layoutStart, line.layoutEnd)
         val placeholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
             .map { AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart) }
         val singleInput = input.copyForJustification(placeholders)
@@ -66,7 +59,8 @@ internal class CjkJustification(
         val tailWidth = line.hyphenTail?.advance ?: 0f
         val slack = width - indent - naturalWidth - tailWidth
         val gaps = if (stretch) cjkJustifyGapOffsets(text.text, css.textJustify, checkCancellation).filter { offset ->
-            val boundary = line.layoutStart + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
+            val start = if (line.originalDisplayText != null) line.originalDisplayStart else line.layoutStart
+            val boundary = start + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
         } else emptyList()
         val layout = if (slack > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, slack, gaps, css.textJustify)
@@ -165,7 +159,7 @@ private fun TextLayoutInput.copyForJustification(placeholders: List<AnnotatedStr
 private fun TextLayoutResult.justifyBounds(checkCancellation: () -> Unit) =
     lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
 
-private fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, checkCancellation: () -> Unit): ReaderLine {
+internal fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, checkCancellation: () -> Unit): ReaderLine {
     val start = layoutStart
     val bounds = layout.justifyBounds(checkCancellation)
     return copy(

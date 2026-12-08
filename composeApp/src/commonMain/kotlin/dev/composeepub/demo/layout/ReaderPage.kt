@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
@@ -184,8 +185,10 @@ data class ReaderLine internal constructor(
     /** 仅绘制载荷；尾字形没有新增原文、CFI 或可选择码元。 */
     internal val hyphenTail: ReaderLineTail? = null,
     internal val paintHyphenTail: Boolean = true,
-    /** 仅等长 SHY 测量替换行的原显示片段；不含附加尾字形，也不代替原文坐标。 */
-    internal val originalDisplayText: String? = null,
+    /** 软点测量行的真实原显示片段，保留字体投影与绘制注解；不含附加尾字形。 */
+    internal val originalDisplayText: AnnotatedString? = null,
+    /** 原显示片段在准备输入中的起点；只供还原后的逐行对齐使用。 */
+    internal val originalDisplayStart: Int = 0,
 ) {
     /** 封页前绑定所属竖排拆列片；列框和来源保留，裁剪只约束该片的绘制。 */
     internal var verticalFragment: ReaderVerticalFragment? = null

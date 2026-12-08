@@ -1,24 +1,104 @@
 package dev.composeepub.demo.layout
 
 import dev.composeepub.demo.css.CssHyphens
+import dev.composeepub.demo.css.CssLineBreak
+import dev.composeepub.demo.css.CssOverflowWrap
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWordBreak
 
-/** 冻结 Flutter 9da4dc2 的手动分支：只等长替换 SHY，原文与 UTF-16 边界不变。 */
-internal data class SoftHyphenPlan(val text: String, val points: Set<Int> = emptySet()) {
+/** 冻结 _softBreakSteps 的单次计划；测量副本与行尾标记共享同一边界映射。 */
+internal data class SoftHyphenPlan(
+    val text: String,
+    val points: Set<Int> = emptySet(),
+    val map: Utf16TextMap? = null,
+    val replaced: Set<Int> = emptySet(),
+) {
     // 原生行末可能包含 ZWSP，也可能停在它之前；两种边界都属于同一断词点。
     fun hyphenated(end: Int): Boolean = end in points || end > 0 && end - 1 in points
 }
 
-internal fun softHyphenPlan(text: String, mode: CssHyphens, checkCancellation: () -> Unit): SoftHyphenPlan {
-    if (mode == CssHyphens.None || '\u00AD' !in text) return SoftHyphenPlan(text)
-    val display = StringBuilder(text.length)
+internal fun softHyphenPlan(
+    text: String, css: CssStyle, contentWidth: Float, wordWidth: (String) -> Float, checkCancellation: () -> Unit,
+): SoftHyphenPlan {
+    val automatic = css.hyphens == CssHyphens.Auto
+    val manual = css.hyphens != CssHyphens.None
+    val anywhere = css.wordBreak == CssWordBreak.BreakAll || css.overflowWrap == CssOverflowWrap.Anywhere ||
+        css.lineBreak == CssLineBreak.Anywhere
+    val breakWord = css.overflowWrap == CssOverflowWrap.BreakWord
+    if (!automatic && !(manual && '\u00AD' in text) && !anywhere && !breakWord) return SoftHyphenPlan(text)
+    val breaks = mutableMapOf<Int, Boolean>()
+    val forced = mutableSetOf<Int>()
+    var content = false
+    var offset = 0
+    while (offset < text.length) {
+        checkCancellation()
+        val char = text[offset]
+        if (char.isFrozenLatinToken()) {
+            val start = offset++
+            while (offset < text.length && text[offset].isFrozenLatinToken()) { checkCancellation(); offset++ }
+            val word = text.substring(start, offset)
+            val long = breakWord && wordWidth(word) > contentWidth
+            if (long && !anywhere && content) forced += start
+            val positions = when {
+                word.length < 4 -> emptyList()
+                anywhere || long -> (1 until word.length).toList()
+                automatic -> EnUsHyphenator.breakOffsets(word, checkCancellation)
+                else -> emptyList()
+            }
+            for (position in positions) { checkCancellation(); breaks[start + position] = automatic && !anywhere }
+            content = true
+        } else {
+            if (char == '\u00AD' && manual) breaks[offset] = true
+            if (char == '\n' || char == '\r') content = false
+            else if (char != ' ' && char != '\t' && char != '\u000C') content = true
+            offset++
+        }
+    }
+    if (breaks.isEmpty()) return SoftHyphenPlan(text)
+    return buildSoftHyphenPlan(text, breaks, forced, automatic, checkCancellation)
+}
+
+private fun buildSoftHyphenPlan(
+    text: String, breaks: Map<Int, Boolean>, forced: Set<Int>, preserveEqualLengthMap: Boolean,
+    checkCancellation: () -> Unit,
+): SoftHyphenPlan {
+    val display = StringBuilder()
+    val offsets = mutableListOf(0)
     val points = mutableSetOf<Int>()
+    val replaced = mutableSetOf<Int>()
     for (index in text.indices) {
         checkCancellation()
-        if (text[index] == '\u00AD') {
-            display.append('\u200B')
-            points += index
-        } else display.append(text[index])
+        if (index in forced) { display.append('\n'); offsets += index }
+        if (index in breaks) {
+            display.append('\u200B'); offsets += index
+            if (breaks[index] == true) points += display.lastIndex
+            if (text[index] == '\u00AD') { replaced += display.lastIndex; continue }
+        }
+        display.append(text[index]); offsets += index + 1
     }
-    // auto 的词表和实际宽度强制断行是独立阶段；这里仅消费它同有的手动 SHY 分支。
-    return SoftHyphenPlan(display.toString(), points)
+    val identity = offsets.indices.all { offsets[it] == it }
+    if (identity) return SoftHyphenPlan(text)
+    // generic auto 的等长 SHY→ZWSP 替换也有重复/跳跃边界；冻结 manual 专分支保留既有合同。
+    val map = if (display.length == text.length && !preserveEqualLengthMap) null
+        else SoftBreakTextMap(offsets.toIntArray(), text.length)
+    return SoftHyphenPlan(display.toString(), points, map, replaced)
+}
+
+private fun Char.isFrozenLatinToken(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9' ||
+    this == '\'' || this == '\u2019'
+
+/** 冻结 offsets 的精确单调边界；SHY 与插点混合时不能用均匀比例代替。 */
+private class SoftBreakTextMap(private val offsets: IntArray, override val inputLength: Int) : Utf16TextMap {
+    override val outputLength get() = offsets.lastIndex
+    override fun sourceAt(display: Int, ceiling: Boolean): Int = offsets[display.coerceIn(0, outputLength)]
+    override fun displayAt(source: Int): Int {
+        val target = source.coerceIn(0, inputLength)
+        var low = 0
+        var high = offsets.lastIndex
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (offsets[middle] < target) low = middle + 1 else high = middle
+        }
+        return low
+    }
 }

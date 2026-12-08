@@ -97,9 +97,11 @@ class WrapPolicyPublicationTest {
         for (contract in ChapterLayoutContract.entries) {
             val f = fixture("<p>a\t<span style='color:red'>abcdefghij</span>😀<br/>ABCD\u00ADefgh</p>",
                 "p{white-space:pre-wrap;tab-size:4;word-break:break-all}", contract, width = 40, height = 48)
-            // 作者 run 禁用 tab 展开，但不得阻止正式软点；原 SHY 留待独立 hyphens 合同。
+            // 作者 run 禁用 tab 展开；冻结 _result.text 保原串，测量软点不进入真实行显示。
             assertTrue('\t' in visible(f))
-            assertTrue('\u200B' in visible(f))
+            assertEquals(source, visible(f))
+            assertTrue('\u200B' !in visible(f))
+            assertTrue('\u00AD' in visible(f))
             assertSource(f, source)
             val cfi = ChapterCfiIndex(f.chapter)
             val index = ChapterPageIndex(f.chapter, f.pages)

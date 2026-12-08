@@ -1274,7 +1274,7 @@ private fun ReaderPage.lineTextAt(offset: Float?, root: EpubElement): String {
         candidates.firstOrNull { offset + 0.01f < it.bottom } ?: candidates.lastOrNull()
     }
     val line = hit?.line ?: return ""
-    line.originalDisplayText?.let { return it.trim() }
+    line.originalDisplayText?.let { return it.text.trim() }
     val text = line.textLayout.layoutInput.text.text
     val start = line.layoutStart.coerceIn(0, text.length)
     return text.substring(start, line.layoutEnd.coerceIn(start, text.length)).trim()
