@@ -48,7 +48,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         if (merged != null) anchors = merged else anchors.addAll(additions)
     }
 
-    /** 返回章内零基页号。无显示来源的有效点向后定位，章尾则回到最后一个来源页。 */
+    /** 返回章内零基页号。无显示来源的有效点向后定位；无后继来源的元素回到物理末页，文本点保留来源页。 */
     fun pageForPoint(point: DocumentPoint): Int? {
         if (!isValid(point)) return null
         var first = 0
@@ -63,7 +63,8 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         if (previous != null && point.sourceOrder(previous.end) < 0) {
             return coveringPage(point, first)
         }
-        return next?.pageIndex ?: previous?.pageIndex
+        if (next != null) return next.pageIndex
+        return if (point.offset == null) pages.lastIndex.takeIf { it >= 0 } else previous?.pageIndex
     }
 
     /** 点 CFI 定位到对应页；范围 CFI 定位到起点。其他章节或无效 CFI 返回空值。 */
