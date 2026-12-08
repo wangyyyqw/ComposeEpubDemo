@@ -33,7 +33,8 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor,
     BorderBlockStartColor, BorderBlockEndColor, BorderInlineStartColor, BorderInlineEndColor,
     BorderImage,
-    BreakBefore, BreakAfter, BreakInside, Content, BoxDecorationBreak, WebkitBoxDecorationBreak,
+    BreakBefore, BreakAfter, BreakInside, Content, CounterReset, CounterIncrement,
+    BoxDecorationBreak, WebkitBoxDecorationBreak,
     AspectRatio,
     TextJustify(true), TextAlignLast(true),
 }
@@ -796,6 +797,8 @@ internal data class CssMeasure(val value: Float, val unit: CssUnit, val calculat
 internal sealed interface CssContentPart {
     data class Text(val text: String) : CssContentPart
     data class Attribute(val name: String) : CssContentPart
+    data class Counter(val name: String, val style: String? = null) : CssContentPart
+    data class Counters(val name: String, val style: String? = null) : CssContentPart
     data class Quote(val token: CssQuoteToken) : CssContentPart
     /** 语法有效但尚无显示消费者的 token 仍参与级联，不能复活被覆盖的文字。 */
     data object OpaqueContent : CssContentPart
@@ -893,12 +896,22 @@ internal fun cssContent(value: String): List<CssContentPart>? = buildList {
                     add(CssContentPart.OpaqueContent)
                 }
                 "counter" -> {
-                    if (!opaqueCounterContent(cursor, plural = false)) return null
-                    add(CssContentPart.OpaqueContent)
+                    val args = cursor.group('(', ')')?.cssSplit(",") ?: return null
+                    if (args.size !in 1..2) return null
+                    val name = counterIdentifier(args[0]) ?: return null
+                    val style = args.getOrNull(1)?.cssTrim()?.takeIf { it.isNotEmpty() }?.let(::counterIdentifier)
+                        ?: args.getOrNull(1)?.let { return null }
+                    add(CssContentPart.Counter(name, style))
                 }
                 "counters" -> {
-                    if (!opaqueCounterContent(cursor, plural = true)) return null
-                    add(CssContentPart.OpaqueContent)
+                    val args = cursor.group('(', ')')?.cssSplit(",") ?: return null
+                    if (args.size !in 2..3) return null
+                    val name = counterIdentifier(args[0]) ?: return null
+                    val separatorCursor = CssCursor(args[1].cssTrim())
+                    if (separatorCursor.string() == null || separatorCursor.next != null) return null
+                    val style = args.getOrNull(2)?.cssTrim()?.let(::counterIdentifier)
+                    if (args.size == 3 && style == null) return null
+                    add(CssContentPart.Counters(name, style))
                 }
                 "open-quote" -> add(CssContentPart.Quote(CssQuoteToken.Open))
                 "close-quote" -> add(CssContentPart.Quote(CssQuoteToken.Close))
@@ -929,21 +942,53 @@ internal fun cssQuotes(value: String, checkCancellation: () -> Unit = {}): CssQu
     return CssQuotes.Pairs(strings.chunked(2) { CssQuotePair(it[0], it[1]) })
 }
 
-private fun opaqueCounterContent(cursor: CssCursor, plural: Boolean): Boolean {
-    val arguments = cursor.group('(', ')')?.cssSplit(",") ?: return false
-    if (arguments.size !in (if (plural) 2..3 else 1..2)) return false
-    fun identifier(value: String): String? {
-        val input = CssCursor(value.cssTrim())
-        val name = input.identifier() ?: return null
-        return name.takeIf { input.next == null && it != "-" && !(it.startsWith('-') && it.getOrNull(1)?.isDigit() == true) }
+private fun counterIdentifier(value: String): String? {
+    val input = CssCursor(value.cssTrim())
+    val name = input.identifier() ?: return null
+    return name.takeIf { input.next == null && it != "-" && !(it.startsWith('-') && it.getOrNull(1)?.isDigit() == true) }
+        ?.takeUnless { it.lowercase() in setOf("none", "initial", "inherit", "unset", "revert", "revert-layer", "default") }
+}
+
+internal data class CssCounterDeclaration(val raw: String)
+
+internal fun cssCounterText(value: Int, style: String): String = when (style) {
+    "decimal-leading-zero" -> when (value) {
+        in 0..9 -> "0$value"
+        in -9..-1 -> "-0${-value}"
+        else -> "$value"
     }
-    val name = identifier(arguments.first()) ?: return false
-    if (name.lowercase() in setOf("none", "initial", "inherit", "unset", "revert", "revert-layer", "default")) return false
-    if (plural) {
-        val separator = CssCursor(arguments[1].cssTrim())
-        if (separator.string() == null || separator.next != null) return false
+    "lower-alpha", "lower-latin" -> alphaCounterText(value).lowercase()
+    "upper-alpha", "upper-latin" -> alphaCounterText(value)
+    "lower-roman" -> romanCounterText(value).lowercase()
+    "upper-roman" -> romanCounterText(value)
+    else -> "$value"
+}
+
+private fun alphaCounterText(value: Int): String {
+    if (value <= 0) return "$value"
+    var number = value
+    val letters = mutableListOf<Char>()
+    while (number > 0) {
+        val remainder = (number - 1) % 26
+        letters += ('A'.code + remainder).toChar()
+        number = (number - 1) / 26
     }
-    return arguments.size == (if (plural) 2 else 1) || identifier(arguments.last()) != null
+    return letters.asReversed().joinToString("")
+}
+
+private fun romanCounterText(value: Int): String {
+    if (value !in 1..3999) return "$value"
+    val symbols = listOf(
+        1000 to "M", 900 to "CM", 500 to "D", 400 to "CD", 100 to "C", 90 to "XC",
+        50 to "L", 40 to "XL", 10 to "X", 9 to "IX", 5 to "V", 4 to "IV", 1 to "I",
+    )
+    var remainder = value
+    return buildString {
+        for ((amount, symbol) in symbols) while (remainder >= amount) {
+            append(symbol)
+            remainder -= amount
+        }
+    }
 }
 
 internal fun cssDisplay(value: String): CssDisplay? = when (value.cssWords().joinToString(" ")) {

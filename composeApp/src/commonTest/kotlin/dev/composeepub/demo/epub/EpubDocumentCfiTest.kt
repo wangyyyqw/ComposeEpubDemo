@@ -3,6 +3,8 @@ package dev.composeepub.demo.epub
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
@@ -13,6 +15,57 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class EpubDocumentCfiTest {
+    @Test
+    fun `章节计数器按Flutter生成顺序求值并保留扁平counters格式`() {
+        val markup = """<html><head><style>
+            .card { counter-reset: row; }
+            .row { counter-increment: row; }
+            .row::before { content: counter(row) ":"; }
+            .alpha { counter-reset: a 27; }
+            .alpha::before { content: counter(a, upper-alpha) "/" counter(a, lower-latin); }
+            .outer { counter-reset: n 4; }
+            .outer::before { content: counters(n, ".") ":"; }
+            .inner { counter-reset: n 7; counter-increment: n 2; }
+            .inner::before { content: counters(n, ".") "/" counter(n, upper-roman); }
+            .pseudo::before { counter-reset: x 3; counter-increment: x 2; content: counter(x); }
+            .zero::before { content: counter(missing, decimal-leading-zero); }
+            .set::before { counter-set: m 2; content: counter(m); }
+            .url::before { content: counter(row) url(image.png); }
+            </style></head><body><div class="card"><p class="row">甲</p><p class="row">乙</p></div><div class="outer"><div class="inner">内</div></div><p class="pseudo">伪</p><p class="alpha">字母</p><p class="zero">零</p><p class="set">设</p><p class="url">图</p></body></html>"""
+        withEpubBook(documentEntries(markup)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter)
+            fun findAll(className: String): List<StyledElement> {
+                val matches = mutableListOf<StyledElement>()
+                fun visit(node: StyledElement): StyledElement? {
+                    if (node.attributes["class"]?.split(' ')?.contains(className) == true) matches += node
+                    node.children.filterIsInstance<StyledElement>().forEach(::visit)
+                    return null
+                }
+                visit(styled)
+                return matches
+            }
+            fun find(className: String) = findAll(className).firstOrNull()
+            fun before(node: StyledElement): String? = node.children
+                ?.filterIsInstance<StyledElement>()
+                ?.firstOrNull { it.source == StyledElementSource.Before }
+                ?.children?.filterIsInstance<StyledText>()
+                ?.joinToString("") { it.text }
+
+            assertEquals(listOf("1:", "2:"), findAll("row").map { before(it) })
+            assertEquals("4:", find("outer")?.let(::before))
+            assertEquals("9/IX", find("inner")?.let(::before))
+            assertEquals("5", find("pseudo")?.let(::before))
+            assertEquals("AA/aa", find("alpha")?.let(::before))
+            assertEquals("00", find("zero")?.let(::before))
+            assertEquals("0", find("set")?.let(::before))
+            assertNull(find("url")?.let(::before))
+            assertEquals("甲乙内伪字母零设图", ChapterTextCoordinates(chapter, styled).text)
+            assertEquals(null, find("row")?.children?.filterIsInstance<StyledElement>()
+                ?.firstOrNull { it.source == StyledElementSource.Before }?.sourcePath)
+        }
+    }
+
     @Test
     fun `缺省文档结构按真实head和body生成CFI且保留ID与UTF16节点`() {
         for (markup in listOf(

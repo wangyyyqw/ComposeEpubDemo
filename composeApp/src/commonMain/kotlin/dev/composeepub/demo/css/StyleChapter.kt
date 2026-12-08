@@ -246,9 +246,11 @@ private class ChapterStyler(
     private var footnote = false
     private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
+    private val counters = mutableMapOf<String, Int>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
         checkCancellation()
+        counters.clear()
         val styled = style(CssElementContext(root), emptyList(), defaults)
         return finishReaderStyle(styled, defaults)
     }
@@ -289,9 +291,12 @@ private class ChapterStyler(
         path: List<Int>,
         parent: ComputedCss,
         chapterRootFont: Float? = null,
+        countersActive: Boolean = true,
     ): StyledElement {
         val (computed, matched) = computeElement(context, path, parent, chapterRootFont)
         val rootFont = chapterRootFont ?: computed.style.fontSize
+        val applyCounters = countersActive && computed.style.display != CssDisplay.None && (footnote || path !in hiddenNotes)
+        if (applyCounters) applyCounterDeclarations(computed.counterReset, computed.counterIncrement)
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
             val rules = if (source == StyledElementSource.After && popupContext?.element === context.element) {
@@ -302,14 +307,16 @@ private class ChapterStyler(
             checkCancellation()
             val content = result.content ?: return null
             if (result.style.display == CssDisplay.None) return null
+            if (content.any { it == CssContentPart.OpaqueContent }) return null
             rememberReaderInput(path, source, result, rules)
+            if (applyCounters) applyCounterDeclarations(result.counterReset, result.counterIncrement)
             return generated(source, context, content, result.style)
         }
         val children = buildList {
             if (computed.style.display != CssDisplay.None) {
                 pseudo(StyledElementSource.Before)?.let(::add)
             }
-            addAll(styleChildren(context, path, computed, rootFont))
+            addAll(styleChildren(context, path, computed, rootFont, applyCounters))
             if (computed.style.display != CssDisplay.None) {
                 pseudo(StyledElementSource.After)?.let(::add)
             }
@@ -423,6 +430,7 @@ private class ChapterStyler(
         path: List<Int>,
         parent: ComputedCss,
         rootFont: Float,
+        countersActive: Boolean,
     ): List<StyledNode> {
         val raw = context.element.children
         val siblingCount = raw.count {
@@ -439,7 +447,7 @@ private class ChapterStyler(
                 is EpubElement -> {
                     val childContext = CssElementContext(child, context, previous, siblingCount)
                     previous = childContext
-                    style(childContext, childPath, parent, rootFont)
+                    style(childContext, childPath, parent, rootFont, countersActive)
                 }
             }
         }
@@ -460,6 +468,14 @@ private class ChapterStyler(
                 append(when (part) {
                     is CssContentPart.Text -> part.text
                     is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
+                    is CssContentPart.Counter -> cssCounterText(
+                        counters[part.name] ?: 0,
+                        part.style ?: "decimal",
+                    )
+                    is CssContentPart.Counters -> cssCounterText(
+                        counters[part.name] ?: 0,
+                        part.style ?: "decimal",
+                    )
                     is CssContentPart.Quote -> {
                         when (part.token) {
                             CssQuoteToken.Open -> cssQuotePairAt(style.quotes, quoteDepth).open
@@ -474,6 +490,30 @@ private class ChapterStyler(
         checkCancellation()
         val tag = if (source == StyledElementSource.Before) "::before" else "::after"
         return StyledElement(tag, emptyMap(), style, listOf(StyledText(text)), source = source)
+    }
+
+    private fun applyCounterDeclarations(reset: String?, increment: String?) {
+        fun apply(raw: String?, resetValue: Boolean) {
+            if (raw.isNullOrEmpty()) return
+            val tokens = raw.split(Regex("\\s+"))
+            var index = 0
+            while (index < tokens.size) {
+                val name = tokens[index]
+                if (name.isEmpty() || name == "none") {
+                    index++
+                    continue
+                }
+                var amount = if (resetValue) 0 else 1
+                if (index + 1 < tokens.size) {
+                    tokens[index + 1].toIntOrNull()?.let { amount = it; index++ }
+                }
+                counters[name] = if (resetValue) amount else (counters[name] ?: 0) + amount
+                index++
+            }
+        }
+
+        apply(reset, resetValue = true)
+        apply(increment, resetValue = false)
     }
 
     private fun quoteAncestorDepth(context: CssElementContext): Int {

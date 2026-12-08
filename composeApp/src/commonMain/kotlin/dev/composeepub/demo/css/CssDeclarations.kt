@@ -155,6 +155,9 @@ private fun expandPlainDeclaration(
             val parsed = keyword ?: CssQuotesValue(cssQuotes(value))
             return listOf(CssDeclaration(longhand, parsed, important))
         }
+        if (longhand == CounterReset || longhand == CounterIncrement) {
+            return listOf(CssDeclaration(longhand, CssCounterDeclaration(value), important))
+        }
         // 冻结 text-justify 的 revert 是非法赢家，回父计算值，不回 UA。
         if (longhand == TextJustify) {
             val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextJustify(lower)
@@ -391,6 +394,7 @@ private fun parseLonghand(
         "normal", "none" -> CssKeyword.None
         else -> cssContent(value)
     }
+    CounterReset, CounterIncrement -> CssCounterDeclaration(value)
     BorderImage -> if (lower == "none") CssKeyword.None else cssBorderImage(value, basePath)
     in BorderTopWidth..BorderInlineEndColor -> parseBorderLonghand(property, lower)
     else -> parseBoxLength(property, lower)
