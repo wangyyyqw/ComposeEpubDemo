@@ -54,6 +54,9 @@ data class CssStyle(
     val direction: CssDirection = CssDirection.Ltr,
     val whiteSpace: CssWhiteSpace = CssWhiteSpace.Normal,
     val tabSize: Int = 8,
+    val wordBreak: CssWordBreak = CssWordBreak.Normal,
+    val overflowWrap: CssOverflowWrap = CssOverflowWrap.Normal,
+    val lineBreak: CssLineBreak = CssLineBreak.Auto,
     /** 本元素本地的显式计算声明，仅用于冻结作者 run 资格，不从父元素继承。 */
     internal val hasLocalDeclarations: Boolean = false,
     val margin: CssInsets = CssInsets(),
