@@ -9,6 +9,18 @@ import kotlin.test.assertTrue
 
 class EpubLinksTest {
     @Test
+    fun collapsesLineBreaksAndWhitespaceInReferenceLabels() = withEpubBook(
+        mapOf(
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+            "OPS/book.opf" to "<package><manifest><item id='main' href='chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='main'/></spine></package>",
+            "OPS/chapter.xhtml" to "<html><body><a href='#note'>[7] MiXeD A B<br/>C</a></body></html>",
+        ).mapValues { it.value.encodeToByteArray() },
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        assertEquals("[7] MiXeD A B C", chapter.links.single().label)
+    }
+
+    @Test
     fun resolvesNotesOutsideSpineWithoutInventingChapterOrCfi() = withLinkedBook { book ->
         val chapter = book.loadChapter(0)
         val original = chapter.root
