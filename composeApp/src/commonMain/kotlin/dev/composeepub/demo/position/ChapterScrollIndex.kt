@@ -88,7 +88,7 @@ internal class ChapterScrollIndex(
         originY: Float,
         scale: Float,
     ) {
-        for (line in page.lines + page.tableLines) addLineAnchors(chapter.root, line, pageIndex, originY, scale)
+        for (line in page.positionLines()) addLineAnchors(chapter.root, line, pageIndex, originY, scale)
         for (image in page.images) addImageAnchor(image, pageIndex, originY, scale)
         for (gallery in page.galleries) addGalleryAnchors(chapter, gallery, pageIndex, originY, scale)
     }
