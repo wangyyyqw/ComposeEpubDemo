@@ -1020,4 +1020,4 @@ private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-).withInlineBoxes(inlineBoxes)
+).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)

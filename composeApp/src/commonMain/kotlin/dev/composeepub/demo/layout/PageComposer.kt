@@ -1186,6 +1186,8 @@ internal class PageComposer(
         if (startRow == 0 && caption != null && !caption.bottom) {
             addTableCaption(caption, Offset(tableLeft, top), pieceRect)
         }
+        // 外层空行包含格内 padding 和重复表头，末尾 caption／块 trailing 另行消费。
+        draft.tableFlowLines += ReaderTableFlowLine(bodyVisible.bottom, draft.nextOrder())
         if (repeatsHeader) {
             for (row in 0 until headerRows) {
                 checkCancellation()
@@ -1609,7 +1611,7 @@ internal class PageComposer(
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
-        ).withInlineBoxes(draft.inlineBoxes.toList())
+        ).withInlineBoxes(draft.inlineBoxes.toList()).withTableFlowLines(draft.tableFlowLines.toList())
         draft = PageDraft(offset)
         floats.clear()
         used = 0f
@@ -1640,6 +1642,7 @@ private class PageDraft(val firstOffset: Int) {
     val slices = mutableListOf<ReaderTextSlice>()
     val rubies = mutableListOf<ReaderRuby>()
     val tableLines = mutableListOf<ReaderLine>()
+    val tableFlowLines = mutableListOf<ReaderTableFlowLine>()
     val galleries = mutableListOf<ReaderGallery>()
     val bands = linkedMapOf<PageBand, BandRange>()
     val tableBackgrounds = mutableListOf<ReaderBackground>()
@@ -1647,7 +1650,7 @@ private class PageDraft(val firstOffset: Int) {
     val floatPaintGroups = mutableListOf<ReaderPaintGroup>()
     var hasFloats = false
     val hasContent get() = lines.isNotEmpty() || images.isNotEmpty() || slices.isNotEmpty() ||
-        rubies.isNotEmpty() || tableLines.isNotEmpty() || bands.isNotEmpty() ||
+        rubies.isNotEmpty() || tableLines.isNotEmpty() || tableFlowLines.isNotEmpty() || bands.isNotEmpty() ||
         tableBackgrounds.isNotEmpty() || tableBorders.isNotEmpty() || galleries.isNotEmpty() || hasFloats
 
     fun nextOrder(): Int = paintOrder++
@@ -1670,6 +1673,7 @@ private class PageDraft(val firstOffset: Int) {
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)
         result.tableLines.addAll(tableLines)
+        result.tableFlowLines.addAll(tableFlowLines)
         result.galleries.addAll(galleries)
         result.bands.putAll(bands)
         result.tableBackgrounds.addAll(tableBackgrounds)
