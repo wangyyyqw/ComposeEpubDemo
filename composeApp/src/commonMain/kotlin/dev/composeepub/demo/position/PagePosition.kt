@@ -9,6 +9,8 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceAlias
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ReaderVerticalGlyph
+import dev.composeepub.demo.layout.ReaderSourceRun
+import dev.composeepub.demo.layout.sourceBoundary
 import dev.composeepub.demo.layout.justifyGraphemeBoundaries
 
 /** 页内命中对应的章节 UTF-16 偏移、原文节点和实际绘制区域。 */
@@ -56,7 +58,7 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
     }
     for (line in positionLines().asReversed()) {
         if (!line.rect.contains(position)) continue
-        val glyph = line.sourceGlyphs(line.firstOffset, line.endOffset)
+        val glyph = line.sourceGlyphs(Int.MIN_VALUE, Int.MAX_VALUE)
             .firstOrNull { inlineContentBounds(it.rect, line.paintGroupId).contains(position) } ?: continue
         return ReaderPageHit(glyph.offset, glyph.point, index.pointAt(glyph.point.sourcePath, glyph.point.offset),
             inlineContentBounds(glyph.rect, line.paintGroupId).intersect(viewport))
@@ -76,7 +78,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     if (start >= end) return emptyList()
     val viewport = viewport
     val sourceLines = positionLines()
-    val text = sourceLines.asSequence().filter { it.firstOffset < end && it.endOffset > start }
+    val text = sourceLines.asSequence().filter { line -> line.sourceRuns.any { it.firstOffset < end && it.endOffset > start } }
         .flatMap { line -> line.sourceGlyphs(start, end).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) } }
         .map { it.offset to it.rect }
     val imageOffsets = sourceLines.asSequence().flatMap { it.sourceMarkers.asSequence() }
@@ -92,7 +94,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
     val text = positionLines().asSequence().flatMap { line ->
-        line.sourceGlyphs(line.firstOffset, line.endOffset).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) }
+        line.sourceGlyphs(Int.MIN_VALUE, Int.MAX_VALUE).map { it.copy(rect = inlineContentBounds(it.rect, line.paintGroupId)) }
     }
         .filter { glyph ->
             // 逐片段判交，不能用跨节点包围区间覆盖中间隐藏内容。
@@ -180,6 +182,10 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
     } else null
     var verticalIndex = 0
     for (run in sourceRuns) {
+        if (run.textMap != null) {
+            yieldAll(mappedSourceGlyphs(run, start, end, clusters))
+            continue
+        }
         val first = maxOf(start, run.firstOffset)
         val last = minOf(end, run.endOffset)
         if (first >= last) continue
@@ -209,6 +215,32 @@ private fun ReaderLine.sourceGlyphs(start: Int, end: Int): Sequence<SourceGlyph>
                 if (run.aliases.isEmpty()) emptyList() else run.aliases.filter { it.layoutOffset == run.layoutStart + delta },
             ))
         }
+    }
+}
+
+/** 扩展空格共用真实 tab 区间；零来源的插入断点没有字形锚点。 */
+private fun ReaderLine.mappedSourceGlyphs(
+    run: ReaderSourceRun, start: Int, end: Int, clusters: List<Int>?,
+): Sequence<SourceGlyph> = sequence {
+    val text = textLayout.layoutInput.text.text
+    var layout = run.layoutStart
+    while (layout < run.layoutEnd) {
+        val next = minOf(run.layoutEnd, clusters?.first { it > layout } ?: (layout +
+            if (text[layout].isHighSurrogate() && text.getOrNull(layout + 1)?.isLowSurrogate() == true) 2 else 1))
+        val sourceStart = run.sourceBoundary(layout)
+        val sourceEnd = run.sourceBoundary(next, ceiling = true)
+        if (sourceStart < sourceEnd && run.firstOffset + sourceStart < end && run.firstOffset + sourceEnd > start) {
+            val bounds = if (writingMode == CssWritingMode.HorizontalTb) {
+                textLayout.getBoundingBox(layout).translate(layoutOrigin)
+            } else verticalGlyphs.firstOrNull { layout >= it.layoutStart && layout < it.layoutEnd }
+                ?.verticalPositionRect(layout, text) ?: Rect.Zero
+            val clipped = bounds.intersect(rect)
+            if (!clipped.isEmpty) yield(SourceGlyph(run.firstOffset + sourceStart,
+                DocumentPoint(run.domPath, run.domStart + sourceStart),
+                DocumentPoint(run.domPath, if (sourceEnd == run.endOffset - run.firstOffset) run.domEnd else run.domStart + sourceEnd),
+                clipped, run.aliases.filter { it.layoutOffset == layout }))
+        }
+        layout = next
     }
 }
 

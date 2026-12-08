@@ -229,7 +229,32 @@ data class ReaderSourceRun internal constructor(
     val domEnd: Int,
     /** 同一显示空格的其他原文片段，不增加显示或章内字符。 */
     val aliases: List<ReaderSourceAlias> = emptyList(),
+    /** 实际测量码元到本段真实来源的映射；恒等段不分配。 */
+    internal val textMap: Utf16TextMap? = null,
 )
+
+internal fun ReaderSourceRun.sourceBoundary(layout: Int, ceiling: Boolean = false): Int =
+    textMap?.sourceAt(layout - layoutStart, ceiling) ?: (layout - layoutStart).coerceIn(0, endOffset - firstOffset)
+
+/** 覆盖映射保留跨行 tab 的同一 DOM 码元；章内消费边界另按单调 sourceBoundary 推进。 */
+internal fun ReaderSourceRun.intersectLayout(start: Int, end: Int, rebase: Int = 0): ReaderSourceRun? {
+    val from = maxOf(layoutStart, start)
+    val until = minOf(layoutEnd, end)
+    if (from >= until) return null
+    if (from == layoutStart && until == layoutEnd && rebase == 0) return this
+    val sourceStart = sourceBoundary(from)
+    val sourceEnd = sourceBoundary(until, ceiling = true)
+    if (sourceStart >= sourceEnd) return null
+    return copy(
+        layoutStart = from - rebase, layoutEnd = until - rebase,
+        firstOffset = firstOffset + sourceStart, endOffset = firstOffset + sourceEnd,
+        domStart = domStart + sourceStart,
+        domEnd = if (sourceEnd == endOffset - firstOffset) domEnd else domStart + sourceEnd,
+        aliases = aliases.filter { it.layoutOffset in from until until }
+            .map { it.copy(layoutOffset = it.layoutOffset - rebase) },
+        textMap = textMap?.window(from - layoutStart, until - layoutStart),
+    )
+}
 
 /** [layoutOffset] 指向所属段落内的一个折叠空格；原文区间仍按各节点独立保存。 */
 data class ReaderSourceAlias internal constructor(

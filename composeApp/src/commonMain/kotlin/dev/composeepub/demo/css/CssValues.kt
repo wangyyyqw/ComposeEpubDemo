@@ -8,7 +8,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
-    Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
+    Direction(true), WhiteSpace(true), TabSize(true), WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
@@ -43,6 +43,16 @@ internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, 
 internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
 internal data class CssTextTransformValue(val mode: CssTextTransform?)
+internal data class CssTabSizeValue(val size: Int?)
+
+internal fun cssTabSize(value: String): CssTabSizeValue {
+    val size = if (TAB_SIZE_EM.matches(value)) value.dropLast(2).toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        ?.let { kotlin.math.floor(it + .5).coerceIn(1.0, 64.0).toInt() }
+    else value.toLongOrNull()?.takeIf { it > 0 }?.coerceIn(1L, 64L)?.toInt()
+    return CssTabSizeValue(size)
+}
+
+private val TAB_SIZE_EM = Regex("[\\d.]+em")
 
 enum class CssTextTransform { None, Uppercase, Lowercase, Capitalize }
 

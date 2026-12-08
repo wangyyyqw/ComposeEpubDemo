@@ -98,6 +98,8 @@ internal class CssCascade {
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
         winningCandidate(property, logical)?.declaration
 
+    fun hasLocalDeclarations(): Boolean = winners.any { it != null } || customWinners.isNotEmpty()
+
     fun hasScopedAuthorWinner(property: CssProperty): Boolean {
         val winner = winningCandidate(property, null) ?: return false
         return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author &&
@@ -214,6 +216,12 @@ internal class CssStyleComputer(
                 listOf(LetterSpacing, WordSpacing, TextJustify).any { cascade.hasExplicitAuthorWinner(it, hasParent) },
             direction = direction,
             whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
+            tabSize = when (val value = cascade.winner(TabSize)?.value) {
+                CssKeyword.Initial -> 8
+                is CssTabSizeValue -> value.size ?: inherited.tabSize
+                else -> inherited.tabSize
+            },
+            hasLocalDeclarations = cascade.hasLocalDeclarations(),
             margin = insets(isMargin = true),
             padding = insets(isMargin = false),
             width = length(Width, if (axes.vertical) BlockSize else InlineSize, ::parentDimension),

@@ -516,6 +516,7 @@ private class ChapterFlow(
         private var content: InlineContent? = null
         private val rubyText = RubyTextBuffer()
         private var rubyDepth = 0
+        private var authoredInlineRun = false
         private var firstParagraph = true
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
@@ -527,6 +528,7 @@ private class ChapterFlow(
                 is StyledText -> inline().addText(
                     node.text, span(owner.style, background, owner === backgroundRoot),
                     owner.style.whiteSpace, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
+                    authoredRun = authoredInlineRun,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
             }
@@ -596,6 +598,8 @@ private class ChapterFlow(
                 return
             }
             val previousDecorations = textDecorationLines
+            val previousAuthoredRun = authoredInlineRun
+            authoredInlineRun = authoredInlineRun || node.createsAuthoredInlineRun()
             val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
             if (inlineBox) inline().openInlineMark()
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
@@ -641,6 +645,7 @@ private class ChapterFlow(
             }
             if (inlineBox) inline().endInlineBox()
             textDecorationLines = previousDecorations
+            authoredInlineRun = previousAuthoredRun
         }
 
         private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {

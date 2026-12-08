@@ -53,6 +53,7 @@ internal class TableCellContentBuilder(
     private var current: InlineContent? = null
     private var offset = startOffset
     private var cellSource = false
+    private var authoredInlineRun = false
 
     fun build(cell: StyledElement, box: FlowBox): TableCellContent {
         cellSource = cell.tag in setOf("td", "th", "caption") ||
@@ -119,6 +120,7 @@ internal class TableCellContentBuilder(
         when (node) {
             is StyledText -> inline(paragraphStyle).addText(
                 node.text, span(spanStyle, background), spanStyle.whiteSpace, node.sourcePath,
+                authoredRun = authoredInlineRun,
             )
             is StyledElement -> visitElement(node, paragraphStyle, background, inlineDepth, box)
         }
@@ -134,6 +136,10 @@ internal class TableCellContentBuilder(
         val style = node.style
         if (style.display == CssDisplay.None || node.source != StyledElementSource.Document) return
         val background = style.backgroundColor ?: inheritedBackground
+        val previousAuthoredRun = authoredInlineRun
+        if (style.display.inlineForTable(inlineDepth, blockAtRoot)) {
+            authoredInlineRun = authoredInlineRun || node.createsAuthoredInlineRun()
+        }
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
             // 与正文聚合一致：显式块先提升，标签自身不再拦截其正文。
@@ -159,6 +165,7 @@ internal class TableCellContentBuilder(
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
         }
+        authoredInlineRun = previousAuthoredRun
     }
 
     /** 块级子元素各自成段；首段顶部和末段底部消费该块外边距。 */
