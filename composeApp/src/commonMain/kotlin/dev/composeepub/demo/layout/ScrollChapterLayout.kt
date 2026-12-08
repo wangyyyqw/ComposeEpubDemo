@@ -119,9 +119,14 @@ private fun ReaderPage.scrollGeometryExtent(): Float {
         }
         return bounds.bottom
     }
+    fun lineBottom(line: ReaderLine): Float {
+        val clip = line.verticalFragment?.clip ?: return bottom(line.rect, line.paintGroupId)
+        val visible = line.rect.intersect(clip)
+        return if (visible.isEmpty) 0f else bottom(visible, line.paintGroupId)
+    }
     return maxOf(
-        lines.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
-        tableLines.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        lines.maxOfOrNull(::lineBottom) ?: 0f,
+        tableLines.maxOfOrNull(::lineBottom) ?: 0f,
         images.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
         borders.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
         rubies.maxOfOrNull {
