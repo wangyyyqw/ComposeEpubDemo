@@ -130,6 +130,7 @@ private data class PageSourceAnchor(
 
 private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
     val primary = (lines + tableLines).toHashSet()
+    val imagePageAnchors = mutableMapOf<List<Int>, Boolean>()
     for (line in positionLines(checkCancellation)) {
         checkCancellation()
         val pageAnchor = line in primary
@@ -148,6 +149,9 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Un
         for (marker in line.sourceMarkers) {
             checkCancellation()
             val path = marker.domPath ?: continue
+            if (marker.kind == ReaderSourceMarkerKind.Image) {
+                imagePageAnchors[path] = imagePageAnchors[path] == true || pageAnchor
+            }
             if (marker.kind == ReaderSourceMarkerKind.HardBreak || marker.kind == ReaderSourceMarkerKind.InlineBox) add(PageSourceAnchor(
                 pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd), pageAnchor,
             ))
@@ -156,7 +160,8 @@ private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Un
     for (image in images) {
         checkCancellation()
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: continue
-        add(PageSourceAnchor(pageIndex, point, point))
+        // 重复行内图仍可定位，但不改续页原文锚点；无行内 marker 的独立块图沿用首次消费行为。
+        add(PageSourceAnchor(pageIndex, point, point, imagePageAnchors[point.sourcePath] ?: true))
     }
     for (gallery in galleries) {
         checkCancellation()
