@@ -63,11 +63,20 @@ internal class TableCellContentBuilder(
             val block = paragraphs[index]
             val paragraph = block.paragraph
             if (paragraph.text.text.endsWith('\n')) continue
+            val next = paragraphs[index + 1].style
+            val boundaryStyle = span(next, next.backgroundColor)
+            val boundary = AnnotatedString.Builder().apply {
+                append("\n")
+                addStyle(boundaryStyle.span, 0, 1)
+            }.toAnnotatedString()
             val end = paragraph.firstOffset + paragraph.sourceText.length
             paragraphs[index] = block.copy(paragraph = paragraph.copy(
-                text = paragraph.text + AnnotatedString("\n"),
+                text = paragraph.text + boundary,
                 sourceMarkers = paragraph.sourceMarkers + ReaderSourceMarker(
                     ReaderSourceMarkerKind.HardBreak, paragraph.text.length, end, end, null,
+                ),
+                styles = paragraph.styles + AnnotatedString.Range(
+                    boundaryStyle, paragraph.text.length, paragraph.text.length + 1,
                 ),
             ))
         }
@@ -256,9 +265,7 @@ internal fun measureTableCellContent(
         checkCancellation()
         val topMargin = block.marginTop.resolve(width)
         y += if (index == 0) topMargin else maxOf(previousBottomMargin, topMargin)
-        val measured = paragraphs.measure(
-            block.paragraph, block.style, FlowBox(0f, width, Float.MAX_VALUE, trimTextEdges = false),
-        ).closeCellBreak(block.paragraph)
+        val measured = content.measureBlock(index, width, paragraphs)
         measured.forEachIndexed { lineIndex, measuredLine ->
             checkCancellation()
             val trimTop = if (lineIndex == 0) measuredLine.box.trimTop else 0f
@@ -282,6 +289,29 @@ internal fun measureTableCellContent(
     }
     y += previousBottomMargin
     return TableCellContentLayout(y.coerceAtLeast(0f), lines)
+}
+
+/** 格内块保留行内样式，根 strut 与下一块分隔的字体盒共同决定真实行框。 */
+private fun TableCellContent.measureBlock(index: Int, width: Float, layout: ParagraphLayout): List<MeasuredLine> {
+    val block = paragraphs[index]
+    val cellFlow = cell.tag in setOf("td", "th", "caption") ||
+        cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
+    val style = if (cellFlow) cell.style else block.style
+    val box = FlowBox(0f, width, Float.MAX_VALUE, trimTextEdges = false)
+    val measured = layout.measure(block.paragraph, style, box).closeCellBreak(block.paragraph)
+    val boundaryStyle = block.paragraph.styles.lastOrNull()?.takeIf { range ->
+        cellFlow && range.start == block.paragraph.text.lastIndex &&
+            block.paragraph.sourceMarkers.any { it.domPath == null && it.layoutOffset == range.start }
+    }?.item ?: return measured
+    // 分隔字体以同一正式入口测量；探针不进入原文、绘制或命中载荷。
+    val probe = InlineContent(0).apply {
+        addText("x", boundaryStyle, dev.composeepub.demo.css.CssWhiteSpace.Normal, null)
+    }.finish()
+    val boundary = layout.measure(probe, style, box).first().box
+    val last = measured.lastOrNull() ?: return measured
+    val ascent = maxOf(last.box.ascent, boundary.ascent)
+    val descent = maxOf(last.box.height - last.box.ascent, boundary.height - boundary.ascent)
+    return measured.dropLast(1) + last.copy(box = last.box.copy(ascent = ascent, height = ascent + descent))
 }
 
 /** 桌面 TLR 将尾换行报成独立空行；格内分段把该边界附回上一真实行，不增加流高。 */
