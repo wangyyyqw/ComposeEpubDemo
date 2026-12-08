@@ -1,5 +1,10 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
@@ -45,6 +50,102 @@ import kotlin.test.assertTrue
 
 /** 真实 Picker、书库原子文件和 Session 分页链路，不替换控制器的生产存储接口。 */
 class ReaderBookmarkControllerTest {
+    @Test
+    fun `书签标签使用目录章名物理页号和完整显示行`() = withBookmarkPicker { fixture ->
+        val entry = fixture.importBook("display-line", listOf(
+            "<p style='text-transform:uppercase;white-space:pre-wrap'>  straße   😀显示行文字。${"后续原文".repeat(30)}</p>",
+        ))
+        val reader = fixture.open(entry)
+        val page = assertNotNull(reader.currentPage)
+        val line = page.lines.first()
+        val display = line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd).trim()
+        assertTrue(display.contains("STRAßE"), "冻结 Dart 使用简单大小写转换，ß 不扩展为 SS")
+        assertTrue(page.sourceText.contains("straße"), "显示文字不能取代原文坐标")
+        val controller = assertNotNull(fixture.picker.bookmarks)
+
+        controller.toggleCurrentPage()
+        awaitBookmarks { !controller.busy }
+
+        assertEquals("正文 · 第 1 页 · $display", controller.bookmarks.single().label)
+        assertEquals(controller.bookmarks, LibraryStore(fixture.directory).bookmarks(entry.id))
+    }
+
+    @Test
+    fun `连续模式行内偏移的书签标签保留真实物理页号`() = withBookmarkPicker { fixture ->
+        val entry = fixture.importBook("scroll-line", listOf(
+            (0..60).joinToString("") { "<p style='font-size:16px;line-height:20px'>row${it.toString().padStart(3, '0')}</p>" },
+        ))
+        val reader = fixture.open(entry)
+        awaitBookmarks { !reader.currentChapterPending }
+        reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+        val source = reader.scrollPages.first { it.pageIndex > 0 && it.segment.content.lines.size >= 2 }
+        val line = source.segment.content.lines[1]
+        val display = line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd).trim()
+        reader.stageScrollPosition(source.chapterIndex, source.pageIndex, line.rect.top, reader.navigationVersion)
+        assertNull(reader.currentChapterPageNumber, "连续模式页脚仍不展示分页页号")
+        val controller = assertNotNull(fixture.picker.bookmarks)
+
+        controller.toggleCurrentPage()
+        awaitBookmarks { !controller.busy }
+
+        val saved = controller.bookmarks.single()
+        assertEquals(line.firstCfi, saved.cfi)
+        assertEquals("正文 · 第 ${source.pageIndex + 1} 页 · $display", saved.label)
+        assertEquals(listOf(saved), LibraryStore(fixture.directory).bookmarks(entry.id))
+    }
+
+    @Test
+    fun `真实列表消费尚未stage时添加书签先同步捕获同一行标签与CFI`() = withBookmarkPicker { fixture ->
+        val entry = fixture.importBook("last-bookmark-line", listOf(
+            (0..100).joinToString("") { "<p style='font-size:16px;line-height:20px'>row${it.toString().padStart(3, '0')}</p>" },
+        ))
+        val reader = fixture.open(entry)
+        val controller = assertNotNull(fixture.picker.bookmarks)
+        lateinit var paper: ScrollPaperScene
+        var expected: Pair<String, String>? = null
+        val observe = Modifier.nestedScroll(object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || consumed.y == 0f || expected != null) return Offset.Zero
+                val actual = paper.viewport()
+                val page = reader.scrollPages.first { it.chapterIndex == actual.chapterIndex && it.pageIndex == actual.pageIndex }
+                val line = page.segment.content.lines.firstOrNull { actual.offset + 0.01f < it.rect.bottom }
+                    ?: return Offset.Zero
+                val cfi = line.firstCfi ?: return Offset.Zero
+                if (cfi == reader.currentCfi) return Offset.Zero
+                val display = line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd).trim()
+                expected = cfi to "正文 · 第 ${actual.pageIndex + 1} 页 · $display"
+                controller.toggleCurrentPage()
+                return Offset.Zero
+            }
+        })
+        withPaperScene(reader, cssSize = IntSize(240, 280), modifier = observe) {
+            paper = it
+            paper.settle()
+            paper.drag(Offset(120f, 230f), Offset(120f, 50f))
+            val captured = assertNotNull(expected, "须在真实消费同栈捕获尚未 stage 的新可见行")
+            awaitBookmarks { !controller.busy }
+            val saved = controller.bookmarks.single()
+            assertEquals(captured.first, saved.cfi)
+            assertEquals(captured.second, saved.label)
+            assertEquals(listOf(saved), LibraryStore(fixture.directory).bookmarks(entry.id))
+        }
+    }
+
+    @Test
+    fun `没有本章目录项时书签沿用最近前置目录章名`() = withBookmarkPicker { fixture ->
+        val entry = fixture.importBook("nearest-title", listOf("<p>第一章</p>", "<p>第二章显示行</p>"))
+        val reader = fixture.open(entry)
+        reader.navigate(ReaderNavigationTarget.Cfi(fixture.point(entry, 1, 0)))
+        awaitBookmarks { reader.navigationState == ReaderNavigationState.Idle && reader.currentChapterIndex == 1 }
+        val controller = assertNotNull(fixture.picker.bookmarks)
+
+        controller.toggleCurrentPage()
+        awaitBookmarks { !controller.busy }
+
+        assertEquals("正文 · 第 1 页 · 第二章显示行", controller.bookmarks.single().label)
+        assertEquals(1, controller.bookmarks.single().chapterIndex)
+    }
+
     @Test
     fun `页内导航后新增书签保存可见页首且不改写逻辑导航锚点`() = withBookmarkPicker { fixture ->
         val entry = fixture.importBook("visible")

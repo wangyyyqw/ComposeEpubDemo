@@ -16,8 +16,10 @@ import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -25,6 +27,8 @@ import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.layout.ChapterLayoutContract
@@ -180,6 +184,8 @@ internal class ReaderSession(
     private var layoutMode by mutableStateOf(ReadingLayoutMode.Paged)
     val readingLayoutMode: ReadingLayoutMode get() = layoutMode
     val currentChapterIndex: Int get() = chapterIndex
+    /** 当前已提交物理页的零基序号；连续模式书签也使用真实页号。 */
+    val currentPageIndex: Int? get() = currentPage?.let { pageIndex }
     val chapterCount: Int get() = book.chapters.size
     /** 当前及邻章已发布的滚动片段；窗口范围与分页会话的章节缓存一致。 */
     val scrollPages: List<ReaderScrollPage>
@@ -244,6 +250,22 @@ internal class ReaderSession(
     val readingCfi: String? get() = anchorCfi ?: currentCfi
     /** 可见位置的显式别名；与逻辑阅读锚点分开。 */
     val visibleCfi: String? get() = currentCfi
+    /** 当前视口命中行的显示文字；图片和表格外层的空显示行保持为空。 */
+    val currentLineText: String
+        get() {
+            val committed = currentPage ?: return ""
+            val viewport = if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
+                stagedScroll?.takeIf { it.navigationVersion == navigationVersion }
+                    ?: scrollRestore?.takeIf { it.navigationVersion == navigationVersion }
+            } else null
+            val index = viewport?.chapterIndex ?: chapterIndex
+            val ready = chapters[index] as? ChapterPages.Ready ?: return ""
+            val page = if (viewport != null) {
+                scrollState(index, ready).layout.segments.firstOrNull { it.pageIndex == viewport.pageIndex }?.content
+                    ?: return ""
+            } else committed
+            return page.lineTextAt(viewport?.offset, ready.chapter.root)
+        }
     /** 最后已确认的完整快照；关书取消分页后仍可保存，不临时拼接未就绪的页号。 */
     val currentPosition: ReaderPosition? get() = confirmedPosition
     override val searchChapterCount: Int get() = chapterCount
@@ -1243,3 +1265,50 @@ internal class ReaderSession(
 }
 
 internal data class ReaderFootnoteImage(val path: String, val bitmap: ImageBitmap?)
+
+private data class DisplayLine(val order: Int, val bottom: Float, val line: ReaderLine?)
+
+private fun ReaderPage.lineTextAt(offset: Float?, root: EpubElement): String {
+    val candidates = displayLines(root)
+    val hit = if (offset == null) candidates.firstOrNull() else {
+        candidates.firstOrNull { offset + 0.01f < it.bottom } ?: candidates.lastOrNull()
+    }
+    val line = hit?.line ?: return ""
+    val text = line.textLayout.layoutInput.text.text
+    val start = line.layoutStart.coerceIn(0, text.length)
+    return text.substring(start, line.layoutEnd.coerceIn(start, text.length)).trim()
+}
+
+private fun ReaderPage.displayLines(root: EpubElement): List<DisplayLine> = buildList {
+    var previous: ReaderLine? = null
+    var verticalBottom = 0f
+    for (line in lines) {
+        val vertical = line.writingMode != CssWritingMode.HorizontalTb
+        val continued = vertical && previous?.textLayout === line.textLayout && previous?.rect?.top == line.rect.top
+        // Flutter 按列的逻辑行序累计 height，不能按竖排物理 x/y 重新排序。
+        verticalBottom = if (continued) verticalBottom + line.rect.height else line.rect.bottom
+        add(DisplayLine(line.paintOrder, verticalBottom, line))
+        previous = line
+    }
+    val tableSources = textSlices.flatMap { it.tableSources }.distinct()
+    for (line in tableSources) {
+        // 表格外层显示 layout 为空；caption 是独立文字块，保留自己的显示行。
+        val caption = line.sourceRuns.any { root.hasCaptionAncestor(it.domPath) }
+        add(DisplayLine(line.paintOrder, line.rect.bottom, line.takeIf { caption }))
+    }
+    val inlineImages = (lines + tableSources).flatMap { it.sourceMarkers }
+        .filter { it.kind == ReaderSourceMarkerKind.Image }.mapNotNull { it.domPath }.toSet()
+    for (image in images) if (image.domPath !in inlineImages) {
+        add(DisplayLine(image.paintOrder, image.rect.bottom, null))
+    }
+    for (gallery in galleries) add(DisplayLine(gallery.paintOrder, gallery.rect.bottom, null))
+}.sortedBy { it.order }
+
+private fun EpubElement.hasCaptionAncestor(path: List<Int>): Boolean {
+    var element = this
+    for (index in path) {
+        element = element.children.getOrNull(index) as? EpubElement ?: return false
+        if (element.tag == "caption") return true
+    }
+    return false
+}
