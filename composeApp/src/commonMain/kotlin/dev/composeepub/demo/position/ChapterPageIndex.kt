@@ -15,6 +15,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private val spineIndex = chapter.spineIndex
     private val chapterPath = chapter.path
     private val pages = mutableListOf<ReaderPage>()
+    private val pageCfis = mutableListOf<String?>()
     private var anchors = mutableListOf<PageSourceAnchor>()
 
     init { append(pages) }
@@ -33,6 +34,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
             }
             page.sourceAnchors(pages.size + index, checkCancellation)
         }.sortedWith(order)
+        val visibleCfis = batch.map { it.visibleCfi(cfiIndex, checkCancellation) }
         val previous = anchors.lastOrNull()
         // 正常 DOM 顺序只追加；别名来源等交错情况才合并排序，不能用聚合 offset 推断。
         val merged = if (previous != null && additions.firstOrNull()?.let { order.compare(previous, it) > 0 } == true) {
@@ -45,6 +47,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         // 取消只能发生在局部准备阶段；已交付页面和来源一起提交，不能留下半批索引。
         checkCancellation()
         pages.addAll(batch)
+        pageCfis.addAll(visibleCfis)
         if (merged != null) anchors = merged else anchors.addAll(additions)
     }
 
@@ -87,9 +90,18 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
             coveringPage(point, first)
         }
 
-    /** 页首沿用本页首次消费的原文；重复绘制来源不替换续读锚点，纯图和硬换行仍可作锚点。 */
-    fun cfiForPage(pageIndex: Int): String? = anchors.firstOrNull { it.pageIndex == pageIndex && it.pageAnchor }?.start?.let {
-        cfiIndex.pointAt(it.sourcePath, it.offset)
+    /** 本页首个可见来源；重复表头可在多页返回同一 CFI，单独按 CFI 导航仍去首次覆盖页。 */
+    fun cfiForPage(pageIndex: Int): String? = pageCfis.getOrNull(pageIndex)
+
+    /** 指定页必须真实覆盖此来源；页号提示不能借相邻来源或章尾回退消歧。 */
+    fun containsCfi(pageIndex: Int, cfi: String): Boolean {
+        val point = cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start ?: return false
+        return anchors.any { anchor ->
+            anchor.pageIndex == pageIndex && if (point.offset == null) {
+                anchor.start.sourcePath.take(point.sourcePath.size) == point.sourcePath
+            } else anchor.start.sourcePath == point.sourcePath &&
+                (anchor.start == point || point.sourceOrder(anchor.start) >= 0 && point.sourceOrder(anchor.end) < 0)
+        }
     }
 
     private fun coveringPage(point: DocumentPoint, before: Int): Int? {
@@ -126,43 +138,54 @@ private data class PageSourceAnchor(
     val pageIndex: Int,
     val start: DocumentPoint,
     val end: DocumentPoint,
-    val pageAnchor: Boolean = true,
 )
 
-private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
-    val primary = (lines + tableLines).toHashSet()
-    val imagePageAnchors = mutableMapOf<List<Int>, Boolean>()
+private fun ReaderPage.visibleCfi(index: ChapterCfiIndex, checkCancellation: () -> Unit): String? = buildList {
     for (line in positionLines(checkCancellation)) {
         checkCancellation()
-        val pageAnchor = line in primary
+        val cfi = line.firstCfi ?: line.sourceMarkers.firstNotNullOfOrNull { marker ->
+            checkCancellation()
+            marker.domPath?.let { index.pointAt(it, marker.domStart) }
+        }
+        cfi?.let { add(line.paintOrder to it) }
+    }
+    for (image in images) {
+        checkCancellation()
+        image.cfi?.let { add(image.paintOrder to it) }
+    }
+    for (gallery in galleries) {
+        checkCancellation()
+        gallery.firstCfi?.let { add(gallery.paintOrder to it) }
+    }
+}.minByOrNull { it.first }?.second
+
+private fun ReaderPage.sourceAnchors(pageIndex: Int, checkCancellation: () -> Unit): List<PageSourceAnchor> = buildList {
+    for (line in positionLines(checkCancellation)) {
+        checkCancellation()
         for (run in line.sourceRuns) {
             checkCancellation()
             add(PageSourceAnchor(
-                pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd), pageAnchor,
+                pageIndex, DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd),
             ))
             for (alias in run.aliases) {
                 checkCancellation()
                 add(PageSourceAnchor(
-                    pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd), pageAnchor,
+                    pageIndex, DocumentPoint(alias.domPath, alias.domStart), DocumentPoint(alias.domPath, alias.domEnd),
                 ))
             }
         }
         for (marker in line.sourceMarkers) {
             checkCancellation()
             val path = marker.domPath ?: continue
-            if (marker.kind == ReaderSourceMarkerKind.Image) {
-                imagePageAnchors[path] = imagePageAnchors[path] == true || pageAnchor
-            }
             if (marker.kind == ReaderSourceMarkerKind.HardBreak || marker.kind == ReaderSourceMarkerKind.InlineBox) add(PageSourceAnchor(
-                pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd), pageAnchor,
+                pageIndex, DocumentPoint(path, marker.domStart), DocumentPoint(path, marker.domEnd),
             ))
         }
     }
     for (image in images) {
         checkCancellation()
         val point = image.domPath?.let { DocumentPoint(it, null) } ?: continue
-        // 重复行内图仍可定位，但不改续页原文锚点；无行内 marker 的独立块图沿用首次消费行为。
-        add(PageSourceAnchor(pageIndex, point, point, imagePageAnchors[point.sourcePath] ?: true))
+        add(PageSourceAnchor(pageIndex, point, point))
     }
     for (gallery in galleries) {
         checkCancellation()

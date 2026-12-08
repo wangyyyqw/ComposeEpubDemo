@@ -34,6 +34,8 @@ import dev.composeepub.demo.position.ChapterPageBounds
 import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.ReaderPageHit
+import dev.composeepub.demo.position.ReaderPageHint
+import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.search.ChapterSearchText
 import dev.composeepub.demo.search.ReaderSearchHit
@@ -128,6 +130,9 @@ internal class ReaderSession(
     private val onPositionChanged: (String) -> Unit = {},
     private val cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
     private val imageResources: ReaderImageResources? = null,
+    initialPageHint: ReaderPageHint? = null,
+    private val contentRevision: String? = null,
+    private val onReadingPositionChanged: (ReaderPosition) -> Unit = {},
 ) : ReaderSearchSource {
     val title: String = book.title
     val fontResolver by fontResolver
@@ -141,6 +146,12 @@ internal class ReaderSession(
     private var pageIndex by mutableIntStateOf(0)
     private var anchorCfi: String? by mutableStateOf(null)
     private var pendingCfi: String? = initialCfi
+    private var pendingPageHint = initialPageHint?.takeIf {
+        initialCfi != null && contentRevision != null && it.contentRevision == contentRevision &&
+            it.pageIndex >= 0 && it.layoutFingerprint == null
+    }
+    private var confirmedPosition: ReaderPosition? = null
+    private var notifiedPosition: ReaderPosition? = null
     // 无原文来源页的空锚点也算已初始化，重排不能重新选取另一页的页首。
     private var anchorInitialized = false
     private var positionReady by mutableStateOf(false)
@@ -211,6 +222,14 @@ internal class ReaderSession(
     val currentChapterPending: Boolean get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.let { !it.complete && !it.failed } == true
     /** 最近一次确认的原文位置；初次分页完成前为空，恢复失败时保留此前稳定位置。 */
     val currentCfi: String? get() = anchorCfi
+    /** 兼容当前 currentCfi 的逻辑锚点语义；直接 CFI 导航后可以位于页内。 */
+    val readingCfi: String? get() = anchorCfi
+    /** 当前实际页首来源，与直接 CFI 导航保留的页内逻辑锚点分开。 */
+    val visibleCfi: String? get() = currentPage?.let {
+        (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.cfiForPage(pageIndex)
+    }
+    /** 最后已确认的完整快照；关书取消分页后仍可保存，不临时拼接未就绪的页号。 */
+    val currentPosition: ReaderPosition? get() = confirmedPosition
     override val searchChapterCount: Int get() = chapterCount
     override val searchNavigationVersion: Int get() = navigationVersion
     val searchHighlight: ReaderSearchHighlight? get() = searchHighlightState?.takeIf {
@@ -458,7 +477,7 @@ internal class ReaderSession(
         }
         if (book.chapterIndexForCfi(cfi) != chapterIndex) return false
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
-        return ready.pageForCfi(cfi) == pageIndex
+        return ready.index.containsCfi(pageIndex, cfi) || ready.pageForCfi(cfi) == pageIndex
     }
 
     /** 滚动视口中的 CFI 可见性按真实片段偏移判断，不把整页视为可见。 */
@@ -484,12 +503,14 @@ internal class ReaderSession(
     fun setReadingLayoutMode(mode: ReadingLayoutMode) {
         if (readingLayoutMode == mode) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
+        pendingPageHint = null
         layoutMode = mode
         navigationVersion++
         scrollRestore = null
         scrollRestorePending = true
         if (navigation == null) currentCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
         stagedScroll = scrollRestore
+        if (positionReady) confirmPosition(notifyLegacy = false)
     }
 
     /** 为列表边缘准备邻章，失败或预算拒绝时允许下次再次尝试。 */
@@ -524,9 +545,11 @@ internal class ReaderSession(
         this.pageIndex = pageIndex
         anchorCfi = cfi
         pendingCfi = null
+        pendingPageHint = null
         anchorInitialized = true
         positionReady = true
         updateProgress(ready)
+        capturePosition()
         if (changedCfi) {
             scrollPositionDirty = true
             pendingScrollNotification = cfi
@@ -560,6 +583,7 @@ internal class ReaderSession(
         scrollPositionDirty = false
         pendingScrollNotification = null
         onPositionChanged(cfi)
+        confirmPosition(notifyLegacy = false)
     }
 
     /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
@@ -596,6 +620,8 @@ internal class ReaderSession(
             Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract) else null
         if (pagination == request) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
+        // 首次取得实测尺寸仍可使用磁盘提示；同会话发生实变则按稳定 CFI 重排。
+        if (pagination != null || anchorInitialized) pendingPageHint = null
         clearSearchHighlight()
         pagination = request
         navigationVersion++
@@ -614,6 +640,7 @@ internal class ReaderSession(
         chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
         pageIndex = 0
         pendingCfi = cfi
+        pendingPageHint = null
         anchorInitialized = false
         resetChapters()
     }
@@ -636,6 +663,7 @@ internal class ReaderSession(
     fun navigate(target: ReaderNavigationTarget) {
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         clearSearchHighlight()
+        pendingPageHint = null
         navigationVersion++
         scrollRestore = null
         scrollRestorePending = true
@@ -670,6 +698,7 @@ internal class ReaderSession(
     fun cancelNavigation() {
         if (navigation == null && navigationState == ReaderNavigationState.Idle) return
         clearSearchHighlight()
+        pendingPageHint = null
         navigation = null
         navigationState = ReaderNavigationState.Idle
         navigationVersion++
@@ -737,6 +766,7 @@ internal class ReaderSession(
         pageIndex = nextPage
         anchorCfi = ready.index.cfiForPage(pageIndex)
         pendingCfi = null
+        pendingPageHint = null
         anchorInitialized = true
         positionReady = true
         updateProgress(ready)
@@ -744,7 +774,7 @@ internal class ReaderSession(
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
-        anchorCfi?.let(onPositionChanged)
+        confirmPosition(notifyLegacy = true)
     }
 
     private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
@@ -846,7 +876,9 @@ internal class ReaderSession(
             activeSearchHighlight?.let { publishSearchHighlight(it, startTimer = false) }
         }
         if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
-        if (notifyPosition) anchorCfi?.let(onPositionChanged)
+        if (index == chapterIndex && result is ChapterPages.Ready && positionReady && navigation == null) {
+            confirmPosition(notifyLegacy = notifyPosition)
+        }
     }
 
     private fun publish(index: Int, result: ChapterPages): Boolean {
@@ -854,7 +886,14 @@ internal class ReaderSession(
         scrollLayouts.remove(index)
         if (index == chapterIndex && result is ChapterPages.Ready && navigation?.chapterIndex != index) {
             val candidate = if (anchorInitialized) anchorCfi else pendingCfi
-            val restoredPage = candidate?.let(result::pageForCfi)
+            val hint = pendingPageHint
+            val waitingForHint = hint != null && hint.pageIndex !in result.pages.indices && !result.complete
+            val restoredPage = when {
+                candidate == null || waitingForHint -> null
+                positionReady && result.index.containsCfi(pageIndex, candidate) -> pageIndex
+                hint != null && result.index.containsCfi(hint.pageIndex, candidate) -> hint.pageIndex
+                else -> result.pageForCfi(candidate)
+            }
             // 未发布后文不能吸附邻文，也不能清除初始/重排待恢复锚点。
             val firstSource = candidate == null && result.index.cfiForPage(0) != null
             if ((positionReady && candidate == null || firstSource || restoredPage != null || result.complete) && result.pages.isNotEmpty()) {
@@ -864,6 +903,7 @@ internal class ReaderSession(
                 if (!anchorInitialized) {
                     anchorCfi = candidate?.takeIf { restoredPage != null } ?: result.index.cfiForPage(pageIndex)
                     pendingCfi = null
+                    pendingPageHint = null
                     anchorInitialized = true
                     notifyPosition = true
                 }
@@ -910,6 +950,7 @@ internal class ReaderSession(
         pageIndex = page
         anchorCfi = cfi
         pendingCfi = null
+        pendingPageHint = null
         anchorInitialized = true
         positionReady = true
         updateProgress(result)
@@ -918,7 +959,7 @@ internal class ReaderSession(
         setScrollRestoreForCfi(index, cfi)
         pendingSearchHighlight?.let { publishSearchHighlight(it) }
         retainNearbyChapters(retrySkipped = true)
-        anchorCfi?.let(onPositionChanged)
+        confirmPosition(notifyLegacy = true)
     }
 
     private fun failNavigation(request: NavigationRequest) {
@@ -935,6 +976,22 @@ internal class ReaderSession(
         readingPercent = if (book.progressIndex.totalWeight > 0) {
             anchorCfi?.let(ready.coordinates::ratioForCfi)?.let { book.progressIndex.percentOf(chapterIndex, it) }
         } else null
+    }
+
+    private fun capturePosition(): ReaderPosition? {
+        val cfi = anchorCfi ?: return null
+        val hint = contentRevision?.takeIf { readingLayoutMode == ReadingLayoutMode.Paged }
+            ?.let { ReaderPageHint(pageIndex, it) }
+        return ReaderPosition(cfi, hint).also { confirmedPosition = it }
+    }
+
+    private fun confirmPosition(notifyLegacy: Boolean) {
+        val position = capturePosition() ?: return
+        if (notifyLegacy) onPositionChanged(position.cfi)
+        if (position != notifiedPosition) {
+            notifiedPosition = position
+            onReadingPositionChanged(position)
+        }
     }
 
     private fun readyEstimates(): Map<Int, ChapterPayloadEstimate> = chapters.mapNotNull { (index, state) ->

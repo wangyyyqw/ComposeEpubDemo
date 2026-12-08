@@ -34,8 +34,11 @@ class RepeatedSourcePositionTest {
         val end = assertNotNull(cfi.pointAt(path, 4))
         assertNull(index.exactPageForCfi(end), "半开末端不能冒充表头字符")
         assertEquals(0, index.pageForCfi(end))
+        val header = assertNotNull(cfi.pointAt(path, 0))
         for ((ordinal, page) in pages.withIndex()) {
-            assertEquals(page.firstCfi, index.cfiForPage(ordinal), "重复绘制不替换本页原文续读锚点")
+            assertEquals(header, index.cfiForPage(ordinal), "重复表头是真实可见页首")
+            assertTrue(index.containsCfi(ordinal, header))
+            if (ordinal > 0) assertTrue(page.firstCfi != header, "页面正文锚和原文不重复")
             for (run in page.tableLines.flatMap { it.sourceRuns }.filter { it.domPath != path }) {
                 for (offset in setOf(run.domStart, (run.domStart + run.domEnd - 1) / 2, run.domEnd - 1)) {
                     val value = assertNotNull(cfi.pointAt(run.domPath, offset))
@@ -86,7 +89,10 @@ class RepeatedSourcePositionTest {
         assertEquals(0, partial.exactPageForCfi(middle))
         val range = DocumentRange(DocumentPoint(path, 0), DocumentPoint(path, 4))
         assertEquals(retained.indices.toList(), partial.boundsForRange(range).map { it.pageIndex })
-        retained.forEachIndexed { ordinal, page -> assertEquals(page.firstCfi, partial.cfiForPage(ordinal)) }
+        retained.indices.forEach { ordinal ->
+            assertEquals(cfi.pointAt(path, 0), partial.cfiForPage(ordinal))
+            assertTrue(partial.containsCfi(ordinal, middle))
+        }
         val start = retained.first().textSlices.flatMap { it.tableSources }.flatMap { it.sourceRuns }
             .first { it.domPath == path }.firstOffset
         assertEquals(retained.first().boundsForRange(start, start + 4), partial.boundsForRange(range).first().rects)
