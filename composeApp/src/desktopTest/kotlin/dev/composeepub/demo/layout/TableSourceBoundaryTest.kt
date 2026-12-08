@@ -26,33 +26,34 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** 章节原文以来源计数；格内段间换行只参与真实布局，不伪造 DOM 码元。 */
+/** 冻结 Flutter 格内 _appendText 保留分隔码元；分隔没有 DOM 来源与独立 CFI。 */
 class TableSourceBoundaryTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val css = "html,body,p,div,table,td,th,caption {margin:0;padding:0} " +
         "body {font-family:monospace;font-size:20px;line-height:40px} table{border-spacing:0} rt,rtc{font-size:10px}"
 
     @Test
-    fun `A18局部四个换行不制造章节原文和DOM偏移`() {
+    fun `格内四个分隔进入章节锚点串但不制造DOM偏移`() {
         fixture("<table><tr><td>前<ruby>𠮷<rt style='display:block'>😀中</rt>後" +
             "<rp style='display:block'>[</rp>尾<rt>note</rt></ruby>末</td></tr></table>") { chapter, pages, coordinates ->
-            assertEquals("前𠮷😀中後[尾末", pages.joinToString("") { it.sourceText })
+            assertEquals("前𠮷\n😀中\n後\n[\n尾末", pages.joinToString("") { it.sourceText })
             assertEquals("前𠮷\n😀中\n後\n[\n尾末", layoutText(pages))
             assertEquals("前𠮷\n😀中\n後\n[\n尾末", coordinates.text)
             val breaks = pages.flatMap { it.tableLines }.flatMap { it.sourceMarkers }
                 .filter { it.kind == ReaderSourceMarkerKind.HardBreak }
-            assertEquals(listOf(3, 6, 7, 8), breaks.map { it.firstOffset })
-            assertTrue(breaks.all { it.firstOffset == it.endOffset && it.domPath == null })
+            assertEquals(listOf(3, 7, 9, 11), breaks.map { it.firstOffset })
+            assertTrue(breaks.all { it.firstOffset + 1 == it.endOffset && it.domPath == null })
+            assertTrue(breaks.all { marker -> pages.all { it.boundsForRange(marker.firstOffset, marker.endOffset).isEmpty() } })
             assertEquals(listOf(true, true, true, true, false), pages.flatMap { it.tableLines }.map { it.hardBreak })
             assertSources(chapter, pages, coordinates)
         }
     }
 
     @Test
-    fun `相邻单元格和表格外正文的CFI不累计局部分隔符`() {
+    fun `相邻单元格和表格外正文的CFI保留DOM且锚点计入分隔符`() {
         fixture("<p>始</p><table><tr><td><p>AA</p><p id='b'>😀B</p></td><td>隣𠮷</td></tr></table>" +
             "<p id='post'>後𠮷</p>") { chapter, pages, coordinates ->
-            assertEquals("始AA😀B隣𠮷後𠮷", pages.joinToString("") { it.sourceText })
+            assertEquals("始AA\n😀B隣𠮷後𠮷", pages.joinToString("") { it.sourceText })
             assertEquals("AA\n😀B隣𠮷", layoutText(pages))
             assertEquals("始AA\n😀B隣𠮷後𠮷", coordinates.text)
             val index = ChapterCfiIndex(chapter)
@@ -68,13 +69,13 @@ class TableSourceBoundaryTest {
     fun `格内trim校准真实DOM码元且保留文本硬换行和代理对`() {
         fixture("<table><tr><td><p style='white-space:pre'> A </p>" +
             "<p id='b' style='white-space:pre'> B \n😀C </p></td></tr></table><p>終</p>") { chapter, pages, coordinates ->
-            assertEquals("AB \n😀C終", pages.joinToString("") { it.sourceText })
+            assertEquals("A\nB \n😀C終", pages.joinToString("") { it.sourceText })
             assertEquals("A\nB \n😀C", layoutText(pages))
             assertEquals("A\nB \n😀C終", coordinates.text)
             val b = pages.flatMap { it.tableLines }.flatMap { it.sourceRuns }
                 .first { it.domPath == chapter.resolveFragment("b") + 0 }
             assertEquals(1, b.domStart)
-            assertEquals(1, b.firstOffset)
+            assertEquals(2, b.firstOffset)
             assertSources(chapter, pages, coordinates)
         }
     }
@@ -82,7 +83,7 @@ class TableSourceBoundaryTest {
     @Test
     fun `真实br保留元素CFI而格内分段换行没有来源矩形`() {
         fixture("<table><tr><td><p>A<br/>😀B</p><p>C</p></td></tr></table><p>尾</p>") { chapter, pages, coordinates ->
-            assertEquals("A\n😀BC尾", pages.joinToString("") { it.sourceText })
+            assertEquals("A\n😀B\nC尾", pages.joinToString("") { it.sourceText })
             assertEquals("A\n😀B\nC", layoutText(pages))
             assertEquals("A\n😀B\nC尾", coordinates.text)
             val breaks = pages.flatMap { it.tableLines }.flatMap { it.sourceMarkers }
@@ -94,7 +95,7 @@ class TableSourceBoundaryTest {
             assertTrue(pages.flatMap { it.boundsForRange(1, 2) }.isEmpty())
             val local = breaks.single { it.domPath == null }
             assertEquals(5, local.firstOffset)
-            assertEquals(local.firstOffset, local.endOffset)
+            assertEquals(local.firstOffset + 1, local.endOffset)
             assertSources(chapter, pages, coordinates)
         }
     }
@@ -103,7 +104,7 @@ class TableSourceBoundaryTest {
     fun `生成前后缀留在布局中且不进入表格原文或DOM来源`() {
         fixture("<p id='pre'>始</p><table><tr><td>AA<span style='display:block'>😀B</span>尾</td></tr></table>" +
             "<p id='post'>末</p>", extraCss = "#pre::before{content:'引'}#post::after{content:'終'}") { chapter, pages, coordinates ->
-            assertEquals("始AA😀B尾末", pages.joinToString("") { it.sourceText })
+            assertEquals("始AA\n😀B\n尾末", pages.joinToString("") { it.sourceText })
             assertEquals("AA\n😀B\n尾", layoutText(pages))
             assertEquals("始AA\n😀B\n尾末", coordinates.text)
             val laidOut = pages.flatMap { it.lines }.joinToString("") { it.textLayout.layoutInput.text.text }
@@ -116,26 +117,26 @@ class TableSourceBoundaryTest {
     fun `分段后行内图片用真实元素CFI命中和原文占位`() {
         fixture("<table><tr><td><p>AA</p><p>😀<img src='dot.png' style='width:10px;height:10px'/>C</p></td></tr></table>" +
             "<p>終</p>") { chapter, pages, coordinates ->
-            assertEquals("AA😀\uFFFCC終", pages.joinToString("") { it.sourceText })
+            assertEquals("AA\n😀\uFFFCC終", pages.joinToString("") { it.sourceText })
             assertEquals("AA\n😀\uFFFCC", layoutText(pages))
             assertEquals("AA\n😀\uFFFCC終", coordinates.text)
             val page = pages.first { it.images.isNotEmpty() }
             val image = page.images.single()
-            assertEquals(4, image.anchorOffset)
+            assertEquals(5, image.anchorOffset)
             val hit = assertNotNull(page.hitTest(image.rect.center, ChapterCfiIndex(chapter)))
             assertEquals(image.anchorOffset, hit.offset)
             assertEquals(image.cfi, hit.cfi)
-            assertTrue(page.boundsForRange(4, 5).isNotEmpty())
+            assertTrue(page.boundsForRange(5, 6).isNotEmpty())
             assertSources(chapter, pages, coordinates)
         }
     }
 
     @Test
-    fun `共享构流的flex及普通空原子盒不增加表格段间原文`() {
+    fun `表格分隔计入锚点且共享构流的flex及普通空原子盒不额外增加分隔`() {
         fixture("<table><tr><td><p>A</p><p>B</p></td></tr></table>" +
             "<div style='display:flex'><div><p>C</p><p>D</p></div></div>" +
             "<p>E<span style='display:inline-block;width:12px;height:12px'></span>F</p>") { chapter, pages, coordinates ->
-            assertEquals("ABCDEF", pages.joinToString("") { it.sourceText })
+            assertEquals("A\nBCDEF", pages.joinToString("") { it.sourceText })
             assertEquals("A\nBCD", layoutText(pages)) // flex 也复用 tableLines，但不增加局部分隔符。
             assertEquals("A\nBCDEF", coordinates.text)
             assertEquals(1, pages.sumOf { it.inlineBoxes.size })
@@ -148,7 +149,7 @@ class TableSourceBoundaryTest {
         val value = "甲𠮷😀乙丙丁".repeat(4)
         fixture("<table style='table-layout:fixed;width:80px'><tr><td><p>$value</p><p>末</p></td></tr></table>") { chapter, pages, coordinates ->
             assertEquals(value + "\n末", coordinates.text)
-            assertEquals(value + "末", pages.joinToString("") { it.sourceText })
+            assertEquals(value + "\n末", pages.joinToString("") { it.sourceText })
             val lines = pages.flatMap { it.tableLines }
             assertTrue(lines.size > 4)
             assertEquals(1, lines.count { it.hardBreak })
@@ -162,7 +163,7 @@ class TableSourceBoundaryTest {
         val rows = (0..4).joinToString("") { "<tr><td><p>A${it}𠮷</p><p>😀B$it</p></td></tr>" }
         val body = "<p>始</p><table><thead><tr><th>列</th></tr></thead><tbody>$rows</tbody></table><p>尾𠮷</p>"
         fixture(body, 240, 180) { chapter, pages, coordinates ->
-            assertEquals("始列" + (0..4).joinToString("") { "A${it}𠮷😀B$it" } + "尾𠮷", pages.joinToString("") { it.sourceText })
+            assertEquals("始列" + (0..4).joinToString("") { "A${it}𠮷\n😀B$it" } + "尾𠮷", pages.joinToString("") { it.sourceText })
             assertEquals("始列" + (0..4).joinToString("") { "A${it}𠮷\n😀B$it" } + "尾𠮷", coordinates.text)
             assertTrue(pages.size > 2)
             assertSources(chapter, pages, coordinates)
@@ -216,10 +217,9 @@ class TableSourceBoundaryTest {
 
     private fun assertSources(chapter: EpubChapter, pages: List<ReaderPage>, coordinates: ChapterTextCoordinates) {
         val text = pages.joinToString("") { it.sourceText }
-        val localBreaks = pages.flatMap { it.tableLines }.flatMap { it.sourceMarkers }
-            .filter { it.kind == ReaderSourceMarkerKind.HardBreak && it.domPath == null }.map { it.firstOffset }
         val index = ChapterCfiIndex(chapter)
         val pageIndex = ChapterPageIndex(chapter, pages)
+        assertEquals(coordinates.text, text)
         assertEquals(0, pages.first().firstOffset)
         assertEquals(text.length, pages.last().endOffset)
         pages.zipWithNext().forEach { (a, b) -> assertEquals(a.endOffset, b.firstOffset) }
@@ -232,8 +232,7 @@ class TableSourceBoundaryTest {
                 assertEquals(raw.text.substring(run.domStart, run.domEnd), text.substring(run.firstOffset, run.endOffset))
                 val cfi = assertNotNull(index.pointAt(run.domPath, run.domStart))
                 assertEquals(DocumentPoint(run.domPath, run.domStart), index.resolve(cfi))
-                val anchorOffset = run.firstOffset + localBreaks.count { it <= run.firstOffset }
-                assertEquals(anchorOffset.toDouble() / coordinates.text.length, assertNotNull(coordinates.ratioForCfi(cfi)), 1e-9)
+                assertEquals(run.firstOffset.toDouble() / coordinates.text.length, assertNotNull(coordinates.ratioForCfi(cfi)), 1e-9)
                 if (run.firstOffset < page.firstOffset) continue // 重复表头不重计章节原文。
                 assertEquals(ordinal, pageIndex.pageForCfi(cfi))
                 val range = assertNotNull(index.rangeAt(DocumentPoint(run.domPath, run.domStart), DocumentPoint(run.domPath, run.domEnd)))

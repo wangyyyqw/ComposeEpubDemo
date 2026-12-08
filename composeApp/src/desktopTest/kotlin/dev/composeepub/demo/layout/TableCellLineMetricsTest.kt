@@ -47,14 +47,14 @@ class TableCellLineMetricsTest {
     }
 
     @Test
-    fun `分隔字体盒不改变UTF16来源和真实CFI命中`() {
+    fun `分隔字体盒保留UTF16锚点与真实DOM的CFI命中`() {
         val (chapter, page) = page(
             "前<ruby>𠮷<rt style='display:block'>😀中</rt>後" +
                 "<rp style='display:block'>[</rp>尾<rt>note</rt></ruby>末",
             "td{font:20px monospace;line-height:40px}rt,rtc{font-size:10px}",
         )
-        assertEquals("前𠮷😀中後[尾末", page.sourceText)
-        assertEquals(10, page.endOffset)
+        assertEquals("前𠮷\n😀中\n後\n[\n尾末", page.sourceText)
+        assertEquals(14, page.endOffset)
         val cfi = ChapterCfiIndex(chapter)
         for (line in page.tableLines) for (run in line.sourceRuns) {
             val bounds = page.boundsForRange(run.firstOffset, run.endOffset)
@@ -64,9 +64,9 @@ class TableCellLineMetricsTest {
             assertTrue(bounds.all { it.intersect(line.rect) == it })
         }
         val separators = page.tableLines.flatMap { it.sourceMarkers }.filter { it.domPath == null }
-        assertEquals(listOf(3, 6, 7, 8), separators.map { it.firstOffset })
+        assertEquals(listOf(3, 7, 9, 11), separators.map { it.firstOffset })
         separators.forEach {
-            assertEquals(it.firstOffset, it.endOffset)
+            assertEquals(it.firstOffset + 1, it.endOffset)
             assertTrue(page.boundsForRange(it.firstOffset, it.endOffset).isEmpty())
         }
     }
