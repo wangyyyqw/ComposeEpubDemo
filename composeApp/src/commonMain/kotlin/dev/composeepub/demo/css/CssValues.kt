@@ -8,7 +8,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
-    Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
+    Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
@@ -39,6 +39,22 @@ internal enum class CssProperty(val inherited: Boolean = false) {
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
+
+sealed interface CssQuotes {
+    data object Auto : CssQuotes
+    data object None : CssQuotes
+    data class Pairs(val pairs: List<CssQuotePair>) : CssQuotes
+}
+
+data class CssQuotePair(val open: String, val close: String)
+internal data class CssQuotesValue(val quotes: CssQuotes?)
+
+internal fun cssQuotePairAt(quotes: CssQuotes, depth: Int): CssQuotePair = when (quotes) {
+    CssQuotes.Auto -> if (depth == 0) CssQuotePair("\u201C", "\u201D") else CssQuotePair("\u2018", "\u2019")
+    CssQuotes.None -> CssQuotePair("", "")
+    is CssQuotes.Pairs -> quotes.pairs.getOrNull(depth.coerceAtLeast(0))
+        ?: quotes.pairs.lastOrNull() ?: CssQuotePair("", "")
+}
 
 /** 非法值作为真实赢家保留，到计算期回父值，不能恢复低优先级声明。 */
 internal data class CssTextJustifyValue(val mode: CssTextJustify?)
@@ -780,9 +796,12 @@ internal data class CssMeasure(val value: Float, val unit: CssUnit, val calculat
 internal sealed interface CssContentPart {
     data class Text(val text: String) : CssContentPart
     data class Attribute(val name: String) : CssContentPart
+    data class Quote(val token: CssQuoteToken) : CssContentPart
     /** 语法有效但尚无显示消费者的 token 仍参与级联，不能复活被覆盖的文字。 */
     data object OpaqueContent : CssContentPart
 }
+
+internal enum class CssQuoteToken { Open, Close, NoOpen, NoClose }
 
 private val MEASURE = Regex("([+-]?(?:[0-9]*\\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?)([a-z%]*)")
 private val ABSOLUTE_UNITS = mapOf("px" to 1f, "in" to 96f, "pt" to 96f / 72f, "pc" to 16f,
@@ -881,13 +900,34 @@ internal fun cssContent(value: String): List<CssContentPart>? = buildList {
                     if (!opaqueCounterContent(cursor, plural = true)) return null
                     add(CssContentPart.OpaqueContent)
                 }
-                "open-quote", "close-quote", "no-open-quote", "no-close-quote" -> add(CssContentPart.OpaqueContent)
+                "open-quote" -> add(CssContentPart.Quote(CssQuoteToken.Open))
+                "close-quote" -> add(CssContentPart.Quote(CssQuoteToken.Close))
+                "no-open-quote" -> add(CssContentPart.Quote(CssQuoteToken.NoOpen))
+                "no-close-quote" -> add(CssContentPart.Quote(CssQuoteToken.NoClose))
                 else -> return null
             }
         }
         cursor.skipSpace()
     }
 }.takeIf { it.isNotEmpty() }
+
+internal fun cssQuotes(value: String, checkCancellation: () -> Unit = {}): CssQuotes? {
+    val cursor = CssCursor(value, checkCancellation)
+    cursor.skipSpace()
+    val keyword = cursor.remainder.cssTrim().lowercase()
+    if (keyword == "auto") return CssQuotes.Auto
+    if (keyword == "none") return CssQuotes.None
+
+    val strings = mutableListOf<String>()
+    while (cursor.next != null) {
+        checkCancellation()
+        val open = cursor.string() ?: return null
+        strings += open
+        if (!cursor.skipSpace() && cursor.next != null) return null
+    }
+    if (strings.isEmpty() || strings.size % 2 != 0) return null
+    return CssQuotes.Pairs(strings.chunked(2) { CssQuotePair(it[0], it[1]) })
+}
 
 private fun opaqueCounterContent(cursor: CssCursor, plural: Boolean): Boolean {
     val arguments = cursor.group('(', ')')?.cssSplit(",") ?: return false
