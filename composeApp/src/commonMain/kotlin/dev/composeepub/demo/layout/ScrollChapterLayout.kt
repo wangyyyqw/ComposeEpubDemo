@@ -128,7 +128,7 @@ private fun ReaderPage.scrollGeometryExtent(): Float {
         lines.maxOfOrNull(::lineBottom) ?: 0f,
         tableLines.maxOfOrNull(::lineBottom) ?: 0f,
         images.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
-        borders.maxOfOrNull { bottom(it.rect, it.paintGroupId) } ?: 0f,
+        borders.maxOfOrNull { bottom(it.scrollRect ?: it.rect, it.paintGroupId) } ?: 0f,
         rubies.maxOfOrNull {
             bottom(Rect(it.origin, Size(it.layout.size.width.toFloat(), it.layout.size.height.toFloat())), lines.getOrNull(it.lineIndex)?.paintGroupId)
         } ?: 0f,
@@ -160,15 +160,22 @@ private fun ReaderPage.copyForScroll(
         images = images.map { image -> image.copy(
             rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
         ) },
-        backgrounds = backgrounds.map { it.copy(rect = it.rect.translate(shift)) },
+        backgrounds = backgrounds.map { it.copy(
+            rect = (it.scrollRect ?: it.rect).translate(shift), scrollRect = it.scrollRect?.translate(shift),
+        ) },
         textSlices = textSlices.map { it.translatedForScroll(shift) },
-        borders = borders.map { it.copy(rect = it.rect.translate(shift)) },
+        borders = borders.map { it.copy(
+            rect = (it.scrollRect ?: it.rect).translate(shift), scrollRect = it.scrollRect?.translate(shift),
+        ) },
         authorPageBackground = authorPageBackground,
         authorPageGradient = authorPageGradient,
         authorPageBackgroundImage = authorPageBackgroundImage,
         rubies = rubies.map { it.copy(origin = it.origin + shift) },
         tableLines = tableLines.map { it.translatedForScroll(shift, 0f) },
-        paintGroups = paintGroups.map { it.copy(borderBox = it.borderBox.translate(shift), contentClip = it.contentClip?.translate(shift)) },
+        paintGroups = paintGroups.map { it.copy(
+            borderBox = (it.scrollRect ?: it.borderBox).translate(shift), scrollRect = it.scrollRect?.translate(shift),
+            contentClip = it.contentClip?.translate(shift),
+        ) },
         authorPageOpacity = authorPageOpacity,
         galleries = galleries.map { it.copy(rect = it.rect.translate(shift)) },
         flowExtent = extent,

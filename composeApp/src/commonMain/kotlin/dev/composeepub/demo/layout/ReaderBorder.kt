@@ -29,6 +29,8 @@ internal data class ReaderBorder(
     val borderImage: ReaderBorderImage? = null,
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
+    /** 正式滚动的自然装饰片；分页绘制仍使用 [rect]。 */
+    val scrollRect: Rect? = null,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
