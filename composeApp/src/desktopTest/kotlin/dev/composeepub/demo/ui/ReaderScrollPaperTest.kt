@@ -90,8 +90,11 @@ class ReaderScrollPaperTest {
                 kotlin.math.abs(actual.offset - expected.offset) < 1f, "必须实际触发列表边界钳制")
             assertNull(reader.scrollRestorePosition, "被钳制也必须结束恢复")
             assertEquals(target, reader.readingCfi)
+            // 与会话同样从正式分页页构建一次，已紧凑的滚动载荷不能再次恢复接缝。
             val visible = ChapterScrollIndex(book.loadChapter(actual.chapterIndex), ScrollChapterLayout.fromPages(
-                actual.chapterIndex, reader.scrollPages.filter { it.chapterIndex == actual.chapterIndex }.map { it.segment.content },
+                actual.chapterIndex, reader.scrollPages.filter { it.chapterIndex == actual.chapterIndex }.map {
+                    assertNotNull(reader.pageAt(PageTarget(it.chapterIndex, it.pageIndex)))
+                },
             )).cfiAt(actual.pageIndex, actual.offset)
             assertEquals(assertNotNull(visible), reader.currentCfi)
             assertNotEquals(target, reader.currentCfi, "可见首行必须服从真实列表钳制后的视口")
