@@ -228,7 +228,7 @@ internal class ReaderSession(
         }
     }
 
-    val currentPage: ReaderPage? get() = if (positionReady && scope.coroutineContext[Job]?.isActive != false) {
+    val currentPage: ReaderPage? get() = if (positionReady) {
         pages(chapterIndex)?.getOrNull(pageIndex)
     } else null
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
