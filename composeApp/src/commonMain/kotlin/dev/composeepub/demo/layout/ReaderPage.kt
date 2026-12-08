@@ -174,6 +174,11 @@ data class ReaderLine internal constructor(
     /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
     internal val textBottomTrim: Float = 0f,
     internal val listMarker: ReaderListMarker? = null,
+    /** 仅绘制载荷；尾字形没有新增原文、CFI 或可选择码元。 */
+    internal val hyphenTail: ReaderLineTail? = null,
+    internal val paintHyphenTail: Boolean = true,
+    /** 仅等长 SHY 测量替换行的原显示片段；不含附加尾字形，也不代替原文坐标。 */
+    internal val originalDisplayText: String? = null,
 ) {
     /** 封页前绑定所属竖排拆列片；列框和来源保留，裁剪只约束该片的绘制。 */
     internal var verticalFragment: ReaderVerticalFragment? = null
@@ -183,6 +188,8 @@ data class ReaderLine internal constructor(
         verticalFragment = fragment
     }
 }
+
+internal data class ReaderLineTail(val layout: TextLayoutResult, val advance: Float, val offsetX: Float = 0f)
 
 /** 同一拆列片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
 internal data class ReaderVerticalFragment(val firstOffset: Int, val endOffset: Int, val clip: Rect)
@@ -397,7 +404,8 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
         for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
         for (line in lines) {
             if (line.paintGroupId == groupId &&
-                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() || line.listMarker != null)
+                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
+                    line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail)
             ) add(ReaderPaintStep.Line(line))
         }
         for (ruby in page.rubies) {
@@ -495,6 +503,10 @@ private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderP
     val clip = line.verticalFragment?.clip.takeIf { clipVertical }
     val content: DrawScope.() -> Unit = {
         drawReaderTextEmphasis(listOf(line), paint)
+        if (line.writingMode == CssWritingMode.HorizontalTb && line.paintHyphenTail) line.hyphenTail?.let { tail ->
+            drawText(paint?.layoutFor(tail.layout) ?: tail.layout,
+                topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top))
+        }
         for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
         for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint)
     }

@@ -209,6 +209,11 @@ internal class CssStyleComputer(
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
             textTransform = textTransform(),
+            hyphens = when (val value = cascade.winner(Hyphens)?.value) {
+                CssKeyword.Initial -> CssHyphens.Manual
+                is CssHyphensValue -> value.mode ?: inherited.hyphens
+                else -> inherited.hyphens
+            },
             textJustify = textJustify(),
             textAlignLast = textAlignLast(hasParent),
             hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),

@@ -46,7 +46,15 @@ internal class CjkJustification(
     ): MeasuredLine {
         val line = measured.line
         val input = line.textLayout.layoutInput
-        val text = input.text.subSequence(line.layoutStart, line.layoutEnd)
+        val measuredText = input.text.subSequence(line.layoutStart, line.layoutEnd)
+        // 冻结对齐与行绘制消费原显示串；SHY 与测量副本 ZWSP 的 gap 合同不同。
+        val text = line.originalDisplayText?.let { original -> AnnotatedString.Builder(original).apply {
+            measuredText.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
+            measuredText.paragraphStyles.forEach { addStyle(it.item, it.start, it.end) }
+            measuredText.getStringAnnotations(0, measuredText.length).forEach {
+                addStringAnnotation(it.tag, it.item, it.start, it.end)
+            }
+        }.toAnnotatedString() } ?: measuredText
         val placeholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
             .map { AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart) }
         val singleInput = input.copyForJustification(placeholders)
@@ -55,7 +63,8 @@ internal class CjkJustification(
         val indent = if (measured.flowStart == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
             css.textIndentLength.resolve(width)
         } else 0f
-        val slack = width - indent - naturalWidth
+        val tailWidth = line.hyphenTail?.advance ?: 0f
+        val slack = width - indent - naturalWidth - tailWidth
         val gaps = if (stretch) cjkJustifyGapOffsets(text.text, css.textJustify, checkCancellation).filter { offset ->
             val boundary = line.layoutStart + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
@@ -72,7 +81,10 @@ internal class CjkJustification(
             else -> 0f
         }
         val origin = Offset(indent + slack * fraction - bounds.left, line.baseline - layout.firstBaseline)
-        val final = line.withLayout(layout, origin, checkCancellation)
+        // 冻结显式 justify 拉正文，但尾字形仍画在自然 line.width 的末端。
+        val final = line.withLayout(layout, origin, checkCancellation).copy(
+            hyphenTail = line.hyphenTail?.copy(offsetX = naturalWidth),
+        )
         val imageOffsets = paragraph.images.filter {
             it.layoutOffset in line.layoutStart until line.layoutEnd &&
                 line.textLayout.placeholderRects[input.placeholders.indexOfFirst { slot -> slot.start == it.layoutOffset }] != null
@@ -157,7 +169,8 @@ private fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, chec
     val start = layoutStart
     val bounds = layout.justifyBounds(checkCancellation)
     return copy(
-        rect = rect.copy(left = bounds.left + origin.x, right = bounds.right + origin.x),
+        rect = rect.copy(left = bounds.left + origin.x,
+            right = bounds.right + origin.x + (hyphenTail?.advance ?: 0f)),
         layoutStart = 0, layoutEnd = layoutEnd - start, textLayout = layout, layoutOrigin = origin,
         sourceRuns = sourceRuns.map { run ->
             checkCancellation()

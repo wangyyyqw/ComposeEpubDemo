@@ -96,6 +96,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "border-image-source" to BorderImage, "-webkit-filter" to Filter,
     "-webkit-backdrop-filter" to WebkitBackdropFilter,
     "-webkit-line-break" to LineBreak, "duokan-line-break" to LineBreak,
+    "-epub-hyphens" to Hyphens, "-webkit-hyphens" to Hyphens,
 )
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -161,6 +162,10 @@ private fun expandPlainDeclaration(
         }
         if (longhand == TextTransform) {
             val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextTransform(lower)
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
+        if (longhand == Hyphens) {
+            val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssHyphens(lower)
             return listOf(CssDeclaration(longhand, parsed, important))
         }
         if (longhand == TabSize) {
