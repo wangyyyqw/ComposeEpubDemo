@@ -202,6 +202,10 @@ internal class CssStyleComputer(
             fontSize = fontSize,
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
+            fontVariantCaps = fontVariantCaps(),
+            fontKerning = fontKerning(),
+            fontStretch = fontStretch(),
+            fontSizeAdjust = fontSizeAdjust(),
             lineHeight = lineHeight?.resolve(fontSize),
             fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
             letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize),
@@ -426,6 +430,30 @@ internal class CssStyleComputer(
             measure.unit == CssUnit.Number -> CssLineHeight(measure.value, proportional = true)
             else -> measure.length(fontSize, rootFont).resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
         }
+    }
+
+    private fun fontVariantCaps(): CssFontVariantCaps = when (val value = cascade.winner(FontVariantCaps)?.value) {
+        is CssFontVariantCapsValue -> value.mode ?: inherited.fontVariantCaps
+        CssKeyword.Initial -> CssFontVariantCaps.Normal
+        else -> if (cascade.winner(FontVariantCaps).inherits(FontVariantCaps)) inherited.fontVariantCaps else CssFontVariantCaps.Normal
+    }
+
+    private fun fontKerning(): CssFontKerning = when (val value = cascade.winner(FontKerning)?.value) {
+        is CssFontKerningValue -> value.mode ?: inherited.fontKerning
+        CssKeyword.Initial -> CssFontKerning.Auto
+        else -> if (cascade.winner(FontKerning).inherits(FontKerning)) inherited.fontKerning else CssFontKerning.Auto
+    }
+
+    private fun fontStretch(): Float = when (val value = cascade.winner(FontStretch)?.value) {
+        is CssFontStretchValue -> value.percent ?: inherited.fontStretch
+        CssKeyword.Initial -> 100f
+        else -> if (cascade.winner(FontStretch).inherits(FontStretch)) inherited.fontStretch else 100f
+    }
+
+    private fun fontSizeAdjust(): Float? = when (val value = cascade.winner(FontSizeAdjust)?.value) {
+        is CssFontSizeAdjustValue -> if (value.valid) value.ratio else inherited.fontSizeAdjust
+        CssKeyword.Initial -> null
+        else -> if (cascade.winner(FontSizeAdjust).inherits(FontSizeAdjust)) inherited.fontSizeAdjust else null
     }
 
     private fun initialLetter(): Int? {

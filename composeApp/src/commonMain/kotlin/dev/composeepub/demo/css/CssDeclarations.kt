@@ -97,6 +97,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "-webkit-backdrop-filter" to WebkitBackdropFilter,
     "-webkit-line-break" to LineBreak, "duokan-line-break" to LineBreak,
     "-epub-hyphens" to Hyphens, "-webkit-hyphens" to Hyphens,
+    "font-variant" to FontVariantCaps,
 )
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -113,7 +114,7 @@ private val BOXES = mapOf(
     "padding-inline" to listOf(PaddingInlineStart, PaddingInlineEnd),
 )
 
-private val FONT = listOf(FontStyle, FontWeight, FontSize, LineHeight, FontFamily)
+private val FONT = listOf(FontStyle, FontWeight, FontVariantCaps, FontStretch, FontSizeAdjust, FontSize, LineHeight, FontFamily)
 private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor)
 private val EMPHASIS = listOf(TextEmphasisStyle, TextEmphasisColor)
 
@@ -321,6 +322,10 @@ private fun parseLonghand(
     FontSize -> cssFontSize(lower)
     FontWeight -> cssFontWeight(lower)
     FontStyle -> cssItalic(lower)
+    FontVariantCaps -> cssFontVariantCaps(lower)
+    FontKerning -> cssFontKerning(lower)
+    FontStretch -> cssFontStretch(lower)
+    FontSizeAdjust -> cssFontSizeAdjust(lower)
     LineHeight -> parseLineHeight(lower)
     FontFamily -> cssFontFamilies(value)
     LetterSpacing, WordSpacing -> parseSpacing(lower)
@@ -504,7 +509,13 @@ private fun parseBox(properties: List<CssProperty>, value: String): List<Any>? {
     return properties.zip(sides).map { (property, token) -> parseBoxLength(property, token) ?: return null }
 }
 
-private data class FontPrefix(val size: CssMeasure, val italic: Boolean, val weight: Any)
+private data class FontPrefix(
+    val size: CssMeasure,
+    val italic: Boolean,
+    val weight: Any,
+    val caps: Any,
+    val stretch: Any,
+)
 
 private fun parseFont(value: String): List<Any>? {
     val cursor = CssCursor(value)
@@ -516,19 +527,25 @@ private fun parseFont(value: String): List<Any>? {
         parseLineHeight(cursor.readTo(CSS_SPACE).lowercase()) ?: return null
     } else CssKeyword.Normal
     val families = cssFontFamilies(cursor.remainder.cssTrim()) ?: return null
-    return listOf(prefix.italic, prefix.weight, prefix.size, lineHeight, families)
+    return listOf(prefix.italic, prefix.weight, prefix.caps, prefix.stretch,
+        CssFontSizeAdjustValue(null), prefix.size, lineHeight, families)
 }
 
 private fun readFontPrefix(cursor: CssCursor): FontPrefix? {
     var italic: Boolean? = null
     var weight: Any? = null
+    var caps: Any? = null
+    var stretch: Any? = null
     while (cursor.next != null) {
         val token = cursor.readTo(CSS_SPACE + "/").lowercase()
         val size = cssFontSize(token)
-        if (size != null) return FontPrefix(size, italic ?: false, weight ?: 400)
+        if (size != null) return FontPrefix(size, italic ?: false, weight ?: 400,
+            caps ?: cssFontVariantCaps("normal"), stretch ?: cssFontStretch("normal"))
         when {
             token == "normal" -> Unit
             italic == null && token in listOf("italic", "oblique") -> italic = true
+            caps == null && cssFontVariantCaps(token).mode != null -> caps = cssFontVariantCaps(token)
+            stretch == null && cssFontStretch(token).percent != null -> stretch = cssFontStretch(token)
             weight == null -> weight = cssFontWeight(token) ?: return null
             else -> return null
         }
