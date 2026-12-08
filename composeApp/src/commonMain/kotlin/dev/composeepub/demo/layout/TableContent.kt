@@ -59,28 +59,41 @@ internal class TableCellContentBuilder(
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
         visitChildren(cell, cell.style, cell.style.backgroundColor, 0, box, cell.style)
         flush()
-        if (cellSource) for (index in 0 until paragraphs.lastIndex) {
+        if (cellSource) includeCellSeparators()
+        return TableCellContent(cell, paragraphs.toList(), startOffset, offset)
+    }
+
+    /** 格内分隔占章节锚点码元，不生成 DOM 来源、字形或独立 CFI。 */
+    private fun includeCellSeparators() {
+        var shift = 0
+        for (index in paragraphs.indices) {
+            checkCancellation()
             val block = paragraphs[index]
             val paragraph = block.paragraph
-            if (paragraph.text.text.endsWith('\n')) continue
-            val next = paragraphs[index + 1].style
-            val boundaryStyle = span(next, next.backgroundColor)
+            val separator = index < paragraphs.lastIndex && !paragraph.text.text.endsWith('\n')
+            val next = if (separator) paragraphs[index + 1].style else null
+            val boundaryStyle = next?.let { span(it, it.backgroundColor) }
             val boundary = AnnotatedString.Builder().apply {
                 append("\n")
-                addStyle(boundaryStyle.span, 0, 1)
+                boundaryStyle?.let { addStyle(it.span, 0, 1) }
             }.toAnnotatedString()
-            val end = paragraph.firstOffset + paragraph.sourceText.length
+            val end = paragraph.firstOffset + shift + paragraph.sourceText.length
             paragraphs[index] = block.copy(paragraph = paragraph.copy(
-                text = paragraph.text + boundary,
-                sourceMarkers = paragraph.sourceMarkers + ReaderSourceMarker(
-                    ReaderSourceMarkerKind.HardBreak, paragraph.text.length, end, end, null,
-                ),
-                styles = paragraph.styles + AnnotatedString.Range(
-                    boundaryStyle, paragraph.text.length, paragraph.text.length + 1,
-                ),
+                text = if (separator) paragraph.text + boundary else paragraph.text,
+                firstOffset = paragraph.firstOffset + shift,
+                sourceText = paragraph.sourceText + if (separator) "\n" else "",
+                sourceRuns = paragraph.sourceRuns.map { it.copy(firstOffset = it.firstOffset + shift, endOffset = it.endOffset + shift) },
+                sourceMarkers = paragraph.sourceMarkers.map { it.copy(firstOffset = it.firstOffset + shift, endOffset = it.endOffset + shift) } +
+                    if (separator) listOf(ReaderSourceMarker(ReaderSourceMarkerKind.HardBreak, paragraph.text.length, end, end + 1, null)) else emptyList(),
+                images = paragraph.images.map { it.copy(anchorOffset = it.anchorOffset + shift) },
+                boxes = paragraph.boxes.map { it.copy(anchorOffset = it.anchorOffset + shift) },
+                styles = paragraph.styles + if (boundaryStyle != null) listOf(
+                    AnnotatedString.Range(boundaryStyle, paragraph.text.length, paragraph.text.length + 1),
+                ) else emptyList(),
             ))
+            if (separator) shift++
         }
-        return TableCellContent(cell, paragraphs.toList(), startOffset, offset)
+        offset += shift
     }
 
     private fun visitChildren(
@@ -194,7 +207,7 @@ internal class TableCellContentBuilder(
         offset += paragraph.sourceText.length
     }
 
-    /** 格内 trim 保留 DOM 码元；段间换行只进入布局，不消耗章内作者原文。 */
+    /** 格内 trim 保留真实 DOM 码元；段间锚点分隔在全部片段收口后统一加入。 */
     private fun cellParagraph(paragraph: InlineParagraph): InlineParagraph? {
         if (!cellSource) return paragraph
         val text = paragraph.text.text
@@ -317,16 +330,17 @@ private fun TableCellContent.measureBlock(index: Int, width: Float, layout: Para
 /** 桌面 TLR 将尾换行报成独立空行；格内分段把该边界附回上一真实行，不增加流高。 */
 private fun List<MeasuredLine>.closeCellBreak(paragraph: InlineParagraph): List<MeasuredLine> {
     val marker = paragraph.sourceMarkers.lastOrNull()?.takeIf {
-        it.kind == ReaderSourceMarkerKind.HardBreak && it.domPath == null && it.firstOffset == it.endOffset
+        it.kind == ReaderSourceMarkerKind.HardBreak && it.domPath == null
     } ?: return this
     if (size < 2 || last().line.layoutStart != marker.layoutOffset) return this
     val previous = this[lastIndex - 1]
     val boundary = last()
     return dropLast(2) + previous.copy(
         line = previous.line.copy(
-            layoutEnd = boundary.line.layoutEnd, hardBreak = true,
+            layoutEnd = boundary.line.layoutEnd, hardBreak = true, endOffset = boundary.line.endOffset,
             sourceMarkers = previous.line.sourceMarkers + boundary.line.sourceMarkers,
         ),
+        sourceText = previous.sourceText + boundary.sourceText,
         flowEnd = boundary.flowEnd,
     )
 }
