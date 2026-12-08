@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.prepareFootnotePopupWithCancellation
 import dev.composeepub.demo.epub.EpubBook
@@ -100,7 +101,18 @@ class ReaderDirectGeneratedFootnoteTest {
     ))
 
     @Test
-    fun `普通伪元素的有效未支持content赢家不复活旧文字而无效声明仍丢弃`() = withEpubBook(entries(cases[4])) { book ->
+    fun `脚注quote tokens使用自定义auto none继承和深度零`() = checkCase(8, listOf(
+        Expected("[21]", "《MIXED》"),
+        Expected("[22]", "“MIXED”"),
+        Expected("[23]", "MIXED"),
+        Expected("[24]", "〈MIXED〉"),
+        Expected("[25]", "MIXED"),
+        Expected("[26]", "「MIXED」"),
+        Expected("[27]", null),
+    ))
+
+    @Test
+    fun `普通伪元素counter和URL仍拒绝而quote可生成`() = withEpubBook(entries(cases[4])) { book ->
         fun generated(node: StyledElement): List<String> = node.children.filterIsInstance<StyledElement>().flatMap {
             if (it.source != StyledElementSource.Document) listOf(it.tag) else generated(it)
         }
@@ -110,6 +122,48 @@ class ReaderDirectGeneratedFootnoteTest {
         withEpubBook(entries(invalid)) { other ->
             assertEquals(listOf("::after"), generated(prepareChapterStyles(other.loadChapter(0)).root))
         }
+        val quote = Case("<p><a class='note' reader_footer_note='MiXeD'>[1]</a></p>",
+            ".note::after{content:open-quote attr(reader_footer_note) close-quote;quotes:'《' '》'}")
+        withEpubBook(entries(quote)) { other ->
+            assertEquals(listOf("::after"), generated(prepareChapterStyles(other.loadChapter(0)).root))
+            val chapter = other.loadChapter(0)
+            val popup = prepareFootnotePopupWithCancellation(chapter, chapter.links.single().sourcePath,
+                null, other::readResource) {}
+            assertEquals("《MiXeD》", readerGeneratedFootnoteDisplayText(popup, "MiXeD") {})
+        }
+    }
+
+    @Test
+    fun `普通q与嵌套q及自身伪元素按冻结quoteDepth生成`() = withEpubBook(entries(cases[9])) { book ->
+        val chapter = book.loadChapter(0)
+        val styled = prepareChapterStyles(chapter).root
+        val generated = mutableMapOf<String, MutableList<Pair<String, String>>>()
+        fun collect(node: StyledElement) {
+            for (child in node.children.filterIsInstance<StyledElement>()) {
+                if (child.source != StyledElementSource.Document) {
+                    generated.getOrPut(node.attributes["id"].orEmpty(), ::mutableListOf) +=
+                        child.tag to child.children.filterIsInstance<StyledText>().single().text
+                }
+                else collect(child)
+            }
+        }
+        collect(styled)
+        assertEquals(mapOf(
+            "outer" to setOf("::before" to "A", "::after" to "Z"),
+            "inner" to setOf("::before" to "b", "::after" to "y"),
+            "deep" to setOf("::before" to "b", "::after" to "y"),
+            "" to setOf("::before" to "b", "::after" to "y"),
+        ), generated.mapValues { it.value.toSet() })
+        fun authoredText(node: StyledElement): String = buildString {
+            for (child in node.children) when (child) {
+                is StyledText -> append(child.text)
+                is StyledElement -> if (child.source == StyledElementSource.Document) append(authoredText(child))
+            }
+        }
+        fun findQ(node: StyledElement): StyledElement? = if (node.tag == "q") node else
+            node.children.filterIsInstance<StyledElement>().firstNotNullOfOrNull(::findQ)
+        val q = assertNotNull(findQ(styled))
+        assertEquals("outerinnerdeeptext", authoredText(q).filterNot(Char::isWhitespace))
     }
 
     @Test
@@ -248,7 +302,9 @@ class ReaderDirectGeneratedFootnoteTest {
             Case("<p><a class=\"note\" reader_footer_note=\"MiXeD\">[10]</a></p>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.note::after{content:\"earlier \" attr(reader_footer_note);text-transform:uppercase}.note::after{content:\"image \" attr(reader_footer_note) url(note.png)}"),
             Case("<section class=\"host\"><p><b class=\"marker\">M</b><a class=\"note\" reader_footer_note=\"MiXeD\">[11]</a></p></section><section><p><b class=\"marker\">M</b><a class=\"note\" reader_footer_note=\"MiXeD\">[12]</a></p></section>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.note::after{content:\"base \" attr(reader_footer_note)}.host:hover > p:hover > .marker + .note:hover::after{content:\"hover \" attr(reader_footer_note);text-transform:uppercase}.marker:hover + .note::after{content:\"WRONG sibling \" attr(reader_footer_note)}.host:hover .note::before{content:\"WRONG before\"}"),
             Case("<p><a class=\"normal\" reader_footer_note=\"MiXeD\" data-extra=\"  heLLo&#9;  wORLD&#10;  x&#12; Y  \">[13]</a> <a class=\"nowrap\" reader_footer_note=\"MiXeD\" data-extra=\"  heLLo&#9;  wORLD&#10;  x&#12; Y  \">[14]</a> <a class=\"pre\" reader_footer_note=\"MiXeD\" data-extra=\"  heLLo&#9;  wORLD&#10;  x&#12; Y  \">[15]</a> <a class=\"prewrap\" reader_footer_note=\"MiXeD\" data-extra=\"  heLLo&#9;  wORLD&#10;  x&#12; Y  \">[16]</a> <a class=\"preline\" reader_footer_note=\"MiXeD\" data-extra=\"  heLLo&#9;  wORLD&#10;  x&#12; Y  \">[17]</a> </p>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.normal::after{content:\"  MiXeD \" attr(data-extra) \"  \";white-space:normal;text-transform:capitalize}.nowrap::after{content:\"  MiXeD \" attr(data-extra) \"  \";white-space:nowrap;text-transform:capitalize}.pre::after{content:\"  MiXeD \" attr(data-extra) \"  \";white-space:pre;text-transform:capitalize}.prewrap::after{content:\"  MiXeD \" attr(data-extra) \"  \";white-space:pre-wrap;text-transform:capitalize}.preline::after{content:\"  MiXeD \" attr(data-extra) \"  \";white-space:pre-line;text-transform:capitalize}"),
-            Case("<p><a class=\"quotes\" reader_footer_note=\"MiXeD\">[18]</a><a class=\"counter\" reader_footer_note=\"MiXeD\">[19]</a><a class=\"imgonly\" reader_footer_note=\"note.png\">[20]</a></p>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.quotes::after{content:open-quote attr(reader_footer_note) close-quote;quotes:\"《\" \"》\";text-transform:uppercase}.counter::after{content:counter(note) \": \" attr(reader_footer_note);text-transform:uppercase}.imgonly::after{content:\"image\"}")
+            Case("<p><a class=\"quotes\" reader_footer_note=\"MiXeD\">[18]</a><a class=\"counter\" reader_footer_note=\"MiXeD\">[19]</a><a class=\"imgonly\" reader_footer_note=\"note.png\">[20]</a></p>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.quotes::after{content:open-quote attr(reader_footer_note) close-quote;quotes:\"《\" \"》\";text-transform:uppercase}.counter::after{content:counter(note) \": \" attr(reader_footer_note);text-transform:uppercase}.imgonly::after{content:\"image\"}"),
+            Case("<p><a class=\"quotes\" reader_footer_note=\"MiXeD\">[21]</a><a class=\"auto\" reader_footer_note=\"MiXeD\">[22]</a><a class=\"none\" reader_footer_note=\"MiXeD\">[23]</a><span class=\"inherited\"><a class=\"inherit\" reader_footer_note=\"MiXeD\">[24]</a></span><a class=\"no-op\" reader_footer_note=\"MiXeD\">[25]</a><a class=\"winner\" reader_footer_note=\"MiXeD\">[26]</a><a class=\"blocked\" reader_footer_note=\"MiXeD\">[27]</a></p>", "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:24px}.quotes::after{content:open-quote attr(reader_footer_note) close-quote;quotes:'《' '》';text-transform:uppercase}.auto::after{content:open-quote attr(reader_footer_note) close-quote;text-transform:uppercase}.none::after{content:open-quote attr(reader_footer_note) close-quote;quotes:none;text-transform:uppercase}.inherited{quotes:'〈' '〉'}.inherit::after{content:open-quote attr(reader_footer_note) close-quote;text-transform:uppercase}.no-op::after{content:no-open-quote attr(reader_footer_note) no-close-quote;text-transform:uppercase}.winner::after{content:'old ' attr(reader_footer_note);text-transform:uppercase}.winner::after{content:open-quote attr(reader_footer_note) close-quote;quotes:'「' '」';text-transform:uppercase}.winner::after{content:bogus}.blocked::after{content:'old ' attr(reader_footer_note)}.blocked::after{content:open-quote counter(note) attr(reader_footer_note) close-quote;quotes:'《' '》'}"),
+            Case("<q id=\"outer\">outer <q id=\"inner\">inner <q id=\"deep\">deep <span class=\"leaf\">text</span></q></q></q>", "q#outer{quotes:'A' 'Z' 'a' 'z'}q#inner{quotes:'B' 'Y' 'b' 'y'}q#outer::before{content:open-quote}q#outer::after{content:close-quote}q#inner::before{content:open-quote}q#inner::after{content:close-quote}q#deep::before{content:open-quote}q#deep::after{content:close-quote}.leaf::before{content:open-quote}.leaf::after{content:close-quote}")
         )
     }
 }

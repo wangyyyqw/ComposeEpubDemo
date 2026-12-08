@@ -52,6 +52,7 @@ data class CssStyle(
     /** 冻结排版在段落根应用整串显示转换，来源字符和行内跨度保持原文。 */
     val textTransform: CssTextTransform = CssTextTransform.None,
     val hyphens: CssHyphens = CssHyphens.Manual,
+    internal val quotes: CssQuotes = CssQuotes.Auto,
     val direction: CssDirection = CssDirection.Ltr,
     val whiteSpace: CssWhiteSpace = CssWhiteSpace.Normal,
     val tabSize: Int = 8,

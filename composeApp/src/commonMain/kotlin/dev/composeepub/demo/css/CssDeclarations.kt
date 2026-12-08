@@ -151,6 +151,10 @@ private fun expandPlainDeclaration(
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
     if (longhand != null) {
+        if (longhand == Quotes) {
+            val parsed = keyword ?: CssQuotesValue(cssQuotes(value))
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         // 冻结 text-justify 的 revert 是非法赢家，回父计算值，不回 UA。
         if (longhand == TextJustify) {
             val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextJustify(lower)

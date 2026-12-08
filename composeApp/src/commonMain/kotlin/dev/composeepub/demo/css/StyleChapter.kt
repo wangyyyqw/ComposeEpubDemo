@@ -452,12 +452,21 @@ private class ChapterStyler(
         style: CssStyle,
     ): StyledElement? {
         checkCancellation()
+        val resolvesPopupQuotes = source == StyledElementSource.After && popupContext?.element === context.element
+        val quoteDepth = if (resolvesPopupQuotes) 0 else quoteAncestorDepth(context)
         val text = buildString {
             for (part in content) {
                 checkCancellation()
                 append(when (part) {
                     is CssContentPart.Text -> part.text
                     is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
+                    is CssContentPart.Quote -> {
+                        when (part.token) {
+                            CssQuoteToken.Open -> cssQuotePairAt(style.quotes, quoteDepth).open
+                            CssQuoteToken.Close -> cssQuotePairAt(style.quotes, quoteDepth).close
+                            CssQuoteToken.NoOpen, CssQuoteToken.NoClose -> ""
+                        }
+                    }
                     CssContentPart.OpaqueContent -> return null
                 })
             }
@@ -465,6 +474,17 @@ private class ChapterStyler(
         checkCancellation()
         val tag = if (source == StyledElementSource.Before) "::before" else "::after"
         return StyledElement(tag, emptyMap(), style, listOf(StyledText(text)), source = source)
+    }
+
+    private fun quoteAncestorDepth(context: CssElementContext): Int {
+        var depth = 0
+        var ancestor = context.parent
+        while (ancestor != null) {
+            checkCancellation()
+            if (ancestor.tag == "q") depth++
+            ancestor = ancestor.parent
+        }
+        return depth
     }
 
     private class ReaderStyleEntry(val computed: ComputedCss, val cascade: CssCascade) {

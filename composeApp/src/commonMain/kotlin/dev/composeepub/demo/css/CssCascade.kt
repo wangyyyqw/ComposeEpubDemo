@@ -214,6 +214,11 @@ internal class CssStyleComputer(
                 is CssHyphensValue -> value.mode ?: inherited.hyphens
                 else -> inherited.hyphens
             },
+            quotes = when (val value = cascade.winner(Quotes)?.value) {
+                CssKeyword.Initial -> CssQuotes.Auto
+                is CssQuotesValue -> value.quotes ?: inherited.quotes
+                else -> if (cascade.winner(Quotes).inherits(Quotes)) inherited.quotes else CssQuotes.Auto
+            },
             textJustify = textJustify(),
             textAlignLast = textAlignLast(hasParent),
             hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
