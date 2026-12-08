@@ -7,7 +7,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
-    LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true),
+    LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
@@ -42,6 +42,17 @@ internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, 
 /** 非法值作为真实赢家保留，到计算期回父值，不能恢复低优先级声明。 */
 internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
+internal data class CssTextTransformValue(val mode: CssTextTransform?)
+
+enum class CssTextTransform { None, Uppercase, Lowercase, Capitalize }
+
+internal fun cssTextTransform(value: String): CssTextTransformValue = CssTextTransformValue(when (value.trim().lowercase()) {
+    "none" -> CssTextTransform.None
+    "uppercase" -> CssTextTransform.Uppercase
+    "lowercase" -> CssTextTransform.Lowercase
+    "capitalize" -> CssTextTransform.Capitalize
+    else -> null
+})
 
 internal fun cssTextJustify(value: String): CssTextJustifyValue = CssTextJustifyValue(when (value.trim().lowercase()) {
     "auto", "normal" -> CssTextJustify.Auto

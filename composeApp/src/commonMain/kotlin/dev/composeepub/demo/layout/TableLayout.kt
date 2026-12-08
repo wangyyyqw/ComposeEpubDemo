@@ -230,7 +230,8 @@ internal class TableLayout(
         var maximum = 0f
         for (paragraph in content.paragraphs) {
             checkCancellation()
-            val widths = paragraphs.intrinsicWidths(paragraph.paragraph, paragraph.style)
+            val widths = paragraphs.intrinsicWidths(paragraph.paragraph,
+                paragraph.style.copy(textTransform = content.cell.style.textTransform))
             minimum = max(minimum, widths.minimum)
             maximum = max(maximum, widths.maximum)
         }

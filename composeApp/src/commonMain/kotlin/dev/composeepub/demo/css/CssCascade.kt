@@ -206,6 +206,7 @@ internal class CssStyleComputer(
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
+            textTransform = textTransform(),
             textJustify = textJustify(),
             textAlignLast = textAlignLast(hasParent),
             hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
@@ -285,6 +286,12 @@ internal class CssStyleComputer(
         CssKeyword.Initial -> CssTextJustify.Auto
         is CssTextJustifyValue -> value.mode ?: inherited.textJustify
         else -> inherited.textJustify
+    }
+
+    private fun textTransform(): CssTextTransform = when (val value = cascade.winner(TextTransform)?.value) {
+        CssKeyword.Initial -> CssTextTransform.None
+        is CssTextTransformValue -> value.mode ?: inherited.textTransform
+        else -> inherited.textTransform
     }
 
     private fun textAlignLast(hasParent: Boolean): CssTextAlign? = when (val value = cascade.winner(TextAlignLast)?.value) {
