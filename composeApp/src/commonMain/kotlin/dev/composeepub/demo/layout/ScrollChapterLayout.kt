@@ -78,7 +78,7 @@ internal class ScrollChapterLayout(
 }
 
 private fun ReaderPage.hasScrollContent(): Boolean =
-    lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
+    (flowExtent.isFinite() && flowExtent > 0f) || lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
         backgrounds.isNotEmpty() || borders.isNotEmpty() || rubies.isNotEmpty() ||
         paintGroups.isNotEmpty() || galleries.isNotEmpty() || sourceText.isNotEmpty() ||
         firstCfi != null || endCfi != null
