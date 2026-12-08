@@ -68,10 +68,17 @@ class ReaderPage internal constructor(
 ) {
     private var boxGeometry: List<ReaderInlineBox> = emptyList()
     val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
+    private var tableFlow: List<ReaderTableFlowLine> = emptyList()
+    internal val tableFlowLines: List<ReaderTableFlowLine> get() = tableFlow
 
     /** 仅在封页／复制发布前附加几何，保留原有页面构造入口。 */
     internal fun withInlineBoxes(boxes: List<ReaderInlineBox>): ReaderPage = apply { boxGeometry = boxes }
+
+    internal fun withTableFlowLines(lines: List<ReaderTableFlowLine>): ReaderPage = apply { tableFlow = lines }
 }
+
+/** 表格外层的空显示行；只保留实际流终点和顺序，不生成文字、来源或绘制载荷。 */
+internal data class ReaderTableFlowLine(val bottom: Float, val order: Int)
 
 /** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
 internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(
@@ -86,7 +93,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = Read
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-).withInlineBoxes(inlineBoxes)
+).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
 internal data class ReaderGalleryFrame(

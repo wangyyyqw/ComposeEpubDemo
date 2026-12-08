@@ -1292,10 +1292,12 @@ private fun ReaderPage.displayLines(root: EpubElement): List<DisplayLine> = buil
     }
     val tableSources = textSlices.flatMap { it.tableSources }.distinct()
     for (line in tableSources) {
-        // 表格外层显示 layout 为空；caption 是独立文字块，保留自己的显示行。
-        val caption = line.sourceRuns.any { root.hasCaptionAncestor(it.domPath) }
-        add(DisplayLine(line.paintOrder, line.rect.bottom, line.takeIf { caption }))
+        // caption 是独立文字块；格行几何不能代替表格外层空行的真实流终点。
+        if (line.sourceRuns.any { root.hasCaptionAncestor(it.domPath) }) {
+            add(DisplayLine(line.paintOrder, line.rect.bottom, line))
+        }
     }
+    for (line in tableFlowLines) add(DisplayLine(line.order, line.bottom, null))
     val inlineImages = (lines + tableSources).flatMap { it.sourceMarkers }
         .filter { it.kind == ReaderSourceMarkerKind.Image }.mapNotNull { it.domPath }.toSet()
     for (image in images) if (image.domPath !in inlineImages) {
