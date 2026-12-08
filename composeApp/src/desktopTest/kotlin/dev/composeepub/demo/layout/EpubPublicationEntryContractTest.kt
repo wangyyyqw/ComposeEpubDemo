@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
@@ -19,12 +20,14 @@ import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.positionLines
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.paintDisplayBoxPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -109,6 +112,36 @@ class EpubPublicationEntryContractTest {
             assertTrue(pages.flatMap { it.borders }.all { it.clone != special }, suffix)
             assertFlow(chapter, styled, pages, ChapterTextCoordinates(chapter, styled).text +
                 if ("visibility:hidden" in suffix) "隐" else "")
+        }
+    }
+
+    @Test
+    fun `真实空竖排块保留独立正流高页且不伪造文字来源锚点`() {
+        val longText = "横排正文".repeat(80)
+        for ((prefix, text) in listOf(
+            "" to "",
+            "<p style='height:120px'>前</p>" to "前",
+            "<div class='frame'><p>$longText</p></div>" to longText,
+        )) withChapter(prefix + "<div style='writing-mode:vertical-rl;height:5px'></div>",
+            ".frame{border:1px solid red;box-decoration-break:clone}") { chapter, styled ->
+            val pages = publication(chapter, styled)
+            val empty = pages.last()
+            assertEquals(text, pages.dropLast(1).joinToString("") { it.sourceText })
+            assertEquals("", empty.sourceText)
+            assertEquals(text.length to text.length, empty.firstOffset to empty.endOffset)
+            assertEquals(5f, empty.flowExtent)
+            assertTrue(empty.lines.isEmpty() && empty.tableLines.isEmpty() && empty.images.isEmpty())
+            assertTrue(empty.textSlices.isEmpty() && empty.galleries.isEmpty() && empty.inlineBoxes.isEmpty())
+            assertNull(empty.firstCfi)
+            assertNull(empty.endCfi)
+            val index = ChapterPageIndex(chapter, pages)
+            assertNull(index.cfiForPage(pages.lastIndex))
+            assertNull(index.hitTest(pages.lastIndex, Offset(50f, 2f)))
+            assertTrue(empty.boundsForRange(0, text.length + 1).isEmpty())
+            val scroll = ScrollChapterLayout.fromPages(chapter.spineIndex, pages)
+            assertEquals(pages.indices.toList(), scroll.segments.map { it.pageIndex })
+            assertEquals(5f, scroll.segments.last().extent)
+            assertFlow(chapter, styled, pages)
         }
     }
 
@@ -284,7 +317,17 @@ class EpubPublicationEntryContractTest {
         val cfi = ChapterCfiIndex(chapter)
         for ((number, page) in pages.withIndex()) {
             assertEquals(page.sourceText.length, page.endOffset - page.firstOffset)
-            assertEquals(number, index.pageForCfi(assertNotNull(index.cfiForPage(number))))
+            val hasSource = page.positionLines().any { line ->
+                line.sourceRuns.isNotEmpty() || line.sourceMarkers.any { it.domPath != null }
+            } || page.images.any { it.domPath != null } || page.galleries.any { it.frames.isNotEmpty() }
+            if (hasSource) {
+                assertEquals(number, index.pageForCfi(assertNotNull(index.cfiForPage(number))))
+            } else {
+                assertEquals("", page.sourceText)
+                assertNull(page.firstCfi)
+                assertNull(page.endCfi)
+                assertNull(index.cfiForPage(number), "第 $number 页没有真实来源，不生成文字锚点")
+            }
             page.firstCfi?.let { assertNotNull(cfi.resolve(it)) }
             page.endCfi?.let { assertNotNull(cfi.resolve(it)) }
         }
