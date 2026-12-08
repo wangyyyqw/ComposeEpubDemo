@@ -215,6 +215,11 @@ internal class CssStyleComputer(
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
             textTransform = textTransform(),
+            textAutospace = when (val value = cascade.winner(TextAutospace)?.value) {
+                CssKeyword.Initial -> CssTextAutospace.None
+                is CssTextAutospaceValue -> value.mode ?: inherited.textAutospace
+                else -> inherited.textAutospace
+            },
             hyphens = when (val value = cascade.winner(Hyphens)?.value) {
                 CssKeyword.Initial -> CssHyphens.Manual
                 is CssHyphensValue -> value.mode ?: inherited.hyphens

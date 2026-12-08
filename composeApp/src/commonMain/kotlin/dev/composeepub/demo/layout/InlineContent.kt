@@ -55,6 +55,8 @@ internal data class InlineStyle(
     val textCombineUpright: CssTextCombineUpright = CssTextCombineUpright.None,
     val emphasis: ReaderTextEmphasis? = null,
     val wordSpacing: Float = 0f,
+    val autospace: Boolean = false,
+    val autospaceSpacing: Float = 0f,
     val hasAuthoredProseSpacing: Boolean = false,
 )
 
@@ -152,6 +154,9 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private val rubyText: RubyTextBuffer = RubyTextBuffer(),
 ) {
     private val text = StringBuilder()
+    private var previousLayoutStyle: InlineStyle? = null
+    private var previousSourceCharacter = false
+    private val spacingExtras = mutableMapOf<Int, Float>()
     private val sourceText = StringBuilder()
     private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
     private val sourceRuns = mutableListOf<SourceRun>()
@@ -269,6 +274,11 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         closeSpan()
         closePaint()
         val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
+        for ((offset, extra) in spacingExtras) {
+            val base = spans.lastOrNull { offset >= it.start && offset < it.end }?.item?.span ?: SpanStyle()
+            val current = base.letterSpacing.takeIf { it.isSp }?.value ?: 0f
+            builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, offset + 1)
+        }
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
@@ -323,6 +333,13 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         val layoutStyle = if (ch.isWordSeparator() && style.wordSpacing != 0f) style.withWordSpacing() else style
         val index = text.length
+        val previous = text.lastOrNull()
+        val previousStyle = previousLayoutStyle
+        if (previous != null && path != null && previousSourceCharacter &&
+            previousStyle?.autospace == true && autospaceBoundary(previous, ch)) {
+            val amount = previousStyle.autospaceSpacing
+            if (amount != 0f) spacingExtras[index - 1] = (spacingExtras[index - 1] ?: 0f) + amount
+        }
         if (!layoutStyle.sameLayoutStyle(currentStyle)) {
             closeSpan()
             currentStyle = layoutStyle
@@ -334,13 +351,15 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             paintStart = index
         }
         text.append(ch)
+        previousLayoutStyle = layoutStyle
+        previousSourceCharacter = path != null
         inlineBoxBoundary = false
         if (path == null) return
 
-        val previous = sourceRuns.lastOrNull()
-        if (previous != null && previous.canExtend(path, index, start, end)) {
-            previous.layoutEnd++
-            previous.domEnd = end
+        val previousRun = sourceRuns.lastOrNull()
+        if (previousRun != null && previousRun.canExtend(path, index, start, end)) {
+            previousRun.layoutEnd++
+            previousRun.domEnd = end
         } else {
             sourceRuns += SourceRun(index, index + 1, sourceOffset, path, start, end)
         }
@@ -386,7 +405,17 @@ private class RubyCapture(val start: Int)
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
-    emphasis == other.emphasis && wordSpacing == other.wordSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing
+    emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
+    autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing
+
+internal fun autospaceBoundary(left: Char, right: Char): Boolean =
+    left.isAutospaceCjk() && right.isAutospaceLatin() || left.isAutospaceLatin() && right.isAutospaceCjk()
+
+internal fun Char.isAutospaceCjk(): Boolean =
+    code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF || code in 0x3040..0x30FF || code in 0xAC00..0xD7AF
+
+internal fun Char.isAutospaceLatin(): Boolean =
+    code in 0x41..0x5A || code in 0x61..0x7A || code in 0x30..0x39 || code in 0xC0..0x24F
 
 /** 只给可软断行的 Unicode Zs 空白加词距；折叠态空白先规范为 U+0020。 */
 private fun Char.isWordSeparator(): Boolean = this == ' ' || this in WORD_SPACING_SEPARATORS

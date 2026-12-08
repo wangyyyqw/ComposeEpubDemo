@@ -59,7 +59,7 @@ internal class CjkJustification(
         val tailWidth = line.hyphenTail?.advance ?: 0f
         val slack = width - indent - naturalWidth - tailWidth
         val gaps = if (stretch) cjkJustifyGapOffsets(text.text, css.textJustify, checkCancellation).filter { offset ->
-            val start = if (line.originalDisplayText != null) line.originalDisplayStart else line.layoutStart
+            val start = if (line.originalDisplayText != null) line.originalDisplayStart else measured.paragraphStart
             val boundary = start + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
         } else emptyList()
@@ -79,17 +79,25 @@ internal class CjkJustification(
         val final = line.withLayout(layout, origin, checkCancellation).copy(
             hyphenTail = line.hyphenTail?.copy(offsetX = naturalWidth),
         )
+        val paragraphStart = line.originalDisplayStart.takeIf { line.originalDisplayText != null } ?: measured.paragraphStart
+        val paragraphEnd = line.originalDisplayText?.let { paragraphStart + it.length } ?: measured.paragraphEnd
         val imageOffsets = paragraph.images.filter {
-            it.layoutOffset in line.layoutStart until line.layoutEnd &&
-                line.textLayout.placeholderRects[input.placeholders.indexOfFirst { slot -> slot.start == it.layoutOffset }] != null
-        }.map { it.layoutOffset }
+            it.layoutOffset in paragraphStart until paragraphEnd
+        }.mapNotNull { image ->
+            val offset = line.layoutStart + image.layoutOffset - paragraphStart
+            offset.takeIf {
+                val index = input.placeholders.indexOfFirst { slot -> slot.start == offset }
+                index >= 0 && line.textLayout.placeholderRects[index] != null
+            }
+        }
         return measured.copy(line = final,
             images = measured.images.mapIndexed { index, image ->
                 val dx = placeholderShift(input, layout, line, imageOffsets[index])
                 image.copy(rect = image.rect.translate(dx, 0f), drawRect = image.drawRect?.translate(dx, 0f))
             },
             boxes = measured.boxes.map { box ->
-                box.copy(rect = box.rect.translate(placeholderShift(input, layout, line, box.box.layoutOffset), 0f))
+                val offset = line.layoutStart + box.box.layoutOffset - paragraphStart
+                box.copy(rect = box.rect.translate(placeholderShift(input, layout, line, offset), 0f))
             })
     }
 

@@ -38,28 +38,30 @@ internal class HorizontalRubyLayout(
         if (paragraph.rubies.isEmpty() || writingMode != CssWritingMode.HorizontalTb) return final
         return final.mapIndexed { index, measured ->
             checkCancellation()
-            val host = original[index].line
+            val hostMeasured = original[index]
+            val host = hostMeasured.line
             val rubies = paragraph.rubies.filter {
                 checkCancellation()
-                it.start >= host.layoutStart && it.start < host.layoutEnd
+                it.start >= hostMeasured.paragraphStart && it.start < hostMeasured.paragraphEnd
             }
-                .mapNotNull { place(it, paragraph, host, measured.line, measuredMap) }
+                .mapNotNull { place(it, paragraph, host, measured.line,
+                    hostMeasured.paragraphStart, hostMeasured.paragraphEnd, measuredMap) }
             measured.copy(rubies = rubies)
         }
     }
 
     private fun place(ruby: InlineRuby, paragraph: InlineParagraph, host: ReaderLine, final: ReaderLine,
-        measuredMap: Utf16TextMap?): MeasuredRuby? {
+        hostStart: Int, hostEnd: Int, measuredMap: Utf16TextMap?): MeasuredRuby? {
         checkCancellation()
-        val end = minOf(ruby.end, host.layoutEnd - if (host.hardBreak) 1 else 0)
+        val end = minOf(ruby.end, hostEnd - if (host.hardBreak) 1 else 0)
         if (end <= ruby.start) return null
         // 行度量仍读计划坐标；只有已还原为原显示片段的最终宿主才在这里映射一次。
         val from = if (final.originalDisplayText != null) {
             (measuredMap?.sourceAt(ruby.start) ?: ruby.start) - final.originalDisplayStart
-        } else final.layoutStart + ruby.start - host.layoutStart
+        } else final.layoutStart + ruby.start - hostStart
         val until = if (final.originalDisplayText != null) {
             (measuredMap?.sourceAt(end) ?: end) - final.originalDisplayStart
-        } else final.layoutStart + end - host.layoutStart
+        } else final.layoutStart + end - hostStart
         if (until <= from) return null
         val extents = metrics.contentExtents(ruby.start, end, paragraph.styles) ?: return null
         checkCancellation()

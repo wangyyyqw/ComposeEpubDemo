@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
+import dev.composeepub.demo.css.CssTextAutospace
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
@@ -65,6 +66,10 @@ internal class ParagraphLayout(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
             readerPaintBackground(blockBackground, background), css.hasExplicitTextColor,
         )
+        // Flutter Spectacular 仅在水平、LTR 段落的正式测量路径启用自动字距；
+        // 竖排与 RTL 保持原有字形和断行，避免把水平间距投影到独立列布局。
+        val autospaceEnabled = css.textAutospace == CssTextAutospace.Normal &&
+            css.writingMode == CssWritingMode.HorizontalTb && css.direction == CssDirection.Ltr
         return InlineStyle(
             css.toSpanStyle(background, family(css)), css.lineHeight,
             css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
@@ -74,6 +79,8 @@ internal class ParagraphLayout(
             textCombineUpright = css.textCombineUpright,
             emphasis = emphasis(css, paint, family(css)),
             wordSpacing = css.wordSpacing,
+            autospace = autospaceEnabled,
+            autospaceSpacing = if (autospaceEnabled) css.fontSize * .125f else 0f,
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
         )
     }
@@ -235,7 +242,7 @@ internal class ParagraphLayout(
         val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan)
         val original = center(measured, css, box)
         checkCancellation()
-        val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input) } else original
+        val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
         val justified = justification.apply(restored, css, box.width, alignedParagraph)
         checkCancellation()
@@ -255,7 +262,7 @@ internal class ParagraphLayout(
             checkCancellation()
             val line = measured.line
             val rect = line.textLayout.lineRect(
-                index, line.layoutOrigin.x, checkCancellation,
+                if (line.textLayout.lineCount == 1) 0 else index, line.layoutOrigin.x, checkCancellation,
                 trimWhitespace = css.whiteSpace == CssWhiteSpace.Normal, usePlaceholders = true,
             ).let { it.copy(right = it.right + (line.hyphenTail?.advance ?: 0f)) }
             val indent = if (index == 0 && wrapping) {
@@ -486,11 +493,84 @@ internal class ParagraphLayout(
                     hyphenTail = tail.copy(offsetX = line.rect.width),
                 ))
             }
+        }.map { measured ->
+            if (measured.line.originalDisplayText != null) measured
+            else retractWrappedAutospace(measured, prepared, measured.line.layoutStart, measured.line.layoutEnd,
+                css.alignmentFraction(css.direction == CssDirection.Rtl))
         } to metrics
     }
 
+    /** Flutter 只将自动间距应用于同一行的相邻字符；被软换行拆开的边界不能留字距。 */
+    private fun retractWrappedAutospace(
+        measured: MeasuredLine,
+        paragraph: InlineParagraph,
+        start: Int,
+        end: Int,
+        alignmentFraction: Float,
+        displayText: AnnotatedString = measured.line.textLayout.layoutInput.text.subSequence(start, end),
+    ): MeasuredLine {
+        if (end <= start || end >= paragraph.text.length) return measured
+        val previousOffset = end - 1
+        val left = paragraph.text.text[previousOffset]
+        val right = paragraph.text.text[end]
+        if (!autospaceBoundary(left, right)) return measured
+        if (paragraph.sourceRuns.none { previousOffset in it.layoutStart until it.layoutEnd } ||
+            paragraph.sourceRuns.none { end in it.layoutStart until it.layoutEnd }) return measured
+        val inlineStyle = paragraph.styles.lastOrNull { previousOffset in it.start until it.end }?.item ?: return measured
+        if (!inlineStyle.autospace || inlineStyle.autospaceSpacing <= 0f) return measured
+
+        val line = measured.line
+        val localOffset = line.layoutStart + previousOffset - start
+        if (localOffset !in 0 until displayText.length) return measured
+        val adjusted = AnnotatedString.Builder(displayText).apply {
+            addStyle(SpanStyle(letterSpacing = inlineStyle.span.letterSpacing), localOffset, localOffset + 1)
+        }.toAnnotatedString()
+        val input = line.textLayout.layoutInput
+        val linePlaceholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
+        val placeholders = linePlaceholders.map {
+            AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart)
+        }
+        val layout = justification.measureLine(adjusted, input.copy(
+            text = adjusted,
+            placeholders = placeholders,
+            constraints = Constraints(maxWidth = Constraints.Infinity, maxHeight = Constraints.Infinity),
+        ))
+        val bounds = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
+        val delta = line.rect.width - (line.hyphenTail?.advance ?: 0f) - bounds.width
+        val origin = Offset(line.rect.left + delta * alignmentFraction - bounds.left, line.baseline - layout.firstBaseline)
+        val corrected = line.withLayout(layout, origin, checkCancellation).copy(
+            originalDisplayText = line.originalDisplayText?.let { adjusted },
+            originalDisplayStart = if (line.originalDisplayText == null) line.originalDisplayStart else start,
+            hyphenTail = line.hyphenTail?.copy(offsetX = bounds.width),
+        )
+        val placeholderDelta = { paragraphOffset: Int ->
+            val oldOffset = line.layoutStart + paragraphOffset - start
+            val oldIndex = input.placeholders.indexOfFirst { it.start == oldOffset }
+            val newIndex = placeholders.indexOfFirst { it.start == oldOffset - line.layoutStart }
+            if (oldIndex < 0 || newIndex < 0) null else {
+                val oldRect = line.textLayout.placeholderRects[oldIndex]
+                val newRect = layout.placeholderRects[newIndex]
+                if (oldRect == null || newRect == null) null else newRect.left - oldRect.left
+            }
+        }
+        val imageDeltas = paragraph.images.asSequence()
+            .filter { it.layoutOffset in start until end }
+            .map { placeholderDelta(it.layoutOffset) }
+            .filterNotNull()
+            .toList()
+        return measured.copy(
+            line = corrected,
+            images = measured.images.mapIndexed { index, image ->
+                image.copy(rect = image.rect.translate(imageDeltas.getOrElse(index) { 0f }, 0f))
+            },
+            boxes = measured.boxes.map { box ->
+                box.copy(rect = box.rect.translate(placeholderDelta(box.box.layoutOffset) ?: 0f, 0f))
+            },
+        )
+    }
+
     /** 原生计划只决定断点；冻结 _result.text 与最终横排行绘制使用带原注解的真实显示片段。 */
-    private fun restoreDisplay(measured: MeasuredLine, paragraph: InlineParagraph): MeasuredLine {
+    private fun restoreDisplay(measured: MeasuredLine, paragraph: InlineParagraph, css: CssStyle): MeasuredLine {
         val line = measured.line
         val text = line.originalDisplayText ?: return measured
         val start = line.originalDisplayStart
@@ -509,7 +589,8 @@ internal class ParagraphLayout(
                 range.item.emphasis?.takeIf { from < until }?.let { AnnotatedString.Range(it, from - start, until - start) }
             },
         )
-        return measured.copy(line = final)
+        return retractWrappedAutospace(measured.copy(line = final), paragraph, start, end,
+            css.alignmentFraction(css.direction == CssDirection.Rtl), text)
     }
 
     private fun hyphenTail(css: CssStyle): ReaderLineTail {
@@ -634,7 +715,10 @@ internal data class MeasuredLine(
     val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
     val rubies: List<MeasuredRuby> = emptyList(),
     val boxes: List<MeasuredInlineBox> = emptyList(),
-    /** 原段布局边界，最终 TLR 切片归零后仍供续片推进与首字下沉消费。 */
+    /** 原段布局边界，最终 TLR 切片归零后仍供字符样式、注音和占位查找。 */
+    val paragraphStart: Int = line.layoutStart,
+    val paragraphEnd: Int = line.layoutEnd,
+    /** 原文来源边界，可能因显示文本映射与 paragraphStart/end 不同。 */
     val flowStart: Int = line.layoutStart,
     val flowEnd: Int = line.layoutEnd,
 )
@@ -722,6 +806,8 @@ private class LineSources(
         }
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box,
             boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) },
+            paragraphStart = start,
+            paragraphEnd = end,
             flowStart = paragraph.layoutMap?.sourceAt(start) ?: start,
             flowEnd = paragraph.layoutMap?.sourceAt(end) ?: end)
     }

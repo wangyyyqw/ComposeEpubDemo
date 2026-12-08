@@ -10,7 +10,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     FontVariantCaps(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
-    WritingMode(true), Visibility(true), WordSpacing(true),
+    WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
@@ -62,6 +62,7 @@ internal fun cssQuotePairAt(quotes: CssQuotes, depth: Int): CssQuotePair = when 
 internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
 internal data class CssTextTransformValue(val mode: CssTextTransform?)
+internal data class CssTextAutospaceValue(val mode: CssTextAutospace?)
 internal data class CssHyphensValue(val mode: CssHyphens?)
 internal data class CssTabSizeValue(val size: Int?)
 internal data class CssWordBreakValue(val mode: CssWordBreak?)
@@ -161,6 +162,16 @@ internal fun cssTabSize(value: String): CssTabSizeValue {
 private val TAB_SIZE_EM = Regex("[\\d.]+em")
 
 enum class CssTextTransform { None, Uppercase, Lowercase, Capitalize }
+
+/** Explicit CJK/Latin spacing toggle. Unspecified books retain authored spacing. */
+enum class CssTextAutospace { None, Normal }
+
+internal fun cssTextAutospace(value: String): CssTextAutospaceValue =
+    CssTextAutospaceValue(when (value.trim().lowercase()) {
+        "normal", "ideograph-alpha" -> CssTextAutospace.Normal
+        "none", "no-autospace" -> CssTextAutospace.None
+        else -> null
+    })
 
 enum class CssHyphens { None, Manual, Auto }
 

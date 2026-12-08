@@ -336,6 +336,7 @@ private fun parseLonghand(
     TextJustify -> cssTextJustify(lower)
     TextAlignLast -> CssTextAlignLastValue(cssTextAlign(lower))
     TextTransform -> cssTextTransform(lower)
+    TextAutospace -> cssTextAutospace(lower)
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     Position -> cssPosition(lower)

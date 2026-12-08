@@ -108,7 +108,7 @@ class ReaderDirectGeneratedFootnoteTest {
         Expected("[24]", "〈MIXED〉"),
         Expected("[25]", "MIXED"),
         Expected("[26]", "「MIXED」"),
-        Expected("[27]", null),
+        Expected("[27]", "《0MiXeD》"),
     ))
 
     @Test

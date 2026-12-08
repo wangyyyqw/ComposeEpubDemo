@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssWhiteSpace
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +12,26 @@ import kotlin.test.assertTrue
 class InlineContentTest {
     private val style = InlineStyle(SpanStyle())
     private val image = ResolvedImage("EPUB/signal.png", null, Size(18f, 12f))
+
+    @Test
+    fun `显式自动间距叠加在左侧字距且不改原文来源`() {
+        val autospaceStyle = style.copy(
+            span = SpanStyle(letterSpacing = 1.5.sp),
+            autospace = true,
+            autospaceSpacing = 2.25f,
+        )
+        val paragraph = InlineContent(0).apply {
+            addText("中", autospaceStyle, CssWhiteSpace.Normal, listOf(0))
+            addText("A", autospaceStyle, CssWhiteSpace.Normal, listOf(1))
+            addText("中", autospaceStyle, CssWhiteSpace.Normal, listOf(2))
+        }.finish()
+
+        assertEquals("中A中", paragraph.sourceText)
+        assertEquals("中A中", paragraph.text.text)
+        assertEquals(listOf(0 to 1, 1 to 2, 2 to 3), paragraph.sourceRuns.map { it.layoutStart to it.layoutEnd })
+        assertEquals(3.75f, paragraph.text.spanStyles.single { it.start == 0 && it.end == 1 }.item.letterSpacing.value)
+        assertEquals(3.75f, paragraph.text.spanStyles.single { it.start == 1 && it.end == 2 }.item.letterSpacing.value)
+    }
 
     @Test
     fun `空原子盒两侧空格保持独立来源而盒内尾空白不泄漏`() {
