@@ -46,7 +46,7 @@ class VerticalReaderSessionTest {
                         val original = awaitChapter(reader)
                         assertTrue(original.size > 4)
                         reader.commit(PageTarget(0, 3))
-                        val anchor = assertNotNull(reader.currentCfi)
+                        val anchor = assertNotNull(reader.readingCfi)
                         val percent = assertNotNull(reader.readingPercent)
                         val saved = positions.toList()
                         for ((viewport, style) in listOf(
@@ -59,7 +59,7 @@ class VerticalReaderSessionTest {
                             assertSame(pages[mapped], reader.currentPage)
                             assertTrue(assertNotNull(reader.currentPage).lines.any { it.writingMode == writingMode })
                             assertTrue(reader.isCfiOnCurrentPage(anchor))
-                            assertEquals(anchor, reader.currentCfi)
+                            assertEquals(anchor, reader.readingCfi)
                             assertEquals(percent, reader.readingPercent)
                             assertEquals(saved, positions)
                             if (viewport == initial.first && style == initial.second) {

@@ -46,6 +46,27 @@ import kotlin.test.assertTrue
 /** 真实 Picker、书库原子文件和 Session 分页链路，不替换控制器的生产存储接口。 */
 class ReaderBookmarkControllerTest {
     @Test
+    fun `页内导航后新增书签保存可见页首且不改写逻辑导航锚点`() = withBookmarkPicker { fixture ->
+        val entry = fixture.importBook("visible")
+        val reader = fixture.open(entry)
+        val controller = assertNotNull(fixture.picker.bookmarks)
+        val visible = assertNotNull(reader.currentCfi)
+        val target = fixture.point(entry, 0, 5)
+        assertTrue(visible != target)
+
+        reader.navigate(ReaderNavigationTarget.Cfi(target))
+        awaitBookmarks { reader.navigationState == ReaderNavigationState.Idle }
+        assertEquals(target, reader.readingCfi)
+        controller.toggleCurrentPage()
+        awaitBookmarks { !controller.busy }
+
+        assertEquals(visible, controller.bookmarks.single().cfi, "实际落盘书签应使用可见页首而非页内导航目标")
+        assertEquals(controller.bookmarks, fixture.library.bookmarks(entry.id))
+        assertEquals(target, reader.readingCfi)
+        assertEquals(visible, reader.currentCfi)
+    }
+
+    @Test
     fun `Picker绑定单书生命周期重复点击去重关书重建后可取消`() = withBookmarkPicker { fixture ->
         val entry = fixture.importBook("first")
         val reader = fixture.open(entry, layout = false)

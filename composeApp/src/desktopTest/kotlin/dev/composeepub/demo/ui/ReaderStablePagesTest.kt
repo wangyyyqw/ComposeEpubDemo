@@ -68,7 +68,7 @@ class ReaderStablePagesTest {
         assertTrue(f.positions.isEmpty())
         f.gate.release.countDown()
         awaitComplete(f.reader)
-        val anchor = assertNotNull(f.reader.currentCfi)
+        val anchor = assertNotNull(f.reader.readingCfi)
         assertEquals(laterCfi(f.book), anchor)
         assertEquals(listOf(anchor), f.positions)
         // 零尺寸视口模拟窗口暂不可见；旧任务先完全归还 lease，再重建同一原文位置。
@@ -78,11 +78,12 @@ class ReaderStablePagesTest {
         f.reader.setViewport(IntSize(160, 60), f.measurer)
         f.awaitGate()
         assertNull(f.reader.currentPage)
-        assertEquals(anchor, f.reader.currentCfi)
+        assertNull(f.reader.currentCfi)
+        assertEquals(anchor, f.reader.readingCfi)
         assertEquals(listOf(anchor), f.positions)
         f.gate.release.countDown()
         awaitComplete(f.reader)
-        assertEquals(anchor, f.reader.currentCfi)
+        assertEquals(anchor, f.reader.readingCfi)
         assertEquals(listOf(anchor), f.positions)
     }
 
@@ -109,7 +110,7 @@ class ReaderStablePagesTest {
         assertEquals(listOf(anchor), f.positions)
         f.reader.navigate(ReaderNavigationTarget.Cfi(laterCfi(f.book)))
         awaitCondition { f.reader.navigationState !is ReaderNavigationState.Loading }
-        assertEquals(laterCfi(f.book), f.reader.currentCfi)
+        assertEquals(laterCfi(f.book), f.reader.readingCfi)
     }
 
     @Test

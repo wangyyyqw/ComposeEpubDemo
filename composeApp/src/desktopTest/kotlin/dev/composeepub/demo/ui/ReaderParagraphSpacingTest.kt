@@ -73,7 +73,7 @@ class ReaderParagraphSpacingTest {
                 reader.setViewport(IntSize(300, 100), measurer, preferences.readerStyle())
                 awaitChapter(reader)
                 reader.commit(PageTarget(0, 2))
-                val anchor = assertNotNull(reader.currentCfi)
+                val anchor = assertNotNull(reader.readingCfi)
                 val percent = assertNotNull(reader.readingPercent)
                 val saved = positions.toList()
                 val firstCount = chapterPages(reader).size
@@ -83,7 +83,7 @@ class ReaderParagraphSpacingTest {
                     val pages = chapterPages(reader)
                     val index = ChapterPageIndex(book.loadChapter(0), pages)
                     assertSame(page, pages[assertNotNull(index.pageForCfi(anchor))])
-                    assertEquals(anchor, reader.currentCfi)
+                    assertEquals(anchor, reader.readingCfi)
                     assertEquals(percent, reader.readingPercent)
                     assertEquals(saved, positions)
                     if (spacing == 40f) assertTrue(pages.size > firstCount)

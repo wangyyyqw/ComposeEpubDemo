@@ -134,14 +134,14 @@ class EpubMeasuredContentSessionTest {
                 assertEquals(original.joinToString("") { it.sourceText }, newest.joinToString("") { it.sourceText })
                 assertEquals(cfi, image.cfi)
                 assertNotNull(ChapterCfiIndex(book.loadChapter(0)).resolve(cfi))
-                assertEquals(cfi, reader.currentCfi)
+                assertEquals(cfi, reader.readingCfi)
                 assertEquals(saved, positions)
                 release.countDown()
                 withTimeout(5_000) { finished.await() }
                 yield()
                 assertSame(page, reader.currentPage)
                 assertSame(image.bitmap, displayBoxImages(awaitDisplayBoxChapter(reader)).single().bitmap)
-                assertEquals(cfi, reader.currentCfi)
+                assertEquals(cfi, reader.readingCfi)
                 assertEquals(saved, positions)
                 assertEquals(listOf(160, 200), targets.drop(initialTargets))
             }
@@ -158,7 +158,7 @@ class EpubMeasuredContentSessionTest {
             reader.setEpubContentSize(IntSize(100, 100), measurer)
             val original = awaitDisplayBoxChapter(reader)
             reader.commit(PageTarget(0, 2))
-            val anchor = assertNotNull(reader.currentCfi)
+            val anchor = assertNotNull(reader.readingCfi)
             for (size in listOf(IntSize(60, 100), IntSize(200, 250), IntSize(100, 100))) {
                 reader.setEpubContentSize(size, measurer)
                 val pages = awaitDisplayBoxChapter(reader)
@@ -166,7 +166,7 @@ class EpubMeasuredContentSessionTest {
                 assertEquals(original.first().firstOffset, pages.first().firstOffset)
                 assertEquals(original.last().endOffset, pages.last().endOffset)
                 pages.zipWithNext().forEach { (before, after) -> assertEquals(before.endOffset, after.firstOffset) }
-                assertEquals(anchor, reader.currentCfi)
+                assertEquals(anchor, reader.readingCfi)
                 assertTrue(reader.isCfiOnCurrentPage(anchor))
                 assertNotNull(ChapterCfiIndex(book.loadChapter(0)).resolve(anchor))
             }
