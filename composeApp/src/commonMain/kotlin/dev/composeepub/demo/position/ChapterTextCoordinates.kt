@@ -24,7 +24,7 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
     )
     private val cfi = ChapterCfiIndex(chapter)
     private val root = chapter.root
-    /** 独立锚点串保留格内段间分隔；它与分页 sourceText 的偏移通过 DOM/CFI 对接，不能直接互换。 */
+    /** 独立锚点串保留格内段间分隔，通过 DOM／CFI 对接分页来源。 */
     val text: String = data.text
     private val runs = data.runs
     private val elements = data.elements
