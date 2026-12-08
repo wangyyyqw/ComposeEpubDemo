@@ -189,6 +189,20 @@ private class VerticalColumnLayout(
             }
             y += piece.advance
         }
+        measured.line.hyphenTail?.let { tail ->
+            // 冻结列长用根 U+2010 advance，正式画布却旋转 ASCII '-'；不替真源统一字形。
+            val source = tail.layout.layoutInput.text
+            val builder = AnnotatedString.Builder("-")
+            source.spanStyles.forEach { builder.addStyle(SpanStyle(color = it.item.color), 0, 1) }
+            source.getStringAnnotations(0, source.length).forEach {
+                builder.addStringAnnotation(it.tag, it.item, 0, 1)
+            }
+            val layout = measureText(builder.toAnnotatedString(), defaultStyle)
+            val end = measured.line.layoutEnd
+            val glyph = ReaderVerticalGlyph(end, end, Rect.Zero, layout, Offset.Zero, 90f)
+            glyphs += glyph.inCell(Rect(0f, y, width, y + tail.advance))
+            y += tail.advance
+        }
         val line = measured.line.copy(
             rect = Rect(0f, 0f, width, y), baseline = 0f, layoutOrigin = Offset.Zero,
             writingMode = css.writingMode, verticalGlyphs = glyphs.toList(),

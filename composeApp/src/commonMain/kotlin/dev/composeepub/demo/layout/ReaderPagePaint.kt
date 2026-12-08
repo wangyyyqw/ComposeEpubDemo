@@ -29,6 +29,7 @@ internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalett
             addAll(current.textSlices.map { it.layout to preserveExplicit })
             addAll(current.rubies.map { it.layout to preserveExplicit })
             for (line in current.lines + current.tableLines) {
+                if (line.paintHyphenTail) line.hyphenTail?.let { add(it.layout to preserveExplicit) }
                 addAll(line.verticalGlyphs.map { it.layout to preserveExplicit })
                 addAll(line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout to preserveExplicit } })
                 addAll(line.emphasisRuns.mapNotNull { it.item.mark?.layout?.let { layout -> layout to preserveExplicit } })

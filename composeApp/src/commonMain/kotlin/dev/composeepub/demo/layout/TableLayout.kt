@@ -231,7 +231,7 @@ internal class TableLayout(
         for (paragraph in content.paragraphs) {
             checkCancellation()
             val widths = paragraphs.intrinsicWidths(paragraph.paragraph,
-                paragraph.style.copy(textTransform = content.cell.style.textTransform), table = true)
+                paragraph.style.copy(textTransform = content.cell.style.textTransform, hyphens = content.cell.style.hyphens), table = true)
             minimum = max(minimum, widths.minimum)
             maximum = max(maximum, widths.maximum)
         }

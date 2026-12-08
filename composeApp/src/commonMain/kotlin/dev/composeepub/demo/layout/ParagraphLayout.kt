@@ -237,7 +237,7 @@ internal class ParagraphLayout(
             val rect = line.textLayout.lineRect(
                 index, line.layoutOrigin.x, checkCancellation,
                 trimWhitespace = css.whiteSpace == CssWhiteSpace.Normal, usePlaceholders = true,
-            )
+            ).let { it.copy(right = it.right + (line.hyphenTail?.advance ?: 0f)) }
             val indent = if (index == 0 && wrapping) {
                 css.textIndentLength.resolve(width).coerceIn(-width, maxOf(0f, width - 1f))
             } else 0f
@@ -379,7 +379,9 @@ internal class ParagraphLayout(
             return IntrinsicWidths(maximum, maximum)
         }
         val minimumParagraph = if (table) paragraph else softBreakText(paragraph, css, Float.POSITIVE_INFINITY)
-        val minimumText = minimumParagraph.minContentText(css, table, checkCancellation)
+        val soft = softHyphenPlan(minimumParagraph.text.text, css.hyphens, checkCancellation)
+        val minimumText = minimumParagraph.mappedDisplay(soft.text, null)
+            .minContentText(css, table, checkCancellation, soft.points)
         val minimum = measurer.measure(
             text = projectedText(minimumText.text, css).relativeFontSizes(css.fontSize),
             style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
@@ -418,11 +420,55 @@ internal class ParagraphLayout(
     }
 
     private fun measuredLines(paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null): Pair<List<MeasuredLine>, TextLineMetrics> {
-        val result = layout(paragraph, css, box.width, nativeWidth)
+        // 冻结原始行内盒会关闭断词；后加的间距与文字跨度不属于这个门槛。
+        val plan = if (paragraph.boxes.isEmpty() && paragraph.images.isEmpty()) {
+            softHyphenPlan(paragraph.text.text, css.hyphens, checkCancellation)
+        } else SoftHyphenPlan(paragraph.text.text)
+        val prepared = paragraph.mappedDisplay(plan.text, null)
+        val result = layout(prepared, css, box.width, nativeWidth)
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
-        val metrics = TextLineMetrics(measurer, result, css, box.trimTextEdges, checkCancellation)
-        val sources = LineSources(paragraph, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
-        return sources.lines(result, left).map(::textEdges) to metrics
+        // 只有等长 SHY 副本另取原显示串行度量；仍保留 transform/tab/已插软点。
+        // TextLineMetrics 按新行 start/end 截取同位置文字，不读取此布局的原行索引。
+        val sourceLayout = if (plan.points.isEmpty()) result else layout(paragraph, css, box.width, nativeWidth)
+        val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation)
+        val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
+        val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
+        return sources.lines(result, left).map { measured ->
+            val start = measured.line.layoutStart
+            val end = measured.line.layoutEnd
+            val display = if (plan.points.any { it in start until end }) paragraph.text.text.substring(start, end) else null
+            val edged = textEdges(if (display == null) measured else measured.copy(line = measured.line.copy(originalDisplayText = display)))
+            if (tail == null || !plan.hyphenated(edged.line.layoutEnd)) edged else {
+                val line = edged.line
+                val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
+                edged.copy(line = line.copy(
+                    rect = line.rect.copy(right = line.rect.right + tail.advance).translate(shift, 0f),
+                    layoutOrigin = line.layoutOrigin + Offset(shift, 0f),
+                    hyphenTail = tail.copy(offsetX = line.rect.width),
+                ))
+            }
+        } to metrics
+    }
+
+    private fun hyphenTail(css: CssStyle): ReaderLineTail {
+        checkCancellation()
+        val paint = ReaderPaintStyle(
+            if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
+            readerPaintBackground(null, null), css.hasExplicitTextColor,
+        )
+        val text = AnnotatedString.Builder("\u2010").apply {
+            addStyle(SpanStyle(color = Color(paint.color.toInt())), 0, 1)
+            addReaderPaint(paint, 0, 1)
+        }.toAnnotatedString()
+        val layout = measurer.measure(
+            projectedText(text, css),
+            style = css.toTextStyle(1f, family(css)).copy(textIndent = TextIndent.None,
+                textAlign = TextAlign.Left, textDirection = TextDirection.Ltr),
+            overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
+            layoutDirection = LayoutDirection.Ltr, skipCache = true,
+        )
+        checkCancellation()
+        return ReaderLineTail(layout, layout.lineRect(0, 0f, checkCancellation).width)
     }
 
     /** 页尾按关闭首尾行高扩展后的整行总高裁边，不能把自然光标下沿当成总高。 */

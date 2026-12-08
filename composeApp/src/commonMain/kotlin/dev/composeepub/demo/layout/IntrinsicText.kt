@@ -9,11 +9,16 @@ import dev.composeepub.demo.css.CssWordBreak
 internal data class IntrinsicText(val text: AnnotatedString, val images: List<InlineImage>, val boxes: List<InlineBox>)
 
 /** 表格保留独立 rune 近似；通用内在宽按字簇与冻结额外断点准备测量副本。 */
-internal fun InlineParagraph.minContentText(css: CssStyle, table: Boolean, checkCancellation: () -> Unit): IntrinsicText {
-    return if (table) tableMinContentText(css, checkCancellation) else intrinsicBreakText(css, checkCancellation)
+internal fun InlineParagraph.minContentText(
+    css: CssStyle, table: Boolean, checkCancellation: () -> Unit, hyphenPoints: Set<Int> = emptySet(),
+): IntrinsicText {
+    return if (table) tableMinContentText(css, checkCancellation, hyphenPoints)
+    else intrinsicBreakText(css, checkCancellation, hyphenPoints)
 }
 
-private fun InlineParagraph.tableMinContentText(css: CssStyle, checkCancellation: () -> Unit): IntrinsicText {
+private fun InlineParagraph.tableMinContentText(
+    css: CssStyle, checkCancellation: () -> Unit, hyphenPoints: Set<Int>,
+): IntrinsicText {
     val source = text.text
     val builder = IntrinsicTextBuilder(this, checkCancellation)
     val anywhere = css.wordBreak == CssWordBreak.BreakAll || css.overflowWrap == CssOverflowWrap.Anywhere
@@ -25,6 +30,12 @@ private fun InlineParagraph.tableMinContentText(css: CssStyle, checkCancellation
         val code = if (end - offset == 2) {
             0x10000 + ((source[offset].code - 0xD800) shl 10) + source[offset + 1].code - 0xDC00
         } else source[offset].code
+        if (offset in hyphenPoints) {
+            builder.hyphen(offset, end)
+            previousAtomic = false
+            offset = end
+            continue
+        }
         val space = code == 0x20 || code == 0x09 || code == 0x0A || code == 0x0D
         val atomic = anywhere || code.isTableIntrinsicCjk() || code == 0xFFFC
         builder.append(offset, end, space || previousAtomic || atomic, space)
@@ -34,7 +45,9 @@ private fun InlineParagraph.tableMinContentText(css: CssStyle, checkCancellation
     return builder.build()
 }
 
-private fun InlineParagraph.intrinsicBreakText(css: CssStyle, checkCancellation: () -> Unit): IntrinsicText {
+private fun InlineParagraph.intrinsicBreakText(
+    css: CssStyle, checkCancellation: () -> Unit, hyphenPoints: Set<Int>,
+): IntrinsicText {
     val source = text.text
     val builder = IntrinsicTextBuilder(this, checkCancellation)
     val anywhere = css.wordBreak == CssWordBreak.BreakAll || css.overflowWrap == CssOverflowWrap.Anywhere ||
@@ -44,6 +57,11 @@ private fun InlineParagraph.intrinsicBreakText(css: CssStyle, checkCancellation:
     for ((start, end) in boundaries.zipWithNext()) {
         checkCancellation()
         val cluster = source.substring(start, end)
+        if (start in hyphenPoints) {
+            builder.hyphen(start, end)
+            previous = cluster
+            continue
+        }
         val space = cluster.all { it == ' ' || it == '\t' || it == '\n' || it == '\r' }
         val extra = previous.isNotEmpty() && previous.isNotBlank() && !cluster.isBlank() &&
             previous != "\u200B" && cluster != "\u200B" && (anywhere ||
@@ -68,6 +86,12 @@ private class IntrinsicTextBuilder(private val paragraph: InlineParagraph, priva
         val output = measured.length
         if (!space) measured.append(paragraph.text.text, start, end)
         for (index in start..end) offsets[index] = output + if (space) 0 else index - start
+    }
+
+    fun hyphen(start: Int, end: Int) {
+        offsets[start] = measured.length
+        measured.append('\u2010').append('\n')
+        offsets[end] = measured.length
     }
 
     fun build(): IntrinsicText {

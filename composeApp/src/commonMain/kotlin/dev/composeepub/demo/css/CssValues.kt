@@ -8,7 +8,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
-    Direction(true), WhiteSpace(true), TabSize(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
+    Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
@@ -44,6 +44,7 @@ internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, 
 internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
 internal data class CssTextTransformValue(val mode: CssTextTransform?)
+internal data class CssHyphensValue(val mode: CssHyphens?)
 internal data class CssTabSizeValue(val size: Int?)
 internal data class CssWordBreakValue(val mode: CssWordBreak?)
 internal data class CssOverflowWrapValue(val mode: CssOverflowWrap?)
@@ -86,6 +87,15 @@ internal fun cssTabSize(value: String): CssTabSizeValue {
 private val TAB_SIZE_EM = Regex("[\\d.]+em")
 
 enum class CssTextTransform { None, Uppercase, Lowercase, Capitalize }
+
+enum class CssHyphens { None, Manual, Auto }
+
+internal fun cssHyphens(value: String) = CssHyphensValue(when (value.trim().lowercase()) {
+    "none" -> CssHyphens.None
+    "manual" -> CssHyphens.Manual
+    "auto" -> CssHyphens.Auto
+    else -> null
+})
 
 internal fun cssTextTransform(value: String): CssTextTransformValue = CssTextTransformValue(when (value.trim().lowercase()) {
     "none" -> CssTextTransform.None

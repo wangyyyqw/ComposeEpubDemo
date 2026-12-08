@@ -1286,7 +1286,10 @@ internal class PageComposer(
         }
         for (line in cell.lines) {
             checkCancellation()
-            val pageLine = ownedTableLine(line.line.translated(origin))
+            // 冻结横表（含 flex 复用）只计断词尾宽，不补尾字形；caption 仍走普通绘制。
+            val pageLine = ownedTableLine(line.line.translated(origin)).copy(
+                paintHyphenTail = line.line.writingMode != CssWritingMode.HorizontalTb,
+            )
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             line.images.forEach { image ->
                 val rect = image.rect.translate(origin)
