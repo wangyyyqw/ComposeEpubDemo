@@ -95,6 +95,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent,
     "border-image-source" to BorderImage, "-webkit-filter" to Filter,
     "-webkit-backdrop-filter" to WebkitBackdropFilter,
+    "-webkit-line-break" to LineBreak, "duokan-line-break" to LineBreak,
 )
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -164,6 +165,14 @@ private fun expandPlainDeclaration(
         }
         if (longhand == TabSize) {
             return listOf(CssDeclaration(longhand, keyword?.takeUnless { it == CssKeyword.Revert } ?: cssTabSize(lower), important))
+        }
+        if (longhand in setOf(WordBreak, OverflowWrap, WordWrap, LineBreak)) {
+            val parsed = keyword?.takeUnless { it == CssKeyword.Revert } ?: when (longhand) {
+                WordBreak -> cssWordBreak(lower)
+                LineBreak -> cssLineBreak(lower)
+                else -> cssOverflowWrap(lower)
+            }
+            return listOf(CssDeclaration(longhand, parsed, important))
         }
         // 冻结宽高比只接受 inherit/initial/unset，revert 仍作为无效声明丢弃。
         if (longhand == AspectRatio && keyword == CssKeyword.Revert) return emptyList()
@@ -332,6 +341,9 @@ private fun parseLonghand(
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)
     TabSize -> cssTabSize(lower)
+    WordBreak -> cssWordBreak(lower)
+    OverflowWrap, WordWrap -> cssOverflowWrap(lower)
+    LineBreak -> cssLineBreak(lower)
     WritingMode -> cssWritingMode(lower)
     Visibility -> cssVisibility(lower)
     VerticalAlign -> cssVerticalAlign(lower)

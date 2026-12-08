@@ -221,6 +221,21 @@ internal class CssStyleComputer(
                 is CssTabSizeValue -> value.size ?: inherited.tabSize
                 else -> inherited.tabSize
             },
+            wordBreak = when (val value = cascade.winner(WordBreak)?.value) {
+                CssKeyword.Initial -> CssWordBreak.Normal
+                is CssWordBreakValue -> value.mode ?: inherited.wordBreak
+                else -> inherited.wordBreak
+            },
+            overflowWrap = when (val value = (cascade.winner(OverflowWrap) ?: cascade.winner(WordWrap))?.value) {
+                CssKeyword.Initial -> CssOverflowWrap.Normal
+                is CssOverflowWrapValue -> value.mode ?: inherited.overflowWrap
+                else -> inherited.overflowWrap
+            },
+            lineBreak = when (val value = cascade.winner(LineBreak)?.value) {
+                CssKeyword.Initial -> CssLineBreak.Auto
+                is CssLineBreakValue -> value.mode ?: inherited.lineBreak
+                else -> inherited.lineBreak
+            },
             hasLocalDeclarations = cascade.hasLocalDeclarations(),
             margin = insets(isMargin = true),
             padding = insets(isMargin = false),

@@ -39,7 +39,7 @@ class VerticalMinimumColumnLengthTest {
             val box = FlowBox(0f, 32f, 100f, false)
             val vertical = MeasuredVerticalParagraph(source, p.style, box, VerticalParagraphLayout(measurer)) {
                 requests += it
-                layout.measure(source, p.style, box.copy(width = it))
+                source to layout.measure(source, p.style, box.copy(width = it))
             }
             for (room in listOf(0f, 1f, 6f, 47f, 48f, 74f)) vertical.measure(room)
             assertEquals(listOf(48f, 48f, 48f, 48f, 48f, 48f, 74f), requests)
