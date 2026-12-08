@@ -127,18 +127,25 @@ class InlineBlockOpacityScrollTest {
     }
 
     @Test
-    fun `块级旧合同变换滤镜裁剪及固定页仍保留原视口`() {
+    fun `块级绘制效果按真实流高紧凑且固定页保留原视口`() {
         for (effect in listOf("opacity:.8", "opacity:.8;transform:translateY(170px)",
             "opacity:.8;filter:blur(3px)", "opacity:.8;clip-path:inset(1px)")) {
             render("<p style='$effect'>甲A甲</p>") {
+                val actual = this
+                render("<p>甲A甲</p>") { assertSameScroll(this, actual) }
                 assertTrue(pages.single().paintGroups.isNotEmpty())
-                assertEquals(180f, scroll.extent)
+                assertEquals(pages.single().flowExtent, scroll.extent, .5f)
+                assertTrue(scroll.extent < 180f)
                 assertEquals(pages.single().paintGroups, scroll.segments.single().content.paintGroups)
             }
         }
-        render("<p><span class='atom' style='opacity:.5;height:12px'>甲甲甲甲甲<img src='shared.png'/></span></p>") {
+        val clipped = "<p><span class='atom' style='opacity:%s;height:12px'>甲甲甲甲甲<img src='shared.png'/></span></p>"
+        render(clipped.format(".5")) {
+            val actual = this
+            render(clipped.format("1")) { assertSameScroll(this, actual) }
             assertTrue(pages.single().paintGroups.any { it.contentClip != null })
-            assertEquals(180f, scroll.extent)
+            assertEquals(pages.single().flowExtent, scroll.extent, .5f)
+            assertTrue(scroll.extent < 180f)
         }
         render(atom.format(".5"), fixed = true) {
             assertTrue(pages.single().preserveScrollViewport)
