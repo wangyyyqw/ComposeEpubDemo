@@ -88,14 +88,15 @@ class FallbackLineHeightC19Test {
     @Test
     fun `文字原生取整不吞掉基线图片的小数尺寸`() = withPages(
         "A<img src='one.png' style='width:7px;height:50.25px;vertical-align:baseline'/>B", "1.6", image = true,
-    ) { _, pages, measurer ->
+    ) { _, pages, _ ->
         val page = pages.single()
         val line = page.lines.single()
-        val strut = measure(line, measurer, false, true)
-        val descent = strut.getCursorRect(0).bottom - strut.firstBaseline
         assertEquals(50.25f, page.images.single().rect.height, .001f)
-        assertEquals(50.25f + descent, line.rect.height, .001f)
+        // 冻结 Flutter 9da4dc2、固定 SHA 字体的普通公开行：50.25 + 30 - 22.185016632080078。
+        // 完整 A\uFFFCB 行的 height - ascent 包含原生底线，不能用 x 光标下沿替代。
+        assertEquals(58.064983f, line.rect.height, .001f)
         assertEquals(line.baseline - 50.25f, page.images.single().rect.top, .001f)
+        assertEquals("A\uFFFCB", page.sourceText)
     }
 
     private fun assertPublicMetrics(line: ReaderLine, measurer: TextMeasurer, height: Float?) {
