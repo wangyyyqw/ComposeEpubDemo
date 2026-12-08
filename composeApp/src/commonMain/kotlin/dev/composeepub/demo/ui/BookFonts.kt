@@ -133,7 +133,9 @@ private data class RequestedFontFamily(
     val name: String, val domain: FontSourceDomain, val generic: FontFamily?, val implicit: Boolean = false,
 )
 
-private class FontSource(val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, var references: Int = 0)
+private class FontSource(
+    val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?, var references: Int = 0,
+)
 
 internal class BookFonts(
     private val applicationFonts: ApplicationFontSupply? = null,
@@ -176,6 +178,38 @@ internal class BookFonts(
         }
         val sourceBytes: Map<FontSourceKey, Long>
             get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
+
+        /** 在原读取中取得的内容身份与实际解析结果；不重读字体，也不保留原字节。 */
+        val layoutDependency: String
+            get() = buildString {
+                append(sources.size).append(':')
+                for (key in sources.sortedWith(compareBy({ it.domain.name }, { it.path }, { it.weight.weight },
+                    { if (it.style == FontStyle.Normal) 0 else 1 }, { it.variable }))) {
+                    dependencyPart(key.domain.name)
+                    dependencyPart(key.path)
+                    append(key.weight.weight).append(':').append(if (key.style == FontStyle.Normal) 'n' else 'i')
+                    append(':').append(key.variable).append(':')
+                    val source = loaded.getValue(key)
+                    dependencyPart(source.sha256 ?: "-")
+                    append(source.readable).append(':').append(source.loaded != null).append(';')
+                }
+                append(records.size).append(':')
+                for (record in resolutions) {
+                    for (names in listOf(record.declared, record.requested, record.loaded, record.unresolved, record.unattempted)) {
+                        append(names.size).append(':')
+                        names.forEach { dependencyPart(it) }
+                    }
+                    append(record.variants.size).append(':')
+                    for (variant in record.variants) {
+                        append(variant.weight).append(':').append(if (variant.style == FontStyle.Normal) 'n' else 'i')
+                        append(':').append(variant.systems.size).append(':')
+                        for (system in variant.systems) {
+                            dependencyPart(system.requested)
+                            dependencyPart(system.resolved ?: "-")
+                        }
+                    }
+                }
+            }.encodeToByteArray().toByteString().sha256().hex()
 
         fun close() {
             if (closed) return
@@ -420,7 +454,8 @@ internal class BookFonts(
                 } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
                 val font = supported?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
-                FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(), resource?.bytes?.isNotEmpty() == true)
+                FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
+                    resource?.bytes?.isNotEmpty() == true, resource?.bytes?.toByteString()?.sha256()?.hex())
             }
             source.references++
         }
@@ -433,6 +468,8 @@ internal class BookFonts(
         legacySources.clear()
     }
 }
+
+private fun StringBuilder.dependencyPart(value: String) { append(value.length).append(':').append(value).append(';') }
 
 private fun List<Font>.asFamily(limitation: (String) -> Unit): FontFamily? {
     val locals = filterIsInstance<LocalBookFont>()

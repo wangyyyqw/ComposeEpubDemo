@@ -755,6 +755,7 @@ internal class ReaderPicker(
             return
         }
         val reading = session != null
+        session?.flushScrollPosition()
         readerSearch?.close()
         readerSearch = null
         bookmarks?.close()
