@@ -69,6 +69,8 @@ data class CssStyle(
     val lineBreak: CssLineBreak = CssLineBreak.Auto,
     /** 本元素本地的显式计算声明，仅用于冻结作者 run 资格，不从父元素继承。 */
     internal val hasLocalDeclarations: Boolean = false,
+    /** 冻结文字指纹的 display 初始值为 block，独立于 KMP 的默认行内构流角色。 */
+    internal val textLayoutDisplay: CssDisplay = display,
     val margin: CssInsets = CssInsets(),
     val padding: CssInsets = CssInsets(),
     val width: CssLength? = null,

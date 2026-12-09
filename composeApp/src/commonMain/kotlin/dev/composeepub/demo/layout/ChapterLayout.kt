@@ -516,7 +516,7 @@ private class ChapterFlow(
         private var content: InlineContent? = null
         private val rubyText = RubyTextBuffer()
         private var rubyDepth = 0
-        private var authoredInlineRun = false
+        private var authoredInlineStyle: CssStyle? = null
         private var firstParagraph = true
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
@@ -527,8 +527,8 @@ private class ChapterFlow(
             when (node) {
                 is StyledText -> inline().addText(
                     node.text, span(owner.style, background, owner === backgroundRoot),
-                    owner.style.whiteSpace, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
-                    authoredRun = authoredInlineRun,
+                    owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
+                    authoredRunStyle = authoredInlineStyle,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
             }
@@ -598,8 +598,8 @@ private class ChapterFlow(
                 return
             }
             val previousDecorations = textDecorationLines
-            val previousAuthoredRun = authoredInlineRun
-            authoredInlineRun = authoredInlineRun || node.createsAuthoredInlineRun()
+            val previousAuthoredStyle = authoredInlineStyle
+            if (node.createsAuthoredInlineRun()) authoredInlineStyle = style
             val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
             if (inlineBox) inline().openInlineMark()
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
@@ -645,7 +645,7 @@ private class ChapterFlow(
             }
             if (inlineBox) inline().endInlineBox()
             textDecorationLines = previousDecorations
-            authoredInlineRun = previousAuthoredRun
+            authoredInlineStyle = previousAuthoredStyle
         }
 
         private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
@@ -677,6 +677,7 @@ private class ChapterFlow(
 
         private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
             atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace, rubyText = rubyText).also {
+            it.setParagraphStyle(block.style, box.width)
             repeat(rubyDepth) { _ -> it.openRuby() }
             content = it
         }

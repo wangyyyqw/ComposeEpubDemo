@@ -173,7 +173,8 @@ private class VerticalColumnLayout(
     private var styleIndex = 0
     private var imageIndex = 0
     private val defaultStyle = InlineStyle(input.style.toSpanStyle(), css.lineHeight,
-        textOrientation = css.textOrientation, textCombineUpright = css.textCombineUpright)
+        textOrientation = css.textOrientation, textCombineUpright = css.textCombineUpright,
+        computedFontSize = css.fontSize)
 
     fun measure(width: Float): MeasuredLine {
         var y = 0f
@@ -262,7 +263,8 @@ private class VerticalColumnLayout(
             CssTextOrientation.Mixed -> text.scalarAt(start).isVerticalUpright()
         }
         val layout = measureText(paragraph.text.subSequence(start, end), style)
-        val size = style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
+        // 冻结正立字格和合并数字占原始 CSS 的一 em，绘制字号仍由 span 的 used 值控制。
+        val size = style.computedFontSize ?: style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
         val advance = ((if (upright) size else layout.verticalTextBounds().width) + extraLetterSpacing(style)).coerceAtLeast(0f)
         return ReaderVerticalGlyph(start, end, Rect(0f, 0f, 0f, advance), layout, Offset.Zero,
             if (upright) 0f else 90f, combined = combined, decoration = style.span.textDecoration,
@@ -291,7 +293,8 @@ private class VerticalColumnLayout(
     private fun extraLetterSpacing(run: InlineStyle): Float {
         val span = run.span
         val root = input.style
-        val differs = span.fontSize != root.fontSize || span.fontWeight != root.fontWeight ||
+        val differs = run.computedFontSize?.let { it != css.fontSize } == true ||
+            span.fontSize != root.fontSize || span.fontWeight != root.fontWeight ||
             span.fontStyle != root.fontStyle || span.fontFamily != root.fontFamily || span.letterSpacing != root.letterSpacing ||
             (run.lineHeight?.sp ?: TextUnit.Unspecified) != root.lineHeight ||
             run.textOrientation != css.textOrientation || run.textCombineUpright != css.textCombineUpright

@@ -258,6 +258,11 @@ internal class CssStyleComputer(
                 else -> inherited.lineBreak
             },
             hasLocalDeclarations = cascade.hasLocalDeclarations(),
+            textLayoutDisplay = when (val display = computed(Display, inherited.textLayoutDisplay, CssDisplay.Block)) {
+                CssDisplay.TableCaption -> CssDisplay.Block
+                CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup, CssDisplay.TableFooterGroup -> CssDisplay.Table
+                else -> display
+            },
             margin = insets(isMargin = true),
             padding = insets(isMargin = false),
             width = length(Width, if (axes.vertical) BlockSize else InlineSize, ::parentDimension),

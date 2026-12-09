@@ -13,6 +13,7 @@ import dev.composeepub.demo.css.CssRubyPosition
 import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import kotlin.jvm.JvmOverloads
 
@@ -58,6 +59,7 @@ internal data class InlineStyle(
     val autospace: Boolean = false,
     val autospaceSpacing: Float = 0f,
     val hasAuthoredProseSpacing: Boolean = false,
+    val computedFontSize: Float? = null,
 )
 
 internal data class RubyStyle(
@@ -178,8 +180,14 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private var paintStart = 0
     private val rubies = mutableListOf<InlineRuby>()
     private val rubyStack = mutableListOf<RubyCapture>()
+    private var paragraphAutospace: ParagraphAutospace? = null
+    private var authoredStyle: CssStyle? = null
 
     val isEmpty: Boolean get() = text.isEmpty()
+
+    fun setParagraphStyle(style: CssStyle, width: Float) {
+        paragraphAutospace = ParagraphAutospace(style, width)
+    }
 
     fun openInlineMark() = emitSpace()
 
@@ -211,6 +219,13 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         if (text.length > capture.start) {
             rubies += InlineRuby(capture.start, text.length, annotation, style)
         }
+    }
+
+    fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, authoredRunStyle: CssStyle? = null) {
+        val previous = authoredStyle
+        authoredStyle = authoredRunStyle
+        addText(raw, style, css.whiteSpace, path, authoredRun = authoredRunStyle != null)
+        authoredStyle = previous
     }
 
     fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?, authoredRun: Boolean = false) {
@@ -273,21 +288,25 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     fun finish(preserveObjectSources: Boolean = false): InlineParagraph {
         closeSpan()
         closePaint()
-        val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), spans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
-        for ((offset, extra) in spacingExtras) {
-            val base = spans.lastOrNull { offset >= it.start && offset < it.end }?.item?.span ?: SpanStyle()
+        val autospaceAllowed = paragraphAutospace?.allowed != false
+        val finishedSpans = if (autospaceAllowed) spans else spans.map {
+            AnnotatedString.Range(it.item.copy(autospace = false, autospaceSpacing = 0f), it.start, it.end)
+        }
+        val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), finishedSpans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
+        for ((offset, extra) in if (autospaceAllowed) spacingExtras else emptyMap()) {
+            val base = finishedSpans.lastOrNull { offset >= it.start && offset < it.end }?.item?.span ?: SpanStyle()
             val current = base.letterSpacing.takeIf { it.isSp }?.value ?: 0f
             builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, offset + 1)
         }
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
-            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, spans, rubies.toList(), boxes.toList(), authoredInlineRuns,
+            measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, finishedSpans, rubies.toList(), boxes.toList(), authoredInlineRuns,
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, spans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns)
+            images.map { it.copy(anchorOffset = firstOffset) }, finishedSpans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns)
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
@@ -326,16 +345,19 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
         if (text.lastOrNull() == '\n' || text.lastOrNull() == ' ' && !inlineBoxBoundary) return
         val source = pending.sources.firstOrNull()
+        // 延迟空白可能在作者 mark 关闭后才落盘，不能把排队时的空标记算作真实 run。
         append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0)
         if (pending.sources.size > 1) sourceRuns.last().aliases += pending.sources.drop(1)
     }
 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
+        authoredStyle?.let { paragraphAutospace?.include(it) }
         val layoutStyle = if (ch.isWordSeparator() && style.wordSpacing != 0f) style.withWordSpacing() else style
         val index = text.length
         val previous = text.lastOrNull()
         val previousStyle = previousLayoutStyle
-        if (previous != null && path != null && previousSourceCharacter &&
+        val rightBoundaryInRuby = rubyStack.isNotEmpty() || rubies.lastOrNull()?.end == index
+        if (previous != null && path != null && previousSourceCharacter && !rightBoundaryInRuby &&
             previousStyle?.autospace == true && autospaceBoundary(previous, ch)) {
             val amount = previousStyle.autospaceSpacing
             if (amount != 0f) spacingExtras[index - 1] = (spacingExtras[index - 1] ?: 0f) + amount
@@ -406,7 +428,8 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other !=
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
-    autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing
+    autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
+    computedFontSize == other.computedFontSize
 
 internal fun autospaceBoundary(left: Char, right: Char): Boolean =
     left.isAutospaceCjk() && right.isAutospaceLatin() || left.isAutospaceLatin() && right.isAutospaceCjk()

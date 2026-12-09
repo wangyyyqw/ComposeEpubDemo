@@ -134,7 +134,8 @@ private data class RequestedFontFamily(
 )
 
 private class FontSource(
-    val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?, var references: Int = 0,
+    val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
+    val xHeightRatio: Float?, var references: Int = 0,
 )
 
 internal class BookFonts(
@@ -170,6 +171,10 @@ internal class BookFonts(
                 override fun invoke(names: List<String>): FontFamily? {
                     check(!closed) { "章节字体已释放" }
                     return resolveFamily(names)
+                }
+                override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
+                    check(!closed) { "章节字体已释放" }
+                    return (resolveFamily as? FontRunResolver)?.xHeightRatio(families, weight, style)
                 }
             }
         } else { names ->
@@ -339,6 +344,21 @@ internal class BookFonts(
             }
         }
 
+        override fun xHeightRatio(familyNames: List<String>, weight: FontWeight, style: FontStyle): Float? {
+            val primary = familyNames.firstOrNull() ?: return null
+            val declared = fonts(primary, FontSourceDomain.Book).matching(weight, style)
+            if (declared != null && declared !is LocalBookFont && declared !is UnloadedBookFont) {
+                return loaded.values.firstOrNull { it.loaded?.font == declared }?.xHeightRatio
+            }
+            // 冻结 getter 先按 run 选择 native face，再查询指标；此时尚未映射
+            // serif 等输入别名，也不扫描绘制回退链。local 宋体已是 native 规范名。
+            val native = (declared as? LocalBookFont)?.selection?.alias ?: primary
+            if (native.trim().equals("builtin_song", ignoreCase = true)) return .514f
+            if (declared is LocalBookFont || declared is UnloadedBookFont) return null
+            val actual = fonts(primary, FontSourceDomain.Application).matching(weight, style) ?: return null
+            return loaded.values.firstOrNull { it.loaded?.font == actual }?.xHeightRatio
+        }
+
         private fun fonts(name: String, domain: FontSourceDomain): List<Font> = families.getOrPut(name.lowercase() to domain) {
             (if (domain == FontSourceDomain.Book) book else application)[name.lowercase()]
                 ?.let { family(it, weights, domain, application, acquire) }.orEmpty()
@@ -455,7 +475,8 @@ internal class BookFonts(
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
                 val font = supported?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
                 FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
-                    resource?.bytes?.isNotEmpty() == true, resource?.bytes?.toByteString()?.sha256()?.hex())
+                    resource?.bytes?.isNotEmpty() == true, resource?.bytes?.toByteString()?.sha256()?.hex(),
+                    supported?.let { BookFontMetrics.xHeightRatio(it.bytes) })
             }
             source.references++
         }

@@ -53,9 +53,11 @@ internal class TableCellContentBuilder(
     private var current: InlineContent? = null
     private var offset = startOffset
     private var cellSource = false
-    private var authoredInlineRun = false
+    private var authoredInlineStyle: CssStyle? = null
+    private var contentWidth = 0f
 
     fun build(cell: StyledElement, box: FlowBox): TableCellContent {
+        contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
         visitChildren(cell, cell.style, cell.style.backgroundColor, 0, box, cell.style)
@@ -119,8 +121,8 @@ internal class TableCellContentBuilder(
         checkCancellation()
         when (node) {
             is StyledText -> inline(paragraphStyle).addText(
-                node.text, span(spanStyle, background), spanStyle.whiteSpace, node.sourcePath,
-                authoredRun = authoredInlineRun,
+                node.text, span(spanStyle, background), spanStyle, node.sourcePath,
+                authoredRunStyle = authoredInlineStyle,
             )
             is StyledElement -> visitElement(node, paragraphStyle, background, inlineDepth, box)
         }
@@ -136,9 +138,9 @@ internal class TableCellContentBuilder(
         val style = node.style
         if (style.display == CssDisplay.None || node.source != StyledElementSource.Document) return
         val background = style.backgroundColor ?: inheritedBackground
-        val previousAuthoredRun = authoredInlineRun
+        val previousAuthoredStyle = authoredInlineStyle
         if (style.display.inlineForTable(inlineDepth, blockAtRoot)) {
-            authoredInlineRun = authoredInlineRun || node.createsAuthoredInlineRun()
+            if (node.createsAuthoredInlineRun()) authoredInlineStyle = style
         }
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
@@ -165,7 +167,7 @@ internal class TableCellContentBuilder(
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
         }
-        authoredInlineRun = previousAuthoredRun
+        authoredInlineStyle = previousAuthoredStyle
     }
 
     /** 块级子元素各自成段；首段顶部和末段底部消费该块外边距。 */
@@ -238,7 +240,10 @@ internal class TableCellContentBuilder(
         val existing = current
         if (existing != null) return existing
         currentStyleSnapshot = style
-        return InlineContent(offset).also { current = it }
+        return InlineContent(offset).also {
+            it.setParagraphStyle(style, contentWidth)
+            current = it
+        }
     }
 
     private fun span(style: CssStyle, background: UInt?): InlineStyle =

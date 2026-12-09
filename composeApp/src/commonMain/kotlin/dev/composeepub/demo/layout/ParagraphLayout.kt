@@ -51,6 +51,7 @@ internal class ParagraphLayout(
     private val checkCancellation: () -> Unit = {},
 ) {
     private var runFonts: FontRunResolver? = null
+    private val fontMetrics = fontFamilyFor as? FontRunResolver
 
     constructor(measurer: TextMeasurer, cfi: ChapterCfiIndex, fontFamilyFor: (List<String>) -> FontFamily?,
         checkCancellation: () -> Unit, projectRuns: Boolean) : this(measurer, cfi, fontFamilyFor, checkCancellation) {
@@ -62,6 +63,7 @@ internal class ParagraphLayout(
     private val justification = CjkJustification(measurer, checkCancellation)
 
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
+        val usedSize = usedFontSize(css)
         val paint = ReaderPaintStyle(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
             readerPaintBackground(blockBackground, background), css.hasExplicitTextColor,
@@ -71,28 +73,30 @@ internal class ParagraphLayout(
         val autospaceEnabled = css.textAutospace == CssTextAutospace.Normal &&
             css.writingMode == CssWritingMode.HorizontalTb && css.direction == CssDirection.Ltr
         return InlineStyle(
-            css.toSpanStyle(background, family(css)), css.lineHeight,
+            css.toSpanStyle(background, family(css), usedSize), css.lineHeight,
             css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
                 css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
             paint = paint,
             textOrientation = css.textOrientation,
             textCombineUpright = css.textCombineUpright,
-            emphasis = emphasis(css, paint, family(css)),
+            emphasis = emphasis(css, paint, family(css), usedSize),
             wordSpacing = css.wordSpacing,
             autospace = autospaceEnabled,
+            // 冻结自动字距按原始 CSS 字号取 0.125em，字形放大不改变这段留白。
             autospaceSpacing = if (autospaceEnabled) css.fontSize * .125f else 0f,
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
+            computedFontSize = css.fontSize,
         )
     }
 
-    private fun emphasis(css: CssStyle, paint: ReaderPaintStyle, family: FontFamily): ReaderTextEmphasis? {
+    private fun emphasis(css: CssStyle, paint: ReaderPaintStyle, family: FontFamily, usedSize: Float): ReaderTextEmphasis? {
         val source = css.readerTextEmphasis() ?: return null
         val glyph = source.glyphText() ?: return null
         val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
-        val key = EmphasisMarkKey(css.fontSize, css.fontWeight, css.italic, css.fontFamilies, css.lineHeight, glyph, markPaint)
+        val key = EmphasisMarkKey(usedSize, css.fontWeight, css.italic, css.fontFamilies, css.lineHeight, glyph, markPaint)
         val mark = emphasisMarks.getOrPut(key) {
             val baseStyle = TextStyle(
-                fontSize = css.fontSize.sp,
+                fontSize = usedSize.sp,
                 fontWeight = FontWeight(css.fontWeight),
                 fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
                 fontFamily = family,
@@ -113,7 +117,7 @@ internal class ParagraphLayout(
                 softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
             )
             val extents = natural.naturalFontExtents()
-            val half = css.fontSize / 2f
+            val half = usedSize / 2f
             val builder = AnnotatedString.Builder(glyph)
             builder.addReaderPaint(markPaint, 0, glyph.length)
             val layout = measurer.measure(
@@ -126,7 +130,7 @@ internal class ParagraphLayout(
                 overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity,
             )
-            ReaderEmphasisMark(layout, extents.ascent, extents.descent, css.fontSize, baseBaseline)
+            ReaderEmphasisMark(layout, extents.ascent, extents.descent, usedSize, baseBaseline)
         }
         return source.copy(mark = mark)
     }
@@ -143,6 +147,12 @@ internal class ParagraphLayout(
 
     private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
         fontFamilyFor(css.fontFamilies) ?: css.fontFamilies.composeFamily()
+    }
+
+    private fun usedFontSize(css: CssStyle): Float {
+        if (css.fontSizeAdjust == null) return css.fontSize
+        return css.usedFontSize(fontMetrics?.xHeightRatio(css.fontFamilies, FontWeight(css.fontWeight),
+            if (css.italic) FontStyle.Italic else FontStyle.Normal))
     }
 
     /** 按每个行内 owner 的完整族表选覆盖，只在最终文本上投影单族。 */
@@ -213,7 +223,7 @@ internal class ParagraphLayout(
     private fun measureAdvance(text: String, css: CssStyle): Float {
         checkCancellation()
         val result = measurer.measure(AnnotatedString(text),
-            style = css.toTextStyle(1f, family(css)).copy(textIndent = TextIndent.None),
+            style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
             skipCache = true)
@@ -319,15 +329,18 @@ internal class ParagraphLayout(
         if (baseLines.isEmpty()) return null
         val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
         val capHeight = firstLineHeight * lines
-        val capFontSize = style.span.fontSize.takeIf { it.isSp && it.value > 0f && kotlin.math.abs(it.value - css.fontSize) > 0.01f }
-            ?.value ?: (capHeight * 0.85f)
+        val computedSize = style.computedFontSize ?: style.span.fontSize.takeIf { it.isSp }?.value ?: css.fontSize
+        val usedSize = style.span.fontSize.takeIf { it.isSp }?.value ?: usedFontSize(css)
+        // 冻结首字先按行高解算 CSS 字号，再沿用首字自身的 x-height 调整比例。
+        val capFontSize = if (computedSize > 0f && kotlin.math.abs(computedSize - css.fontSize) > 0.01f) usedSize
+            else capHeight * .85f * (if (computedSize > 0f) usedSize / computedSize else 1f)
         val capStyle = style.span.copy(fontSize = capFontSize.sp, baselineShift = null)
         val capBuilder = AnnotatedString.Builder(capText)
         capBuilder.addStyle(capStyle, 0, capText.length)
         style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
         val capLayout = measurer.measure(
             text = projectedText(capBuilder.toAnnotatedString(), css),
-            style = css.toTextStyle(box.width, family(css)).copy(textIndent = TextIndent.None),
+            style = css.toTextStyle(box.width, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
             layoutDirection = LayoutDirection.Ltr,
@@ -385,11 +398,11 @@ internal class ParagraphLayout(
     fun intrinsicWidths(input: InlineParagraph, css: CssStyle, table: Boolean = false): IntrinsicWidths {
         val paragraph = measurementText(input, css)
         val family = family(css)
-        val text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize)
+        val text = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css))
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
         val natural = measurer.measure(
             text = text,
-            style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
+            style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
             placeholders = placeholders,
@@ -416,8 +429,8 @@ internal class ParagraphLayout(
         val minimumText = paragraph.mappedDisplay(soft.text, soft.map)
             .minContentText(css, table, checkCancellation, soft.points)
         val minimum = measurer.measure(
-            text = projectedText(minimumText.text, css).relativeFontSizes(css.fontSize),
-            style = css.toTextStyle(1f, family).copy(textIndent = TextIndent.None),
+            text = projectedText(minimumText.text, css).relativeFontSizes(usedFontSize(css)),
+            style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
             placeholders = inlinePlaceholders(minimumText.images, minimumText.boxes, css.writingMode != CssWritingMode.HorizontalTb),
@@ -605,7 +618,7 @@ internal class ParagraphLayout(
         }.toAnnotatedString()
         val layout = measurer.measure(
             projectedText(text, css),
-            style = css.toTextStyle(1f, family(css)).copy(textIndent = TextIndent.None,
+            style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None,
                 textAlign = TextAlign.Left, textDirection = TextDirection.Ltr),
             overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
             layoutDirection = LayoutDirection.Ltr, skipCache = true,
@@ -645,8 +658,8 @@ internal class ParagraphLayout(
         val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
         checkCancellation()
         val result = measurer.measure(
-            text = projectedText(paragraph.text, css).relativeFontSizes(css.fontSize),
-            style = css.toTextStyle(width, family(css)),
+            text = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css)),
+            style = css.toTextStyle(width, family(css), usedFontSize(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
             placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb),
@@ -971,21 +984,29 @@ private fun inlinePlaceholders(images: List<InlineImage>, boxes: List<InlineBox>
             box.layoutOffset, box.layoutOffset + 1)
     }).sortedBy { it.start }
 
-internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily) = SpanStyle(
+internal fun CssStyle.usedFontSize(xHeightRatio: Float? = null): Float {
+    val adjust = fontSizeAdjust ?: return fontSize
+    // 冻结引擎对零值和非法比例保留原字号，不扩展为零尺寸文字。
+    if (!adjust.isFinite() || adjust <= 0f || fontSize <= 0f) return fontSize
+    val ratio = xHeightRatio?.takeIf { it.isFinite() && it > 0f } ?: .5f
+    return fontSize * adjust / ratio
+}
+
+internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFontSize: Float = fontSize) = SpanStyle(
     color = (color?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {
         if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) it else it.copy(alpha = 0f)
     },
     background = if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) {
         background?.let { Color(it.toInt()) } ?: Color.Unspecified
     } else Color.Transparent,
-    fontSize = fontSize.sp,
+    fontSize = usedFontSize.sp,
     fontWeight = FontWeight(fontWeight),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
     fontFeatureSettings = fontFeatureSettings(),
     letterSpacing = letterSpacing.sp,
     baselineShift = if (verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null) null else {
-        BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / fontSize)
+        BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / usedFontSize)
     },
     textDecoration = textDecorationLines.toComposeDecoration(),
 )
@@ -999,8 +1020,8 @@ private fun Set<dev.composeepub.demo.css.CssTextDecorationLine>.toComposeDecorat
     return decorations.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) }
 }
 
-private fun CssStyle.toTextStyle(width: Float, family: FontFamily) = TextStyle(
-    fontSize = fontSize.sp,
+private fun CssStyle.toTextStyle(width: Float, family: FontFamily, usedFontSize: Float = fontSize) = TextStyle(
+    fontSize = usedFontSize.sp,
     fontWeight = FontWeight(fontWeight),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
