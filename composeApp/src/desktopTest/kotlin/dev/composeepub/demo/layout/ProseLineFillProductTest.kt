@@ -11,19 +11,36 @@ class ProseLineFillProductTest {
     private val prose = "甲乙丙丁戊己".repeat(10)
 
     @Test
-    fun `正式长正文仅非末行补齐连续汉字间隙`() {
+    fun `正式reader字号长正文补齐余量且断点和CFI保持不变`() {
+        // harness 使用整数盒宽；与 Flutter 325.6267px oracle 的 0.3733px 差值计入额外量容差。
+        val author = "body{font-size:16px}.prose{font-size:0.8em;text-indent:2em;text-align:left;text-spacing-trim:space-all}"
         val result = harness.fixture(
-            "<p>$prose</p>",
-            "p{text-align:left;text-spacing-trim:space-all}",
+            "<p class='prose'>$prose</p>",
+            author,
+            width = 326,
+            reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f),
+        )
+        val natural = harness.fixture(
+            "<p class='prose'>$prose</p>",
+            author + ".prose{letter-spacing:0px}",
             width = 326,
             reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f),
         )
         assertEquals(prose, result.pages.joinToString("") { it.sourceText })
-        assertTrue(result.lines.size >= 3)
-        val nonLast = result.lines.dropLast(1)
-        assertTrue(nonLast.all { !it.spacing?.justifyGaps.isNullOrEmpty() })
-        assertTrue(nonLast.all { it.textLayout.spacingWidth() >= 325.5f })
+        assertEquals(listOf(21, 44, 60), result.lines.map { it.endOffset },
+            result.lines.joinToString { "end=${it.endOffset},text='${it.textLayout.layoutInput.text.text}',w=${it.rect.width},indent=${it.textLayout.layoutInput.style.textIndent}" })
+        assertEquals(result.lines.map { it.firstOffset to it.endOffset },
+            natural.lines.map { it.firstOffset to it.endOffset })
+        assertEquals(result.lines.map { it.firstCfi to it.endCfi },
+            natural.lines.map { it.firstCfi to it.endCfi })
+        assertProseSpacingSource(result, prose)
+        assertTrue(result.lines.dropLast(1).all { !it.spacing?.justifyGaps.isNullOrEmpty() })
         assertTrue(result.lines.last().spacing?.justifyGaps.orEmpty().isEmpty())
+        assertEquals(13.6f, result.lines.first().textLayout.layoutInput.style.fontSize.value, .01f)
+        for (index in 0..1) {
+            assertEquals(13.2f, result.lines[index].rect.width - natural.lines[index].rect.width, .5f)
+        }
+        assertEquals(0f, result.lines.last().rect.width - natural.lines.last().rect.width, .01f)
     }
 
     @Test
