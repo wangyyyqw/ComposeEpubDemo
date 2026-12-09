@@ -126,6 +126,17 @@ class ProseSpacingDefaultsTest {
     }
 
     @Test
+    fun `隐藏结构标签仍按原始选择器子树阻止正文默认`() {
+        for (tag in listOf("div", "br")) {
+            val hidden = node(tag, attributes = mapOf("id" to "hidden"))
+            val content = node("p", EpubText("甲乙"), hidden, EpubText(prose),
+                attributes = mapOf("id" to "target"))
+            val root = projected(content, "#hidden{display:none}")
+            assertUnchanged(root.find("target").style, tag)
+        }
+    }
+
+    @Test
     fun `跨多层行内提升的块及其后代不会重新获得正文默认`() {
         val inner = node("div", paragraph(), attributes = mapOf("id" to "promoted"))
         val content = node("div", node("span", node("em", inner)), attributes = mapOf("id" to "outer"))

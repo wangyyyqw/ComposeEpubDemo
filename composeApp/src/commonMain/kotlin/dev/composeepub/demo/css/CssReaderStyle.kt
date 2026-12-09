@@ -163,7 +163,8 @@ internal class CssReaderScope(
 
     private fun resolved(style: CssStyle, multiplier: Float? = null, preserveLineHeight: Boolean = false): CssReaderTextStyle {
         val finalStyle = style.copy(allowProseJustify = reader.justifyUnspecifiedProse,
-            authoredProseCompact = compact, authoredProseStructured = structured)
+            authoredProseCompact = compact, authoredProseStructured = structured,
+            readerTypographyApplied = !heading && !compact && !structured)
         resolvedStyle = finalStyle
         // 普通正文只覆盖字号；作者长度及百分比行高沿用作者阶段的绝对值。
         val size = if (preserveLineHeight) css.fontSize else style.fontSize

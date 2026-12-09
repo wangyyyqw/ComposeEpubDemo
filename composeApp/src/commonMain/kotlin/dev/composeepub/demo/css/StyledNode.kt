@@ -10,6 +10,8 @@ data class StyledElement(
     /** 从章节根节点起算的原始子节点下标，根节点路径为空，生成元素路径为 null。 */
     val sourcePath: List<Int>? = null,
     val source: StyledElementSource = StyledElementSource.Document,
+    /** 正式构流前按真实 owner 及祖先分类；匿名拆段不能继承父段资格。 */
+    internal val allowsProseLineFill: Boolean = false,
 ) : StyledNode
 
 data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
@@ -161,7 +163,7 @@ data class CssStyle(
     /** 祖先或本元素的作者字词距/两端对齐声明，供普通正文自动补距屏蔽。 */
     val hasAuthoredProseSpacing: Boolean = false,
     val textSpacingTrim: CssTextSpacingTrim = CssTextSpacingTrim.TrimAdjacent,
-    /** 祖先或本元素存在非 UA 赢家，包含显式继承与计算期无效值。 */
+    /** 祖先或本元素存在作者或行内赢家，包含显式继承与计算期无效值。 */
     internal val hasDeclaredTextAlign: Boolean = false,
     internal val hasDeclaredTextSpacingTrim: Boolean = false,
     /** 正文默认值投影后，本元素仍需重新读取父级的最终计算值。 */
@@ -172,6 +174,8 @@ data class CssStyle(
     internal val authoredProseCompact: Boolean? = null,
     /** 短结构块在阅读覆盖前分类，避免覆盖后的字号和行高改变正文资格。 */
     internal val authoredProseStructured: Boolean? = null,
+    /** 作者阶段的正文阅读排版资格；正式构流再并入浮动、保留容器和提升块上下文。 */
+    internal val readerTypographyApplied: Boolean? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

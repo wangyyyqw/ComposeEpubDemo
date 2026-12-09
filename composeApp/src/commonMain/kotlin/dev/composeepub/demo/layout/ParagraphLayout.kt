@@ -293,7 +293,7 @@ internal class ParagraphLayout(
     /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
     fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
         measureParagraph(measurementText(paragraph, css), css, box,
-            ceil(box.width).toInt().coerceAtLeast(1))
+            ceil(box.width).toInt().coerceAtLeast(1), fillProse = false)
 
     private fun measurementText(paragraph: InlineParagraph, css: CssStyle): InlineParagraph =
         paragraph.displayTransformed(css.textTransform, checkCancellation)
@@ -344,6 +344,7 @@ internal class ParagraphLayout(
 
     private fun measureParagraph(
         input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?, firstLine: Boolean = true,
+        fillProse: Boolean = true,
     ): List<MeasuredLine> {
         val plan = softBreakPlan(input, css, box.width)
         val paragraph = input.mappedDisplay(plan.text, plan.map)
@@ -353,9 +354,10 @@ internal class ParagraphLayout(
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
         val justified = justification.apply(restored, css, box.width, alignedParagraph)
+        val filled = if (fillProse) justification.fillProseLines(justified, css, box.width, alignedParagraph) else justified
         checkCancellation()
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
-            .apply(paragraph, original, justified, css.writingMode, plan.map)
+            .apply(paragraph, original, filled, css.writingMode, plan.map)
     }
 
     private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
@@ -866,6 +868,10 @@ internal data class MeasuredLine(
     /** 原文来源边界，可能因显示文本映射与 paragraphStart/end 不同。 */
     val flowStart: Int = line.layoutStart,
     val flowEnd: Int = line.layoutEnd,
+    /** 测量行原点与缩进单独保留；TLR origin 包含 glyph bearing，不能拿来比较 CSS 缩进。 */
+    val offsetX: Float = 0f,
+    val indent: Float = 0f,
+    val isParagraphLast: Boolean = false,
 )
 
 private class LineSources(
@@ -907,7 +913,8 @@ private class LineSources(
             val naturalWidth = spaced.layout.spacingWidth()
             val left = spaced.indent + (width - spaced.indent - naturalWidth) * css.alignmentFraction(false)
             lineRange(spaced.layout, 0, spaced.start, end, left, index == lines.lastIndex,
-                spaced.layout.supportsContinuationBands(), spaced.spacing, true, localEnd)
+                spaced.layout.supportsContinuationBands(), spaced.spacing, true, localEnd,
+                indent = spaced.indent, offsetX = left)
         }
     }
 
@@ -920,14 +927,18 @@ private class LineSources(
         continuationSafe: Boolean,
     ): MeasuredLine {
         val start = layout.getLineStart(index)
+        val indent = if (index == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
+            layout.layoutInput.style.textIndent?.firstLine?.value ?: 0f
+        } else 0f
         return lineRange(layout, index, start, end, left, last, continuationSafe, null,
-            false, end)
+            false, end, indent = indent, offsetX = left + layout.getLineLeft(index))
     }
 
     private fun lineRange(
         layout: TextLayoutResult, index: Int, paragraphStart: Int, paragraphEnd: Int, left: Float, last: Boolean,
         continuationSafe: Boolean, spacing: LineSpacing?,
         paragraphLocal: Boolean, layoutEnd: Int,
+        indent: Float, offsetX: Float,
     ): MeasuredLine {
         val start = if (paragraphLocal) 0 else paragraphStart
         val end = if (paragraphLocal) layoutEnd else paragraphEnd
@@ -999,7 +1010,8 @@ private class LineSources(
             paragraphStart = paragraphStart,
             paragraphEnd = paragraphEnd,
             flowStart = paragraph.layoutMap?.sourceAt(paragraphStart) ?: paragraphStart,
-            flowEnd = paragraph.layoutMap?.sourceAt(paragraphEnd) ?: paragraphEnd)
+            flowEnd = paragraph.layoutMap?.sourceAt(paragraphEnd) ?: paragraphEnd,
+            offsetX = offsetX, indent = indent, isParagraphLast = last)
     }
 
     /** 纯原子段落的原生 visibleEnd 可能为零，外部行框仍须包含真实占位。 */

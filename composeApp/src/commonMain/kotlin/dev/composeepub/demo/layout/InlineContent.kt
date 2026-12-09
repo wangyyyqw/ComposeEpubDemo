@@ -85,6 +85,7 @@ internal data class InlineParagraph(
     val boxes: List<InlineBox> = emptyList(),
     val hasAuthoredInlineRuns: Boolean = false,
     val layoutMap: Utf16TextMap? = null,
+    val proseLineFillOwner: ProseLineFillOwner? = null,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -131,6 +132,7 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         boxes.filter { it.layoutOffset in start until textEnd }.map { it.copy(layoutOffset = it.layoutOffset - start) },
         hasAuthoredInlineRuns,
         layoutMap?.window(start, textEnd),
+        proseLineFillOwner,
     )
 }
 

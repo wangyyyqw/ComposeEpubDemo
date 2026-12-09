@@ -122,7 +122,7 @@ internal class CssCascade {
     }
 
     fun hasDeclaredTextWinner(property: CssProperty): Boolean =
-        winningCandidate(property, null)?.origin?.let { it != CssOrigin.UserAgent } ?: false
+        winningCandidate(property, null)?.origin?.let { it == CssOrigin.Author || it == CssOrigin.Inline } ?: false
 
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })

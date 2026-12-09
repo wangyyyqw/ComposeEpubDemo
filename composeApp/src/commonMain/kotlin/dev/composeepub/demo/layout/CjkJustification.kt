@@ -40,6 +40,56 @@ internal class CjkJustification(
         }
     }
 
+    /** 正式正文的小余量后处理；保留段落断点、CSS 对齐与垂直行盒。 */
+    fun fillProseLines(lines: List<MeasuredLine>, css: CssStyle, width: Float,
+        paragraph: InlineParagraph): List<MeasuredLine> {
+        checkCancellation()
+        if (paragraph.proseLineFillOwner?.eligible != true || lines.size < 2 ||
+            css.writingMode != CssWritingMode.HorizontalTb || css.direction != CssDirection.Ltr ||
+            css.textAlign !in setOf(CssTextAlign.Left, CssTextAlign.Start) ||
+            css.letterSpacing != 0f || css.wordSpacing != 0f || css.hasAuthoredProseSpacing ||
+            css.initialLetterLines != null || paragraph.rubies.isNotEmpty() || paragraph.boxes.isNotEmpty() ||
+            paragraph.styles.any { range -> checkCancellation(); range.item.preventsProseFill(css) }
+        ) return lines
+        return lines.map { measured ->
+            checkCancellation()
+            fillProseLine(measured, css, width)
+        }
+    }
+
+    private fun InlineStyle.preventsProseFill(css: CssStyle): Boolean = hasAuthoredProseSpacing ||
+        (computedFontSize ?: spacingCss?.fontSize ?: css.fontSize) != css.fontSize ||
+        (span.baselineShift?.multiplier ?: 0f) != 0f || wordSpacing != 0f ||
+        (spacingCss?.letterSpacing ?: span.letterSpacing.takeIf { it.isSp }?.value ?: 0f) != 0f
+
+    private fun fillProseLine(measured: MeasuredLine, css: CssStyle, width: Float): MeasuredLine {
+        val line = measured.line
+        if (measured.isParagraphLast || line.hardBreak || line.hyphenTail != null || measured.boxes.isNotEmpty() ||
+            measured.images.isNotEmpty() || measured.offsetX != measured.indent ||
+            line.spacing?.justifyGaps?.isNotEmpty() == true) return measured
+        val slack = width - measured.offsetX - line.rect.width
+        if (!slack.isFinite() || slack <= .01f) return measured
+        val input = line.textLayout.layoutInput
+        val text = line.originalDisplayText ?: input.text.subSequence(line.layoutStart, line.layoutEnd)
+        if (text.text.indices.count { index -> checkCancellation(); text.text.justifyCodePointAt(index).isProseHan() } < 12) return measured
+        val locked = line.spacing?.lockedGaps.orEmpty()
+        val gaps = cjkJustifyGapOffsets(text.text, checkCancellation = checkCancellation).filter { offset ->
+            val left = text.text.justifyCodePointAt(offset)
+            val next = offset + if (left > 0xffff) 2 else 1
+            offset !in locked && left.isProseHan() && text.text.justifyCodePointAt(next).isProseHan()
+        }
+        if (gaps.size < 8 || slack / gaps.size > css.fontSize * .1f) return measured
+        val singleInput = input.copyForJustification(emptyList())
+        val natural = measureLine(text, singleInput)
+        val naturalWidth = natural.justifyBounds(checkCancellation).width
+        val layout = stretch(text, singleInput, naturalWidth, slack, gaps, CssTextJustify.Auto)
+        val bounds = layout.justifyBounds(checkCancellation)
+        val origin = Offset(measured.offsetX - bounds.left, line.baseline - layout.firstBaseline)
+        return measured.copy(line = line.withLayout(layout, origin, checkCancellation).copy(
+            spacing = (line.spacing ?: LineSpacing.empty).withJustifyGaps(gaps),
+        ))
+    }
+
     private fun align(
         measured: MeasuredLine, css: CssStyle, width: Float, paragraph: InlineParagraph,
         align: CssTextAlign, stretch: Boolean,
@@ -163,6 +213,9 @@ internal class CjkJustification(
         return builder.toAnnotatedString()
     }
 }
+
+private fun Int.isProseHan(): Boolean = this in 0x3400..0x4dbf || this in 0x4e00..0x9fff ||
+    this in 0xf900..0xfaff || this in 0x20000..0x2fa1f
 
 private fun TextLayoutInput.copyForJustification(placeholders: List<AnnotatedString.Range<androidx.compose.ui.text.Placeholder>>) =
     TextLayoutInput(text, style, placeholders, maxLines, softWrap, overflow, density, layoutDirection, fontFamilyResolver, constraints)

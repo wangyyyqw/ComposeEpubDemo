@@ -188,7 +188,7 @@ internal fun paginateChapterWithImageMetadata(
         }
     }
     val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
-        applyProseSpacingDefaults(styledRoot, checkCancellation)
+        applyProseSpacingDefaults(applyProseLineFillEligibility(styledRoot, checkCancellation), checkCancellation)
     } else styledRoot
     val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
@@ -574,6 +574,9 @@ private class ChapterFlow(
             // 块后代先收口当前片段；后段在新原文起点重开，不把注音带过块边界。
             repeat(rubyDepth) { content?.closeRuby() }
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish(preserveObjectSources = atomicOffset != null)
+                ?.let { paragraph ->
+                    if (block.allowsProseLineFill) paragraph.copy(proseLineFillOwner = ProseLineFillOwner(true)) else paragraph
+                }
             content = null
             return paragraph
         }

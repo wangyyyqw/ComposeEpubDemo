@@ -140,15 +140,16 @@ class CssProseDeclarationTest {
     }
 
     @Test
-    fun `UA赢家不计声明来源而展示提示和作者赢家都计入`() {
+    fun `UA与展示提示不计正文声明来源而作者和行内赢家计入`() {
         val declarations = "text-align:center;text-spacing-trim:trim-both"
         for (origin in CssOrigin.entries) {
             val cascade = CssCascade()
             cascade.add(parseCssDeclarations(declarations), origin)
             val style = CssStyleComputer(cascade, ComputedCss(CssStyle(), null), null, DEFAULT_FONT_SIZE)
                 .compute().style
-            assertEquals(origin != CssOrigin.UserAgent, style.hasDeclaredTextAlign, origin.name)
-            assertEquals(origin != CssOrigin.UserAgent, style.hasDeclaredTextSpacingTrim, origin.name)
+            val authored = origin == CssOrigin.Author || origin == CssOrigin.Inline
+            assertEquals(authored, style.hasDeclaredTextAlign, origin.name)
+            assertEquals(authored, style.hasDeclaredTextSpacingTrim, origin.name)
             assertFalse(style.inheritsTextAlign, origin.name)
             assertFalse(style.inheritsTextSpacingTrim, origin.name)
         }
@@ -163,8 +164,14 @@ class CssProseDeclarationTest {
         assertEquals(CssTextSpacingTrim.Normal, ua.textSpacingTrim)
         val hint = styled("", mapOf("align" to "center")).getValue("target")
         assertEquals(CssTextAlign.Center, hint.textAlign)
-        assertTrue(hint.hasDeclaredTextAlign)
+        assertFalse(hint.hasDeclaredTextAlign)
         assertFalse(hint.hasDeclaredTextSpacingTrim)
+        val inherited = styled("", mapOf("align" to "center")).getValue("grandchild")
+        assertEquals(CssTextAlign.Center, inherited.textAlign)
+        assertFalse(inherited.hasDeclaredTextAlign)
+        val author = styled("body{text-align:left}", mapOf("align" to "center")).getValue("target")
+        assertEquals(CssTextAlign.Center, author.textAlign)
+        assertTrue(author.hasDeclaredTextAlign)
     }
 
     private fun styled(css: String, attributes: Map<String, String> = emptyMap()): Map<String, CssStyle> {
