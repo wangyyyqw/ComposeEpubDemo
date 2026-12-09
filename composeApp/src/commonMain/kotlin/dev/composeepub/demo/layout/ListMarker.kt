@@ -65,11 +65,17 @@ internal class ListMarkerLayout(
     private val fontFamilyFor: (List<String>) -> FontFamily?,
 ) {
     fun prepare(text: String, ownerPath: List<Int>?, style: CssStyle, background: UInt?, image: ImageBitmap?): ReaderListMarker {
+        val resolver = fontFamilyFor as? FontRunResolver
+        val family = if (resolver != null) resolver.resolve(style.fontFamilies, style.fontStretch)
+            else fontFamilyFor(style.fontFamilies)
+        val weight = FontWeight(style.fontWeight)
+        val fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal
+        val usedSize = if (style.fontSizeAdjust == null) style.fontSize else style.usedFontSize(
+            resolver?.xHeightRatio(style.fontFamilies, weight, fontStyle))
         val layout = measurer.measure(
             AnnotatedString(text), TextStyle(
-                fontFamily = fontFamilyFor(style.fontFamilies) ?: style.fontFamilies.composeFamily(),
-                fontSize = style.fontSize.sp, fontWeight = FontWeight(style.fontWeight),
-                fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
+                fontFamily = family ?: style.fontFamilies.composeFamily(),
+                fontSize = usedSize.sp, fontWeight = weight, fontStyle = fontStyle,
                 lineHeight = style.lineHeight?.sp ?: TextUnit.Unspecified,
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
                 letterSpacing = style.letterSpacing.sp,

@@ -18,11 +18,13 @@ import androidx.compose.ui.text.platform.FontCache
 import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.text.platform.PlatformFont
 import androidx.compose.ui.text.platform.SystemFont
+import androidx.compose.ui.text.platform.Typeface
 import dev.composeepub.demo.layout.composeFamily
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.BreakIterator
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
+import org.jetbrains.skia.FontVariation
 import org.jetbrains.skia.FontWidth
 
 /** 组链与排版必须共用同一 Skia 字体集合，避免别名落回另一个 resolver 的系统字体。 */
@@ -58,6 +60,7 @@ private class DesktopBookFontBackend {
     private val fonts = FontCache()
     private val loader = SkiaFontLoader(fonts)
     private val typefaces = AsyncTypefaceCache()
+    private val stretched = mutableMapOf<DesktopStretchKey, FontLoadResult>()
     val resolver: FontFamily.Resolver = FontFamilyResolverImpl(
         loader, fontListFontFamilyTypefaceAdapter = FontListFontFamilyTypefaceAdapter(typefaces),
     )
@@ -96,7 +99,7 @@ private class DesktopBookFontBackend {
             val tail = chain.systemFallback?.let { fonts.loadPlatformTypes(listOf(it).composeFamily(), weight, style) }
             val registered = (selected + listOfNotNull(tail)).ifEmpty {
                 listOf(fonts.loadPlatformTypes(FontFamily.Default, weight, style))
-            }
+            }.map { stretch(it, weight, style, chain.stretch) }
             val aliases = registered.flatMap { it.aliases }.distinct()
             val face = DesktopChainFont(weight, style)
             // 原生集合本就保留已注册字体到 resolver 释放；链也随该 resolver 存活，不能被 16 项 LRU 淘汰成首族。
@@ -105,7 +108,32 @@ private class DesktopBookFontBackend {
         }
         return faces.takeIf { it.isNotEmpty() }?.let(::FontFamily)
     }
+
+    private fun stretch(source: FontLoadResult, weight: FontWeight, style: FontStyle, width: Float): FontLoadResult {
+        if (width == 100f) return source
+        val requested = org.jetbrains.skia.FontStyle(weight.weight, FontWidth.NORMAL,
+            if (style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT)
+        val variants = source.aliases.map { alias ->
+            val key = DesktopStretchKey(alias, weight, style, width)
+            stretched.getOrPut(key) {
+                val original = fonts.fonts.findTypefaces(arrayOf(alias), requested).firstOrNull()
+                    ?: return@getOrPut FontLoadResult(null, listOf(alias))
+                original.use { native ->
+                    val coordinates = native.variations.orEmpty().filterNot { it.tag == "wdth" } + FontVariation("wdth", width)
+                    native.makeClone(coordinates.toTypedArray()).use { varied ->
+                        // Compose 的原生缓存键不含 variation；每个宽度必须注册独立别名。
+                        val identity = "epub:wdth:$width:${weight.weight}:$style:${alias.length}:$alias"
+                        fonts.loadPlatformTypes(FontFamily(Typeface(varied, identity)), weight, style)
+                    }
+                }
+            }
+        }
+        return FontLoadResult(variants.firstNotNullOfOrNull { it.typeface } ?: source.typeface,
+            variants.flatMap { it.aliases })
+    }
 }
+
+private data class DesktopStretchKey(val alias: String, val weight: FontWeight, val style: FontStyle, val width: Float)
 
 /** 每条链独立身份，防止相同主字体、不同回退顺序相互污染 Compose 字体缓存。 */
 private class DesktopChainFont(override val weight: FontWeight, override val style: FontStyle) : Font

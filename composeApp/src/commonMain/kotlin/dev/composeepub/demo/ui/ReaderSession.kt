@@ -1105,7 +1105,7 @@ internal class ReaderSession(
         if (!ready.complete || ready.failed) return null
         val request = pagination ?: return null
         return buildString {
-            append("compose-epub-layout-v7;").append(request.layoutContract.name)
+            append("compose-epub-layout-v8;").append(request.layoutContract.name)
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
             val style = request.readerStyle

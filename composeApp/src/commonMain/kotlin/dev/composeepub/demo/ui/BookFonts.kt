@@ -68,6 +68,7 @@ internal class BookFontChain(
     val styles: Set<Pair<FontWeight, FontStyle>>,
     val explicitFamilyCount: Int = families.size,
     private val variantFaces: Map<Pair<FontWeight, FontStyle>, List<Font>>? = null,
+    val stretch: Float = 100f,
 ) {
     var limitation: String? = null
         private set
@@ -133,6 +134,8 @@ private data class RequestedFontFamily(
     val name: String, val domain: FontSourceDomain, val generic: FontFamily?, val implicit: Boolean = false,
 )
 
+private data class FontFamilyRequest(val names: List<String>, val stretch: Float)
+
 private class FontSource(
     val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
     val xHeightRatio: Float?, var references: Int = 0,
@@ -160,9 +163,11 @@ internal class BookFonts(
     inner class ChapterLease internal constructor(chapter: StyledChapter, readFont: (String) -> EpubFont?) {
         private val sources = mutableSetOf<FontSourceKey>()
         private var closed = false
-        private val records = linkedMapOf<List<String>, BookFontResolution>()
+        private val records = linkedMapOf<FontFamilyRequest, BookFontResolution>()
         val resolutions: List<BookFontResolution> get() = records.values.toList()
-        private val resolveFamily = resolver(chapter, { records[it.declared] = it }) {
+        private val resolveFamily = resolver(chapter, { result, stretch ->
+            records[FontFamilyRequest(result.declared, stretch)] = result
+        }) {
             check(!closed) { "章节字体已释放" }
             acquire(it, sources, readFont)
         }
@@ -171,6 +176,10 @@ internal class BookFonts(
                 override fun invoke(names: List<String>): FontFamily? {
                     check(!closed) { "章节字体已释放" }
                     return resolveFamily(names)
+                }
+                override fun resolve(names: List<String>, stretch: Float): FontFamily? {
+                    check(!closed) { "章节字体已释放" }
+                    return (resolveFamily as FontRunResolver).resolve(names, stretch)
                 }
                 override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
                     check(!closed) { "章节字体已释放" }
@@ -199,7 +208,8 @@ internal class BookFonts(
                     append(source.readable).append(':').append(source.loaded != null).append(';')
                 }
                 append(records.size).append(':')
-                for (record in resolutions) {
+                for ((request, record) in records) {
+                    append(request.stretch).append(':')
                     for (names in listOf(record.declared, record.requested, record.loaded, record.unresolved, record.unattempted)) {
                         append(names.size).append(':')
                         names.forEach { dependencyPart(it) }
@@ -231,7 +241,7 @@ internal class BookFonts(
     }
 
     private fun resolver(
-        chapter: StyledChapter, record: (BookFontResolution) -> Unit = {}, resolve: (FontSourceKey) -> Font?,
+        chapter: StyledChapter, record: (BookFontResolution, Float) -> Unit = { _, _ -> }, resolve: (FontSourceKey) -> Font?,
     ): (List<String>) -> FontFamily? {
         if (systemFont != null) return FrozenChapterFonts(chapter, record, resolve)
         if (chapter.fontFaces.isEmpty() && applicationFonts == null) return { null }
@@ -262,7 +272,7 @@ internal class BookFonts(
                     candidates.filter { visited[it] == true }.map { it.name },
                     candidates.filter { it.generic == null && (it.name !in (if (it.domain == FontSourceDomain.Book) faces else applicationFaces) || visited[it] == false) }.map { it.name },
                     candidates.filter { it.name in (if (it.domain == FontSourceDomain.Book) faces else applicationFaces) && it !in visited }.map { it.name },
-                    candidates.filter { it in visited }.flatMap { families[it].orEmpty().filterIsInstance<LocalBookFont>().map { it.selection } }.distinct(), limitation))
+                    candidates.filter { it in visited }.flatMap { families[it].orEmpty().filterIsInstance<LocalBookFont>().map { it.selection } }.distinct(), limitation), 100f)
             }
             resolved[keys]
         }
@@ -306,7 +316,7 @@ internal class BookFonts(
 
     /** macOS 完整能力路径；其他平台保留既有组链边界。 */
     private inner class FrozenChapterFonts(
-        chapter: StyledChapter, private val record: (BookFontResolution) -> Unit,
+        chapter: StyledChapter, private val record: (BookFontResolution, Float) -> Unit,
         private val acquire: (FontSourceKey) -> Font?,
     ) : FontRunResolver {
         private val book = chapter.fontFaces.groupBy { it.family.lowercase() }
@@ -314,15 +324,16 @@ internal class BookFonts(
         private val styles = chapter.root.fontStyles()
         private val weights = styles.mapTo(hashSetOf()) { it.first.weight }
         private val families = mutableMapOf<Pair<String, FontSourceDomain>, List<Font>>()
-        private val resolved = mutableMapOf<List<String>, FontFamily?>()
-        private val declarations = mutableMapOf<FontFamily, List<String>>()
+        private val resolved = mutableMapOf<FontFamilyRequest, FontFamily?>()
+        private val declarations = mutableMapOf<FontFamily, FontFamilyRequest>()
 
         override val supportsFontRuns get() = fontRunClusters != null
         override fun clusterEnds(text: String): List<Int> = checkNotNull(fontRunClusters).invoke(text)
-        override fun invoke(names: List<String>): FontFamily? = resolve(names)
+        override fun invoke(names: List<String>): FontFamily? = resolve(names, 100f)
 
         override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace> {
-            val names = declarations[family] ?: return emptyList()
+            val request = declarations[family] ?: return emptyList()
+            val names = request.names
             val selected = names.associateWith { fonts(it, FontSourceDomain.Book).matching(weight, style) }
             val native = names.map { (selected[it] as? LocalBookFont)?.selection?.alias ?: it }
             val registered = selected.filterValues { it != null && it !is LocalBookFont && it !is UnloadedBookFont }
@@ -339,7 +350,7 @@ internal class BookFonts(
                     loaded.values.firstOrNull { it.loaded?.font == actual && actual != null }?.loaded?.covers
                 val defaultCovered = (declared as? LocalBookFont)?.selection?.defaultCovered ?: (name != "builtin_kai")
                 val single = names.getOrNull(index)?.takeIf { declared != null && declared !is UnloadedBookFont } ?: name
-                FontRunFace({ resolve(listOf(single)) ?: listOf(single).composeFamily() },
+                FontRunFace({ resolve(listOf(single), request.stretch) ?: listOf(single).composeFamily() },
                     coverage ?: { defaultCovered })
             }
         }
@@ -364,21 +375,21 @@ internal class BookFonts(
                 ?.let { family(it, weights, domain, application, acquire) }.orEmpty()
         }
 
-        fun resolve(names: List<String>): FontFamily? {
-            val key = names.map(String::lowercase)
+        override fun resolve(names: List<String>, stretch: Float): FontFamily? {
+            val key = FontFamilyRequest(names.map(String::lowercase), stretch)
             if (key in resolved) return resolved[key]
             val bookFaces = names.associateWith { fonts(it, FontSourceDomain.Book) }
             val variants = styles.map { (weight, style) -> variant(names, bookFaces, weight, style) }
             val chain = BookFontChain(emptyList(), null, styles,
-                variantFaces = variants.associate { it.first to it.second })
+                variantFaces = variants.associate { it.first to it.second }, stretch = stretch)
             val result = checkNotNull(buildChain).invoke(chain)
             val reports = variants.map { it.third }
             record(BookFontResolution(names.toList(), reports.firstOrNull()?.requested.orEmpty(),
                 reports.flatMap { it.loaded }.distinct(), reports.flatMap { it.unresolved }.distinct(), emptyList(),
                 bookFaces.values.flatten().filterIsInstance<LocalBookFont>().map { it.selection }.distinct(),
-                chain.limitation, reports))
+                chain.limitation, reports), stretch)
             resolved[key] = result
-            if (result != null) declarations[result] = names.toList()
+            if (result != null) declarations[result] = FontFamilyRequest(names.toList(), stretch)
             return result
         }
 

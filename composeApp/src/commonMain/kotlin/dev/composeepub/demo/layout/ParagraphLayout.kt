@@ -51,14 +51,14 @@ internal class ParagraphLayout(
     private val checkCancellation: () -> Unit = {},
 ) {
     private var runFonts: FontRunResolver? = null
-    private val fontMetrics = fontFamilyFor as? FontRunResolver
+    private val fontResolver = fontFamilyFor as? FontRunResolver
 
     constructor(measurer: TextMeasurer, cfi: ChapterCfiIndex, fontFamilyFor: (List<String>) -> FontFamily?,
         checkCancellation: () -> Unit, projectRuns: Boolean) : this(measurer, cfi, fontFamilyFor, checkCancellation) {
         if (projectRuns) runFonts = (fontFamilyFor as? FontRunResolver)?.takeIf { it.supportsFontRuns }
     }
 
-    private val fontFamilies = mutableMapOf<List<String>, FontFamily>()
+    private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
     private val justification = CjkJustification(measurer, checkCancellation)
 
@@ -93,7 +93,8 @@ internal class ParagraphLayout(
         val source = css.readerTextEmphasis() ?: return null
         val glyph = source.glyphText() ?: return null
         val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
-        val key = EmphasisMarkKey(usedSize, css.fontWeight, css.italic, css.fontFamilies, css.lineHeight, glyph, markPaint)
+        val key = EmphasisMarkKey(usedSize, css.fontWeight, css.italic, css.fontFamilies, css.fontStretch,
+            css.lineHeight, glyph, markPaint)
         val mark = emphasisMarks.getOrPut(key) {
             val baseStyle = TextStyle(
                 fontSize = usedSize.sp,
@@ -140,18 +141,21 @@ internal class ParagraphLayout(
         val fontWeight: Int,
         val italic: Boolean,
         val families: List<String>,
+        val stretch: Float,
         val lineHeight: Float?,
         val glyph: String,
         val paint: ReaderPaintStyle,
     )
 
-    private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies) {
-        fontFamilyFor(css.fontFamilies) ?: css.fontFamilies.composeFamily()
+    private fun family(css: CssStyle): FontFamily = fontFamilies.getOrPut(css.fontFamilies to css.fontStretch) {
+        val resolved = if (fontResolver != null) fontResolver.resolve(css.fontFamilies, css.fontStretch)
+            else fontFamilyFor(css.fontFamilies)
+        resolved ?: css.fontFamilies.composeFamily()
     }
 
     private fun usedFontSize(css: CssStyle): Float {
         if (css.fontSizeAdjust == null) return css.fontSize
-        return css.usedFontSize(fontMetrics?.xHeightRatio(css.fontFamilies, FontWeight(css.fontWeight),
+        return css.usedFontSize(fontResolver?.xHeightRatio(css.fontFamilies, FontWeight(css.fontWeight),
             if (css.italic) FontStyle.Italic else FontStyle.Normal))
     }
 
