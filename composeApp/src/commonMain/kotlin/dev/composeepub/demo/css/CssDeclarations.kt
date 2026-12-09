@@ -152,6 +152,16 @@ private fun expandPlainDeclaration(
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]
     if (longhand != null) {
+        if (longhand == FontFeatureSettings) {
+            val features = cssFontFeatureSettings(value)
+            val parsed = GLOBAL_KEYWORDS[features.raw.lowercase()]?.takeUnless { it == CssKeyword.Revert } ?: features
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
+        if (longhand == FontVariantLigatures) {
+            val parsed = GLOBAL_KEYWORDS[value.cssFontValueTrim().lowercase()]?.takeUnless { it == CssKeyword.Revert }
+                ?: cssFontVariantLigatures(value)
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         if (longhand == Quotes) {
             val parsed = keyword ?: CssQuotesValue(cssQuotes(value))
             return listOf(CssDeclaration(longhand, parsed, important))

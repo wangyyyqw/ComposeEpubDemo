@@ -7,7 +7,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
-    FontVariantCaps(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true),
+    FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true),
@@ -73,12 +73,19 @@ enum class CssFontVariantCaps {
     Normal, SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps,
 }
 
+enum class CssFontVariantLigatures { Normal, None }
+
 enum class CssFontKerning { Auto, Normal, None }
 
+/** 保留冻结 macOS Dart 的 64 位整数；0 关闭，1 开启，其余值交给字体。 */
+data class CssFontFeatureSetting(val tag: String, val value: Long)
+
 internal data class CssFontVariantCapsValue(val mode: CssFontVariantCaps?)
+internal data class CssFontVariantLigaturesValue(val mode: CssFontVariantLigatures?)
 internal data class CssFontKerningValue(val mode: CssFontKerning?)
 internal data class CssFontStretchValue(val percent: Float?)
 internal data class CssFontSizeAdjustValue(val ratio: Float?, val valid: Boolean = true)
+internal data class CssFontFeatureSettingsValue(val raw: String, val settings: List<CssFontFeatureSetting>?)
 
 internal fun cssFontVariantCaps(value: String): CssFontVariantCapsValue =
     CssFontVariantCapsValue(when (value.trim().lowercase()) {
@@ -99,6 +106,86 @@ internal fun cssFontKerning(value: String): CssFontKerningValue =
         "none" -> CssFontKerning.None
         else -> null
     })
+
+internal fun cssFontVariantLigatures(value: String): CssFontVariantLigaturesValue =
+    CssFontVariantLigaturesValue(when (value.cssFontValueTrim().lowercase()) {
+        "normal", "common-ligatures" -> CssFontVariantLigatures.Normal
+        "none", "no-common-ligatures" -> CssFontVariantLigatures.None
+        else -> null
+    })
+
+internal fun cssFontFeatureSettings(value: String): CssFontFeatureSettingsValue {
+    val raw = value.cssFontValueTrim()
+    if (raw.equals("normal", ignoreCase = true)) return CssFontFeatureSettingsValue(raw, emptyList())
+    val groups = fontFeatureGroups(raw) ?: return CssFontFeatureSettingsValue(raw, null)
+    val settings = mutableMapOf<String, CssFontFeatureSetting>()
+    for (group in groups) {
+        val setting = fontFeatureSetting(group) ?: return CssFontFeatureSettingsValue(raw, null)
+        settings[setting.tag] = setting
+    }
+    return CssFontFeatureSettingsValue(raw, settings.values.sortedBy { it.tag })
+}
+
+/** 冻结列表只识别引号，不将括号当作分组；空组也参与校验。 */
+private fun fontFeatureGroups(value: String): List<String>? {
+    val groups = mutableListOf<String>()
+    var start = 0
+    var quote: Char? = null
+    var escaped = false
+    for ((index, char) in value.withIndex()) {
+        if (escaped) { escaped = false; continue }
+        if (quote != null && char == '\\') { escaped = true; continue }
+        if (quote != null) {
+            if (char == quote) quote = null
+            continue
+        }
+        when (char) {
+            '\'', '"' -> quote = char
+            ',' -> { groups += value.substring(start, index); start = index + 1 }
+        }
+    }
+    if (quote != null) return null
+    groups += value.substring(start)
+    return groups
+}
+
+private fun fontFeatureSetting(value: String): CssFontFeatureSetting? {
+    val raw = value.cssFontValueTrim()
+    val quote = raw.firstOrNull()?.takeIf { it == '\'' || it == '"' } ?: return null
+    val close = raw.indexOf(quote, startIndex = 1).takeIf { it >= 0 } ?: return null
+    // 与冻结实现一致，首个同类引号结束标签，不进行 CSS 字符串解转义。
+    val tag = raw.substring(1, close)
+    if (tag.length != 4 || tag.any { it !in '\u0020'..'\u007e' }) return null
+    val rest = raw.substring(close + 1).cssFontValueTrim()
+    val number = when (rest.lowercase()) {
+        "", "on" -> 1L
+        "off" -> 0L
+        else -> fontFeatureInteger(rest) ?: return null
+    }
+    return CssFontFeatureSetting(tag, number)
+}
+
+private fun fontFeatureInteger(value: String): Long? {
+    val negative = value.startsWith('-')
+    val digits = if (value.startsWith('+') || negative) value.substring(1) else value
+    if (!digits.startsWith("0x", ignoreCase = true)) {
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' }) return null
+        return value.toLongOrNull()
+    }
+    val hex = digits.substring(2)
+    if (hex.isEmpty() || hex.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+    val number = hex.toULongOrNull(16) ?: return null
+    if (negative && number > 0x8000000000000000uL) return null
+    // 无负号十六进制按 unsigned64 读取后保留二补码，匹配 Dart 原生 int.tryParse。
+    return if (negative) -number.toLong() else number.toLong()
+}
+
+/** 新增字体属性按冻结 Dart trim 消费原值，包含 CSS 空白之外的 NEL 与 BOM。 */
+internal fun String.cssFontValueTrim(): String = trim {
+    it in '\u0009'..'\u000d' || it == ' ' || it == '\u0085' || it == '\u00a0' || it == '\u1680' ||
+        it in '\u2000'..'\u200a' || it == '\u2028' || it == '\u2029' || it == '\u202f' ||
+        it == '\u205f' || it == '\u3000' || it == '\ufeff'
+}
 
 internal fun cssFontStretch(value: String): CssFontStretchValue {
     val token = value.trim().lowercase()

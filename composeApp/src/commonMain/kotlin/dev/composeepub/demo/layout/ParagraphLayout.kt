@@ -38,6 +38,7 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssFontKerning
 import dev.composeepub.demo.css.CssFontVariantCaps
+import dev.composeepub.demo.css.CssFontVariantLigatures
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -93,14 +94,16 @@ internal class ParagraphLayout(
         val source = css.readerTextEmphasis() ?: return null
         val glyph = source.glyphText() ?: return null
         val markPaint = if (source.color != null) ReaderPaintStyle(source.color, paint.background, true) else paint
+        val features = css.fontFeatureSettings()
         val key = EmphasisMarkKey(usedSize, css.fontWeight, css.italic, css.fontFamilies, css.fontStretch,
-            css.lineHeight, glyph, markPaint)
+            css.lineHeight, features, glyph, markPaint)
         val mark = emphasisMarks.getOrPut(key) {
             val baseStyle = TextStyle(
                 fontSize = usedSize.sp,
                 fontWeight = FontWeight(css.fontWeight),
                 fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
                 fontFamily = family,
+                fontFeatureSettings = features,
                 color = Color(markPaint.color.toInt()),
             )
             val probe = measurer.measure(
@@ -126,7 +129,7 @@ internal class ParagraphLayout(
                 style = baseStyle.copy(
                     fontSize = half.sp, lineHeight = half.sp,
                     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
-                    fontFeatureSettings = "ruby",
+                    fontFeatureSettings = css.fontFeatureSettings(forEmphasis = true),
                 ),
                 overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity,
@@ -143,6 +146,7 @@ internal class ParagraphLayout(
         val families: List<String>,
         val stretch: Float,
         val lineHeight: Float?,
+        val features: String,
         val glyph: String,
         val paint: ReaderPaintStyle,
     )
@@ -1047,18 +1051,28 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily, usedFontSize:
     textMotion = TextMotion.Animated,
 )
 
-private fun CssStyle.fontFeatureSettings(): String? = buildList {
+/** 特性先按冻结优先级合并；空串在 Compose 中显式清除父样式的特性。 */
+internal fun CssStyle.fontFeatureSettings(forEmphasis: Boolean = false): String = buildMap<String, Long> {
     when (fontVariantCaps) {
         CssFontVariantCaps.Normal -> Unit
-        CssFontVariantCaps.SmallCaps -> add("smcp")
-        CssFontVariantCaps.AllSmallCaps -> add("smcp, c2sc")
-        CssFontVariantCaps.PetiteCaps -> add("pcap")
-        CssFontVariantCaps.AllPetiteCaps -> add("pcap, c2pc")
-        CssFontVariantCaps.Unicase -> add("unic")
-        CssFontVariantCaps.TitlingCaps -> add("titl")
+        CssFontVariantCaps.SmallCaps -> put("smcp", 1L)
+        CssFontVariantCaps.AllSmallCaps -> { put("smcp", 1L); put("c2sc", 1L) }
+        CssFontVariantCaps.PetiteCaps -> put("pcap", 1L)
+        CssFontVariantCaps.AllPetiteCaps -> { put("pcap", 1L); put("c2pc", 1L) }
+        CssFontVariantCaps.Unicase -> put("unic", 1L)
+        CssFontVariantCaps.TitlingCaps -> put("titl", 1L)
     }
-    if (fontKerning == CssFontKerning.None) add("kern 0")
-}.joinToString(", ").ifEmpty { null }
+    if (fontVariantLigatures == CssFontVariantLigatures.None) { put("liga", 0L); put("clig", 0L) }
+    if (fontKerning == CssFontKerning.None) put("kern", 0L)
+    fontFeatureSettings.forEach { put(it.tag, it.value) }
+    if (forEmphasis) put("ruby", 1L)
+}.entries.joinToString(", ") { (tag, value) ->
+    // Skiko 以逗号和空格切词；私用区字符的低八位保留原始标签字节。
+    val encoded = tag.replace(',', '\uE02C').replace(' ', '\uE020')
+    // Flutter release 的 ByteData.setInt32 只把作者整数的低 32 位传给原生。
+    val nativeValue = value.toInt()
+    if (nativeValue == 1) encoded else "$encoded $nativeValue"
+}
 
 private fun CssStyle.alignmentFraction(rtl: Boolean): Float = when (textAlign) {
     CssTextAlign.Left -> 0f

@@ -24,6 +24,7 @@ private fun CssStyle.sameAutospaceLayout(other: CssStyle, width: Float): Boolean
         textTransform == other.textTransform && whiteSpace == other.whiteSpace &&
         fontWeight == other.fontWeight && italic == other.italic && fontFamilies == other.fontFamilies &&
         fontVariantCaps == other.fontVariantCaps && fontKerning == other.fontKerning &&
+        fontVariantLigatures == other.fontVariantLigatures && fontFeatureSettings == other.fontFeatureSettings &&
         fontStretch == other.fontStretch && (fontSizeAdjust ?: 0f) == (other.fontSizeAdjust ?: 0f) &&
         textLayoutDisplay == other.textLayoutDisplay && visibility == other.visibility &&
         textAutospace == other.textAutospace && textJustify == other.textJustify &&

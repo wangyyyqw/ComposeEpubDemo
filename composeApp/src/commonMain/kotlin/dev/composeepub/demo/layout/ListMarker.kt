@@ -76,6 +76,7 @@ internal class ListMarkerLayout(
             AnnotatedString(text), TextStyle(
                 fontFamily = family ?: style.fontFamilies.composeFamily(),
                 fontSize = usedSize.sp, fontWeight = weight, fontStyle = fontStyle,
+                fontFeatureSettings = style.fontFeatureSettings(),
                 lineHeight = style.lineHeight?.sp ?: TextUnit.Unspecified,
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
                 letterSpacing = style.letterSpacing.sp,

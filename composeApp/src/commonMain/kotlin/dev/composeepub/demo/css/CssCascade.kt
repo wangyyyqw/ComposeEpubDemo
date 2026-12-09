@@ -146,6 +146,8 @@ internal data class ComputedCss(
     val customProperties: Map<String, String> = emptyMap(),
     val counterReset: String? = null,
     val counterIncrement: String? = null,
+    /** 仅保存本元素赢家的原始值，隐式类型继承不复制；显式 inherit 只读取直接父值。 */
+    val fontFeatureSettingsRaw: String? = null,
 )
 
 internal class CssStyleComputer(
@@ -179,6 +181,7 @@ internal class CssStyleComputer(
         }, CssBreakAfter.Auto)
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
+        val fontFeatureSettings = fontFeatureSettings()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
@@ -205,7 +208,9 @@ internal class CssStyleComputer(
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
             fontVariantCaps = fontVariantCaps(),
+            fontVariantLigatures = fontVariantLigatures(),
             fontKerning = fontKerning(),
+            fontFeatureSettings = fontFeatureSettings?.settings ?: inherited.fontFeatureSettings,
             fontStretch = fontStretch(),
             fontSizeAdjust = fontSizeAdjust(),
             lineHeight = lineHeight?.resolve(fontSize),
@@ -327,6 +332,7 @@ internal class CssStyleComputer(
             customProperties,
             counterReset,
             counterIncrement,
+            fontFeatureSettingsRaw = fontFeatureSettings?.raw,
         )
     }
 
@@ -463,6 +469,19 @@ internal class CssStyleComputer(
         is CssFontKerningValue -> value.mode ?: inherited.fontKerning
         CssKeyword.Initial -> CssFontKerning.Auto
         else -> if (cascade.winner(FontKerning).inherits(FontKerning)) inherited.fontKerning else CssFontKerning.Auto
+    }
+
+    private fun fontVariantLigatures(): CssFontVariantLigatures = when (val value = cascade.winner(FontVariantLigatures)?.value) {
+        is CssFontVariantLigaturesValue -> value.mode ?: inherited.fontVariantLigatures
+        CssKeyword.Initial -> CssFontVariantLigatures.Normal
+        else -> if (cascade.winner(FontVariantLigatures).inherits(FontVariantLigatures)) inherited.fontVariantLigatures else CssFontVariantLigatures.Normal
+    }
+
+    private fun fontFeatureSettings(): CssFontFeatureSettingsValue? = when (val value = cascade.winner(FontFeatureSettings)?.value) {
+        CssKeyword.Inherit -> cssFontFeatureSettings(parent.fontFeatureSettingsRaw ?: "normal")
+        CssKeyword.Initial, CssKeyword.Unset -> cssFontFeatureSettings("normal")
+        is CssFontFeatureSettingsValue -> value
+        else -> null
     }
 
     private fun fontStretch(): Float = when (val value = cascade.winner(FontStretch)?.value) {

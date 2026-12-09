@@ -153,8 +153,8 @@ internal class CjkJustification(
                 else -> 0f
             }
             val end = offset + if (text.justifyCodePointAt(offset) > 0xffff) 2 else 1
-            // 正字距会关闭这些连字；显式固定后，校正为负时也不会重新合并而改变宽度常量。
-            val features = listOfNotNull(style.fontFeatureSettings, "liga 0, clig 0").joinToString(", ")
+            // 无显式值时固定采样的连字状态；有效作者特性后置，仍可覆盖临时关闭值。
+            val features = listOfNotNull("liga 0, clig 0", style.fontFeatureSettings?.takeIf { it.isNotEmpty() }).joinToString(", ")
             builder.addStyle(SpanStyle(letterSpacing = (current + spacing).sp, fontFeatureSettings = features), offset, end)
         }
         return builder.toAnnotatedString()
