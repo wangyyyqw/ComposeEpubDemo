@@ -30,12 +30,14 @@ class NarrowFloatPaginationTest {
         val css = "html,body,p,h1 {margin:0;padding:0} body {font-size:18px;line-height:1.6} h1 {margin-bottom:1em} " +
             ".frame {width:calc(100% - 8px);margin-left:4px} .left,.right {width:calc(50% - 24px);" +
             "height:calc(2em + 24px);padding:4px;border:2px solid #333;opacity:.65} " +
-            ".left {float:left;background:#ef6a55} .right {float:right;background:#4c89d8} p {text-indent:2ex}"
+            ".left {float:left;background:#ef6a55} .right {float:right;background:#4c89d8} " +
+            "p {text-indent:2ex}"
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)
             val styled = styleChapter(chapter, baseFontSize = 16f, baseLineHeight = null,
                 readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f))
-            val pages = paginateChapter(chapter, styled, 358, 812, measurer)
+            val pages = paginateChapterWithImageMetadata(chapter, styled, 358, 812, measurer,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication)
             val page = pages.first()
             val first = page.lines.first { it.firstOffset == 17 }
             assertEquals(35, first.endOffset)

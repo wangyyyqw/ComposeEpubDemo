@@ -27,7 +27,8 @@ import kotlin.test.assertTrue
 /** 原 publication-03 的102来自已封普通Flutter；其他矩形期望由真实装饰度量推导。 */
 class CloneScrollDecorationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
-    private val css = "html,body,p,div,figure{margin:0;padding:0}body{font-size:16px;line-height:20px}"
+    private val css = "html,body,p,div,figure{margin:0;padding:0}" +
+        "body{font-size:16px;line-height:20px;text-align:start;text-spacing-trim:trim-adjacent}"
 
     @Test
     fun `原完整publication03续片按普通Flutter实际102像素封尾`() {

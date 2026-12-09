@@ -7,6 +7,7 @@ import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -297,7 +298,9 @@ class StyleChapterTest {
         assertEquals(listOf("serif"), heading.fontFamilies)
         assertEquals(40.32f, assertNotNull(heading.lineHeight), 0.001f)
         assertEquals(33.75f, body.element(1).style.lineHeight)
-        assertEquals(CssTextAlign.Justify, paragraph.style.textAlign)
+        assertEquals(CssTextAlign.Start, paragraph.style.textAlign)
+        assertFalse(paragraph.style.hasDeclaredTextAlign)
+        assertFalse(paragraph.style.hasDeclaredTextSpacingTrim)
         assertEquals(28.8f, assertNotNull(paragraph.style.lineHeight), 0.001f)
         assertEquals(22.5f, paragraph.element(1).style.fontSize)
         assertEquals(listOf("书内字体", "sans-serif"), paragraph.element(1).style.fontFamilies)

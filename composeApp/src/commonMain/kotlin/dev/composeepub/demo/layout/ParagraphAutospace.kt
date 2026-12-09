@@ -27,7 +27,7 @@ private fun CssStyle.sameAutospaceLayout(other: CssStyle, width: Float): Boolean
         fontVariantLigatures == other.fontVariantLigatures && fontFeatureSettings == other.fontFeatureSettings &&
         fontStretch == other.fontStretch && (fontSizeAdjust ?: 0f) == (other.fontSizeAdjust ?: 0f) &&
         textLayoutDisplay == other.textLayoutDisplay && visibility == other.visibility &&
-        textAutospace == other.textAutospace && textJustify == other.textJustify &&
+        textAutospace == other.textAutospace && textSpacingTrim == other.textSpacingTrim && textJustify == other.textJustify &&
         textAlignLast == other.textAlignLast && initialLetterLines == other.initialLetterLines &&
         tabSize == other.tabSize && lineBreak == other.lineBreak && textCombineUpright == other.textCombineUpright &&
         writingMode == other.writingMode && textOrientation == other.textOrientation &&

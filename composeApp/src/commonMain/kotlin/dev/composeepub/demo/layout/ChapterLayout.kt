@@ -108,7 +108,6 @@ internal fun paginateChapterWithImageMetadata(
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
-    val backgroundRoot = styledRoot.authorPageBackgroundRoot(checkCancellation)
     val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
     val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
@@ -188,9 +187,13 @@ internal fun paginateChapterWithImageMetadata(
             return listOf(page)
         }
     }
+    val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
+        applyProseSpacingDefaults(styledRoot, checkCancellation)
+    } else styledRoot
+    val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let { images.backgroundImage(it) }
-    val hasFloatFlow = styledRoot.hasFloatFlow(checkCancellation)
+    val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
@@ -202,7 +205,7 @@ internal fun paginateChapterWithImageMetadata(
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
-    val prepared = PreparedChapterFlow(styledRoot, pages, checkCancellation, onPreparedFlowUsage,
+    val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         layoutContract = layoutContract)
     var failure: Throwable? = null
     try {
@@ -212,7 +215,7 @@ internal fun paginateChapterWithImageMetadata(
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
         )
-            .block(styledRoot, rootBox)
+            .block(flowRoot, rootBox)
         prepared.finish()
         return pages.finish()
     } catch (error: Throwable) {

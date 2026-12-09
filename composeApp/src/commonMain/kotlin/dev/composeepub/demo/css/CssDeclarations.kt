@@ -162,6 +162,13 @@ private fun expandPlainDeclaration(
             val parsed = spacingKeyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextSpacingTrim(value)
             return listOf(CssDeclaration(longhand, parsed, important))
         }
+        if (longhand == TextAlign) {
+            // 冻结直接丢弃非法对齐值与 revert，保留此前有效声明。
+            val align = value.cssFontValueTrim().lowercase()
+            val parsed = GLOBAL_KEYWORDS[align]?.takeUnless { it == CssKeyword.Revert } ?: cssTextAlign(align)
+                ?: return emptyList()
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         if (longhand == FontVariantLigatures) {
             val parsed = GLOBAL_KEYWORDS[value.cssFontValueTrim().lowercase()]?.takeUnless { it == CssKeyword.Revert }
                 ?: cssFontVariantLigatures(value)

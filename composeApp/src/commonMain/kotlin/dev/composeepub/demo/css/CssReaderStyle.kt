@@ -39,20 +39,21 @@ internal class CssReaderScope(
     private val heading = tag in HEADINGS
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
     private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
-    private val alignmentSpecified: Boolean = parent?.alignmentSpecified == true || cascade.winner(CssProperty.TextAlign) != null
     private val componentLineHeight: Boolean = parent?.componentLineHeight == true ||
         (tag != "html" && tag != "body" && lineHeightDeclaration != null)
     private val tightAncestor: Boolean = parent?.let { it.tightAncestor || it.hasTightLineHeight() } == true
     private val preserveLayout: Boolean = parent?.preserveLayout == true || css.display in COMPONENT_DISPLAYS ||
         tag in COMPONENT_TAGS || element.attributes.hasTextLayoutSemantics()
-    private val proseExcluded: Boolean = parent?.proseExcluded == true || tag in NON_PROSE_TAGS
     private val compact = parent != null && tightAncestor && css.fontSize < parent.css.fontSize * 0.9f
     private val flow = if (css.display in TEXT_BLOCK_DISPLAYS) {
         InlineFlow().apply { append(element.children, css.whiteSpace, checkCancellation) }
     } else null
     private val structured = flow?.let {
-        !it.hasImage && it.text.trim().length <= 40 &&
-            (css.textAlign == CssTextAlign.Center || css.padding.left.value > 0f || css.padding.right.value > 0f)
+        !it.hasImage && it.text.toString().cssFontValueTrim().length <= 40 &&
+            (css.textAlign == CssTextAlign.Center ||
+                listOf(css.border.top, css.border.right, css.border.bottom, css.border.left)
+                    .any { side -> side.style != CssBorderStyle.None && side.width > 0f } ||
+                css.padding.left.value + css.padding.right.value > 0f)
     } == true
     private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
@@ -88,15 +89,12 @@ internal class CssReaderScope(
         )
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
-        if (flow.text.isBlank()) return resolved(css)
+        if (flow.text.toString().cssFontValueTrim().isEmpty()) return resolved(css)
         if (preserveLayout || compact) return resolved(used.withReadingMargins())
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
-        val style = if (reader.justifyUnspecifiedProse && !structured && canJustify(flow)) {
-            blockStyle.copy(textAlign = CssTextAlign.Justify)
-        } else blockStyle
-        return resolved(style.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight },
+        return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
     }
 
@@ -164,34 +162,33 @@ internal class CssReaderScope(
     }
 
     private fun resolved(style: CssStyle, multiplier: Float? = null, preserveLineHeight: Boolean = false): CssReaderTextStyle {
-        resolvedStyle = style
+        val finalStyle = style.copy(allowProseJustify = reader.justifyUnspecifiedProse,
+            authoredProseCompact = compact, authoredProseStructured = structured)
+        resolvedStyle = finalStyle
         // 普通正文只覆盖字号；作者长度及百分比行高沿用作者阶段的绝对值。
         val size = if (preserveLineHeight) css.fontSize else style.fontSize
-        return CssReaderTextStyle(style,
+        return CssReaderTextStyle(finalStyle,
             authored.localReaderLineHeight(lineHeightDeclaration, size,
                 reader.fontSize.takeUnless { authoredTable || preserveLineHeight }), multiplier)
     }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
         val css = computed.style
-        if (authoredTable) return CssReaderTextStyle(css, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), css.fontSize, null))
+        if (authoredTable) return CssReaderTextStyle(css.copy(allowProseJustify = reader.justifyUnspecifiedProse),
+            computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), css.fontSize, null))
         val style = reader.fontSize?.let { target ->
             val size = resolveReadingFontSize(cascade.winner(CssProperty.FontSize), css.fontSize, readingFontSize, target)
             val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size, target)
             css.withReadingFont(size, indent)
         } ?: css
-        return CssReaderTextStyle(style, computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize, reader.fontSize))
+        return CssReaderTextStyle(style.copy(allowProseJustify = reader.justifyUnspecifiedProse),
+            computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize, reader.fontSize))
     }
 
     private fun hasTightLineHeight(): Boolean = authored.lineHeight?.let {
         it.resolve(css.fontSize) <= css.fontSize * 1.05f
     } == true
 
-    private fun canJustify(flow: InlineFlow): Boolean = (tag == "p" || tag == "div") &&
-        !alignmentSpecified && !proseExcluded && !flow.hasBlock && !flow.hasBreak &&
-        !css.hasAuthoredProseSpacing && !flow.hasAuthoredSpacing &&
-        css.whiteSpace == CssWhiteSpace.Normal && css.writingMode == CssWritingMode.HorizontalTb &&
-        css.direction == CssDirection.Ltr
 }
 
 private fun resolveReadingIndent(
@@ -239,41 +236,57 @@ private fun CssStyle.withReadingFont(size: Float, indent: CssLength): CssStyle =
 
 private class InlineFlow {
     val text = StringBuilder()
+    private var pendingSpace = false
     var hasImage = false
         private set
-    var hasBreak = false
-        private set
     var hasBlock = false
-        private set
-    var hasAuthoredSpacing = false
         private set
 
     fun append(nodes: List<StyledNode>, whiteSpace: CssWhiteSpace, checkCancellation: () -> Unit): Unit {
         for (node in nodes) {
             checkCancellation()
             when (node) {
-                is StyledText -> {
-                    text.append(node.text)
-                    checkCancellation()
-                    if (whiteSpace in PRESERVED_BREAKS && node.text.any {
-                        checkCancellation()
-                        it in "\n\r\u000C"
-                    }) hasBreak = true
-                }
+                is StyledText -> appendText(node.text, whiteSpace, checkCancellation)
                 is StyledElement -> when {
                     node.style.display == CssDisplay.None || node.source != StyledElementSource.Document -> Unit
-                    node.tag == "br" -> hasBreak = true
+                    node.tag == "br" -> {
+                        pendingSpace = false
+                        if (text.isNotEmpty()) text.append('\n')
+                    }
                     node.tag in setOf("rt", "rtc", "rp") -> Unit
                     node.style.display !in INLINE_DISPLAYS -> hasBlock = true
-                    node.tag in REPLACED_TAGS -> hasImage = true
+                    node.tag in REPLACED_TAGS ||
+                        node.tag == "object" && node.attributes["data"]?.isNotBlank() == true -> hasImage = true
                     else -> {
-                        hasAuthoredSpacing = hasAuthoredSpacing || node.style.hasAuthoredProseSpacing
                         append(node.children, node.style.whiteSpace, checkCancellation)
                     }
                 }
             }
         }
         checkCancellation()
+    }
+
+    private fun appendText(raw: String, whiteSpace: CssWhiteSpace, checkCancellation: () -> Unit) {
+        val collapse = whiteSpace != CssWhiteSpace.Pre && whiteSpace != CssWhiteSpace.PreWrap
+        for (char in raw) {
+            checkCancellation()
+            when {
+                char == '\n' && whiteSpace in PRESERVED_BREAKS -> {
+                    flushSpace()
+                    text.append(char)
+                }
+                collapse && char in " \t\n\r\u000C" -> pendingSpace = true
+                else -> {
+                    flushSpace()
+                    text.append(char)
+                }
+            }
+        }
+    }
+
+    private fun flushSpace() {
+        if (pendingSpace && text.isNotEmpty() && text.last() != '\n' && text.last() != ' ') text.append(' ')
+        pendingSpace = false
     }
 }
 
@@ -293,7 +306,6 @@ private val COMPONENT_DISPLAYS = setOf(
 )
 private val TABLE_DISPLAYS = COMPONENT_DISPLAYS - CssDisplay.Flex
 private val COMPONENT_TAGS = setOf("pre", "code", "kbd", "samp", "table", "math", "svg")
-private val NON_PROSE_TAGS = HEADINGS + setOf("ul", "ol", "li", "dl", "dt", "dd", "nav", "header", "footer", "figcaption")
 private val REPLACED_TAGS = setOf("img", "image", "svg", "math")
 private val PRESERVED_BREAKS = setOf(CssWhiteSpace.Pre, CssWhiteSpace.PreWrap, CssWhiteSpace.PreLine)
 private val COMPONENT_SEMANTICS = setOf(

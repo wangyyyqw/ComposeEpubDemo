@@ -191,6 +191,54 @@ class CssTextAutospaceLayoutTest {
             .any { it.item.letterSpacing.value == 2.25f })
     }
 
+    @Test
+    fun `同字节正式正文未声明自动间距为none而显式normal进入最终字距`() {
+        val harness = ProseSpacingDefaultsHarness()
+        val source = "中A中A中A"
+        val defaults = harness.fixture("<p>$source</p>", width = 200)
+        val disabled = harness.fixture("<p>$source</p>", "p{text-autospace:none}", width = 200)
+        val normal = harness.fixture("<p>$source</p>", "p{text-autospace:normal}", width = 200)
+        val before = defaults.lines.single()
+        val after = normal.lines.single()
+        assertEquals(disabled.lines.single().rect, before.rect)
+        assertEquals(before.rect.width + 5 * 2.5f, after.rect.width, .05f)
+        for (offset in 0..4) {
+            assertEquals(0f, proseEffectiveStyle(before, offset).letterSpacing.value, .01f)
+            assertEquals(2.5f, proseEffectiveStyle(after, offset).letterSpacing.value, .01f)
+        }
+        assertEquals(before.sourceRuns, after.sourceRuns)
+        assertProseSpacingSource(defaults, source)
+        assertProseSpacingSource(normal, source)
+    }
+
+    @Test
+    fun `仅改变挤压模式的真实run关闭整段自动间距且别名和绘制run保持资格`() {
+        val harness = ProseSpacingDefaultsHarness()
+        val source = "中A文B中A"
+        val css = "p{text-autospace:normal;text-spacing-trim:normal}"
+        val mixed = "<p>中A<span style='text-spacing-trim:trim-all'>文B</span>中A</p>"
+        val disabled = harness.fixture(mixed, "$css p{text-autospace:none}", width = 200)
+        val actual = harness.fixture(mixed, css, width = 200)
+        assertEquals(disabled.lines.single().rect, actual.lines.single().rect)
+        for (offset in source.indices) {
+            assertEquals(0f, proseEffectiveStyle(actual.lines.single(), offset).letterSpacing.value, .01f)
+        }
+        val aliases = harness.fixture(
+            "<p>中A<span style='text-spacing-trim:trim-adjacent;color:red;text-decoration:underline'>文B</span>中A</p>",
+            css, width = 200)
+        assertEquals(actual.lines.single().rect.width + 5 * 2.5f, aliases.lines.single().rect.width, .05f)
+        assertEquals(2.5f, proseEffectiveStyle(aliases.lines.single(), 2).letterSpacing.value, .01f)
+        val whole = "<p><span style='text-spacing-trim:trim-all'>${"中A".repeat(40)}</span></p>"
+        val continued = harness.fixture(whole, css, width = 70, height = 64)
+        val plain = harness.fixture(whole, "$css p{text-autospace:none}", width = 70, height = 64)
+        assertTrue(continued.pages.size > 1)
+        assertSameLines(plain.lines, continued.lines)
+        assertEquals(plain.lines.map { it.spacing?.fingerprint }, continued.lines.map { it.spacing?.fingerprint })
+        assertProseSpacingSource(actual, source)
+        assertProseSpacingSource(aliases, source)
+        assertProseSpacingSource(continued, "中A".repeat(40))
+    }
+
     private fun assertSameLines(expected: List<ReaderLine>, actual: List<ReaderLine>) {
         assertEquals(expected.size, actual.size)
         for ((before, after) in expected.zip(actual)) {

@@ -121,6 +121,9 @@ internal class CssCascade {
         return winner.origin != CssOrigin.UserAgent && (!hasParent || !winner.declaration.inherits(property))
     }
 
+    fun hasDeclaredTextWinner(property: CssProperty): Boolean =
+        winningCandidate(property, null)?.origin?.let { it != CssOrigin.UserAgent } ?: false
+
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
@@ -241,6 +244,14 @@ internal class CssStyleComputer(
             hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
             hasAuthoredProseSpacing = inherited.hasAuthoredProseSpacing ||
                 listOf(LetterSpacing, WordSpacing, TextJustify).any { cascade.hasExplicitAuthorWinner(it, hasParent) },
+            hasDeclaredTextAlign = inherited.hasDeclaredTextAlign || cascade.hasDeclaredTextWinner(TextAlign),
+            hasDeclaredTextSpacingTrim = inherited.hasDeclaredTextSpacingTrim ||
+                cascade.hasDeclaredTextWinner(TextSpacingTrim),
+            inheritsTextAlign = cascade.winner(TextAlign).inherits(TextAlign),
+            inheritsTextSpacingTrim = cascade.winner(TextSpacingTrim).let { declaration ->
+                declaration.inherits(TextSpacingTrim) ||
+                    (declaration?.value as? CssTextSpacingTrimValue)?.let { it.mode == null } == true
+            },
             direction = direction,
             whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
             tabSize = when (val value = cascade.winner(TabSize)?.value) {

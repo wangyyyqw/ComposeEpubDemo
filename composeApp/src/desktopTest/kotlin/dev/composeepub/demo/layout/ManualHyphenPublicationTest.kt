@@ -184,7 +184,7 @@ class ManualHyphenPublicationTest {
     @Test
     fun `显式两端对齐扣尾advance但尾像素仍停自然末端`() {
         val text = "a b\u00ADcdefgh"
-        val plain = fixture("<p>$text</p>", "p{hyphens:none;width:48px}")
+        val plain = fixture("<p>$text</p>", "p{hyphens:none;width:48px;text-align:left;text-spacing-trim:trim-adjacent}")
         val justified = fixture("<p>$text</p>", "p{hyphens:manual;width:48px;text-align:justify;text-justify:inter-character;color:#2040c0}")
         val line = justified.pages.single().lines.first()
         assertEquals(4, line.endOffset)

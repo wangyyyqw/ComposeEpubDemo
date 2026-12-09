@@ -161,6 +161,17 @@ data class CssStyle(
     /** 祖先或本元素的作者字词距/两端对齐声明，供普通正文自动补距屏蔽。 */
     val hasAuthoredProseSpacing: Boolean = false,
     val textSpacingTrim: CssTextSpacingTrim = CssTextSpacingTrim.TrimAdjacent,
+    /** 祖先或本元素存在非 UA 赢家，包含显式继承与计算期无效值。 */
+    internal val hasDeclaredTextAlign: Boolean = false,
+    internal val hasDeclaredTextSpacingTrim: Boolean = false,
+    /** 正文默认值投影后，本元素仍需重新读取父级的最终计算值。 */
+    internal val inheritsTextAlign: Boolean = false,
+    internal val inheritsTextSpacingTrim: Boolean = false,
+    internal val allowProseJustify: Boolean = true,
+    /** 阅读覆盖前的紧凑排版判定；未覆盖时仍可从作者样式计算。 */
+    internal val authoredProseCompact: Boolean? = null,
+    /** 短结构块在阅读覆盖前分类，避免覆盖后的字号和行高改变正文资格。 */
+    internal val authoredProseStructured: Boolean? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

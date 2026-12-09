@@ -49,13 +49,18 @@ class TextJustifyStyleTest {
     }
 
     @Test
-    fun `显式auto及零字词距沿祖先或行内链阻止阅读器普通补距`() {
+    fun `显式字词距单独记录而不冒充正文对齐声明来源`() {
         val reader = CssReaderStyle()
-        assertEquals(CssTextAlign.Justify, styled("", reader = reader).find("p").style.textAlign)
+        val defaults = styled("", reader = reader).find("p").style
+        assertEquals(CssTextAlign.Start, defaults.textAlign)
+        assertFalse(defaults.hasDeclaredTextAlign)
+        assertFalse(defaults.hasDeclaredTextSpacingTrim)
         for (rule in listOf("body{text-justify:auto}", "p{text-justify:auto}", "span{text-justify:auto}",
             "span{text-justify:invalid}", "span{letter-spacing:0}", "span{word-spacing:normal}")) {
             val root = styled(rule, reader = reader)
             assertEquals(CssTextAlign.Start, root.find("p").style.textAlign, rule)
+            assertFalse(root.find("p").style.hasDeclaredTextAlign, rule)
+            assertFalse(root.find("p").style.hasDeclaredTextSpacingTrim, rule)
             assertTrue(root.find("span").style.hasAuthoredProseSpacing, rule)
         }
         assertEquals(CssTextAlign.Justify,

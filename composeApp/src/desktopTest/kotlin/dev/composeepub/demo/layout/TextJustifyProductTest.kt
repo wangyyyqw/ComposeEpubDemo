@@ -110,14 +110,21 @@ class TextJustifyProductTest {
     }
 
     @Test
-    fun `作者auto沿祖先及行内链屏蔽普通正文补距而显式justify仍生效`() {
+    fun `作者auto沿祖先及行内链保留独立正文对齐默认并与显式justify等价`() {
         val reader = CssReaderStyle()
         val plain = render("<p>$prose</p>", reader = reader)
         for ((body, css) in listOf("<p>$prose</p>" to "body{text-justify:auto}",
             "<p><span style='text-justify:auto'>$prose</span></p>" to "",
             "<p style='text-justify:none'>$prose</p>" to "")) {
             val result = render(body, css, reader = reader)
-            assertTrue(result.lines.first().rect.width < plain.lines.first().rect.width - .5f)
+            val explicit = render(body, "$css p{text-align:justify}", reader = reader)
+            assertEquals(160f, result.lines.first().rect.width, .001f)
+            assertEquals(plain.lines.first().rect.width, result.lines.first().rect.width, .001f)
+            assertSameSource(explicit, result)
+            for ((before, after) in explicit.lines.zip(result.lines)) {
+                assertEquals(before.rect, after.rect)
+                assertEquals(addedGaps(before), addedGaps(after))
+            }
             assertGeometry(result)
         }
         val explicit = render("<p>$prose</p>", "p{text-align:justify;text-justify:auto}", reader = reader)
@@ -245,7 +252,10 @@ class TextJustifyProductTest {
             val chapter = book.loadChapter(0)
             val root = prepareChapterStyles(chapter, baseLineHeight = null, readerStyle = reader).root
             val image = assertNotNull(decodeDisplayBoxOriginal(displayBoxPng(18, 18)))
-            val pages = paginateChapter(chapter, root, width, height, measurer, imageFor = { image }, trimTextEdges = false)
+            val pages = paginateChapterWithImageMetadata(chapter, root, width, height, measurer,
+                trimTextEdges = false, checkCancellation = {},
+                layoutContract = if (reader == null) ChapterLayoutContract.RawViewport else ChapterLayoutContract.FrozenPublication,
+                imageFor = { image })
             assertEquals(ChapterTextCoordinates(chapter, root).text, pages.joinToString("") { it.sourceText })
             result = Rendered(chapter, pages)
         }
