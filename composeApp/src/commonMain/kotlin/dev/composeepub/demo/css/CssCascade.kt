@@ -225,6 +225,7 @@ internal class CssStyleComputer(
                 is CssTextAutospaceValue -> value.mode ?: inherited.textAutospace
                 else -> inherited.textAutospace
             },
+            textSpacingTrim = textSpacingTrim(),
             hyphens = when (val value = cascade.winner(Hyphens)?.value) {
                 CssKeyword.Initial -> CssHyphens.Manual
                 is CssHyphensValue -> value.mode ?: inherited.hyphens
@@ -356,6 +357,16 @@ internal class CssStyleComputer(
         CssKeyword.Initial -> CssTextTransform.None
         is CssTextTransformValue -> value.mode ?: inherited.textTransform
         else -> inherited.textTransform
+    }
+
+    private fun textSpacingTrim(): CssTextSpacingTrim {
+        val declaration = cascade.winner(TextSpacingTrim)
+        return when (val value = declaration?.value) {
+            CssKeyword.Initial -> CssTextSpacingTrim.TrimAdjacent
+            is CssTextSpacingTrimValue -> value.mode ?: inherited.textSpacingTrim
+            else -> if (declaration.inherits(TextSpacingTrim)) inherited.textSpacingTrim
+            else CssTextSpacingTrim.TrimAdjacent
+        }
     }
 
     private fun textAlignLast(hasParent: Boolean): CssTextAlign? = when (val value = cascade.winner(TextAlignLast)?.value) {

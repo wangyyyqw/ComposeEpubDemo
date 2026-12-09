@@ -157,6 +157,11 @@ private fun expandPlainDeclaration(
             val parsed = GLOBAL_KEYWORDS[features.raw.lowercase()]?.takeUnless { it == CssKeyword.Revert } ?: features
             return listOf(CssDeclaration(longhand, parsed, important))
         }
+        if (longhand == TextSpacingTrim) {
+            val spacingKeyword = GLOBAL_KEYWORDS[value.cssFontValueTrim().lowercase()]
+            val parsed = spacingKeyword?.takeUnless { it == CssKeyword.Revert } ?: cssTextSpacingTrim(value)
+            return listOf(CssDeclaration(longhand, parsed, important))
+        }
         if (longhand == FontVariantLigatures) {
             val parsed = GLOBAL_KEYWORDS[value.cssFontValueTrim().lowercase()]?.takeUnless { it == CssKeyword.Revert }
                 ?: cssFontVariantLigatures(value)

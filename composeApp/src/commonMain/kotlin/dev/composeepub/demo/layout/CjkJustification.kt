@@ -58,10 +58,11 @@ internal class CjkJustification(
         } else 0f
         val tailWidth = line.hyphenTail?.advance ?: 0f
         val slack = width - indent - naturalWidth - tailWidth
+        val locked = line.spacing?.lockedGaps.orEmpty()
         val gaps = if (stretch) cjkJustifyGapOffsets(text.text, css.textJustify, checkCancellation).filter { offset ->
             val start = if (line.originalDisplayText != null) line.originalDisplayStart else measured.paragraphStart
             val boundary = start + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
-            paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
+            offset !in locked && paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
         } else emptyList()
         val layout = if (slack > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, slack, gaps, css.textJustify)
             else natural
@@ -78,6 +79,7 @@ internal class CjkJustification(
         // 冻结显式 justify 拉正文，但尾字形仍画在自然 line.width 的末端。
         val final = line.withLayout(layout, origin, checkCancellation).copy(
             hyphenTail = line.hyphenTail?.copy(offsetX = naturalWidth),
+            spacing = line.spacing?.withJustifyGaps(if (slack > 0f) gaps else emptyList()),
         )
         val paragraphStart = line.originalDisplayStart.takeIf { line.originalDisplayText != null } ?: measured.paragraphStart
         val paragraphEnd = line.originalDisplayText?.let { paragraphStart + it.length } ?: measured.paragraphEnd

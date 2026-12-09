@@ -160,6 +160,7 @@ data class CssStyle(
     val hasExplicitTextJustify: Boolean = false,
     /** 祖先或本元素的作者字词距/两端对齐声明，供普通正文自动补距屏蔽。 */
     val hasAuthoredProseSpacing: Boolean = false,
+    val textSpacingTrim: CssTextSpacingTrim = CssTextSpacingTrim.TrimAdjacent,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

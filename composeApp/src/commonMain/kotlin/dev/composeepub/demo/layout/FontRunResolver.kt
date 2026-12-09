@@ -16,4 +16,6 @@ interface FontRunResolver : (List<String>) -> FontFamily? {
     fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace>
     /** 仅查询首选原生族的指标；保留 run 选 face，不沿绘制回退链查找。 */
     fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? = null
+    /** 返回按字体 face 选择结果查询到的首选字体度量，不按 CSS 族名注册或回退。 */
+    fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? = null
 }

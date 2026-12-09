@@ -189,6 +189,8 @@ data class ReaderLine internal constructor(
     internal val originalDisplayText: AnnotatedString? = null,
     /** 原显示片段在准备输入中的起点；只供还原后的逐行对齐使用。 */
     internal val originalDisplayStart: Int = 0,
+    /** 本行测量、绘制与命中共享的标点及字距调整。 */
+    internal val spacing: LineSpacing? = null,
 ) {
     /** 封页前绑定所属竖排拆列片；列框和来源保留，裁剪只约束该片的绘制。 */
     internal var verticalFragment: ReaderVerticalFragment? = null

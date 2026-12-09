@@ -6,7 +6,13 @@ import dev.composeepub.demo.css.CssOverflowWrap
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWordBreak
 
-internal data class IntrinsicText(val text: AnnotatedString, val images: List<InlineImage>, val boxes: List<InlineBox>)
+internal data class IntrinsicText(
+    val text: AnnotatedString,
+    val images: List<InlineImage>,
+    val boxes: List<InlineBox>,
+    val styles: List<AnnotatedString.Range<InlineStyle>>,
+    val rubies: List<InlineRuby>,
+)
 
 /** 表格保留独立 rune 近似；通用内在宽按字簇与冻结额外断点准备测量副本。 */
 internal fun InlineParagraph.minContentText(
@@ -95,16 +101,25 @@ private class IntrinsicTextBuilder(private val paragraph: InlineParagraph, priva
     }
 
     fun build(): IntrinsicText {
-        val spans = paragraph.text.spanStyles.mapNotNull { range ->
+        return IntrinsicText(AnnotatedString(measured.toString(), mappedRanges(paragraph.text.spanStyles)),
+            paragraph.images.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) },
+            paragraph.boxes.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) },
+            mappedRanges(paragraph.styles),
+            paragraph.rubies.mapNotNull { ruby ->
+                checkCancellation()
+                val start = offsets[ruby.start]
+                val end = offsets[ruby.end]
+                if (start < end) ruby.copy(start = start, end = end) else null
+            })
+    }
+
+    private fun <T> mappedRanges(ranges: List<AnnotatedString.Range<T>>): List<AnnotatedString.Range<T>> =
+        ranges.mapNotNull { range ->
             checkCancellation()
             val start = offsets[range.start]
             val end = offsets[range.end]
-            if (start < end) AnnotatedString.Range(range.item, start, end) else null
+            if (start < end) AnnotatedString.Range(range.item, start, end, range.tag) else null
         }
-        return IntrinsicText(AnnotatedString(measured.toString(), spans),
-            paragraph.images.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) },
-            paragraph.boxes.map { checkCancellation(); it.copy(layoutOffset = offsets[it.layoutOffset]) })
-    }
 }
 
 private fun String.lastScalarStart(): Int = if (last().isLowSurrogate() &&

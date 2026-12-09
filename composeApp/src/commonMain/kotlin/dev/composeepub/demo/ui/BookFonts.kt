@@ -17,6 +17,7 @@ import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.layout.FontRunFace
 import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.PunctuationFontFace
 import kotlinx.coroutines.CancellationException
 import okio.ByteString.Companion.toByteString
 
@@ -138,7 +139,7 @@ private data class FontFamilyRequest(val names: List<String>, val stretch: Float
 
 private class FontSource(
     val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
-    val xHeightRatio: Float?, var references: Int = 0,
+    val xHeightRatio: Float?, val punctuationFace: PunctuationFontFace?, var references: Int = 0,
 )
 
 internal class BookFonts(
@@ -184,6 +185,10 @@ internal class BookFonts(
                 override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
                     check(!closed) { "章节字体已释放" }
                     return (resolveFamily as? FontRunResolver)?.xHeightRatio(families, weight, style)
+                }
+                override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? {
+                    check(!closed) { "章节字体已释放" }
+                    return (resolveFamily as? FontRunResolver)?.primaryFace(families, weight, style)
                 }
             }
         } else { names ->
@@ -370,6 +375,20 @@ internal class BookFonts(
             return loaded.values.firstOrNull { it.loaded?.font == actual }?.xHeightRatio
         }
 
+        override fun primaryFace(familyNames: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? {
+            val primary = familyNames.firstOrNull() ?: return null
+            val declared = fonts(primary, FontSourceDomain.Book).matching(weight, style)
+            val actual = when (declared) {
+                is LocalBookFont -> declared.fonts.matching(weight, style)
+                is UnloadedBookFont -> null
+                else -> declared
+            }
+            if (actual != null) return loaded.values.firstOrNull { it.loaded?.font === actual }?.punctuationFace
+            if (declared is LocalBookFont || declared is UnloadedBookFont) return null
+            val applicationFont = fonts(primary, FontSourceDomain.Application).matching(weight, style) ?: return null
+            return loaded.values.firstOrNull { it.loaded?.font === applicationFont }?.punctuationFace
+        }
+
         private fun fonts(name: String, domain: FontSourceDomain): List<Font> = families.getOrPut(name.lowercase() to domain) {
             (if (domain == FontSourceDomain.Book) book else application)[name.lowercase()]
                 ?.let { family(it, weights, domain, application, acquire) }.orEmpty()
@@ -487,7 +506,8 @@ internal class BookFonts(
                 val font = supported?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
                 FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
                     resource?.bytes?.isNotEmpty() == true, resource?.bytes?.toByteString()?.sha256()?.hex(),
-                    supported?.let { BookFontMetrics.xHeightRatio(it.bytes) })
+                    supported?.let { BookFontMetrics.xHeightRatio(it.bytes) },
+                    supported?.let { PunctuationFontFace.parse(it.bytes) })
             }
             source.references++
         }

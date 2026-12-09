@@ -87,6 +87,7 @@ internal class ParagraphLayout(
             autospaceSpacing = if (autospaceEnabled) css.fontSize * .125f else 0f,
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
             computedFontSize = css.fontSize,
+            spacingCss = css,
         )
     }
 
@@ -198,6 +199,93 @@ internal class ParagraphLayout(
         return builder.toAnnotatedString()
     }
 
+    private fun punctuationPlan(
+        paragraph: InlineParagraph, css: CssStyle, text: AnnotatedString,
+    ): PunctuationSpacing? {
+        if (css.writingMode != CssWritingMode.HorizontalTb || css.direction != CssDirection.Ltr ||
+            css.whiteSpace != CssWhiteSpace.Normal && css.whiteSpace != CssWhiteSpace.NoWrap) return null
+        val barriers = buildSet {
+            paragraph.rubies.forEach { ruby -> addAll(ruby.start..ruby.end) }
+            paragraph.images.forEach { image -> add(image.layoutOffset); add(image.layoutOffset + 1) }
+            paragraph.boxes.forEach { box -> add(box.layoutOffset); add(box.layoutOffset + 1) }
+        }
+        val base = css.toSpanStyle(null, family(css), usedFontSize(css))
+        fun owner(offset: Int): CssStyle = paragraph.styles.lastOrNull { offset in it.start until it.end }
+            ?.item?.spacingCss ?: css
+        fun spanAt(offset: Int): SpanStyle {
+            val resolved = text.spanStyles.asSequence().filter { offset in it.start until it.end }
+                .fold(base) { current, range -> current.merge(range.item) }
+            return if (resolved.fontSize.isEm) resolved.copy(fontSize = (resolved.fontSize.value * usedFontSize(css)).sp)
+                else resolved
+        }
+        return PunctuationSpacing(
+            text = text.text,
+            styleAt = { offset ->
+                val current = spanAt(offset)
+                SpacingStyle(owner(offset), current,
+                    -(current.baselineShift?.multiplier ?: 0f) *
+                        (if (current.fontSize.isSp) current.fontSize.value else usedFontSize(owner(offset))))
+            },
+            barriers = barriers,
+            metricsOf = { char, spacingStyle ->
+                val currentCss = spacingStyle.css
+                val currentSpan = spacingStyle.text
+                val face = fontResolver?.primaryFace(
+                    currentCss.fontFamilies,
+                    currentSpan.fontWeight ?: FontWeight(currentCss.fontWeight),
+                    currentSpan.fontStyle ?: if (currentCss.italic) FontStyle.Italic else FontStyle.Normal,
+                )
+                PunctuationFontMetrics.measure(char, spacingStyle, advanceOf = { candidate ->
+                    checkCancellation()
+                    val size = when {
+                        candidate.fontSize.isSp -> candidate.fontSize.value
+                        candidate.fontSize.isEm -> candidate.fontSize.value * usedFontSize(css)
+                        else -> usedFontSize(currentCss)
+                    }
+                    // 冻结 probe 仅保留实际字体/特性和 used 字号；作者字距、基线、行高与缩进不参与 advance。
+                    val probeStyle = TextStyle(
+                        fontSize = size.sp,
+                        fontWeight = candidate.fontWeight ?: FontWeight(currentCss.fontWeight),
+                        fontStyle = candidate.fontStyle ?: if (currentCss.italic) FontStyle.Italic else FontStyle.Normal,
+                        fontFamily = candidate.fontFamily ?: family(currentCss),
+                        fontFeatureSettings = candidate.fontFeatureSettings ?: currentCss.fontFeatureSettings(),
+                        letterSpacing = TextUnit.Unspecified,
+                        lineHeight = TextUnit.Unspecified,
+                        textIndent = TextIndent.None,
+                        textAlign = TextAlign.Left,
+                        textDirection = TextDirection.Ltr,
+                        textMotion = TextMotion.Animated,
+                    )
+                    val layout = measurer.measure(
+                        AnnotatedString(char), style = probeStyle, overflow = TextOverflow.Visible,
+                        softWrap = false, maxLines = 1,
+                        layoutDirection = LayoutDirection.Ltr, density = cssDensity, skipCache = true,
+                    )
+                    checkCancellation()
+                    layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = false).width
+                }, face = face)
+            },
+            clusterEndsProvider = { value -> fontResolver?.clusterEnds(value) ?: justifyGraphemeBoundaries(value, checkCancellation) },
+        )
+    }
+
+    private fun autospaceOffsets(paragraph: InlineParagraph): Map<Int, Float> = buildMap {
+        for (range in paragraph.styles) {
+            if (!range.item.autospace || range.item.autospaceSpacing <= 0f) continue
+            for (offset in range.start until minOf(range.end, paragraph.text.length)) {
+                checkCancellation()
+                val actual = paragraph.text.spanStyles.asSequence()
+                    .filter { offset in it.start until it.end }
+                    .fold(range.item.span) { current, span -> current.merge(span.item) }
+                val base = range.item.span.letterSpacing.takeIf { it.isSp }?.value ?: 0f
+                val applied = actual.letterSpacing.takeIf { it.isSp }?.value ?: base
+                if (kotlin.math.abs(applied - base - range.item.autospaceSpacing) < .02f) {
+                    put(offset, range.item.autospaceSpacing)
+                }
+            }
+        }
+    }
+
     fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
         return measureParagraph(measurementText(paragraph, css), css, box, null)
     }
@@ -254,10 +342,12 @@ internal class ParagraphLayout(
         return maximum
     }
 
-    private fun measureParagraph(input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?): List<MeasuredLine> {
+    private fun measureParagraph(
+        input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?, firstLine: Boolean = true,
+    ): List<MeasuredLine> {
         val plan = softBreakPlan(input, css, box.width)
         val paragraph = input.mappedDisplay(plan.text, plan.map)
-        val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan)
+        val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan, firstLine)
         val original = center(measured, css, box)
         checkCancellation()
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
@@ -306,7 +396,8 @@ internal class ParagraphLayout(
             textIndent = 0f,
             textIndentLength = dev.composeepub.demo.css.CssLength(0f),
         )
-        return measureParagraph(sliced, adjusted, box, null)
+        val displayStart = prepared.layoutMap?.displayAt(start) ?: start
+        return measureParagraph(sliced, adjusted, box, null, firstLine = prepared.text.text.getOrNull(displayStart - 1) == '\n')
     }
 
     /**
@@ -406,10 +497,15 @@ internal class ParagraphLayout(
     fun intrinsicWidths(input: InlineParagraph, css: CssStyle, table: Boolean = false): IntrinsicWidths {
         val paragraph = measurementText(input, css)
         val family = family(css)
-        val text = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css))
+        fun spaced(source: InlineParagraph): AnnotatedString {
+            val text = projectedText(source.text, css).relativeFontSizes(usedFontSize(css))
+            val spacing = punctuationPlan(source, css, text) ?: return text
+            return applyTextSpacing(text, css.toSpanStyle(null, family, usedFontSize(css)),
+                spacing.range(0, text.length, trimTrailing = false))
+        }
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
         val natural = measurer.measure(
-            text = text,
+            text = spaced(paragraph),
             style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
@@ -433,11 +529,17 @@ internal class ParagraphLayout(
             overflowWrap = dev.composeepub.demo.css.CssOverflowWrap.Normal,
             lineBreak = dev.composeepub.demo.css.CssLineBreak.Auto,
         )
+        // 最小内容先插入合法断点，再用映射后的 owner 与 ruby 屏障重建标点计划；
+        // 原段相邻标点的压缩不能跨过新插入的换行。
         val soft = paragraph.softBreakPlan(minimumCss, Float.POSITIVE_INFINITY, { measureAdvance(it, css) }, checkCancellation)
-        val minimumText = paragraph.mappedDisplay(soft.text, soft.map)
-            .minContentText(css, table, checkCancellation, soft.points)
+        val prepared = paragraph.mappedDisplay(soft.text, soft.map)
+        val minimumText = prepared.minContentText(css, table, checkCancellation, soft.points)
+        val minimumParagraph = prepared.copy(
+            text = minimumText.text, images = minimumText.images, boxes = minimumText.boxes,
+            styles = minimumText.styles, rubies = minimumText.rubies,
+        )
         val minimum = measurer.measure(
-            text = projectedText(minimumText.text, css).relativeFontSizes(usedFontSize(css)),
+            text = spaced(minimumParagraph),
             style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
@@ -481,9 +583,14 @@ internal class ParagraphLayout(
     private fun measuredLines(
         input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null,
         plan: SoftHyphenPlan = softBreakPlan(input, css, box.width),
+        firstLine: Boolean = true,
     ): Pair<List<MeasuredLine>, TextLineMetrics> {
         val prepared = input.mappedDisplay(plan.text, plan.map)
-        val result = layout(prepared, css, box.width, nativeWidth)
+        val resolved = projectedText(prepared.text, css).relativeFontSizes(usedFontSize(css))
+        val punctuation = punctuationPlan(prepared, css, resolved)
+        val base = css.toSpanStyle(null, family(css), usedFontSize(css))
+        val inner = punctuation?.let { applyTextSpacing(resolved, base, it.range(0, resolved.length, trimTrailing = false)) } ?: resolved
+        val result = layout(prepared, css, box.width, nativeWidth, inner)
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         // 指标仍按计划行界读取，但片段必须映回原显示输入；原 TLR 的行数和断点不参与读取。
         // 原有独立 wrap 测量合同不在本段改写；真实 hyphens 计划才还原原显示行。
@@ -492,11 +599,15 @@ internal class ParagraphLayout(
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null)
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
+        val spaced = punctuation?.let {
+            SpacedParagraph(SpacedParagraphInput(resolved, result.layoutInput, box.width, firstLine,
+                autospaceOffsets(prepared)), it, measurer, checkCancellation).lines(result)
+        }
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
-        return sources.lines(result, left).map { measured ->
+        return (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->
             val line = measured.line
-            val start = plan.map?.sourceAt(line.layoutStart) ?: line.layoutStart
-            val end = plan.map?.sourceAt(line.layoutEnd) ?: line.layoutEnd
+            val start = plan.map?.sourceAt(measured.paragraphStart) ?: measured.paragraphStart
+            val end = plan.map?.sourceAt(measured.paragraphEnd) ?: measured.paragraphEnd
             var display = if (changed) sourceLayout.layoutInput.text.subSequence(start, end) else null
             if (display != null && plan.forcedAutomatic) {
                 var leading = 0
@@ -505,8 +616,13 @@ internal class ParagraphLayout(
                     addStyle(SpanStyle(fontSize = 0.sp), 0, leading)
                 }.toAnnotatedString()
             }
-            val edged = textEdges(measured.copy(line = line.copy(originalDisplayText = display, originalDisplayStart = start)))
-            if (tail == null || !plan.hyphenated(line.layoutEnd)) edged else {
+            val mappedSpacing = if (changed) line.spacing?.remap { local ->
+                (plan.map?.sourceAt(measured.paragraphStart + local) ?: measured.paragraphStart + local) - start
+            } else line.spacing
+            val edged = textEdges(measured.copy(line = line.copy(
+                originalDisplayText = display, originalDisplayStart = start, spacing = mappedSpacing,
+            )))
+            if (tail == null || !plan.hyphenated(measured.paragraphEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
                 edged.copy(line = edged.line.copy(
                     rect = edged.line.rect.copy(right = edged.line.rect.right + tail.advance).translate(shift, 0f),
@@ -515,8 +631,8 @@ internal class ParagraphLayout(
                 ))
             }
         }.map { measured ->
-            if (measured.line.originalDisplayText != null) measured
-            else retractWrappedAutospace(measured, prepared, measured.line.layoutStart, measured.line.layoutEnd,
+            if (measured.line.originalDisplayText != null || measured.line.spacing != null) measured
+            else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
         } to metrics
     }
@@ -543,8 +659,11 @@ internal class ParagraphLayout(
         val line = measured.line
         val localOffset = line.layoutStart + previousOffset - start
         if (localOffset !in 0 until displayText.length) return measured
+        val effective = displayText.spanStyles.asSequence().filter { localOffset in it.start until it.end }
+            .fold(line.textLayout.layoutInput.style.toSpanStyle()) { current, range -> current.merge(range.item) }
+        val spacing = (effective.letterSpacing.takeIf { it.isSp }?.value ?: 0f) - inlineStyle.autospaceSpacing
         val adjusted = AnnotatedString.Builder(displayText).apply {
-            addStyle(SpanStyle(letterSpacing = inlineStyle.span.letterSpacing), localOffset, localOffset + 1)
+            addStyle(SpanStyle(letterSpacing = spacing.sp), localOffset, localOffset + 1)
         }.toAnnotatedString()
         val input = line.textLayout.layoutInput
         val linePlaceholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
@@ -596,10 +715,12 @@ internal class ParagraphLayout(
         val text = line.originalDisplayText ?: return measured
         val start = line.originalDisplayStart
         val end = start + text.length
-        val layout = justification.measureLine(text, line.textLayout.layoutInput)
+        val spaced = line.spacing?.let { applyTextSpacing(text, line.textLayout.layoutInput.style.toSpanStyle(), it) } ?: text
+        val layout = justification.measureLine(spaced, line.textLayout.layoutInput)
         val bounds = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
         val origin = Offset(line.rect.left - bounds.left, line.baseline - layout.firstBaseline)
         val final = line.withLayout(layout, origin, checkCancellation).copy(
+            originalDisplayText = spaced,
             layoutEnd = text.length,
             sourceRuns = paragraph.sourceRuns.mapNotNull { it.intersectLayout(start, end, start) },
             sourceMarkers = paragraph.sourceMarkers.filter { it.layoutOffset in start until end }
@@ -611,7 +732,7 @@ internal class ParagraphLayout(
             },
         )
         return retractWrappedAutospace(measured.copy(line = final), paragraph, start, end,
-            css.alignmentFraction(css.direction == CssDirection.Rtl), text)
+            css.alignmentFraction(css.direction == CssDirection.Rtl), spaced)
     }
 
     private fun hyphenTail(css: CssStyle): ReaderLineTail {
@@ -660,13 +781,16 @@ internal class ParagraphLayout(
         return measured.copy(box = box.copy(trimBottom = bottom))
     }
 
-    private fun layout(paragraph: InlineParagraph, css: CssStyle, width: Float, nativeWidth: Int?): TextLayoutResult {
+    private fun layout(
+        paragraph: InlineParagraph, css: CssStyle, width: Float, nativeWidth: Int?,
+        text: AnnotatedString = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css)),
+    ): TextLayoutResult {
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
         checkCancellation()
         val result = measurer.measure(
-            text = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css)),
+            text = text,
             style = css.toTextStyle(width, family(css), usedFontSize(css)),
             overflow = TextOverflow.Visible,
             softWrap = wrapping,
@@ -774,6 +898,19 @@ private class LineSources(
         }
     }
 
+    fun spacedLines(lines: List<SpacedLine>, width: Float): List<MeasuredLine> {
+        runIndex = 0; imageIndex = 0; boxIndex = 0; markerIndex = 0; styleIndex = 0; offset = paragraph.firstOffset
+        return lines.mapIndexed { index, spaced ->
+            checkCancellation()
+            val end = spaced.end
+            val localEnd = end - spaced.start
+            val naturalWidth = spaced.layout.spacingWidth()
+            val left = spaced.indent + (width - spaced.indent - naturalWidth) * css.alignmentFraction(false)
+            lineRange(spaced.layout, 0, spaced.start, end, left, index == lines.lastIndex,
+                spaced.layout.supportsContinuationBands(), spaced.spacing, true, localEnd)
+        }
+    }
+
     private fun line(
         layout: TextLayoutResult,
         index: Int,
@@ -783,12 +920,40 @@ private class LineSources(
         continuationSafe: Boolean,
     ): MeasuredLine {
         val start = layout.getLineStart(index)
-        val runs = runsInLine(start, end)
-        val images = imagesInLine(layout, end)
-        val boxes = boxesInLine(layout, end)
-        val markers = markersInLine(end)
-        val endOffset = paragraph.sourceBoundaryAt(end)
-        val styles = stylesInLine(start, end)
+        return lineRange(layout, index, start, end, left, last, continuationSafe, null,
+            false, end)
+    }
+
+    private fun lineRange(
+        layout: TextLayoutResult, index: Int, paragraphStart: Int, paragraphEnd: Int, left: Float, last: Boolean,
+        continuationSafe: Boolean, spacing: LineSpacing?,
+        paragraphLocal: Boolean, layoutEnd: Int,
+    ): MeasuredLine {
+        val start = if (paragraphLocal) 0 else paragraphStart
+        val end = if (paragraphLocal) layoutEnd else paragraphEnd
+        val runs = if (paragraphLocal) paragraph.sourceRuns.mapNotNull { it.intersectLayout(paragraphStart, paragraphEnd, paragraphStart) }
+            else runsInLine(start, end)
+        val images = if (paragraphLocal) imagesInSegment(layout, paragraphStart, paragraphEnd)
+            else imagesInLine(layout, end)
+        val boxes = if (paragraphLocal) boxesInSegment(layout, paragraphStart, paragraphEnd)
+            else boxesInLine(layout, end)
+        val markers = if (paragraphLocal) paragraph.sourceMarkers.filter { it.layoutOffset in paragraphStart until paragraphEnd }
+            .map { it.copy(layoutOffset = it.layoutOffset - paragraphStart) }
+            else markersInLine(end)
+        // 绘制来源按行归零；CFI 对象锚点则与段内绝对 box.layoutOffset 比较。
+        val anchorRuns = if (paragraphLocal) paragraph.sourceRuns.mapNotNull {
+            it.intersectLayout(paragraphStart, paragraphEnd)
+        } else runs
+        val anchorMarkers = if (paragraphLocal) paragraph.sourceMarkers.filter {
+            it.layoutOffset in paragraphStart until paragraphEnd
+        } else markers
+        val endOffset = paragraph.sourceBoundaryAt(paragraphEnd)
+        val sourceStyles = stylesInLine(paragraphStart, paragraphEnd)
+        val styles = if (paragraphLocal) sourceStyles.mapNotNull { range ->
+            val from = maxOf(paragraphStart, range.start)
+            val until = minOf(paragraphEnd, range.end)
+            if (from < until) AnnotatedString.Range(range.item, from - paragraphStart, until - paragraphStart) else null
+        } else sourceStyles
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
@@ -797,17 +962,20 @@ private class LineSources(
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
-            hardBreak = paragraph.text.text.getOrNull(end - 1) == '\n' && end > start,
-            firstCfi = firstAnchor(runs, markers, boxes),
-            endCfi = endAnchor(runs, markers, boxes),
+            hardBreak = paragraph.text.text.getOrNull(paragraphEnd - 1) == '\n' && paragraphEnd > paragraphStart,
+            firstCfi = firstAnchor(anchorRuns, anchorMarkers, boxes),
+            endCfi = endAnchor(anchorRuns, anchorMarkers, boxes),
             layoutStart = start,
             layoutEnd = end,
             textLayout = layout,
             layoutOrigin = Offset(left, 0f),
+            spacing = spacing,
             continuationSafe = continuationSafe,
             emphasisRuns = styles.mapNotNull { range ->
                 range.item.emphasis?.let {
-                    AnnotatedString.Range(it, maxOf(range.start, start), minOf(range.end, end))
+                    val from = maxOf(range.start, start)
+                    val until = minOf(range.end, end)
+                    if (from < until) AnnotatedString.Range(it, from, until) else null
                 }
             },
             baseFontFamilies = css.fontFamilies,
@@ -817,9 +985,10 @@ private class LineSources(
         // 续行可能没有注音绘制对象，裁边资格仍须检查原始基文范围。
         val hasRuby = paragraph.rubies.any {
             checkCancellation()
-            it.end > start && it.start < end
+            it.end > paragraphStart && it.start < paragraphEnd
         }
-        val box = metrics.box(line, styles, images, hasRuby, boxes.map { it.first }).let { base ->
+        val metricLine = if (paragraphLocal) line.copy(layoutStart = paragraphStart, layoutEnd = paragraphEnd) else line
+        val box = metrics.box(metricLine, sourceStyles, images, hasRuby, boxes.map { it.first }).let { base ->
             if (vertical || !last) base else {
                 val under = css.readerTextEmphasis()?.position?.isUnder == true
                 base.copy(height = base.height + if (under) css.fontSize * .12f else 0f)
@@ -827,10 +996,10 @@ private class LineSources(
         }
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box,
             boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) },
-            paragraphStart = start,
-            paragraphEnd = end,
-            flowStart = paragraph.layoutMap?.sourceAt(start) ?: start,
-            flowEnd = paragraph.layoutMap?.sourceAt(end) ?: end)
+            paragraphStart = paragraphStart,
+            paragraphEnd = paragraphEnd,
+            flowStart = paragraph.layoutMap?.sourceAt(paragraphStart) ?: paragraphStart,
+            flowEnd = paragraph.layoutMap?.sourceAt(paragraphEnd) ?: paragraphEnd)
     }
 
     /** 纯原子段落的原生 visibleEnd 可能为零，外部行框仍须包含真实占位。 */
@@ -901,10 +1070,32 @@ private class LineSources(
         }
     }
 
+    private fun imagesInSegment(layout: TextLayoutResult, start: Int, end: Int): List<MeasuredInlineImage> = buildList {
+        for (image in paragraph.images) {
+            if (image.layoutOffset !in start until end) continue
+            val local = image.layoutOffset - start
+            val index = layout.layoutInput.placeholders.indexOfFirst { it.start == local }
+            if (index < 0) continue
+            val rect = layout.placeholderRects[index] ?: continue
+            add(MeasuredInlineImage(image, rect.left, if (vertical) image.image.size.width else image.outerHeight))
+        }
+    }
+
     private fun boxesInLine(layout: TextLayoutResult, end: Int): List<Pair<InlineBox, Float>> = buildList {
         while (boxIndex < paragraph.boxes.size && paragraph.boxes[boxIndex].layoutOffset < end) {
             val box = paragraph.boxes[boxIndex++]
             val rect = layout.placeholderRects[placeholderIndices.getValue(box.layoutOffset)] ?: continue
+            add(box to rect.left)
+        }
+    }
+
+    private fun boxesInSegment(layout: TextLayoutResult, start: Int, end: Int): List<Pair<InlineBox, Float>> = buildList {
+        for (box in paragraph.boxes) {
+            if (box.layoutOffset !in start until end) continue
+            val local = box.layoutOffset - start
+            val index = layout.layoutInput.placeholders.indexOfFirst { it.start == local }
+            if (index < 0) continue
+            val rect = layout.placeholderRects[index] ?: continue
             add(box to rect.left)
         }
     }

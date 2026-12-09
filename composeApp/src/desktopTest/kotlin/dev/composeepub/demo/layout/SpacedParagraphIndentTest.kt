@@ -1,0 +1,168 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextSpacingTrim
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import java.io.File
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** 同字节书内字体经正式分页验证缩进；续片沿用实际 measureFrom 入口。 */
+class SpacedParagraphIndentTest {
+    @Test
+    fun `正超界缩进与宽减一的正式最终TLR一致`() {
+        assertClamped(200, 99)
+    }
+
+    @Test
+    fun `负超界缩进与负宽度的正式最终TLR一致`() {
+        assertClamped(-200, -100)
+    }
+
+    @Test
+    fun `nowrap不施加首行缩进且保留完整最终TLR`() {
+        val actual = pages(200, "white-space:nowrap")
+        val expected = pages(0, "white-space:nowrap")
+        assertEquals(1, actual.size)
+        assertSameLines(expected, actual)
+        assertEquals(0f, actual.single().rect.left, .01f)
+        assertEquals(actual.single().rect.width, actual.single().textLayout.spacingWidth(), .01f)
+    }
+
+    @Test
+    fun `浮动续片取消缩进而硬换行仍恢复spaceFirst首行资格`() {
+        withFixture("甲（乙丙丁<br/>（戊己庚", "text-indent:200px;text-spacing-trim:space-first") { fixture ->
+            val lines = fixture.layout.measureFrom(fixture.inline, fixture.p.style, FlowBox(0f, 100f, 400f, false), 1)
+            assertEquals(2, lines.size)
+            assertTrue(lines.all { it.line.spacing != null })
+            assertEquals(0f, lines[0].line.rect.left, .01f)
+            assertEquals(0f, lines[1].line.rect.left, .01f)
+            assertEquals(10f, assertNotNull(lines[0].line.spacing).startTrim, .01f)
+            assertEquals(0f, assertNotNull(lines[1].line.spacing).startTrim, .01f)
+            assertEquals(70f, lines[0].line.textLayout.spacingWidth(), .05f)
+            assertEquals(80f, lines[1].line.textLayout.spacingWidth(), .05f)
+        }
+    }
+
+    @Test
+    fun `无限宽重排取消缩进且保留真实字形宽度`() {
+        withFixture("甲，乙", "text-indent:200px") { fixture ->
+            val span = fixture.layout.span(fixture.p.style, null).span
+            val text = AnnotatedString("甲，乙")
+            val nativeStyle = TextStyle(fontSize = 20.sp, fontFamily = span.fontFamily,
+                textIndent = TextIndent(200.sp, 0.sp))
+            val baseline = fixture.measurer.measure(text, nativeStyle, overflow = TextOverflow.Visible,
+                softWrap = true, density = cssDensity)
+            val spacingStyle = SpacingStyle(fixture.p.style, span.copy(fontSize = 20.sp), 0f)
+            val plan = PunctuationSpacing(text.text, { spacingStyle }, metricsOf = { char, style ->
+                PunctuationFontMetrics.measure(char, style, advanceOf = { candidate ->
+                    fixture.measurer.measure(AnnotatedString(char), TextStyle(fontSize = 20.sp,
+                        fontFamily = candidate.fontFamily, fontFeatureSettings = candidate.fontFeatureSettings),
+                        softWrap = false, density = cssDensity).spacingWidth()
+                })
+            })
+            val lines = assertNotNull(SpacedParagraph(SpacedParagraphInput(text, baseline.layoutInput,
+                Float.POSITIVE_INFINITY, true, emptyMap()), plan, fixture.measurer, {}).lines(baseline))
+            assertEquals(0f, lines.single().indent)
+            assertEquals(56f, lines.single().layout.spacingWidth(), .05f)
+        }
+    }
+
+    @Test
+    fun `最大行尾回收量只扫描一次段内样式`() {
+        var reads = 0
+        val style = SpacingStyle(CssStyle(textSpacingTrim = CssTextSpacingTrim.TrimAll), SpanStyle(fontSize = 20.sp), 0f)
+        val plan = PunctuationSpacing("甲，乙。", { reads++; style },
+            metricsOf = { _, _ -> PunctuationMetrics(20f, 10f, true) })
+        assertEquals(4f, plan.maxEndReduction, .01f)
+        val first = reads
+        repeat(100) { assertEquals(4f, plan.maxEndReduction, .01f) }
+        assertEquals(first, reads)
+    }
+
+    private fun assertClamped(actualIndent: Int, expectedIndent: Int) {
+        val actual = pages(actualIndent)
+        val expected = pages(expectedIndent)
+        assertTrue(actual.size > 1)
+        assertSameLines(expected, actual)
+        assertEquals(expectedIndent.toFloat(), actual.first().rect.left, .01f)
+        assertEquals(0f, actual[1].rect.left, .01f)
+        assertTrue(actual.all { it.spacing != null })
+    }
+
+    private fun assertSameLines(expected: List<ReaderLine>, actual: List<ReaderLine>) {
+        assertEquals(expected.map { it.firstOffset to it.endOffset }, actual.map { it.firstOffset to it.endOffset })
+        for ((before, after) in expected.zip(actual)) {
+            assertEquals(before.rect.left, after.rect.left, .01f)
+            assertEquals(before.textLayout.spacingWidth(), after.textLayout.spacingWidth(), .01f)
+            assertEquals(before.textLayout.layoutInput.text.text, after.textLayout.layoutInput.text.text)
+        }
+    }
+
+    private fun pages(indent: Int, extra: String = ""): List<ReaderLine> {
+        var result = emptyList<ReaderLine>()
+        withFixture("甲乙丙！丁戊己？庚辛壬。".repeat(3), "text-indent:${indent}px;$extra") {
+            result = it.pages.flatMap(ReaderPage::lines)
+        }
+        return result
+    }
+
+    private data class Fixture(val p: StyledElement, val inline: InlineParagraph, val layout: ParagraphLayout,
+        val measurer: TextMeasurer, val pages: List<ReaderPage>)
+
+    private fun withFixture(body: String, css: String, test: (Fixture) -> Unit) {
+        val directory = checkNotNull(System.getenv("EPUB_READER_FONTS_DIR")) { "需要固定离线 Moyu 字体目录" }
+        val bytes = File(directory, "MoyuSerif-Regular.otf").readBytes()
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        assertEquals("31769352272eb94d5544821db34c933850eb37f534fe708c1912ff2335bf5ec8", digest)
+        val reset = "@font-face{font-family:IndentMoyu;src:url(indent.otf)}" +
+            "html,body,p{margin:0;padding:0}body{font:20px/32px IndentMoyu}" +
+            "p{width:100px;text-align:left;text-autospace:none;text-spacing-trim:trim-all;hyphens:none;$css}"
+        val entries = (progressBookEntries(listOf("<p>$body</p>"), reset) + ("OPS/indent.otf" to bytes)).toMutableMap()
+        entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+            "<item id='indent-font' href='indent.otf' media-type='font/otf'/></manifest>").encodeToByteArray()
+        withEpubBook(entries) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, baseLineHeight = null, loadResource = book::readResource)
+            val platform = desktopReaderFontPlatform()
+            val resolver = platform.createResolver()
+            val fonts = platform.bookFonts(lazyOf(resolver))
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                fun paragraph(node: StyledElement): StyledElement? = if (node.tag == "p") node else
+                    node.children.filterIsInstance<StyledElement>().firstNotNullOfOrNull(::paragraph)
+                val p = assertNotNull(paragraph(styled.root))
+                val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
+                val layout = ParagraphLayout(measurer, ChapterCfiIndex(chapter), lease.resolve)
+                val content = InlineContent(0)
+                content.setParagraphStyle(p.style, 100f)
+                for (child in p.children) when (child) {
+                    is StyledText -> content.addText(child.text, layout.span(p.style, null), p.style.whiteSpace, child.sourcePath)
+                    is StyledElement -> if (child.tag == "br") content.addBreak(layout.span(p.style, null), child.sourcePath)
+                }
+                val pages = paginateChapterWithImageMetadata(chapter, styled.root, 260, 1400, measurer,
+                    fontFamilyFor = lease.resolve, trimTextEdges = false, checkCancellation = {},
+                    layoutContract = ChapterLayoutContract.FrozenPublication)
+                assertTrue(lease.resolutions.any { it.loaded.any { name -> name.equals("IndentMoyu", true) } })
+                test(Fixture(p, content.finish(), layout, measurer, pages))
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+}

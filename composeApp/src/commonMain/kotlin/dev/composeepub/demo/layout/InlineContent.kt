@@ -60,6 +60,8 @@ internal data class InlineStyle(
     val autospaceSpacing: Float = 0f,
     val hasAuthoredProseSpacing: Boolean = false,
     val computedFontSize: Float? = null,
+    /** 每个真实字符所属的 CSS；供标点挤压与字体几何比较，切片时保留。 */
+    val spacingCss: CssStyle? = null,
 )
 
 internal data class RubyStyle(
@@ -429,7 +431,20 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other !=
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
     autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
-    computedFontSize == other.computedFontSize
+    computedFontSize == other.computedFontSize && sameSpacingLayoutStyle(spacingCss, other.spacingCss)
+
+private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?): Boolean = when {
+    first == null || second == null -> first == second
+    else -> first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
+        first.writingMode == second.writingMode && first.verticalAlign == second.verticalAlign &&
+        first.verticalAlignOffset == second.verticalAlignOffset && first.fontSize == second.fontSize &&
+        first.lineHeight == second.lineHeight && first.fontFamilies == second.fontFamilies &&
+        first.fontWeight == second.fontWeight && first.italic == second.italic &&
+        first.fontVariantCaps == second.fontVariantCaps && first.fontVariantLigatures == second.fontVariantLigatures &&
+        first.fontKerning == second.fontKerning && first.fontFeatureSettings == second.fontFeatureSettings &&
+        first.fontStretch == second.fontStretch && first.fontSizeAdjust == second.fontSizeAdjust &&
+        first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright
+}
 
 internal fun autospaceBoundary(left: Char, right: Char): Boolean =
     left.isAutospaceCjk() && right.isAutospaceLatin() || left.isAutospaceLatin() && right.isAutospaceCjk()

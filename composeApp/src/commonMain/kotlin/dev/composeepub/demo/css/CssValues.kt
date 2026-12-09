@@ -10,7 +10,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
-    WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true),
+    WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
@@ -63,6 +63,7 @@ internal data class CssTextJustifyValue(val mode: CssTextJustify?)
 internal data class CssTextAlignLastValue(val align: CssTextAlign?)
 internal data class CssTextTransformValue(val mode: CssTextTransform?)
 internal data class CssTextAutospaceValue(val mode: CssTextAutospace?)
+internal data class CssTextSpacingTrimValue(val mode: CssTextSpacingTrim?)
 internal data class CssHyphensValue(val mode: CssHyphens?)
 internal data class CssTabSizeValue(val size: Int?)
 internal data class CssWordBreakValue(val mode: CssWordBreak?)
@@ -180,7 +181,7 @@ private fun fontFeatureInteger(value: String): Long? {
     return if (negative) -number.toLong() else number.toLong()
 }
 
-/** 新增字体属性按冻结 Dart trim 消费原值，包含 CSS 空白之外的 NEL 与 BOM。 */
+/** 新增字体与文字排版属性按冻结 Dart trim 裁切原值，包含 NEL 与 BOM。 */
 internal fun String.cssFontValueTrim(): String = trim {
     it in '\u0009'..'\u000d' || it == ' ' || it == '\u0085' || it == '\u00a0' || it == '\u1680' ||
         it in '\u2000'..'\u200a' || it == '\u2028' || it == '\u2029' || it == '\u202f' ||
@@ -253,10 +254,24 @@ enum class CssTextTransform { None, Uppercase, Lowercase, Capitalize }
 /** Explicit CJK/Latin spacing toggle. Unspecified books retain authored spacing. */
 enum class CssTextAutospace { None, Normal }
 
+/** 与冻结 CSS 一致；Normal 表示显式 `space-all`，未声明的默认值是 TrimAdjacent。 */
+enum class CssTextSpacingTrim { Normal, TrimAdjacent, TrimStart, TrimBoth, SpaceFirst, TrimAll }
+
 internal fun cssTextAutospace(value: String): CssTextAutospaceValue =
     CssTextAutospaceValue(when (value.trim().lowercase()) {
         "normal", "ideograph-alpha" -> CssTextAutospace.Normal
         "none", "no-autospace" -> CssTextAutospace.None
+        else -> null
+    })
+
+internal fun cssTextSpacingTrim(value: String): CssTextSpacingTrimValue =
+    CssTextSpacingTrimValue(when (value.cssFontValueTrim().lowercase()) {
+        "normal", "auto", "trim-adjacent" -> CssTextSpacingTrim.TrimAdjacent
+        "trim-start" -> CssTextSpacingTrim.TrimStart
+        "trim-both" -> CssTextSpacingTrim.TrimBoth
+        "space-first" -> CssTextSpacingTrim.SpaceFirst
+        "trim-all" -> CssTextSpacingTrim.TrimAll
+        "space-all" -> CssTextSpacingTrim.Normal
         else -> null
     })
 
