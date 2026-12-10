@@ -100,7 +100,7 @@ class BookFontsTest {
     }
 
     @Test
-    fun `local不改写既有URL格式提示和平台拒绝策略且oblique仍合并italic`() {
+    fun `跳过明确不支持的URL格式并保留local平台拒绝策略`() {
         val tracker = FontTracker(rejected = setOf(0))
         val fonts = BookFonts(loadFont = tracker::load)
         val lease = fonts.chapterLease(chapter(
@@ -112,10 +112,10 @@ class BookFontsTest {
             assertSame(FontFamily.SansSerif, lease.resolve(listOf("拒绝")))
             assertEquals(listOf(0), tracker.requests.map { it.bytes.single().toInt() })
             assertNotNull(lease.resolve(listOf("格式提示")))
-            assertTrue(lease.resolutions.last().locals.isEmpty())
+            assertEquals("builtin_hei", lease.resolutions.last().locals.single().alias)
             assertSame(FontFamily.SansSerif, lease.resolve(listOf("倾斜")))
             assertEquals(CssFontFaceStyle.Oblique, lease.resolutions.last().locals.single().style)
-            assertEquals(listOf(0, 1), tracker.requests.map { it.bytes.single().toInt() })
+            assertEquals(listOf(0), tracker.requests.map { it.bytes.single().toInt() })
         } finally { lease.close(); fonts.close() }
     }
 

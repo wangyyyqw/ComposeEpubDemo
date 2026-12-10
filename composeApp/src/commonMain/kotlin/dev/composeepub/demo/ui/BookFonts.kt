@@ -475,6 +475,7 @@ internal class BookFonts(
     ): Font? {
         for (source in face.sources) when (source) {
             is CssFontSource.Resource -> {
+                if (source.isUnsupportedFormat) continue
                 val key = request.copy(path = source.path)
                 resolve(key)?.let { return it }
                 if (systemFont != null && loaded[key]?.readable == true) return UnloadedBookFont(request.weight, request.style)

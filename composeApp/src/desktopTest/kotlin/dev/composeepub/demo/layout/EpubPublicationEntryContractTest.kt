@@ -37,6 +37,37 @@ class EpubPublicationEntryContractTest {
     private val css = "html,body,p,div,figure{margin:0;padding:0}body{font-size:16px;line-height:20px}"
 
     @Test
+    fun `正式竖排页面根忽略body纵向margin但RawViewport与CFI保持原状`() = withChapter(
+        "<h1>题</h1><p>正文</p>",
+        "html,body{writing-mode:vertical-rl}body{margin:16px 24px}" +
+            "h1,p{margin:0;font-size:16px;line-height:20px}",
+    ) { chapter, styled ->
+        val frozen = paginateChapterWithImageMetadata(
+            chapter, styled, 100, 120, measurer, trimTextEdges = false,
+            checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+        )
+        val raw = paginateChapterWithImageMetadata(
+            chapter, styled, 100, 120, measurer, trimTextEdges = false,
+            checkCancellation = {}, layoutContract = ChapterLayoutContract.RawViewport,
+        )
+        val frozenTitle = frozen.flatMap { it.lines }.first()
+        val rawTitle = raw.flatMap { it.lines }.first()
+        val cfi = ChapterCfiIndex(chapter)
+        val coordinates = ChapterTextCoordinates(chapter, styled)
+
+        assertEquals(0f, frozenTitle.rect.top)
+        assertEquals(16f, rawTitle.rect.top)
+        assertEquals(0 to 1, frozenTitle.firstOffset to frozenTitle.endOffset)
+        assertEquals(rawTitle.firstOffset to rawTitle.endOffset, frozenTitle.firstOffset to frozenTitle.endOffset)
+        assertEquals(rawTitle.firstCfi, frozenTitle.firstCfi)
+        assertEquals(rawTitle.endCfi, frozenTitle.endCfi)
+        assertEquals(0, cfi.resolve(assertNotNull(frozenTitle.firstCfi))?.offset)
+        assertEquals(1, cfi.resolve(assertNotNull(frozenTitle.endCfi), preferPrevious = true)?.offset)
+        assertFlow(chapter, styled, frozen, coordinates.text)
+        assertFlow(chapter, styled, raw, coordinates.text)
+    }
+
+    @Test
     fun `自带短章保留三列真实slice与绘制命中选区CFI`() = sample(1) { chapter, styled, pages, usage ->
         assertEquals(ChapterFitPolicy.NormalTolerance2, usage.last().policy)
         assertEquals(2, usage.last().retainedContainers)

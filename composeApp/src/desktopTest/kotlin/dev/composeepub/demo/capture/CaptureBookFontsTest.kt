@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.layout.FontRunResolver
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,6 +37,8 @@ class CaptureBookFontsTest {
                     EpubFont(path, "font/otf", if (path == "broken.otf") byteArrayOf(0, 1, 2)
                         else File(root, "SourceHanSansSC-Bold.otf").readBytes())
                 }) { resolve ->
+                    assertTrue(resolve is FontRunResolver, "采集回调须保留逐字形字体能力")
+                    assertTrue((resolve as FontRunResolver).supportsFontRuns)
                     val family = assertNotNull(resolve(listOf("书内黑", "serif")))
                     val actual = fonts.resolver.resolve(family, FontWeight.Normal, FontStyle.Normal, FontSynthesis.None).value as FontLoadResult
                     assertTrue(assertNotNull(actual.typeface).familyName.contains("Serif"), "损坏首来源后由追加宋体补字")

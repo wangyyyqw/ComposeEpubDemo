@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
@@ -13,7 +14,6 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.drawReaderPage
-import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.ApplicationFontAsset
@@ -67,6 +67,21 @@ class CaptureStylesTest {
                 assertTrue(line.records("layoutSpans").isNotEmpty())
                 assertEquals(1, line.records("runs").size)
             }
+        }
+    }
+
+    @Test
+    fun `采集入口使用正式FrozenPublication投影未声明正文两端对齐而显式left保留`() {
+        val body = "<p>甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲</p>"
+        render(body, "p {font-size:18px;line-height:28.8px}", "甲".repeat(20)) { data, _ ->
+            val styles = data.records("pages").flatMap { it.records("lines") }.map { it["style"] as Map<*, *> }
+            assertTrue(styles.isNotEmpty())
+            assertTrue(styles.all { it["textAlign"] == "justify" })
+        }
+        render(body, "p {font-size:18px;line-height:28.8px;text-align:left}", "甲".repeat(20)) { data, _ ->
+            val styles = data.records("pages").flatMap { it.records("lines") }.map { it["style"] as Map<*, *> }
+            assertTrue(styles.isNotEmpty())
+            assertTrue(styles.all { it["textAlign"] == "left" })
         }
     }
 
@@ -173,9 +188,10 @@ class CaptureStylesTest {
             val fonts = platform.bookFonts(lazyOf(resolver))
             val lease = fonts.chapterLease(styled, book::readFont)
             try {
-                val pages = paginateChapter(chapter, styled.root, 320, 180,
+                val projected = captureProjectedChapter(styled)
+                val pages = book.paginateCaptureChapter(chapter, projected, IntSize(320, 180),
                     TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = lease.resolve)
-                val styles = CaptureStyles(styled) { names, weight, style ->
+                val styles = CaptureStyles(projected) { names, weight, style ->
                     lease.resolutions.firstOrNull { it.declared == names }?.variants?.singleOrNull { it.weight == weight && it.style == style }
                 }
                 val captured = captureChapter(chapter, pages, styles) { _, _ -> }

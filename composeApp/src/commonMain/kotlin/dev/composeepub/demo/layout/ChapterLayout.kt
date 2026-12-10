@@ -215,6 +215,7 @@ internal fun paginateChapterWithImageMetadata(
                 projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
+            layoutContract = layoutContract,
         )
             .block(flowRoot, rootBox)
         prepared.finish()
@@ -276,6 +277,7 @@ private class ChapterFlow(
     private val viewportHeight: Int,
     private val trimTextEdges: Boolean,
     inheritedTextDecorations: Set<CssTextDecorationLine> = emptySet(),
+    private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
 ) {
     private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
@@ -359,8 +361,13 @@ private class ChapterFlow(
         )
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
+        // 正式竖排把 body 当页面根：保留水平盒与 inset，纵向留白交给页级路径。
+        val pageRootVerticalBody = layoutContract == ChapterLayoutContract.FrozenPublication &&
+            node.tag == "body" && style.writingMode != CssWritingMode.HorizontalTb
+        val marginTop = if (pageRootVerticalBody) 0f else style.margin.top.resolve(parent.width)
+        val marginBottom = if (pageRootVerticalBody) 0f else style.margin.bottom.resolve(parent.width)
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
-            style.margin.top.resolve(parent.width), style.margin.bottom.resolve(parent.width), initialHasBlockChild = gallery)) {
+            marginTop, marginBottom, initialHasBlockChild = gallery)) {
             if (galleryStructure && gallery) {
                 prepared.gallery(checkNotNull(preparedGallery))
             } else if (multicol != null) {

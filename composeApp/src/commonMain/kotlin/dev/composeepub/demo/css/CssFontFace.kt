@@ -6,10 +6,15 @@ enum class CssFontFaceStyle { Normal, Italic, Oblique }
 
 sealed interface CssFontSource {
     /** 已按声明所在样式表解析的 EPUB 包内路径，以及可选的格式提示。 */
-    data class Resource(val path: String, val format: String? = null) : CssFontSource
+    data class Resource(val path: String, val format: String? = null) : CssFontSource {
+        val isUnsupportedFormat: Boolean
+            get() = format?.lowercase() in unsupportedFontFormats
+    }
 
     data class Local(val name: String) : CssFontSource
 }
+
+private val unsupportedFontFormats = setOf("woff", "woff2", "ttc", "collection")
 
 /** 单条 @font-face 描述符，sources 保留声明的回退顺序。 */
 data class CssFontFace(

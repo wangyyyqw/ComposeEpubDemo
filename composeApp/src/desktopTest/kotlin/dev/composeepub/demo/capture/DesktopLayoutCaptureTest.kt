@@ -15,20 +15,26 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
+import dev.composeepub.demo.layout.ChapterLayoutContract
+import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.applyProseLineFillEligibility
+import dev.composeepub.demo.layout.applyProseSpacingDefaults
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.drawReaderPage
-import dev.composeepub.demo.layout.paginateChapter
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
@@ -54,6 +60,29 @@ private const val LINE_HEIGHT = 1.6f
 private const val TRIM_TEXT_EDGES = true
 private val cssDensity = Density(1f, 1f)
 internal val capturePalette = ReaderPaintPalette(Color.White, Color.Black)
+
+/** 采集与正式桌面会话共用的正文投影树；不在 CaptureStyles 中重新推导计算值。 */
+internal fun captureProjectedChapter(styled: StyledChapter): StyledChapter = StyledChapter(
+    applyProseSpacingDefaults(applyProseLineFillEligibility(styled.root, {}), {}), styled.fontFaces,
+)
+
+/** 采集分页的唯一入口：正式 contract、图片元数据与真实 bitmap 解码均在此接线。 */
+internal fun EpubBook.paginateCaptureChapter(
+    chapter: EpubChapter,
+    projected: StyledChapter,
+    size: IntSize,
+    measurer: TextMeasurer,
+    fontFamilyFor: (List<String>) -> FontFamily? = { null },
+): List<ReaderPage> = paginateChapterWithImageMetadata(
+    chapter, projected.root, size.width, size.height, measurer,
+    fontFamilyFor = fontFamilyFor, trimTextEdges = TRIM_TEXT_EDGES,
+    checkCancellation = {}, imageMetadataFor = ::probeImageResource,
+    layoutContract = ChapterLayoutContract.FrozenPublication,
+) { path ->
+    readResource(path)?.let { bytes ->
+        runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+    }
+}
 
 private class CaptureViewport {
     val width = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_WIDTH")).toInt()
@@ -141,16 +170,11 @@ private fun captureChapters(
         chapter, readerStyle = viewport.readerStyle, baseFontSize = BASE_FONT_SIZE,
         baseLineHeight = null, loadResource = book::readResource,
     )
+    val projected = captureProjectedChapter(styled)
     fonts.withChapter(styled, book::readFont) { resolve ->
-        val pages = paginateChapter(
-            chapter, styled.root, viewport.width, viewport.height, measurer,
-            fontFamilyFor = resolve, trimTextEdges = TRIM_TEXT_EDGES,
-        ) { path ->
-            book.readResource(path)?.let { bytes ->
-                runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
-            }
-        }
-        captureChapter(chapter, pages, CaptureStyles(styled, fonts::variant)) { page, name ->
+        val pages = book.paginateCaptureChapter(chapter, projected, IntSize(viewport.width, viewport.height), measurer,
+            fontFamilyFor = resolve)
+        captureChapter(chapter, pages, CaptureStyles(projected, fonts::variant)) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
     }
@@ -250,8 +274,8 @@ internal class CaptureFonts(directory: File) {
         resolutions.clear()
         val lease = production.chapterLease(chapter, readFont)
         return try {
-            block { names ->
-                val resolved = lease.resolve(names)
+            fun trackedResolve(names: List<String>, resolve: () -> FontFamily?): FontFamily? {
+                val resolved = resolve()
                 val request = lease.resolutions.first { it.declared.map(String::lowercase) == names.map(String::lowercase) }
                 resolutions[names.map(String::lowercase)] = request
                 requests[names.toList()] = mapOf(
@@ -266,7 +290,19 @@ internal class CaptureFonts(directory: File) {
                     "mode" to "production-desktop-application-supply", "supply" to "m0-four-sourcehan-files",
                     "glyphVerdict" to "unsupported",
                 )
-                resolved ?: names.composeFamily()
+                return resolved ?: names.composeFamily()
+            }
+            val original = lease.resolve as? FontRunResolver
+            if (original == null) {
+                block { names -> trackedResolve(names) { lease.resolve(names) } }
+            } else {
+                block(object : FontRunResolver by original {
+                    override fun invoke(names: List<String>): FontFamily? =
+                        trackedResolve(names) { original(names) }
+
+                    override fun resolve(names: List<String>, stretch: Float): FontFamily? =
+                        trackedResolve(names) { original.resolve(names, stretch) }
+                })
             }
         } finally { lease.close() }
     }

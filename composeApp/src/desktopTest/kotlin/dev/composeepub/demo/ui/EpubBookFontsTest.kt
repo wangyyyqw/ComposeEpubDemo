@@ -61,6 +61,29 @@ class EpubBookFontsTest {
             }
         }
     }
+
+    @Test
+    fun `正式EPUB跳过明确不支持的字体格式并读取后续TTF`() {
+        for (format in listOf("woff", "woff2", "ttc", "collection")) {
+            val unsupported = "Fonts/unsupported.$format"
+            val entries = fontLeaseBook("""
+                @font-face { font-family: "格式回退"; src: url("$unsupported") format("$format"), url("Fonts/good.ttf") format("truetype"); }
+            """.trimIndent()) + (unsupported to syntheticTrueTypeFont())
+            withEpubBook(entries) { book ->
+                val styled = prepareChapterStyles(book.loadChapter(0), loadResource = book::readResource)
+                val platform = desktopReaderFontPlatform()
+                val fonts = platform.bookFonts(lazy { platform.createResolver() })
+                val reads = mutableListOf<String>()
+                val lease = fonts.chapterLease(styled) { path -> reads += path; book.readFont(path) }
+                try {
+                    assertNotNull(lease.resolve(listOf("格式回退")))
+                    assertEquals(listOf("Fonts/good.ttf"), reads)
+                    assertTrue("格式回退" in lease.resolutions.single().loaded)
+                    assertEquals(setOf("Fonts/good.ttf"), lease.sourceBytes.keys.mapTo(hashSetOf()) { it.path })
+                } finally { lease.close(); fonts.close() }
+            }
+        }
+    }
 }
 
 private fun fontLeaseBook(css: String): Map<String, ByteArray> = mapOf(
@@ -76,6 +99,10 @@ private fun fontLeaseBook(css: String): Map<String, ByteArray> = mapOf(
             <item id="earlier" href="Fonts/earlier.ttf" media-type="font/ttf"/>
             <item id="empty" href="Fonts/empty.ttf" media-type="font/ttf"/>
             <item id="missing" href="Fonts/missing.ttf" media-type="font/ttf"/>
+            <item id="unsupportedWoff" href="Fonts/unsupported.woff" media-type="font/otf"/>
+            <item id="unsupportedWoff2" href="Fonts/unsupported.woff2" media-type="font/otf"/>
+            <item id="unsupportedTtc" href="Fonts/unsupported.ttc" media-type="font/otf"/>
+            <item id="unsupportedCollection" href="Fonts/unsupported.collection" media-type="font/collection"/>
           </manifest>
           <spine><itemref idref="chapter"/></spine>
         </package>
