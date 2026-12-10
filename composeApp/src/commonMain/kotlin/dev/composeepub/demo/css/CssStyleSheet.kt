@@ -6,6 +6,9 @@ import dev.composeepub.demo.epub.resolveEpubPath
 
 internal enum class CssOrigin { UserAgent, Presentation, Author, Inline }
 
+/** Flutter 块树在 UA display 计算之后仍直接排除的 HTML 标签。 */
+internal val BLOCK_TREE_HIDDEN_TAGS = setOf("basefont", "datalist", "noframes")
+
 internal data class CssRule(val selector: CssSelector, val declarations: List<CssParsedDeclaration>, val origin: CssOrigin)
 
 internal data class CssAuthorStyles(val rules: List<CssRule>, val fontFaces: List<CssFontFace>)
@@ -162,7 +165,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         html, body, address, article, aside, blockquote, center, dd, details, dialog, div, dl, dt,
         fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hgroup,
         hr, main, menu, nav, ol, p, pre, section, summary, ul { display: block }
-        head, base, link, meta, title, style, script, noscript, template, area, param, rp, col, colgroup,
+        head, base, link, meta, title, style, script, noscript, template, area, param, rp, col, colgroup, noembed,
         [hidden], input[type=hidden i], dialog:not([open]) { display: none }
         p, dl, pre, ul, ol, menu { margin-block: 1em }
         blockquote, figure { margin: 1em 40px }

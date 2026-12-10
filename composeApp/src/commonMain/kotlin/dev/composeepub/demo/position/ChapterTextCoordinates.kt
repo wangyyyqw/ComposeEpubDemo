@@ -3,6 +3,7 @@ package dev.composeepub.demo.position
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
+import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
@@ -139,7 +140,7 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
     fun walk(node: StyledElement) {
         checkCancellation()
         if (node.source != StyledElementSource.Document || node.style.display == CssDisplay.None ||
-            node.sourcePath in hidden || node.tag in ignoredTags ||
+            node.sourcePath in hidden || node.tag in ignoredTags || node.tag in BLOCK_TREE_HIDDEN_TAGS ||
             node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
         val blockLevel = node.style.display !in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
         if (blockLevel) flush()

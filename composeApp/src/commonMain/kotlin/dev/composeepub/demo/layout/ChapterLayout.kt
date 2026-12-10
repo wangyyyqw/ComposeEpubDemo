@@ -15,6 +15,7 @@ import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -292,7 +293,7 @@ private class ChapterFlow(
     ) {
         checkCancellation()
         val style = node.style
-        if (style.display == CssDisplay.None) return
+        if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
         val previousDecorations = textDecorationLines
         val list = if (node.tag == "ul" || node.tag == "ol") ListMarkerContext(node.tag == "ol", lists.size).also { lists += it } else null
         val previousMarker = pendingMarker
@@ -597,7 +598,7 @@ private class ChapterFlow(
 
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
-            if (style.display == CssDisplay.None) return
+            if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
             if (style.float != CssFloat.None) {
                 flush()
                 block(

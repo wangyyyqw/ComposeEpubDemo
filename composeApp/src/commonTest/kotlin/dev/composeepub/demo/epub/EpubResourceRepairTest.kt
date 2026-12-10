@@ -2,9 +2,15 @@ package dev.composeepub.demo.epub
 
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.DocumentPoint
+import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class EpubResourceRepairTest {
@@ -59,6 +65,50 @@ class EpubResourceRepairTest {
             assertNull(book.readResource("OPS/wrong/not-file.png"))
             assertNull(book.readResource("OPS/wrong/missing.png"))
         }
+    }
+
+    @Test
+    fun `章节相对与包根精确候选优先于大小写和同名恢复且保留CFI`() {
+        val root = "Root/ch.xhtml"
+        val relative = "OPS/Root/ch.xhtml"
+        for ((chapters, expectedPath) in listOf(
+            mapOf(root to "根候选正确正文", "Other/ch.xhtml" to "同名干扰") to root,
+            mapOf(relative to "相对路径正确正文", root to "包根干扰") to relative,
+            mapOf(root to "根精确候选正确正文", "OPS/Root/CH.xhtml" to "大小写干扰") to root,
+        )) {
+            withEpubBook(candidateEntries("Root/ch.xhtml", chapters)) { book ->
+                assertEquals(expectedPath, book.chapters.single().path)
+                val chapter = book.loadChapter(0)
+                assertEquals(expectedPath, chapter.path)
+                val source = chapters.getValue(expectedPath)
+                assertEquals(source, ChapterTextCoordinates(chapter, prepareChapterStyles(chapter).root).text)
+                val index = ChapterCfiIndex(chapter)
+                for (offset in 0..source.length) {
+                    assertEquals(DocumentPoint(listOf(1, 0, 0), offset),
+                        index.resolve(assertNotNull(index.pointAt(listOf(1, 0, 0), offset))))
+                }
+                assertEquals(EpubDocumentTarget(0, expectedPath),
+                    book.resolveDocumentTarget("OPS/book.opf", "Root/ch.xhtml"))
+            }
+        }
+    }
+
+    @Test
+    fun `章节相对及包根均缺失时拒绝歧义文件名恢复`() {
+        val chapters = mapOf("A/ch.xhtml" to "候选甲", "B/ch.xhtml" to "候选乙")
+        assertFailsWith<IOException> {
+            withEpubBook(candidateEntries("Missing/ch.xhtml", chapters)) { }
+        }
+    }
+
+    private fun candidateEntries(href: String, chapters: Map<String, String>): Map<String, ByteArray> = mapOf(
+        "mimetype" to "application/epub+zip",
+        "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+        "OPS/book.opf" to "<package version='3.0'><manifest>" +
+            "<item id='chapter' href='$href' media-type='application/xhtml+xml'/>" +
+            "</manifest><spine><itemref idref='chapter'/></spine></package>",
+    ).mapValues { it.value.encodeToByteArray() } + chapters.mapValues {
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head></head><body><p>${it.value}</p></body></html>".encodeToByteArray()
     }
 
     private fun entries(): Map<String, ByteArray> = mapOf(

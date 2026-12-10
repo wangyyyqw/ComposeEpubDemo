@@ -363,6 +363,16 @@ private fun ManifestItem.readableChapterPath(zip: FileSystem): String? {
     }
     if (!supported) return null
     return try {
+        val candidates = listOfNotNull(entry, resolveEpubPath("", href)).distinct()
+        // 完整路径候选先按 OPF 相对、包根顺序精确匹配，再做大小写和唯一文件名恢复。
+        for (candidate in candidates) {
+            if (zip.metadataOrNull("/$candidate".toPath())?.isRegularFile == true) return candidate
+        }
+        for (candidate in candidates) {
+            zip.findEpubEntry(candidate, recoverFileName = false)?.let {
+                return it.first.toString().removePrefix("/")
+            }
+        }
         zip.findEpubEntry(entry)?.first?.toString()?.removePrefix("/")
     } catch (_: IOException) {
         null
