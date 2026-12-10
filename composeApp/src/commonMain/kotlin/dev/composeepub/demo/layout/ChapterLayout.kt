@@ -521,6 +521,7 @@ private class ChapterFlow(
         private var rubyDepth = 0
         private var authoredInlineStyle: CssStyle? = null
         private var firstParagraph = true
+        private var firstLetterConsumed = false
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
         } else emptySet()
@@ -575,7 +576,11 @@ private class ChapterFlow(
             repeat(rubyDepth) { content?.closeRuby() }
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish(preserveObjectSources = atomicOffset != null)
                 ?.let { paragraph ->
-                    if (block.allowsProseLineFill) paragraph.copy(proseLineFillOwner = ProseLineFillOwner(true)) else paragraph
+                    val owned = if (block.allowsProseLineFill) paragraph.copy(proseLineFillOwner = ProseLineFillOwner(true)) else paragraph
+                    if (firstLetterConsumed) owned else {
+                        firstLetterConsumed = true
+                        paragraphs.withFirstLetter(owned, block, box)
+                    }
                 }
             content = null
             return paragraph

@@ -257,7 +257,9 @@ private class ChapterStyler(
 
     private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
         val reader = readerStyle ?: return styled
-        val reading = resolveReaderStyle(styled, reader)
+        // rem 仍以作者文档根字号解析；阅读字号只覆盖正文使用值，不替换 CSS 根字号。
+        val firstLetterRootFont = styled.style.fontSize
+        val reading = resolveReaderStyle(styled, reader, firstLetterRootFont = firstLetterRootFont)
         return resolveReaderLineHeight(reading, defaults.lineHeight, defaults.lineHeight, emptyList())
     }
 
@@ -297,6 +299,13 @@ private class ChapterStyler(
         val rootFont = chapterRootFont ?: computed.style.fontSize
         val applyCounters = countersActive && computed.style.display != CssDisplay.None && (footnote || path !in hiddenNotes)
         if (applyCounters) applyCounterDeclarations(computed.counterReset, computed.counterIncrement)
+        val firstLetterStyle = matched[StyledElementSource.FirstLetter]?.let { rules ->
+            val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
+            rememberReaderInput(path, StyledElementSource.FirstLetter, result, rules)
+            result.style.copy(
+                hasExplicitFontSize = rules.hasExplicitAuthorWinner(CssProperty.FontSize),
+            ).takeIf { rules.hasLocalDeclarations() }
+        }
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
             val rules = if (source == StyledElementSource.After && popupContext?.element === context.element) {
@@ -323,7 +332,8 @@ private class ChapterStyler(
         }
         checkCancellation()
         val style = if (!footnote && path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
-        return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path)
+        return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path,
+            firstLetterStyle = firstLetterStyle)
     }
 
     private fun computeElement(
@@ -358,7 +368,11 @@ private class ChapterStyler(
 
     // 作者树只算一次；正文保留作者盒，行内后缀的相对边距从最终父字号解算。
     private fun resolveReaderStyle(
-        node: StyledElement, reader: CssReaderStyle, parent: CssReaderScope? = null, ownerPath: List<Int> = emptyList(),
+        node: StyledElement,
+        reader: CssReaderStyle,
+        parent: CssReaderScope? = null,
+        ownerPath: List<Int> = emptyList(),
+        firstLetterRootFont: Float = node.style.fontSize,
     ): StyledElement {
         checkCancellation()
         val path = node.sourcePath ?: ownerPath
@@ -370,13 +384,31 @@ private class ChapterStyler(
         val text = scope?.textStyle(node.children) ?: checkNotNull(parent).generatedStyle(entry.computed, entry.cascade)
         checkCancellation()
         entry.text = text
+        val letterEntry = readerStyles[path to StyledElementSource.FirstLetter]
+        val letterStyle = node.firstLetterStyle?.let {
+            letterEntry?.let { letter ->
+                val computed = CssStyleComputer(letter.cascade, entry.computed, firstLetterRootFont, baseFontSize,
+                    checkCancellation).compute()
+                val readerStyle = (scope ?: checkNotNull(parent)).generatedStyle(computed, letter.cascade).style
+                val fontSizeMeasure = letter.cascade.winner(CssProperty.FontSize)?.value as? CssMeasure
+                val lineHeightDeclaration = letter.cascade.winner(CssProperty.LineHeight)
+                readerStyle.copy(
+                    // ::first-letter 的 rem 仍以作者根字号为准；reader root 不能把它从32重算为34。
+                    fontSize = if (fontSizeMeasure?.unit == CssUnit.Rem) computed.style.fontSize else readerStyle.fontSize,
+                    lineHeight = if (lineHeightDeclaration == null && reader.lineHeightMultiplier != null) {
+                        computed.style.fontSize * reader.lineHeightMultiplier
+                    } else readerStyle.lineHeight,
+                    hasExplicitFontSize = it.hasExplicitFontSize,
+                )
+            } ?: it
+        }
         val children = if (scope == null) node.children else node.children.map { child ->
             checkCancellation()
-            if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
+            if (child is StyledElement) resolveReaderStyle(child, reader, scope, path, firstLetterRootFont) else child
         }
         checkCancellation()
         val style = if (!footnote && path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
-        return node.copy(style = style, children = children)
+        return node.copy(style = style, children = children, firstLetterStyle = letterStyle)
     }
 
     // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。
@@ -405,9 +437,17 @@ private class ChapterStyler(
             resolved
         }
         checkCancellation()
-        if (!childrenChanged && pixels == node.style.lineHeight) return node
         val style = if (pixels == node.style.lineHeight) node.style else node.style.copy(lineHeight = pixels)
-        return node.copy(style = style, children = if (childrenChanged) children else node.children)
+        val letter = node.firstLetterStyle?.let { current ->
+            val cascade = readerStyles[path to StyledElementSource.FirstLetter]?.cascade
+            val declaration = cascade?.winner(CssProperty.LineHeight)
+            if (declaration == null || declaration.inherits(CssProperty.LineHeight)) {
+                current.copy(lineHeight = used?.resolve(current.fontSize))
+            } else current
+        }
+        if (!childrenChanged && style === node.style && letter == node.firstLetterStyle) return node
+        return node.copy(style = style, children = if (childrenChanged) children else node.children,
+            firstLetterStyle = letter)
     }
 
     private fun matchRules(context: CssElementContext): Map<StyledElementSource, CssCascade> {

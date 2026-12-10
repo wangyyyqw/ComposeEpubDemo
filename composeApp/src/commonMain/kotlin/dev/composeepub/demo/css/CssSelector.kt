@@ -143,8 +143,14 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
         val doubleColon = cursor.next == ':'
         if (doubleColon) cursor.take()
         val name = cursor.identifier()?.lowercase() ?: return null
-        if (name == "before" || name == "after") {
-            pseudoElement = if (name == "before") StyledElementSource.Before else StyledElementSource.After
+        val source = when (name) {
+            "before" -> StyledElementSource.Before
+            "after" -> StyledElementSource.After
+            "first-letter" -> StyledElementSource.FirstLetter
+            else -> null
+        }
+        if (source != null) {
+            pseudoElement = source
             return CssSelectorTest(CssSpecificity()) { true }
         }
         if (doubleColon) return null

@@ -36,6 +36,7 @@ import dev.composeepub.demo.css.CssTextAutospace
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.CssFontKerning
 import dev.composeepub.demo.css.CssFontVariantCaps
 import dev.composeepub.demo.css.CssFontVariantLigatures
@@ -88,7 +89,53 @@ internal class ParagraphLayout(
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
             computedFontSize = css.fontSize,
             spacingCss = css,
+            authoredFontSizeDeclared = css.hasExplicitFontSize,
         )
+    }
+
+    /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
+    fun withFirstLetter(input: InlineParagraph, owner: StyledElement, box: FlowBox): InlineParagraph {
+        val css = owner.firstLetterStyle ?: return input
+        if (input.text.isEmpty() || input.images.isNotEmpty() || input.boxes.isNotEmpty()) return input
+        val boundaries = justifyGraphemeBoundaries(input.text.text, checkCancellation)
+        val start = boundaries.zipWithNext().firstOrNull { (from, until) ->
+            input.text.text.substring(from, until).any { !it.isWhitespace() }
+        }?.first ?: return input
+        val end = boundaries.zipWithNext().firstOrNull { it.first == start }?.second ?: return input
+        // 首字必须映射到原文；生成前缀没有 sourceRun，前导原文空白则仍允许跳过后命中。
+        var mappedEnd = start
+        for (run in input.sourceRuns.sortedBy { it.layoutStart }) {
+            if (run.layoutEnd <= mappedEnd) continue
+            if (run.layoutStart > mappedEnd) break
+            mappedEnd = run.layoutEnd
+            if (mappedEnd >= end) break
+        }
+        if (mappedEnd < end) return input
+        val base = input.styles.firstOrNull { it.start <= start && end <= it.end }?.item ?: return input
+        // An authored inline mark covering the first grapheme wins over the pseudo-element.
+        if (base.isAuthoredRun) return input
+        val overlay = span(css, null, box.paintBackground)
+        val merged = overlay.copy(
+            paint = overlay.paint ?: base.paint,
+            autospace = base.autospace,
+            autospaceSpacing = base.autospaceSpacing,
+            firstLetterFontSizeDeclared = css.hasExplicitFontSize,
+        )
+        val ranges = buildList {
+            for (range in input.styles) {
+                if (range.end <= start || range.start >= end) {
+                    add(range)
+                    continue
+                }
+                if (range.start < start) add(AnnotatedString.Range(range.item, range.start, start))
+                if (range.end > end) add(AnnotatedString.Range(range.item, end, range.end))
+            }
+        }.toMutableList()
+        ranges += AnnotatedString.Range(merged, start, end)
+        val builder = AnnotatedString.Builder(input.text)
+        builder.addStyle(merged.span, start, end)
+        merged.paint?.let { builder.addReaderPaint(it, start, end) }
+        return input.copy(text = builder.toAnnotatedString(), styles = ranges.sortedBy { it.start })
     }
 
     private fun emphasis(css: CssStyle, paint: ReaderPaintStyle, family: FontFamily, usedSize: Float): ReaderTextEmphasis? {
@@ -410,19 +457,25 @@ internal class ParagraphLayout(
         val lines = css.initialLetterLines ?: return null
         val paragraph = measurementText(input, css)
         if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
-        val first = paragraph.text.text[0]
-        if (first.isWhitespace() || first == '\uFFFC' || first == '\n') return null
+        val boundaries = justifyGraphemeBoundaries(paragraph.text.text, checkCancellation)
+        val firstRange = boundaries.zipWithNext().firstOrNull { (start, end) ->
+            paragraph.text.text.substring(start, end).any { !it.isWhitespace() }
+        } ?: return null
+        val capStart = firstRange.first
+        val capEnd = firstRange.second
+        if (capStart != 0 || paragraph.text.text.substring(capStart, capEnd).contains('\uFFFC') ||
+            paragraph.text.text.substring(capStart, capEnd).contains('\n')) return null
         // 图片占位不进入 sourceText，切片会破坏后续字形的原文偏移；首版直接放弃下沉。
         if (paragraph.images.isNotEmpty() || paragraph.boxes.isNotEmpty()) return null
         if (paragraph.rubies.any { it.start == 0 && it.end > 0 }) return null
         if (paragraph.sourceMarkers.any { it.layoutOffset == 0 && it.kind == ReaderSourceMarkerKind.Image }) return null
-        val capEnd = if (first.isHighSurrogate() && paragraph.text.text.getOrNull(1)?.isLowSurrogate() == true) 2 else 1
         if (paragraph.text.length <= capEnd) return null
-        val style = paragraph.styles.firstOrNull { it.start == 0 && it.end >= capEnd }?.item ?: return null
+        val style = paragraph.styles.firstOrNull { it.start <= capStart && it.end >= capEnd }?.item ?: return null
         val color = style.span.color
         if (color != Color.Unspecified && color.alpha == 0f) return null
-        val run = paragraph.sourceRuns.firstOrNull { it.layoutStart == 0 && it.layoutEnd > 0 } ?: return null
-        val capText = paragraph.text.text.substring(0, capEnd)
+        val run = paragraph.sourceRuns.firstOrNull { it.layoutStart <= capStart && it.layoutEnd >= capEnd }
+            ?.intersectLayout(capStart, capEnd, capStart) ?: return null
+        val capText = paragraph.text.text.substring(capStart, capEnd)
         val body = paragraph.slice(capEnd, paragraph.text.length)
         if (body.text.isEmpty()) return null
 
@@ -432,8 +485,9 @@ internal class ParagraphLayout(
         val capHeight = firstLineHeight * lines
         val computedSize = style.computedFontSize ?: style.span.fontSize.takeIf { it.isSp }?.value ?: css.fontSize
         val usedSize = style.span.fontSize.takeIf { it.isSp }?.value ?: usedFontSize(css)
-        // 冻结首字先按行高解算 CSS 字号，再沿用首字自身的 x-height 调整比例。
-        val capFontSize = if (computedSize > 0f && kotlin.math.abs(computedSize - css.fontSize) > 0.01f) usedSize
+        // 声明来源决定是否用作者字号；默认比例仍需保留 font-size-adjust 的实际/计算字号比例。
+        val capFontSize = if (style.firstLetterFontSizeDeclared ||
+            (style.isAuthoredRun && style.authoredFontSizeDeclared)) usedSize
             else capHeight * .85f * (if (computedSize > 0f) usedSize / computedSize else 1f)
         val capStyle = style.span.copy(fontSize = capFontSize.sp, baselineShift = null)
         val capBuilder = AnnotatedString.Builder(capText)
@@ -469,7 +523,7 @@ internal class ParagraphLayout(
         val vertical = (capHeight - capLayout.size.height).coerceAtLeast(0f) / 2f
         val capBaseline = vertical + capLayout.getLineBaseline(0)
         val capRect = Rect(0f, 0f, capWidth, capHeight)
-        val capRun = run.trimToSource(capText.length)
+        val capRun = run
         val capLine = ReaderLine(
             firstOffset = capRun.firstOffset,
             endOffset = capRun.endOffset,

@@ -62,6 +62,12 @@ internal data class InlineStyle(
     val computedFontSize: Float? = null,
     /** 每个真实字符所属的 CSS；供标点挤压与字体几何比较，切片时保留。 */
     val spacingCss: CssStyle? = null,
+    /** 该 run 是否来自作者 ::first-letter 的本地 font-size 声明。 */
+    val firstLetterFontSizeDeclared: Boolean = false,
+    /** 该真实作者 run 是否有本地 font-size 声明。 */
+    val authoredFontSizeDeclared: Boolean = false,
+    /** 该 run 是否由真实作者行内元素发起；首字伪元素不能覆盖它。 */
+    val isAuthoredRun: Boolean = false,
 )
 
 internal data class RubyStyle(
@@ -228,7 +234,8 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, authoredRunStyle: CssStyle? = null) {
         val previous = authoredStyle
         authoredStyle = authoredRunStyle
-        addText(raw, style, css.whiteSpace, path, authoredRun = authoredRunStyle != null)
+        addText(raw, style.copy(isAuthoredRun = authoredRunStyle != null), css.whiteSpace, path,
+            authoredRun = authoredRunStyle != null)
         authoredStyle = previous
     }
 
@@ -433,7 +440,10 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other !=
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
     autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
-    computedFontSize == other.computedFontSize && sameSpacingLayoutStyle(spacingCss, other.spacingCss)
+    computedFontSize == other.computedFontSize && firstLetterFontSizeDeclared == other.firstLetterFontSizeDeclared &&
+    authoredFontSizeDeclared == other.authoredFontSizeDeclared &&
+    isAuthoredRun == other.isAuthoredRun &&
+    sameSpacingLayoutStyle(spacingCss, other.spacingCss)
 
 private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?): Boolean = when {
     first == null || second == null -> first == second

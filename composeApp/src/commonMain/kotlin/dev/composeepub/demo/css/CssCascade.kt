@@ -275,6 +275,7 @@ internal class CssStyleComputer(
                 else -> inherited.lineBreak
             },
             hasLocalDeclarations = cascade.hasLocalDeclarations(),
+            hasExplicitFontSize = cascade.hasExplicitAuthorWinner(FontSize, hasParent),
             textLayoutDisplay = when (val display = computed(Display, inherited.textLayoutDisplay, CssDisplay.Block)) {
                 CssDisplay.TableCaption -> CssDisplay.Block
                 CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup, CssDisplay.TableFooterGroup -> CssDisplay.Table

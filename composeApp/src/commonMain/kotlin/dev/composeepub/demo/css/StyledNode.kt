@@ -12,12 +12,14 @@ data class StyledElement(
     val source: StyledElementSource = StyledElementSource.Document,
     /** 正式构流前按真实 owner 及祖先分类；匿名拆段不能继承父段资格。 */
     internal val allowsProseLineFill: Boolean = false,
+    /** 作者 ::first-letter 计算值；首字仍属于原文，不创建伪元素节点。 */
+    internal val firstLetterStyle: CssStyle? = null,
 ) : StyledNode
 
 data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
 
-/** 伪元素子树没有 EPUB 原文位置，遍历原文节点和 UTF-16 偏移时应略过整棵子树。 */
-enum class StyledElementSource { Document, Before, After }
+/** Before/After 生成子树没有原文位置；FirstLetter 仅标识原文首字的样式规则。 */
+enum class StyledElementSource { Document, Before, After, FirstLetter }
 
 data class CssStyle(
     val display: CssDisplay = CssDisplay.Inline,
@@ -73,6 +75,8 @@ data class CssStyle(
     val lineBreak: CssLineBreak = CssLineBreak.Auto,
     /** 本元素本地的显式计算声明，仅用于冻结作者 run 资格，不从父元素继承。 */
     internal val hasLocalDeclarations: Boolean = false,
+    /** 作者是否为本元素显式声明 font-size；独立于计算值是否与继承字号相同。 */
+    internal val hasExplicitFontSize: Boolean = false,
     /** 冻结文字指纹的 display 初始值为 block，独立于 KMP 的默认行内构流角色。 */
     internal val textLayoutDisplay: CssDisplay = display,
     val margin: CssInsets = CssInsets(),
