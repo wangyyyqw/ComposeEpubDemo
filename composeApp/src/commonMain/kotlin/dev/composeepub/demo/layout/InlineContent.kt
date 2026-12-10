@@ -245,8 +245,9 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             val ch = if (c == '\r' || c == '\u000C') '\n' else c
             when {
                 ch == '\n' && (preserve || whiteSpace == CssWhiteSpace.PreLine) -> {
-                    if (atomicSources) emitSpace() else pendingSpace = null
-                    marker('\n', style, path, start, end)
+                    emitSpace()
+                    // 冻结解析器在当前文本块为空时丢弃原文中保留的换行。
+                    if (text.isNotEmpty()) marker('\n', style, path, start, end)
                 }
                 !preserve && (ch == ' ' || ch == '\t' || ch == '\n') -> {
                     queueSpace(style, path, start, end)

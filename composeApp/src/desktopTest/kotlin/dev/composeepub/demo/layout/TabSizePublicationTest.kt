@@ -9,6 +9,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterScrollIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
@@ -75,6 +76,33 @@ class TabSizePublicationTest {
             val f = fixture("<p>a\tb</p>", "p{white-space:$space;tab-size:4}")
             assertEquals("a b", visible(f.pages.flatMap { it.lines }))
             assertEquals("a b", f.pages.joinToString("") { it.sourceText })
+        }
+    }
+
+    @Test
+    fun `pre-line换行前折叠空白与公共原文坐标一致`() {
+        for ((body, endOffset) in listOf("<p>甲  \n乙</p>" to 5, "<p>甲 <span> </span>\n乙</p>" to 2)) {
+            val f = fixture(body, "p{white-space:pre-line}")
+            val expected = "甲 \n乙"
+            assertEquals(expected, visible(f.pages.flatMap { it.lines }), body)
+            assertEquals(expected, f.pages.joinToString("") { it.sourceText }, body)
+            assertEquals(expected, ChapterTextCoordinates(f.chapter, styleChapter(f.chapter)).text, body)
+            val cfi = ChapterCfiIndex(f.chapter)
+            assertEquals(endOffset, assertNotNull(cfi.resolve(assertNotNull(f.pages.single().endCfi))).offset, body)
+        }
+    }
+
+    @Test
+    fun `保留空白段首换行按Flutter丢弃且来源从下一码元开始`() {
+        for (mode in listOf("pre-line", "pre-wrap")) {
+            val f = fixture("<p>\n甲</p>", "p{white-space:$mode}")
+            assertEquals("甲", visible(f.pages.flatMap { it.lines }), mode)
+            assertEquals("甲", f.pages.joinToString("") { it.sourceText }, mode)
+            assertEquals("甲", ChapterTextCoordinates(f.chapter, styleChapter(f.chapter)).text, mode)
+            assertEquals(1, f.pages.single().lines.size, mode)
+            val cfi = ChapterCfiIndex(f.chapter)
+            assertEquals(1, assertNotNull(cfi.resolve(assertNotNull(f.pages.single().firstCfi))).offset, mode)
+            assertEquals(2, assertNotNull(cfi.resolve(assertNotNull(f.pages.single().endCfi))).offset, mode)
         }
     }
 

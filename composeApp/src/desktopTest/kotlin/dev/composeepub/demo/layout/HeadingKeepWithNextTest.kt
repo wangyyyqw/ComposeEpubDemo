@@ -71,6 +71,22 @@ class HeadingKeepWithNextTest {
     }
 
     @Test
+    fun `recto与verso不强制分页而page left right仍强制分页`() {
+        for (value in listOf("recto", "verso")) {
+            render("<p>甲</p><p style='break-before:$value'>乙</p>") { pages ->
+                assertEquals(listOf("甲乙"), pages.map { it.sourceText }, value)
+                assertDrawingAndSource(pages, "甲乙")
+            }
+        }
+        for (value in listOf("page", "left", "right")) {
+            render("<p>甲</p><p style='break-before:$value'>乙</p>") { pages ->
+                assertEquals(listOf("甲", "乙"), pages.map { it.sourceText }, value)
+                assertDrawingAndSource(pages, "甲乙")
+            }
+        }
+    }
+
+    @Test
     fun `标题和首行整组超过新页容量时不额外推页`() =
         render("<p>A</p><h2>B\nC\nD\nE</h2><p>F</p>") { pages ->
             assertEquals(listOf("AB\nC\nD\n", "EF"), pages.map { it.sourceText })

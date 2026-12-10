@@ -151,8 +151,10 @@ class InlineContentTest {
     }
 
     @Test
-    fun `换行及段尾丢弃的 pending 不遗留空白来源`() {
-        for (whiteSpace in listOf(CssWhiteSpace.Normal, CssWhiteSpace.PreLine)) {
+    fun `显式换行丢弃而pre-line保留换行前空白且段尾不遗留来源`() {
+        for ((whiteSpace, expected) in listOf(
+            CssWhiteSpace.Normal to "A\nB", CssWhiteSpace.PreLine to "A \nB",
+        )) {
             val paragraph = InlineContent(0).apply {
                 addText("A ", style, whiteSpace, listOf(0))
                 addText(" \t", style, whiteSpace, listOf(1))
@@ -162,10 +164,17 @@ class InlineContentTest {
                 addText("  ", style, whiteSpace, listOf(4))
             }.finish()
 
-            assertEquals("A\nB", paragraph.text.text)
-            assertEquals("A\nB", paragraph.sourceText)
-            assertTrue(paragraph.sourceRuns.all { it.aliases.isEmpty() })
-            assertEquals(listOf(0 to 1, 2 to 3), paragraph.sourceRuns.map { it.firstOffset to it.endOffset })
+            assertEquals(expected, paragraph.text.text)
+            assertEquals(expected, paragraph.sourceText)
+            val breakOffset = expected.indexOf('\n')
+            val ranges = listOf(0 to breakOffset, breakOffset + 1 to expected.length)
+            assertEquals(ranges, paragraph.sourceRuns.map { it.firstOffset to it.endOffset })
+            assertEquals(ranges, paragraph.sourceRuns.map { it.layoutStart to it.layoutEnd })
+            assertEquals(listOf(listOf(0), listOf(3)), paragraph.sourceRuns.map { it.domPath })
+            assertEquals(listOf(0 to breakOffset, 1 to 2), paragraph.sourceRuns.map { it.domStart to it.domEnd })
+            val aliases = if (whiteSpace == CssWhiteSpace.PreLine) listOf(ReaderSourceAlias(1, listOf(1), 0, 2)) else emptyList()
+            assertEquals(aliases, paragraph.sourceRuns.first().aliases)
+            assertTrue(paragraph.sourceRuns.last().aliases.isEmpty())
             assertEquals(ReaderSourceMarkerKind.HardBreak, paragraph.sourceMarkers.single().kind)
         }
     }

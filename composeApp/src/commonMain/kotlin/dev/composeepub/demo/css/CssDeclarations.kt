@@ -508,8 +508,8 @@ private fun parseLineHeight(value: String): Any? = if (value == "normal") CssKey
     cssMeasure(value, allowNumber = true)?.takeIf { it.value >= 0f }
 
 private fun parseBreak(value: String): Boolean? = when (value) {
-    "always", "page", "left", "right", "recto", "verso", "all" -> true
-    "auto", "avoid", "avoid-page", "column", "avoid-column", "region", "avoid-region" -> false
+    "always", "page", "left", "right" -> true
+    "auto", "avoid", "avoid-page", "recto", "verso", "all", "column", "avoid-column", "region", "avoid-region" -> false
     else -> null
 }
 
