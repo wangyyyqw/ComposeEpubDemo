@@ -88,7 +88,8 @@ class InitialLetterPaginationTest {
     }
 
     @Test
-    fun `首字沿用显式行内字号`() {
+    fun `首字忽略显式行内字号并与无run控制保持一致`() {
+        val control = pages(chapter("首字下沉", "p { initial-letter: 2 }")).single().lines.first()
         val chapter = chapter(
             listOf(
                 EpubElement("span", mapOf("style" to "font-size: 32px"), listOf(EpubText("首"))),
@@ -100,7 +101,23 @@ class InitialLetterPaginationTest {
         assertEquals("首字下沉", page.sourceText)
         val cap = page.lines.first()
         assertEquals("首", cap.textLayout.layoutInput.text.text)
-        assertEquals(32f, cap.textLayout.layoutInput.text.spanStyles.first().item.fontSize.value)
+        val style = cap.textLayout.layoutInput.text.spanStyles.first().item
+        val controlStyle = control.textLayout.layoutInput.text.spanStyles.first().item
+        assertEquals(controlStyle.fontSize, style.fontSize)
+        assertEquals(controlStyle.fontWeight, style.fontWeight)
+        assertEquals(control.rect.height, cap.rect.height)
+        val run = cap.sourceRuns.single()
+        assertEquals(0, run.firstOffset)
+        assertEquals(1, run.endOffset)
+        val cfi = ChapterCfiIndex(chapter)
+        val first = assertNotNull(cfi.resolve(assertNotNull(cap.firstCfi)))
+        val end = assertNotNull(cfi.resolve(assertNotNull(cap.endCfi)))
+        assertEquals(run.domPath, first.sourcePath)
+        assertEquals(0, first.offset)
+        assertEquals(run.domPath, end.sourcePath)
+        assertEquals(1, end.offset)
+        assertEquals(cap.firstCfi, cfi.pointAt(first.sourcePath, first.offset))
+        assertEquals(cap.endCfi, cfi.pointAt(end.sourcePath, end.offset))
     }
 
     @Test

@@ -552,7 +552,7 @@ private class ChapterFlow(
                     return
                 }
                 if (applyInitialLetter && block.style.initialLetterLines != null) {
-                    val dropCap = paragraphs.measureWithDropCap(paragraph, block.style, box)
+                    val dropCap = paragraphs.measureWithDropCap(paragraph, block.style, box, block.firstLetterStyle)
                     if (dropCap != null) {
                         prepared.dropCap(dropCap, box)
                         dropCap.rest.forEach { line -> prepared.line(line, box.left) }

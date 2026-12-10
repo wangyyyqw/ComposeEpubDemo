@@ -89,19 +89,22 @@ internal class ParagraphLayout(
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
             computedFontSize = css.fontSize,
             spacingCss = css,
-            authoredFontSizeDeclared = css.hasExplicitFontSize,
         )
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
     fun withFirstLetter(input: InlineParagraph, owner: StyledElement, box: FlowBox): InlineParagraph {
         val css = owner.firstLetterStyle ?: return input
-        if (input.text.isEmpty() || input.images.isNotEmpty() || input.boxes.isNotEmpty()) return input
+        if (input.text.isEmpty()) return input
         val boundaries = justifyGraphemeBoundaries(input.text.text, checkCancellation)
         val start = boundaries.zipWithNext().firstOrNull { (from, until) ->
             input.text.text.substring(from, until).any { !it.isWhitespace() }
         }?.first ?: return input
-        val end = boundaries.zipWithNext().firstOrNull { it.first == start }?.second ?: return input
+        val end = boundaries.zipWithNext().firstOrNull { it.first == start }?.second
+            ?: return input
+        if (input.images.any { it.layoutOffset < end } || input.boxes.any { it.layoutOffset < end }) {
+            return input
+        }
         // 首字必须映射到原文；生成前缀没有 sourceRun，前导原文空白则仍允许跳过后命中。
         var mappedEnd = start
         for (run in input.sourceRuns.sortedBy { it.layoutStart }) {
@@ -111,30 +114,31 @@ internal class ParagraphLayout(
             if (mappedEnd >= end) break
         }
         if (mappedEnd < end) return input
-        val base = input.styles.firstOrNull { it.start <= start && end <= it.end }?.item ?: return input
-        // An authored inline mark covering the first grapheme wins over the pseudo-element.
-        if (base.isAuthoredRun) return input
+        val base = input.styles.lastOrNull { it.start <= start && start < it.end } ?: return input
+        // 冻结实现先放作者 run，再追加首字 run；仅保留基字符已有的作者前缀，组合标记仍由首字覆盖。
+        val pseudoStart = if (base.item.isAuthoredRun) minOf(end, base.end) else start
+        if (pseudoStart >= end) return input
+        val pseudoBase = input.styles.lastOrNull { it.start <= pseudoStart && pseudoStart < it.end }?.item ?: base.item
         val overlay = span(css, null, box.paintBackground)
         val merged = overlay.copy(
-            paint = overlay.paint ?: base.paint,
-            autospace = base.autospace,
-            autospaceSpacing = base.autospaceSpacing,
-            firstLetterFontSizeDeclared = css.hasExplicitFontSize,
+            paint = overlay.paint ?: pseudoBase.paint,
+            autospace = pseudoBase.autospace,
+            autospaceSpacing = pseudoBase.autospaceSpacing,
         )
         val ranges = buildList {
             for (range in input.styles) {
-                if (range.end <= start || range.start >= end) {
+                if (range.end <= pseudoStart || range.start >= end) {
                     add(range)
                     continue
                 }
-                if (range.start < start) add(AnnotatedString.Range(range.item, range.start, start))
+                if (range.start < pseudoStart) add(AnnotatedString.Range(range.item, range.start, pseudoStart))
                 if (range.end > end) add(AnnotatedString.Range(range.item, end, range.end))
             }
         }.toMutableList()
-        ranges += AnnotatedString.Range(merged, start, end)
+        ranges += AnnotatedString.Range(merged, pseudoStart, end)
         val builder = AnnotatedString.Builder(input.text)
-        builder.addStyle(merged.span, start, end)
-        merged.paint?.let { builder.addReaderPaint(it, start, end) }
+        builder.addStyle(merged.span, pseudoStart, end)
+        merged.paint?.let { builder.addReaderPaint(it, pseudoStart, end) }
         return input.copy(text = builder.toAnnotatedString(), styles = ranges.sortedBy { it.start })
     }
 
@@ -450,10 +454,11 @@ internal class ParagraphLayout(
     }
 
     /**
-     * 首字下沉的最小实现：只处理横向、段首单码点、无 ruby／图片的首字。
+     * 横向首 grapheme 下沉；首字内的 ruby／对象沿普通段落处理。
      * 前 [CssStyle.initialLetterLines] 行按首字宽度收窄，其余正文恢复全宽。
      */
-    fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox): DropCapLayout? {
+    fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox,
+        firstLetterStyle: CssStyle? = null): DropCapLayout? {
         val lines = css.initialLetterLines ?: return null
         val paragraph = measurementText(input, css)
         if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
@@ -465,16 +470,18 @@ internal class ParagraphLayout(
         val capEnd = firstRange.second
         if (capStart != 0 || paragraph.text.text.substring(capStart, capEnd).contains('\uFFFC') ||
             paragraph.text.text.substring(capStart, capEnd).contains('\n')) return null
-        // 图片占位不进入 sourceText，切片会破坏后续字形的原文偏移；首版直接放弃下沉。
-        if (paragraph.images.isNotEmpty() || paragraph.boxes.isNotEmpty()) return null
+        // 首字前或首字内部的对象会破坏首字切片；首字之后的对象随正文切片保留。
+        if (paragraph.images.any { it.layoutOffset < capEnd } || paragraph.boxes.any { it.layoutOffset < capEnd }) return null
         if (paragraph.rubies.any { it.start == 0 && it.end > 0 }) return null
-        if (paragraph.sourceMarkers.any { it.layoutOffset == 0 && it.kind == ReaderSourceMarkerKind.Image }) return null
+        if (paragraph.sourceMarkers.any { it.layoutOffset < capEnd && it.kind == ReaderSourceMarkerKind.Image }) return null
         if (paragraph.text.length <= capEnd) return null
-        val style = paragraph.styles.firstOrNull { it.start <= capStart && it.end >= capEnd }?.item ?: return null
+        // 冻结下沉路径仅采用段落与首字伪元素的合成样式，不继承被抽出的作者行内 run。
+        val letterCss = firstLetterStyle ?: css
+        val style = span(letterCss, null, box.paintBackground)
         val color = style.span.color
         if (color != Color.Unspecified && color.alpha == 0f) return null
-        val run = paragraph.sourceRuns.firstOrNull { it.layoutStart <= capStart && it.layoutEnd >= capEnd }
-            ?.intersectLayout(capStart, capEnd, capStart) ?: return null
+        val capRuns = paragraph.sourceRuns.mapNotNull { it.intersectLayout(capStart, capEnd, capStart) }
+        if (capRuns.sumOf { it.layoutEnd - it.layoutStart } != capEnd - capStart) return null
         val capText = paragraph.text.text.substring(capStart, capEnd)
         val body = paragraph.slice(capEnd, paragraph.text.length)
         if (body.text.isEmpty()) return null
@@ -483,15 +490,13 @@ internal class ParagraphLayout(
         if (baseLines.isEmpty()) return null
         val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
         val capHeight = firstLineHeight * lines
-        val computedSize = style.computedFontSize ?: style.span.fontSize.takeIf { it.isSp }?.value ?: css.fontSize
-        val usedSize = style.span.fontSize.takeIf { it.isSp }?.value ?: usedFontSize(css)
-        // 声明来源决定是否用作者字号；默认比例仍需保留 font-size-adjust 的实际/计算字号比例。
-        val capFontSize = if (style.firstLetterFontSizeDeclared ||
-            (style.isAuthoredRun && style.authoredFontSizeDeclared)) usedSize
+        val computedSize = letterCss.fontSize
+        val usedSize = usedFontSize(letterCss)
+        // 只有首字伪元素的显式字号替代默认缩放；默认比例保留 font-size-adjust 的实际/计算字号比例。
+        val capFontSize = if (firstLetterStyle?.hasExplicitFontSize == true) usedSize
             else capHeight * .85f * (if (computedSize > 0f) usedSize / computedSize else 1f)
-        val capStyle = style.span.copy(fontSize = capFontSize.sp, baselineShift = null)
         val capBuilder = AnnotatedString.Builder(capText)
-        capBuilder.addStyle(capStyle, 0, capText.length)
+        capBuilder.addStyle(style.span.copy(fontSize = capFontSize.sp, baselineShift = null), 0, capText.length)
         style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
         val capLayout = measurer.measure(
             text = projectedText(capBuilder.toAnnotatedString(), css),
@@ -523,17 +528,18 @@ internal class ParagraphLayout(
         val vertical = (capHeight - capLayout.size.height).coerceAtLeast(0f) / 2f
         val capBaseline = vertical + capLayout.getLineBaseline(0)
         val capRect = Rect(0f, 0f, capWidth, capHeight)
-        val capRun = run
+        val firstRun = capRuns.first()
+        val lastRun = capRuns.last()
         val capLine = ReaderLine(
-            firstOffset = capRun.firstOffset,
-            endOffset = capRun.endOffset,
+            firstOffset = firstRun.firstOffset,
+            endOffset = lastRun.endOffset,
             rect = capRect,
             baseline = capBaseline,
-            sourceRuns = listOf(capRun),
+            sourceRuns = capRuns,
             sourceMarkers = emptyList(),
             hardBreak = false,
-            firstCfi = cfi.pointAt(capRun.domPath, capRun.domStart),
-            endCfi = cfi.pointAt(capRun.domPath, capRun.domEnd),
+            firstCfi = cfi.pointAt(firstRun.domPath, firstRun.domStart),
+            endCfi = cfi.pointAt(lastRun.domPath, lastRun.domEnd),
             layoutStart = 0,
             layoutEnd = capText.length,
             textLayout = capLayout,
@@ -542,8 +548,8 @@ internal class ParagraphLayout(
             baseFontFamilies = css.fontFamilies,
         )
         val capSource = paragraph.sourceText.substring(
-            (capRun.firstOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
-            (capRun.endOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
+            (firstRun.firstOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
+            (lastRun.endOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
         )
         val capMeasured = MeasuredLine(capLine, emptyList(), capSource, LineBox(capBaseline, capHeight))
         return DropCapLayout(capMeasured, shifted, rest, capWidth, gap)
@@ -895,7 +901,6 @@ private fun ReaderSourceRun.trimToSource(length: Int): ReaderSourceRun = copy(
 
 private fun MeasuredLine.shiftX(dx: Float): MeasuredLine = copy(
     line = line.translated(Offset(dx, 0f)),
-    images = images.map { it.copy(rect = it.rect.translate(dx, 0f)) },
     rubies = rubies.map { it.copy(origin = it.origin + Offset(dx, 0f)) },
 )
 
