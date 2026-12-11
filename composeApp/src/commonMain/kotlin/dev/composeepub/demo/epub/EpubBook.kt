@@ -97,6 +97,33 @@ class EpubBook private constructor(
     /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */
     internal fun resolveResourcePath(basePath: String, href: String): String? = resourcePaths.resolve(basePath, href)
 
+    /** 只枚举脚注图片的实际归档键，不读取或解码；最多检查前 64 个原始 spine href 槽位。 */
+    internal fun footnoteImageCandidates(url: String): List<String> = buildList {
+        val seen = mutableSetOf<String>()
+        fun addActual(path: String?) {
+            if (path != null && seen.add(path)) add(path)
+        }
+
+        val direct = url.replace('\\', '/').trimStart('/')
+        addActual(direct.takeIf(resourcePaths::containsExact))
+        addActual(resourcePaths.resolveFromDirectory("", url))
+        for (item in spine.take(64)) {
+            val directory = item.sourceHref.substringBeforeLast('/', "")
+            addActual(resourcePaths.resolveFromDirectory(directory, url))
+        }
+    }
+
+    /** 候选已是资源索引中的实际键；读取其原有图像头准入信息，但不做文件名恢复。 */
+    internal fun footnoteImageMetadata(path: String): EpubImageMetadata = probeImageResource(path)
+
+    /** 只读 exact ZIP 键；超限／未知大小拒绝，只有完整载荷 I/O 失败才允许换候选。 */
+    internal fun readFootnoteImageCandidate(path: String, maxBytes: Long): EpubExactEntryRead {
+        val zip = checkNotNull(archive) { "EPUB 已关闭" }
+        val limit = minOf(maxBytes, MAX_EPUB_RESOURCE_BYTES)
+        if (limit < 0) return EpubExactEntryRead.Rejected
+        return zip.readExactEpubEntry(path, limit)
+    }
+
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */
     fun readResource(path: String): ByteArray? = readResource(path, MAX_EPUB_RESOURCE_BYTES)
 

@@ -24,6 +24,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
+import dev.composeepub.demo.epub.EpubExactEntryRead
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
@@ -413,28 +414,56 @@ internal class ReaderSession(
     ): ImageBitmap? {
         val context = currentCoroutineContext()
         val resources = imageResources
-        if (resources != null && owner != null) {
-            val metadata = worker.withLock {
-                context.ensureActive()
-                val actual = book.resolveResourcePath("", path) ?: return@withLock null
-                book.probeImageResource(actual) { context.ensureActive() }
-            }
-            if (metadata == null) return null
-            return resources.footnoteImage(path, owner, metadata, byteLimit) { source ->
-                // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
-                worker.withLock {
-                    currentCoroutineContext().ensureActive()
-                    book.readResource(source, byteLimit.toLong())
+        for (candidate in book.footnoteImageCandidates(path)) {
+            context.ensureActive()
+            if (resources != null && owner != null) {
+                val result = loadOwnedFootnoteCandidate(candidate, byteLimit, resources, owner)
+                when (result) {
+                    ReaderImageResult.Unreadable -> continue
+                    is ReaderImageResult.Settled -> return result.bitmap
+                }
+            } else {
+                val result = worker.withLock {
+                    context.ensureActive()
+                    book.readFootnoteImageCandidate(candidate, byteLimit.toLong())
+                }
+                when (result) {
+                    EpubExactEntryRead.Unreadable -> continue
+                    EpubExactEntryRead.Rejected -> return null
+                    is EpubExactEntryRead.Bytes -> {
+                        context.ensureActive()
+                        val bytes = result.value
+                        return if (bytes.isNotEmpty() && bytes.size <= byteLimit) {
+                            decodeImage(bytes)?.takeIf { it.width > 0 && it.height > 0 }
+                        } else null
+                    }
                 }
             }
         }
-        val bytes = worker.withLock {
-            context.ensureActive()
-            book.readResource(path, byteLimit.toLong())
+        return null
+    }
+
+    private suspend fun loadOwnedFootnoteCandidate(
+        candidate: String,
+        byteLimit: Int,
+        resources: ReaderImageResources,
+        owner: ReaderImageOwnership.Lease,
+    ): ReaderImageResult {
+        val metadata = worker.withLock {
+            currentCoroutineContext().ensureActive()
+            book.footnoteImageMetadata(candidate)
         }
-        context.ensureActive()
-        return bytes?.takeIf { it.isNotEmpty() && it.size <= byteLimit }?.let(decodeImage)
-            ?.takeIf { it.width > 0 && it.height > 0 }
+        return resources.footnoteCandidateImage(candidate, owner, metadata, byteLimit) { source ->
+            // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
+            worker.withLock {
+                currentCoroutineContext().ensureActive()
+                when (val read = book.readFootnoteImageCandidate(source, byteLimit.toLong())) {
+                    EpubExactEntryRead.Unreadable -> ReaderImageReadResult.Unreadable
+                    EpubExactEntryRead.Rejected -> ReaderImageReadResult.Rejected
+                    is EpubExactEntryRead.Bytes -> ReaderImageReadResult.Bytes(read.value)
+                }
+            }
+        }
     }
 
     private fun isFootnoteRequestCurrent(

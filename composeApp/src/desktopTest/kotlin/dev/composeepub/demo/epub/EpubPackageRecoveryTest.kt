@@ -331,6 +331,113 @@ class EpubPackageRecoveryTest {
             }
         }
     }
+
+    @Test
+    fun footnoteCandidatesPreferLiteralDirectKeyAndKeepItsDecodedPrefixAsLaterCandidate() {
+        withOpenedBook(
+            mapOf(
+                "META-INF/container.xml" to container("OPS/book.opf"),
+                "OPS/book.opf" to packageWithChapter("chapter", "书", "Text/chapter.xhtml"),
+                "OPS/Text/chapter.xhtml" to chapter("正文"),
+                "literal#card?rev=1.png" to "literal bytes",
+                "literal" to "prefix decoy",
+            ),
+        ) { book ->
+            assertEquals(
+                listOf("literal#card?rev=1.png", "literal"),
+                book.footnoteImageCandidates("literal#card?rev=1.png"),
+            )
+        }
+
+        withOpenedBook(
+            mapOf(
+                "META-INF/container.xml" to container("OPS/book.opf"),
+                "OPS/book.opf" to packageWithChapter("chapter", "书", "Text/chapter.xhtml"),
+                "OPS/Text/chapter.xhtml" to chapter("正文"),
+                "literal" to "prefix decoy",
+            ),
+        ) { book -> assertEquals(listOf("literal"), book.footnoteImageCandidates("literal#card?rev=1.png")) }
+    }
+
+    @Test
+    fun footnoteCandidatesUseOriginalHrefDirectoriesForMissingNonlinearAndRepeatedSlots() {
+        val hrefs = (0..64).map { index ->
+            when (index) {
+                0 -> "Slots/missing/chapter.xhtml"
+                1 -> "Slots/nonlinear/chapter.xhtml"
+                2, 3 -> "Slots/repeated/chapter.xhtml"
+                64 -> "Slots/late/chapter.xhtml"
+                else -> "Slots/$index/chapter.xhtml"
+            }
+        }
+        val manifest = hrefs.mapIndexed { index, href ->
+            "<item id=\"slot$index\" href=\"$href\" media-type=\"application/xhtml+xml\"/>"
+        }.joinToString("\n")
+        val spine = hrefs.indices.joinToString("\n") { index ->
+            "<itemref idref=\"slot$index\"${if (index == 1) " linear=\"no\"" else ""}/>"
+        }
+        val entries = linkedMapOf(
+            "META-INF/container.xml" to container("OPS/book.opf"),
+            "OPS/book.opf" to "<package><metadata/><manifest>$manifest</manifest><spine>$spine</spine></package>",
+        )
+        for (index in 1..64) entries[hrefs[index]] = chapter("章$index")
+        entries["Slots/missing/missing.png"] = "missing-slot image"
+        entries["Elsewhere/missing.png"] = "missing decoy"
+        entries["Slots/nonlinear/nonlinear.png"] = "nonlinear-slot image"
+        entries["Elsewhere/nonlinear.png"] = "nonlinear decoy"
+        entries["Slots/repeated/repeated.png"] = "repeated-slot image"
+        entries["Elsewhere/repeated.png"] = "repeated decoy"
+        entries["Slots/late/late.png"] = "slot-65 image"
+        entries["Elsewhere/late.png"] = "slot-65 decoy"
+
+        withOpenedBook(entries) { book ->
+            assertEquals(listOf("Slots/missing/missing.png"), book.footnoteImageCandidates("missing.png"))
+            assertEquals(listOf("Slots/nonlinear/nonlinear.png"), book.footnoteImageCandidates("nonlinear.png"))
+            assertEquals(listOf("Slots/repeated/repeated.png"), book.footnoteImageCandidates("repeated.png"))
+            assertEquals(emptyList(), book.footnoteImageCandidates("late.png"))
+        }
+    }
+
+    @Test
+    fun recoveredManifestAndScannedChaptersKeepTheirSpecifiedSourceHrefDirectories() {
+        withOpenedBook(
+            mapOf(
+                "META-INF/container.xml" to container("OPS/book.opf"),
+                "OPS/book.opf" to """
+                    <package><metadata/><manifest>
+                      <item id="chapter" href="  Text/chapter.xhtml  " media-type="application/xhtml+xml"/>
+                    </manifest><spine/></package>
+                """.trimIndent(),
+                "Elsewhere/chapter.xhtml" to chapter("清单恢复章"),
+                "Text/card.png" to "manifest href directory",
+                "Elsewhere/card.png" to "manifest decoy",
+            ),
+        ) { book ->
+            assertEquals(listOf("Text/card.png"), book.footnoteImageCandidates("card.png"))
+        }
+
+        withOpenedBook(
+            mapOf(
+                "META-INF/container.xml" to container("book.opf"),
+                "book.opf" to "<package><metadata/><manifest/><spine/></package>",
+                "Text/chapter.xhtml" to chapter("扫描恢复章"),
+                "Text/cover.png" to "opf-relative scan directory",
+                "Elsewhere/cover.png" to "scan decoy",
+            ),
+        ) { book ->
+            assertEquals(listOf("Text/cover.png"), book.footnoteImageCandidates("cover.png"))
+        }
+
+        withOpenedBook(
+            mapOf(
+                "Text/chapter.xhtml" to chapter("无OPF扫描章"),
+                "Text/cover.png" to "root-relative scan directory",
+                "Elsewhere/cover.png" to "scan decoy",
+            ),
+        ) { book ->
+            assertEquals(listOf("Text/cover.png"), book.footnoteImageCandidates("cover.png"))
+        }
+    }
 }
 
 private fun orderedRecoveryEntries(): Map<String, String> = linkedMapOf(

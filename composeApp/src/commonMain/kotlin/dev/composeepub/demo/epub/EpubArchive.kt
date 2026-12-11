@@ -184,6 +184,33 @@ internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
     } ?: throw IOException("EPUB 条目大小与 ZIP 目录不一致「$path」")
 }
 
+/** 脚注候选读取按实际 ZIP 键读取，并区分完整载荷失败与大小／准入拒绝。 */
+internal sealed interface EpubExactEntryRead {
+    data object Unreadable : EpubExactEntryRead
+    data object Rejected : EpubExactEntryRead
+    data class Bytes(val value: ByteArray) : EpubExactEntryRead
+}
+
+internal fun FileSystem.readExactEpubEntry(path: String, limit: Long): EpubExactEntryRead {
+    val exactPath = "/$path".toPath()
+    val metadata = try {
+        metadataOrNull(exactPath)
+    } catch (_: IOException) {
+        return EpubExactEntryRead.Rejected
+    } ?: return EpubExactEntryRead.Unreadable
+    if (!metadata.isRegularFile) return EpubExactEntryRead.Unreadable
+    val size = metadata.size ?: return EpubExactEntryRead.Rejected
+    if (size !in 0..limit) return EpubExactEntryRead.Rejected
+    return try {
+        source(exactPath).buffer().use { source ->
+            val bytes = source.readByteArray(size)
+            if (!source.exhausted()) EpubExactEntryRead.Unreadable else EpubExactEntryRead.Bytes(bytes)
+        }
+    } catch (_: IOException) {
+        EpubExactEntryRead.Unreadable
+    }
+}
+
 internal fun FileSystem.findEpubEntry(path: String): Pair<Path, FileMetadata>? = findEpubEntry(path, recoverFileName = true)
 
 internal fun FileSystem.findEpubEntry(path: String, recoverFileName: Boolean): Pair<Path, FileMetadata>? {

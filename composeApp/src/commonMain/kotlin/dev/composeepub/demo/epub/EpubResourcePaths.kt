@@ -13,15 +13,24 @@ class EpubResourcePaths internal constructor(entryPaths: List<String>) {
 
     /** [basePath] 是来源文档路径；空值表示从归档根查找。缺失或有歧义时返回空值。 */
     internal fun resolve(basePath: String, href: String): String? {
-        val cleaned = href.substringBefore('#').substringBefore('?').trim().replace('\\', '/')
-        if (cleaned.isEmpty()) return null
         val normalizedBasePath = basePath.replace('\\', '/')
-        val hasBaseDirectory = normalizedBasePath.isNotEmpty()
-        val base = when {
-            normalizedBasePath.isEmpty() -> "."
+        val baseDirectory = when {
+            normalizedBasePath.isEmpty() -> ""
             '/' in normalizedBasePath -> normalizedBasePath.substringBeforeLast('/')
             else -> "."
         }
+        return resolveFromBase(baseDirectory, cleanResourceReference(href), normalizedBasePath.isNotEmpty())
+    }
+
+    /** [baseDirectory] 是归档内目录路径；与文档解析入口使用相同的索引恢复顺序。 */
+    internal fun resolveFromDirectory(baseDirectory: String, href: String): String? =
+        cleanResourceReference(baseDirectory).let { normalized ->
+            resolveFromBase(normalized, cleanResourceReference(href), normalized.isNotEmpty())
+        }
+
+    private fun resolveFromBase(normalizedBaseDirectory: String, cleaned: String, hasBaseDirectory: Boolean): String? {
+        if (cleaned.isEmpty()) return null
+        val base = normalizedBaseDirectory.ifEmpty { "." }
         val decoded = decodeEpubResourceUrl(cleaned) ?: cleaned
         val candidates = if (cleaned.startsWith('/')) {
             listOf(normalizeResourcePath(cleaned), normalizeResourcePath(decoded))
@@ -37,6 +46,9 @@ class EpubResourcePaths internal constructor(entryPaths: List<String>) {
         return sameDirectory.singleOrNull() ?: if (sameDirectory.isEmpty()) matches.singleOrNull() else null
     }
 }
+
+private fun cleanResourceReference(value: String): String =
+    value.substringBefore('#').substringBefore('?').trim().replace('\\', '/')
 
 private fun normalizeResourcePath(value: String): String {
     val parts = mutableListOf<String>()

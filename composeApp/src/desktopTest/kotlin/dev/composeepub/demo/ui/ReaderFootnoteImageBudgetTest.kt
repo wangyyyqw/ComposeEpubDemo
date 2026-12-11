@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EPUB_IMAGE_HEADER_BYTES
 import dev.composeepub.demo.epub.withEpubBook
@@ -316,6 +317,80 @@ class ReaderFootnoteImageBudgetTest {
                 } finally { release.countDown(); first.cancelFootnoteRequest(); sharing?.cancelFootnoteRequest() }
             }
         } finally { release.countDown() }
+    }
+
+    @Test
+    fun `脚注共享完整读取失败向所有waiter发布Unreadable且取消一方仍保留任务`() {
+        withFootnoteBudget(NoteBudgetSpec()) { f ->
+            val owner = f.resources.imageLease(ReaderImageOwnerKind.Preparing)
+            val entered = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val reads = AtomicInteger()
+            val metadata = EpubImageMetadata(
+                sourceKey = "OPS/images/n.png", entryExists = true,
+                headerReadable = false, intrinsicSize = null, uncompressedBytes = 3,
+            )
+            try {
+                suspend fun read(): ReaderImageResult = f.resources.footnoteCandidateImage(
+                    "OPS/images/n.png", owner, metadata, f.resources.archiveImageByteLimit.toInt(),
+                ) {
+                    reads.incrementAndGet(); entered.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                    throw IOException("测试：完整读取失败")
+                }
+                val first = async(start = CoroutineStart.UNDISPATCHED) { read() }
+                withTimeout(5_000) { entered.await() }
+                val second = async(start = CoroutineStart.UNDISPATCHED) { read() }
+                f.awaitWaiters(2)
+                first.cancelFootnoteRequest()
+                assertFalse(second.isCompleted)
+                release.countDown()
+                assertIs<ReaderImageResult.Unreadable>(withTimeout(5_000) { second.await() })
+                assertEquals(1, reads.get())
+                awaitFootnoteTasks(f.resources)
+            } finally {
+                release.countDown(); owner.close()
+            }
+        }
+    }
+
+    @Test
+    fun `脚注取得字节后解码失败共享Settled空图且不继续读取`() {
+        withFootnoteBudget(NoteBudgetSpec()) { f ->
+            val owner = f.resources.imageLease(ReaderImageOwnerKind.Preparing)
+            val entered = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val reads = AtomicInteger()
+            val metadata = EpubImageMetadata(
+                sourceKey = "OPS/images/n.png", entryExists = true,
+                headerReadable = false, intrinsicSize = null, uncompressedBytes = 3,
+            )
+            try {
+                suspend fun read(): ReaderImageResult = f.resources.footnoteCandidateImage(
+                    "OPS/images/n.png", owner, metadata, f.resources.archiveImageByteLimit.toInt(),
+                ) {
+                    reads.incrementAndGet(); entered.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                    ReaderImageReadResult.Bytes(byteArrayOf(1, 2, 3))
+                }
+                val first = async(start = CoroutineStart.UNDISPATCHED) { read() }
+                withTimeout(5_000) { entered.await() }
+                val second = async(start = CoroutineStart.UNDISPATCHED) { read() }
+                f.awaitWaiters(2)
+                release.countDown()
+                val firstResult = withTimeout(5_000) { first.await() }
+                val secondResult = withTimeout(5_000) { second.await() }
+                assertIs<ReaderImageResult.Settled>(firstResult)
+                assertIs<ReaderImageResult.Settled>(secondResult)
+                assertSame(firstResult, secondResult)
+                assertNull(firstResult.bitmap)
+                assertNull(secondResult.bitmap)
+                assertEquals(1, reads.get())
+                awaitFootnoteTasks(f.resources)
+            } finally {
+                release.countDown(); owner.close()
+            }
+        }
     }
 
     @Test

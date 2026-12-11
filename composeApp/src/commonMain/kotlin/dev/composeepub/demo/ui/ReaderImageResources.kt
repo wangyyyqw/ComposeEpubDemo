@@ -78,6 +78,19 @@ internal data class ReaderPreparedImages(
     val fullscreenVariant: FullscreenImageVariant?,
 )
 
+/** 只有完整载荷不可读才允许脚注尝试下一候选；已取得字节或准入拒绝均已结束。 */
+internal sealed interface ReaderImageResult {
+    data object Unreadable : ReaderImageResult
+    data class Settled(val bitmap: ImageBitmap?) : ReaderImageResult
+}
+
+/** ZIP 字节读取状态；仅 Unreadable 允许脚注请求下一候选。 */
+internal sealed interface ReaderImageReadResult {
+    data object Unreadable : ReaderImageReadResult
+    data object Rejected : ReaderImageReadResult
+    data class Bytes(val value: ByteArray) : ReaderImageReadResult
+}
+
 /** 会话范围准备器；仅有owner的普通受控图片变体保持活跃共享，无空闲缓存。 */
 internal class ReaderImageResources(
     directory: Path,
@@ -401,27 +414,36 @@ internal class ReaderImageResources(
         } finally { if (!delivered) hold.close() }
     }
 
-    /** 脚注保持自己的单件上限，但与正文共用原字节、任务和像素账本。 */
-    internal suspend fun footnoteImage(
+    /** 调用方已选择实际归档键；读取结果随同一个共享任务发布给全部等待者。 */
+    internal suspend fun footnoteCandidateImage(
         path: String,
         owner: ReaderImageOwnership.Lease,
         metadata: EpubImageMetadata?,
         byteLimit: Int,
-        readArchive: suspend (String) -> ByteArray?,
-    ): ImageBitmap? {
-        if (metadata?.entryExists == false) return null
+        readArchive: suspend (String) -> ReaderImageReadResult,
+    ): ReaderImageResult {
+        currentCoroutineContext().ensureActive()
+        if (metadata?.entryExists == false) return ReaderImageResult.Settled(null)
         val key = metadata?.takeIf { it.entryExists == true }?.sourceKey ?: path
         val intrinsic = metadata?.takeIf { it.entryExists == true && it.headerReadable == true }?.intrinsicSize
             ?.takeIf { it.width > 0 && it.height > 0 }
         val controlled = planImageDecode != null && intrinsic != null
         val request = if (controlled) readerImageDecodeRequest(checkNotNull(intrinsic), null) else null
-        if (controlled && request == null) return null
-        return sharedImage(ImageDecodeKey(key, pixelPlanned = controlled, purpose = ReaderImagePurpose.Footnote), owner,
+        if (controlled && request == null) return ReaderImageResult.Settled(null)
+        return sharedImageResult(ImageDecodeKey(key, pixelPlanned = controlled, purpose = ReaderImagePurpose.Footnote), owner,
             reserveEncoded = { reserveEncodedArchive(metadata?.uncompressedBytes, byteLimit) }, decodeRequest = request) { pin, task ->
-            val bytes = readArchive(key)
-            if (bytes == null || pin?.accept(bytes) != true) null
-            else if (request == null) decode(bytes, byteLimit)
-            else decodePlanned(bytes, null, request, task, byteLimit)
+            currentCoroutineContext().ensureActive()
+            val result = try { readArchive(key) } catch (_: IOException) { ReaderImageReadResult.Unreadable }
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                ReaderImageReadResult.Unreadable -> ReaderImageResult.Unreadable
+                ReaderImageReadResult.Rejected -> ReaderImageResult.Settled(null)
+                is ReaderImageReadResult.Bytes -> ReaderImageResult.Settled(
+                    if (pin?.accept(result.value) != true) null
+                    else if (request == null) decode(result.value, byteLimit)
+                    else decodePlanned(result.value, null, request, task, byteLimit),
+                )
+            }
         }
     }
 
@@ -463,7 +485,18 @@ internal class ReaderImageResources(
         reserveEncoded: (() -> ReaderEncodedImageBudget.Hold?)? = null,
         decodeRequest: ReaderImageDecodeRequest? = null,
         load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ImageBitmap?,
-    ): ImageBitmap? {
+    ): ImageBitmap? = (sharedImageResult(key, owner, encoded, reserveEncoded, decodeRequest) { pin, task ->
+        ReaderImageResult.Settled(load(pin, task))
+    } as? ReaderImageResult.Settled)?.bitmap
+
+    private suspend fun sharedImageResult(
+        key: ImageDecodeKey,
+        owner: ReaderImageOwnership.Lease? = null,
+        encoded: ReaderEncodedImageBudget.Hold? = null,
+        reserveEncoded: (() -> ReaderEncodedImageBudget.Hold?)? = null,
+        decodeRequest: ReaderImageDecodeRequest? = null,
+        load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ReaderImageResult,
+    ): ReaderImageResult {
         var reservation: ReaderEncodedImageBudget.Hold? = null
         try {
             while (true) {
@@ -472,13 +505,13 @@ internal class ReaderImageResources(
                 // 新任务已取得独立 pin，或本轮命中共享；不再由请求方占着预留。
                 if (request.retiring == null) { reservation?.close(); reservation = null }
                 try {
-                    request.bitmap?.let { currentCoroutineContext().ensureActive(); return it }
+                    request.bitmap?.let { currentCoroutineContext().ensureActive(); return ReaderImageResult.Settled(it) }
                     if (request.retiring != null) {
                         request.retiring.join()
                         currentCoroutineContext().ensureActive()
                         continue
                     }
-                    val acquired = request.flight ?: return null
+                    val acquired = request.flight ?: return ReaderImageResult.Settled(null)
                     try { return acquired.result.await().also { currentCoroutineContext().ensureActive() } }
                     finally { releaseFlight(key, acquired) }
                 } finally { if (owner != null) ownership.finishRequest(owner, key) }
@@ -490,7 +523,7 @@ internal class ReaderImageResources(
         key: ImageDecodeKey, owner: ReaderImageOwnership.Lease?, encoded: ReaderEncodedImageBudget.Hold?,
         reserveEncoded: (() -> ReaderEncodedImageBudget.Hold?)?,
         decodeRequest: ReaderImageDecodeRequest?,
-        load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ImageBitmap?,
+        load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ReaderImageResult,
     ): ImageRequest = gate.withLock {
         scope.coroutineContext.ensureActive()
         val cached = owner?.let { ownership.request(it, key) }
@@ -525,25 +558,28 @@ internal class ReaderImageResources(
     private fun startFlight(
         key: ImageDecodeKey, owned: Boolean, encoded: ReaderEncodedImageBudget.Hold?,
         decodeRequest: ReaderImageDecodeRequest?,
-        load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ImageBitmap?,
+        load: suspend (ReaderEncodedImageBudget.Hold?, ReaderImageOwnership.Task) -> ReaderImageResult,
     ): ImageFlight? {
         lateinit var flight: ImageFlight
         check(key.pixelPlanned == (decodeRequest != null))
         val task = ownership.taskStarted(key, decodeRequest?.peakEstimatedPixelBytes) ?: return null
         var pin: ReaderEncodedImageBudget.Hold? = null
-        var result: Deferred<ImageBitmap?>? = null
+        var result: Deferred<ReaderImageResult>? = null
         var installed = false
         try {
             pin = encoded?.pin()
             val taskPin = pin
             val deferred = scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    val bitmap = permits.withPermit { if (encoded == null || taskPin != null) load(taskPin, task) else null }
+                    val outcome = permits.withPermit {
+                        if (encoded == null || taskPin != null) load(taskPin, task) else ReaderImageResult.Settled(null)
+                    }
                     gate.withLock {
                         // 旧无owner请求不覆盖同key仍活跃的完成态；只在状态锁内决定归属。
+                        val bitmap = (outcome as? ReaderImageResult.Settled)?.bitmap
                         if (flight.owned && bitmap != null) ownership.complete(key, bitmap)
                     }
-                    bitmap
+                    outcome
                 } finally {
                     withContext(NonCancellable) {
                         gate.withLock {
@@ -665,7 +701,7 @@ internal class ReaderImageResources(
 }
 
 private class ImageFlight(
-    val result: Deferred<ImageBitmap?>,
+    val result: Deferred<ReaderImageResult>,
     val task: ReaderImageOwnership.Task,
     var waiters: Int = 0,
     var owned: Boolean = false,
@@ -674,7 +710,7 @@ private typealias ImageDecodeKey = ReaderImageDecodeKey
 private data class ImageRequest(
     val bitmap: ImageBitmap? = null,
     val flight: ImageFlight? = null,
-    val retiring: Deferred<ImageBitmap?>? = null,
+    val retiring: Deferred<ReaderImageResult>? = null,
     val reservation: ReaderEncodedImageBudget.Hold? = null,
 )
 private sealed interface InlineEncodedRead {

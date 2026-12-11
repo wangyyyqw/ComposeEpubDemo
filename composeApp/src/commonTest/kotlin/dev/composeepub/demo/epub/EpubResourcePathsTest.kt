@@ -22,6 +22,13 @@ class EpubResourcePathsTest {
     }
 
     @Test
+    fun `按目录解析沿用URL清理和归档候选顺序`() {
+        val paths = EpubResourcePaths(listOf("OPS/images/card art.png", "Elsewhere/card art.png"))
+        assertEquals("OPS/images/card art.png", paths.resolveFromDirectory("OPS/text/?mode=1#part", "../images/card%20art.png"))
+        assertNull(paths.resolveFromDirectory("", "card art.png"))
+    }
+
+    @Test
     fun `三参图片解析缺失保留原始来源且空来源拒绝`() {
         val paths = EpubResourcePaths(listOf("OPS/images/teal.png"))
         assertEquals(

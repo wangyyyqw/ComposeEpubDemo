@@ -21,6 +21,7 @@ internal data class EpubSpineItem(
     val linear: Boolean = true,
     val declaredPath: String = path,
     val properties: EpubSpineProperties = EpubSpineProperties(),
+    val sourceHref: String = declaredPath,
 )
 
 internal class EpubPackage(
@@ -82,7 +83,7 @@ internal fun readEpubPackage(
         ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
 }
 
-private fun scanArchiveChapters(zip: FileSystem): List<EpubSpineItem> =
+private fun scanArchiveChapters(zip: FileSystem, opfPath: String? = null): List<EpubSpineItem> =
     zip.listRecursively("/".toPath())
         .map { it.toString().removePrefix("/") }
         .filter { path ->
@@ -91,8 +92,16 @@ private fun scanArchiveChapters(zip: FileSystem): List<EpubSpineItem> =
                 zip.metadataOrNull("/$path".toPath())?.isRegularFile == true
         }
         .sorted()
-        .mapIndexed { index, path -> EpubSpineItem(index, path, "application/xhtml+xml") }
+        .mapIndexed { index, path ->
+            val sourceHref = opfPath?.let { scannedPathRelativeToOpf(path, it) } ?: path
+            EpubSpineItem(index, path, "application/xhtml+xml", sourceHref = sourceHref)
+        }
         .toList()
+
+private fun scannedPathRelativeToOpf(path: String, opfPath: String): String {
+    val opfDirectory = opfPath.substringBeforeLast('/', "")
+    return "/$path".toPath().relativeTo("/${opfDirectory}".toPath()).toString()
+}
 
 private fun fallbackPackage(zip: FileSystem): EpubPackage? {
     val chapters = scanArchiveChapters(zip)
@@ -127,7 +136,7 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
         readManifestChapters(zip, manifest.values)
     }.ifEmpty {
         // 冻结 importer.dart 的第二级恢复保留 OPF 元数据，按文件名扫描整包正文。
-        scanArchiveChapters(zip)
+        scanArchiveChapters(zip, path)
     }
     if (spine.isEmpty()) return null
 
@@ -375,7 +384,13 @@ private fun readManifestChapters(
     for (item in manifest) {
         if (item.isNavigation && !includeNavigation) continue
         val entry = item.readableChapterPath(zip) ?: continue
-        add(EpubSpineItem(size, entry, item.mediaType, declaredPath = checkNotNull(item.path)))
+        add(EpubSpineItem(
+            size,
+            entry,
+            item.mediaType,
+            declaredPath = checkNotNull(item.path),
+            sourceHref = item.href.trim(),
+        ))
     }
 }
 
@@ -399,7 +414,10 @@ private fun readSpine(
             val cfiPath = "/$spineStep/$refStep[${escapeCfiAssertion(idref)}]"
             val linear = !ref.attr("linear").trim().equals("no", ignoreCase = true)
             val properties = EpubSpineProperties(readSpineProperties(ref.attr("properties")))
-            add(EpubSpineItem(spineIndex++, entry, item.mediaType, cfiPath, linear, declaredItem.path ?: entry, properties))
+            add(EpubSpineItem(
+                spineIndex++, entry, item.mediaType, cfiPath, linear, declaredItem.path ?: entry, properties,
+                sourceHref = declaredItem.href.trim(),
+            ))
         }
     }
 }
