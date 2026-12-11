@@ -24,7 +24,6 @@ import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssFilterKind
-import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
@@ -52,7 +51,7 @@ class ReaderPage internal constructor(
     /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
     internal val authorPageBackground: Color? = null,
     /** 仅来自书籍真实 body 的渐变背景。 */
-    internal val authorPageGradient: CssGradient? = null,
+    internal val authorPageGradient: ReaderBackgroundGradient? = null,
     /** 仅来自书籍真实 body 的背景图。 */
     internal val authorPageBackgroundImage: ReaderBackgroundImage? = null,
     internal val rubies: List<ReaderRuby> = emptyList(),
@@ -328,7 +327,7 @@ internal data class ReaderFullPageImagePaint(
 internal data class ReaderBackground(
     val color: Color?,
     val rect: Rect,
-    val gradient: CssGradient? = null,
+    val gradient: ReaderBackgroundGradient? = null,
     val image: ReaderBackgroundImage? = null,
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
@@ -432,7 +431,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             )
         }
         background.image?.let { drawReaderBackgroundImage(it, background.rect) }
-        background.gradient?.let { drawReaderGradient(it, background.rect) }
+        background.gradient?.let { drawReaderBackgroundGradient(it, background.rect) }
     }
     for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border)
     val lines = page.lines + page.tableLines
@@ -702,7 +701,7 @@ private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPa
             paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
             page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
             page.authorPageBackgroundImage?.let { drawReaderBackgroundImage(it, pageRect) }
-            page.authorPageGradient?.let { drawReaderGradient(it, pageRect) }
+            page.authorPageGradient?.let { drawReaderBackgroundGradient(it, pageRect) }
         }
     }
 }

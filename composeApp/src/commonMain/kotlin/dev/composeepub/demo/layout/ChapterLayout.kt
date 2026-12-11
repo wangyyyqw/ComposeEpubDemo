@@ -202,7 +202,7 @@ internal fun paginateChapterWithImageMetadata(
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
-        backgroundRoot?.style?.backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
+        backgroundRoot?.style?.readerBackgroundGradient(), backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
@@ -353,7 +353,7 @@ private class ChapterFlow(
         val visible = style.visibility == CssVisibility.Visible
         val band = PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
-            style.backgroundGradient?.takeIf { visible && node !== backgroundRoot },
+            style.readerBackgroundGradient()?.takeIf { visible && node !== backgroundRoot },
             images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
             images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,

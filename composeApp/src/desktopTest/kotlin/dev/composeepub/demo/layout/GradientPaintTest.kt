@@ -35,7 +35,7 @@ class GradientPaintTest {
             ".box { height: 200px; background-image: linear-gradient(to right, #ff0000, #0000ff) }",
         ).single()
         val background = page.backgrounds.single()
-        assertNotNull(background.gradient as? CssLinearGradient)
+        assertNotNull(background.gradient?.gradient as? CssLinearGradient)
         assertEquals(200f, background.rect.height, .01f)
         assertTrue(background.color == null)
         val image = paint(page)
@@ -52,7 +52,7 @@ class GradientPaintTest {
         val page = pages(
             ".box { height: 240px; background-image: radial-gradient(circle at center, #ffffff, #000000) }",
         ).single()
-        assertNotNull(page.backgrounds.single().gradient as? CssRadialGradient)
+        assertNotNull(page.backgrounds.single().gradient?.gradient as? CssRadialGradient)
         val image = paint(page)
         val center = Color(image.getRGB(120, 120))
         val corner = Color(image.getRGB(2, 2))
@@ -76,7 +76,7 @@ class GradientPaintTest {
             plainChapter, styleChapter(plainChapter), 240, 320, measurer, trimTextEdges = false,
         ).single()
         val background = page.backgrounds.single()
-        assertNotNull(background.gradient as? CssConicGradient)
+        assertNotNull(background.gradient?.gradient as? CssConicGradient)
         assertEquals(240f, background.rect.width, .01f)
         assertEquals(200f, background.rect.height, .01f)
         assertEquals(plainPage.sourceText, page.sourceText)
@@ -117,7 +117,7 @@ class GradientPaintTest {
             EpubElement("p", emptyMap(), listOf(EpubText("正文"))),
         )
         val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
-        assertNotNull(page.authorPageGradient as? CssLinearGradient)
+        assertNotNull(page.authorPageGradient?.gradient as? CssLinearGradient)
         val image = paint(page)
         val top = Color(image.getRGB(120, 4))
         val bottom = Color(image.getRGB(120, 316))

@@ -27,7 +27,7 @@ private const val CONTINUATION_EDGE_GUARD = 1f
 
 internal class PageBand(
     val color: Color?,
-    val gradient: dev.composeepub.demo.css.CssGradient?,
+    val gradient: ReaderBackgroundGradient?,
     val backgroundImage: ReaderBackgroundImage?,
     val left: Float,
     val width: Float,
@@ -89,7 +89,7 @@ internal class PageComposer(
     private val cfi: ChapterCfiIndex,
     private val trimTextEdges: Boolean,
     val authorPageBackground: Color? = null,
-    private val authorPageGradient: dev.composeepub.demo.css.CssGradient? = null,
+    private val authorPageGradient: ReaderBackgroundGradient? = null,
     private val authorPageBackgroundImage: ReaderBackgroundImage? = null,
     private val authorPageOpacity: Float = 1f,
     private val checkCancellation: () -> Unit = {},
@@ -1541,7 +1541,7 @@ internal class PageComposer(
         val image = backgroundImageFor(this)
         if (backgroundColor == null && backgroundGradient == null && image == null) return null
         return ReaderBackground(
-            backgroundColor?.let { Color(it.toInt()) }, rect, backgroundGradient, image, mixBlendMode = mixBlendMode,
+            backgroundColor?.let { Color(it.toInt()) }, rect, readerBackgroundGradient(), image, mixBlendMode = mixBlendMode,
         )
     }
 
