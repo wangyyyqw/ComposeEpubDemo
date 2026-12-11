@@ -118,6 +118,32 @@ class ChapterSearchTextTest {
         assertEquals(sources.first().start, cfi.resolve(assertNotNull(cfi.pointAt(sources.first().start.sourcePath, sources.first().start.offset))))
     }
 
+    @Test
+    fun `缺分号实体按字面扫描并保留混排文本的真实来源CFI`() = projection(
+        "<p id='p'>A&copy B|N&nbsp O|C&fooBar;D|E&#x110000;F|G&amp;copy;H|I&copy;J|K&nbsp;L|尾😀</p>",
+    ) { text, book ->
+        assertEquals("A&copy B|N&nbsp O|C&fooBar;D|E&#x110000;F|G&copy;H|I&copy;J|K L|尾😀", text.text)
+        val chapter = book.loadChapter(0)
+        val original = "A&copy B|N&nbsp O|C D|E&#x110000;F|G&copy;H|I©J|K\u00a0L|尾😀"
+        val path = chapter.resolveFragment("p") + 0
+        val cfi = ChapterCfiIndex(chapter)
+        for (query in listOf("&copy B", "&nbsp O", "&#x110000;", "G&copy;H", "尾😀")) {
+            val hit = text.find(query, 0, "").single()
+            val sources = assertNotNull(hit.sources, query)
+            assertEquals(sources, text.verifiedSources(hit), query)
+            val start = original.indexOf(query)
+            assertEquals(DocumentPoint(path, start), sources.first().start, query)
+            assertEquals(DocumentPoint(path, start + query.length), sources.last().end, query)
+            for (range in sources) {
+                assertEquals(range.start, cfi.resolve(assertNotNull(cfi.pointAt(path, range.start.offset))))
+                assertEquals(range.end, cfi.resolve(assertNotNull(cfi.pointAt(path, range.end.offset))))
+            }
+        }
+        assertNull(text.find("fooBar", 0, "").single().sources)
+        assertNull(text.find("I&copy;J", 0, "").single().sources)
+        assertNotNull(text.find("K L", 0, "").single().sources)
+    }
+
     private fun projection(body: String, test: (ChapterSearchText, EpubBook) -> Unit) {
         val entries = progressBookEntries(listOf(body))
         withEpubBook(entries) { book ->

@@ -281,7 +281,7 @@ private class EntityFallbackText(private val sourceText: String, private val par
             val nextAmp = sourceText.indexOf('&', amp + 1)
             val semicolon = sourceText.findEntityEnd(amp + 1, nextAmp)
             if (semicolon < 0) {
-                if (!appendRawAmpersand()) return null
+                if (!appendAuthoredTextUntil(if (nextAmp < 0) sourceText.length else nextAmp)) return null
             } else if (!appendReference(amp, semicolon)) return null
         }
         return result.toString().takeIf { parsedIndex == parsedText.length }
@@ -302,11 +302,11 @@ private class EntityFallbackText(private val sourceText: String, private val par
         return true
     }
 
-    private fun appendRawAmpersand(): Boolean {
-        if (!parsedText.startsWith("&", parsedIndex)) return false
-        result.append('&')
-        parsedIndex++
-        sourceIndex++
+    private fun appendAuthoredTextUntil(end: Int): Boolean {
+        val literal = sourceText.substring(sourceIndex, end)
+        // 缺分号的引用属于作者原文；只消费 ksoup 已解码的对应串，继续处理下一个实体。
+        if (!appendParsedReference(literal, replacement = literal)) return false
+        sourceIndex = end
         return true
     }
 
