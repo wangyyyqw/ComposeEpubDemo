@@ -89,7 +89,7 @@ class ReaderFootnoteOverlinePaintTest {
         withOverlineSession { checkOverlineMatrix(it, scroll = true) }
 
     @Test
-    fun `无标注与空白组合字簇RTL多行及复合装饰保留旧消费`() = withOverlineSession { fixture ->
+    fun `无标注与空白组合字簇RTL及复合装饰保留旧消费`() = withOverlineSession { fixture ->
         val popup = fixture.open(scroll = false)
         val note = assertNotNull(popup.resolved.footnote)
         val paragraph = assertNotNull(note.displayContent).paragraphs.single()
@@ -109,7 +109,11 @@ class ReaderFootnoteOverlinePaintTest {
             val layout = measurer.measure(projected, constraints = Constraints.fixedWidth(520))
             assertTrue(readerFootnoteOverlines(layout).isEmpty())
         }
-        val wrapped = measurer.measure(assertNotNull(popup.fonts).text, constraints = Constraints.fixedWidth(60))
+        val complex = paragraph.copy(runs = paragraph.runs.map {
+            if (it.text == "OVERLINE") it.copy(text = "a\u0301".repeat(40)) else it
+        })
+        val complexText = projectReaderFootnoteText(assertNotNull(note.displayContent).copy(paragraphs = listOf(complex)), { family }, {})
+        val wrapped = measurer.measure(complexText, constraints = Constraints.fixedWidth(60))
         assertTrue(wrapped.lineCount > 1)
         assertTrue(readerFootnoteOverlines(wrapped).isEmpty())
     }

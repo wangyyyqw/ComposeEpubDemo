@@ -16,13 +16,14 @@ import androidx.compose.ui.unit.sp
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontMetrics
 import org.jetbrains.skia.FontSlant
+import org.jetbrains.skia.Typeface
 
-/** 只准入单行LTR、等实际字号及同一族、primary全串覆盖的ASCII字母数字或纯基本汉字词。 */
+/** 只准入LTR、等实际字号及同一族、primary全串覆盖的纯词；多行另核后补线的顺序可交换。 */
 internal actual fun readerFootnoteOverlines(layout: TextLayoutResult): List<ReaderFootnoteOverline> {
     val text = layout.layoutInput.text
     val ranges = text.getStringAnnotations(ReaderFootnoteOverlineTag, 0, text.length)
     if (ranges.isEmpty()) return emptyList()
-    if (layout.lineCount != 1 || layout.hasVisualOverflow || layout.getParagraphDirection(0) != ResolvedTextDirection.Ltr) {
+    if (layout.hasVisualOverflow || layout.getParagraphDirection(0) != ResolvedTextDirection.Ltr) {
         return emptyList()
     }
     val height = text.paragraphStyles.singleOrNull()?.item?.lineHeight ?: return emptyList()
@@ -42,9 +43,8 @@ internal actual fun readerFootnoteOverlines(layout: TextLayoutResult): List<Read
     return Font(face, size).use { font ->
         val metrics = font.metrics
         val thickness = metrics.underlineThickness?.takeIf { it > 0f } ?: (size / 14f)
-        ranges.mapNotNull { range ->
-            layout.overlineStroke(range, metrics, thickness)
-        }
+        if (!layout.overlinePaintOrderSafe(metrics, thickness, face)) return@use emptyList()
+        ranges.flatMap { range -> layout.overlineStrokes(range, metrics, thickness) }
     }
 }
 
@@ -62,24 +62,44 @@ private fun TextLayoutResult.overlineFontStyle(): OverlineFontKey? {
         .distinct().singleOrNull()
 }
 
-private fun TextLayoutResult.overlineStroke(
+/** 后补线只可越过不相交的后继glyph/线带；作者背景、shadow和其他装饰保持旧消费。 */
+private fun TextLayoutResult.overlinePaintOrderSafe(metrics: FontMetrics, thickness: Float, face: Typeface): Boolean {
+    if (lineCount == 1) return true
+    // macOS同版Skia的Typeface.bounds会把kBoundsInvalid（含彩色glyph）转为空Rect。
+    val bounds = face.bounds
+    if (face.variationAxes != null || !(bounds.width > 0f && bounds.height > 0f)) return false
+    val styles = listOf(layoutInput.style.toSpanStyle()) + layoutInput.text.spanStyles.map { it.item }
+    if (styles.any { it.shadow != null || it.background != Color.Unspecified || it.textDecoration != null }) return false
+    return (0 until lineCount - 1).all { line ->
+        val bottom = getLineBaseline(line) + metrics.ascent + thickness / 2f
+        val nextBaseline = getLineBaseline(line + 1)
+        nextBaseline + metrics.top > bottom && nextBaseline + metrics.ascent - thickness / 2f > bottom
+    }
+}
+
+private fun TextLayoutResult.overlineStrokes(
     range: AnnotatedString.Range<String>, metrics: FontMetrics, thickness: Float,
-): ReaderFootnoteOverline? {
+): List<ReaderFootnoteOverline> {
     val text = layoutInput.text
     val word = text.text.substring(range.start, range.end)
     val ascii = word.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
     val han = word.all { it in '\u4e00'..'\u9fff' }
     if (word.isEmpty() || (!ascii && !han) ||
         (range.start > 0 && text[range.start - 1] != ' ') || (range.end < text.length && text[range.end] != ' ') ||
-        (range.start until range.end).any { getBidiRunDirection(it) != ResolvedTextDirection.Ltr }) return null
-    val bounds = getPathForRange(range.start, range.end).getBounds()
-    // Skia m132-a00c390e98：overline中心=公开line baseline+真实run font ascent；MAX top不参与。
-    val center = getLineBaseline(0) + metrics.ascent
-    val rect = Rect(bounds.left, center - thickness / 2f, bounds.right, center + thickness / 2f)
-    if (rect.left < 0f || rect.top < 0f || rect.right > size.width || rect.bottom > size.height) return null
+        (range.start until range.end).any { getBidiRunDirection(it) != ResolvedTextDirection.Ltr }) return emptyList()
     val authorColor = range.item.takeIf { it.isNotEmpty() }?.toUIntOrNull()
-    val own = text.spanStyles.singleOrNull { it.start == range.start && it.end == range.end } ?: return null
+    val own = text.spanStyles.singleOrNull { it.start == range.start && it.end == range.end } ?: return emptyList()
     val textColor = layoutInput.style.toSpanStyle().merge(own.item).color
     val color = if (authorColor == null || authorColor == 0u) textColor else Color(authorColor.toInt())
-    return ReaderFootnoteOverline(rect, color)
+    return (0 until lineCount).mapNotNull { line ->
+        val start = maxOf(range.start, getLineStart(line))
+        val end = minOf(range.end, getLineEnd(line, visibleEnd = true))
+        if (start >= end) return@mapNotNull null
+        val bounds = getPathForRange(start, end).getBounds()
+        // 每行仅取该marker交集横边；线位使用实际baseline与同font ascent，MAX top不参与。
+        val center = getLineBaseline(line) + metrics.ascent
+        val rect = Rect(bounds.left, center - thickness / 2f, bounds.right, center + thickness / 2f)
+        if (rect.left < 0f || rect.top < 0f || rect.right > size.width || rect.bottom > size.height) null
+        else ReaderFootnoteOverline(rect, color)
+    }
 }
