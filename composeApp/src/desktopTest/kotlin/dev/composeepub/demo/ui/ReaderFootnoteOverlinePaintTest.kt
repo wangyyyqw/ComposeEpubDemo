@@ -89,7 +89,7 @@ class ReaderFootnoteOverlinePaintTest {
         withOverlineSession { checkOverlineMatrix(it, scroll = true) }
 
     @Test
-    fun `无标注与空白中文RTL多行及复合装饰保留旧消费`() = withOverlineSession { fixture ->
+    fun `无标注与空白组合字簇RTL多行及复合装饰保留旧消费`() = withOverlineSession { fixture ->
         val popup = fixture.open(scroll = false)
         val note = assertNotNull(popup.resolved.footnote)
         val paragraph = assertNotNull(note.displayContent).paragraphs.single()
@@ -97,7 +97,7 @@ class ReaderFootnoteOverlinePaintTest {
         val variants = listOf(paragraph.copy(runs = paragraph.runs.map { run ->
             run.copy(style = run.style.copy(textDecorationLines = emptySet()))
         }), paragraph.copy(runs = paragraph.runs.map { if (it.text == "OVERLINE") it.copy(text = "OVER LINE") else it }),
-            paragraph.copy(runs = paragraph.runs.map { if (it.text == "OVERLINE") it.copy(text = "甲") else it }),
+            paragraph.copy(runs = paragraph.runs.map { if (it.text == "OVERLINE") it.copy(text = "a\u0301") else it }),
             paragraph.copy(style = paragraph.style.copy(direction = CssDirection.Rtl)),
             paragraph.copy(runs = paragraph.runs.map { it.copy(style = it.style.copy(
                 textDecorationLines = setOf(CssTextDecorationLine.Overline, CssTextDecorationLine.Underline))) }))

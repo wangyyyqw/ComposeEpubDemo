@@ -17,7 +17,7 @@ import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontMetrics
 import org.jetbrains.skia.FontSlant
 
-/** 首段只准入单行LTR、等实际字号及同一族、primary全串覆盖的ASCII装饰词；其余保留旧消费。 */
+/** 只准入单行LTR、等实际字号及同一族、primary全串覆盖的ASCII字母数字或纯基本汉字词。 */
 internal actual fun readerFootnoteOverlines(layout: TextLayoutResult): List<ReaderFootnoteOverline> {
     val text = layout.layoutInput.text
     val ranges = text.getStringAnnotations(ReaderFootnoteOverlineTag, 0, text.length)
@@ -67,7 +67,9 @@ private fun TextLayoutResult.overlineStroke(
 ): ReaderFootnoteOverline? {
     val text = layoutInput.text
     val word = text.text.substring(range.start, range.end)
-    if (word.isEmpty() || word.any { it !in 'A'..'Z' && it !in '0'..'9' } ||
+    val ascii = word.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+    val han = word.all { it in '\u4e00'..'\u9fff' }
+    if (word.isEmpty() || (!ascii && !han) ||
         (range.start > 0 && text[range.start - 1] != ' ') || (range.end < text.length && text[range.end] != ' ') ||
         (range.start until range.end).any { getBidiRunDirection(it) != ResolvedTextDirection.Ltr }) return null
     val bounds = getPathForRange(range.start, range.end).getBounds()
