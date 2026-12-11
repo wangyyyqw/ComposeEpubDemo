@@ -254,11 +254,15 @@ private fun ColumnScope.FootnoteDialogBody(
 ) {
     Column(
         Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (text == null) {
-            val displayText = (footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" }
-            Text(displayText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            val displayText = footnote.displayText ?: footnote.text
+            val hasDecodedImage = images?.values?.any { it.bitmap != null } == true
+            if (displayText.isNotBlank() || !hasDecodedImage) {
+                Text(displayText.ifBlank { "（此注释没有文字内容）" }, style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface)
+            }
         } else {
             val paragraphs = footnote.displayContent?.paragraphs.orEmpty()
             if (paragraphs.size <= 1) {
