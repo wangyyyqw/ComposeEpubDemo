@@ -32,9 +32,25 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextAlign
+import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
+import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.layout.toSpanStyle
+import dev.composeepub.demo.layout.usedFontSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -210,8 +226,14 @@ internal fun ReaderFootnoteDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text((footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" },
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    val displayText = (footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" }
+                    if (footnote.displayContent == null) {
+                        Text(displayText, style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface)
+                    } else {
+                        Text(footnote.displayContent.toAnnotatedString(), Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    }
                     if (footnote.imagePaths.isNotEmpty()) {
                         if (images == null) {
                             Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
@@ -225,6 +247,54 @@ internal fun ReaderFootnoteDialog(
         }
     }
 }
+
+private fun EpubFootnoteDisplayContent.toAnnotatedString(): AnnotatedString = buildAnnotatedString {
+    paragraphs.forEachIndexed { index, paragraph ->
+        withStyle(paragraph.style.toFootnoteParagraphStyle()) {
+            for (run in paragraph.runs) {
+                withStyle(run.style.toFootnoteSpanStyle()) { append(run.text) }
+            }
+            if (index < paragraphs.lastIndex) append('\n')
+        }
+    }
+}
+
+private fun CssStyle.toFootnoteParagraphStyle() = ParagraphStyle(
+    textAlign = when (textAlign) {
+        CssTextAlign.Start -> TextAlign.Start
+        CssTextAlign.End -> TextAlign.End
+        CssTextAlign.Left -> TextAlign.Left
+        CssTextAlign.Right -> TextAlign.Right
+        CssTextAlign.Center -> TextAlign.Center
+        CssTextAlign.Justify -> TextAlign.Justify
+    },
+    textDirection = if (direction == CssDirection.Rtl) TextDirection.Rtl else TextDirection.Ltr,
+)
+
+private fun CssStyle.toFootnoteSpanStyle() = toSpanStyle(
+    backgroundColor, footnoteFontFamily(), usedFontSize(),
+).copy(
+    color = if (hasExplicitTextColor) color?.let { Color(it.toInt()) } ?: Color.Unspecified else Color.Unspecified,
+    textDecoration = textDecorationLines.toFootnoteDecoration(),
+)
+
+private fun CssStyle.footnoteFontFamily(): FontFamily {
+    for (raw in fontFamilies) {
+        when (raw.trim().trim('"', '\'').lowercase()) {
+            "serif" -> return FontFamily.Serif
+            "sans-serif", "system-ui" -> return FontFamily.SansSerif
+            "monospace" -> return FontFamily.Monospace
+            "cursive" -> return FontFamily.Cursive
+        }
+    }
+    // Compose 1.9 没有任意系统族名构造器；CSS 快照仍完整保留作者族顺序。
+    return fontFamilies.composeFamily()
+}
+
+private fun Set<CssTextDecorationLine>.toFootnoteDecoration(): TextDecoration? = buildList {
+    if (CssTextDecorationLine.Underline in this@toFootnoteDecoration) add(TextDecoration.Underline)
+    if (CssTextDecorationLine.LineThrough in this@toFootnoteDecoration) add(TextDecoration.LineThrough)
+}.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) }
 
 @Composable
 private fun FootnoteImage(image: ReaderFootnoteImage) {

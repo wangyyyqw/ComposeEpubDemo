@@ -362,19 +362,20 @@ internal class ReaderSession(
                     readerStyle, loadResource, checkCancellation)
                 readerGeneratedFootnoteDisplayText(popup, text, checkCancellation)
             }
-            val display = generated ?: prepareDirectFootnoteFallbackWithCancellation(chapter,
+            val fallback = if (generated == null) prepareDirectFootnoteFallbackWithCancellation(chapter,
                 resolved.reference.sourcePath, readerStyle, loadResource, checkCancellation)?.let { root ->
-                readerStyledFootnoteDisplayText(root, resolved.reference.label, checkCancellation)
-            }
-            return resolved.copy(footnote = note.copy(displayText = display))
+                readerStyledFootnoteDisplay(root, resolved.reference.label, checkCancellation)
+            } else null
+            return resolved.copy(footnote = note.copy(displayText = generated ?: fallback?.text,
+                displayContent = fallback?.content))
         }
         val chapter = note.sourceChapter ?: return resolved
         val styled = readerStyle?.let {
             prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource, checkCancellation)
         } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,
             null, loadResource, checkCancellation)
-        val display = readerFootnoteDisplayText(note, styled.root, resolved.reference.label, checkCancellation)
-        return resolved.copy(footnote = note.copy(displayText = display))
+        val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation)
+        return resolved.copy(footnote = note.copy(displayText = display?.text, displayContent = display?.content))
     }
 
     internal fun footnoteImageLease(): ReaderImageOwnership.Lease? =

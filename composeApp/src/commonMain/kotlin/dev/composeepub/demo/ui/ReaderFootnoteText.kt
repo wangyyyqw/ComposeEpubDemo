@@ -8,6 +8,9 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubFootnote
+import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
+import dev.composeepub.demo.epub.EpubFootnoteParagraph
+import dev.composeepub.demo.epub.EpubFootnoteRun
 import dev.composeepub.demo.layout.transformText
 
 /** 只有生成内容包含未转换的原注文才替换显示；先全段转换，再执行冻结空白规则。 */
@@ -47,6 +50,15 @@ internal fun readerFootnoteDisplayText(
     label: String,
     checkCancellation: () -> Unit = {},
 ): String? {
+    return readerFootnoteDisplay(footnote, styledRoot, label, checkCancellation)?.text
+}
+
+internal fun readerFootnoteDisplay(
+    footnote: EpubFootnote,
+    styledRoot: StyledElement,
+    label: String,
+    checkCancellation: () -> Unit = {},
+): ReaderFootnoteDisplay? {
     val path = footnote.definitionPath ?: return null
     var root = styledRoot
     for (depth in path.indices) {
@@ -57,26 +69,37 @@ internal fun readerFootnoteDisplayText(
             it.source == StyledElementSource.Document && it.sourcePath == target
         } ?: return null
     }
-    return readerStyledFootnoteDisplayText(root, label, checkCancellation)
+    return readerStyledFootnoteDisplay(root, label, checkCancellation)
 }
 
 /** 链接定义与直接注释精简树共用同一逐 token 收集和标签剥离顺序。 */
 internal fun readerStyledFootnoteDisplayText(
     root: StyledElement, label: String, checkCancellation: () -> Unit,
-): String? {
-    val collector = FootnoteTextCollector(checkCancellation)
+): String? = readerStyledFootnoteDisplay(root, label, checkCancellation)?.text
+
+internal fun readerStyledFootnoteDisplay(
+    root: StyledElement, label: String, checkCancellation: () -> Unit,
+): ReaderFootnoteDisplay? {
+    val collector = FootnoteTextCollector(root.style, checkCancellation)
     // 定义根仍参加弹窗收集；正文隐藏的 display/visibility 只过滤其后代。
     collector.visit(root, isRoot = true)
-    return collector.text(label)
+    return collector.display(label)
 }
 
-private class FootnoteTextCollector(private val checkCancellation: () -> Unit) {
-    private val lines = mutableListOf<MutableList<FootnoteTextSegment>>()
+internal data class ReaderFootnoteDisplay(val text: String, val content: EpubFootnoteDisplayContent)
+
+private class FootnoteTextCollector(rootStyle: CssStyle, private val checkCancellation: () -> Unit) {
+    private val lines = mutableListOf<FootnoteTextLine>()
     private var current = mutableListOf<FootnoteTextSegment>()
+    private var paragraphStyle = rootStyle
 
     fun visit(element: StyledElement, isRoot: Boolean) {
         checkCancellation()
-        if (!isRoot && element.tag in footnoteBlockTags) lineBreak()
+        val previousParagraphStyle = paragraphStyle
+        if (!isRoot && element.tag in footnoteBlockTags) {
+            lineBreak()
+            paragraphStyle = element.style
+        }
         for (child in element.children) {
             checkCancellation()
             when (child) {
@@ -89,7 +112,10 @@ private class FootnoteTextCollector(private val checkCancellation: () -> Unit) {
                 }
             }
         }
-        if (!isRoot && element.tag in footnoteBlockTags) lineBreak()
+        if (!isRoot && element.tag in footnoteBlockTags) {
+            lineBreak()
+            paragraphStyle = previousParagraphStyle
+        }
     }
 
     private fun append(text: String, style: CssStyle) {
@@ -109,32 +135,37 @@ private class FootnoteTextCollector(private val checkCancellation: () -> Unit) {
             if (last.text.isNotEmpty()) break
             current.removeAt(current.lastIndex)
         }
-        if (current.isNotEmpty()) lines += current
+        if (current.isNotEmpty()) lines += FootnoteTextLine(paragraphStyle, current)
         current = mutableListOf()
     }
 
-    fun text(label: String): String? {
+    fun display(label: String): ReaderFootnoteDisplay? {
         lineBreak()
         lines.firstOrNull()?.let { first ->
             // 冻结 removePrefix 要求剩余前缀完整出现在首个样式 run，不跨样式拼接。
-            val prefix = footnoteLabelPrefixes(label).firstOrNull { first.first().text.startsWith(it) }
+            val prefix = footnoteLabelPrefixes(label).firstOrNull { first.runs.first().text.startsWith(it) }
             if (prefix != null) {
-                first.first().text = first.first().text.removePrefix(prefix)
-                first.trimFootnoteStart()
+                first.runs.first().text = first.runs.first().text.removePrefix(prefix)
+                first.runs.trimFootnoteStart()
             } else {
-                first.trimFootnoteStart()
-                first.firstOrNull()?.let { it.text = it.text.trimStart(']', ')', '）', ':', '：', '、', '.') }
-                first.trimFootnoteStart()
+                first.runs.trimFootnoteStart()
+                first.runs.firstOrNull()?.let { it.text = it.text.trimStart(']', ')', '）', ':', '：', '、', '.') }
+                first.runs.trimFootnoteStart()
             }
         }
         checkCancellation()
-        return lines.filter { it.isNotEmpty() }.joinToString("\n") { line ->
+        val paragraphs = lines.filter { it.runs.isNotEmpty() }.map { line ->
             checkCancellation()
-            line.joinToString("") { it.text }
-        }.takeIf(String::isNotEmpty)
+            EpubFootnoteParagraph(line.style, line.runs.map { segment ->
+                EpubFootnoteRun(segment.text, segment.style)
+            })
+        }
+        val content = EpubFootnoteDisplayContent(paragraphs)
+        return content.text.takeIf(String::isNotEmpty)?.let { ReaderFootnoteDisplay(it, content) }
     }
 }
 
+private data class FootnoteTextLine(val style: CssStyle, val runs: MutableList<FootnoteTextSegment>)
 private data class FootnoteTextSegment(var text: String, val style: CssStyle)
 
 private fun MutableList<FootnoteTextSegment>.trimFootnoteStart() {

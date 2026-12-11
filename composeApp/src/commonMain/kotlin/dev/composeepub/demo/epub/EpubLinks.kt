@@ -1,6 +1,7 @@
 package dev.composeepub.demo.epub
 
 import com.fleeksoft.ksoup.parser.Parser
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.position.ChapterCfiIndex
 
 enum class EpubLinkKind { Link, Footnote, Endnote, Backlink }
@@ -22,6 +23,20 @@ data class EpubLinkDestination(
     val cfi: String?,
 )
 
+/** 弹窗实际呈现的脚注段落与行内 CSS 快照。 */
+data class EpubFootnoteDisplayContent(val paragraphs: List<EpubFootnoteParagraph>) {
+    val text: String get() = paragraphs.joinToString("\n") { paragraph ->
+        paragraph.runs.joinToString("") { it.text }
+    }
+}
+
+data class EpubFootnoteParagraph(val style: CssStyle, val runs: List<EpubFootnoteRun>)
+
+data class EpubFootnoteRun(
+    val text: String,
+    val style: CssStyle,
+)
+
 /** 注文结构保留作者标签与属性，供同一 CSS 引擎计算样式。 */
 data class EpubFootnote(
     val kind: EpubLinkKind,
@@ -33,6 +48,8 @@ data class EpubFootnote(
     val sourceChapter: EpubChapter? = null,
     /** 弹窗请求内生成的显示副本；原文、图片路径与链接来源保持不变。 */
     val displayText: String? = null,
+    /** 与显示副本同时生成的 CSS 段落/runs；无样式的直接注释可继续走旧文本路径。 */
+    val displayContent: EpubFootnoteDisplayContent? = null,
     /** 仅直接注释的请求内上下文；不冒充链接定义章或改变原注文。 */
     internal val directReferenceChapter: EpubChapter? = null,
     internal val directNoteText: String? = null,

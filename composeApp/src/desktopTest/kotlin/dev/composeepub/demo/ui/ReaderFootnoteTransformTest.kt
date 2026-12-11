@@ -3,6 +3,7 @@ package dev.composeepub.demo.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.translate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.PlatformContext
@@ -11,10 +12,18 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubFootnote
@@ -70,6 +79,7 @@ class ReaderFootnoteTransformTest {
             val target = assertNotNull(note.sourceChapter)
             assertEquals(target.resolveFragment(id), note.definitionPath)
             assertNull(raw.footnote?.displayText, "通用链接解析不执行 CSS 或产生显示副本")
+            assertNull(raw.footnote?.displayContent)
             assertDialogText(note, display)
             val images = f.reader.loadFootnoteImages(note, page, 0, f.reader.navigationVersion)
             assertEquals(2, assertNotNull(images.single().bitmap).height)
@@ -110,6 +120,59 @@ class ReaderFootnoteTransformTest {
     }
 
     @Test
+    fun `样式脚注保留段落与runs且分页连续和重复解析共用同一显示模型`() = withSession { f ->
+        val page = f.page()
+        val paged = assertNotNull(f.resolve("styled", page).footnote)
+        assertStyledFootnote(paged)
+        assertStyledDialog(paged)
+
+        val repeated = assertNotNull(f.resolve("styled", page).footnote)
+        assertEquals(paged.displayText, repeated.displayText)
+        assertEquals(paged.displayContent, repeated.displayContent)
+
+        f.reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+        val continuousPage = f.page()
+        val visible = f.reader.scrollPages.first { it.chapterIndex == 0 }
+        val link = f.link("styled")
+        val hit = f.hit(visible.segment.content, link) { point ->
+            f.reader.hitTestScrollPage(visible.chapterIndex, visible.pageIndex, point)
+        }
+        val continuous = assertNotNull(f.reader.resolveFootnoteFromHit(
+            hit, continuousPage, 0, f.reader.navigationVersion)?.footnote)
+        assertStyledFootnote(continuous)
+        assertEquals(paged.displayContent, continuous.displayContent)
+        assertStyledDialog(continuous)
+    }
+
+    @Test
+    fun `无作者文字样式时保留默认CSS字号及弹窗主题色`() = withSession { f ->
+        val plain = assertNotNull(f.resolve("none", f.page()).footnote)
+        assertEquals(displayCases.getValue("none"), plain.displayText)
+        val plainRun = assertNotNull(plain.displayContent).paragraphs.single().runs.single()
+        assertFalse(plainRun.style.hasExplicitTextColor)
+        assertDialogText(plain, displayCases.getValue("none")) { rendered ->
+            assertEquals(Color.Unspecified, rendered.spanStyles.single().item.color)
+            assertEquals(18.sp, rendered.spanStyles.single().item.fontSize)
+            assertEquals(TextAlign.Start, rendered.paragraphStyles.single().item.textAlign)
+        }
+    }
+
+    @Test
+    fun `不同脚注段落在实际弹窗保留各自对齐方向与换行边界`() = withSession { f ->
+        val note = assertNotNull(f.resolve("paragraphs", f.page()).footnote)
+        val paragraphs = assertNotNull(note.displayContent).paragraphs
+        assertEquals(2, paragraphs.size)
+        assertEquals(dev.composeepub.demo.css.CssDirection.Rtl, paragraphs.first().style.direction)
+        assertDialogText(note, "أول\nsecond") { rendered ->
+            assertEquals(2, rendered.paragraphStyles.size)
+            assertEquals(TextAlign.Right, rendered.paragraphStyles.first().item.textAlign)
+            assertEquals(TextDirection.Rtl, rendered.paragraphStyles.first().item.textDirection)
+            assertEquals(TextAlign.Left, rendered.paragraphStyles.last().item.textAlign)
+            assertEquals(TextDirection.Ltr, rendered.paragraphStyles.last().item.textDirection)
+        }
+    }
+
+    @Test
     fun `注号只从首个样式run剥离且成功后保留冒号并对无显示段回退原文`() = withSession { f ->
         val page = f.page()
         for ((id, expected) in mapOf("colon" to ": BODY", "split" to "[1] BODY", "punct" to "BODY", "rootHidden" to "ROOT KEEP")) {
@@ -126,6 +189,7 @@ class ReaderFootnoteTransformTest {
         assertNull(note.sourceChapter)
         assertNull(note.definitionPath)
         assertNull(note.displayText)
+        assertNull(note.displayContent)
         assertEquals("MiXeD Straße", note.text)
         assertDialogText(note, "MiXeD Straße")
     }
@@ -199,7 +263,11 @@ class ReaderFootnoteTransformTest {
     }
 
     @OptIn(InternalComposeUiApi::class)
-    private suspend fun assertDialogText(note: EpubFootnote, expected: String) {
+    private suspend fun assertDialogText(
+        note: EpubFootnote,
+        expected: String,
+        assertAnnotated: ((AnnotatedString) -> Unit)? = null,
+    ) {
         val owners = mutableSetOf<SemanticsOwner>()
         val platform = object : PlatformContext by PlatformContext.Empty {
             override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
@@ -220,17 +288,50 @@ class ReaderFootnoteTransformTest {
                         yield()
                     } while (scene.hasInvalidations())
                 }
-                fun texts(node: SemanticsNode): List<String> =
-                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
+                fun texts(node: SemanticsNode): List<AnnotatedString> =
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty() + node.children.flatMap(::texts)
                 val visible = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
-                assertTrue(expected in visible, "正式Dialog未显示目标文本：$expected；实际：$visible")
-                if (expected != note.text) assertFalse(note.text in visible, "正式Text不能继续消费原文副本")
+                assertTrue(expected in visible.map { it.text }, "正式Dialog未显示目标文本：$expected；实际：${visible.map { it.text }}")
+                if (expected != note.text) assertFalse(note.text in visible.map { it.text }, "正式Text不能继续消费原文副本")
+                assertAnnotated?.invoke(assertNotNull(visible.firstOrNull { it.text == expected }))
             }
         } finally { scene.close() }
     }
 
+    private fun assertStyledFootnote(note: EpubFootnote) {
+        val display = assertNotNull(note.displayContent)
+        assertEquals("强调说明", note.displayText)
+        assertEquals(note.displayText, display.text)
+        val paragraph = display.paragraphs.single()
+        assertEquals(dev.composeepub.demo.css.CssTextAlign.Center, paragraph.style.textAlign)
+        val emphasis = paragraph.runs.single { it.text == "强调" }
+        assertEquals(listOf("Literata"), emphasis.style.fontFamilies)
+        assertEquals(18.75f, emphasis.style.fontSize)
+        assertEquals(0xffc74331u, emphasis.style.color)
+        assertEquals(700, emphasis.style.fontWeight)
+        assertTrue(emphasis.style.italic)
+        assertTrue(dev.composeepub.demo.css.CssTextDecorationLine.Underline in emphasis.style.textDecorationLines)
+        assertTrue(emphasis.style.hasExplicitTextColor)
+        val small = paragraph.runs.single { it.text == "说明" }
+        assertEquals(12f, small.style.fontSize)
+    }
+
+    private suspend fun assertStyledDialog(note: EpubFootnote) = assertDialogText(note, "强调说明") { rendered ->
+        assertEquals(1, rendered.paragraphStyles.size)
+        assertEquals(TextAlign.Center, rendered.paragraphStyles.single().item.textAlign)
+        val emphasis = rendered.spanStyles.single { rendered.subSequence(it.start, it.end).text == "强调" }.item
+        assertEquals(18.75.sp, emphasis.fontSize)
+        assertEquals(Color(0xffc74331), emphasis.color)
+        assertEquals(FontWeight(700), emphasis.fontWeight)
+        assertEquals(FontStyle.Italic, emphasis.fontStyle)
+        assertEquals(TextDecoration.Underline, emphasis.textDecoration)
+        assertEquals(FontFamily.Default, emphasis.fontFamily, "命名族仍保留在模型中，尚未接入弹窗字体租约")
+        val small = rendered.spanStyles.single { rendered.subSequence(it.start, it.end).text == "说明" }.item
+        assertEquals(12.sp, small.fontSize)
+    }
+
     private fun entries(): Map<String, ByteArray> {
-        val ids = displayCases.keys + listOf("complex", "colon", "split", "punct", "empty", "rootHidden")
+        val ids = displayCases.keys + listOf("complex", "colon", "split", "punct", "empty", "rootHidden", "styled", "paragraphs")
         val links = ids.joinToString(" ") { "<a epub:type='noteref' href='notes.xhtml#$it'>[1]</a>" }
         val body = "<p>原文 $links <a href='#' reader_footer_note='MiXeD Straße' style='text-transform:uppercase'>[2]</a></p>"
         val notes = displayCases.keys.joinToString("") {
@@ -246,7 +347,11 @@ class ReaderFootnoteTransformTest {
             "<aside id='punct' epub:type='footnote'>]）:、.body</aside>" +
             "<aside id='empty' epub:type='footnote'><span style='display:none'>hidden fallback</span></aside>" +
             "<aside id='rootHidden' epub:type='footnote' style='visibility:hidden'>[1] root" +
-            "<span style='visibility:visible'> keep</span><span> skip</span></aside>"
+            "<span style='visibility:visible'> keep</span><span> skip</span></aside>" +
+            "<aside id='styled' class='styled' epub:type='footnote'><p class='aligned'>[1] " +
+            "<span class='emphasis'>强调</span><span class='small'>说明</span></p></aside>" +
+            "<aside id='paragraphs' epub:type='footnote' style='text-transform:none'>" +
+            "<p style='text-align:right;direction:rtl'>[1] أول</p><p style='text-align:left'>second</p></aside>"
         val picture = ByteArrayOutputStream().also {
             ImageIO.write(BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", it)
         }.toByteArray()
@@ -266,7 +371,10 @@ class ReaderFootnoteTransformTest {
             "OPS/styles/notes.css" to "@import 'imported.css'; #complex::before{content:'GENERATED'}".encodeToByteArray(),
             "OPS/styles/imported.css" to (".notes{ text-transform:uppercase }.notes>.none{text-transform:none}" +
                 ".notes>.upper{text-transform:uppercase}.notes>.lower{text-transform:lowercase}" +
-                ".notes>.cap{text-transform:capitalize}").encodeToByteArray(),
+                ".notes>.cap{text-transform:capitalize}" +
+                ".notes>.styled{text-transform:none;font-size:20px}.notes>.styled .aligned{text-align:center}" +
+                ".notes>.styled .emphasis{font-family:Literata;font-size:18.75px;color:#C74331;font-weight:700;" +
+                "font-style:italic;text-decoration:underline}.notes>.styled .small{font-size:12px}").encodeToByteArray(),
             "OPS/note.png" to picture,
         )
     }
