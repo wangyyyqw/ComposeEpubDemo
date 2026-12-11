@@ -34,6 +34,8 @@ class EpubBook private constructor(
     val layoutExtension: EpubLayoutExtension = publication.layoutExtension
     /** 归档未压缩字节权重；不读取章节，不与书库字数统计混用。 */
     val progressIndex: BookProgressIndex = publication.progressIndex
+    /** 按 manifest 图片／字体项统计的资源恢复次数；同一嗅探别名的缓存复用只计一次。 */
+    val resourceRepairCount: Int = publication.resourceRepairCount
 
     /** 只按真实 spine 包路径匹配 [chapters] 下标；正文端点由目标章分页后验证。此方法不读取章节。 */
     fun chapterIndexForCfi(cfi: String): Int? = spine.indexOfFirst { item ->

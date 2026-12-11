@@ -38,6 +38,7 @@ internal class EpubPackage(
     val progressIndex: BookProgressIndex,
     val layoutExtension: EpubLayoutExtension,
     val resourceAliases: Map<String, String> = emptyMap(),
+    val resourceRepairCount: Int = 0,
 )
 
 private class ManifestItem(
@@ -144,7 +145,8 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     }
     if (spine.isEmpty()) return null
 
-    val resourceAliases = sniffManifestResourceAliases(zip, path, manifest, archiveEntryNames)
+    val resourceRepairs = sniffManifestResourceAliases(zip, path, manifest, archiveEntryNames)
+    val resourceAliases = resourceRepairs.aliases
     val metadata = opf.childNamed("metadata")
     val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases)
     val layoutExtension = readEpubLayoutExtension(zip)
@@ -183,32 +185,76 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     )
     return EpubPackage(bookMetadata.title, spine, navigation, targets,
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
-        documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases)
+        documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
+        resourceRepairs.count)
 }
+
+private data class ManifestResourceRepairs(val aliases: Map<String, String>, val count: Int)
+private data class ManifestSniffIndex(
+    val entries: List<String>,
+    val exactPaths: EpubResourcePaths,
+    val requests: Map<Pair<Set<String>, String>, SniffRequest>,
+    val sniffed: List<Pair<String, String>>,
+)
 
 private fun sniffManifestResourceAliases(
     zip: FileSystem,
     opfPath: String,
     manifest: Map<String, ManifestItem>,
     archiveEntryNames: List<String>,
-): Map<String, String> {
+): ManifestResourceRepairs {
+    val index = readManifestSniffIndex(zip, opfPath, manifest, archiveEntryNames)
+        ?: return ManifestResourceRepairs(emptyMap(), 0)
+    return countManifestResourceRepairs(opfPath, manifest, index)
+}
+
+private fun readManifestSniffIndex(
+    zip: FileSystem,
+    opfPath: String,
+    manifest: Map<String, ManifestItem>,
+    archiveEntryNames: List<String>,
+): ManifestSniffIndex? {
     val entries = try {
         archiveEntryNames.ifEmpty {
             zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
         }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
     } catch (_: IOException) {
-        return emptyMap()
+        return null
     }
     val index = EpubResourcePaths(entries)
-    val resources = manifest.values.mapNotNull { sniffRequest(opfPath, it, index) }
+    val resources = manifest.values.mapNotNull { item ->
+        if (classifySniffType(item.mediaType) == null) return@mapNotNull null
+        sniffRequest(opfPath, item, index)
+    }
     val stems = resources.flatMap { it.keys }.map(::resourceStem).toSet()
     val sniffed = entries.filter { resourceStem(it) in stems }.mapNotNull { entry ->
         sniffType(zip, entry)?.let { entry to it }
     }
-    return resources.mapNotNull { request ->
-        val selected = sniffed.singleStemMatch(request)
-        selected?.let { path -> request.keys.map { it to path } }
-    }.flatten().toMap()
+    return ManifestSniffIndex(entries, index, resources.associateBy { it.keys to it.expected }, sniffed)
+}
+
+private fun countManifestResourceRepairs(
+    opfPath: String,
+    manifest: Map<String, ManifestItem>,
+    index: ManifestSniffIndex,
+): ManifestResourceRepairs {
+    val aliases = mutableMapOf<String, String>()
+    val paths = EpubResourcePaths(index.entries, aliases)
+    var repairCount = 0
+    for (item in manifest.values) {
+        val expected = classifySniffType(item.mediaType) ?: continue
+        val keys = epubResourceRepairKeys(opfPath, item.href)
+        if (paths.resolve(opfPath, item.href) != null) {
+            val exactKeys = keys + epubResourceRepairKeys("", item.href)
+            if (exactKeys.none(index.exactPaths::containsExact) && keys.none(aliases::containsKey)) repairCount++
+            continue
+        }
+        val request = index.requests[keys to expected] ?: continue
+        val selected = index.sniffed.singleStemMatch(request) ?: continue
+        keys.forEach { aliases[it] = selected }
+        repairCount++
+    }
+    return ManifestResourceRepairs(aliases.toMap(), repairCount)
 }
 
 private data class SniffRequest(val expected: String, val keys: Set<String>)
