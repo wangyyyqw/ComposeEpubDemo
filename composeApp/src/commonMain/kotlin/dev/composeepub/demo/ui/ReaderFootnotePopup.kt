@@ -262,14 +262,12 @@ private fun ColumnScope.FootnoteDialogBody(
         } else {
             val paragraphs = footnote.displayContent?.paragraphs.orEmpty()
             if (paragraphs.size <= 1) {
-                Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface)
+                ReaderFootnoteStyledText(text)
             } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 var start = 0
                 for (paragraph in paragraphs) {
                     val end = start + paragraph.runs.sumOf { it.text.length }
-                    Text(text.subSequence(start, end), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface)
+                    ReaderFootnoteStyledText(text.subSequence(start, end))
                     // 只越过投影添加的段间分隔符，run 内的首尾及连续换行保留原样。
                     start = end + 1
                 }

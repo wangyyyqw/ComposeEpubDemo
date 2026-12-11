@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
 import dev.composeepub.demo.layout.FontRunResolver
@@ -72,7 +73,13 @@ internal fun projectReaderFootnoteText(
         withStyle(paragraphStyle) {
             paragraph.runs.forEachIndexed { runIndex, run ->
                 checkCancellation()
+                val start = length
                 withStyle(spans[runIndex]) { append(run.text) }
+                if (run.text.isNotEmpty() && run.style.textDecorationLines == setOf(CssTextDecorationLine.Overline) &&
+                    run.style.textDecorationStyle == CssTextDecorationStyle.Solid) {
+                    addStringAnnotation(ReaderFootnoteOverlineTag,
+                        (run.style.textDecorationColor ?: run.style.color)?.toString().orEmpty(), start, length)
+                }
             }
             if (index < content.paragraphs.lastIndex) append('\n')
         }
