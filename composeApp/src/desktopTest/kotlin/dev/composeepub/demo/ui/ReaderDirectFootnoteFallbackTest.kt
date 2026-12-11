@@ -86,14 +86,14 @@ class ReaderDirectFootnoteFallbackTest {
             null, book::readResource) {})
         checks = 0
         assertFailsWith<CancellationException> {
-            readerStyledFootnoteDisplayText(styled, link.label) {
+            readerStyledFootnoteDisplayText(styled.root, link.label) {
                 if (++checks == 12) throw CancellationException("测试文字收集取消")
             }
         }
         assertEquals(12, checks)
         assertEquals(before, note.text to note.root)
         assertNull(note.displayText)
-        assertEquals("[3] MIXED", readerStyledFootnoteDisplayText(styled, link.label) {})
+        assertEquals("[3] MIXED", readerStyledFootnoteDisplayText(styled.root, link.label) {})
     }
 
     private data class Expected(val label: String, val display: String?)

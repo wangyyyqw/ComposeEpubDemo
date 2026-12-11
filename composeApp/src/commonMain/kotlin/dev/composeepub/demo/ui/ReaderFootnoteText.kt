@@ -16,7 +16,12 @@ import dev.composeepub.demo.layout.transformText
 /** 只有生成内容包含未转换的原注文才替换显示；先全段转换，再执行冻结空白规则。 */
 internal fun readerGeneratedFootnoteDisplayText(
     popup: StyledElement?, noteText: String, checkCancellation: () -> Unit,
-): String? {
+): String? = readerGeneratedFootnoteDisplay(popup, noteText, checkCancellation)?.text
+
+/** 生成 after 与链接注释一样保留实际绘制样式；转换和空白合同仍按整段处理。 */
+internal fun readerGeneratedFootnoteDisplay(
+    popup: StyledElement?, noteText: String, checkCancellation: () -> Unit,
+): ReaderFootnoteDisplay? {
     checkCancellation()
     if (popup == null || noteText.isEmpty() || popup.style.display == CssDisplay.None ||
         popup.style.visibility != CssVisibility.Visible) return null
@@ -37,7 +42,9 @@ internal fun readerGeneratedFootnoteDisplayText(
         else -> text.replace(footnoteWhitespace, " ").trim(::isFootnoteTrim)
     }
     checkCancellation()
-    return normalized
+    val content = EpubFootnoteDisplayContent(listOf(EpubFootnoteParagraph(popup.style,
+        listOf(EpubFootnoteRun(normalized, popup.style)))))
+    return ReaderFootnoteDisplay(normalized, content)
 }
 
 private val generatedHorizontalSpace = Regex("[\\t\\u000C ]+")

@@ -50,6 +50,8 @@ import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -223,7 +225,9 @@ internal fun ReaderScrollPaper(
             Text("正在排版…", Modifier.align(Alignment.Center).padding(16.dp))
         }
         footnotes.popup?.let { popup ->
-            popup.resolved.footnote?.let { ReaderFootnoteDialog(it, popup.images, footnotes::dismiss) }
+            popup.resolved.footnote?.let {
+                ReaderFootnoteDialog(it, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
+            }
         }
     }
 }
@@ -340,7 +344,7 @@ private fun scrollPageKey(page: ReaderScrollPage): String {
     return "${page.chapterIndex}:${page.pageIndex}:${content.firstOffset}:${content.endOffset}"
 }
 
-private class ScrollFootnoteController(
+internal class ScrollFootnoteController(
     private val reader: ReaderSession,
     private val scope: kotlinx.coroutines.CoroutineScope,
 ) {
@@ -372,12 +376,31 @@ private class ScrollFootnoteController(
         }
         job = scope.launch {
             val original = reader.pageAt(PageTarget(chapter, page.pageIndex)) ?: content
-            val resolved = reader.resolveFootnoteFromHit(hit, original, chapter, version) ?: return@launch
-            if (request != sequence || reader.navigationVersion != version || resolved.footnote == null) return@launch
-            popup?.images?.close()
-            popup = ReaderFootnotePopup(request, original, chapter, version, resolved)
+            if (!preparePopup(hit, original, chapter, version, request)) return@launch
             loadImages(popup!!)
         }
+    }
+
+    private suspend fun preparePopup(
+        hit: dev.composeepub.demo.position.ReaderPageHit, page: ReaderPage, chapter: Int, version: Int, request: Int,
+    ): Boolean {
+        var pending: ReaderFootnoteFonts? = null
+        var delivered = false
+        try {
+            val prepared = reader.prepareFootnoteFromHit(hit, page, chapter, version) { pending = it } ?: return false
+            currentCoroutineContext().ensureActive()
+            if (request != sequence || reader.navigationVersion != version || prepared.resolved.footnote == null) return false
+            replacePopup(ReaderFootnotePopup(request, page, chapter, version, prepared.resolved, fonts = prepared.fonts))
+            delivered = true
+            return true
+        } finally { if (!delivered) pending?.close() }
+    }
+
+    private fun replacePopup(next: ReaderFootnotePopup?) {
+        val previous = popup
+        popup = next
+        if (previous?.images !== next?.images) previous?.images?.close()
+        if (previous?.fonts !== next?.fonts) previous?.fonts?.close()
     }
 
     private suspend fun loadImages(request: ReaderFootnotePopup) {
@@ -387,7 +410,7 @@ private class ScrollFootnoteController(
         try {
             val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion, owner)
             if (popup?.requestId != request.requestId || request.navigationVersion != reader.navigationVersion) return
-            popup = request.copy(images = ReaderFootnoteImages(images, owner))
+            replacePopup(request.copy(images = ReaderFootnoteImages(images, owner)))
             delivered = true
         } finally {
             if (!delivered) owner?.close()
@@ -398,7 +421,6 @@ private class ScrollFootnoteController(
         sequence++
         job?.cancel()
         job = null
-        popup?.images?.close()
-        popup = null
+        replacePopup(null)
     }
 }

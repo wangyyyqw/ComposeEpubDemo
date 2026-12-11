@@ -325,7 +325,7 @@ class ReaderFootnoteTransformTest {
         assertEquals(FontWeight(700), emphasis.fontWeight)
         assertEquals(FontStyle.Italic, emphasis.fontStyle)
         assertEquals(TextDecoration.Underline, emphasis.textDecoration)
-        assertEquals(FontFamily.Default, emphasis.fontFamily, "命名族仍保留在模型中，尚未接入弹窗字体租约")
+        assertEquals(FontFamily.Default, emphasis.fontFamily, "纯数据调用未交付字体租约，命名族保留在模型中")
         val small = rendered.spanStyles.single { rendered.subSequence(it.start, it.end).text == "说明" }.item
         assertEquals(12.sp, small.fontSize)
     }

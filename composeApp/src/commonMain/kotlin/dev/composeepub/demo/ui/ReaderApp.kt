@@ -887,7 +887,7 @@ internal class ReaderPicker(
             withContext(NonCancellable + Dispatchers.IO) {
                 try {
                     // 外层章节coroutineScope已经结束；此处不持worker，等同步图片回调真实退出。
-                    try { images.awaitClosed() } finally { fonts.close() }
+                    try { images.awaitClosed() } finally { reader?.closeFontResources() ?: fonts.close() }
                 } finally {
                     opened?.close()
                 }

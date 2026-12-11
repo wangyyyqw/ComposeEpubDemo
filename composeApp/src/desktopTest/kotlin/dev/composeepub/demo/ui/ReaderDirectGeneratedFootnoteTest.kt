@@ -129,7 +129,7 @@ class ReaderDirectGeneratedFootnoteTest {
             val chapter = other.loadChapter(0)
             val popup = prepareFootnotePopupWithCancellation(chapter, chapter.links.single().sourcePath,
                 null, other::readResource) {}
-            assertEquals("《MiXeD》", readerGeneratedFootnoteDisplayText(popup, "MiXeD") {})
+            assertEquals("《MiXeD》", readerGeneratedFootnoteDisplayText(popup?.root, "MiXeD") {})
         }
     }
 
@@ -181,7 +181,7 @@ class ReaderDirectGeneratedFootnoteTest {
         val popup = prepareFootnotePopupWithCancellation(chapter, reference.sourcePath, null, book::readResource) {}
         checks = 0
         assertFailsWith<CancellationException> {
-            readerGeneratedFootnoteDisplayText(popup, note.text) {
+            readerGeneratedFootnoteDisplayText(popup?.root, note.text) {
                 if (++checks == 4) throw CancellationException("测试生成转换取消")
             }
         }

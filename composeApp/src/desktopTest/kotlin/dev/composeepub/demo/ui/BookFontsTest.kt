@@ -12,9 +12,12 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.layout.FontRunResolver
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -310,6 +313,69 @@ class BookFontsTest {
         fonts.close()
         assertEquals(listOf(1), tracker.released.map { it.id })
         assertTrue(first.sourceBytes.isEmpty())
+    }
+
+    @Test
+    fun `全局关闭只归还兼容来源而正式lease延迟到最后引用释放`() {
+        val tracker = FontTracker()
+        val fonts = BookFonts(loadFont = tracker::load)
+        val styled = chapter(face("共享", 1), face("兼容独有", 2))
+        val legacy = fonts.chapterResolver(styled, ::readFont)
+        val first = fonts.chapterLease(styled, ::readFont)
+        val second = fonts.chapterLease(styled, ::readFont)
+        try {
+            assertNotNull(legacy(listOf("共享")))
+            assertNotNull(legacy(listOf("兼容独有")))
+            assertNotNull(first.resolve(listOf("共享")))
+            assertNotNull(second.resolve(listOf("共享")))
+            fonts.close()
+            fonts.close()
+            assertEquals(listOf(2), tracker.released.map { it.id })
+            assertEquals(first.sourceBytes, second.sourceBytes)
+            assertEquals(1, first.sourceBytes.size)
+            assertFailsWith<IllegalStateException> { fonts.chapterLease(styled, ::readFont) }
+            assertFailsWith<IllegalStateException> { fonts.chapterResolver(styled, ::readFont) }
+            assertFailsWith<IllegalStateException> { legacy(listOf("共享")) }
+            assertFailsWith<IllegalStateException> { second.resolve(listOf("兼容独有")) }
+            assertEquals(2, tracker.requests.size)
+            first.close()
+            first.close()
+            assertEquals(listOf(2), tracker.released.map { it.id })
+            second.close()
+            assertEquals(listOf(2, 1), tracker.released.map { it.id })
+        } finally { first.close(); second.close(); fonts.close() }
+        assertEquals(2, tracker.released.size)
+    }
+
+    @Test
+    fun `字体run委托与预先取得的face回调均不能越过租约或书籍关闭门`() {
+        for (closeBook in listOf(false, true)) {
+            val tracker = FontTracker()
+            val fonts = BookFonts(buildChain = { FontFamily(it.facesFor(FontWeight.Normal, FontStyle.Normal)) },
+                systemFont = { _, _, _ -> null }, loadFont = tracker::load)
+            fonts.fontRunClusters = { text -> (1..text.length).toList() }
+            val lease = fonts.chapterLease(chapter(face("正文", 1)), ::readFont)
+            try {
+                val resolver = assertIs<FontRunResolver>(lease.resolve)
+                val family = assertNotNull(resolver.resolve(listOf("正文"), 75f))
+                val face = resolver.facesFor(family, FontWeight.Normal, FontStyle.Normal).first()
+                assertTrue(resolver.supportsFontRuns)
+                assertEquals(listOf(1), resolver.clusterEnds("A"))
+                assertTrue(face.covers('A'.code))
+                assertNotNull(face.family())
+                if (closeBook) fonts.close() else lease.close()
+                assertEquals(if (closeBook) 0 else 1, tracker.released.size)
+                assertFailsWith<IllegalStateException> { resolver.supportsFontRuns }
+                assertFailsWith<IllegalStateException> { resolver.clusterEnds("A") }
+                assertFailsWith<IllegalStateException> { resolver.facesFor(family, FontWeight.Normal, FontStyle.Normal) }
+                assertFailsWith<IllegalStateException> { resolver.xHeightRatio(listOf("正文"), FontWeight.Normal, FontStyle.Normal) }
+                assertFailsWith<IllegalStateException> { resolver.primaryFace(listOf("正文"), FontWeight.Normal, FontStyle.Normal) }
+                assertFailsWith<IllegalStateException> { face.family() }
+                assertFailsWith<IllegalStateException> { face.covers('A'.code) }
+            } finally { lease.close(); fonts.close() }
+            assertEquals(1, tracker.requests.size)
+            assertEquals(1, tracker.released.size)
+        }
     }
 
     @Test

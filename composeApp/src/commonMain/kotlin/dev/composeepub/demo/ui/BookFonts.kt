@@ -152,13 +152,21 @@ internal class BookFonts(
 
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
     private val legacySources = mutableSetOf<FontSourceKey>()
+    private var closed = false
     var fontRunClusters: ((String) -> List<Int>)? = null
 
     /** 兼容独立探针；此入口的字体保持到 close，正式会话使用可释放的章节 lease。 */
-    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? =
-        resolver(chapter) { acquire(it, legacySources, readFont) }
+    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? {
+        checkOpen()
+        return guardedFontResolver(resolver(chapter) { acquire(it, legacySources, readFont) }, ::checkOpen)
+    }
 
-    fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease = ChapterLease(chapter, readFont)
+    fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease {
+        checkOpen()
+        return ChapterLease(chapter, readFont)
+    }
+
+    private fun checkOpen() { check(!closed) { "书籍字体已关闭" } }
 
     /** 与解析同在会话 worker 上调用；只登记实际请求过的完整来源 key。 */
     inner class ChapterLease internal constructor(chapter: StyledChapter, readFont: (String) -> EpubFont?) {
@@ -172,28 +180,9 @@ internal class BookFonts(
             check(!closed) { "章节字体已释放" }
             acquire(it, sources, readFont)
         }
-        val resolve: (List<String>) -> FontFamily? = if (resolveFamily is FontRunResolver) {
-            object : FontRunResolver by resolveFamily {
-                override fun invoke(names: List<String>): FontFamily? {
-                    check(!closed) { "章节字体已释放" }
-                    return resolveFamily(names)
-                }
-                override fun resolve(names: List<String>, stretch: Float): FontFamily? {
-                    check(!closed) { "章节字体已释放" }
-                    return (resolveFamily as FontRunResolver).resolve(names, stretch)
-                }
-                override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
-                    check(!closed) { "章节字体已释放" }
-                    return (resolveFamily as? FontRunResolver)?.xHeightRatio(families, weight, style)
-                }
-                override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? {
-                    check(!closed) { "章节字体已释放" }
-                    return (resolveFamily as? FontRunResolver)?.primaryFace(families, weight, style)
-                }
-            }
-        } else { names ->
+        val resolve: (List<String>) -> FontFamily? = guardedFontResolver(resolveFamily) {
             check(!closed) { "章节字体已释放" }
-            resolveFamily(names)
+            checkOpen()
         }
         val sourceBytes: Map<FontSourceKey, Long>
             get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
@@ -234,14 +223,7 @@ internal class BookFonts(
         fun close() {
             if (closed) return
             closed = true
-            for (key in sources) {
-                val source = loaded[key] ?: continue
-                if (--source.references == 0) {
-                    loaded.remove(key)
-                    source.loaded?.release?.invoke()
-                }
-            }
-            sources.clear()
+            releaseSources(sources)
         }
     }
 
@@ -498,6 +480,7 @@ internal class BookFonts(
     }
 
     private fun acquire(key: FontSourceKey, owner: MutableSet<FontSourceKey>, readFont: (String) -> EpubFont?): Font? {
+        checkOpen()
         if (owner.add(key)) {
             val source = loaded.getOrPut(key) {
                 val resource = try {
@@ -515,10 +498,52 @@ internal class BookFonts(
         return loaded[key]?.loaded?.font
     }
 
+    /** 终止新解析并归还兼容引用，正式 lease 最后归还时才释放来源。 */
     fun close() {
-        loaded.values.forEach { it.loaded?.release?.invoke() }
-        loaded.clear()
-        legacySources.clear()
+        if (closed) return
+        closed = true
+        releaseSources(legacySources)
+    }
+
+    private fun releaseSources(owner: MutableSet<FontSourceKey>) {
+        for (key in owner) {
+            val source = loaded[key] ?: continue
+            if (--source.references == 0) {
+                loaded.remove(key)
+                source.loaded?.release?.invoke()
+            }
+        }
+        owner.clear()
+    }
+}
+
+/** 已取得的 face 回调也受租约约束，不能从缓存路径绕过关闭门。 */
+private fun guardedFontResolver(
+    resolver: (List<String>) -> FontFamily?, checkOpen: () -> Unit,
+): (List<String>) -> FontFamily? {
+    if (resolver !is FontRunResolver) return { names -> checkOpen(); resolver(names) }
+    return object : FontRunResolver {
+        override val supportsFontRuns: Boolean get() { checkOpen(); return resolver.supportsFontRuns }
+        override fun invoke(names: List<String>): FontFamily? { checkOpen(); return resolver(names) }
+        override fun resolve(names: List<String>, stretch: Float): FontFamily? {
+            checkOpen()
+            return resolver.resolve(names, stretch)
+        }
+        override fun clusterEnds(text: String): List<Int> { checkOpen(); return resolver.clusterEnds(text) }
+        override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace> {
+            checkOpen()
+            return resolver.facesFor(family, weight, style).map { face ->
+                FontRunFace({ checkOpen(); face.family() }, { point -> checkOpen(); face.covers(point) })
+            }
+        }
+        override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
+            checkOpen()
+            return resolver.xHeightRatio(families, weight, style)
+        }
+        override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? {
+            checkOpen()
+            return resolver.primaryFace(families, weight, style)
+        }
     }
 }
 

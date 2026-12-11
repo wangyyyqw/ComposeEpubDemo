@@ -175,7 +175,9 @@ private fun PaperContent(
         } else ReaderStatus(reader, turn)
         ReaderCornerOverlay(reader, cornerInfo, palette, margins, showDeviceStatus)
         footnotePopup?.let { popup ->
-            popup.resolved.footnote?.let { footnote -> ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote) }
+            popup.resolved.footnote?.let { footnote ->
+                ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote, popup.fonts, reader.fontResolver)
+            }
         }
     }
 }

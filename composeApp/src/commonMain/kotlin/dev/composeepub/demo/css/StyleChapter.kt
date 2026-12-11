@@ -61,7 +61,7 @@ internal fun prepareChapterStylesWithCancellation(
 internal fun prepareFootnotePopupWithCancellation(
     chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
-): StyledElement? {
+): StyledChapter? {
     val context = elementContextAt(chapter.root, referencePath, true, checkCancellation) ?: return null
     val styled = prepareStyledChapter(chapter, if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
         if (readerStyle == null) DEFAULT_LINE_HEIGHT else null, readerStyle, loadResource, context, checkCancellation)
@@ -75,7 +75,9 @@ internal fun prepareFootnotePopupWithCancellation(
         } ?: return null
     }
     checkCancellation()
-    return root.children.filterIsInstance<StyledElement>().firstOrNull { it.source == StyledElementSource.After }
+    val popup = root.children.filterIsInstance<StyledElement>().firstOrNull { it.source == StyledElementSource.After }
+        ?: return null
+    return styled.copy(root = popup)
 }
 
 // 只构造目标祖先与所需前兄弟，不复制整章图；兄弟共享正确父上下文且不进入 hover 集合。
@@ -104,7 +106,7 @@ private fun elementContextAt(
 internal fun prepareDirectFootnoteFallbackWithCancellation(
     chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
-): StyledElement? {
+): StyledChapter? {
     val context = footnoteTreeContext(chapter, referencePath, checkCancellation) ?: return null
     val author = CssStyleSheets(chapter.resourcePaths, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
     val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
@@ -115,7 +117,8 @@ internal fun prepareDirectFootnoteFallbackWithCancellation(
     val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation)
     val html = chapter.root.takeIf { it.tag == "html" }
     val styled = styler.styleFootnote(context, defaults, html)
-    return FootnoteStyleIdentities(rules, checkCancellation).restore(styled, context)
+    return StyledChapter(FootnoteStyleIdentities(rules, checkCancellation).restore(styled, context),
+        author.fontFaces, chapter.resourcePaths)
 }
 
 private fun footnoteTreeContext(

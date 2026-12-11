@@ -3,6 +3,7 @@ package dev.composeepub.demo.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,25 +34,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.ParagraphStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import dev.composeepub.demo.css.CssDirection
-import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.CssTextAlign
-import dev.composeepub.demo.css.CssTextDecorationLine
-import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
-import dev.composeepub.demo.layout.composeFamily
-import dev.composeepub.demo.layout.toSpanStyle
-import dev.composeepub.demo.layout.usedFontSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,6 +50,7 @@ import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
+import dev.composeepub.demo.position.ReaderPageHit
 
 internal data class ReaderFootnotePopup(
     val requestId: Int,
@@ -69,6 +59,7 @@ internal data class ReaderFootnotePopup(
     val navigationVersion: Int,
     val resolved: EpubResolvedLink,
     val images: ReaderFootnoteImages? = null,
+    val fonts: ReaderFootnoteFonts? = null,
 )
 
 /** 只随当前弹层持有准备者；已提交的绘制另取独立呈现租约。 */
@@ -123,11 +114,26 @@ internal class ReaderFootnoteController(
             return
         }
         job = scope.launch {
-            val resolved = reader.resolveFootnoteFromHit(hit, page, chapter, version)
-            if (!isCurrent(request, page, chapter, version, enabled)) return@launch
-            if (resolved?.footnote != null) replacePopup(ReaderFootnotePopup(request, page, chapter, version, resolved))
-            else defaultTap(position, size, fullScreenNext, tapZones, openMenu)
+            if (!preparePopup(hit, page, chapter, version, request)) {
+                defaultTap(position, size, fullScreenNext, tapZones, openMenu)
+            }
         }
+    }
+
+    private suspend fun preparePopup(
+        hit: ReaderPageHit, page: ReaderPage, chapter: Int, version: Int, request: Int,
+    ): Boolean {
+        var pending: ReaderFootnoteFonts? = null
+        var delivered = false
+        try {
+            val prepared = reader.prepareFootnoteFromHit(hit, page, chapter, version) { pending = it }
+            currentCoroutineContext().ensureActive()
+            if (!isCurrent(request, page, chapter, version, true)) return true
+            if (prepared?.resolved?.footnote == null) return false
+            replacePopup(ReaderFootnotePopup(request, page, chapter, version, prepared.resolved, fonts = prepared.fonts))
+            delivered = true
+            return true
+        } finally { if (!delivered) pending?.close() }
     }
 
     private fun defaultTap(
@@ -162,6 +168,7 @@ internal class ReaderFootnoteController(
         val previous = popup
         popup = next
         if (previous?.images !== next?.images) previous?.images?.close()
+        if (previous?.fonts !== next?.fonts) previous?.fonts?.close()
     }
 
     suspend fun loadPopupImages() {
@@ -202,99 +209,68 @@ internal fun ReaderFootnoteDialog(
     footnote: EpubFootnote,
     images: ReaderFootnoteImages?,
     onClose: () -> Unit,
+    fonts: ReaderFootnoteFonts? = null,
+    fontResolver: FontFamily.Resolver? = null,
 ) {
     remember(images) { images?.presentingLease() }
+    val presentingFonts = remember(fonts) { fonts?.presentingLease() }
     val title = when (footnote.kind) {
         EpubLinkKind.Endnote -> "尾注"
         else -> "脚注"
     }
+    val text = fonts?.text?.takeIf { presentingFonts != null }
+        ?: footnote.displayContent?.let { projectReaderFootnoteText(it, { null }, {}) }
     Dialog(onDismissRequest = onClose) {
-        Surface(
-            modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 640.dp)
-                .semantics { paneTitle = title },
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = onClose) { Text("关闭") }
-                }
-                HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 16.dp))
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val displayText = (footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" }
-                    if (footnote.displayContent == null) {
-                        Text(displayText, style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface)
-                    } else {
-                        Text(footnote.displayContent.toAnnotatedString(), Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                    if (footnote.imagePaths.isNotEmpty()) {
-                        if (images == null) {
-                            Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            images.values.forEach { image -> FootnoteImage(image) }
-                        }
-                    }
-                }
+        CompositionLocalProvider(LocalFontFamilyResolver provides (fontResolver ?: LocalFontFamilyResolver.current)) {
+            FootnoteDialogSurface(title, footnote, images, text, onClose)
+        }
+    }
+}
+
+@Composable
+private fun FootnoteDialogSurface(
+    title: String, footnote: EpubFootnote, images: ReaderFootnoteImages?, text: AnnotatedString?, onClose: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 640.dp).semantics { paneTitle = title },
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = onClose) { Text("关闭") }
             }
+            HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 16.dp))
+            FootnoteDialogBody(footnote, images, text)
         }
     }
 }
 
-private fun EpubFootnoteDisplayContent.toAnnotatedString(): AnnotatedString = buildAnnotatedString {
-    paragraphs.forEachIndexed { index, paragraph ->
-        withStyle(paragraph.style.toFootnoteParagraphStyle()) {
-            for (run in paragraph.runs) {
-                withStyle(run.style.toFootnoteSpanStyle()) { append(run.text) }
-            }
-            if (index < paragraphs.lastIndex) append('\n')
+@Composable
+private fun ColumnScope.FootnoteDialogBody(
+    footnote: EpubFootnote, images: ReaderFootnoteImages?, text: AnnotatedString?,
+) {
+    Column(
+        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (text == null) {
+            val displayText = (footnote.displayText ?: footnote.text).ifBlank { "（此注释没有文字内容）" }
+            Text(displayText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        } else {
+            Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (footnote.imagePaths.isNotEmpty()) {
+            if (images == null) {
+                Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else images.values.forEach { image -> FootnoteImage(image) }
         }
     }
 }
-
-private fun CssStyle.toFootnoteParagraphStyle() = ParagraphStyle(
-    textAlign = when (textAlign) {
-        CssTextAlign.Start -> TextAlign.Start
-        CssTextAlign.End -> TextAlign.End
-        CssTextAlign.Left -> TextAlign.Left
-        CssTextAlign.Right -> TextAlign.Right
-        CssTextAlign.Center -> TextAlign.Center
-        CssTextAlign.Justify -> TextAlign.Justify
-    },
-    textDirection = if (direction == CssDirection.Rtl) TextDirection.Rtl else TextDirection.Ltr,
-)
-
-private fun CssStyle.toFootnoteSpanStyle() = toSpanStyle(
-    backgroundColor, footnoteFontFamily(), usedFontSize(),
-).copy(
-    color = if (hasExplicitTextColor) color?.let { Color(it.toInt()) } ?: Color.Unspecified else Color.Unspecified,
-    textDecoration = textDecorationLines.toFootnoteDecoration(),
-)
-
-private fun CssStyle.footnoteFontFamily(): FontFamily {
-    for (raw in fontFamilies) {
-        when (raw.trim().trim('"', '\'').lowercase()) {
-            "serif" -> return FontFamily.Serif
-            "sans-serif", "system-ui" -> return FontFamily.SansSerif
-            "monospace" -> return FontFamily.Monospace
-            "cursive" -> return FontFamily.Cursive
-        }
-    }
-    // Compose 1.9 没有任意系统族名构造器；CSS 快照仍完整保留作者族顺序。
-    return fontFamilies.composeFamily()
-}
-
-private fun Set<CssTextDecorationLine>.toFootnoteDecoration(): TextDecoration? = buildList {
-    if (CssTextDecorationLine.Underline in this@toFootnoteDecoration) add(TextDecoration.Underline)
-    if (CssTextDecorationLine.LineThrough in this@toFootnoteDecoration) add(TextDecoration.LineThrough)
-}.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) }
 
 @Composable
 private fun FootnoteImage(image: ReaderFootnoteImage) {
