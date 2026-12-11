@@ -172,6 +172,18 @@ private fun backgroundTileSize(image: ReaderBackgroundImage, rect: Rect): Size {
     }
 }
 
+/** 整页单图复用 CSS 背景的 fit 和 position，保留小数坐标，避免高密度纸边按 CSS 像素取整留缝。 */
+internal fun readerBackgroundImageTileRect(image: ReaderBackgroundImage, rect: Rect): Rect {
+    val tile = backgroundTileSize(image, rect)
+    return Rect(
+        Offset(
+            rect.left + image.position.x.resolve(rect.width - tile.width),
+            rect.top + image.position.y.resolve(rect.height - tile.height),
+        ),
+        tile,
+    )
+}
+
 private fun positiveModulo(value: Float, modulus: Float): Float {
     if (modulus <= 0f) return 0f
     val result = value % modulus

@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
@@ -34,8 +33,6 @@ import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.applyProseLineFillEligibility
 import dev.composeepub.demo.layout.applyProseSpacingDefaults
 import dev.composeepub.demo.layout.prepareReaderPagePaint
-import dev.composeepub.demo.layout.drawAuthorPageBackground
-import dev.composeepub.demo.layout.drawReaderPage
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
@@ -44,6 +41,7 @@ import dev.composeepub.demo.ui.BookFontResolution
 import dev.composeepub.demo.ui.BookFontVariantResolution
 import dev.composeepub.demo.ui.FrozenFontRequest
 import dev.composeepub.demo.ui.ReaderImageResources
+import dev.composeepub.demo.ui.drawPaperPage
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
 import java.nio.file.Files
@@ -390,12 +388,7 @@ internal fun paintPng(page: ReaderPage, output: File, size: Size) {
     Surface.makeRasterN32Premul(size.width.toInt() * DPR, size.height.toInt() * DPR).use { surface ->
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), size) {
             scale(DPR.toFloat(), pivot = Offset.Zero) {
-                drawRect(capturePalette.background)
-                drawAuthorPageBackground(
-                    page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage,
-                    page.authorPageOpacity,
-                )
-                translate(INSET.toFloat(), INSET.toFloat()) { drawReaderPage(page, paint, paintAuthorBackground = false) }
+                drawPaperPage(page, 0f, Offset(INSET.toFloat(), INSET.toFloat()), paint)
             }
         }
         surface.makeImageSnapshot().use { image ->

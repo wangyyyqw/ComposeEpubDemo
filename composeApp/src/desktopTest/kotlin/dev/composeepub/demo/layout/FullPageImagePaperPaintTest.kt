@@ -1,0 +1,301 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.capture.capturePalette
+import dev.composeepub.demo.capture.captureProjectedChapter
+import dev.composeepub.demo.capture.paginateCaptureChapter
+import dev.composeepub.demo.capture.paintPng
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.ui.DisplayBoxBookSpec
+import dev.composeepub.demo.ui.ReaderContentMargins
+import dev.composeepub.demo.ui.ReaderCornerInfo
+import dev.composeepub.demo.ui.displayBoxEntries
+import dev.composeepub.demo.ui.drawPaperPage
+import dev.composeepub.demo.ui.readerPaperGeometry
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import okio.Path.Companion.toPath
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+
+class FullPageImagePaperPaintTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val paperSize = IntSize(390, 844)
+    private val viewport = IntSize(358, 812)
+
+    @Test
+    fun `正式原书两整页铺满纸边并保留各spine来源且第三页仍留内容边距`() {
+        val input = System.getenv("COMPOSE_EPUB_FULLSCREEN_INPUT") ?: return
+        val file = File(input)
+        val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        assertEquals("ff71fe1bcab7fb02ac99167cb293a3e010d21d595a7a55ec7dc0d9297c2438ee", hash)
+        val book = EpubBook.open(file.absolutePath.toPath())
+        try {
+            assertEquals(3, book.chapters.size)
+            for (index in 0..1) assertOriginalFullPage(book, index)
+            val ordinary = pages(book, 2, viewport).single()
+            assertTrue(ordinary.lines.isNotEmpty())
+            assertTrue(ordinary.images.all { it.fullPagePaint == null })
+            assertWhiteBorder(paint(ordinary, paperSize, 3f, Offset(48f, 48f)), 48)
+        } finally { book.close() }
+    }
+
+    @Test
+    fun `正式ZIP的cover与左右spread及冲突居中和fitwindow与automatic及fixed按整纸fit绘制`() {
+        for (spec in listOf(
+            FitSpec("duokan-page-fullscreen"),
+            FitSpec("duokan-page-fullscreen-spread-left", alignment = FullPageImageAlignment.Left),
+            FitSpec("duokan-page-fullscreen-spread-right", alignment = FullPageImageAlignment.Right),
+            FitSpec("duokan-page-fullscreen-spread-left duokan-page-fullscreen-spread-right"),
+            FitSpec("duokan-page-fitwindow", contain = true),
+            FitSpec("duokan-page-fullscreen duokan-page-fitwindow", contain = true),
+            FitSpec(contain = true),
+            FitSpec(layout = "fixed-page", contain = true),
+            FitSpec("duokan-page-fullscreen-spread-right", layout = "fixed-page", alignment = FullPageImageAlignment.Right),
+        )) {
+            withEpubBook(entries(spec)) { book ->
+                val page = pages(book, 0, IntSize(70, 60)).single()
+                val image = page.images.single()
+                assertEquals(ReaderFullPageImagePaint(spec.contain, spec.alignment), image.fullPagePaint)
+                val before = image.copy()
+                val actual = paint(page, IntSize(110, 100), 1f, Offset(7f, 13f))
+                assertPixelsEqual(reference(page, IntSize(110, 100), spec), actual)
+                assertEquals(before, page.images.single())
+                val chapter = book.loadChapter(0)
+                assertEquals(image.cfi, page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
+            }
+        }
+    }
+
+    @Test
+    fun `非对称边距和页眉脚槽在非整数密度下仍绘至整张物理纸面`() {
+        withEpubBook(entries(FitSpec("duokan-page-fullscreen"))) { book ->
+            for (density in listOf(1f, 2.5f, 3f)) {
+                val physical = IntSize(301, 503)
+                val geometry = readerPaperGeometry(
+                    physical, density, ReaderContentMargins(3f, 7f, 29f, 53f), ReaderCornerInfo(), true,
+                )
+                val page = pages(book, 0, geometry.viewport).single()
+                assertEquals(Rect(0f, 0f, geometry.viewport.width.toFloat(), geometry.viewport.height.toFloat()), page.images.single().rect)
+                assertNoWhiteEdge(paintPhysical(page, physical, density, geometry.contentOrigin))
+            }
+        }
+    }
+
+    @Test
+    fun `普通块图和行内图没有整页载荷且绘制内容继续受原视口裁切`() {
+        for (body in listOf(
+            "<p>普通段落</p><img src='picture.png' width='100' height='70'/>",
+            "<p>行内<img src='picture.png' width='100' height='70'/>图片</p>",
+        )) {
+            withEpubBook(displayBoxEntries(DisplayBoxBookSpec(body, picture = patternPng()))) { book ->
+                val page = pages(book, 0, IntSize(70, 90)).first { it.images.isNotEmpty() }
+                assertTrue(page.images.all { it.fullPagePaint == null })
+                val actual = paint(page, IntSize(110, 130), 1f, Offset(20f, 20f))
+                assertWhiteBorder(actual, 20)
+            }
+        }
+    }
+
+    @Test
+    fun `缺图整页保留空白而固定版缺资源回退普通图片`() {
+        for (spec in listOf(FitSpec("duokan-page-fullscreen"), FitSpec(contain = true), FitSpec(layout = "fixed-page"))) {
+            withEpubBook(entries(spec) - "OPS/picture.png") { book ->
+                val page = pages(book, 0, IntSize(70, 60)).single()
+                val image = page.images.single()
+                assertNull(image.bitmap)
+                if (spec.layout == null) {
+                    assertNotNull(image.fullPagePaint)
+                    assertFalse(image.drawMissingPlaceholder)
+                    val actual = paint(page, IntSize(110, 100), 1f, Offset(20f, 20f))
+                    for (y in 0 until actual.height) for (x in 0 until actual.width) assertEquals(white, actual.getRGB(x, y))
+                } else {
+                    assertNull(image.fullPagePaint)
+                    assertTrue(image.drawMissingPlaceholder)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `滚动复制保留整页载荷和来源且零inset绘制使用内容切片范围`() {
+        withEpubBook(entries(FitSpec(contain = true))) { book ->
+            val original = pages(book, 0, IntSize(70, 60)).single()
+            val segment = ScrollChapterLayout.fromPages(0, listOf(original)).segments.single()
+            val content = segment.content
+            assertEquals(original.images, content.images)
+            assertEquals(original.firstCfi to original.endCfi, content.firstCfi to content.endCfi)
+            assertEquals(original.images.single().fullPagePaint, content.images.single().fullPagePaint)
+            val size = IntSize(content.viewportWidth, content.viewportHeight)
+            assertPixelsEqual(reference(content, size, FitSpec(contain = true)), paint(content, size, 1f, Offset.Zero))
+        }
+    }
+
+    @Test
+    fun `Capture整页同正式入口且普通作者背景保留CSS坐标与DPR尺度`() {
+        withEpubBook(entries(FitSpec("duokan-page-fullscreen"))) { book ->
+            assertCaptureMatches(pages(book, 0, viewport).single())
+        }
+        val ordinary = DisplayBoxBookSpec(
+            "<div></div>", picture = patternPng(),
+            bodyStyle = "background:url(picture.png) no-repeat 7px 9px / 30px 20px",
+        )
+        withEpubBook(displayBoxEntries(ordinary)) { book ->
+            val page = pages(book, 0, viewport).single()
+            assertTrue(page.lines.isEmpty())
+            val bitmap = assertNotNull(page.authorPageBackgroundImage).bitmap
+            val expected = raster(IntSize(1170, 2532), 1f) {
+                drawRect(Color.White)
+                drawImage(bitmap, srcOffset = IntOffset.Zero, srcSize = IntSize(bitmap.width, bitmap.height),
+                    dstOffset = IntOffset(21, 27), dstSize = IntSize(90, 60), filterQuality = FilterQuality.Medium)
+            }
+            assertPixelsEqual(expected, capturePng(page))
+        }
+    }
+
+    private fun assertOriginalFullPage(book: EpubBook, index: Int) {
+        val page = pages(book, index, viewport).single()
+        val image = page.images.single()
+        assertEquals(Rect(0f, 0f, 358f, 812f), image.rect)
+        assertEquals("epubcfi(/6/${(index + 1) * 2}!/4/2)", image.cfi)
+        assertEquals(if (index == 0) "OEBPS/images/a.jpg" else "OEBPS/images/illustration.jpg", image.resourcePath)
+        assertEquals(image.cfi, page.firstCfi)
+        assertEquals(image.cfi, page.endCfi)
+        assertEquals(ReaderFullPageImagePaint(false, FullPageImageAlignment.Center), image.fullPagePaint)
+        assertEquals(image.cfi, page.hitTest(image.rect.center, ChapterCfiIndex(book.loadChapter(index)))?.cfi)
+        assertNoWhiteEdge(paint(page, paperSize, 3f, Offset(48f, 48f)))
+        assertCaptureMatches(page)
+    }
+
+    private fun assertCaptureMatches(page: ReaderPage) {
+        assertPixelsEqual(paint(page, paperSize, 3f, Offset(48f, 48f)), capturePng(page))
+    }
+
+    private fun capturePng(page: ReaderPage): BufferedImage {
+        val output = File.createTempFile("epub-fullpage-paper-", ".png")
+        return try {
+            paintPng(page, output, Size(390f, 844f))
+            ImageIO.read(output)
+        } finally { output.delete() }
+    }
+
+    private fun pages(book: EpubBook, index: Int, size: IntSize): List<ReaderPage> {
+        val chapter = book.loadChapter(index)
+        val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+        return book.paginateCaptureChapter(chapter, captureProjectedChapter(styled), size, measurer)
+    }
+
+    private data class FitSpec(
+        val properties: String = "",
+        val layout: String? = null,
+        val contain: Boolean = false,
+        val alignment: FullPageImageAlignment = FullPageImageAlignment.Center,
+    )
+
+    private fun entries(spec: FitSpec): Map<String, ByteArray> = displayBoxEntries(DisplayBoxBookSpec(
+        "<img src='picture.png'/>", picture = patternPng(), flags = spec.properties, layout = spec.layout,
+    ))
+
+    private fun patternPng(): ByteArray {
+        val image = BufferedImage(12, 8, BufferedImage.TYPE_INT_ARGB)
+        val colors = listOf(0xffd02030.toInt(), 0xff287b4a.toInt(), 0xff246fa3.toInt())
+        for (y in 0 until image.height) for (x in 0 until image.width) image.setRGB(x, y, colors[x / 4])
+        return ByteArrayOutputStream().use { output -> ImageIO.write(image, "png", output); output.toByteArray() }
+    }
+
+    private fun paint(page: ReaderPage, logical: IntSize, density: Float, inset: Offset): BufferedImage =
+        paintPhysical(page, IntSize((logical.width * density).toInt(), (logical.height * density).toInt()), density, inset)
+
+    private fun paintPhysical(page: ReaderPage, physical: IntSize, density: Float, inset: Offset): BufferedImage =
+        raster(physical, density) {
+            drawPaperPage(page, 0f, inset, prepareReaderPagePaint(page, capturePalette))
+        }
+
+    /** 独立按物理纸面计算期望，不使用产品的背景 fit 或内容框。 */
+    private fun reference(page: ReaderPage, size: IntSize, spec: FitSpec): BufferedImage = raster(size, 1f) {
+        drawRect(Color.White)
+        val bitmap = assertNotNull(page.images.single().bitmap)
+        val factor = if (spec.contain) minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
+            else maxOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
+        val width = bitmap.width * factor
+        val height = bitmap.height * factor
+        val left = when (spec.alignment) {
+            FullPageImageAlignment.Left -> 0f
+            FullPageImageAlignment.Center -> (size.width - width) / 2f
+            FullPageImageAlignment.Right -> size.width - width
+        }
+        clipRect(right = size.width.toFloat(), bottom = size.height.toFloat()) {
+            withTransform({
+                translate(left, (size.height - height) / 2f)
+                scale(factor, factor, pivot = Offset.Zero)
+            }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
+        }
+    }
+
+    private fun raster(size: IntSize, density: Float, draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit): BufferedImage =
+        Surface.makeRasterN32Premul(size.width, size.height).use { surface ->
+            CanvasDrawScope().draw(
+                Density(density), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(size.width.toFloat(), size.height.toFloat()), block = draw,
+            )
+            surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+
+    private fun assertPixelsEqual(expected: BufferedImage, actual: BufferedImage) {
+        assertEquals(expected.width to expected.height, actual.width to actual.height)
+        for (y in 0 until expected.height) for (x in 0 until expected.width) {
+            assertEquals(expected.getRGB(x, y), actual.getRGB(x, y), "像素($x,$y)")
+        }
+    }
+
+    private fun assertNoWhiteEdge(image: BufferedImage) {
+        for (x in 0 until image.width) {
+            assertTrue(image.getRGB(x, 0) != white, "上纸边$x")
+            assertTrue(image.getRGB(x, image.height - 1) != white, "下纸边$x")
+        }
+        for (y in 0 until image.height) {
+            assertTrue(image.getRGB(0, y) != white, "左纸边$y")
+            assertTrue(image.getRGB(image.width - 1, y) != white, "右纸边$y")
+        }
+    }
+
+    private fun assertWhiteBorder(image: BufferedImage, inset: Int) {
+        for (y in 0 until image.height) for (x in 0 until image.width) {
+            if (x < inset || x >= image.width - inset || y < inset || y >= image.height - inset) {
+                assertEquals(white, image.getRGB(x, y), "普通页边距($x,$y)")
+            }
+        }
+    }
+
+    private val white = 0xffffffff.toInt()
+}

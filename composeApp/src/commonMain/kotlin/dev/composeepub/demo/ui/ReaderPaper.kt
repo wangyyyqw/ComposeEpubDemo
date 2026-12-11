@@ -716,11 +716,15 @@ internal fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offs
         drawAuthorPageBackground(
             page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
         )
+        val fullPageBounds = Rect(
+            -inset.x / density, -inset.y / density,
+            (size.width - inset.x) / density, (size.height - inset.y) / density,
+        )
         translate(inset.x, inset.y) {
-            // 分页使用密度 1 的逻辑像素，正文与搜索高亮共用同一视口裁剪和一次缩放。
+            // 分页使用密度 1 的逻辑像素；仅整页图可出血至整纸，普通内容和高亮保留视口裁剪。
             scale(density, pivot = Offset.Zero) {
+                drawReaderPage(page, paint, paintAuthorBackground = false, fullPageBounds = fullPageBounds)
                 clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-                    drawReaderPage(page, paint, paintAuthorBackground = false)
                     for (rect in highlights) drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), rect.topLeft, rect.size)
                 }
             }

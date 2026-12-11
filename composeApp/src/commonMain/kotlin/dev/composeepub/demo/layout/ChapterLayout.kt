@@ -167,8 +167,8 @@ internal fun paginateChapterWithImageMetadata(
                 sourceText = "",
                 firstCfi = imageCfi,
                 endCfi = imageCfi,
-                preserveScrollViewport = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout ||
-                    chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
+                // 冻结整页分支始终生成视口高背景块；自动 contain 的可见短图也保留这一占位。
+                preserveScrollViewport = true,
                 lines = emptyList(),
                 images = listOf(ReaderImage(
                     anchorOffset = 0,
@@ -179,6 +179,7 @@ internal fun paginateChapterWithImageMetadata(
                     bitmap = bitmap,
                     drawRect = geometry.drawRect,
                     drawMissingPlaceholder = false,
+                    fullPagePaint = ReaderFullPageImagePaint(fullPageDecision.contain, fullPageDecision.horizontalAlignment),
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),

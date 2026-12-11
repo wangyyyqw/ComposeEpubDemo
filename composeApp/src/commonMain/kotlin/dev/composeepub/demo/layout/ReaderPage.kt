@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -17,6 +18,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
 import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssBackgroundPosition
+import dev.composeepub.demo.css.CssBackgroundRepeat
+import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssFilterKind
@@ -306,13 +310,20 @@ data class ReaderImage internal constructor(
     internal val bitmap: ImageBitmap?,
     internal val paintGroupId: Int? = null,
     internal val paintOrder: Int = 0,
-    /** 实际内容绘制框；普通块图与整页 cover 均与布局框分离，绘制由页面视口裁切。 */
+    /** 内容视口内的实际绘制框；整页出血绘制另由 [fullPagePaint] 解析，不改变此几何。 */
     internal val drawRect: Rect? = null,
     /** 资源缺失时是否绘制阅读器占位色。整页背景图可关闭以保留空白页。 */
     val drawMissingPlaceholder: Boolean = true,
+    /** 仅正式整页分支提供；普通块图与行内图始终使用内容视口裁剪。 */
+    internal val fullPagePaint: ReaderFullPageImagePaint? = null,
 ) {
     val contentRect: Rect get() = drawRect ?: rect
 }
+
+internal data class ReaderFullPageImagePaint(
+    val contain: Boolean,
+    val horizontalAlignment: FullPageImageAlignment,
+)
 
 internal data class ReaderBackground(
     val color: Color?,
@@ -358,7 +369,12 @@ internal data class ReaderRuby(
 /** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
 fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
 
-internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?, paintAuthorBackground: Boolean = true) {
+internal fun DrawScope.drawReaderPage(
+    page: ReaderPage,
+    paint: ReaderPagePaint?,
+    paintAuthorBackground: Boolean = true,
+    fullPageBounds: Rect? = null,
+) {
     clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
         if (paintAuthorBackground) {
             drawAuthorPageBackground(
@@ -366,6 +382,17 @@ internal fun DrawScope.drawReaderPage(page: ReaderPage, paint: ReaderPagePaint?,
             )
         }
         drawReaderGroupContent(page, paint, null)
+    }
+    // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
+    for (image in page.images) {
+        if (image.fullPagePaint == null) continue
+        if (fullPageBounds != null) {
+            drawReaderFullPageImage(image, fullPageBounds)
+        } else {
+            clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+                drawReaderImage(image, paint?.palette)
+            }
+        }
     }
 }
 
@@ -424,7 +451,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
             if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
         }
-        for (image in page.images) if (image.paintGroupId == groupId) add(ReaderPaintStep.Image(image))
+        for (image in page.images) if (image.paintGroupId == groupId && image.fullPagePaint == null) add(ReaderPaintStep.Image(image))
         for (gallery in page.galleries) if (gallery.paintGroupId == groupId) add(ReaderPaintStep.Gallery(gallery))
         for (group in page.paintGroups) {
             val rootChild = group.parentId == null || group.parentId !in groupIds
@@ -700,6 +727,30 @@ private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint:
     }
     if (decoration.contains(TextDecoration.LineThrough)) {
         drawLine(color, Offset(rect.center.x, rect.top), Offset(rect.center.x, rect.bottom), strokeWidth = stroke)
+    }
+}
+
+private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) {
+    val bitmap = image.bitmap ?: return
+    val fullPage = image.fullPagePaint ?: return
+    val horizontal = when (fullPage.horizontalAlignment) {
+        FullPageImageAlignment.Left -> 0f
+        FullPageImageAlignment.Center -> 50f
+        FullPageImageAlignment.Right -> 100f
+    }
+    val destination = readerBackgroundImageTileRect(
+        ReaderBackgroundImage(
+            bitmap, CssBackgroundRepeat.NoRepeat,
+            if (fullPage.contain) CssBackgroundSize.Contain else CssBackgroundSize.Cover,
+            CssBackgroundPosition(CssLength(horizontal, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent)),
+        ),
+        bounds,
+    )
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        withTransform({
+            translate(destination.left, destination.top)
+            scale(destination.width / bitmap.width, destination.height / bitmap.height, pivot = Offset.Zero)
+        }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
     }
 }
 
