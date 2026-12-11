@@ -1,5 +1,7 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -65,11 +67,20 @@ internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalett
 
 private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExplicit: Boolean): AnnotatedString {
     val builder = AnnotatedString.Builder(this)
-    for (range in getStringAnnotations(ReaderPaintAnnotation, 0, length)) {
-        val source = ReaderPaintStyle.decode(range.item)
+    val sources = getStringAnnotations(ReaderPaintAnnotation, 0, length)
+    val spans = spanStyles.sortedBy { it.start }
+    val boundaries = (listOf(0, length) + spanStyles.flatMap { listOf(it.start, it.end) } +
+        sources.flatMap { listOf(it.start, it.end) }).distinct().sorted()
+    for ((start, end) in boundaries.zipWithNext()) {
+        val source = sources.lastOrNull { it.start <= start && it.end >= end }
+            ?.let { ReaderPaintStyle.decode(it.item) } ?: continue
+        // Skiko 按起点加入活动跨度；保留间距处理等运行期追加的有效透明前景。
+        val foreground = spans.lastOrNull { it.start <= start && it.end >= end && it.item.color.isSpecified }?.item?.color
+        if (foreground?.alpha == 0f) continue
         val color = palette.textColor(source, preserveExplicit)
-        if (color.value != androidx.compose.ui.graphics.Color(source.color.toInt()).value) {
-            builder.addStyle(SpanStyle(color = color), range.start, range.end)
+        if (color.value != Color(source.color.toInt()).value) {
+            // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
+            builder.addStyle(SpanStyle(color = color), start, end)
         }
     }
     return builder.toAnnotatedString()

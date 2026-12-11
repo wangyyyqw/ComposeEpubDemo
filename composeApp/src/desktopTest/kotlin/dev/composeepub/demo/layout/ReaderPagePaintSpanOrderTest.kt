@@ -1,0 +1,336 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.capture.CaptureFonts
+import dev.composeepub.demo.capture.captureProjectedChapter
+import dev.composeepub.demo.capture.paginateCaptureChapter
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import javax.imageio.ImageIO
+import okio.Path.Companion.toPath
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/** 从正式 ZIP 到原生字芯，覆盖晚启动字重、字号和恢复普通正文的绘制颜色。 */
+class ReaderPagePaintSpanOrderTest {
+    private val white = ReaderPaintPalette(Color.White, Color.Black)
+    private val night = ReaderPaintPalette(Color.Black, Color(0xFFBABDB7))
+    private val brown = Color(0xFF24211E)
+    private val nightText = Color(0xFFE6E6E6)
+    private val mixed = "<p id='mixed'>A<strong>Log</strong> · <span class='large'>North Pier</span> Tail</p>"
+
+    @Test
+    fun `正式混排逐token使用主题色且白暗白往返不改变来源几何命中`() = withFixture(mixed) { chapter, page ->
+        val originals = page.textSlices.associate { it.layout to it.layout.layoutInput.text }
+        val geometry = page.lines.map { it.rect to it.baseline }
+        val index = ChapterCfiIndex(chapter)
+        val offsets = listOf("Log", "North Pier", "Tail").map { page.firstOffset + page.sourceText.indexOf(it) }
+        val hits = offsets.map { assertNotNull(page.hitTest(page.boundsForRange(it, it + 1).single().center, index)) }
+        val raw = raster(page)
+        for (token in listOf("Log", "North Pier", "Tail")) assertTrue(colorCount(page, raw, token, brown) > 0, token)
+
+        val dayPaint = prepareReaderPagePaint(page, white)
+        val day = raster(page, dayPaint)
+        for (token in listOf("Log", "North Pier", "Tail")) assertToken(page, day, token, Color.Black)
+        val nightPaint = prepareReaderPagePaint(page, night)
+        val dark = raster(page, nightPaint)
+        for (token in listOf("Log", "North Pier", "Tail")) assertToken(page, dark, token, nightText)
+        assertTrue(day.getRGB(0, 0, day.width, day.height, null, 0, day.width).contentEquals(
+            raster(page, prepareReaderPagePaint(page, white)).getRGB(0, 0, day.width, day.height, null, 0, day.width)))
+
+        for ((layout, source) in originals) {
+            val painted = dayPaint.layoutFor(layout)
+            assertGeometry(layout, painted)
+            assertGeometry(layout, nightPaint.layoutFor(layout))
+            assertEquals(source, layout.layoutInput.text)
+            assertEquals(source.spanStyles, painted.layoutInput.text.spanStyles.take(source.spanStyles.size))
+            assertEquals(source.getStringAnnotations(ReaderPaintAnnotation, 0, source.length),
+                painted.layoutInput.text.getStringAnnotations(ReaderPaintAnnotation, 0, source.length))
+        }
+        assertEquals(geometry, page.lines.map { it.rect to it.baseline })
+        assertEquals(hits, offsets.map { page.hitTest(page.boundsForRange(it, it + 1).single().center, index) })
+        hits.forEach { assertEquals(it.point, index.resolve(assertNotNull(it.cfi))) }
+        assertNotNull(index.resolve(assertNotNull(page.firstCfi)))
+        assertNotNull(index.resolve(assertNotNull(page.endCfi)))
+    }
+
+    @Test
+    fun `重叠first-letter显式红色不被宽默认来源覆盖`() =
+        withFixture(mixed, "p::first-letter{color:red}") { _, page ->
+            val text = page.textSlices.first().layout.layoutInput.text
+            val sources = text.getStringAnnotations(ReaderPaintAnnotation, 0, text.length)
+            assertTrue(sources.any { it.start == 0 && it.end == text.length && !ReaderPaintStyle.decode(it.item).explicit })
+            assertTrue(sources.any { it.start == 0 && it.end == 1 && ReaderPaintStyle.decode(it.item).color == 0xFFFF0000u })
+            for (palette in listOf(white, night)) {
+                val image = raster(page, prepareReaderPagePaint(page, palette))
+                assertToken(page, image, "A", Color.Red)
+                for (token in listOf("Log", "North Pier", "Tail")) {
+                    assertToken(page, image, token, if (palette === white) Color.Black else nightText)
+                }
+            }
+        }
+
+    @Test
+    fun `作者透明和隐藏正文在主题覆盖后不出现字芯`() = withFixture(
+        "<p><span style='color:red'>Red</span> <span style='color:transparent'>Ghost</span> " +
+            "<span style='visibility:hidden'>Hidden</span> Tail</p>",
+    ) { _, page ->
+        val image = raster(page, prepareReaderPagePaint(page, night))
+        assertToken(page, image, "Red", Color.Red)
+        assertToken(page, image, "Tail", nightText)
+        assertBlank(page, image, "Ghost", Color.Black)
+        assertBlank(page, image, "Hidden", Color.Black)
+    }
+
+    @Test
+    fun `运行期原生透明覆盖不被仍不透明的paint来源复活`() = withFixture(mixed) { _, page ->
+        val original = page.textSlices.single().layout
+        val source = original.layoutInput.text
+        val start = source.text.indexOf("Tail")
+        assertTrue(start > 0)
+        assertEquals(0xFF24211Eu, ReaderPaintStyle.decode(source
+            .getStringAnnotations(ReaderPaintAnnotation, start, start + 1).last().item).color)
+        // 对应间距处理后的原生透明 span；只替换颜色，不靠零字号掩盖错误的复活。
+        val runtimeText = AnnotatedString.Builder(source).apply {
+            addStyle(SpanStyle(color = Color.Transparent), start, source.length)
+        }.toAnnotatedString()
+        val runtime = remeasure(original, runtimeText)
+        assertGeometry(original, runtime)
+        val runtimePage = ReaderPage(
+            page.spineIndex, page.chapterPath, page.viewportWidth, page.viewportHeight,
+            page.firstOffset, page.endOffset, page.sourceText, page.firstCfi, page.endCfi,
+            page.lines.map { it.copy(textLayout = runtime) }, page.images, page.backgrounds,
+            page.textSlices.map { it.copy(layout = runtime) }, paintGroups = page.paintGroups,
+        )
+        for (palette in listOf(white, night, white.copy(inkMode = true))) {
+            val paint = prepareReaderPagePaint(runtimePage, palette)
+            val image = raster(runtimePage, paint)
+            assertBlank(runtimePage, image, "Tail", palette.background)
+            assertToken(runtimePage, image, "Log", if (palette === night) nightText else Color.Black)
+            assertGeometry(runtime, paint.layoutFor(runtime))
+        }
+        assertEquals(source, original.layoutInput.text)
+    }
+
+    @Test
+    fun `作者整页底色保留显式同底字而局部暗卡仍按实际底色兜底`() {
+        withFixture("<p style='color:black'>Black<strong>Bold</strong></p>" +
+            "<p style='color:white'>White<strong>Bold</strong></p><p style='color:red'>Red<strong>Bold</strong></p>",
+            "body{background:black}") { _, page ->
+            assertEquals(Color.Black, page.authorPageBackground)
+            val paint = prepareReaderPagePaint(page, white)
+            page.textSlices.forEach { assertSame(it.layout, paint.layoutFor(it.layout)) }
+            val image = raster(page, paint)
+            assertEquals(Color.Black.toArgb(), image.getRGB(image.width - 1, image.height - 1))
+            assertBlank(page, image, "Black", Color.Black)
+            assertToken(page, image, "WhiteBold", Color.White)
+            assertToken(page, image, "RedBold", Color.Red)
+        }
+        withFixture("<p style='background:black;color:black'>Black<strong>Bold</strong></p>" +
+            "<p style='background:#111;color:white'>White<strong>Bold</strong></p>") { _, page ->
+            assertEquals(null, page.authorPageBackground)
+            val image = raster(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color(0xFFCCCCCC))))
+            assertToken(page, image, "BlackBold", nightText)
+            assertToken(page, image, "WhiteBold", Color.White)
+            val rect = page.boundsForRange(page.firstOffset, page.firstOffset + 1).first()
+            assertEquals(Color.Black.toArgb(), image.getRGB(image.width - 1, (rect.center.y * 3).toInt()))
+        }
+    }
+
+    @Test
+    fun `墨水模式按作者浅底暗卡选黑白且不改作者整页彩色背景`() {
+        val ink = white.copy(inkMode = true)
+        withFixture("<p style='color:red'>Light<strong>Bold</strong></p>" +
+            "<p style='background:#111;color:red'>Dark<strong>Bold</strong></p>") { _, page ->
+            val image = raster(page, prepareReaderPagePaint(page, ink))
+            assertToken(page, image, "LightBold", Color.Black)
+            assertToken(page, image, "DarkBold", Color.White)
+            assertEquals(0, colorCount(page, image, "LightBold", Color.Red))
+            assertEquals(0, colorCount(page, image, "DarkBold", Color.Red))
+        }
+        withFixture("<p style='color:red'>Author<strong>Bold</strong></p>", "body{background:#336699}") { _, page ->
+            val image = raster(page, prepareReaderPagePaint(page, ink))
+            assertEquals(Color(0xFF336699), page.authorPageBackground)
+            assertEquals(Color(0xFF336699).toArgb(), image.getRGB(image.width - 1, image.height - 1))
+            assertToken(page, image, "AuthorBold", Color.White)
+            assertEquals(0, colorCount(page, image, "AuthorBold", Color.Red))
+        }
+    }
+
+    @Test
+    fun `冻结原书snapshot的粗体Log大字号NorthPier及扩展汉字逐token字芯使用黑色`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")) { "需指定冻结 mixed-fonts.epub" })
+        assertEquals("ff5730f33e08a4a811dec7e033bc0d89903941f1609859743a508b37bc985da2", sha256(input))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        try {
+            withPages(book, fonts, IntSize(358, 812), CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)) { _, pages ->
+                val page = pages.first()
+                val paint = prepareReaderPagePaint(page, white)
+                val image = raster(page, paint)
+                for (token in listOf("Log 01", "North Pier", "𠮷")) assertToken(page, image, token, Color.Black)
+                page.textSlices.forEach { assertGeometry(it.layout, paint.layoutFor(it.layout)) }
+            }
+        } finally { book.close() }
+    }
+
+    private fun withFixture(body: String, css: String = "", block: (EpubChapter, ReaderPage) -> Unit) = withFonts { directory, fonts ->
+        val styles = "@font-face{font-family:PaintBook;src:url(regular.otf);font-weight:400}" +
+            "@font-face{font-family:PaintBook;src:url(bold.otf);font-weight:700}" +
+            "html,body,p{margin:0;padding:0}body{font-family:PaintBook,serif;font-size:32px;line-height:1.6}" +
+            "strong{font-weight:700}.large{font-size:1.25em}$css"
+        val entries = progressBookEntries(listOf(body), styles).toMutableMap()
+        entries["OPS/regular.otf"] = File(directory, "SourceHanSerifSC-Regular.otf").readBytes()
+        entries["OPS/bold.otf"] = File(directory, "SourceHanSerifSC-Bold.otf").readBytes()
+        entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+            "<item id='regular' href='regular.otf' media-type='font/otf'/>" +
+                "<item id='bold' href='bold.otf' media-type='font/otf'/></manifest>").encodeToByteArray()
+        withEpubBook(entries) { book ->
+            withPages(book, fonts, IntSize(640, 256), null) { chapter, pages -> block(chapter, pages.single()) }
+            assertTrue(fonts.requests.keys.any { names -> names.any { it.equals("PaintBook", ignoreCase = true) } })
+        }
+    }
+
+    private fun withPages(book: EpubBook, fonts: CaptureFonts, size: IntSize, reader: CssReaderStyle?,
+        block: (EpubChapter, List<ReaderPage>) -> Unit) {
+        val chapter = book.loadChapter(0)
+        val styled = captureProjectedChapter(prepareChapterStyles(chapter, baseFontSize = 16f, baseLineHeight = null,
+            readerStyle = reader, loadResource = book::readResource))
+        fonts.withChapter(styled, book::readFont) { resolve ->
+            block(chapter, book.paginateCaptureChapter(chapter, styled, size,
+                TextMeasurer(fonts.resolver, cssDensity, LayoutDirection.Ltr), resolve))
+        }
+    }
+
+    private fun withFonts(block: (File, CaptureFonts) -> Unit) {
+        assertTrue(System.getProperty("os.name").contains("Mac"))
+        val directory = File(checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")))
+        val fonts = CaptureFonts(directory)
+        val locale = Locale.getDefault()
+        try {
+            assertEquals(mapOf(
+                "SourceHanSerifSC-Regular.otf" to "76b935340fec14c95acd4ceada6e9cb21573984ca47f8410be979b6d7792da52",
+                "SourceHanSerifSC-Bold.otf" to "ddaaf2d67c9ad135f0d1ecf346bea8416b54b1c8c342cb7de5576a25c367a32f",
+                "SourceHanSansSC-Regular.otf" to "f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256",
+                "SourceHanSansSC-Bold.otf" to "df2b90f5bcc6d01dfc964cec5f6d535d6b6aebd26ed7fd79a9c1b3f2112fcb6b",
+            ), fonts.records.associate { it["file"] as String to it["sha256"] as String })
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+            block(directory, fonts)
+        } finally {
+            fonts.close()
+            Locale.setDefault(locale)
+        }
+    }
+
+    private fun assertToken(page: ReaderPage, image: BufferedImage, token: String, expected: Color) {
+        assertTrue(colorCount(page, image, token, expected) > 0, "$token 缺少 $expected 字芯")
+        assertEquals(0, colorCount(page, image, token, brown), "$token 恢复了默认棕色")
+    }
+
+    private fun colorCount(page: ReaderPage, image: BufferedImage, token: String, color: Color): Int {
+        val start = page.sourceText.indexOf(token)
+        assertTrue(start >= 0, "页面缺少 $token")
+        val bounds = page.boundsForRange(page.firstOffset + start, page.firstOffset + start + token.length)
+        assertTrue(bounds.isNotEmpty(), "$token 缺少正式来源几何")
+        return bounds.sumOf { rect ->
+            (floor(rect.top * 3).toInt().coerceAtLeast(0) until ceil(rect.bottom * 3).toInt().coerceAtMost(image.height)).sumOf { y ->
+                (floor(rect.left * 3).toInt().coerceAtLeast(0) until ceil(rect.right * 3).toInt().coerceAtMost(image.width))
+                    .count { x -> image.getRGB(x, y) == color.toArgb() }
+            }
+        }
+    }
+
+    private fun assertBlank(page: ReaderPage, image: BufferedImage, token: String, background: Color) {
+        val start = page.sourceText.indexOf(token)
+        assertTrue(start >= 0)
+        val bounds = page.boundsForRange(page.firstOffset + start, page.firstOffset + start + token.length)
+        assertTrue(bounds.isNotEmpty())
+        for (rect in bounds) {
+            for (y in ceil(rect.top * 3).toInt() until floor(rect.bottom * 3).toInt()) {
+                for (x in ceil(rect.left * 3).toInt() until floor(rect.right * 3).toInt()) {
+                    assertEquals(background.toArgb(), image.getRGB(x, y), "$token ($x,$y) 不应有字芯")
+                }
+            }
+        }
+    }
+
+    private fun raster(page: ReaderPage, paint: ReaderPagePaint? = null): BufferedImage =
+        Surface.makeRasterN32Premul(page.viewportWidth * 3, page.viewportHeight * 3).use { surface ->
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(page.viewportWidth * 3f, page.viewportHeight * 3f)) {
+                drawRect(paint?.palette?.background ?: Color.White)
+                scale(3f, pivot = Offset.Zero) { drawReaderPage(page, paint) }
+            }
+            surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+
+    private fun remeasure(original: TextLayoutResult, text: AnnotatedString): TextLayoutResult {
+        val input = original.layoutInput
+        return TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection, cacheSize = 0).measure(
+            text = text, style = input.style, overflow = input.overflow, softWrap = input.softWrap,
+            maxLines = input.maxLines, placeholders = input.placeholders, constraints = input.constraints,
+            layoutDirection = input.layoutDirection, density = input.density,
+            fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
+        )
+    }
+
+    private fun assertGeometry(original: TextLayoutResult, painted: TextLayoutResult) {
+        val a = original.layoutInput
+        val b = painted.layoutInput
+        assertEquals(a.text.text, b.text.text)
+        assertEquals(a.style, b.style)
+        assertEquals(a.constraints, b.constraints)
+        assertEquals(a.placeholders, b.placeholders)
+        assertEquals(a.softWrap, b.softWrap)
+        assertEquals(a.maxLines, b.maxLines)
+        assertEquals(a.overflow, b.overflow)
+        assertEquals(a.density, b.density)
+        assertEquals(a.layoutDirection, b.layoutDirection)
+        assertSame(a.fontFamilyResolver, b.fontFamilyResolver)
+        assertEquals(original.size, painted.size)
+        assertEquals(original.placeholderRects, painted.placeholderRects)
+        assertEquals(original.lineCount, painted.lineCount)
+        for (line in 0 until original.lineCount) {
+            assertEquals(original.getLineStart(line), painted.getLineStart(line))
+            assertEquals(original.getLineEnd(line), painted.getLineEnd(line))
+            assertEquals(original.getLineEnd(line, true), painted.getLineEnd(line, true))
+            assertEquals(original.getLineBaseline(line), painted.getLineBaseline(line))
+        }
+        for (offset in a.text.indices) assertEquals(original.getBoundingBox(offset), painted.getBoundingBox(offset), "offset=$offset")
+    }
+
+    private fun sha256(input: File): String = MessageDigest.getInstance("SHA-256").digest(input.readBytes())
+        .joinToString("") { "%02x".format(it) }
+}
