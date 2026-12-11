@@ -163,12 +163,14 @@ class ReaderFootnoteTransformTest {
         val paragraphs = assertNotNull(note.displayContent).paragraphs
         assertEquals(2, paragraphs.size)
         assertEquals(dev.composeepub.demo.css.CssDirection.Rtl, paragraphs.first().style.direction)
-        assertDialogText(note, "أول\nsecond") { rendered ->
-            assertEquals(2, rendered.paragraphStyles.size)
-            assertEquals(TextAlign.Right, rendered.paragraphStyles.first().item.textAlign)
-            assertEquals(TextDirection.Rtl, rendered.paragraphStyles.first().item.textDirection)
-            assertEquals(TextAlign.Left, rendered.paragraphStyles.last().item.textAlign)
-            assertEquals(TextDirection.Ltr, rendered.paragraphStyles.last().item.textDirection)
+        assertEquals("أول\nsecond", note.displayText)
+        assertDialogParagraphs(note, listOf("أول", "second")) { rendered ->
+            assertEquals(1, rendered.first().paragraphStyles.size)
+            assertEquals(1, rendered.last().paragraphStyles.size)
+            assertEquals(TextAlign.Right, rendered.first().paragraphStyles.single().item.textAlign)
+            assertEquals(TextDirection.Rtl, rendered.first().paragraphStyles.single().item.textDirection)
+            assertEquals(TextAlign.Left, rendered.last().paragraphStyles.single().item.textAlign)
+            assertEquals(TextDirection.Ltr, rendered.last().paragraphStyles.single().item.textDirection)
         }
     }
 
@@ -262,11 +264,22 @@ class ReaderFootnoteTransformTest {
         }
     }
 
-    @OptIn(InternalComposeUiApi::class)
     private suspend fun assertDialogText(
         note: EpubFootnote,
         expected: String,
         assertAnnotated: ((AnnotatedString) -> Unit)? = null,
+    ) {
+        val paragraphs = note.displayContent?.paragraphs?.map { paragraph -> paragraph.runs.joinToString("") { it.text } }
+            ?: listOf(expected)
+        assertEquals(expected, paragraphs.joinToString("\n"))
+        assertDialogParagraphs(note, paragraphs) { rendered -> assertAnnotated?.invoke(rendered.single()) }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private suspend fun assertDialogParagraphs(
+        note: EpubFootnote,
+        expected: List<String>,
+        assertAnnotated: (List<AnnotatedString>) -> Unit,
     ) {
         val owners = mutableSetOf<SemanticsOwner>()
         val platform = object : PlatformContext by PlatformContext.Empty {
@@ -291,9 +304,10 @@ class ReaderFootnoteTransformTest {
                 fun texts(node: SemanticsNode): List<AnnotatedString> =
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty() + node.children.flatMap(::texts)
                 val visible = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
-                assertTrue(expected in visible.map { it.text }, "正式Dialog未显示目标文本：$expected；实际：${visible.map { it.text }}")
-                if (expected != note.text) assertFalse(note.text in visible.map { it.text }, "正式Text不能继续消费原文副本")
-                assertAnnotated?.invoke(assertNotNull(visible.firstOrNull { it.text == expected }))
+                val rendered = visible.filter { it.text in expected }
+                assertEquals(expected, rendered.map { it.text }, "正式Dialog各段文本及顺序必须完整保留")
+                if (expected.joinToString("\n") != note.text) assertFalse(note.text in visible.map { it.text }, "正式Text不能继续消费原文副本")
+                assertAnnotated(rendered)
             }
         } finally { scene.close() }
     }
