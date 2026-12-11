@@ -63,14 +63,14 @@ class CssAuthorParsingCancellationTest {
             val requests = mutableListOf<String>()
             var finished = false
             val checkCancellation = { check(!finished) { "完成后的输出不得触发解析回调" } }
-            val author = CssStyleSheets(book::readResource).readAuthor(chapter.styleSheets, checkCancellation)
+            val author = CssStyleSheets(loadResource = book::readResource).readAuthor(chapter.styleSheets, checkCancellation)
             val actual = prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,
                 null, { requests.add(it); book.readResource(it) }, checkCancellation)
-            val expectedAuthor = CssStyleSheets(book::readResource).readAuthor(chapter.styleSheets)
+            val expectedAuthor = CssStyleSheets(loadResource = book::readResource).readAuthor(chapter.styleSheets)
             finished = true
             assertEquals(expected, actual)
             assertEquals(expectedRequests, requests)
-            assertEquals(listOf("OPS/css/common.css", "OPS/css/common.css", "OPS/css/missing.css"), requests)
+            assertEquals(listOf("OPS/css/common.css", "OPS/css/common.css", "missing.css"), requests)
             assertEquals(authorSnapshot(expectedAuthor), authorSnapshot(author))
             assertEquals(listOf("书体", "书体"), actual.fontFaces.map { it.family })
             assertEquals("OPS/fonts/book.ttf", actual.fontFaces.first().firstBookSource(
@@ -101,7 +101,7 @@ class CssAuthorParsingCancellationTest {
                     }) { if (imported && ++work >= length / 2) throw error }
             })
             assertNull(result)
-            assertEquals(listOf("OPS/css/long.css"), requests)
+            assertEquals(listOf("long.css"), requests)
             assertEquals(length / 2, work)
             assertEquals(prepareChapterStyles(chapter, loadResource = book::readResource),
                 prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,

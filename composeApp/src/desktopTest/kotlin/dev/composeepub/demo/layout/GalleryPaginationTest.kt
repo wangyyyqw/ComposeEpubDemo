@@ -109,7 +109,7 @@ class GalleryPaginationTest {
             val gallery = pages.single().galleries.single()
             assertEquals(2, gallery.frames.size)
             assertEquals(2, fetches)
-            assertEquals("OPS/red.png", gallery.frames.first().imageResourcePath)
+            assertEquals("red.png", gallery.frames.first().imageResourcePath)
             assertEquals(Color.Red.toArgb(), paint(pages.single()).getRGB(1, 1))
             val imageHit = ChapterPageIndex(chapter, pages).hitTest(
                 0, Offset(gallery.rect.left + 1f, gallery.rect.top + 1f),

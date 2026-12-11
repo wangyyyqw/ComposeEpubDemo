@@ -1,0 +1,76 @@
+package dev.composeepub.demo.epub
+
+import okio.Buffer
+
+/** 仅保存普通文件路径；完成的章节与样式树不持有归档或读取回调。 */
+class EpubResourcePaths internal constructor(entryPaths: List<String>) {
+    private val exact = entryPaths.toSet()
+    private val lowercase = exact.groupBy(String::lowercase)
+    private val byName = exact.groupBy { it.substringAfterLast('/') }
+
+    /** 已恢复的资源键读取时按大小写精确匹配，不再次解释 URL 字符。 */
+    internal fun containsExact(path: String): Boolean = path in exact
+
+    /** [basePath] 是来源文档路径；空值表示从归档根查找。缺失或有歧义时返回空值。 */
+    internal fun resolve(basePath: String, href: String): String? {
+        val cleaned = href.substringBefore('#').substringBefore('?').trim().replace('\\', '/')
+        if (cleaned.isEmpty()) return null
+        val normalizedBasePath = basePath.replace('\\', '/')
+        val hasBaseDirectory = normalizedBasePath.isNotEmpty()
+        val base = when {
+            normalizedBasePath.isEmpty() -> "."
+            '/' in normalizedBasePath -> normalizedBasePath.substringBeforeLast('/')
+            else -> "."
+        }
+        val decoded = decodeEpubResourceUrl(cleaned) ?: cleaned
+        val candidates = if (cleaned.startsWith('/')) {
+            listOf(normalizeResourcePath(cleaned), normalizeResourcePath(decoded))
+        } else {
+            listOf(normalizeResourcePath("$base/$cleaned"), normalizeResourcePath("$base/$decoded"),
+                normalizeResourcePath(cleaned), normalizeResourcePath(decoded))
+        }.distinct()
+        for (candidate in candidates) if (candidate in exact) return candidate
+        for (candidate in candidates) lowercase[candidate.lowercase()]?.singleOrNull()?.let { return it }
+        val matches = byName[candidates.first().substringAfterLast('/')]
+            ?: byName[decoded.substringAfterLast('/')] ?: return null
+        val sameDirectory = matches.filter { hasBaseDirectory && it.substringBeforeLast('/', ".") == base }
+        return sameDirectory.singleOrNull() ?: if (sameDirectory.isEmpty()) matches.singleOrNull() else null
+    }
+}
+
+private fun normalizeResourcePath(value: String): String {
+    val parts = mutableListOf<String>()
+    for (part in value.replace('\\', '/').trimStart('/').split('/')) when (part) {
+        "", "." -> Unit
+        ".." -> if (parts.lastOrNull()?.let { it != ".." } == true) parts.removeAt(parts.lastIndex) else parts.add(part)
+        else -> parts.add(part)
+    }
+    return parts.joinToString("/").ifEmpty { "." }
+}
+
+/** 与冻结 URI 读取一致：合法转义解 UTF-8，孤立百分号保留，非法 UTF-8 返回空值。 */
+internal fun decodeEpubResourceUrl(value: String): String? {
+    if ('%' !in value) return value
+    val bytes = Buffer()
+    var start = 0
+    var escape = value.indexOf('%')
+    while (escape >= 0) {
+        val high = value.getOrNull(escape + 1)?.digitToIntOrNull(16)
+        val low = value.getOrNull(escape + 2)?.digitToIntOrNull(16)
+        if (high == null || low == null) {
+            bytes.writeUtf8(value, start, escape + 1)
+            start = escape + 1
+            escape = value.indexOf('%', start)
+            continue
+        }
+        bytes.writeUtf8(value, start, escape).writeByte(high * 16 + low)
+        start = escape + 3
+        escape = value.indexOf('%', start)
+    }
+    bytes.writeUtf8(value, start, value.length)
+    return try {
+        bytes.readByteArray().decodeToString(throwOnInvalidSequence = true)
+    } catch (_: CharacterCodingException) {
+        null
+    }
+}

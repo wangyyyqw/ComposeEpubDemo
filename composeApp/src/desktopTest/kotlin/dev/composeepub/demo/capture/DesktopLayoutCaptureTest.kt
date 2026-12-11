@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -24,6 +25,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.EpubTocEntry
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
@@ -41,13 +43,22 @@ import dev.composeepub.demo.ui.ApplicationFontSupply
 import dev.composeepub.demo.ui.BookFontResolution
 import dev.composeepub.demo.ui.BookFontVariantResolution
 import dev.composeepub.demo.ui.FrozenFontRequest
+import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Locale
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -62,8 +73,8 @@ private val cssDensity = Density(1f, 1f)
 internal val capturePalette = ReaderPaintPalette(Color.White, Color.Black)
 
 /** 采集与正式桌面会话共用的正文投影树；不在 CaptureStyles 中重新推导计算值。 */
-internal fun captureProjectedChapter(styled: StyledChapter): StyledChapter = StyledChapter(
-    applyProseSpacingDefaults(applyProseLineFillEligibility(styled.root, {}), {}), styled.fontFaces,
+internal fun captureProjectedChapter(styled: StyledChapter): StyledChapter = styled.copy(
+    root = applyProseSpacingDefaults(applyProseLineFillEligibility(styled.root, {}), {}),
 )
 
 /** 采集分页的唯一入口：正式 contract、图片元数据与真实 bitmap 解码均在此接线。 */
@@ -73,14 +84,32 @@ internal fun EpubBook.paginateCaptureChapter(
     size: IntSize,
     measurer: TextMeasurer,
     fontFamilyFor: (List<String>) -> FontFamily? = { null },
-): List<ReaderPage> = paginateChapterWithImageMetadata(
-    chapter, projected.root, size.width, size.height, measurer,
-    fontFamilyFor = fontFamilyFor, trimTextEdges = TRIM_TEXT_EDGES,
-    checkCancellation = {}, imageMetadataFor = ::probeImageResource,
-    layoutContract = ChapterLayoutContract.FrozenPublication,
-) { path ->
-    readResource(path)?.let { bytes ->
-        runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+): List<ReaderPage> {
+    val directory = Files.createTempDirectory("epub-capture-images-").toFile()
+    return try {
+        val resources = ReaderImageResources(directory.absolutePath.toPath(), decodeImage = { bytes ->
+            runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+        })
+        val worker = Mutex()
+        runBlocking {
+            try {
+                val images = resources.prepareWithMetadata(chapter, projected, size,
+                    probeArchive = { path -> worker.withLock { probeImageResource(path) } },
+                    readArchive = { path -> worker.withLock { readResource(path, resources.archiveImageByteLimit) } })
+                paginateChapterWithImageMetadata(
+                    chapter, projected.root, size.width, size.height, measurer,
+                    fontFamilyFor = fontFamilyFor, trimTextEdges = TRIM_TEXT_EDGES,
+                    checkCancellation = {}, imageMetadataFor = images.metadata::get,
+                    fullscreenVariant = images.fullscreenVariant,
+                    layoutContract = ChapterLayoutContract.FrozenPublication,
+                ) { path -> images.bitmaps[path] }
+            } finally {
+                resources.close()
+                withContext(NonCancellable) { resources.awaitClosed() }
+            }
+        }
+    } finally {
+        directory.deleteRecursively()
     }
 }
 
@@ -95,6 +124,39 @@ private class CaptureViewport {
 }
 
 class DesktopLayoutCaptureTest {
+    @Test
+    fun `正式采集准备选择精确slim且拒绝仅大小写候选并保留实际解码路径`() {
+        val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+        for (candidate in listOf("OPS/cover~slim.png", "OPS/COVER~SLIM.PNG")) {
+            val exact = candidate == "OPS/cover~slim.png"
+            val expected = if (exact) candidate else "OPS/cover.png"
+            val entries = mapOf(
+                "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>".encodeToByteArray(),
+                "OPS/book.opf" to ("<package><manifest><item id='c' href='chapter.xhtml' media-type='application/xhtml+xml'/></manifest>" +
+                    "<spine><itemref idref='c' properties='duokan-page-fullscreen'/></spine></package>").encodeToByteArray(),
+                "OPS/chapter.xhtml" to "<html><body><svg><image href='cover.png'/></svg></body></html>".encodeToByteArray(),
+                "OPS/cover.png" to captureImagePng(12, 8, 0xff386641.toInt()),
+                candidate to captureImagePng(4, 8, 0xff7353a5.toInt()),
+            )
+            withEpubBook(entries) { book ->
+                val chapter = book.loadChapter(0)
+                val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+                val projected = captureProjectedChapter(styled)
+                assertSame(assertNotNull(styled.resourcePaths), projected.resourcePaths)
+                assertNotNull(book.readResource("OPS/cover~slim.png"))
+                val pages = book.paginateCaptureChapter(chapter, projected, IntSize(100, 200), measurer)
+                val image = pages.single().images.single()
+                assertEquals(expected, image.resourcePath)
+                val bitmap = assertNotNull(image.bitmap)
+                assertEquals(if (exact) IntSize(4, 8) else IntSize(12, 8), IntSize(bitmap.width, bitmap.height))
+                val capture = captureChapter(chapter, pages) { _, _ -> }
+                val captured = (capture["pages"] as List<*>).single() as Map<*, *>
+                assertEquals(listOf(expected), (captured["objects"] as List<*>).map { (it as Map<*, *>)["ref"] })
+                assertEquals(listOf(mapOf("ref" to expected, "decoded" to true)), captured["images"])
+            }
+        }
+    }
+
     @Test
     fun `采集整纸作者底色覆盖边距且半透明背景只合成一次`() {
         val output = File.createTempFile("epub-capture-paper-", ".png")
@@ -145,6 +207,14 @@ class DesktopLayoutCaptureTest {
         }
     }
 }
+
+private fun captureImagePng(width: Int, height: Int, color: Int): ByteArray =
+    Surface.makeRasterN32Premul(width, height).use { surface ->
+        surface.canvas.clear(color)
+        surface.makeImageSnapshot().use { image ->
+            checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
+        }
+    }
 
 private fun captureBook(input: File, output: File, fonts: CaptureFonts, measurer: TextMeasurer, viewport: CaptureViewport) {
     check(output.mkdir()) { "无法创建采集目录 $output" }

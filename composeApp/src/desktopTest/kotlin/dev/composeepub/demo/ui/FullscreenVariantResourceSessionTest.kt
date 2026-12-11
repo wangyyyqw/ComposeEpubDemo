@@ -110,6 +110,22 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
+    fun `真实缺封面与fullscreen准备布局共用裁空白后的最终URL`() {
+        val raw = "  /Missing/Cover%20Card.PNG?rev=1#part  "
+        val expected = raw.trim()
+        for (flags in listOf("", "duokan-page-fullscreen")) {
+            fixture(bookEntries(flags = flags, source = raw)) { book, resources ->
+                val prepared = prepare(book, resources)
+                assertTrue(expected in prepared.metadata)
+                assertTrue(prepared.metadata.keys.all { it == it.trim() })
+                if (flags.isEmpty()) assertNull(prepared.fullscreenVariant)
+                else assertEquals(expected, assertNotNull(prepared.fullscreenVariant).originalPath)
+                assertEquals(expected, pages(book, prepared).single().images.single().resourcePath)
+            }
+        }
+    }
+
+    @Test
     fun `原图有条目但无尺寸的固定fullscreen仍可使用slim`() {
         val entries = bookEntries(layout = "fixed-page").toMutableMap()
         entries["OPS/cover.png"] = byteArrayOf(0, 1, 2)
@@ -133,7 +149,7 @@ class FullscreenVariantResourceSessionTest {
             val entries = bookEntries(layout = layout, source = "/OPS/cover.png").toMutableMap().apply { remove("OPS/cover.png") }
             fixture(entries) { book, resources ->
                 val prepared = prepare(book, resources)
-                assertEquals(false, prepared.metadata.getValue("OPS/cover.png").entryExists)
+                assertEquals(false, prepared.metadata.getValue("/OPS/cover.png").entryExists)
                 assertNull(prepared.fullscreenVariant)
                 assertFalse("OPS/cover~slim.png" in prepared.bitmaps)
                 val image = pages(book, prepared).single().images.single()
@@ -477,7 +493,7 @@ class FullscreenVariantResourceSessionTest {
         entries["OPS/Images/封 面~slim.PNG"] = entries.remove("OPS/cover~slim.png")!!
         fixture(entries) { book, resources ->
             val prepared = prepare(book, resources)
-            assertEquals("OPS/Images/封 面.PNG", prepared.metadata.getValue("OPS/images/封 面.png").sourceKey)
+            assertEquals("OPS/Images/封 面.PNG", prepared.metadata.getValue("OPS/Images/封 面.PNG").sourceKey)
             assertEquals("OPS/Images/封 面.PNG", prepared.fullscreenVariant?.originalPath)
             assertEquals("OPS/Images/封 面~slim.PNG", prepared.fullscreenVariant?.slimPath)
             val chapter = book.loadChapter(0)

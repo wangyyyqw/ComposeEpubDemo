@@ -96,7 +96,7 @@ class ReaderImageReadLimitSessionTest {
             val images = displayBoxImages(awaitDisplayBoxChapter(f.reader))
             assertEquals(2, images.size)
             assertSame(assertNotNull(images[0].bitmap), images[1].bitmap)
-            assertEquals(listOf(EPUB_IMAGE_HEADER_BYTES.toLong(), EPUB_IMAGE_HEADER_BYTES.toLong(), picture.size.toLong()),
+            assertEquals(listOf(EPUB_IMAGE_HEADER_BYTES.toLong(), picture.size.toLong()),
                 f.reads.byteCounts())
         }
     }

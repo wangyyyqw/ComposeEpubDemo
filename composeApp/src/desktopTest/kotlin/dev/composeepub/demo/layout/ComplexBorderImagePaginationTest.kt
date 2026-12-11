@@ -133,7 +133,7 @@ class ComplexBorderImagePaginationTest {
             val page = actual.pages.single()
             val borders = page.borders.filter { it.borderImage != null }
             assertEquals(5, borders.size)
-            assertEquals(listOf("OPS/frame.png"), actual.lookups)
+            assertEquals(listOf(if (resource == null) "frame.png" else "OPS/frame.png"), actual.lookups)
             assertNull(actual.bitmap)
             val pixels = paint(page)
             for (border in borders) {
@@ -400,7 +400,7 @@ class ComplexBorderImagePaginationTest {
 
     private fun assertMulticolMissing(result: Pagination) {
         assertNull(result.bitmap)
-        assertEquals(listOf("OPS/frame.png"), result.lookups)
+        assertEquals(listOf("frame.png"), result.lookups)
         val page = result.pages.single()
         val borders = page.borders.filter { it.borderImage != null }
         assertEquals(2, borders.size)

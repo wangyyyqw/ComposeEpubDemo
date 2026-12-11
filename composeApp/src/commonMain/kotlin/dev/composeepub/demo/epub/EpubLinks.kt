@@ -395,7 +395,7 @@ private fun EpubElement.noteImages(path: String, checkCancellation: () -> Unit):
         checkCancellation()
         if (element.tag in setOf("img", "image")) {
             val href = element.attributes["src"] ?: element.attributes["href"] ?: element.attributes["xlink:href"]
-            href?.let { resolveEpubPath(path, it) }?.let(::add)
+            href?.trim()?.takeIf(String::isNotEmpty)?.let { add(resolveFootnoteImagePath(path, it)) }
         }
         for (child in element.children) {
             checkCancellation()
@@ -404,6 +404,20 @@ private fun EpubElement.noteImages(path: String, checkCancellation: () -> Unit):
     }
     visit(this@noteImages)
 }.distinct()
+
+/** 脚注导出保留 query/# 的词法身份；资源索引只在随后读图时参与恢复。 */
+private fun resolveFootnoteImagePath(basePath: String, href: String): String {
+    val decoded = decodeEpubResourceUrl(href) ?: href
+    val directory = basePath.replace('\\', '/').substringBeforeLast('/', "")
+    val joined = if (decoded.startsWith('/') || directory.isEmpty()) decoded else "$directory/$decoded"
+    val segments = mutableListOf<String>()
+    for (segment in joined.replace('\\', '/').trimStart('/').split('/')) when (segment) {
+        "", "." -> Unit
+        ".." -> if (segments.lastOrNull()?.let { it != ".." } == true) segments.removeAt(segments.lastIndex) else segments.add(segment)
+        else -> segments.add(segment)
+    }
+    return segments.joinToString("/").ifEmpty { "." }
+}
 
 private val whitespace = Regex("[\\s\\u00a0]+")
 private val ignoredNoteTags = setOf("script", "style", "head", "noscript")

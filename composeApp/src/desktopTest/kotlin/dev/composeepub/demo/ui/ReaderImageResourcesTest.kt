@@ -232,9 +232,9 @@ class ReaderImageResourcesTest {
 
                     val (missingChapter, missingPage) = render(2)
                     val missingImage = missingPage.images.single()
-                    assertEquals(listOf("OPS/main.png", "OPS/preferred.png", "OPS/absent.png"), reads)
+                    assertEquals(listOf("OPS/main.png", "OPS/preferred.png", "absent.png"), reads)
                     assertEquals("", missingPage.sourceText)
-                    assertEquals("OPS/absent.png", missingImage.resourcePath)
+                    assertEquals("absent.png", missingImage.resourcePath)
                     assertNull(missingImage.bitmap)
                     assertFalse(missingImage.drawMissingPlaceholder)
                     assertEquals(

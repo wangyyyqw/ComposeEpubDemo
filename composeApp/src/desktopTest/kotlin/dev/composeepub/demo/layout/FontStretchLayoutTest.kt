@@ -122,7 +122,7 @@ class FontStretchLayoutTest {
             pages = paginateChapterWithImageMetadata(chapter, styleChapter(chapter, baseLineHeight = null),
                 360, 600, measurer, fontFamilyFor = resolver, trimTextEdges = false, checkCancellation = {},
                 layoutContract = ChapterLayoutContract.FrozenPublication,
-                imageFor = { path -> image?.takeIf { path == "OPS/marker.png" } })
+                imageFor = { path -> image?.takeIf { path == "marker.png" } })
         }
         return Fixture(pages, resolver)
     }

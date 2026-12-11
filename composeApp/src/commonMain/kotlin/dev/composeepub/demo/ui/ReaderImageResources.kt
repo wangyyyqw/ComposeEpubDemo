@@ -11,7 +11,7 @@ import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.parseEpubDataImage
-import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.ValidatedEpubDataImage
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
 import dev.composeepub.demo.layout.FullscreenImageVariant
@@ -196,7 +196,7 @@ internal class ReaderImageResources(
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
             !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
             decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
-        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context) else null
+        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context, styled.resourcePaths) else null
         if (usages == null) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, probeArchive, readArchive))
         val metadata = linkedMapOf<String, EpubImageMetadata>()
@@ -441,10 +441,11 @@ internal class ReaderImageResources(
         val decision = decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) ?: return null
         val attributes = decision.image.attributes
         val source = attributes["src"] ?: attributes["xlink:href"] ?: attributes["href"] ?: attributes["data"] ?: return null
-        val reference = resolveEpubImageReference(chapter.path, source) as? EpubImageReference.Archive ?: return null
+        val reference = resolveEpubImageForDisplay(chapter.path, source, chapter.resourcePaths)
+            as? EpubImageReference.Archive ?: return null
         val original = metadata[reference.key] ?: return null
         if (original.entryExists == null || decision.mode == FullPageImageDecisionMode.FixedLayout && original.entryExists != true) return null
-        val originalKey = if (original.entryExists == true) original.sourceKey else source
+        val originalKey = if (original.entryExists == true) original.sourceKey else reference.key
         val variant = fullscreenImageVariant(chapter, decision, originalKey, viewport) ?: return null
         currentCoroutineContext().ensureActive()
         metadata[variant.slimPath] = probeArchive(variant.slimPath)
@@ -694,9 +695,10 @@ private fun imageReferences(
     context: CoroutineContext,
 ): List<EpubImageReference> {
     val references = linkedMapOf<String, EpubImageReference>()
-    fun add(reference: String?) {
+    fun add(reference: String?, decoration: Boolean = false, pageBackground: Boolean = false) {
         context.ensureActive()
-        val resolved = reference?.let { resolveEpubImageReference(chapterPath, it) }
+        val base = if (decoration && !pageBackground && chapter.resourcePaths != null) "" else chapterPath
+        val resolved = reference?.let { resolveEpubImageForDisplay(base, it, chapter.resourcePaths) }
         context.ensureActive()
         if (resolved != null) references[resolved.key] = resolved
         context.ensureActive()
@@ -711,8 +713,9 @@ private fun imageReferences(
                 ?: if (node.tag == "object") node.attributes["data"] else null
             add(href)
         }
-        add(node.style.backgroundImageUrl)
-        add(node.style.borderImage?.url)
+        add(node.style.backgroundImageUrl, decoration = true,
+            pageBackground = node.tag == "body" && node.source == dev.composeepub.demo.css.StyledElementSource.Document)
+        add(node.style.borderImage?.url, decoration = true)
         if (!objectImage) {
             // 文本与隐藏节点也逐个检查，避免先过滤完整个巨大子列表。
             val children = node.children.iterator()

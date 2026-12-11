@@ -6,7 +6,8 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubImageReference
-import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.epub.EpubResourcePaths
+import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.withImages
 import kotlin.coroutines.CoroutineContext
@@ -41,11 +42,13 @@ internal fun displayBoxImageUsages(
     chapterPath: String,
     root: StyledElement,
     context: CoroutineContext,
+    resourcePaths: EpubResourcePaths? = null,
 ): List<ReaderImageUsage>? {
     val usages = linkedMapOf<String, ReaderImageUsage>()
-    fun add(value: String?, body: Boolean) {
+    fun add(value: String?, body: Boolean, pageBackground: Boolean = false) {
         context.ensureActive()
-        val reference = value?.let { resolveEpubImageReference(chapterPath, it) } ?: return
+        val base = if (body || pageBackground || resourcePaths == null) chapterPath else ""
+        val reference = value?.let { resolveEpubImageForDisplay(base, it, resourcePaths) } ?: return
         val previous = usages[reference.key]
         usages[reference.key] = ReaderImageUsage(reference,
             body || previous?.body == true, !body || previous?.decoration == true)
@@ -60,7 +63,8 @@ internal fun displayBoxImageUsages(
             add(node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
                 ?: if (objectImage) node.attributes["data"] else null, body = true)
         }
-        add(node.style.backgroundImageUrl, body = false)
+        add(node.style.backgroundImageUrl, body = false,
+            pageBackground = node.tag == "body" && node.source == dev.composeepub.demo.css.StyledElementSource.Document)
         add(node.style.borderImage?.url, body = false)
         if (!objectImage) for (child in node.children) {
             context.ensureActive()

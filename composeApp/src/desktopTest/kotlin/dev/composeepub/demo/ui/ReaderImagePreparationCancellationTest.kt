@@ -129,9 +129,17 @@ class ReaderImagePreparationCancellationTest {
         withEpubBook(fixture.entries()) { book ->
             runBlocking {
                 val chapter = prepareChapterStyles(book.loadChapter(0))
-                val expected = legacyImageKeys(chapter)
-                assertEquals(listOf("OPS/paper.png", "OPS/frame.png", "OPS/local.png", fixture.remote,
-                    fixture.inline, "OPS/object.png", "OPS/object-paper.png", "OPS/preferred.png"), expected)
+                val expected = listOf("OPS/paper.png", "OPS/frame.png", "OPS/local.png", fixture.remote,
+                    fixture.inline, "OPS/object.png", "OPS/object-paper.png", "OPS/preferred.png")
+                val styles = buildList {
+                    fun visit(node: StyledElement) {
+                        add(node.style)
+                        node.children.filterIsInstance<StyledElement>().forEach(::visit)
+                    }
+                    visit(chapter.root)
+                }
+                assertTrue(styles.any { it.backgroundImageUrl == "OPS/paper.png" })
+                assertTrue(styles.any { it.borderImage?.url == "OPS/frame.png" })
                 val owner = Job()
                 val firstReads = AtomicInteger()
                 var callbackOpen = true

@@ -32,7 +32,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLayoutType
-import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.position.ChapterCfiIndex
 
 /** 测量和分页均使用 CSS 像素。视口或字体变化时重新调用。 */
@@ -113,16 +113,16 @@ internal fun paginateChapterWithImageMetadata(
     val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
     // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
-    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor) { path ->
-        if (useIntrinsicImageSize) imageMetadataFor(path)?.intrinsicSize else null
-    }
+    val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
+        if (useIntrinsicImageSize) imageMetadataFor(it)?.intrinsicSize else null
+    }, chapter.resourcePaths)
     if (fullPageDecision != null) {
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath
         val imageCfi = sourcePath?.let { cfi.pointAt(it) }
         val attributes = fullPageDecision.image.attributes
         val source = attributes["src"] ?: attributes["xlink:href"] ?: attributes["href"] ?: attributes["data"]
-        val originalReference = source?.let { resolveEpubImageReference(chapter.path, it) }
+        val originalReference = source?.let { resolveEpubImageForDisplay(chapter.path, it, chapter.resourcePaths) }
         val originalFacts = originalReference?.key?.let(imageMetadataFor)
         val variant = fullscreenVariant?.takeIf {
             it == fullscreenImageVariant(chapter, fullPageDecision, it.originalPath, IntSize(viewportWidth, viewportHeight))
@@ -143,7 +143,7 @@ internal fun paginateChapterWithImageMetadata(
         val fixedArchiveImage = sequenceOf("src", "xlink:href", "href", "data")
             .mapNotNull(fullPageDecision.image.attributes::get)
             .firstOrNull()
-            ?.let { resolveEpubImageReference(chapter.path, it) is EpubImageReference.Archive }
+            ?.let { resolveEpubImageForDisplay(chapter.path, it, chapter.resourcePaths) is EpubImageReference.Archive }
             ?: false
         val fixedImageMissing = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout &&
             (!fixedArchiveImage || resourcePath == null || when (originalFacts?.entryExists) {
@@ -193,7 +193,10 @@ internal fun paginateChapterWithImageMetadata(
     } else styledRoot
     val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
-        ?.let { images.backgroundImage(it) }
+        ?.let { style ->
+            val bitmap = style.backgroundImageUrl?.let(images::pageBackground) ?: return@let null
+            ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition)
+        }
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,

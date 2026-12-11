@@ -31,6 +31,30 @@ import kotlin.test.assertTrue
 
 class ReaderDisplayBoxResourcesTest {
     @Test
+    fun `真实缺图的displayBox准备与布局保留键内字符且裁外侧空白`() {
+        val raw = "  /Wrong\\Missing%20Card.PNG?rev=1#part  "
+        val expected = raw.trim()
+        withDisplayBoxBook(DisplayBoxBookSpec("<p>前文</p><img src='$raw'/><p>后文</p>")) { book ->
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, { error("缺图不应解码") },
+                sampleImage = { _, _ -> error("缺图不应采样") })
+            var prepared: ReaderPageImagePreparation? = null
+            try {
+                val probes = mutableListOf<String>()
+                val chapter = book.loadChapter(0)
+                val result = resources.prepareForDisplayBoxes(chapter, prepareChapterStyles(chapter), IntSize(200, 250),
+                    probeArchive = { probes += it; book.probeImageResource(it) }) { book.readResource(it) }
+                prepared = result
+                assertEquals(listOf(expected), probes)
+                assertEquals(setOf(expected), result.images.metadata.keys)
+                assertTrue(result.images.bitmaps.isEmpty())
+                val pages = layoutDisplayBoxResources(book, result)
+                assertEquals(expected, pages.flatMap { it.images }.single().resourcePath)
+            } finally { prepared?.displayBoxes?.clear(); resources.close(); removeDisplayBoxCache(directory) }
+        }
+    }
+
+    @Test
     fun `同源有效内容不向零宽非有限内容绑定位图`() {
         val targets = CopyOnWriteArrayList<Int>()
         withOwnershipResources(ownershipSpec(), sample = { bytes, width ->
@@ -101,11 +125,16 @@ class ReaderDisplayBoxResourcesTest {
                 prepared = result
                 assertEquals(listOf("OPS/picture.png"), reads.toList())
                 val original = assertNotNull(result.images.bitmaps["OPS/picture.png"])
-                assertSame(original, result.images.bitmaps["OPS/PICTURE.PNG"])
+                assertEquals(setOf("OPS/picture.png"), result.images.bitmaps.keys)
                 val drafts = layoutDisplayBoxResources(book, result)
                 val pages = assertNotNull(result.displayBoxes).bind(drafts, 1f)
                 val before = drafts.single { it.images.isNotEmpty() }
                 val after = pages.single { it.images.isNotEmpty() }
+                assertSame(original, before.authorPageBackgroundImage?.bitmap)
+                val borderImages = before.borders.mapNotNull { it.borderImage }
+                assertTrue(borderImages.isNotEmpty())
+                assertEquals(listOf("OPS/picture.png"), borderImages.map { it.spec.url }.distinct())
+                assertTrue(borderImages.all { it.bitmap === original })
                 assertSame(original, before.images.single().bitmap, "不能原地修改已构造的页面")
                 assertNotSame(before, after)
                 assertEquals(30, assertNotNull(after.images.single().bitmap).width)

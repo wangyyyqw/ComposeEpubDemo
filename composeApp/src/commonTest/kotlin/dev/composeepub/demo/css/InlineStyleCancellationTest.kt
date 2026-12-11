@@ -143,7 +143,7 @@ private fun assertInlineSemantics(styled: StyledChapter, loader: (String) -> Byt
     assertEquals(30f, paragraph.style.lineHeight)
     assertEquals(listOf("行内书体", "serif"), paragraph.style.fontFamilies)
     assertEquals(CssTextAlign.Right, paragraph.style.textAlign)
-    assertEquals("/OPS/images/frame.png", paragraph.style.borderImage?.url)
+    assertEquals("../images/frame.png", paragraph.style.borderImage?.url)
     assertEquals(listOf(1, 0), paragraph.sourcePath)
     assertEquals(3, paragraph.children.size)
     val before = paragraph.children.first() as StyledElement

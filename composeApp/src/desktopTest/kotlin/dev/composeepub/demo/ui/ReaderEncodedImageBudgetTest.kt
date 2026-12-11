@@ -371,7 +371,7 @@ class ReaderEncodedImageBudgetTest {
                         assertEquals(missing.size, s.reader.currentChapterPageCount)
                         assertEquals(1L, release.count, "旧 decoder 尚未放行，新章必须已经 complete")
                         assertEquals(picture.size.toLong(), f.resources.encodedImageBytes)
-                        assertEquals(2, opens.size, "两个装饰别名只探头，不得新增完整读取")
+                        assertEquals(listOf("OPS/picture.png"), opens.toList(), "同一实际ZIP键只探测一次")
                         assertEquals(1, f.reads.get())
                         release.countDown()
                         withTimeout(5_000) { stopped.await() }

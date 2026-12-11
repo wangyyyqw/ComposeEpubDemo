@@ -416,8 +416,10 @@ internal class ReaderSession(
         if (resources != null && owner != null) {
             val metadata = worker.withLock {
                 context.ensureActive()
-                book.probeImageResource(path) { context.ensureActive() }
+                val actual = book.resolveResourcePath("", path) ?: return@withLock null
+                book.probeImageResource(actual) { context.ensureActive() }
             }
+            if (metadata == null) return null
             return resources.footnoteImage(path, owner, metadata, byteLimit) { source ->
                 // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
                 worker.withLock {
@@ -1105,7 +1107,7 @@ internal class ReaderSession(
         if (!ready.complete || ready.failed) return null
         val request = pagination ?: return null
         return buildString {
-            append("compose-epub-layout-v15;").append(request.layoutContract.name)
+            append("compose-epub-layout-v16;").append(request.layoutContract.name)
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
             val style = request.readerStyle

@@ -1,6 +1,7 @@
 package dev.composeepub.demo.css
 
 import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.epub.resolveEpubPath
 
@@ -17,7 +18,10 @@ private const val MAX_IMPORTED_SHEETS = 128
 private const val MAX_IMPORTED_SHEET_BYTES = 2 * 1024 * 1024
 private const val MAX_IMPORTED_TOTAL_BYTES = 8 * 1024 * 1024
 
-internal class CssStyleSheets(private val loadResource: (String) -> ByteArray?) {
+internal class CssStyleSheets(
+    private val resourcePaths: EpubResourcePaths? = null,
+    private val loadResource: (String) -> ByteArray?,
+) {
     private val rules = mutableListOf<CssRule>()
     private val fontFaces = mutableListOf<CssFontFace>()
     private val activePaths = mutableSetOf<String>()
@@ -38,7 +42,8 @@ internal class CssStyleSheets(private val loadResource: (String) -> ByteArray?) 
     private fun collect(path: String, text: String, checkCancellation: () -> Unit) {
         checkCancellation()
         activePaths.add(path)
-        readSheet(CssCursor(text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) }, rules, path) { block ->
+        readSheet(CssCursor(text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) },
+            rules, path, resourcePaths) { block ->
             parseFontFace(path, block, checkCancellation)?.let(fontFaces::add)
         }
         activePaths.remove(path)
@@ -47,7 +52,8 @@ internal class CssStyleSheets(private val loadResource: (String) -> ByteArray?) 
 
     private fun importSheet(base: String, href: String, checkCancellation: () -> Unit) {
         checkCancellation()
-        val path = resolveEpubPath(base, href) ?: return
+        val path = if (resourcePaths == null) resolveEpubPath(base, href) else resourcePaths.resolve(base, href) ?: href
+        if (path == null) return
         checkCancellation()
         if (remainingFiles == 0 || remainingBytes == 0 || path in activePaths) return
         remainingFiles--
@@ -68,12 +74,13 @@ private fun readSheet(
     importSheet: ((String) -> Unit)?,
     rules: MutableList<CssRule>,
     basePath: String? = null,
+    resourcePaths: EpubResourcePaths? = null,
     fontFace: ((String) -> Unit)? = null,
 ) {
     source.checkCancellation()
     val text = CssCursor(source.text.removePrefix("\uFEFF"), source.checkCancellation).withoutComments()
     val cursor = CssCursor(text, source.checkCancellation)
-    readRules(cursor, origin, importSheet, rules, basePath, fontFace)
+    readRules(cursor, origin, importSheet, rules, basePath, resourcePaths, fontFace)
 }
 
 private fun readRules(
@@ -82,6 +89,7 @@ private fun readRules(
     importSheet: ((String) -> Unit)?,
     rules: MutableList<CssRule>,
     basePath: String? = null,
+    resourcePaths: EpubResourcePaths?,
     fontFace: ((String) -> Unit)?,
 ) {
     var importsAllowed = importSheet != null
@@ -109,10 +117,10 @@ private fun readRules(
                 importsAllowed = false
                 when (atRule) {
                     "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude, cursor.checkCancellation)) {
-                        readRules(CssCursor(block, cursor.checkCancellation), origin, null, rules, basePath, fontFace)
+                        readRules(CssCursor(block, cursor.checkCancellation), origin, null, rules, basePath, resourcePaths, fontFace)
                     }
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
-                    null -> if (next != '@') addRule(prelude, block, origin, rules, basePath, cursor.checkCancellation)
+                    null -> if (next != '@') addRule(prelude, block, origin, rules, basePath, resourcePaths, cursor.checkCancellation)
                 }
             }
             else -> break
@@ -126,10 +134,11 @@ private fun addRule(
     origin: CssOrigin,
     rules: MutableList<CssRule>,
     basePath: String?,
+    resourcePaths: EpubResourcePaths?,
     checkCancellation: () -> Unit,
 ) {
     val selectors = parseCssSelectors(prelude, checkCancellation) ?: return
-    val declarations = parseCssDeclarations(block, checkCancellation, basePath)
+    val declarations = parseCssDeclarations(block, checkCancellation, basePath, resourcePaths)
     if (declarations.isEmpty()) return
     selectors.forEach {
         checkCancellation()

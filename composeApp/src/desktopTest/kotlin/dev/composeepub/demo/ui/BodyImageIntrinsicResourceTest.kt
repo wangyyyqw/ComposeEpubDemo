@@ -11,9 +11,11 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.resolveEpubImageReference
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ChapterImages
 import dev.composeepub.demo.layout.FlowBox
@@ -32,9 +34,11 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -96,9 +100,10 @@ class BodyImageIntrinsicResourceTest {
                 val node = generateSequence(listOf(root)) { nodes ->
                     nodes.flatMap { it.children.filterIsInstance<StyledElement>() }.takeIf { it.isNotEmpty() }
                 }.flatten().single { it.tag == "img" }
-                val resolved = ChapterImages(chapter.path, viewport.height.toFloat(), prepared.bitmaps::get) {
+                val resolved = ChapterImages(chapter.path, viewport.height.toFloat(), prepared.bitmaps::get,
+                    intrinsicSizeFor = {
                     prepared.metadata[it]?.intrinsicSize
-                }.resolve(node, FlowBox(0f, viewport.width.toFloat(), viewport.height.toFloat(), false))
+                }).resolve(node, FlowBox(0f, viewport.width.toFloat(), viewport.height.toFloat(), false))
                 assertEquals(size, resolved.size)
                 val pages = bodyPages(book, prepared, viewport)
                 assertBodyGeometry(originalBodyPages(book, viewport), pages)
@@ -160,8 +165,9 @@ class BodyImageIntrinsicResourceTest {
             bodyFixture(entries) { book, resources ->
                 val viewport = IntSize(180, 250)
                 val prepared = prepareBody(book, resources, viewport)
-                assertEquals(bytes != null, prepared.metadata.getValue("OPS/picture.png").entryExists)
-                assertNull(prepared.metadata.getValue("OPS/picture.png").intrinsicSize)
+                val path = if (bytes == null) "picture.png" else "OPS/picture.png"
+                assertEquals(bytes != null, prepared.metadata.getValue(path).entryExists)
+                assertNull(prepared.metadata.getValue(path).intrinsicSize)
                 val pages = bodyPages(book, prepared, viewport)
                 assertBodyGeometry(legacyBodyPages(book, prepared, viewport), pages)
                 val page = pages.single()
@@ -170,6 +176,58 @@ class BodyImageIntrinsicResourceTest {
                 assertTrue(image.drawMissingPlaceholder)
                 assertNotEquals(0xffffffff.toInt(), bodyPixel(paintBody(page), image, .5f))
                 assertBodyCfi(book, page, image)
+            }
+        }
+    }
+
+    @Test
+    fun `真实缺图保留解析raw而正文准备和布局只裁最终URL两端空白`() {
+        val raw = "  /Wrong\\Missing%20Card.PNG?rev=1#part  "
+        val expected = raw.trim()
+        val content = "<p>前文</p><img src='$raw'/><image href='$raw'/><object data='$raw'>备用</object><p>后文</p>"
+        bodyFixture(bodyEntries(content)) { book, resources ->
+            val chapter = book.loadChapter(0)
+            assertEquals(raw, resolveEpubImageReference(chapter.path, raw, chapter.resourcePaths)?.key)
+            val probes = mutableListOf<String>()
+            val reads = mutableListOf<String>()
+            val viewport = IntSize(180, 250)
+            val prepared = resources.prepareWithMetadata(chapter, prepareChapterStyles(chapter), viewport,
+                probeArchive = { probes += it; book.probeImageResource(it) }) { reads += it; book.readResource(it) }
+            assertEquals(listOf(expected), probes)
+            assertEquals(listOf(expected), reads)
+            assertEquals(setOf(expected), prepared.metadata.keys)
+            assertTrue(prepared.bitmaps.isEmpty())
+            val images = bodyPages(book, prepared, viewport).flatMap { it.images }
+            assertEquals(listOf(expected, expected, expected), images.map { it.resourcePath })
+            assertTrue(images.all { it.bitmap == null && it.drawMissingPlaceholder })
+        }
+    }
+
+    @Test
+    fun `真实CSS特殊实际键区分页背景再次解析与块背景边框直接读取`() {
+        val names = listOf(
+            "card#part.png" to "card%23part.png",
+            "card?part.png" to "card%3Fpart.png",
+            "card%23part.png" to "card%2523part.png",
+            "card%part.png" to "card%25part.png",
+        )
+        for ((name, encoded) in names) for (withDecoy in listOf(false, true)) {
+            val actual = "OPS/images/$name"
+            val content = "<p>前文</p><img src='images/$encoded' style='display:block;width:60px'/><p class='frame'>后文</p>"
+            val entries = bodyEntries(content).toMutableMap()
+            val original = entries.remove("OPS/picture.png")!!
+            val decoy = encodeBodyImage(BufferedImage(4, 8, BufferedImage.TYPE_INT_RGB), "png")
+            entries[actual] = original
+            if (withDecoy) entries["OPS/images/card"] = decoy
+            entries["OPS/css/style.css"] = ("body{background-image:url('../images/$encoded')}" +
+                ".frame{background-image:url('../images/$encoded');border:6px solid;" +
+                "border-image:url('../images/$encoded') 12 repeat}").encodeToByteArray()
+            entries["OPS/chapter.xhtml"] = entries.getValue("OPS/chapter.xhtml").decodeToString().replace(
+                "</head>", "<link rel='stylesheet' href='css/style.css'/></head>").encodeToByteArray()
+            val pageKey = if (withDecoy && (name.contains('#') || name.contains('?'))) "OPS/images/card" else actual
+            val expectedBytes = if (pageKey == actual) mapOf(actual to original) else mapOf(actual to original, pageKey to decoy)
+            bodyFixture(entries, decode = ::decodeBody, sampleImage = { bytes, _ -> decodeBody(bytes) }) { book, resources ->
+                assertLiteralDecorationImage(book, resources, actual, pageKey, expectedBytes)
             }
         }
     }
@@ -201,9 +259,9 @@ class BodyImageIntrinsicResourceTest {
         bodyFixture(entries) { book, resources ->
             val viewport = IntSize(180, 250)
             val prepared = prepareBody(book, resources, viewport)
-            val key = "OPS/images/原 图.png"
+            val key = "OPS/Images/原 图.PNG"
             assertEquals("OPS/Images/原 图.PNG", prepared.metadata.getValue(key).sourceKey)
-            assertSame(prepared.bitmaps[key], prepared.bitmaps["OPS/Images/原 图.PNG"])
+            assertNotNull(prepared.bitmaps[key])
             val pages = bodyPages(book, prepared, viewport)
             assertBodyGeometry(originalBodyPages(book, viewport), pages)
             assertEquals(Size(120f, 80f), pages.flatMap { it.images }.single().contentRect.size)
@@ -320,12 +378,75 @@ class BodyImageIntrinsicResourceTest {
 private fun bodyFixture(
     entries: Map<String, ByteArray>,
     decode: (ByteArray) -> ImageBitmap? = ::decodeBodyThumbnail,
+    sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     test: suspend CoroutineScope.(EpubBook, ReaderImageResources) -> Unit,
 ) = withEpubBook(entries) { book -> runBlocking {
     val directory = Files.createTempDirectory("s72-body-images-").toString().toPath()
-    val resources = ReaderImageResources(directory, decode)
+    val resources = ReaderImageResources(directory, decode, sampleImage = sampleImage)
     try { test(book, resources) } finally { resources.close(); FileSystem.SYSTEM.deleteRecursively(directory) }
 } }
+
+private suspend fun assertLiteralDecorationImage(
+    book: EpubBook, resources: ReaderImageResources, actual: String, pageKey: String, expectedBytes: Map<String, ByteArray>,
+) {
+    val chapter = book.loadChapter(0)
+    val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+    val nodes = generateSequence(listOf(styled.root)) { level ->
+        level.flatMap { it.children.filterIsInstance<StyledElement>() }.takeIf { it.isNotEmpty() }
+    }.flatten().toList()
+    assertEquals(actual, nodes.single { it.tag == "body" }.style.backgroundImageUrl)
+    val frame = nodes.single { it.attributes["class"] == "frame" }
+    assertEquals(actual, frame.style.backgroundImageUrl)
+    assertEquals(actual, frame.style.borderImage?.url)
+    val viewport = IntSize(180, 250)
+    for (displayBox in listOf(false, true)) {
+        val reads = CopyOnWriteArrayList<String>()
+        suspend fun read(path: String): ByteArray? {
+            reads += path
+            return book.readResource(path)?.also { assertContentEquals(expectedBytes.getValue(path), it) }
+        }
+        var boxes: ReaderDisplayBoxImages? = null
+        val prepared = if (displayBox) {
+            resources.prepareForDisplayBoxes(chapter, styled, viewport,
+                probeArchive = { book.probeImageResource(it) }, readArchive = ::read).let {
+                boxes = assertNotNull(it.displayBoxes)
+                it.images
+            }
+        } else resources.prepareWithMetadata(chapter, styled, viewport,
+            probeArchive = { book.probeImageResource(it) }, readArchive = ::read)
+        try {
+            assertEquals(expectedBytes.keys, reads.toSet())
+            assertEquals(expectedBytes.size, reads.size)
+            assertEquals(expectedBytes.keys, prepared.metadata.keys)
+            assertLiteralDecorationPages(book, styled, prepared, actual, pageKey)
+        } finally { boxes?.clear() }
+    }
+}
+
+private fun assertLiteralDecorationPages(
+    book: EpubBook, styled: StyledChapter, prepared: ReaderPreparedImages, actual: String, pageKey: String,
+) {
+    val chapter = book.loadChapter(0)
+    val bitmap = assertNotNull(prepared.bitmaps[actual])
+    assertEquals(IntSize(120, 80), IntSize(bitmap.width, bitmap.height))
+    val pageBitmap = assertNotNull(prepared.bitmaps[pageKey])
+    assertEquals(if (pageKey == actual) IntSize(120, 80) else IntSize(4, 8), IntSize(pageBitmap.width, pageBitmap.height))
+    val images = ChapterImages(chapter.path, 250f, prepared.bitmaps::get, resourcePaths = chapter.resourcePaths)
+    assertEquals(actual, images.resourcePath(actual))
+    assertSame(bitmap, images.background(actual))
+    assertSame(pageBitmap, images.pageBackground(actual))
+    val pages = paginateChapterWithImageMetadata(chapter, styled.root, 180, 250,
+        bodyMeasurer(), checkCancellation = {}, imageMetadataFor = prepared.metadata::get,
+        fullscreenVariant = prepared.fullscreenVariant, imageFor = prepared.bitmaps::get)
+    assertEquals(actual, pages.flatMap { it.images }.single().resourcePath)
+    assertTrue(pages.all { it.authorPageBackgroundImage?.bitmap === pageBitmap })
+    val backgrounds = pages.flatMap { it.backgrounds }.mapNotNull { it.image }
+    assertTrue(backgrounds.isNotEmpty())
+    assertTrue(backgrounds.all { it.bitmap === bitmap })
+    val borders = pages.flatMap { it.borders }.mapNotNull { it.borderImage }
+    assertTrue(borders.isNotEmpty())
+    assertTrue(borders.all { it.spec.url == actual && it.bitmap === bitmap })
+}
 
 private suspend fun prepareBody(book: EpubBook, resources: ReaderImageResources, viewport: IntSize): ReaderPreparedImages {
     val chapter = book.loadChapter(0)

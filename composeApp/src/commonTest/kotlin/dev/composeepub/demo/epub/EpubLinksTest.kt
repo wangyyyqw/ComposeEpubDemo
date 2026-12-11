@@ -9,6 +9,38 @@ import kotlin.test.assertTrue
 
 class EpubLinksTest {
     @Test
+    fun `脚注图片导出解码整串并保留 query 与 fragment`() = withEpubBook(
+        mapOf(
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+            "OPS/book.opf" to "<package><manifest><item id='main' href='text/chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='main'/></spine></package>",
+            "OPS/text/chapter.xhtml" to "<html><body><span data-wr-footernote='file:../images/teal%20card.png?rev=1#part'>[图]</span></body></html>",
+            "OPS/images/teal card.png" to "image",
+        ).mapValues { it.value.encodeToByteArray() },
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        val link = chapter.links.single()
+        val note = assertNotNull(book.resolveLink(chapter, link.sourcePath)?.footnote)
+        val path = note.imagePaths.single()
+        assertEquals("OPS/images/teal card.png?rev=1#part", path)
+        assertEquals("OPS/images/teal card.png", book.resolveResourcePath("", path))
+        assertEquals("image", book.readResource(assertNotNull(book.resolveResourcePath("", path)))?.decodeToString())
+    }
+
+    @Test
+    fun `兼容性脚注图片混合孤立百分号仍解码后续转义`() = withEpubBook(
+        mapOf(
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+            "OPS/book.opf" to "<package><manifest><item id='main' href='text/chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='main'/></spine></package>",
+            "OPS/text/chapter.xhtml" to "<html><body><span data-wr-footernote='file:../images/a%b%20card.png?rev=1#part'>[图]</span></body></html>",
+        ).mapValues { it.value.encodeToByteArray() },
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        val reference = chapter.links.single()
+        val note = assertNotNull(book.resolveLink(chapter, reference.sourcePath)?.footnote)
+        assertEquals("OPS/images/a%b card.png?rev=1#part", note.imagePaths.single())
+    }
+
+    @Test
     fun collapsesLineBreaksAndWhitespaceInReferenceLabels() = withEpubBook(
         mapOf(
             "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
@@ -72,7 +104,7 @@ class EpubLinksTest {
     fun resolvesAttributeImagePathsFromEachSourceChapter() = withAttributeImageBook { book ->
         val cases = listOf(
             Triple(0, "[file]", "OPS/images/note card.svg"),
-            Triple(0, "[encoded]", "OPS/images/注 card.SVG"),
+            Triple(0, "[encoded]", "OPS/images/注 card.SVG?version=1#crop"),
             Triple(1, "[local]", "OPS/appendix/cards/local.svg"),
         )
         for ((chapterIndex, label, path) in cases) {
@@ -84,12 +116,12 @@ class EpubLinksTest {
             assertEquals(EpubLinkKind.Footnote, reference.kind)
             assertEquals("", note.text)
             assertEquals(listOf(path), note.imagePaths)
-            assertEquals(ATTRIBUTE_NOTE_SVG, book.readResource(path)?.decodeToString())
+            assertEquals(ATTRIBUTE_NOTE_SVG, book.readResource(path.substringBefore('?').substringBefore('#'))?.decodeToString())
             assertNull(resolved.destination)
             assertNull(note.definitionPath)
             val image = note.root.children.filterIsInstance<EpubElement>().single()
             assertEquals("img", image.tag)
-            assertEquals(path, resolveEpubPath(chapter.path, assertNotNull(image.attributes["src"])))
+            assertEquals(path.substringBefore('?').substringBefore('#'), resolveEpubPath(chapter.path, assertNotNull(image.attributes["src"])))
             assertEquals(original, chapter.root)
         }
     }

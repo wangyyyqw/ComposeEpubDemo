@@ -75,6 +75,8 @@ data class EpubChapter(
     val layoutExtension: EpubLayoutExtension = EpubLayoutExtension.none,
     /** 读取边界已确认的普通注号类型；只保存原始来源路径，不保留归档或取消回调。 */
     internal val noteReferenceKinds: Map<List<Int>, EpubLinkKind> = emptyMap(),
+    /** 真实归档的纯路径索引；手造章节为空，继续使用旧词法解析。 */
+    internal val resourcePaths: EpubResourcePaths? = null,
 ) {
     /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
     val links: List<EpubLink> by lazy { readEpubLinks(this) }
@@ -125,15 +127,16 @@ internal fun readEpubChapter(
     zip: FileSystem,
     item: EpubSpineItem,
     text: String,
+    resourcePaths: EpubResourcePaths,
     checkCancellation: () -> Unit = {},
 ): EpubChapter {
-    val chapter = readEpubChapterContent(zip, item, text, checkCancellation)
+    val chapter = readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation)
     val kinds = linkedEpubNoteKinds(chapter, checkCancellation) { path ->
         val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_CHAPTER_BYTES)
         checkCancellation()
         bytes?.let {
             try {
-                readEpubChapterContent(zip, item.copy(path = path), it.decodeEpubText(), checkCancellation)
+                readEpubChapterContent(zip, item.copy(path = path), it.decodeEpubText(), resourcePaths, checkCancellation)
             } catch (_: IOException) {
                 null
             }
@@ -144,7 +147,7 @@ internal fun readEpubChapter(
 }
 
 private fun readEpubChapterContent(
-    zip: FileSystem, item: EpubSpineItem, text: String, checkCancellation: () -> Unit,
+    zip: FileSystem, item: EpubSpineItem, text: String, resourcePaths: EpubResourcePaths, checkCancellation: () -> Unit,
 ): EpubChapter {
     val source = readChapterRoot(item, text, checkCancellation)
     val root = source.toEpubElement(item.path, depth = 1, checkCancellation = checkCancellation)
@@ -157,7 +160,7 @@ private fun readEpubChapterContent(
     )
     val sheets = readStyleSheets(zip, source, item.path, checkCancellation)
     checkCancellation()
-    return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath, item.properties)
+    return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath, item.properties, resourcePaths = resourcePaths)
 }
 
 private fun readChapterRoot(item: EpubSpineItem, text: String, checkCancellation: () -> Unit): Element {

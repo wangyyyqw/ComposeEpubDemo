@@ -2,6 +2,7 @@ package dev.composeepub.demo.css
 
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.hiddenEpubNoteDefinitions
 import dev.composeepub.demo.epub.readEpubLinks
@@ -29,7 +30,11 @@ fun styleChapter(
     loadResource: (String) -> ByteArray? = { null },
 ): StyledElement = prepareChapterStyles(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource).root
 
-data class StyledChapter(val root: StyledElement, val fontFaces: List<CssFontFace>)
+data class StyledChapter(
+    val root: StyledElement,
+    val fontFaces: List<CssFontFace>,
+    internal val resourcePaths: EpubResourcePaths? = null,
+)
 
 /** 一次读取作者样式表及其导入，返回样式树与按声明顺序排列的书内字体描述符。 */
 fun prepareChapterStyles(
@@ -101,7 +106,7 @@ internal fun prepareDirectFootnoteFallbackWithCancellation(
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
 ): StyledElement? {
     val context = footnoteTreeContext(chapter, referencePath, checkCancellation) ?: return null
-    val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+    val author = CssStyleSheets(chapter.resourcePaths, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
     val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
     val lineHeight = readerStyle?.lineHeightMultiplier ?: DEFAULT_LINE_HEIGHT.takeIf { readerStyle == null }
     val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
@@ -214,7 +219,7 @@ private fun prepareStyledChapter(
     loadResource: (String) -> ByteArray?, popupContext: CssElementContext?, checkCancellation: () -> Unit,
 ): StyledChapter {
     checkCancellation()
-    val author = CssStyleSheets(loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+    val author = CssStyleSheets(chapter.resourcePaths, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
     // 阅读行高先参与作者继承，正文目标字号仍在作者盒模型完成后覆盖。
     val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: baseLineHeight
@@ -231,7 +236,7 @@ private fun prepareStyledChapter(
     val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter, popupContext, checkCancellation)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
-    return StyledChapter(root, author.fontFaces)
+    return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
 }
 
 private class ChapterStyler(
@@ -243,6 +248,7 @@ private class ChapterStyler(
     private val checkCancellation: () -> Unit,
 ) {
     private val chapterPath = chapter.path
+    private val resourcePaths = chapter.resourcePaths
     private var footnote = false
     private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
@@ -348,7 +354,8 @@ private class ChapterStyler(
         if (!inline.isNullOrBlank()) {
             checkCancellation()
             val declarations = parseCssDeclarations(
-                CssCursor(inline, checkCancellation).withoutComments(), checkCancellation, basePath = chapterPath,
+                CssCursor(inline, checkCancellation).withoutComments(), checkCancellation,
+                basePath = chapterPath, resourcePaths = resourcePaths,
             )
             checkCancellation()
             cascade.add(declarations, CssOrigin.Inline)

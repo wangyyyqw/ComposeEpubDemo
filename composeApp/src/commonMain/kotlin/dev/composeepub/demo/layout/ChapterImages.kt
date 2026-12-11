@@ -9,7 +9,8 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
-import dev.composeepub.demo.epub.resolveEpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageForDisplay
+import dev.composeepub.demo.epub.EpubResourcePaths
 
 internal fun StyledElement.isImage(): Boolean =
     tag == "img" || tag == "image" ||
@@ -20,6 +21,7 @@ internal class ChapterImages(
     private val viewportHeight: Float,
     private val imageFor: (String) -> ImageBitmap?,
     private val intrinsicSizeFor: (String) -> IntSize? = { null },
+    private val resourcePaths: EpubResourcePaths? = null,
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
@@ -29,7 +31,7 @@ internal class ChapterImages(
     fun resolve(node: StyledElement, containingBox: FlowBox, resourcePath: String?): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
-        val path = resourcePath ?: href?.let { resolveEpubImageReference(chapterPath, it)?.key }
+        val path = resourcePath?.trim() ?: href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
         val bitmap = path?.let(::load)
         val style = node.style.copy(
             width = node.style.width ?: attributeLength(node.attributes["width"]),
@@ -84,7 +86,12 @@ internal class ChapterImages(
         return load(path)
     }
 
-    fun resourcePath(url: String): String? = resolveEpubImageReference(chapterPath, url)?.key
+    /** 冻结页级背景在 CSS 恢复后仍以章节路径再解析一次。 */
+    fun pageBackground(url: String): ImageBitmap? =
+        resolveEpubImageForDisplay(chapterPath, url, resourcePaths)?.key?.let(::load)
+
+    fun resourcePath(url: String): String? =
+        resolveEpubImageForDisplay(if (resourcePaths == null) chapterPath else "", url, resourcePaths)?.key
 
     fun borderImage(style: dev.composeepub.demo.css.CssStyle): ReaderBorderImage? {
         val spec = style.borderImage ?: return null

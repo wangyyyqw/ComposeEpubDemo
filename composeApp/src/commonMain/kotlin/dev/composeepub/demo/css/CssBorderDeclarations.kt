@@ -1,6 +1,6 @@
 package dev.composeepub.demo.css
 
-import dev.composeepub.demo.epub.resolveEpubPath
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.css.CssProperty.*
 
 internal val BORDER_WIDTHS = listOf(BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth)
@@ -37,7 +37,7 @@ internal fun parseColumnRuleWidth(value: String): CssMeasure? = borderWidth(valu
  * [fill]`；长属性不单独解析。缺 url 或切割量时返回 null。`/ border-width`
  * 之后的值只用于识别 repeat/fill，不改变边框宽度。
  */
-internal fun cssBorderImage(value: String, basePath: String?): CssBorderImage? {
+internal fun cssBorderImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths? = null): CssBorderImage? {
     val text = value.trim()
     if (text.isEmpty() || text.equals("none", ignoreCase = true) || text.equals("initial", ignoreCase = true)) return null
     if (text.equals("inherit", ignoreCase = true) || text.equals("unset", ignoreCase = true) ||
@@ -49,7 +49,7 @@ internal fun cssBorderImage(value: String, basePath: String?): CssBorderImage? {
     ).find(text) ?: return null
     val rawUrl = (1..3).map { urlMatch.groupValues[it] }.firstOrNull(String::isNotEmpty)?.trim()
         ?.takeIf(String::isNotEmpty) ?: return null
-    val url = absolutizeBorderImageUrl(rawUrl, basePath)
+    val url = cssImageUrl(rawUrl, basePath, resourcePaths)
     val rest = text.replaceRange(urlMatch.range, " ")
     val tokens = rest.replace("/", " / ").split(Regex("\\s+")).filter(String::isNotEmpty).map(String::lowercase)
     var fill = false
@@ -95,16 +95,6 @@ private fun expandFour(values: List<String>): List<String> = when (values.size) 
     2 -> listOf(values[0], values[1], values[0], values[1])
     3 -> listOf(values[0], values[1], values[2], values[1])
     else -> values.take(4)
-}
-
-/** 保留 data/远程地址；包内相对地址按 CSS 表所在目录解算并标记为包内绝对路径。 */
-private fun absolutizeBorderImageUrl(raw: String, basePath: String?): String {
-    val lower = raw.lowercase()
-    if (lower.startsWith("data:") || lower.startsWith("http://") || lower.startsWith("https://")) return raw
-    val base = basePath ?: return raw
-    val resolved = resolveEpubPath(base, raw) ?: return raw
-    // 资源入口还会解析一次 URL；重编码路径字面量，防止 %、#、? 再次改变文件名。
-    return "/" + resolved.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 }
 
 /** `column-rule` 简写：省略项回到 medium／none／currentColor；none 只关闭线型。 */

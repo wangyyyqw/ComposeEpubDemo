@@ -106,7 +106,7 @@ class CaptureVerticalTest {
             val pages = paginateChapter(chapter, styleChapter(chapter), 120, 180, measurer, trimTextEdges = false)
             val capture = captureChapter(chapter, pages) { _, _ -> }
             val warnings = capture.records("pages").flatMap { it["warnings"] as List<*> }
-            assertEquals(listOf("W_CAPTURE_IMAGE_UNAVAILABLE: OPS/missing.png"), warnings.distinct())
+            assertEquals(listOf("W_CAPTURE_IMAGE_UNAVAILABLE: missing.png"), warnings.distinct())
             assertEquals(warnings.distinct(), capture["warnings"])
             val lines = capture.records("pages").flatMap { it.records("lines") }
             assertTrue(lines.isNotEmpty())

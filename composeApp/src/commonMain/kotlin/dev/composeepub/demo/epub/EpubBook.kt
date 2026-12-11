@@ -6,12 +6,14 @@ import okio.Buffer
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import okio.use
 
 class EpubBook private constructor(
     archive: FileSystem,
     val title: String,
     publication: EpubPackage,
+    private val resourcePaths: EpubResourcePaths,
 ) {
     private var archive: FileSystem? = archive
     private val spine = publication.spine
@@ -67,7 +69,7 @@ class EpubBook private constructor(
         return try {
             val text = bytes.decodeEpubText()
             checkCancellation()
-            readEpubChapter(zip, item, text, checkCancellation) to reference.fragment
+            readEpubChapter(zip, item, text, resourcePaths, checkCancellation) to reference.fragment
         } catch (_: IOException) {
             null
         }
@@ -89,8 +91,11 @@ class EpubBook private constructor(
         checkCancellation()
         val text = bytes.decodeEpubText()
         checkCancellation()
-        return readEpubChapter(zip, item, text, checkCancellation).copy(layoutExtension = layoutExtension)
+        return readEpubChapter(zip, item, text, resourcePaths, checkCancellation).copy(layoutExtension = layoutExtension)
     }
+
+    /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */
+    internal fun resolveResourcePath(basePath: String, href: String): String? = resourcePaths.resolve(basePath, href)
 
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */
     fun readResource(path: String): ByteArray? = readResource(path, MAX_EPUB_RESOURCE_BYTES)
@@ -153,9 +158,13 @@ class EpubBook private constructor(
         fun open(file: Path): EpubBook {
             val zip = openEpubArchive(file)
             try {
-                val publication = readEpubPackage(zip, archiveEntryNames = readEpubArchiveEntryNames(file))
+                val archiveNames = readEpubArchiveEntryNames(file)
+                val publication = readEpubPackage(zip, archiveEntryNames = archiveNames)
+                val resourceNames = archiveNames.ifEmpty {
+                    zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
+                }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
-                return EpubBook(zip, title, publication)
+                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames))
             } catch (error: Throwable) {
                 zip.close()
                 throw error

@@ -1,7 +1,7 @@
 package dev.composeepub.demo.css
 
 import dev.composeepub.demo.css.CssProperty.*
-import dev.composeepub.demo.epub.resolveEpubPath
+import dev.composeepub.demo.epub.EpubResourcePaths
 
 internal sealed interface CssParsedDeclaration {
     val property: CssProperty?
@@ -20,8 +20,12 @@ internal data class CssCustomDeclaration(
 }
 
 /** 含 var() 的声明先保留原值，元素级联完成后再展开和校验。 */
-internal data class CssPendingValue(val name: String, val text: String, val basePath: String?)
-internal data class CssContextualValue(val name: String, val text: String, val basePath: String?)
+internal data class CssPendingValue(
+    val name: String, val text: String, val basePath: String?, val resourcePaths: EpubResourcePaths? = null,
+)
+internal data class CssContextualValue(
+    val name: String, val text: String, val basePath: String?, val resourcePaths: EpubResourcePaths? = null,
+)
 
 internal data class CssRawDeclaration(val name: String, val value: String, val important: Boolean)
 
@@ -44,6 +48,7 @@ internal fun parseCssDeclarations(
     source: String,
     checkCancellation: () -> Unit = {},
     basePath: String? = null,
+    resourcePaths: EpubResourcePaths? = null,
 ): List<CssParsedDeclaration> =
     rawCssDeclarations(source, checkCancellation).flatMap {
         checkCancellation()
@@ -52,17 +57,19 @@ internal fun parseCssDeclarations(
             nextCssVariable(it.value, 0, checkCancellation) >= 0 -> {
                 val resourceValue = it.name in setOf("background", "background-image", "border-image", "border-image-source", "list-style", "list-style-image")
                 val text = if (resourceValue) PENDING_URL.replace(it.value) { match ->
-                    parseBackgroundUrl(match.value, basePath)?.let { url ->
+                    parseBackgroundUrl(match.value, basePath, resourcePaths)?.let { url ->
                         "url(\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\")"
                     } ?: match.value
                 } else it.value
-                val pending = CssPendingValue(it.name, text, if (resourceValue) null else basePath)
-                expandDeclaration(it.name, "unset", it.important, basePath).map { declaration ->
+                // 字面 URL 已按声明来源恢复；变量展开后保留该键及变量引入 URL 的旧基准。
+                val pending = CssPendingValue(it.name, text, if (resourceValue) null else basePath,
+                    if (resourceValue) null else resourcePaths)
+                expandDeclaration(it.name, "unset", it.important, basePath, resourcePaths).map { declaration ->
                     checkCancellation()
                     declaration.copy(value = pending)
                 }
             }
-            else -> expandDeclaration(it.name, it.value, it.important, basePath)
+            else -> expandDeclaration(it.name, it.value, it.important, basePath, resourcePaths)
         }
         checkCancellation()
         expanded
@@ -77,12 +84,12 @@ internal fun CssDeclaration.resolveVariables(
     checkCancellation()
     val text = substituteCssVariables(pending.text, variables, checkCancellation)
     val resolved = text?.takeIf(String::isNotEmpty)?.let {
-        expandDeclaration(pending.name, it, important, pending.basePath).firstOrNull { value -> value.property == property }
+        expandDeclaration(pending.name, it, important, pending.basePath, pending.resourcePaths).firstOrNull { value -> value.property == property }
     }
     checkCancellation()
     // 无效的计算期赢家必须重置，不能让被覆盖的有效旧值重新胜出。
     val reset = if (resolved == null) {
-        expandDeclaration(pending.name, "unset", important, pending.basePath).firstOrNull { it.property == property }
+        expandDeclaration(pending.name, "unset", important, pending.basePath, pending.resourcePaths).firstOrNull { it.property == property }
     } else null
     return copy(value = resolved?.value ?: reset?.value ?: CssKeyword.Unset)
 }
@@ -123,11 +130,12 @@ private fun expandDeclaration(
     value: String,
     important: Boolean,
     basePath: String? = null,
+    resourcePaths: EpubResourcePaths? = null,
 ): List<CssDeclaration> {
-    val declarations = expandPlainDeclaration(name, value, important, basePath)
+    val declarations = expandPlainDeclaration(name, value, important, basePath, resourcePaths)
     if ("calc(" !in value.lowercase() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
     return declarations.map { declaration ->
-        if (declaration.property in CONTEXTUAL_LENGTHS) declaration.copy(value = CssContextualValue(name, value, basePath))
+        if (declaration.property in CONTEXTUAL_LENGTHS) declaration.copy(value = CssContextualValue(name, value, basePath, resourcePaths))
         else declaration
     }
 }
@@ -140,13 +148,14 @@ private val CONTEXTUAL_UNIT = Regex("[0-9.](?:em|rem|ex)\\b", RegexOption.IGNORE
 internal fun CssDeclaration.resolveLengthContext(font: Float, checkCancellation: () -> Unit): CssDeclaration {
     val context = value as? CssContextualValue ?: return this
     val text = resolveCssLengthTokens(context.text, font, checkCancellation)
-    val resolved = expandPlainDeclaration(context.name, text, important, context.basePath)
+    val resolved = expandPlainDeclaration(context.name, text, important, context.basePath, context.resourcePaths)
         .firstOrNull { it.property == property }
     return copy(value = resolved?.value ?: CssKeyword.Initial)
 }
 
 private fun expandPlainDeclaration(
     name: String, value: String, important: Boolean, basePath: String? = null,
+    resourcePaths: EpubResourcePaths? = null,
 ): List<CssDeclaration> {
     val lower = value.lowercase()
     val keyword = GLOBAL_KEYWORDS[lower]
@@ -221,7 +230,7 @@ private fun expandPlainDeclaration(
             }
             return listOf(CssDeclaration(longhand, parsed, important))
         }
-        val parsed = keyword ?: parseLonghand(longhand, value, lower, basePath) ?: return emptyList()
+        val parsed = keyword ?: parseLonghand(longhand, value, lower, basePath, resourcePaths) ?: return emptyList()
         return listOf(CssDeclaration(longhand, parsed, important))
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
@@ -260,7 +269,7 @@ private fun expandPlainDeclaration(
     }
     if (name == "list-style") {
         if (keyword != null) return listOf(ListStyleType, ListStylePosition, ListStyleImage).map { CssDeclaration(it, keyword, important) }
-        return parseListStyle(value, basePath)?.map { (property, parsed) -> CssDeclaration(property, parsed, important) }.orEmpty()
+        return parseListStyle(value, basePath, resourcePaths)?.map { (property, parsed) -> CssDeclaration(property, parsed, important) }.orEmpty()
     }
     if (name == "columns") {
         if (keyword != null) {
@@ -312,7 +321,7 @@ private fun expandPlainDeclaration(
     }
     val values = if (keyword != null) List(properties.size) { keyword } else when (name) {
         "font" -> parseFont(value) ?: return emptyList()
-        "background" -> parseBackground(value, basePath)?.let {
+        "background" -> parseBackground(value, basePath, resourcePaths)?.let {
             listOf(it.image, it.color, it.repeat, it.size, it.positionX, it.positionY)
         } ?: return emptyList()
         "text-decoration" -> parseTextDecoration(lower) ?: return emptyList()
@@ -327,6 +336,7 @@ private fun parseLonghand(
     value: String,
     lower: String,
     basePath: String? = null,
+    resourcePaths: EpubResourcePaths? = null,
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
@@ -339,7 +349,7 @@ private fun parseLonghand(
     BackdropFilter -> cssFilters(value)
     WebkitBackdropFilter -> cssFilters(value)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
-    BackgroundImage -> parseBackgroundImage(value, basePath)
+    BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
     BackgroundRepeat -> parseBackgroundRepeat(lower)
     BackgroundSize -> parseBackgroundSize(lower)
     BackgroundPositionX -> parseBackgroundPositionAxis(lower, horizontal = true)
@@ -400,7 +410,7 @@ private fun parseLonghand(
     EmptyCells -> cssEmptyCells(lower)
     ListStyleType -> cssListType(value) ?: CssKeyword.Inherit.takeIf { LIST_KEYWORD.matches(value) }
     ListStylePosition -> cssListPosition(lower)
-    ListStyleImage -> if (lower == "none") CssKeyword.None else parseBackgroundUrl(value, basePath)
+    ListStyleImage -> if (lower == "none") CssKeyword.None else parseBackgroundUrl(value, basePath, resourcePaths)
     RubyPosition -> cssRubyPosition(lower)
     RubyAlign -> cssRubyAlign(lower)
     BreakBefore -> parseBreak(lower)
@@ -423,7 +433,7 @@ private fun parseLonghand(
         else -> cssContent(value)
     }
     CounterReset, CounterIncrement -> CssCounterDeclaration(value)
-    BorderImage -> if (lower == "none") CssKeyword.None else cssBorderImage(value, basePath)
+    BorderImage -> if (lower == "none") CssKeyword.None else cssBorderImage(value, basePath, resourcePaths)
     in BorderTopWidth..BorderInlineEndColor -> parseBorderLonghand(property, lower)
     else -> parseBoxLength(property, lower)
 }
@@ -434,7 +444,7 @@ private fun parseSpacing(value: String): CssMeasure? = if (value == "normal") Cs
 private val LIST_KEYWORD = Regex("[-_a-zA-Z\\u0080-\\uffff][-\\w\\u0080-\\uffff]*")
 
 /** 先完整校验简写，再按冻结规则给缺省长属性补 disc/outside/none。 */
-private fun parseListStyle(value: String, basePath: String?): Map<CssProperty, Any>? {
+private fun parseListStyle(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): Map<CssProperty, Any>? {
     val result = mutableMapOf<CssProperty, Any>()
     var none = 0
     val words = value.cssWords()
@@ -443,7 +453,7 @@ private fun parseListStyle(value: String, basePath: String?): Map<CssProperty, A
         if (word.equals("none", ignoreCase = true)) { none++; continue }
         val type = cssListType(word)
         val position = cssListPosition(word)
-        val image = parseBackgroundUrl(word, basePath)
+        val image = parseBackgroundUrl(word, basePath, resourcePaths)
         val (key, parsed) = when {
             type != null -> ListStyleType to type
             position != null -> ListStylePosition to position
@@ -595,7 +605,7 @@ private data class ParsedBackground(
     val positionY: Any,
 )
 
-private fun parseBackground(value: String, basePath: String?): ParsedBackground? {
+private fun parseBackground(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): ParsedBackground? {
     val layers = value.cssSplit(",")
     if (layers.size != 1) return null
     val slash = layers[0].cssSplit("/")
@@ -617,7 +627,7 @@ private fun parseBackground(value: String, basePath: String?): ParsedBackground?
             }
             lowerWord.startsWith("url(") -> {
                 if (url != null || gradient != null) return null
-                url = parseBackgroundUrl(word, basePath) ?: return null
+                url = parseBackgroundUrl(word, basePath, resourcePaths) ?: return null
             }
             "gradient(" in lowerWord -> {
                 if (url != null || gradient != null) return null
@@ -671,32 +681,23 @@ private val GRADIENT_PATTERN = Regex(
 /** 渐变位置在声明解析期用 CSS 初始字号换算 em/rem，元素字号差异留作已知缺口。 */
 private const val GRADIENT_ROOT_FONT = 16f
 
-private fun parseBackgroundImage(value: String, basePath: String?): Any? {
+private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): Any? {
     val parts = value.cssSplit(",")
     if (parts.size != 1) return null
     val text = parts[0].cssTrim()
     if (text.lowercase() == "none") return CssKeyword.None
     parseGradient(text)?.let { return CssBackgroundImage(gradient = it) }
-    parseBackgroundUrl(text, basePath)?.let { return CssBackgroundImage(url = it) }
+    parseBackgroundUrl(text, basePath, resourcePaths)?.let { return CssBackgroundImage(url = it) }
     return null
 }
 
-private fun parseBackgroundUrl(value: String, basePath: String?): String? {
+private fun parseBackgroundUrl(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): String? {
     val match = Regex(
         """^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)$""",
         RegexOption.IGNORE_CASE,
     ).matchEntire(value.trim()) ?: return null
     val url = (1..3).map { match.groupValues[it] }.firstOrNull(String::isNotEmpty)?.trim()
-    return url?.takeIf { it.isNotEmpty() }?.let { absolutizeBackgroundUrl(it, basePath) }
-}
-
-private fun absolutizeBackgroundUrl(raw: String, basePath: String?): String {
-    val lower = raw.lowercase()
-    if (lower.startsWith("data:") || lower.startsWith("http://") || lower.startsWith("https://")) return raw
-    val base = basePath ?: return raw
-    val resolved = resolveEpubPath(base, raw) ?: return raw
-    // 资源入口还会解析一次 URL；重编码路径字面量，防止 %、#、? 再次改变文件名。
-    return "/" + resolved.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
+    return url?.takeIf { it.isNotEmpty() }?.let { cssImageUrl(it, basePath, resourcePaths) }
 }
 
 private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? = when (value) {
