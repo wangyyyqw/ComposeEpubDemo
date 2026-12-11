@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssBackgroundPosition
@@ -28,7 +27,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -130,20 +128,12 @@ private fun validBackgroundSize(size: Size): Boolean =
     size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f
 
 private fun DrawScope.drawBackgroundTiles(bitmap: ImageBitmap, tile: Size, start: Offset, count: IntSize) {
-    val dstSize = IntSize(tile.width.roundToInt().coerceAtLeast(1), tile.height.roundToInt().coerceAtLeast(1))
     for (row in 0 until count.height) {
         for (column in 0 until count.width) {
-            drawImage(
-                image = bitmap,
-                srcOffset = IntOffset.Zero,
-                srcSize = IntSize(bitmap.width, bitmap.height),
-                dstOffset = IntOffset(
-                    (start.x + column * tile.width).roundToInt(),
-                    (start.y + row * tile.height).roundToInt(),
-                ),
-                dstSize = dstSize,
-                filterQuality = FilterQuality.Medium,
-            )
+            withTransform({
+                translate(start.x + column * tile.width, start.y + row * tile.height)
+                scale(tile.width / bitmap.width, tile.height / bitmap.height, pivot = Offset.Zero)
+            }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
         }
     }
 }
