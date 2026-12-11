@@ -1,5 +1,6 @@
 package dev.composeepub.demo.epub
 
+import com.fleeksoft.ksoup.nodes.Attribute
 import com.fleeksoft.ksoup.nodes.DataNode
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
@@ -14,6 +15,7 @@ private const val MAX_DOM_NODES = 100_000
 private const val MAX_STYLE_BYTES = 2L * 1024 * 1024
 private const val MAX_CHAPTER_STYLE_BYTES = 8L * 1024 * 1024
 private const val MAX_CHAPTER_STYLESHEETS = 128
+private val EPUB_ATTRIBUTE_NAMED_ENTITY = Regex("&([a-zA-Z][a-zA-Z0-9]+);")
 
 /** 多看扩展声明的书籍布局；该元数据本身不启用固定页绘制。 */
 enum class EpubLayoutType(val token: String) {
@@ -239,7 +241,7 @@ private fun Element.toEpubElement(
     }
     val rawAttributes = attributes().asList()
     checkCancellation()
-    val attributes = rawAttributes.associate { checkCancellation(); it.key to it.value }
+    val attributes = rawAttributes.associate { checkCancellation(); it.key to it.withEpubEntityFallback(sourceMarkup) }
     val rawChildren = childNodes()
     checkCancellation()
     val children = rawChildren.mapNotNull { node ->
@@ -254,6 +256,24 @@ private fun Element.toEpubElement(
     }
     checkCancellation()
     return EpubElement(tag, attributes, children)
+}
+
+private fun Attribute.withEpubEntityFallback(sourceMarkup: String?): String {
+    val parsedValue = value
+    val range = sourceRange().valueRange()
+    if (sourceMarkup == null || !range.isTracked()) return parsedValue
+    val start = range.startPos()
+    val end = range.endPos()
+    if (start <= 0 || end >= sourceMarkup.length || start >= end) return parsedValue
+    val quote = sourceMarkup[start - 1]
+    if ((quote != '\'' && quote != '"') || sourceMarkup[end] != quote) return parsedValue
+    val rawValue = sourceMarkup.substring(start, end)
+    val rewritten = rawValue.replace(EPUB_ATTRIBUTE_NAMED_ENTITY) { match ->
+        if (Entities.isNamedEntity(match.groupValues[1])) match.value else " "
+    }
+    // 沿用属性上下文的解码规则；只改原始未知引用，避免二次解码 &amp;fooBar;。
+    if (rewritten == rawValue || Entities.unescape(rawValue, true) != parsedValue) return parsedValue
+    return Entities.unescape(rewritten, true)
 }
 
 private fun String.withEpubEntityFallback(node: TextNode, sourceMarkup: String?): String {

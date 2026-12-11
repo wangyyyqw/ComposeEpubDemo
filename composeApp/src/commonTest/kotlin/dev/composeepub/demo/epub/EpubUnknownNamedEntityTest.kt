@@ -11,13 +11,14 @@ import kotlin.test.assertNull
 
 class EpubUnknownNamedEntityTest {
     @Test
-    fun replacesOnlyUnknownNamedTextEntitiesWithoutTouchingCdataOrAttributes() {
-        val markup = """<html><body><p id="p" data-value="&fooBar;">KNOWN&nbsp;ENTITY|UNKNOWN&fooBar;ENTITY|TAIL|ESCAPED&amp;fooBar;|BAD&foo-bar;|SHORT&a;<![CDATA[|CDATA&fooBar;]]></p></body></html>"""
+    fun replacesUnknownNamedEntitiesWithoutTouchingCdataOrEscapedAmpersands() {
+        val markup = """<html><body><p id="p" data-value="&fooBar;" data-escaped="&amp;fooBar;">KNOWN&nbsp;ENTITY|UNKNOWN&fooBar;ENTITY|TAIL|ESCAPED&amp;fooBar;|BAD&foo-bar;|SHORT&a;<![CDATA[|CDATA&fooBar;]]></p></body></html>"""
         withEpubBook(unknownEntityEntries(markup)) { book ->
             val chapter = book.loadChapter(0)
             val paragraph = chapter.root.paragraph()
             val expected = "KNOWN\u00a0ENTITY|UNKNOWN ENTITY|TAIL|ESCAPED&fooBar;|BAD&foo-bar;|SHORT&a;|CDATA&fooBar;"
-            assertEquals("&fooBar;", paragraph.attributes["data-value"])
+            assertEquals(" ", paragraph.attributes["data-value"])
+            assertEquals("&fooBar;", paragraph.attributes["data-escaped"])
             assertEquals(expected, paragraph.children.filterIsInstance<EpubText>().joinToString("") { it.text })
             assertEquals(expected, ChapterTextCoordinates(chapter, styleChapter(chapter)).text)
         }
