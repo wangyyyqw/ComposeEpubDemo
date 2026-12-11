@@ -846,10 +846,75 @@ internal class PageComposer(
             placeLine(measured, borderLeft + insetLeft, lineTop, 0f, groupId)
             lineTop += measured.box.height
         }
+        float.blockPage?.let { page ->
+            placeFloatPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
+        }
         addBorder(style.readerBorder(borderRect)?.copy(paintGroupId = groupId))
         floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.hasFloats = true
         publishStable()
+    }
+
+    /** 单页子块复用正式分页产物；只平移几何和绘制身份，不重建文字或来源。 */
+    private fun placeFloatPage(page: ReaderPage, origin: Offset, parentGroup: Int?) {
+        val groupIds = page.paintGroups.associate { it.id to nextPaintGroupId++ }
+        val lastOrder = (page.lines.map { it.paintOrder } + page.tableLines.map { it.paintOrder } +
+            page.textSlices.map { it.paintOrder } + page.images.map { it.paintOrder } +
+            page.backgrounds.map { it.paintOrder } + page.borders.map { it.paintOrder } +
+            page.paintGroups.map { it.order }).maxOrNull() ?: 0
+        val firstOrder = draft.nextOrder()
+        // 注音使用宿主行 order + 1；保留原整数间隔，不能把已用 order 压缩排序。
+        repeat(lastOrder + 1) { draft.nextOrder() }
+        val groupFor: (Int?) -> Int? = { id -> id?.let(groupIds::getValue) ?: parentGroup }
+        val orderFor: (Int) -> Int = { firstOrder + it }
+        for (group in page.paintGroups) {
+            checkCancellation()
+            draft.floatPaintGroups += group.copy(
+                id = groupIds.getValue(group.id), parentId = groupFor(group.parentId), order = orderFor(group.order),
+                borderBox = group.borderBox.translate(origin), contentClip = group.contentClip?.translate(origin),
+                scrollRect = group.scrollRect?.translate(origin),
+            )
+        }
+        placeFloatPageText(page, origin, groupFor, orderFor)
+        placeFloatPageDecoration(page, origin, groupFor, orderFor)
+        draft.sourceText.append(page.sourceText)
+        draft.recordAnchors(page.firstCfi, page.endCfi)
+        offset = page.endOffset
+    }
+
+    private fun placeFloatPageText(page: ReaderPage, origin: Offset,
+        groupFor: (Int?) -> Int?, orderFor: (Int) -> Int) {
+        fun ReaderLine.placed(): ReaderLine = translated(origin).copy(
+            paintGroupId = groupFor(paintGroupId), paintOrder = orderFor(paintOrder),
+        )
+        val lineBase = draft.lines.size
+        draft.lines += page.lines.map { it.placed() }
+        draft.tableLines += page.tableLines.map { it.placed() }
+        draft.slices += page.textSlices.map { slice ->
+            slice.copy(origin = slice.origin + origin, top = slice.top + origin.y, bottom = slice.bottom + origin.y,
+                paintGroupId = groupFor(slice.paintGroupId), paintOrder = orderFor(slice.paintOrder),
+                tableSources = slice.tableSources.map { it.placed() })
+        }
+        draft.rubies += page.rubies.map { it.copy(origin = it.origin + origin, lineIndex = it.lineIndex + lineBase) }
+        draft.inlineBoxes += page.inlineBoxes.map {
+            it.copy(rect = it.rect.translate(origin), paintGroupId = groupFor(it.paintGroupId))
+        }
+    }
+
+    private fun placeFloatPageDecoration(page: ReaderPage, origin: Offset,
+        groupFor: (Int?) -> Int?, orderFor: (Int) -> Int) {
+        draft.images += page.images.map {
+            it.copy(rect = it.rect.translate(origin), drawRect = it.drawRect?.translate(origin),
+                paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
+        }
+        draft.tableBackgrounds += page.backgrounds.map {
+            it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
+                paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
+        }
+        draft.tableBorders += page.borders.map {
+            it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
+                paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
+        }
     }
 
     private fun floatPaintGroup(style: CssStyle, rect: Rect): Int? {

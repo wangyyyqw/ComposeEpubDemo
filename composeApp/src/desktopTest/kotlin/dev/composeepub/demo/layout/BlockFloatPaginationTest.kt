@@ -1,0 +1,192 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.DocumentRange
+import dev.composeepub.demo.position.boundsForDocumentRange
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** 冻结正式 EPUB 已确认：块子段保留独立来源，共用一个浮动占位。 */
+class BlockFloatPaginationTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val bodyText = "BODYWRAPCONTENTABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(5)
+    private val baseCss = "html,body,p,div {margin:0;padding:0} " +
+        "body {font-family:monospace;font-size:16px;line-height:20px;text-align:left} p {text-indent:0} "
+
+    @Test
+    fun `普通块子段作为同一浮动绕排且保留独立样式来源和CFI`() {
+        val first = "ONE TWO"
+        val second = "THREE FOUR"
+        val body = "<div class='float'><p id='one'>$first</p><p id='two'>$second</p></div><p>$bodyText</p>"
+        val css = ".float {float:left;width:96px;margin-right:8px} " +
+            "#one {line-height:22px;margin-bottom:7px;color:red} #two {line-height:26px;color:blue}"
+        render(body, css) { chapter, pages ->
+            val page = pages.single()
+            val floating = page.lines.filter { it.firstOffset < first.length + second.length }
+            val firstLines = floating.filter { it.textLayout.layoutInput.text.text == first }
+            val secondLines = floating.filter { it.textLayout.layoutInput.text.text == second }
+            assertTrue(firstLines.isNotEmpty() && secondLines.isNotEmpty())
+            assertTrue(firstLines.all { it.rect.height == 22f })
+            assertTrue(secondLines.all { it.rect.height == 26f })
+            assertEquals(firstLines.last().rect.bottom + 7f, secondLines.first().rect.top, .01f)
+            assertTrue(firstLines.all { line -> line.textLayout.layoutInput.text.spanStyles.any { it.item.color == Color.Red } })
+            assertTrue(secondLines.all { line -> line.textLayout.layoutInput.text.spanStyles.any { it.item.color == Color.Blue } })
+            assertWrapped(page, floating, first.length + second.length, 104f)
+            assertSources(chapter, pages, first + second + bodyText)
+            val firstPaths = firstLines.flatMap { it.sourceRuns }.map { it.domPath }.toSet()
+            val secondPaths = secondLines.flatMap { it.sourceRuns }.map { it.domPath }.toSet()
+            assertTrue(firstPaths.isNotEmpty() && secondPaths.isNotEmpty())
+            assertTrue(firstPaths.intersect(secondPaths).isEmpty())
+            val index = ChapterCfiIndex(chapter)
+            val start = assertNotNull(index.resolve(assertNotNull(secondLines.first().firstCfi)))
+            val end = assertNotNull(index.resolve(assertNotNull(secondLines.last().endCfi), preferPrevious = true))
+            val range = DocumentRange(start, end)
+            val rangeCfi = assertNotNull(index.rangeAt(start, end))
+            assertEquals(range, index.resolveRange(rangeCfi))
+            assertTrue(page.boundsForDocumentRange(range).isNotEmpty())
+            assertEquals(0, ChapterPageIndex(chapter, pages).pageForCfi(rangeCfi))
+            val hit = assertNotNull(page.hitTest(secondLines.first().rect.center, index))
+            assertTrue(assertNotNull(index.resolve(assertNotNull(hit.cfi))).sourcePath in secondPaths)
+        }
+    }
+
+    @Test
+    fun `块浮动子页平移图片注音绘制组和装饰并保持绘制顺序`() {
+        val first = "ONE TWO"
+        val second = "THREE FOUR"
+        val floatSource = first + '\uFFFC' + second
+        val body = "<div class='float'><p id='one'><ruby>ONE<rt>注</rt></ruby> TWO" +
+            "<img src='dot.png'/></p><p id='two'>$second</p></div><p>$bodyText</p>"
+        val css = ".float {float:right;width:120px;margin-left:8px;padding:3px;border:2px solid black;" +
+            "background:red;opacity:.5} #one {background:blue;border:1px solid black;opacity:.6;" +
+            "clip-path:inset(0);transform:translateX(1px)} #two {background:yellow;border:1px solid black} " +
+            "img {width:8px;height:8px} rt {font-size:8px}"
+        render(body, css, image = ImageBitmap(8, 8)) { chapter, pages ->
+            val page = pages.single()
+            val outer = page.backgrounds.single { it.color == Color.Red }
+            val blue = page.backgrounds.single { it.color == Color.Blue }
+            val yellow = page.backgrounds.single { it.color == Color.Yellow }
+            assertEquals(190f, outer.rect.left, .01f)
+            assertTrue(blue.rect.left >= outer.rect.left + 5f)
+            assertTrue(yellow.rect.top >= blue.rect.bottom)
+            val parent = page.paintGroups.single { it.opacity == .5f }
+            val child = page.paintGroups.single { it.opacity == .6f }
+            assertEquals(parent.id, child.parentId)
+            assertEquals(child.id, blue.paintGroupId)
+            assertEquals(parent.id, yellow.paintGroupId)
+            assertNotNull(child.clipPath)
+            assertTrue(child.transforms.isNotEmpty())
+            assertEquals(blue.rect, child.borderBox)
+            assertTrue(page.borders.any { it.rect == blue.rect && it.paintGroupId == child.id })
+            assertTrue(page.borders.any { it.rect == yellow.rect && it.paintGroupId == parent.id })
+            val floatLines = page.lines.filter { it.firstOffset < floatSource.length }
+            val firstLine = floatLines.first()
+            val following = page.lines.filter { it.firstOffset >= floatSource.length }
+            assertTrue(outer.paintOrder < child.order)
+            assertTrue(child.order <= blue.paintOrder)
+            assertTrue(blue.paintOrder <= firstLine.paintOrder)
+            assertTrue(page.textSlices.any { it.paintGroupId == child.id && it.origin.x >= blue.rect.left })
+            assertTrue(page.images.any { it.rect.left >= blue.rect.left && it.paintGroupId == child.id })
+            assertTrue(floatLines.all { it.paintOrder < following.first().paintOrder })
+            assertTrue(page.images.all { it.paintOrder < following.first().paintOrder })
+            assertTrue(page.borders.all { it.paintOrder < following.first().paintOrder })
+            val ruby = page.rubies.single()
+            assertTrue(ruby.origin.x >= blue.rect.left)
+            assertTrue(page.lines[ruby.lineIndex].firstOffset < first.length)
+            assertTrue(following.takeWhile { it.rect.top < outer.rect.bottom }
+                .all { it.rect.right <= outer.rect.left - 8f + .5f })
+            assertSources(chapter, pages, floatSource + bodyText)
+        }
+    }
+
+    @Test
+    fun `仅修改子段为inline时仍沿既有文字浮动路径绕排`() {
+        val first = "ONE TWO "
+        val second = "THREE FOUR"
+        val body = "<div class='float'><p>$first</p><p>$second</p></div><p>$bodyText</p>"
+        render(body, ".float {float:left;width:96px;margin-right:8px} .float p {display:inline}") { chapter, pages ->
+            val page = pages.single()
+            val floating = page.lines.filter { it.firstOffset < first.length + second.length }
+            assertTrue(floating.all { it.textLayout.layoutInput.text.text == first + second })
+            assertWrapped(page, floating, first.length + second.length, 104f)
+            assertSources(chapter, pages, first + second + bodyText)
+        }
+    }
+
+    @Test
+    fun `过高块浮动保持普通块流回退且来源连续`() {
+        val first = "ONE TWO ".repeat(19) + "ONE TWO"
+        val second = "TAIL"
+        val body = "<div class='float'><p>$first</p><p>$second</p></div><p>$bodyText</p>"
+        render(body, ".float {float:left;width:96px;margin-right:8px}", height = 100) { chapter, pages ->
+            assertTrue(pages.size > 1)
+            val following = pages.flatMap { it.lines }.filter { it.firstOffset >= first.length + second.length }
+            assertTrue(following.isNotEmpty())
+            assertTrue(following.all { it.rect.left < .5f })
+            assertSources(chapter, pages, first + second + bodyText)
+        }
+    }
+
+    @Test
+    fun `分页指令和无显式宽度的块子树仍走普通流`() {
+        for (css in listOf(".float {float:left}",
+            ".float {float:left;width:96px} .float p {break-before:page}")) {
+            render("<div class='float'><p>ONE</p><p>TWO</p></div><p>$bodyText</p>", css) { chapter, pages ->
+                val following = pages.flatMap { it.lines }.filter { it.firstOffset >= 6 }
+                assertTrue(following.isNotEmpty())
+                assertTrue(following.all { it.rect.left < .5f })
+                assertSources(chapter, pages, "ONETWO$bodyText")
+            }
+        }
+    }
+
+    private fun assertWrapped(page: ReaderPage, floating: List<ReaderLine>, sourceEnd: Int, left: Float) {
+        val following = page.lines.filter { it.firstOffset >= sourceEnd }
+        val bottom = floating.maxOf { it.rect.bottom }
+        assertEquals(0f, following.first().rect.top, .01f)
+        assertEquals(left, following.first().rect.left, .01f)
+        assertTrue(following.filter { it.rect.top < bottom - .5f }.all { it.rect.left >= left - .5f })
+        assertTrue(following.any { it.rect.top >= bottom - .5f && it.rect.left < .5f })
+    }
+
+    private fun assertSources(chapter: EpubChapter, pages: List<ReaderPage>, text: String) {
+        assertEquals(text, pages.joinToString("") { it.sourceText })
+        val index = ChapterCfiIndex(chapter)
+        var offset = 0
+        for (page in pages) {
+            assertEquals(offset, page.firstOffset)
+            assertEquals(page.endOffset - page.firstOffset, page.sourceText.length)
+            offset = page.endOffset
+            for (line in page.lines) {
+                for (cfi in listOf(line.firstCfi, line.endCfi)) {
+                    val point = assertNotNull(index.resolve(assertNotNull(cfi)))
+                    assertEquals(cfi, index.pointAt(point.sourcePath, point.offset))
+                }
+            }
+        }
+        assertEquals(text.length, offset)
+    }
+
+    private fun render(body: String, css: String, height: Int = 500, image: ImageBitmap? = null,
+        verify: (EpubChapter, List<ReaderPage>) -> Unit) {
+        withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { book ->
+            val chapter = book.loadChapter(0)
+            verify(chapter, paginateChapterWithImageMetadata(chapter, styleChapter(chapter), 320, height, measurer,
+                trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageFor = { image }))
+        }
+    }
+}

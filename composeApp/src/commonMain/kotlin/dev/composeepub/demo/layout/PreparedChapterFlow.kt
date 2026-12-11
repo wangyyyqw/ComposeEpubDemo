@@ -120,6 +120,7 @@ internal class PreparedFloatBox(
     val paragraph: PreparedParagraph?,
     val containingBox: FlowBox,
     val contentSize: Size,
+    val blockPage: ReaderPage? = null,
 ) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.floatBox(this)
 }
@@ -402,9 +403,11 @@ internal class PreparedChapterFlow(
         emitContent(PreparedFloatImage(node, image, box, side))
     }
 
-    fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size) {
+    fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,
+        blockPage: ReaderPage? = null) {
         paragraph?.lines?.lastOrNull()?.let { offset = it.line.endOffset }
-        emitContent(PreparedFloatBox(node, paragraph, containingBox, contentSize))
+        blockPage?.let { offset = it.endOffset }
+        emitContent(PreparedFloatBox(node, paragraph, containingBox, contentSize, blockPage))
     }
 
     fun table(table: MeasuredTable, box: FlowBox) {
@@ -615,6 +618,7 @@ private class PreparedReferenceMeter {
     }
 
     private fun resources(event: PreparedEvent, delta: Int) {
+        if (event is PreparedFloatBox) event.blockPage?.resources(delta, ::layout, ::bitmap)
         if (event is PreparedGallery) {
             event.gallery.frames.forEach { frame ->
                 frame.pages.forEach { page -> page.resources(delta, ::layout, ::bitmap) }
@@ -682,7 +686,8 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
-    is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() }
+    is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() } +
+        (blockPage?.estimatedPreparedBytes() ?: 0L)
     is PreparedTable -> 512L + table.cells.sumOf { cell ->
         128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
     }

@@ -383,11 +383,15 @@ private class ChapterFlow(
                 } else viewportWidth.toFloat()
                 prepared.image(node, image, activeBox.content, layoutWidth)
             } else {
-                val flow = BlockContent(node, activeBox.content)
-                node.children.forEach { child -> flow.visit(child, node, null) }
-                flow.flush()
+                content(node, activeBox.content)
             }
         }
+    }
+
+    private fun content(node: StyledElement, box: FlowBox) {
+        val flow = BlockContent(node, box)
+        node.children.forEach { child -> flow.visit(child, node, null) }
+        flow.flush()
     }
 
     private fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
@@ -480,10 +484,11 @@ private class ChapterFlow(
         )
     }
 
-    /** 单页空盒与行内文字作为同一个浮动事件；复杂子树仍沿正式块流回退。 */
+    /** 行内路径保持原测量；普通块子树独立构流成单页，复杂子树仍走块流回退。 */
     private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
-        if (!parent.allowsTextFloat || !node.supportsBasicTextFloat() || !node.hasOnlyTextFloatInlines(checkCancellation)) return false
+        if (!parent.allowsTextFloat || !node.supportsBasicTextFloat()) return false
+        if (!node.hasOnlyTextFloatInlines(checkCancellation)) return prepareBlockFloat(node, parent)
 
         val blockBackground = readerPaintBackground(
             parent.paintBackground,
@@ -522,6 +527,56 @@ private class ChapterFlow(
         }
         prepared.floatBox(node, measured, parent, Size(contentWidth, contentHeight))
         return true
+    }
+
+    private fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
+        val style = node.style
+        if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
+            style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
+            node.children.none { it is StyledElement && it.style.display == CssDisplay.Block } ||
+            style.width?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
+        ) return false
+        val margins = listOf(style.margin.top, style.margin.right, style.margin.bottom, style.margin.left)
+            .map { it.resolve(parent.width) }
+        if (margins.any { it < 0f }) return false
+        val contentWidth = style.resolveBoxWidth(parent.width)
+        val box = BlockBox(node, parent.copy(left = 0f), null, false, contentWidth)
+        if (contentWidth <= 0f || margins[1] + margins[3] + box.borderWidth > parent.width + .01f ||
+            !node.hasOrdinaryFloatBlocks(contentWidth, checkCancellation)
+        ) return false
+        val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f, allowsTextFloat = false)
+        val page = measureFloatBlocks(node, localBox) ?: return false
+        val contentHeight = style.resolveBoxHeight(parent.width, page.flowExtent, parent.definiteHeight)
+        val outerHeight = margins[0] + box.insetTop + contentHeight + box.insetBottom + margins[2]
+        if (contentHeight + .01f < page.flowExtent || outerHeight > viewportHeight + .01f) return false
+        prepared.floatBox(node, null, parent, Size(contentWidth, contentHeight), page)
+        return true
+    }
+
+    private fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
+        val pages = PageComposer(
+            chapter, viewportWidth, viewportHeight, cfi, false,
+            checkCancellation = checkCancellation, initialOffset = prepared.offset,
+            backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
+            preservePageStartMargin = true, layoutContract = layoutContract,
+        )
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
+        try {
+            ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
+                viewportWidth, viewportHeight, false, textDecorationLines, layoutContract)
+                .content(node, box)
+            flow.finish()
+            val extent = pages.flowExtentForCurrentPage
+            val page = pages.finish().singleOrNull() ?: return null
+            if (extent > viewportHeight + .01f || page.galleries.isNotEmpty() || page.tableFlowLines.isNotEmpty()) return null
+            // 缩高溢出或负定位不在单页普通块合同内，继续使用原回退。
+            if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
+                page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
+            ) return null
+            return page
+        } finally {
+            flow.clear()
+        }
     }
 
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox,
@@ -841,6 +896,27 @@ private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit)
                 listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
                 !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&
                 child.hasOnlyTextFloatInlines(checkCancellation)
+        }
+    }
+}
+
+/** 只开放普通横排块与其行内后代；特殊轴、嵌套浮动和分页指令保留原回退。 */
+private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation: () -> Unit): Boolean = children.all { child ->
+    checkCancellation()
+    when (child) {
+        is StyledText -> child.sourcePath != null
+        is StyledElement -> {
+            val css = child.style
+            css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
+                css.display in setOf(CssDisplay.Block, CssDisplay.Inline) && css.float == CssFloat.None &&
+                css.clear == CssClear.None && css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
+                css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
+                css.columnCount == null && css.columnWidth == null && css.initialLetterLines == null &&
+                !css.breakBefore && !css.breakAfter && !css.breakInsideAvoid && !css.breakAfterAvoid &&
+                child.tag !in setOf("ul", "ol", "li", "figure") && !child.isDuokanGallery() &&
+                listOf(css.margin.top, css.margin.right, css.margin.bottom, css.margin.left).all { it.resolve(width) >= 0f } &&
+                child.hasOrdinaryFloatBlocks(if (css.display == CssDisplay.Block) css.resolveBoxWidth(width) else width,
+                    checkCancellation)
         }
     }
 }
