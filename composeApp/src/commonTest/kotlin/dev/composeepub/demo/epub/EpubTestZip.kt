@@ -27,6 +27,20 @@ internal fun withEpubBook(
     }
 }
 
+internal fun withEpubArchiveFile(
+    entries: Map<String, ByteArray>,
+    test: (okio.Path) -> Unit,
+) {
+    val system = FileSystem.SYSTEM
+    val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "compose-epub-${Random.nextLong()}.epub"
+    system.write(file, mustCreate = true) { writeAll(createZip(entries, corruptDeflate = null)) }
+    try {
+        test(file)
+    } finally {
+        system.delete(file)
+    }
+}
+
 private fun createZip(entries: Map<String, ByteArray>, corruptDeflate: String?): Buffer {
     val zip = Buffer()
     val directory = Buffer()

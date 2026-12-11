@@ -11,6 +11,7 @@ private const val CONTAINER_PATH = "META-INF/container.xml"
 private const val NCX_TYPE = "application/x-dtbncx+xml"
 private const val SVG_TYPE = "image/svg+xml"
 private const val DUOKAN_EXTENSION_PATH = "META-INF/duokan-extension.xml"
+private val FALLBACK_OPF_CANDIDATES = listOf("OEBPS/content.opf", "OEBPS/package.opf", "content.opf")
 
 internal data class EpubSpineItem(
     val index: Int,
@@ -38,37 +39,95 @@ internal class EpubPackage(
 private class ManifestItem(
     val href: String,
     val path: String?,
+    val opfDirectory: String,
     val mediaType: String,
     val fallbackId: String,
     val isNavigation: Boolean,
     val isCover: Boolean,
 )
 
-internal fun readEpubPackage(zip: FileSystem): EpubPackage {
-    val container = zip.readEpubXml(CONTAINER_PATH)
+/** [archiveEntryNames] 保留 ZIP 中央目录声明顺序，供容器缺失时选择首个 OPF。 */
+internal fun readEpubPackage(
+    zip: FileSystem,
+    archiveEntryNames: List<String> = emptyList(),
+): EpubPackage {
+    val container = zip.readEpubXml(CONTAINER_PATH, requireClosedTree = true)
     val rootfiles = container?.childNamed("container")?.childNamed("rootfiles")
         ?.children()?.filter { it.localName() == "rootfile" }.orEmpty()
-    val declared = rootfiles.sortedBy { it.attr("media-type") != "application/oebps-package+xml" }
-        .mapNotNull { resolveEpubPath("", it.attr("full-path")) }
-    for (path in declared.distinct()) {
-        parsePackage(zip, path)?.let { return it }
+    val declaredPath = rootfiles.firstOrNull()?.attr("full-path")?.trim()?.takeIf(String::isNotEmpty)
+    if (declaredPath != null) {
+        val declared = resolveEpubPath("", declaredPath)
+            ?: return fallbackPackage(zip)
+            ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
+        if (!zip.hasExactEpubEntry(declared)) {
+            return fallbackPackage(zip)
+                ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
+        }
+        return parsePackage(zip, declared)
+            ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$declared")
     }
 
-    val candidates = zip.listRecursively("/".toPath())
-        .map { it.toString().removePrefix("/") }
-        .filter { it.endsWith(".opf", ignoreCase = true) && it !in declared }
-    for (path in candidates) {
-        parsePackage(zip, path)?.let { return it }
+    val candidates = archiveEntryNames.ifEmpty {
+        zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
     }
-    throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
+    val opfPath = FALLBACK_OPF_CANDIDATES.firstOrNull { it in candidates }
+        ?: candidates.firstOrNull { path ->
+            path.endsWith(".opf", ignoreCase = true) && !path.startsWith("META-INF/", ignoreCase = true)
+        }
+    if (opfPath != null) {
+        return parsePackage(zip, opfPath)
+            ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$opfPath")
+    }
+    return fallbackPackage(zip)
+        ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
 }
 
+private fun scanArchiveChapters(zip: FileSystem): List<EpubSpineItem> =
+    zip.listRecursively("/".toPath())
+        .map { it.toString().removePrefix("/") }
+        .filter { path ->
+            !path.startsWith("META-INF/", ignoreCase = true) &&
+                path.substringAfterLast('.').lowercase() in fallbackChapterExtensions &&
+                zip.metadataOrNull("/$path".toPath())?.isRegularFile == true
+        }
+        .sorted()
+        .mapIndexed { index, path -> EpubSpineItem(index, path, "application/xhtml+xml") }
+        .toList()
+
+private fun fallbackPackage(zip: FileSystem): EpubPackage? {
+    val chapters = scanArchiveChapters(zip)
+    if (chapters.isEmpty()) return null
+
+    val targets = EpubDocumentTargets(chapters)
+    return EpubPackage(
+        title = "",
+        spine = chapters,
+        navigation = readEpubNavigation(zip, null, emptyList(), chapters, targets),
+        documentTargets = targets,
+        fonts = readEpubFonts(zip, emptyList(), null),
+        documents = chapters,
+        author = "",
+        coverPath = null,
+        progressIndex = BookProgressIndex.fromUncompressedSizes(
+            chapters.map { zip.findEpubEntry(it.path)?.second?.size },
+            emptySet(),
+        ),
+        layoutExtension = readEpubLayoutExtension(zip),
+    )
+}
+
+private fun FileSystem.hasExactEpubEntry(path: String): Boolean =
+    metadataOrNull("/$path".toPath())?.isRegularFile == true
+
 private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
-    val opf = zip.readEpubXml(path)?.childNamed("package") ?: return null
+    val opf = zip.readEpubXml(path, requireClosedTree = true)?.childNamed("package") ?: return null
     val manifest = readManifest(opf, path)
     val spineElement = opf.childNamed("spine")
     val spine = readSpine(zip, manifest, spineElement).ifEmpty {
         readManifestChapters(zip, manifest.values)
+    }.ifEmpty {
+        // 冻结 importer.dart 的第二级恢复保留 OPF 元数据，按文件名扫描整包正文。
+        scanArchiveChapters(zip)
     }
     if (spine.isEmpty()) return null
 
@@ -96,7 +155,17 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
             it.isNavigation && (it.path == spine[index].declaredPath || it.path == spine[index].path)
         }
     }
-    val progress = BookProgressIndex.fromUncompressedSizes(spine.map { zip.findEpubEntry(it.path)?.second?.size }, excluded)
+    val progress = BookProgressIndex.fromUncompressedSizes(
+        spine.mapIndexed { index, item ->
+            val entry = zip.findEpubEntry(item.path)
+            if (entry == null) {
+                // 缺失章节须排除，避免全零权重降级时被恢复为可读章。
+                excluded.add(index)
+                0L
+            } else entry.second.size
+        },
+        excluded,
+    )
     return EpubPackage(bookMetadata.title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension)
 }
@@ -289,6 +358,7 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
         put(id, ManifestItem(
             href = href.orEmpty(),
             path = href?.let { resolveEpubPath(path, it) },
+            opfDirectory = path.substringBeforeLast('/', ""),
             mediaType = item.attr("media-type").substringBefore(';').trim().lowercase(),
             fallbackId = item.attr("fallback").trim(),
             isNavigation = item.hasToken("properties", "nav"),
@@ -317,18 +387,19 @@ private fun readSpine(
     if (spine == null) return emptyList()
 
     val spineStep = (spine.elementSiblingIndex() + 1) * 2
-    var spineIndex = 0
     return buildList {
+        var spineIndex = 0
         for ((elementIndex, ref) in spine.children().withIndex()) {
             if (ref.localName() != "itemref") continue
-            val index = spineIndex++
             val idref = ref.attr("idref").trim()
-            val (item, entry) = findChapter(zip, manifest, idref) ?: continue
+            val declaredItem = manifest[idref] ?: continue
+            val (item, entry) = findChapter(zip, manifest, idref)
+                ?: (declaredItem to (declaredItem.path ?: continue))
             val refStep = (elementIndex + 1) * 2
             val cfiPath = "/$spineStep/$refStep[${escapeCfiAssertion(idref)}]"
             val linear = !ref.attr("linear").trim().equals("no", ignoreCase = true)
             val properties = EpubSpineProperties(readSpineProperties(ref.attr("properties")))
-            add(EpubSpineItem(index, entry, item.mediaType, cfiPath, linear, manifest[idref]?.path ?: entry, properties))
+            add(EpubSpineItem(spineIndex++, entry, item.mediaType, cfiPath, linear, declaredItem.path ?: entry, properties))
         }
     }
 }
@@ -373,13 +444,26 @@ private fun ManifestItem.readableChapterPath(zip: FileSystem): String? {
                 return it.first.toString().removePrefix("/")
             }
         }
-        zip.findEpubEntry(entry)?.first?.toString()?.removePrefix("/")
+        zip.findEpubEntryByName(entry.substringAfterLast('/'), opfDirectory)
+            ?.first?.toString()?.removePrefix("/")
     } catch (_: IOException) {
         null
     }
 }
 
+private fun FileSystem.findEpubEntryByName(name: String, preferredDirectory: String): Pair<okio.Path, okio.FileMetadata>? {
+    val matches = listRecursively("/".toPath())
+        .filter { it.name == name }
+        .mapNotNull { entry -> metadataOrNull(entry)?.takeIf { it.isRegularFile }?.let { entry to it } }
+        .toList()
+    val sameDirectory = matches.filter { (entry, _) ->
+        preferredDirectory.isEmpty() || entry.parent?.toString()?.removePrefix("/") == preferredDirectory
+    }
+    return sameDirectory.singleOrNull() ?: if (sameDirectory.isEmpty()) matches.singleOrNull() else null
+}
+
 private val chapterExtensions = setOf("xhtml", "html", "htm", "svg")
+private val fallbackChapterExtensions = setOf("xhtml", "html", "htm")
 
 internal fun Element.localName(): String = normalName().substringAfterLast(':')
 

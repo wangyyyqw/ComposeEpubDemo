@@ -17,7 +17,7 @@ class EpubBookTest {
         assertEquals(listOf("OPS/Text/次 章.xhtml", "OPS/Text/首章.xhtml"), book.chapters.map { it.path })
         assertEquals(listOf("次章目录", "首章目录"), book.chapters.map { it.title })
         val chapter = book.loadChapter(0)
-        assertEquals(1, chapter.spineIndex)
+        assertEquals(0, chapter.spineIndex)
         assertEquals("/8/6[second^]]", chapter.packageCfiPath)
         assertEquals("html", chapter.root.tag)
         assertEquals("zh", chapter.root.attributes["xml:lang"])
@@ -212,7 +212,7 @@ private val cover = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"
 
 private fun epub2Entries(): Map<String, ByteArray> = mapOf(
     "mimetype" to "application/epub+zip",
-    "META-INF/container.xml" to container("missing.opf"),
+    "META-INF/container.xml" to container("OPS/book.opf"),
     "OPS/book.opf" to """
         <opf:package xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
           <opf:metadata><dc:title>旧版目录</dc:title></opf:metadata>

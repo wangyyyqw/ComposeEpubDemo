@@ -1,6 +1,10 @@
 package dev.composeepub.demo.library
 
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.ReaderPageHint
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -93,6 +97,64 @@ class LibraryStoreTest {
         assertEquals(listOf(b, a.copy(cfi = cfi)), restarted.books())
         assertContentEquals(cover, restarted.cover(a))
         assertTrue(FileSystem.SYSTEM.exists(first))
+    }
+
+    @Test
+    fun `无效rootfile恢复书籍的空元数据原文和阅读位置在重启后保留`() = withDirectory { root ->
+        val source = root / "recovered.epub"
+        val text = "阶段56回退正文"
+        val entries = mapOf(
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='../../outside.opf'/></rootfiles></container>",
+            "OEBPS/content.opf" to "<package><metadata><title>不能采用的元数据</title></metadata></package>",
+            "Text/chapter.xhtml" to "<html><head/><body><p>$text</p></body></html>",
+        )
+        ZipOutputStream(java.io.File(source.toString()).outputStream()).use { zip ->
+            for ((name, value) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(value.encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+        val directory = root / "library"
+        val store = LibraryStore(directory, now = { 100 })
+        val entry = store.importBook(source)
+        assertEquals("", entry.title)
+        assertEquals("", entry.author)
+        val cfi = "epubcfi(/6/2!/4/2/1:3)"
+        val hint = ReaderPageHint(0, entry.id)
+        store.saveProgress(entry.id, cfi, markRead = true, pageHint = hint)
+
+        val restarted = LibraryStore(directory)
+        val restored = restarted.books().single()
+        assertEquals(entry.copy(cfi = cfi, pageHint = hint, lastReadAt = 100), restored)
+        val book = EpubBook.open(restarted.bookPath(restored))
+        try {
+            assertEquals("", book.title)
+            assertEquals("", book.author)
+            val chapter = book.loadChapter(checkNotNull(book.chapterIndexForCfi(checkNotNull(restored.cfi))))
+            val body = chapter.root.children[1] as EpubElement
+            assertEquals(text, ((body.children.single() as EpubElement).children.single() as EpubText).text)
+            assertEquals(DocumentPoint(listOf(1, 0, 0), 3), ChapterCfiIndex(chapter).resolve(cfi))
+        } finally {
+            book.close()
+        }
+    }
+
+    @Test
+    fun `索引保留空白书名原值但缺少元数据节点仍拒绝载入`() = withDirectory { root ->
+        val directory = root / "library"
+        val entry = LibraryStore(directory).importBook(writeBook(root / "input.epub", "原书名", "作者"))
+        val index = directory / "index.xml"
+        val xml = FileSystem.SYSTEM.read(index) { readUtf8() }
+        FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace("<title>原书名</title>", "<title>  &#x9; </title>")) }
+        assertEquals("  \t ", LibraryStore(directory).books().single().title)
+        for (missing in listOf("<title>原书名</title>", "<author>作者</author>")) {
+            val damaged = xml.replace(missing, "")
+            FileSystem.SYSTEM.write(index) { writeUtf8(damaged) }
+            assertFailsWith<IOException> { LibraryStore(directory).books() }
+            assertEquals(damaged, FileSystem.SYSTEM.read(index) { readUtf8() })
+        }
+        assertTrue(FileSystem.SYSTEM.exists(LibraryStore(directory).bookPath(entry)))
     }
 
     @Test

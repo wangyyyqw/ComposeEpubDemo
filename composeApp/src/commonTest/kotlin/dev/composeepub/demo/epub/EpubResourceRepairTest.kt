@@ -96,8 +96,9 @@ class EpubResourceRepairTest {
     @Test
     fun `章节相对及包根均缺失时拒绝歧义文件名恢复`() {
         val chapters = mapOf("A/ch.xhtml" to "候选甲", "B/ch.xhtml" to "候选乙")
-        assertFailsWith<IOException> {
-            withEpubBook(candidateEntries("Missing/ch.xhtml", chapters)) { }
+        withEpubBook(candidateEntries("Missing/ch.xhtml", chapters)) { book ->
+            assertEquals(listOf("OPS/Missing/ch.xhtml"), book.chapters.map { it.path })
+            assertFailsWith<IOException> { book.loadChapter(0) }
         }
     }
 

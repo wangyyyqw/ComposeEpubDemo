@@ -153,7 +153,7 @@ class EpubBook private constructor(
         fun open(file: Path): EpubBook {
             val zip = openEpubArchive(file)
             try {
-                val publication = readEpubPackage(zip)
+                val publication = readEpubPackage(zip, archiveEntryNames = readEpubArchiveEntryNames(file))
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
                 return EpubBook(zip, title, publication)
             } catch (error: Throwable) {

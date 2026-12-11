@@ -23,7 +23,7 @@ class EpubNavigationTest {
         assertEquals(EpubDocumentTarget(2, firstPath, "章/内+%"), first.target)
         assertEquals(EpubDocumentTarget(0, secondPath, "old"), first.children.single().target)
         assertEquals(EpubDocumentTarget(1, navPath, "toc-end"), contents.target)
-        assertEquals(3, book.loadChapter(first.target!!.chapterIndex).spineIndex)
+        assertEquals(2, book.loadChapter(first.target!!.chapterIndex).spineIndex)
     }
 
     @Test

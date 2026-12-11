@@ -47,11 +47,43 @@ class BookProgressIndexTest {
         ).replace("<itemref idref=\"chapter1\"/>", "<itemref idref=\"chapter1\" linear=\"no\"/>")
         entries["OPS/book.opf"] = opf.encodeToByteArray()
         withEpubBook(entries, corruptDeflate = "OPS/chapter0.xhtml") { book ->
-            assertEquals(3, book.chapters.size)
-            assertEquals(listOf(0L, entries.getValue("OPS/chapter0.xhtml").size.toLong(), 0L), book.progressIndex.chapterWeights)
+            assertEquals(4, book.chapters.size)
+            assertEquals(listOf(0L, 0L, entries.getValue("OPS/chapter0.xhtml").size.toLong(), 0L), book.progressIndex.chapterWeights)
+            assertEquals(setOf(0, 1, 3), book.progressIndex.excluded)
             assertFalse(book.progressIndex.estimated)
-            assertEquals(1, book.chapterIndexForCfi("epubcfi(/6/6[chapter0]!/4/2/1:0)"))
-            assertEquals(BookProgressLocation(1, 1.0), book.progressIndex.locate(1.0))
+            assertEquals(2, book.chapterIndexForCfi("epubcfi(/6/6[chapter0]!/4/2/1:0)"))
+            assertEquals(BookProgressLocation(2, 1.0), book.progressIndex.locate(1.0))
+        }
+    }
+
+    @Test
+    fun `正式 ZIP 全部 spine 文件缺失时不恢复为等权可读章`() {
+        val entries = progressBookEntries(listOf("<p>甲</p>", "<p>乙</p>")).toMutableMap()
+        entries.remove("OPS/chapter0.xhtml")
+        entries.remove("OPS/chapter1.xhtml")
+        withEpubBook(entries) { book ->
+            assertEquals(listOf("OPS/chapter0.xhtml", "OPS/chapter1.xhtml"), book.chapters.map { it.path })
+            assertEquals(setOf(0, 1), book.progressIndex.excluded)
+            assertEquals(listOf(0L, 0L), book.progressIndex.chapterWeights)
+            assertEquals(0L, book.progressIndex.totalWeight)
+            assertTrue(book.progressIndex.estimated)
+            for (percent in listOf(0.0, 0.5, 1.0)) assertNull(book.progressIndex.locate(percent))
+        }
+    }
+
+    @Test
+    fun `正式 ZIP 零字节可读章参与等权降级而缺失章继续排除`() {
+        val entries = progressBookEntries(listOf("<p>甲</p>", "<p>乙</p>")).toMutableMap()
+        entries["OPS/chapter0.xhtml"] = byteArrayOf()
+        entries.remove("OPS/chapter1.xhtml")
+        withEpubBook(entries) { book ->
+            assertEquals(2, book.chapters.size)
+            assertEquals(setOf(1), book.progressIndex.excluded)
+            assertEquals(listOf(1L, 0L), book.progressIndex.chapterWeights)
+            assertEquals(1L, book.progressIndex.totalWeight)
+            assertTrue(book.progressIndex.estimated)
+            assertEquals(BookProgressLocation(0, 0.5), book.progressIndex.locate(0.5))
+            assertEquals(BookProgressLocation(0, 1.0), book.progressIndex.locate(1.0))
         }
     }
 }

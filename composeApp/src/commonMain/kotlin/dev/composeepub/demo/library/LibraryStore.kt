@@ -520,7 +520,7 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
     val id = element.attr("id")
     val title = element.children().firstOrNull { it.normalName() == "title" }?.wholeText()
     val author = element.children().firstOrNull { it.normalName() == "author" }?.wholeText()
-    if (!id.matches(Regex("[0-9a-f]{64}")) || !ids.add(id) || title.isNullOrBlank() || author == null) {
+    if (!id.matches(Regex("[0-9a-f]{64}")) || !ids.add(id) || title == null || author == null) {
         throw IOException("书库条目损坏")
     }
     return BookEntry(id, title, author, element.attr("cover") == "true",
