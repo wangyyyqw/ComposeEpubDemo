@@ -43,14 +43,22 @@ internal enum class EpubFontProtection(val prefixSize: Int) {
     Idpf(1040), Adobe(1024), Unsupported(0),
 }
 
-internal fun readEpubFonts(zip: FileSystem, refs: List<EpubFontRef>, identifier: String?): EpubFonts {
+internal fun readEpubFonts(
+    zip: FileSystem,
+    refs: List<EpubFontRef>,
+    identifier: String?,
+    aliases: Map<String, String> = emptyMap(),
+): EpubFonts {
     if (refs.isEmpty()) return EpubFonts(refs, emptyMap(), null)
     val encryption = zip.readEpubXml("META-INF/encryption.xml")?.childNamed("encryption")
     val protection = buildMap {
         for (resource in encryption?.children().orEmpty()) {
             if (resource.localName() != "encrypteddata") continue
             val uri = resource.childNamed("cipherdata")?.childNamed("cipherreference")?.attr("URI") ?: continue
-            val path = resolveEpubPath("", uri) ?: continue
+            val declaredPath = resolveEpubPath("", uri)
+            val path = declaredPath?.let { aliases[it] ?: it }
+                ?: epubResourceRepairKeys("", uri).firstNotNullOfOrNull(aliases::get)
+                ?: continue
             val algorithm = resource.childNamed("encryptionmethod")?.attr("Algorithm")?.trim()
             val scheme = when (algorithm) {
                 "http://www.idpf.org/2008/embedding" -> EpubFontProtection.Idpf

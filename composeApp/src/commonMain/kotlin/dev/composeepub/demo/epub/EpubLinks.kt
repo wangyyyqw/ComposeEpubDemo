@@ -407,7 +407,7 @@ private fun EpubElement.noteImages(path: String, checkCancellation: () -> Unit):
 
 /** 脚注导出保留 query/# 的词法身份；资源索引只在随后读图时参与恢复。 */
 private fun resolveFootnoteImagePath(basePath: String, href: String): String {
-    val decoded = decodeEpubResourceUrl(href) ?: href
+    val decoded = decodeFootnoteImageUri(href)
     val directory = basePath.replace('\\', '/').substringBeforeLast('/', "")
     val joined = if (decoded.startsWith('/') || directory.isEmpty()) decoded else "$directory/$decoded"
     val segments = mutableListOf<String>()
@@ -417,6 +417,20 @@ private fun resolveFootnoteImagePath(basePath: String, href: String): String {
         else -> segments.add(segment)
     }
     return segments.joinToString("/").ifEmpty { "." }
+}
+
+private fun decodeFootnoteImageUri(href: String): String {
+    if ('%' !in href) return href
+    require(href.none { it.code > 0x7f }) { "Illegal percent encoding in URI" }
+    var index = 0
+    while (index < href.length) {
+        if (href[index] == '%') {
+            require(href.getOrNull(index + 1)?.digitToIntOrNull(16) != null &&
+                href.getOrNull(index + 2)?.digitToIntOrNull(16) != null) { "Invalid URL encoding" }
+            index += 3
+        } else index++
+    }
+    return decodeEpubResourceUrl(href) ?: href
 }
 
 private val whitespace = Regex("[\\s\\u00a0]+")

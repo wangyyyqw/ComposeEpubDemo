@@ -29,6 +29,15 @@ class EpubResourcePathsTest {
     }
 
     @Test
+    fun `完整路径候选优先于更早相对键别名`() {
+        val paths = EpubResourcePaths(
+            listOf("OPS/actual/pic.png", "images/pic.png"),
+            mapOf("OPS/text/images/pic.png" to "OPS/actual/pic.png"),
+        )
+        assertEquals("images/pic.png", paths.resolve("OPS/text/chapter.xhtml", "images/pic.png"))
+    }
+
+    @Test
     fun `三参图片解析缺失保留原始来源且空来源拒绝`() {
         val paths = EpubResourcePaths(listOf("OPS/images/teal.png"))
         assertEquals(

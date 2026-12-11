@@ -5,7 +5,9 @@ import com.fleeksoft.ksoup.parser.Parser
 import dev.composeepub.demo.position.BookProgressIndex
 import okio.FileSystem
 import okio.IOException
+import okio.Buffer
 import okio.Path.Companion.toPath
+import okio.use
 
 private const val CONTAINER_PATH = "META-INF/container.xml"
 private const val NCX_TYPE = "application/x-dtbncx+xml"
@@ -35,6 +37,7 @@ internal class EpubPackage(
     val coverPath: String?,
     val progressIndex: BookProgressIndex,
     val layoutExtension: EpubLayoutExtension,
+    val resourceAliases: Map<String, String> = emptyMap(),
 )
 
 private class ManifestItem(
@@ -64,7 +67,7 @@ internal fun readEpubPackage(
             return fallbackPackage(zip)
                 ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
         }
-        return parsePackage(zip, declared)
+        return parsePackage(zip, declared, archiveEntryNames)
             ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$declared")
     }
 
@@ -76,7 +79,7 @@ internal fun readEpubPackage(
             path.endsWith(".opf", ignoreCase = true) && !path.startsWith("META-INF/", ignoreCase = true)
         }
     if (opfPath != null) {
-        return parsePackage(zip, opfPath)
+        return parsePackage(zip, opfPath, candidates)
             ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$opfPath")
     }
     return fallbackPackage(zip)
@@ -128,7 +131,7 @@ private fun fallbackPackage(zip: FileSystem): EpubPackage? {
 private fun FileSystem.hasExactEpubEntry(path: String): Boolean =
     metadataOrNull("/$path".toPath())?.isRegularFile == true
 
-private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
+private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<String>): EpubPackage? {
     val opf = zip.readEpubXml(path, requireClosedTree = true)?.childNamed("package") ?: return null
     val manifest = readManifest(opf, path)
     val spineElement = opf.childNamed("spine")
@@ -140,8 +143,9 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     }
     if (spine.isEmpty()) return null
 
+    val resourceAliases = sniffManifestResourceAliases(zip, path, manifest, archiveEntryNames)
     val metadata = opf.childNamed("metadata")
-    val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine)
+    val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases)
     val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
@@ -150,8 +154,8 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
     val targets = EpubDocumentTargets(spine)
     val navigation = readEpubNavigation(zip, nav, listOfNotNull(ncx, fallbackNcx).distinct(), spine, targets)
     val fontRefs = manifest.values.mapNotNull { item ->
-        val entry = item.path ?: return@mapNotNull null
-        val mediaType = manifestFontMediaType(item.mediaType, entry) ?: return@mapNotNull null
+        val entry = manifestResourcePath(path, item, resourceAliases) ?: return@mapNotNull null
+        val mediaType = manifestFontMediaType(item.mediaType, item.path ?: item.href) ?: return@mapNotNull null
         EpubFontRef(entry, mediaType)
     }.distinctBy(EpubFontRef::path)
     val identifier = metadata?.publicationIdentifier(opf.attr("unique-identifier").trim())
@@ -175,8 +179,97 @@ private fun parsePackage(zip: FileSystem, path: String): EpubPackage? {
         },
         excluded,
     )
-    return EpubPackage(bookMetadata.title, spine, navigation, targets, readEpubFonts(zip, fontRefs, identifier),
-        documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension)
+    return EpubPackage(bookMetadata.title, spine, navigation, targets,
+        readEpubFonts(zip, fontRefs, identifier, resourceAliases),
+        documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases)
+}
+
+private fun sniffManifestResourceAliases(
+    zip: FileSystem,
+    opfPath: String,
+    manifest: Map<String, ManifestItem>,
+    archiveEntryNames: List<String>,
+): Map<String, String> {
+    val entries = try {
+        archiveEntryNames.ifEmpty {
+            zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
+        }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
+    } catch (_: IOException) {
+        return emptyMap()
+    }
+    val index = EpubResourcePaths(entries)
+    val resources = manifest.values.mapNotNull { sniffRequest(opfPath, it, index) }
+    val stems = resources.flatMap { it.keys }.map(::resourceStem).toSet()
+    val sniffed = entries.filter { resourceStem(it) in stems }.mapNotNull { entry ->
+        sniffType(zip, entry)?.let { entry to it }
+    }
+    return resources.mapNotNull { request ->
+        val selected = sniffed.singleStemMatch(request)
+        selected?.let { path -> request.keys.map { it to path } }
+    }.flatten().toMap()
+}
+
+private data class SniffRequest(val expected: String, val keys: Set<String>)
+
+private fun sniffRequest(opfPath: String, item: ManifestItem, paths: EpubResourcePaths): SniffRequest? {
+    val expected = classifySniffType(item.mediaType) ?: return null
+    if (paths.resolve(opfPath, item.href) != null) return null
+    val keys = epubResourceRepairKeys(opfPath, item.href)
+    return keys.takeIf { it.isNotEmpty() }?.let { SniffRequest(expected, it) }
+}
+
+private fun manifestResourcePath(opfPath: String, item: ManifestItem, aliases: Map<String, String>): String? {
+    item.path?.let { path -> return aliases[path] ?: path }
+    return epubResourceRepairKeys(opfPath, item.href).firstNotNullOfOrNull(aliases::get)
+}
+
+private fun List<Pair<String, String>>.singleStemMatch(request: SniffRequest): String? {
+    val stems = request.keys.map(::resourceStem).toSet()
+    val matches = filter { (path, type) -> resourceStem(path) in stems && type == request.expected }.map { it.first }
+    val directories = request.keys.map { it.substringBeforeLast('/', "") }.toSet()
+    val sameDirectory = matches.filter { it.substringBeforeLast('/', "") in directories }
+    return when {
+        sameDirectory.size == 1 -> sameDirectory.single()
+        sameDirectory.isNotEmpty() -> null
+        matches.size == 1 -> matches.single()
+        else -> null
+    }
+}
+
+private fun resourceStem(path: String): String {
+    val name = path.substringAfterLast('/')
+    return name.substringBeforeLast('.', name).lowercase()
+}
+
+private fun classifySniffType(mediaType: String): String? = when {
+    mediaType.startsWith("image/") -> "image"
+    mediaType in setOf("application/x-font-ttf", "application/x-font-opentype", "application/x-font-woff",
+        "application/vnd.ms-opentype", "application/font-woff", "font/ttf", "font/otf", "font/woff",
+        "application/octet-stream") -> "font"
+    else -> null
+}
+
+private fun sniffType(zip: FileSystem, path: String): String? {
+    val bytes = try {
+        zip.source("/$path".toPath()).use { source ->
+            val head = Buffer()
+            while (head.size < 12) {
+                val count = source.read(head, 12 - head.size)
+                if (count == -1L) break
+            }
+            head.readByteArray()
+        }
+    } catch (_: IOException) {
+        return null
+    }
+    if (bytes.size < 12) return null
+    if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4e.toByte()) return "image"
+    if (bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()) return "image"
+    if (bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte()) return "image"
+    if (bytes[0] == 0x52.toByte() && bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() &&
+        bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte()) return "image"
+    val signature = bytes.take(4).fold(0) { value, byte -> (value shl 8) or (byte.toInt() and 0xff) }
+    return if (signature == 0x00010000 || signature == 0x4f54544f || signature == 0x74727565) "font" else null
 }
 
 private fun readEpubLayoutExtension(zip: FileSystem): EpubLayoutExtension {
@@ -272,6 +365,7 @@ private fun readBookMetadata(
     manifest: Map<String, ManifestItem>,
     opfPath: String,
     spine: List<EpubSpineItem>,
+    aliases: Map<String, String> = emptyMap(),
 ): BookMetadata {
     val title = metadata?.children()?.firstNotNullOfOrNull {
         it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
@@ -285,11 +379,13 @@ private fun readBookMetadata(
         if (!item.isCover || !item.mediaType.startsWith("image/") || item.href.trim().startsWith("//")) {
             return@firstNotNullOfOrNull null
         }
-        item.path?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
+        manifestResourcePath(opfPath, item, aliases)
+            ?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
     }
     val epub2Cover = coverReference?.let { reference ->
         val byId = manifest[reference]?.let { item ->
-            item.path?.takeIf { item.mediaType.startsWith("image/") && !item.href.trim().startsWith("//") }
+            manifestResourcePath(opfPath, item, aliases)
+                ?.takeIf { item.mediaType.startsWith("image/") && !item.href.trim().startsWith("//") }
                 ?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
         }
         byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }

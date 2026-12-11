@@ -3,6 +3,7 @@ package dev.composeepub.demo.epub
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -27,17 +28,36 @@ class EpubLinksTest {
     }
 
     @Test
-    fun `兼容性脚注图片混合孤立百分号仍解码后续转义`() = withEpubBook(
-        mapOf(
-            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
-            "OPS/book.opf" to "<package><manifest><item id='main' href='text/chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='main'/></spine></package>",
-            "OPS/text/chapter.xhtml" to "<html><body><span data-wr-footernote='file:../images/a%b%20card.png?rev=1#part'>[图]</span></body></html>",
-        ).mapValues { it.value.encodeToByteArray() },
-    ) { book ->
-        val chapter = book.loadChapter(0)
-        val reference = chapter.links.single()
-        val note = assertNotNull(book.resolveLink(chapter, reference.sourcePath)?.footnote)
-        assertEquals("OPS/images/a%b card.png?rev=1#part", note.imagePaths.single())
+    fun `脚注图片非法百分号转义会使直接与链接注释解析失败`() {
+        for (href in listOf("a%b%20card.png", "a%.png", "a%2.png", "a%G0.png", "中文%20card.png")) {
+            withFootnoteImageBook(href) { book, chapter ->
+                val references = chapter.links.filter { it.inlineNote != null || it.href == "notes.xhtml#n" }
+                assertEquals(2, references.size)
+                for (reference in references) {
+                    assertFailsWith<IllegalArgumentException>(href) {
+                        book.resolveLink(chapter, reference.sourcePath)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `脚注图片保留非法UTF8转义并解码合法保留字符`() = withFootnoteImageBook("%FF.png") { book, chapter ->
+        val direct = chapter.links.single { it.inlineNote != null }
+        val directNote = assertNotNull(book.resolveLink(chapter, direct.sourcePath)?.footnote)
+        assertEquals("OPS/images/%FF.png", directNote.imagePaths.single())
+
+        val linked = chapter.links.single { it.href == "notes.xhtml#n" }
+        val linkedNote = assertNotNull(book.resolveLink(chapter, linked.sourcePath)?.footnote)
+        assertEquals("OPS/images/%FF.png", linkedNote.imagePaths.single())
+    }
+
+    @Test
+    fun `脚注图片合法转义保留编码井号问号`() = withFootnoteImageBook("a%23b%3Frev=1.png") { book, chapter ->
+        val direct = chapter.links.single { it.inlineNote != null }
+        val note = assertNotNull(book.resolveLink(chapter, direct.sourcePath)?.footnote)
+        assertEquals("OPS/images/a#b?rev=1.png", note.imagePaths.single())
     }
 
     @Test
@@ -246,6 +266,16 @@ private fun withLinkedBook(test: (EpubBook) -> Unit) {
 }
 
 private const val ATTRIBUTE_NOTE_SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>"
+
+private fun withFootnoteImageBook(href: String, test: (EpubBook, EpubChapter) -> Unit) {
+    val entries = mapOf(
+        "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+        "OPS/book.opf" to "<package><manifest><item id='main' href='text/chapter.xhtml' media-type='application/xhtml+xml'/><item id='notes' href='text/notes.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='main'/><itemref idref='notes'/></spine></package>",
+        "OPS/text/chapter.xhtml" to "<html><body><span data-wr-footernote='file:../images/$href'>[图]</span><a epub:type='noteref' href='notes.xhtml#n'>[1]</a></body></html>",
+        "OPS/text/notes.xhtml" to "<html><body><aside epub:type='footnote' id='n'><img src='../images/$href'/></aside></body></html>",
+    )
+    withEpubBook(entries.mapValues { it.value.encodeToByteArray() }) { book -> test(book, book.loadChapter(0)) }
+}
 
 private fun withAttributeImageBook(test: (EpubBook) -> Unit) {
     val entries = mapOf(

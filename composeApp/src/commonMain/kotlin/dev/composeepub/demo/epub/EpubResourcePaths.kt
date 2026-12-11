@@ -3,7 +3,10 @@ package dev.composeepub.demo.epub
 import okio.Buffer
 
 /** 仅保存普通文件路径；完成的章节与样式树不持有归档或读取回调。 */
-class EpubResourcePaths internal constructor(entryPaths: List<String>) {
+class EpubResourcePaths internal constructor(
+    entryPaths: List<String>,
+    private val aliases: Map<String, String> = emptyMap(),
+) {
     private val exact = entryPaths.toSet()
     private val lowercase = exact.groupBy(String::lowercase)
     private val byName = exact.groupBy { it.substringAfterLast('/') }
@@ -39,11 +42,31 @@ class EpubResourcePaths internal constructor(entryPaths: List<String>) {
                 normalizeResourcePath(cleaned), normalizeResourcePath(decoded))
         }.distinct()
         for (candidate in candidates) if (candidate in exact) return candidate
+        for (candidate in candidates) aliases[candidate]?.takeIf { it in exact }?.let { return it }
         for (candidate in candidates) lowercase[candidate.lowercase()]?.singleOrNull()?.let { return it }
         val matches = byName[candidates.first().substringAfterLast('/')]
             ?: byName[decoded.substringAfterLast('/')] ?: return null
         val sameDirectory = matches.filter { hasBaseDirectory && it.substringBeforeLast('/', ".") == base }
         return sameDirectory.singleOrNull() ?: if (sameDirectory.isEmpty()) matches.singleOrNull() else null
+    }
+}
+
+/** 嗅探修复键沿用资源索引路径规则，生成相对包目录的原始与 URL 解码候选。 */
+internal fun epubResourceRepairKeys(basePath: String, href: String): Set<String> {
+    val normalizedBasePath = basePath.replace('\\', '/')
+    val baseDirectory = when {
+        normalizedBasePath.isEmpty() -> ""
+        '/' in normalizedBasePath -> normalizedBasePath.substringBeforeLast('/')
+        else -> "."
+    }
+    val cleaned = cleanResourceReference(href)
+    if (cleaned.isEmpty()) return emptySet()
+    val decoded = decodeEpubResourceUrl(cleaned) ?: cleaned
+    val base = baseDirectory.ifEmpty { "." }
+    return if (cleaned.startsWith('/')) {
+        setOf(normalizeResourcePath(cleaned), normalizeResourcePath(decoded))
+    } else {
+        setOf(normalizeResourcePath("$base/$cleaned"), normalizeResourcePath("$base/$decoded"))
     }
 }
 
