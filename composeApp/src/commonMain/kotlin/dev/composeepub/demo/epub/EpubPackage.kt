@@ -47,6 +47,7 @@ private class ManifestItem(
     val mediaType: String,
     val fallbackId: String,
     val isNavigation: Boolean,
+    val hasNavigationProperty: Boolean,
     val isCover: Boolean,
 )
 
@@ -147,7 +148,8 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     val metadata = opf.childNamed("metadata")
     val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases)
     val layoutExtension = readEpubLayoutExtension(zip)
-    val nav = manifest.values.firstOrNull { it.isNavigation }?.path
+    val nav = manifest.values.firstOrNull { it.hasNavigationProperty }?.path
+        ?: manifest.values.firstOrNull { it.isNavigation }?.path
     val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
     val fallbackNcx = manifest.values.firstOrNull { it.mediaType == NCX_TYPE }?.path
         ?: manifest.values.firstNotNullOfOrNull { it.path?.takeIf { entry -> entry.endsWith(".ncx", ignoreCase = true) } }
@@ -460,13 +462,17 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
         val id = item.attr("id").trim()
         if (item.localName() != "item" || id.isEmpty() || id in this) continue
         val href = item.attr("href").takeIf(String::isNotBlank)
+        val mediaType = item.attr("media-type").substringBefore(';').trim().lowercase()
+        val hasNavigationProperty = item.hasToken("properties", "nav")
         put(id, ManifestItem(
             href = href.orEmpty(),
             path = href?.let { resolveEpubPath(path, it) },
             opfDirectory = path.substringBeforeLast('/', ""),
-            mediaType = item.attr("media-type").substringBefore(';').trim().lowercase(),
+            mediaType = mediaType,
             fallbackId = item.attr("fallback").trim(),
-            isNavigation = item.hasToken("properties", "nav"),
+            isNavigation = hasNavigationProperty ||
+                (id.contains("nav", ignoreCase = true) && mediaType.contains("xhtml")),
+            hasNavigationProperty = hasNavigationProperty,
             isCover = item.hasToken("properties", "cover-image"),
         ))
     }
