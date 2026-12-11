@@ -60,15 +60,16 @@ internal object BackgroundTileDiagnostics {
     }
 }
 
-/** 用作者整页背景覆盖当前画布范围；无作者背景时什么都不画。 */
+/** 用作者整页背景覆盖指定范围；默认覆盖当前画布，无作者背景时什么都不画。 */
 internal fun DrawScope.drawAuthorPageBackground(
     color: Color?,
     gradient: CssGradient?,
     image: ReaderBackgroundImage? = null,
     opacity: Float = 1f,
+    bounds: Rect = Rect(Offset.Zero, size),
 ) {
     if (opacity <= 0f) return
-    val full = Rect(0f, 0f, size.width, size.height)
+    val full = bounds
     if (opacity >= 1f) {
         drawAuthorPageBackground(full, color, gradient, image)
         return

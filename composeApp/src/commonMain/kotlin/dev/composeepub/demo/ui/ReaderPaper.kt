@@ -713,9 +713,14 @@ internal fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offs
     // 整纸底色先合成一次；真实 body 背景也覆盖正文边距，用户配色不伪装成作者背景。
     translate(shift) {
         drawRect(paint.palette.background)
-        drawAuthorPageBackground(
-            page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
-        )
+        // 作者背景按 CSS 像素解析整纸；局部缩放不改变 DrawScope.size，因此显式传入逻辑边界。
+        val authorBounds = Rect(0f, 0f, size.width / density, size.height / density)
+        scale(density, pivot = Offset.Zero) {
+            drawAuthorPageBackground(
+                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
+                bounds = authorBounds,
+            )
+        }
         val fullPageBounds = Rect(
             -inset.x / density, -inset.y / density,
             (size.width - inset.x) / density, (size.height - inset.y) / density,
