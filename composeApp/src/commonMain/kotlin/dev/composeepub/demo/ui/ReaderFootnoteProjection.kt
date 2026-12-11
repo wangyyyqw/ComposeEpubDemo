@@ -3,14 +3,17 @@ package dev.composeepub.demo.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
@@ -49,24 +52,43 @@ internal fun projectReaderFootnoteText(
     val resolver = fontFamilyFor as? FontRunResolver
     content.paragraphs.forEachIndexed { index, paragraph ->
         checkCancellation()
-        withStyle(paragraph.style.toFootnoteParagraphStyle()) {
-            for (run in paragraph.runs) {
+        val spans = paragraph.runs.map { run ->
+            checkCancellation()
+            run.style.toFootnoteSpanStyle(fontFamilyFor, resolver)
+        }
+        // 仅准入同一非空H且H大于全部实际字号；低H/等H保留旧消费，避免原生外缘回退。
+        val lineHeight = paragraph.runs.asSequence()
+            .onEach { checkCancellation() }
+            .filter { it.text.isNotEmpty() }
+            .map { it.style.lineHeight }
+            .distinct().singleOrNull()
+            ?.takeIf { height -> paragraph.runs.indices.all { i ->
+                paragraph.runs[i].text.isEmpty() || height > spans[i].fontSize.value
+            } }
+        val paragraphStyle = paragraph.style.toFootnoteParagraphStyle().let { base ->
+            if (lineHeight == null) base else base.copy(lineHeight = lineHeight.sp,
+                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+        }
+        withStyle(paragraphStyle) {
+            paragraph.runs.forEachIndexed { runIndex, run ->
                 checkCancellation()
-                val css = run.style
-                val family = if (resolver == null) fontFamilyFor(css.fontFamilies)
-                    else resolver.resolve(css.fontFamilies, css.fontStretch)
-                val ratio = if (css.fontSizeAdjust == null) null else resolver?.xHeightRatio(
-                    css.fontFamilies, FontWeight(css.fontWeight), if (css.italic) FontStyle.Italic else FontStyle.Normal,
-                )
-                // 冻结脚注 textStyleFor 使用完整原生回退链，不套正文的逐簇覆盖投影。
-                val span = css.toSpanStyle(css.backgroundColor, family ?: css.footnoteFontFamily(), css.usedFontSize(ratio))
-                    .copy(color = css.footnoteColor(), textDecoration = css.textDecorationLines.toFootnoteDecoration())
-                checkCancellation()
-                withStyle(span) { append(run.text) }
+                withStyle(spans[runIndex]) { append(run.text) }
             }
             if (index < content.paragraphs.lastIndex) append('\n')
         }
     }
+}
+
+private fun CssStyle.toFootnoteSpanStyle(
+    fontFamilyFor: (List<String>) -> FontFamily?, resolver: FontRunResolver?,
+): SpanStyle {
+    val family = if (resolver == null) fontFamilyFor(fontFamilies) else resolver.resolve(fontFamilies, fontStretch)
+    val ratio = if (fontSizeAdjust == null) null else resolver?.xHeightRatio(
+        fontFamilies, FontWeight(fontWeight), if (italic) FontStyle.Italic else FontStyle.Normal,
+    )
+    // 冻结脚注 textStyleFor 使用完整原生回退链；同次used字号也用于行高准入，不重复解析。
+    return toSpanStyle(backgroundColor, family ?: footnoteFontFamily(), usedFontSize(ratio))
+        .copy(color = footnoteColor(), textDecoration = textDecorationLines.toFootnoteDecoration())
 }
 
 private fun CssStyle.toFootnoteParagraphStyle() = ParagraphStyle(
