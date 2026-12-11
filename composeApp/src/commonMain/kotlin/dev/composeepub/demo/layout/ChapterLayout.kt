@@ -704,7 +704,15 @@ private class ChapterFlow(
                             outer.addBox(InlineBox(0, outer.sourceOffset, null, style, image.size.width, image.size.height,
                                 margins.left, margins.right, margins.top, margins.bottom, style.imageAlignment(parent)),
                                 span(style, null), sourceBoundary = false)
-                        } else inline().addImage(image, span(style, background), node.sourcePath, style.imageAlignment(parent), margins)
+                        } else {
+                            // 冻结图片 middle 以段落字号近似 x-height，不受上标或小字父节点影响。
+                            val alignmentParent = if (block.style.writingMode == CssWritingMode.HorizontalTb &&
+                                style.writingMode == CssWritingMode.HorizontalTb &&
+                                style.verticalAlign == CssVerticalAlign.Middle && style.verticalAlignOffset == null
+                            ) block.style else parent
+                            inline().addImage(image, span(style, background), node.sourcePath,
+                                style.imageAlignment(alignmentParent), margins)
+                        }
                     }
                 }
                 style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
