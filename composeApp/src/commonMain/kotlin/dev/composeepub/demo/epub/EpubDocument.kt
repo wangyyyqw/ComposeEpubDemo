@@ -3,6 +3,7 @@ package dev.composeepub.demo.epub
 import com.fleeksoft.ksoup.nodes.DataNode
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
+import com.fleeksoft.ksoup.nodes.Entities
 import com.fleeksoft.ksoup.nodes.TextNode
 import com.fleeksoft.ksoup.parser.Parser
 import okio.FileSystem
@@ -149,8 +150,9 @@ internal fun readEpubChapter(
 private fun readEpubChapterContent(
     zip: FileSystem, item: EpubSpineItem, text: String, resourcePaths: EpubResourcePaths, checkCancellation: () -> Unit,
 ): EpubChapter {
-    val source = readChapterRoot(item, text, checkCancellation)
-    val root = source.toEpubElement(item.path, depth = 1, checkCancellation = checkCancellation)
+    val sourceMarkup = text.normalizeMarkupNewlines()
+    val source = readChapterRoot(item, sourceMarkup, checkCancellation)
+    val root = source.toEpubElement(item.path, depth = 1, checkCancellation = checkCancellation, sourceMarkup = sourceMarkup)
     // XML 快路径也保留完整章节结构；来源路径和 CFI 都从补齐后的真实 DOM 生成。
     val html = if (root.tag == "html") {
         if (root.children.any { it is EpubElement && it.tag == "head" }) root
@@ -217,7 +219,18 @@ internal fun Element.isExplicitlyClosedTree(source: String, checkCancellation: (
     return true
 }
 
-internal fun Element.toEpubElement(path: String, depth: Int, checkCancellation: () -> Unit = {}): EpubElement {
+internal fun Element.toEpubElement(
+    path: String,
+    depth: Int,
+    checkCancellation: () -> Unit = {},
+): EpubElement = toEpubElement(path, depth, sourceMarkup = null, checkCancellation)
+
+private fun Element.toEpubElement(
+    path: String,
+    depth: Int,
+    sourceMarkup: String?,
+    checkCancellation: () -> Unit,
+): EpubElement {
     checkCancellation()
     if (depth > MAX_DOM_DEPTH) throw IOException("EPUB 文档嵌套超过 $MAX_DOM_DEPTH 层：$path")
     val tag = when (tag().namespace()) {
@@ -232,9 +245,9 @@ internal fun Element.toEpubElement(path: String, depth: Int, checkCancellation: 
     val children = rawChildren.mapNotNull { node ->
         checkCancellation()
         when (node) {
-            is Element -> node.toEpubElement(path, depth + 1, checkCancellation)
+            is Element -> node.toEpubElement(path, depth + 1, sourceMarkup, checkCancellation)
             // 保留文本节点边界、空白与 UTF-16 字符序列，供原文定位使用。
-            is TextNode -> EpubText(node.getWholeText())
+            is TextNode -> EpubText(node.getWholeText().withUnknownEntityFallback(node, sourceMarkup))
             is DataNode -> EpubText(node.getWholeData())
             else -> null
         }
@@ -242,6 +255,89 @@ internal fun Element.toEpubElement(path: String, depth: Int, checkCancellation: 
     checkCancellation()
     return EpubElement(tag, attributes, children)
 }
+
+private fun String.withUnknownEntityFallback(node: TextNode, sourceMarkup: String?): String {
+    val range = node.sourceRange()
+    if (sourceMarkup == null || !range.isTracked()) return this
+    val start = range.startPos()
+    val end = range.endPos()
+    if (start < 0 || end > sourceMarkup.length || start >= end) return this
+    return sourceMarkup.substring(start, end).mapEntityFallback(this) ?: this
+}
+
+private fun String.mapEntityFallback(parsedText: String): String? = EntityFallbackText(this, parsedText).rewrite()
+
+private class EntityFallbackText(private val sourceText: String, private val parsedText: String) {
+    private val result = StringBuilder(parsedText.length)
+    private var sourceIndex = 0
+    private var parsedIndex = 0
+
+    fun rewrite(): String? {
+        while (sourceIndex < sourceText.length) {
+            val amp = sourceText.indexOf('&', sourceIndex).let { if (it < 0) sourceText.length else it }
+            if (!appendLiteralUntil(amp)) return null
+            if (amp == sourceText.length) break
+            val nextAmp = sourceText.indexOf('&', amp + 1)
+            val semicolon = sourceText.findEntityEnd(amp + 1, nextAmp)
+            if (semicolon < 0) {
+                if (!appendRawAmpersand()) return null
+            } else if (!appendReference(amp, semicolon)) return null
+        }
+        return result.toString().takeIf { parsedIndex == parsedText.length }
+    }
+
+    private fun String.findEntityEnd(start: Int, nextAmp: Int): Int {
+        if (nextAmp < 0) return indexOf(';', start)
+        for (index in start until nextAmp) if (this[index] == ';') return index
+        return -1
+    }
+
+    private fun appendLiteralUntil(end: Int): Boolean {
+        val literal = sourceText.substring(sourceIndex, end)
+        if (!parsedText.startsWith(literal, parsedIndex)) return false
+        result.append(literal)
+        parsedIndex += literal.length
+        sourceIndex = end
+        return true
+    }
+
+    private fun appendRawAmpersand(): Boolean {
+        if (!parsedText.startsWith("&", parsedIndex)) return false
+        result.append('&')
+        parsedIndex++
+        sourceIndex++
+        return true
+    }
+
+    private fun appendReference(start: Int, end: Int): Boolean {
+        val reference = sourceText.substring(start, end + 1)
+        val name = sourceText.substring(start + 1, end)
+        if (name.isFlutterNamedEntity() && !Entities.isNamedEntity(name)) {
+            if (!parsedText.startsWith(reference, parsedIndex)) return false
+            result.append(' ')
+            parsedIndex += reference.length
+        } else if (!appendParsedReference(reference)) return false
+        sourceIndex = end + 1
+        return true
+    }
+
+    private fun appendParsedReference(reference: String): Boolean {
+        val decoded = Entities.unescape(reference)
+        val rendered = when {
+            parsedText.startsWith(decoded, parsedIndex) -> decoded
+            parsedText.startsWith(reference, parsedIndex) -> reference
+            else -> return false
+        }
+        result.append(parsedText.substring(parsedIndex, parsedIndex + rendered.length))
+        parsedIndex += rendered.length
+        return true
+    }
+}
+
+private fun String.isFlutterNamedEntity(): Boolean =
+    length > 1 && first().isAsciiLetter() && drop(1).all { it.isAsciiLetter() || it in '0'..'9' }
+
+private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
 private fun readStyleSheets(
     zip: FileSystem,
