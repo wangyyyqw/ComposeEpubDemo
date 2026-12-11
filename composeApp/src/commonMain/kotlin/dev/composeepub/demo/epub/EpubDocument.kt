@@ -247,7 +247,7 @@ private fun Element.toEpubElement(
         when (node) {
             is Element -> node.toEpubElement(path, depth + 1, sourceMarkup, checkCancellation)
             // 保留文本节点边界、空白与 UTF-16 字符序列，供原文定位使用。
-            is TextNode -> EpubText(node.getWholeText().withUnknownEntityFallback(node, sourceMarkup))
+            is TextNode -> EpubText(node.getWholeText().withEpubEntityFallback(node, sourceMarkup))
             is DataNode -> EpubText(node.getWholeData())
             else -> null
         }
@@ -256,16 +256,17 @@ private fun Element.toEpubElement(
     return EpubElement(tag, attributes, children)
 }
 
-private fun String.withUnknownEntityFallback(node: TextNode, sourceMarkup: String?): String {
+private fun String.withEpubEntityFallback(node: TextNode, sourceMarkup: String?): String {
     val range = node.sourceRange()
     if (sourceMarkup == null || !range.isTracked()) return this
     val start = range.startPos()
     val end = range.endPos()
     if (start < 0 || end > sourceMarkup.length || start >= end) return this
-    return sourceMarkup.substring(start, end).mapEntityFallback(this) ?: this
+    return withEpubEntityFallback(sourceMarkup.substring(start, end))
 }
 
-private fun String.mapEntityFallback(parsedText: String): String? = EntityFallbackText(this, parsedText).rewrite()
+/** 只转换与来源逐段对齐的实体；不预改标记源码或对已解码的转义字面再次解码。 */
+internal fun String.withEpubEntityFallback(sourceText: String): String = EntityFallbackText(sourceText, this).rewrite() ?: this
 
 private class EntityFallbackText(private val sourceText: String, private val parsedText: String) {
     private val result = StringBuilder(parsedText.length)
@@ -312,7 +313,9 @@ private class EntityFallbackText(private val sourceText: String, private val par
     private fun appendReference(start: Int, end: Int): Boolean {
         val reference = sourceText.substring(start, end + 1)
         val name = sourceText.substring(start + 1, end)
-        if (name.isFlutterNamedEntity() && !Entities.isNamedEntity(name)) {
+        if (name.startsWith('#')) {
+            if (!appendParsedReference(reference, name.decodeEpubNumericEntity() ?: reference)) return false
+        } else if (name.isFlutterNamedEntity() && !Entities.isNamedEntity(name)) {
             if (!parsedText.startsWith(reference, parsedIndex)) return false
             result.append(' ')
             parsedIndex += reference.length
@@ -321,18 +324,47 @@ private class EntityFallbackText(private val sourceText: String, private val par
         return true
     }
 
-    private fun appendParsedReference(reference: String): Boolean {
+    private fun appendParsedReference(reference: String, replacement: String? = null): Boolean {
         val decoded = Entities.unescape(reference)
         val rendered = when {
             parsedText.startsWith(decoded, parsedIndex) -> decoded
             parsedText.startsWith(reference, parsedIndex) -> reference
             else -> return false
         }
-        result.append(parsedText.substring(parsedIndex, parsedIndex + rendered.length))
+        result.append(replacement ?: parsedText.substring(parsedIndex, parsedIndex + rendered.length))
         parsedIndex += rendered.length
         return true
     }
 }
+
+private fun String.decodeEpubNumericEntity(): String? {
+    val hex = length > 2 && (this[1] == 'x' || this[1] == 'X')
+    val number = substring(if (hex) 2 else 1).trim { it.isEpubNumericWhitespace() }
+    val negative = number.startsWith('-')
+    val digits = if (negative || number.startsWith('+')) number.substring(1) else number
+    if (digits.isEmpty()) return null
+    val radix = if (hex) 16 else 10
+    var value = 0
+    for (char in digits) {
+        val digit = when (char) {
+            in '0'..'9' -> char - '0'
+            in 'a'..'f' -> char - 'a' + 10
+            in 'A'..'F' -> char - 'A' + 10
+            else -> return null
+        }
+        if (digit >= radix) return null
+        // 只需判定 Unicode 上限；截断累加避免大数溢出，并接受任意长度的前导零。
+        value = minOf(0x110000, value * radix + digit)
+    }
+    if (value > 0x10ffff || negative && value != 0) return null
+    return if (value <= 0xffff) value.toChar().toString()
+    else "${((value - 0x10000) / 0x400 + 0xd800).toChar()}${((value - 0x10000) % 0x400 + 0xdc00).toChar()}"
+}
+
+private fun Char.isEpubNumericWhitespace(): Boolean =
+    this in '\u0009'..'\u000d' || this == ' ' || this == '\u0085' || this == '\u00a0' || this == '\u1680' ||
+        this in '\u2000'..'\u200a' || this == '\u2028' || this == '\u2029' || this == '\u202f' ||
+        this == '\u205f' || this == '\u3000' || this == '\ufeff'
 
 private fun String.isFlutterNamedEntity(): Boolean =
     length > 1 && first().isAsciiLetter() && drop(1).all { it.isAsciiLetter() || it in '0'..'9' }

@@ -2,6 +2,7 @@ package dev.composeepub.demo.search
 
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
@@ -83,6 +84,38 @@ class ChapterSearchTextTest {
             assertEquals(DocumentPoint(listOf(1, 0, 0), offset), assertNotNull(hit.sources).first().start, query)
             assertNotNull(text.verifiedSources(hit), query)
         }
+    }
+
+    @Test
+    fun `同节点数字实体恢复后轻扫字面命中与后续文本仍有真实来源CFI`() = projection(
+        "<p>A&#x110000;B|&#65;|&#xD800;|&#0;|&#x80;|&amp;#x110000;|尾部</p>",
+    ) { text, book ->
+        assertEquals("A&#x110000;B|A|\ud800|\u0000|\u0080|&#x110000;|尾部", text.text)
+        val cfi = ChapterCfiIndex(book.loadChapter(0))
+        for (query in listOf("A&#x110000;B", "&#x110000;", "\ud800", "\u0000", "\u0080", "尾部")) {
+            for (hit in text.find(query, 0, "")) {
+                val sources = assertNotNull(hit.sources, query)
+                assertEquals(sources, text.verifiedSources(hit), query)
+                for (range in sources) {
+                    assertEquals(range.start, cfi.resolve(assertNotNull(cfi.pointAt(range.start.sourcePath, range.start.offset))))
+                    assertEquals(range.end, cfi.resolve(assertNotNull(cfi.pointAt(range.end.sourcePath, range.end.offset))))
+                }
+            }
+            assertTrue(text.find(query, 0, "").isNotEmpty(), query)
+        }
+    }
+
+    @Test
+    fun `未知实体扫描字面保持保守但后续正文可恢复来源`() = projection(
+        "<p>A&#x110000;B|&fooBar;|后文</p>",
+    ) { text, book ->
+        assertEquals("A&#x110000;B|&fooBar;|后文", text.text)
+        assertNull(text.find("fooBar", 0, "").single().sources)
+        val hit = text.find("后文", 0, "").single()
+        val sources = assertNotNull(hit.sources)
+        assertEquals(sources, text.verifiedSources(hit))
+        val cfi = ChapterCfiIndex(book.loadChapter(0))
+        assertEquals(sources.first().start, cfi.resolve(assertNotNull(cfi.pointAt(sources.first().start.sourcePath, sources.first().start.offset))))
     }
 
     private fun projection(body: String, test: (ChapterSearchText, EpubBook) -> Unit) {

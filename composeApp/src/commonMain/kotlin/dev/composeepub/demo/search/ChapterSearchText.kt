@@ -4,6 +4,7 @@ import com.fleeksoft.ksoup.parser.Parser
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubEntityFallback
 import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.DocumentRange
 
@@ -116,7 +117,7 @@ private class SearchProjection(chapter: EpubChapter, markup: String) {
 
     private fun appendDecoded(rawText: String, searchEntity: String?) {
         if (rawText.isEmpty()) return
-        val actual = Parser.unescapeEntities(rawText, false)
+        val actual = Parser.unescapeEntities(rawText, false).withEpubEntityFallback(rawText)
         val value = searchEntity ?: rawText
         if (!insideRoot) { append(value, null, null, unknown = true); return }
         val start = decoded.length
