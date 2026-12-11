@@ -162,12 +162,15 @@ class ReaderScrollPositionPersistenceTest {
     }
 
     @Test
-    fun `页号必须真实覆盖且坏偏移旧指纹与异修订均仅沿CFI恢复`() = withScrollLibrary { fixture ->
+    fun `页号必须真实覆盖且坏偏移旧v14指纹与异修订均仅沿CFI恢复`() = withScrollLibrary { fixture ->
         val book = fixture.import(scrollPositionEntries())
         val reader = fixture.open(book)
         reader.stageScrollPosition(0, 2, 37.25f, reader.navigationVersion)
         val saved = assertNotNull(reader.currentPosition)
         val hint = assertNotNull(saved.pageHint)
+        // 此夹具在 v14、200×120、默认无书内字体环境下写入的真实布局身份。
+        val oldV14 = "33b36611d7b1228f06cb90c541b18fa6f1a99162a76b7669af9c4fc0e093acd6"
+        assertNotEquals(oldV14, hint.layoutFingerprint, "字号关键字比例变化必须使旧像素布局身份失效")
         fixture.closeReader()
         val withoutHint = fixture.open(book.copy(cfi = saved.cfi, pageHint = null))
         val fallback = assertNotNull(withoutHint.scrollRestorePosition)
@@ -179,6 +182,7 @@ class ReaderScrollPositionPersistenceTest {
             hint.copy(pageIndex = Int.MAX_VALUE),
             hint.copy(contentRevision = "其他修订"),
             hint.copy(layoutFingerprint = "旧布局"),
+            hint.copy(layoutFingerprint = oldV14),
             hint.copy(layoutFingerprint = null),
             hint.copy(scrollOffset = -1f),
             hint.copy(scrollOffset = Float.NaN),

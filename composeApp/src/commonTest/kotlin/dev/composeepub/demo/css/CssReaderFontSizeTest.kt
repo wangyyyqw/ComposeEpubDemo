@@ -52,6 +52,39 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun absoluteKeywordSizesUseTheRootBasisInsteadOfTheParentOrReaderSize() {
+        val expected = linkedMapOf(
+            "xx-small" to 9f,
+            "x-small" to 10f,
+            "small" to 13f,
+            "medium" to 16f,
+            "large" to 18f,
+            "x-large" to 24f,
+            "xx-large" to 32f,
+            "xxx-large" to 48f,
+        )
+        val children = expected.keys.map { keyword ->
+            node("span", EpubText(keyword), attributes = mapOf("class" to keyword))
+        }.toTypedArray()
+        val chapter = chapter(
+            expected.keys.joinToString(" ") { ".${it} { font-size:$it }" } + " .parent { font-size:30px }",
+            node("div", *children, attributes = mapOf("class" to "parent")),
+        )
+
+        val authored = styleChapter(chapter, baseFontSize = 16f).element(0).element(0)
+        assertEquals(30f, authored.style.fontSize)
+        expected.values.forEachIndexed { index, size ->
+            assertEquals(size, authored.element(index).style.fontSize, .00001f)
+        }
+
+        val reading = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f)
+            .element(0).element(0)
+        expected.values.forEachIndexed { index, size ->
+            assertEquals(size * 18f / 16f, reading.element(index).style.fontSize, .00001f)
+        }
+    }
+
+    @Test
     fun structuredHeadingAndComponentAbsoluteSizesRemainAuthored() {
         val chapter = chapter(
             """

@@ -250,7 +250,7 @@ class StyleChapterTest {
         assertEquals(36f, defaults.style.lineHeight)
         assertEquals(30f, resized.style.fontSize)
         assertEquals(54f, resized.style.lineHeight!!, 0.001f)
-        assertEquals(28.8f, resized.element(0).element(0).style.fontSize, 0.001f)
+        assertEquals(27f, resized.element(0).element(0).style.fontSize, 0.001f)
         assertEquals(36f, resized.element(0).element(1).style.lineHeight)
         assertEquals(defaults, styleChapter(chapter))
     }

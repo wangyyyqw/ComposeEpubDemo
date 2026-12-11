@@ -1005,8 +1005,8 @@ internal fun cssMeasure(raw: String, allowNumber: Boolean = false): CssMeasure? 
 }
 
 private val FONT_SIZES = mapOf(
-    "xx-small" to 0.6f, "x-small" to 0.75f, "small" to 0.89f, "medium" to 1f,
-    "large" to 1.2f, "x-large" to 1.5f, "xx-large" to 2f, "xxx-large" to 3f,
+    "xx-small" to 9f / 16f, "x-small" to 10f / 16f, "small" to 13f / 16f, "medium" to 1f,
+    "large" to 9f / 8f, "x-large" to 1.5f, "xx-large" to 2f, "xxx-large" to 3f,
 )
 
 internal fun cssFontSize(value: String): CssMeasure? = when (value) {
