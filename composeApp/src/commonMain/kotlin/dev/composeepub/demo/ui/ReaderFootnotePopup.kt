@@ -29,6 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -294,7 +296,7 @@ private fun FootnoteImage(image: ReaderFootnoteImage) {
     val bitmap: ImageBitmap? = image.bitmap
     if (bitmap != null) {
         Image(bitmap, contentDescription = "注释图片：${image.path.substringAfterLast('/')}",
-            modifier = Modifier.fillMaxWidth().layout { measurable, constraints ->
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).layout { measurable, constraints ->
                 val width = constraints.maxWidth
                 val height = (width.toDouble() * bitmap.height / bitmap.width).roundToInt()
                     .coerceIn(1, Constraints.Infinity - 1)
@@ -302,7 +304,7 @@ private fun FootnoteImage(image: ReaderFootnoteImage) {
                 val fitted = Constraints.fitPrioritizingWidth(width, width, height, height)
                 val placeable = measurable.measure(fitted)
                 layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-            }, contentScale = ContentScale.Fit)
+            }, contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
     } else {
         Surface(
             modifier = Modifier.fillMaxWidth(),
