@@ -50,6 +50,18 @@ class EpubNavigationTest {
     }
 
     @Test
+    fun successfulNavDoesNotUseNcxTitlesForUnlistedSpineChapters() = withNavigationBook(
+        nav = "<html><body><nav role='doc-toc'><ol><li><a href='../Text/甲%20章.xhtml'>NAV 第一章</a></li></ol></nav></body></html>",
+        ncx = nestedNcx,
+    ) { book ->
+        assertEquals(EpubTocSource.Nav, book.tocSource)
+        assertEquals(listOf("NAV 第一章"), book.toc.map { it.title })
+        assertEquals("NAV 第一章", book.chapterTitles[firstPath])
+        assertNull(book.chapterTitles[secondPath])
+        assertNull(book.chapters.single { it.path == secondPath }.title)
+    }
+
+    @Test
     fun resolvesDocumentLinksAndLooksUpFragmentsInOriginalDom() = withNavigationBook { book ->
         val local = assertNotNull(book.resolveDocumentTarget(firstPath, "?changed#%E7%AB%A0%2F%E5%86%85+%25"))
         assertEquals(EpubDocumentTarget(2, firstPath, "章/内+%"), local)

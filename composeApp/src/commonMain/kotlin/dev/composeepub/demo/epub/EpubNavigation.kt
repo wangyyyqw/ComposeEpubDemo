@@ -37,17 +37,14 @@ internal fun readEpubNavigation(
         if (navigation != null) yield(EpubTocSource.Nav to readNav(zip, navigation))
         for (path in ncxPaths) yield(EpubTocSource.Ncx to readNcx(zip, path))
     }
-    val titles = mutableMapOf<String, String>()
-    var entries = emptyList<EpubTocEntry>()
-    var source = EpubTocSource.Spine
     for ((candidate, items) in candidates) {
+        val titles = mutableMapOf<String, String>()
         val resolved = mapTocTargets(items, targets, titles)
-        if (entries.isEmpty() && resolved.any { it != null }) {
-            entries = buildToc(items, resolved)
-            source = candidate
+        if (resolved.any { it != null }) {
+            return EpubNavigation(buildToc(items, resolved), candidate, titles)
         }
     }
-    return EpubNavigation(entries.ifEmpty { spineToc(spine) }, source, titles)
+    return EpubNavigation(spineToc(spine), EpubTocSource.Spine, emptyMap())
 }
 
 private fun readNav(zip: FileSystem, path: String): List<TocItem> {
