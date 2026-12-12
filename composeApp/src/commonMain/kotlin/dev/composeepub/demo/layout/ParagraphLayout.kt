@@ -1233,6 +1233,7 @@ internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, 
         return ReaderImage(
             item.anchorOffset, item.domPath, item.domPath?.let { cfi.pointAt(it) },
             item.image.path, Rect(Offset(left + item.margins.left, top + item.margins.top), item.image.size), item.image.bitmap,
+            isInline = true,
         )
     }
 }

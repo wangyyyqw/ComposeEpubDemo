@@ -329,6 +329,7 @@ data class ReaderImage internal constructor(
     val drawMissingPlaceholder: Boolean = true,
     /** 仅正式整页分支提供；普通块图与行内图始终使用内容视口裁剪。 */
     internal val fullPagePaint: ReaderFullPageImagePaint? = null,
+    internal val isInline: Boolean = false,
 ) {
     val contentRect: Rect get() = drawRect ?: rect
 }
@@ -800,6 +801,9 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) 
     }
 }
 
+/** 平台未接管时沿用原有缩放、裁剪和过滤。 */
+internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
+
 private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
     val rect = image.contentRect
     val bitmap = image.bitmap
@@ -808,6 +812,7 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
         if (preview && image.drawMissingPlaceholder) drawRect(Color(0x18000000), rect.topLeft, rect.size)
         return
     }
+    if (image.isInline && drawSampledImage(bitmap, rect)) return
     withTransform({
         translate(rect.left, rect.top)
         scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)

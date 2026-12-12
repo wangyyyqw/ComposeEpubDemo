@@ -1,11 +1,13 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
@@ -33,6 +35,35 @@ import org.jetbrains.skia.Surface
 
 class BackgroundImagePaintTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `单张背景图按变换后四角覆盖合成半透明颜色且不会重复裁剪`() {
+        val tile = ReaderBackgroundImage(
+            solidImage(Color(0x80ff0000), 2, 2), CssBackgroundRepeat.Repeat,
+            CssBackgroundSize.Cover, CssBackgroundPosition(),
+        )
+        Surface.makeRasterN32Premul(8, 8).use { surface ->
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(8f, 8f)) {
+                drawRect(Color.Black)
+                withTransform({
+                    translate(1.25f, 1.25f)
+                    scale(2f, 2f, Offset.Zero)
+                }) { drawReaderBackgroundImage(tile, Rect(0f, 0f, 2f, 2f)) }
+            }
+            surface.makeImageSnapshot().use { snapshot ->
+                val pixels = checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG)).use {
+                    ImageIO.read(ByteArrayInputStream(it.bytes))
+                }
+                // 物理范围 [1.25, 5.25)，角点覆盖分别为 2、1、1、0 个采样点。
+                assertEquals(0xff400000.toInt(), pixels.getRGB(1, 1))
+                assertEquals(0xff200000.toInt(), pixels.getRGB(5, 1))
+                assertEquals(0xff200000.toInt(), pixels.getRGB(1, 5))
+                assertEquals(0xff000000.toInt(), pixels.getRGB(5, 5))
+                assertEquals(0xff600000.toInt(), pixels.getRGB(1, 3))
+                assertEquals(0xff800000.toInt(), pixels.getRGB(3, 3))
+            }
+        }
+    }
 
     @Test
     fun `背景图默认重复铺满块`() {

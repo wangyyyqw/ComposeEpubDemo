@@ -106,6 +106,10 @@ private fun DrawScope.drawAuthorPageBackground(
 /** 绘制 CSS 背景图：按 size 计算瓦片尺寸，repeat 横向／纵向平铺，position 为剩余空间偏移。 */
 internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, rect: Rect) {
     val tiles = backgroundTileGrid(rect, backgroundTileSize(image, rect), image.repeat, image.position) ?: return
+    // 单张图恰好铺满定位框时只计算一次边缘覆盖，避免与同范围裁剪叠乘。
+    if (tiles.count == IntSize(1, 1) && tiles.start == rect.topLeft && tiles.size == rect.size &&
+        drawSampledImage(image.bitmap, rect)
+    ) return
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
         drawBackgroundTiles(image.bitmap, tiles.size, tiles.start, tiles.count)
     }

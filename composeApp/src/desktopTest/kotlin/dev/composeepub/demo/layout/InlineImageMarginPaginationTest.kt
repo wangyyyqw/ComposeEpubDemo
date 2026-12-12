@@ -43,6 +43,22 @@ class InlineImageMarginPaginationTest {
     }
 
     @Test
+    fun `图片注释按物理像素四点覆盖并保留左右两种源色`() {
+        render("<p><a href='#note'><img src='picture.png'/></a>乙</p>", 18f, "margin:0 3.2px") { _, _, pages ->
+            val page = pages.single()
+            val rect = page.images.single().contentRect
+            assertEquals(3.2f, rect.left, .001f)
+            val y = rect.center.y.toInt()
+            val pixels = paintDisplayBoxPage(page)
+            // 3.2 至 21.2，左端覆盖四分之三，右端覆盖四分之一。红通道分别来自 56、115。
+            assertEquals(106, pixels.getRGB(3, y) shr 16 and 255)
+            assertEquals(220, pixels.getRGB(21, y) shr 16 and 255)
+            assertEquals(0xff386641.toInt(), pixels.getRGB(4, y))
+            assertEquals(0xff7353a5.toInt(), pixels.getRGB(20, y))
+        }
+    }
+
+    @Test
     fun `真实图片作者em边距不随阅读字号重算而普通后缀继续重算`() {
         val body = "<p>甲<img src='picture.png'/><sup><img src='picture.png'/></sup><span>后</span></p>"
         for (target in listOf(16f, 18f, 22f)) render(body, target) { _, root, _ ->
