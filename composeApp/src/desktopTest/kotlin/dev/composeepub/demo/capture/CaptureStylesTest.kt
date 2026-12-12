@@ -224,6 +224,31 @@ class CaptureStylesTest {
     }
 
     @Test
+    fun `脚注整行链接和混色行保留段落继承色且占位符不染链接色`() {
+        render("<p><a href='#n'>甲</a><br/>乙<a href='#n'>丙<span></span>丁</a></p>",
+            "body{color:#2b4857} a{color:#8b3f27} span{display:inline-block;width:16px;height:16px}", "甲\n乙丙丁") { data, _ ->
+            val lines = data.records("pages").single().records("lines")
+            val base = 0xff2b4857L
+            val link = 0xff8b3f27L
+            assertEquals(listOf(base, base), lines.map { it.colorArgb() })
+            assertEquals(listOf(link), lines.first().records("runs").map { it.colorArgb() })
+            assertEquals("乙丙\uFFFC丁", lines.last()["displayText"])
+            assertEquals(listOf(base, link, base, link), lines.last().records("runs").map { it.colorArgb() })
+        }
+    }
+
+    @Test
+    fun `竖排区间按字形绘制色区分主题色与同值作者色`() {
+        render("<p>甲<span>乙</span>丙</p>", "body{writing-mode:vertical-rl} span{color:#24211e}", "甲乙丙") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val colors = listOf(0xff000000L, 0xff24211eL, 0xff000000L)
+            assertEquals(0xff000000L, line.colorArgb())
+            assertEquals(colors, line.records("glyphs").map { it.colorArgb() })
+            assertEquals(colors, line.records("runs").map { it.colorArgb() })
+        }
+    }
+
+    @Test
     fun `竖排glyph和注音采集同一正式palette绘制后的颜色`() {
         render("<p>甲乙</p>", "body {writing-mode:vertical-rl} p {font-size:18px;line-height:28px}", "甲乙") { data, _ ->
             val glyphs = data.records("pages").flatMap { it.records("lines") }.flatMap { it.records("glyphs") }
@@ -306,3 +331,5 @@ class CaptureStylesTest {
 }
 
 private fun Map<*, *>.records(key: String): List<Map<*, *>> = (this[key] as List<*>).map { it as Map<*, *> }
+
+private fun Map<*, *>.colorArgb() = (this["style"] as Map<*, *>)["colorArgb"] as Long?

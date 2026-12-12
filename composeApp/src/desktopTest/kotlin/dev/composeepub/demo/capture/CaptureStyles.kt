@@ -1,7 +1,9 @@
 package dev.composeepub.demo.capture
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
@@ -15,6 +17,7 @@ import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
@@ -23,6 +26,7 @@ import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.layout.isImage
@@ -91,17 +95,21 @@ internal class CaptureStyles(
         return style(null, span, input.style.fontSize.cssPx(), null, writingMode)
     }
 
-    fun line(line: ReaderLine, painted: TextLayoutResult): CaptureJson {
+    fun line(line: ReaderLine, painted: ReaderPagePaint): CaptureJson {
         val block = line.block()
         // 浮动行已由浮动盒定位，文字区间仍保留原段落投影。
         val observed = block?.style?.let { if (it.css.float == CssFloat.None) it else Style(it.css) }
-        val input = painted.layoutInput
-        val colors = segments(line, painted).map { it.third.color }.distinct()
-        val base = input.style.toSpanStyle().let { span ->
-            if (colors.size == 1) span.copy(color = colors.single()) else span
-        }
+        // 整行只含链接时也保留段落的继承色，子区间的前景色单独采集。
+        val input = painted.layoutFor(line.textLayout).layoutInput
+        val color = observed?.css?.baseColor(painted) ?: segments(line, painted).map { it.third.color }.distinct().singleOrNull()
+        val base = input.style.toSpanStyle().let { if (color == null) it else it.copy(color = color) }
         return style(observed, base, input.style.fontSize.cssPx(), line.baseFontFamilies?.map(::groupName),
             line.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+    }
+
+    private fun CssStyle.baseColor(painted: ReaderPagePaint): Color {
+        val base = color?.let { Color(it.toInt()) } ?: painted.palette.text
+        return if (visibility == CssVisibility.Visible) base else base.copy(alpha = 0f)
     }
 
     private fun ReaderLine.block(): Block? {
@@ -128,9 +136,10 @@ internal class CaptureStyles(
         return pseudo?.let { Style(it.style) }
     }
 
-    fun runs(line: ReaderLine, painted: TextLayoutResult): List<CaptureJson> {
+    fun runs(line: ReaderLine, painted: ReaderPagePaint): List<CaptureJson> {
         val result = mutableListOf<CaptureJson>()
         val block = line.block()
+        val baseSize = painted.layoutFor(line.textLayout).layoutInput.style.fontSize.cssPx()
         var previousSource: Style? = null
         for ((start, end, span) in segments(line, painted)) {
             val source = line.runStyle(start, end, block)
@@ -141,7 +150,7 @@ internal class CaptureStyles(
                 unsupported += "runs.baselineShift：TLR仅保留相对ascent的倍率，缺少实际glyph-run基线；倍率保留于layoutSpans"
             }
             val record = mapOf("displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
-                "style" to style(source, span, painted.layoutInput.style.fontSize.cssPx(), families,
+                "style" to style(source, span, baseSize, families,
                     line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
             val previous = result.lastOrNull()
             // 竖排重分列后不再携带原注音。相同样式只按当前列实际保留的注音基文划界。
@@ -168,8 +177,32 @@ internal class CaptureStyles(
                 "style" to rawSpan(range.item, painted.layoutInput.style.fontSize.cssPx()))
         }
 
-    private fun segments(line: ReaderLine, layout: TextLayoutResult): List<Triple<Int, Int, SpanStyle>> {
-        val spans = layout.layoutInput.text.spanStyles
+    private fun ReaderLine.paintColors(painted: ReaderPagePaint) = buildList {
+        // 竖排按字形绘制。只把绘制颜色映射回段落的 UTF-16 区间，保留原字号、字距和装饰。
+        for (glyph in verticalGlyphs) {
+            val start = glyph.layoutStart
+            if (start == glyph.layoutEnd) continue
+            val input = painted.layoutFor(glyph.layout).layoutInput
+            if (input.style.color.isSpecified) {
+                add(AnnotatedString.Range(SpanStyle(color = input.style.color), start, glyph.layoutEnd))
+            }
+            for (span in input.text.spanStyles) {
+                if (span.item.color.isSpecified) {
+                    add(AnnotatedString.Range(SpanStyle(color = span.item.color), start + span.start, start + span.end))
+                }
+            }
+        }
+        // 对象占位符没有文字笔画，使用宿主段落的颜色，保留相邻链接的独立字色。
+        for (marker in sourceMarkers) {
+            if (marker.kind == ReaderSourceMarkerKind.HardBreak) continue
+            val color = sources[marker.domPath]?.block?.style?.css?.baseColor(painted) ?: continue
+            add(AnnotatedString.Range(SpanStyle(color = color), marker.layoutOffset, marker.layoutOffset + 1))
+        }
+    }
+
+    private fun segments(line: ReaderLine, painted: ReaderPagePaint): List<Triple<Int, Int, SpanStyle>> {
+        val layout = painted.layoutFor(line.textLayout)
+        val spans = layout.layoutInput.text.spanStyles + line.paintColors(painted)
         // 与 displayText 的 UTF-16 终点一致，原始换行跨度仍由 layoutSpans 记录。
         val text = layout.layoutInput.text.text
         val endOffset = if (line.layoutEnd > line.layoutStart && text[line.layoutEnd - 1] == '\n')

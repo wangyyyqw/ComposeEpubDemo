@@ -183,8 +183,8 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
         "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
         "generated" to generated,
-        "style" to styles.line(line, painted.layoutFor(line.textLayout)),
-        "runs" to styles.runs(line, painted.layoutFor(line.textLayout)),
+        "style" to styles.line(line, painted),
+        "runs" to styles.runs(line, painted),
         "layoutSpans" to styles.layoutSpans(line, painted.layoutFor(line.textLayout)),
         "sourceMarkers" to line.sourceMarkers.map { marker ->
             mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))
