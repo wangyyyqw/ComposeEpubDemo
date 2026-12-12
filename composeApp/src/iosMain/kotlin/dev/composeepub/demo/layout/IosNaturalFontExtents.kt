@@ -16,3 +16,5 @@ internal actual fun platformUnderlines(layout: TextLayoutResult, text: Annotated
 internal actual fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode) {
     drawRect(color, rect.topLeft, rect.size, blendMode = blend)
 }
+
+internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope.() -> Unit): Boolean = false

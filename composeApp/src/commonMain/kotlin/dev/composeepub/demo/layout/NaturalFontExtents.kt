@@ -18,3 +18,5 @@ internal expect fun platformNaturalFontExtents(input: TextLayoutInput): NaturalF
 internal expect fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline>
 
 internal expect fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode)
+
+internal expect fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope.() -> Unit): Boolean

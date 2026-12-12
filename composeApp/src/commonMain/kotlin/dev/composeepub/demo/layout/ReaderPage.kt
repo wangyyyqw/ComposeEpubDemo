@@ -411,6 +411,11 @@ internal fun DrawScope.drawReaderPage(
         }
         // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
         val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
+        if (fullPageBounds != null && paint != null && page.canLayerLinks(paint)) {
+            // 保留纸面原点到正文的设备坐标，图层只分配到视口右下角。
+            val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
+            if (drawWhiteLinkLayer(bounds) { drawReaderGroupContent(page, paint, null) }) return@clipRect
+        }
         drawReaderGroupContent(page, paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
     }
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
@@ -425,6 +430,12 @@ internal fun DrawScope.drawReaderPage(
         }
     }
 }
+
+// 透明预览、作者背景及依赖底图的混合仍直接画到原画布。
+private fun ReaderPage.canLayerLinks(paint: ReaderPagePaint): Boolean =
+    paint.underlines.isNotEmpty() && paint.palette.background == Color.White &&
+        authorPageBackground == null && authorPageGradient == null && authorPageBackgroundImage == null &&
+        paintGroups.isEmpty() && backgrounds.all { it.mixBlendMode == CssMixBlendMode.Normal }
 
 private sealed class ReaderPaintStep {
     abstract val order: Int

@@ -33,11 +33,18 @@ import dev.composeepub.demo.ui.drawPaperPage
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.ShortBuffer
 import java.security.MessageDigest
 import java.util.Locale
 import javax.imageio.ImageIO
 import okio.Path.Companion.toPath
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -112,23 +119,69 @@ class ReaderPagePaintSpanOrderTest {
             val slice = page.textSlices.single()
             for (palette in listOf(white, ReaderPaintPalette(Color.Transparent, Color.Black))) {
                 val paint = prepareReaderPagePaint(page, palette)
-                val expected = raster(page, paint) {
-                    val blend = if (palette == white) BlendMode.SrcAtop else BlendMode.SrcOver
+                val reference: DrawScope.() -> Unit = {
                     val origin = slice.origin + Offset(0f, slice.paintShiftY)
                     val glyphs = paint.layoutFor(slice.layout)
-                    drawText(glyphs, topLeft = origin, blendMode = blend)
+                    drawText(glyphs, topLeft = origin)
                     // 本用例的 32px 宋体，线中心距基线 4px，厚度 1.6px。
                     val y = slice.layout.firstBaseline + 4f
                     val rect = Rect(0f, y - .8f, slice.layout.getLineRight(0), y + .8f)
-                    drawReaderDecoration(rect.translate(origin), Color(0xFF8B3F27), blend)
+                    drawReaderDecoration(rect.translate(origin), Color(0xFF8B3F27), BlendMode.SrcOver)
                 }
                 val actual = raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
-                val w = expected.width
-                val h = expected.height
-                assertTrue(expected.getRGB(0, 0, w, h, null, 0, w).contentEquals(actual.getRGB(0, 0, w, h, null, 0, w)))
+                val w = actual.width
+                val h = actual.height
+                val expected = if (palette == white) whiteReference(page, reference)
+                    else raster(page, paint, reference).getRGB(0, 0, w, h, null, 0, w)
+                val result = actual.getRGB(0, 0, w, h, null, 0, w)
+                assertTrue(expected.contentEquals(result), "纸色 ${palette.background}")
                 assertTrue(colorCount(page, actual, "脚注", Color(0xFF8B3F27)) > 0)
             }
         }
+    }
+
+    // 独立按处理器的二进制指数和偶数舍入计算白纸合成，不调用正式图层或着色器。
+    private fun whiteReference(page: ReaderPage, draw: DrawScope.() -> Unit): IntArray {
+        val w = page.viewportWidth * 3
+        val h = page.viewportHeight * 3
+        val info = ImageInfo(w, h, ColorType.RGBA_F16, ColorAlphaType.PREMUL)
+        val bytes = Surface.makeRaster(info).use { surface ->
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(w.toFloat(), h.toFloat())) {
+                scale(3f, pivot = Offset.Zero, block = draw)
+            }
+            Bitmap().use { bitmap ->
+                check(bitmap.allocPixels(info))
+                surface.makeImageSnapshot().use { check(it.readPixels(bitmap)) }
+                checkNotNull(bitmap.readPixels())
+            }
+        }
+        val pixels = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).asShortBuffer()
+        return IntArray(w * h) { i ->
+            val alpha = pixels.halfAt(4 * i + 3)
+            if (alpha == 0f) return@IntArray -1
+            var argb = 255
+            for (channel in 0..2) {
+                val ink = pixels.halfAt(4 * i + channel)
+                val xr = kotlin.math.round(half(ink + half(1f - alpha)) * 510f)
+                val value = kotlin.math.round(xr * (1f / 510f) * 65535f).toInt()
+                argb = (argb shl 8) or ((value + 128) / 257)
+            }
+            argb
+        }
+    }
+
+    // 预乘颜色只用到非负、有限的半精度值。
+    private fun ShortBuffer.halfAt(i: Int): Float {
+        val bits = get(i).toInt()
+        val exponent = bits ushr 10
+        val fraction = bits and 1023
+        return if (exponent == 0) Math.scalb(fraction.toFloat(), -24)
+            else Math.scalb((1024 + fraction).toFloat(), exponent - 25)
+    }
+
+    private fun half(v: Float): Float {
+        val unit = Math.scalb(1.0, maxOf(-14, Math.getExponent(v)) - 10)
+        return (Math.rint(v / unit) * unit).toFloat()
     }
 
     @Test
