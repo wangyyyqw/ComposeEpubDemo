@@ -24,6 +24,25 @@ import kotlin.test.assertTrue
 
 class InlineImageMarginPaginationTest {
     @Test
+    fun `上标脚注图片的链接下划线不穿过图标外边距且仍能命中`() {
+        fun pixels(decoration: String): IntArray {
+            val body = "<p>注<sup><a href='#note' style='color:red;text-decoration:$decoration'>" +
+                "<img src='picture.png'/></a></sup></p>"
+            var result: IntArray? = null
+            render(body, 18f, "margin:0 6px") { chapter, _, pages ->
+                val page = pages.single()
+                val image = page.images.single()
+                val index = ChapterCfiIndex(chapter)
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, index)?.cfi)
+                val raster = paintDisplayBoxPage(page)
+                result = raster.getRGB(0, 0, raster.width, raster.height, null, 0, raster.width)
+            }
+            return assertNotNull(result)
+        }
+        assertTrue(pixels("none").contentEquals(pixels("underline")))
+    }
+
+    @Test
     fun `真实图片作者em边距不随阅读字号重算而普通后缀继续重算`() {
         val body = "<p>甲<img src='picture.png'/><sup><img src='picture.png'/></sup><span>后</span></p>"
         for (target in listOf(16f, 18f, 22f)) render(body, target) { _, root, _ ->

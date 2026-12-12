@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
@@ -284,7 +285,9 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     ) {
         emitSpace()
         images += InlineImage(text.length, sourceOffset, path, image, alignment, margins)
-        marker('\uFFFC', style.copy(isImage = true), path)
+        // 图片是替换内容，链接的文字装饰不能穿过占位符和图片外边距。
+        val span = if (style.span.textDecoration == null) style.span else style.span.copy(textDecoration = TextDecoration.None)
+        marker('\uFFFC', style.copy(span = span, isImage = true), path)
     }
 
     fun addBox(box: InlineBox, style: InlineStyle, sourceBoundary: Boolean = true) {
