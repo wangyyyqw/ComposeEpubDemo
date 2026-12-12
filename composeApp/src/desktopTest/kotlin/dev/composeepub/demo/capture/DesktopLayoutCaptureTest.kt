@@ -43,6 +43,7 @@ import dev.composeepub.demo.ui.FrozenFontRequest
 import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.drawPaperPage
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import dev.composeepub.demo.ui.sampleDesktopFullPage
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -85,13 +86,13 @@ internal fun EpubBook.paginateCaptureChapter(
 ): List<ReaderPage> {
     val directory = Files.createTempDirectory("epub-capture-images-").toFile()
     return try {
-        val resources = ReaderImageResources(directory.absolutePath.toPath(), decodeImage = { bytes ->
+        val resources = ReaderImageResources(directory.absolutePath.toPath(), sampleFullPage = ::sampleDesktopFullPage, decodeImage = { bytes ->
             runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
         })
         val worker = Mutex()
         runBlocking {
             try {
-                val images = resources.prepareWithMetadata(chapter, projected, size,
+                val images = resources.prepareWithMetadata(chapter, projected, size, DPR.toFloat(),
                     probeArchive = { path -> worker.withLock { probeImageResource(path) } },
                     readArchive = { path -> worker.withLock { readResource(path, resources.archiveImageByteLimit) } })
                 paginateChapterWithImageMetadata(

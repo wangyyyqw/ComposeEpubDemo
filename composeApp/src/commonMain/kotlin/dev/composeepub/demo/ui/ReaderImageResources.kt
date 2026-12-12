@@ -13,11 +13,13 @@ import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.parseEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.ValidatedEpubDataImage
+import dev.composeepub.demo.layout.FullPageImageDecision
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
 import dev.composeepub.demo.layout.FullscreenImageVariant
 import dev.composeepub.demo.layout.decideFullPageImage
 import dev.composeepub.demo.layout.fullscreenImageVariant
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.ceil
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +101,7 @@ internal class ReaderImageResources(
     files: FileSystem = FileSystem.SYSTEM,
     private val sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
+    private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
@@ -130,13 +133,23 @@ internal class ReaderImageResources(
         chapterPath: String,
         chapter: StyledChapter,
         readArchive: suspend (String) -> ByteArray?,
+    ): Map<String, ImageBitmap> = prepare(chapterPath, chapter, null, readArchive)
+
+    private data class FullPageTarget(val key: String, val decision: FullPageImageDecision, val width: Int?)
+
+    private suspend fun prepare(
+        chapterPath: String,
+        chapter: StyledChapter,
+        target: FullPageTarget?,
+        readArchive: suspend (String) -> ByteArray?,
     ): Map<String, ImageBitmap> = coroutineScope {
         val context = currentCoroutineContext()
         val references = imageReferences(chapterPath, chapter, context)
         val tasks = ArrayList<Deferred<Pair<String, ImageBitmap>?>>(references.size)
         for (reference in references) {
             context.ensureActive()
-            tasks.add(async { image(reference, readArchive)?.let { reference.key to it } })
+            val width = target?.takeIf { it.key == reference.key }?.width
+            tasks.add(async { image(reference, readArchive, width)?.let { reference.key to it } })
             context.ensureActive()
         }
         val images = tasks.awaitAll()
@@ -155,6 +168,7 @@ internal class ReaderImageResources(
         chapter: EpubChapter,
         styled: StyledChapter,
         viewport: IntSize,
+        devicePixelRatio: Float = 1f,
         probeArchive: suspend (String) -> EpubImageMetadata,
         readArchive: suspend (String) -> ByteArray?,
     ): ReaderPreparedImages {
@@ -168,8 +182,14 @@ internal class ReaderImageResources(
                 if (facts.entryExists == true) metadata[facts.sourceKey] = facts
             }
         }
-        val variant = prepareFullscreenVariant(chapter, styled, viewport, metadata, probeArchive)
-        val prepared = prepare(chapter.path, styled, readArchive)
+        val target = fullPageTarget(chapter, styled, viewport, devicePixelRatio)
+        val variant = target?.let { fullscreenVariant(chapter, it, viewport, metadata) }
+        if (variant != null) {
+            context.ensureActive()
+            metadata[variant.slimPath] = probeArchive(variant.slimPath)
+            context.ensureActive()
+        }
+        val prepared = prepare(chapter.path, styled, target, readArchive)
         val bitmaps = linkedMapOf<String, ImageBitmap>()
         for ((key, bitmap) in prepared) {
             context.ensureActive()
@@ -179,39 +199,45 @@ internal class ReaderImageResources(
         }
         val selected = variant?.select { metadata[it]?.takeIf { facts -> facts.matchesArchiveKey(it) }?.intrinsicSize }
         if (variant != null && selected == variant.slimPath && selected !in bitmaps) {
-            image(EpubImageReference.Archive(selected), readArchive)?.let { bitmaps[selected] = it }
+            image(EpubImageReference.Archive(selected), readArchive, target?.width)?.let { bitmaps[selected] = it }
         }
         context.ensureActive()
         scope.coroutineContext.ensureActive()
         return ReaderPreparedImages(bitmaps, metadata, variant)
     }
 
-    /** 仅新 Android 正文入口延迟解码；旧准备及整页候选决策不变。 */
-    suspend fun prepareForDisplayBoxes(
-        chapter: EpubChapter,
-        styled: StyledChapter,
-        viewport: IntSize,
-        probeArchive: suspend (String) -> EpubImageMetadata,
-        readArchive: suspend (String) -> ByteArray?,
-    ): ReaderPageImagePreparation = prepareForDisplayBoxes(chapter, styled, viewport, null, probeArchive, readArchive)
+    private fun fullPageTarget(
+        chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float,
+    ): FullPageTarget? {
+        if (sampleFullPage == null && (!chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)) return null
+        val decision = decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) ?: return null
+        val attrs = decision.image.attributes
+        val path = attrs["src"] ?: attrs["xlink:href"] ?: attrs["href"] ?: attrs["data"] ?: return null
+        val archive = resolveEpubImageForDisplay(chapter.path, path, chapter.resourcePaths)
+            as? EpubImageReference.Archive ?: return null
+        val width = sampleFullPage?.let { ceil(viewport.width * devicePixelRatio).toInt().coerceAtLeast(1) }
+        return FullPageTarget(archive.key, decision, width)
+    }
 
+    /** 普通正文按显示框延迟解码，整页图直接按内容视口准备。 */
     suspend fun prepareForDisplayBoxes(
         chapter: EpubChapter,
         styled: StyledChapter,
         viewport: IntSize,
-        owner: ReaderImageOwnership.Lease?,
+        owner: ReaderImageOwnership.Lease? = null,
+        devicePixelRatio: Float = 1f,
         probeArchive: suspend (String) -> EpubImageMetadata,
         readArchive: suspend (String) -> ByteArray?,
     ): ReaderPageImagePreparation {
         val context = currentCoroutineContext()
         val sampler = sampleImage ?: return ReaderPageImagePreparation(
-            prepareWithMetadata(chapter, styled, viewport, probeArchive, readArchive))
+            prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, readArchive))
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
             !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
             decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
         val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context, styled.resourcePaths) else null
         if (usages == null) return ReaderPageImagePreparation(
-            prepareWithMetadata(chapter, styled, viewport, probeArchive, readArchive))
+            prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, readArchive))
         val metadata = linkedMapOf<String, EpubImageMetadata>()
         for (usage in usages) {
             context.ensureActive()
@@ -452,31 +478,23 @@ internal class ReaderImageResources(
         return if (reservationSize in 1L..byteLimit.toLong()) archiveEncodedBudget.reserve(reservationSize) else null
     }
 
-    private suspend fun prepareFullscreenVariant(
-        chapter: EpubChapter,
-        styled: StyledChapter,
-        viewport: IntSize,
-        metadata: MutableMap<String, EpubImageMetadata>,
-        probeArchive: suspend (String) -> EpubImageMetadata,
+    private fun fullscreenVariant(
+        chapter: EpubChapter, target: FullPageTarget, viewport: IntSize, metadata: Map<String, EpubImageMetadata>,
     ): FullscreenImageVariant? {
-        if (!chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow) return null
-        val decision = decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) ?: return null
-        val attributes = decision.image.attributes
-        val source = attributes["src"] ?: attributes["xlink:href"] ?: attributes["href"] ?: attributes["data"] ?: return null
-        val reference = resolveEpubImageForDisplay(chapter.path, source, chapter.resourcePaths)
-            as? EpubImageReference.Archive ?: return null
-        val original = metadata[reference.key] ?: return null
-        if (original.entryExists == null || decision.mode == FullPageImageDecisionMode.FixedLayout && original.entryExists != true) return null
-        val originalKey = if (original.entryExists == true) original.sourceKey else reference.key
-        val variant = fullscreenImageVariant(chapter, decision, originalKey, viewport) ?: return null
-        currentCoroutineContext().ensureActive()
-        metadata[variant.slimPath] = probeArchive(variant.slimPath)
-        currentCoroutineContext().ensureActive()
-        return variant
+        val original = metadata[target.key] ?: return null
+        if (original.entryExists == null ||
+            target.decision.mode == FullPageImageDecisionMode.FixedLayout && original.entryExists != true) return null
+        val originalKey = if (original.entryExists == true) original.sourceKey else target.key
+        return fullscreenImageVariant(chapter, target.decision, originalKey, viewport)
     }
 
-    private suspend fun image(reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?): ImageBitmap? =
-        sharedImage(ImageDecodeKey(reference.key)) { _, _ -> load(reference, readArchive) }
+    private suspend fun image(
+        reference: EpubImageReference, readArchive: suspend (String) -> ByteArray?, width: Int? = null,
+    ): ImageBitmap? = sharedImage(ImageDecodeKey(reference.key, width)) { _, _ ->
+        if (width == null) return@sharedImage load(reference, readArchive)
+        val bytes = readArchive(reference.key) ?: return@sharedImage null
+        decode(bytes) { sampleFullPage?.invoke(it, width) ?: decodeImage(it) }
+    }
 
     private suspend fun sharedImage(
         key: ImageDecodeKey,

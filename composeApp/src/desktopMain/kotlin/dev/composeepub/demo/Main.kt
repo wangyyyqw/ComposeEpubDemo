@@ -16,6 +16,7 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.composeepub.demo.ui.PickedBook
 import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.ReaderApp
+import dev.composeepub.demo.ui.sampleDesktopFullPage
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
@@ -51,6 +52,7 @@ fun main() = application {
             pickBook = { null },
             pickBooks = { pickDesktopBooks(window) },
             exportEpub = { source, fileName -> saveEpubWithDesktopPicker(window, source, fileName) },
+            sampleFullPage = ::sampleDesktopFullPage,
             decodeImage = { bytes -> runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull() },
             onLifecycleReady = { flush, close -> flushReader = flush; closeReader = close },
         )

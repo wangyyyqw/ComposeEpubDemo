@@ -723,7 +723,8 @@ private class PixelFixture(
         read: suspend (String) -> ByteArray? = { book.readResource(it) },
     ): ReaderPageImagePreparation {
         val chapter = book.loadChapter(0)
-        return resources.prepareForDisplayBoxes(chapter, prepareChapterStyles(chapter), IntSize(200, 250), owner, probe, read)
+        return resources.prepareForDisplayBoxes(chapter, prepareChapterStyles(chapter), IntSize(200, 250), owner,
+            probeArchive = probe, readArchive = read)
             .also { preparations.add(it) }
     }
 

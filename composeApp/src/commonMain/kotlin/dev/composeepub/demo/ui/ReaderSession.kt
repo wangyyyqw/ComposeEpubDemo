@@ -1294,7 +1294,7 @@ internal class ReaderSession(
             }
             // 在切回调用方前登记，覆盖 withContext 返回时的及时取消丢弃结果。
             val prepared = withContext(Dispatchers.IO) {
-                preparePageImages(preparation, request.viewport, imageLease).also { images = it }
+                preparePageImages(preparation, request, imageLease).also { images = it }
             }
             val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
             producer = launch(Dispatchers.IO) {
@@ -1328,12 +1328,12 @@ internal class ReaderSession(
 
     /** 网络、原图和目标宽解码均不持有 worker；准备对象只归本次分页桥。 */
     private suspend fun preparePageImages(
-        preparation: ChapterPreparation, viewport: IntSize,
+        preparation: ChapterPreparation, request: Pagination,
         owner: ReaderImageOwnership.Lease?,
     ): ReaderPageImagePreparation? {
         val resources = imageResources ?: return null
         return resources.prepareForDisplayBoxes(
-            preparation.chapter, preparation.styled, viewport, owner, probeArchive = { path ->
+            preparation.chapter, preparation.styled, request.viewport, owner, request.devicePixelRatio, probeArchive = { path ->
                 worker.withLock {
                     val context = currentCoroutineContext()
                     context.ensureActive()

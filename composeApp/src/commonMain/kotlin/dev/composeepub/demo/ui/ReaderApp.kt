@@ -102,6 +102,7 @@ fun ReaderApp(
     planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     onLifecycleReady: (((suspend () -> Unit)?, (suspend () -> String?)?) -> Unit)? = null,
     exportEpub: (suspend (Path, String) -> Boolean)? = null,
+    sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
@@ -109,7 +110,8 @@ fun ReaderApp(
     val picker = remember(libraryDirectory, coverResources) {
         ReaderPicker(
             scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory),
-            sampleImage, planImageDecode, coverResources, txtRuleStore = TxtRuleStore(libraryDirectory), exportEpub = exportEpub,
+            sampleImage, planImageDecode, coverResources, sampleFullPage = sampleFullPage,
+            txtRuleStore = TxtRuleStore(libraryDirectory), exportEpub = exportEpub,
         )
     }
     val lifecycleCallback by rememberUpdatedState(onLifecycleReady)
@@ -172,6 +174,7 @@ internal class ReaderPicker(
     private val coverResources: BookshelfCoverResources? = null,
     private val txtRuleStore: TxtRuleStore? = null,
     private val exportEpub: (suspend (Path, String) -> Boolean)? = null,
+    private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -878,7 +881,8 @@ internal class ReaderPicker(
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
         val fontResolver = lazy(fontPlatform.createResolver)
         val fonts = fontPlatform.bookFonts(fontResolver)
-        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleImage = sampleImage, planImageDecode = planImageDecode)
+        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleFullPage = sampleFullPage,
+            sampleImage = sampleImage, planImageDecode = planImageDecode)
         var opened: EpubBook? = null
         var reader: ReaderSession? = null
         var firstPosition = true

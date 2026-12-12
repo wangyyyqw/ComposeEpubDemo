@@ -69,6 +69,27 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
+    fun `整页JPEG按视口物理宽度等比缩小且不放大小图或缩小正文图`() {
+        val original = BufferedImage(400, 300, BufferedImage.TYPE_INT_RGB)
+        val bytes = ByteArrayOutputStream().use { output ->
+            check(ImageIO.write(original, "jpeg", output))
+            output.toByteArray()
+        }
+        fun checkSize(body: String, width: Int, expected: IntSize) {
+            val entries = displayBoxEntries(DisplayBoxBookSpec(body)) + ("OPS/picture.jpg" to bytes)
+            withEpubBook(entries) { book ->
+                val image = pages(book, 0, IntSize(width, 500)).single().images.single()
+                val bitmap = assertNotNull(image.bitmap)
+                assertEquals(expected, IntSize(bitmap.width, bitmap.height))
+            }
+        }
+        val picture = "<img src='picture.jpg'/>"
+        checkSize(picture, 117, IntSize(351, 263))
+        checkSize(picture, 150, IntSize(400, 300))
+        checkSize("<p>正文</p>$picture", 117, IntSize(400, 300))
+    }
+
+    @Test
     fun `正式ZIP的cover与左右spread及冲突居中和fitwindow与automatic及fixed按整纸fit绘制`() {
         for (spec in listOf(
             FitSpec("duokan-page-fullscreen"),
@@ -205,6 +226,8 @@ class FullPageImagePaperPaintTest {
     private fun assertOriginalFullPage(book: EpubBook, index: Int) {
         val page = pages(book, index, viewport).single()
         val image = page.images.single()
+        val bitmap = assertNotNull(image.bitmap)
+        assertEquals(IntSize(1074, 805), IntSize(bitmap.width, bitmap.height))
         assertEquals(Rect(0f, 0f, 358f, 812f), image.rect)
         assertEquals("epubcfi(/6/${(index + 1) * 2}!/4/2)", image.cfi)
         assertEquals(if (index == 0) "OEBPS/images/a.jpg" else "OEBPS/images/illustration.jpg", image.resourcePath)
