@@ -12,7 +12,9 @@ import android.text.TextPaint
 import android.text.TextShaper
 import androidx.compose.ui.text.EmojiSupportMatch
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
@@ -125,3 +127,5 @@ private fun shapeNaturalFontExtents(text: String, direction: TextDirectionHeuris
     }
     return if (shaped) NaturalFontExtents(ascent, descent) else null
 }
+
+internal actual fun platformUnderline(layout: TextLayoutResult, text: AnnotatedString): ReaderUnderline? = null

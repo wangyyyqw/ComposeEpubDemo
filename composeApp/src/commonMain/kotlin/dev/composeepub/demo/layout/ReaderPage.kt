@@ -545,6 +545,12 @@ private fun DrawScope.drawReaderTextSlice(
     val clipBandOnly = transformed && page.textSlices.any {
         it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
     }
+    fun drawSlice() {
+        drawText(layout, topLeft = origin, blendMode = inkBlend)
+        paint?.underlines?.get(slice.layout)?.let {
+            drawRect(it.color, origin + it.rect.topLeft, it.rect.size, blendMode = inkBlend)
+        }
+    }
     if (clipToSlice || clipBandOnly) {
         // 多原点分片只画自身行带；变换前不按视口裁横向溢出，裁剪随当前组及祖先一起变换。
         clipRect(
@@ -553,10 +559,10 @@ private fun DrawScope.drawReaderTextSlice(
             right = if (clipBandOnly) Float.MAX_VALUE else page.viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {
-            drawText(layout, topLeft = origin, blendMode = inkBlend)
+            drawSlice()
         }
     } else {
-        drawText(layout, topLeft = origin, blendMode = inkBlend)
+        drawSlice()
     }
 }
 

@@ -56,6 +56,38 @@ class ReaderPagePaintSpanOrderTest {
     private val mixed = "<p id='mixed'>A<strong>Log</strong> · <span class='large'>North Pier</span> Tail</p>"
 
     @Test
+    fun `缩小编号按正文行高落下划线且独占续行的链接保留来源命中`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_FOOTNOTE_INPUT")))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        try {
+            withPages(book, fonts, IntSize(358, 812), CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)) { chapter, pages ->
+                val first = pages.single { "[03]" in it.sourceText }
+                val paint = prepareReaderPagePaint(first, white)
+                val slice = first.textSlices.single { "[03]" in it.layout.layoutInput.text.text }
+                val line = first.lines.single { it.textLayout === slice.layout }
+                val marker = assertNotNull(paint.underlines[slice.layout])
+                val rect = marker.rect.translate(slice.origin + Offset(0f, slice.paintShiftY))
+                // 样书宋体下划线距基线为八分之一 em。正文行高 28.8 取整后有 0.2 的绘制补偿。
+                assertEquals(line.baseline + .2f + 18f * .83f / 8f, rect.center.y, .001f)
+                assertEquals(line.rect.right, rect.right, .001f)
+                val image = raster(first, paint)
+                assertEquals(marker.color.toArgb(), image.getRGB((rect.center.x * 3).toInt(), (rect.center.y * 3).toInt()))
+                val next = pages.single { "〔22〕" in it.sourceText }
+                val start = next.firstOffset + next.sourceText.indexOf("〔22〕")
+                val wrapped = next.lines.single { it.firstOffset == start }
+                val local = next.textSlices.single { it.layout.layoutInput.text.text == "〔22〕" }
+                assertEquals(wrapped.rect.width, local.layout.getLineRight(0), .01f)
+                assertEquals(wrapped.baseline, local.origin.y + local.layout.firstBaseline, .001f)
+                val index = ChapterCfiIndex(chapter)
+                val box = next.boundsForRange(start + 1, start + 2).single()
+                val hit = assertNotNull(next.hitTest(box.center, index))
+                assertEquals(start + 1, hit.offset)
+                assertNotNull(index.resolve(assertNotNull(hit.cfi)))
+            }
+        } finally { book.close() }
+    }
+
+    @Test
     fun `脚注链接按纸面透明度合成且透明预览不丢字`() {
         val body = "<p><a href='#note'>〔01〕脚注</a></p>"
         withFixture(body, "a{color:#8b3f27;text-decoration:underline}") { _, page ->

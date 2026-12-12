@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
@@ -7,6 +8,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 
@@ -14,6 +16,7 @@ import androidx.compose.ui.unit.LayoutDirection
 internal class ReaderPagePaint(
     val palette: ReaderPaintPalette,
     private val layouts: Map<TextLayoutResult, TextLayoutResult>,
+    val underlines: Map<TextLayoutResult, ReaderUnderline> = emptyMap(),
 ) {
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
@@ -24,30 +27,40 @@ private data class ReaderTextMeasurerKey(
     val layoutDirection: LayoutDirection,
 )
 
-internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
-    val originals = buildList {
-        fun collect(current: ReaderPage) {
-            val preserveExplicit = current.authorPageBackground != null
-            addAll(current.textSlices.map { it.layout to preserveExplicit })
-            addAll(current.rubies.map { it.layout to preserveExplicit })
-            for (line in current.lines + current.tableLines) {
-                if (line.paintHyphenTail) line.hyphenTail?.let { add(it.layout to preserveExplicit) }
-                addAll(line.verticalGlyphs.map { it.layout to preserveExplicit })
-                addAll(line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout to preserveExplicit } })
-                addAll(line.emphasisRuns.mapNotNull { it.item.mark?.layout?.let { layout -> layout to preserveExplicit } })
-                addAll(line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout?.let { layout -> layout to preserveExplicit } })
-            }
-            for (gallery in current.galleries) {
-                // ReaderGallery 当前绘制器只显示首帧；其余帧保持原始载荷，避免为不可见内容重测。
-                gallery.frames.firstOrNull()?.pages?.forEach(::collect)
-            }
+private fun pageLayouts(page: ReaderPage) = buildList {
+    fun collect(current: ReaderPage) {
+        val preserveExplicit = current.authorPageBackground != null
+        addAll(current.textSlices.map { it.layout to preserveExplicit })
+        addAll(current.rubies.map { it.layout to preserveExplicit })
+        for (line in current.lines + current.tableLines) {
+            if (line.paintHyphenTail) line.hyphenTail?.let { add(it.layout to preserveExplicit) }
+            addAll(line.verticalGlyphs.map { it.layout to preserveExplicit })
+            addAll(line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout to preserveExplicit } })
+            addAll(line.emphasisRuns.mapNotNull { it.item.mark?.layout?.let { layout -> layout to preserveExplicit } })
+            addAll(line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout?.let { layout -> layout to preserveExplicit } })
         }
-        collect(page)
-    }.distinctBy { it.first }
+        for (gallery in current.galleries) {
+            // ReaderGallery 当前绘制器只显示首帧；其余帧保持原始载荷，避免为不可见内容重测。
+            gallery.frames.firstOrNull()?.pages?.forEach(::collect)
+        }
+    }
+    collect(page)
+}.distinctBy { it.first }
+
+internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
+    val originals = pageLayouts(page)
     val measurers = mutableMapOf<ReaderTextMeasurerKey, TextMeasurer>()
+    val underlines = mutableMapOf<TextLayoutResult, ReaderUnderline>()
     val layouts = originals.associate { (original, preserveExplicit) ->
         val input = original.layoutInput
-        val text = input.text.paintText(palette, preserveExplicit)
+        val colored = input.text.paintText(palette, preserveExplicit)
+        val stroke = platformUnderline(original, colored)
+        val text = if (stroke == null || page.textSlices.none { it.layout === original }) colored else {
+            underlines[original] = stroke
+            AnnotatedString.Builder(colored).apply {
+                addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, colored.length)
+            }.toAnnotatedString()
+        }
         original to if (text == input.text) original else {
             // 不复用只改 layoutInput 的假副本：让新 MultiParagraph 真实接收颜色。
             val key = ReaderTextMeasurerKey(input.fontFamilyResolver, input.density, input.layoutDirection)
@@ -62,7 +75,7 @@ internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalett
             )
         }
     }
-    return ReaderPagePaint(palette, layouts)
+    return ReaderPagePaint(palette, layouts, underlines)
 }
 
 private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExplicit: Boolean): AnnotatedString {
@@ -85,3 +98,5 @@ private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExpli
     }
     return builder.toAnnotatedString()
 }
+
+internal data class ReaderUnderline(val start: Int, val rect: Rect, val color: Color)

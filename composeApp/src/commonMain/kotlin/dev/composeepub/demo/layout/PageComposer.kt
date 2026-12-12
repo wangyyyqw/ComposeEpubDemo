@@ -504,7 +504,7 @@ internal class PageComposer(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
-        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, textPaintShift(measured))
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured)
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
@@ -551,7 +551,7 @@ internal class PageComposer(
             rect = Rect(line.rect.left + left, top, line.rect.right + left, top + measured.box.height),
             paintGroupId = groupId, paintOrder = order,
         )
-        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, textPaintShift(measured))
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured)
         for (ruby in measured.rubies) {
             val point = ruby.origin + delta
             draft.slices += ReaderTextSlice(ruby.layout, point, point.y, point.y + ruby.layout.size.height,
@@ -1613,10 +1613,16 @@ internal class PageComposer(
         return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
     }
 
-    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, shift: Float) {
+    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine) {
+        val shift = textPaintShift(measured)
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy
         val bottom = line.rect.bottom + dy
+        measured.isolatedPaint?.let { local ->
+            val point = origin + Offset(line.rect.left - line.layoutOrigin.x, line.baseline - local.firstBaseline)
+            draft.slices += ReaderTextSlice(local, point, top, bottom, line.paintGroupId, line.paintOrder, paintShiftY = shift)
+            return
+        }
         val last = draft.slices.lastOrNull()
         if (last?.layout === line.textLayout && last.origin.x == origin.x && abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f

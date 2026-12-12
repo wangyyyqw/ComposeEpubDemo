@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -702,7 +703,7 @@ internal class ParagraphLayout(
             } else line.spacing
             val edged = textEdges(measured.copy(line = line.copy(
                 originalDisplayText = display, originalDisplayStart = start, spacing = mappedSpacing,
-            )))
+            ), isolatedPaint = if (changed) null else wrappedUnderline(line)))
             if (tail == null || !plan.hyphenated(measured.paragraphEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
                 edged.copy(line = edged.line.copy(
@@ -716,6 +717,25 @@ internal class ParagraphLayout(
             else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
         } to metrics
+    }
+
+    /** 链接独占续行时按该行塑形，避免前一行的文字影响数字字形。分页及命中保留整段坐标。 */
+    private fun wrappedUnderline(line: ReaderLine): TextLayoutResult? {
+        val start = line.layoutStart
+        if (start == 0 || line.hardBreak || line.writingMode != CssWritingMode.HorizontalTb) return null
+        val input = line.textLayout.layoutInput
+        val end = line.layoutEnd
+        if (end != input.text.length || input.placeholders.isNotEmpty() || input.text.spanStyles.none {
+                it.start == start && it.end == end && it.item.textDecoration == TextDecoration.Underline
+            }) return null
+        if (line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
+        checkCancellation()
+        val local = measurer.measure(
+            text = input.text.subSequence(start, end), softWrap = false,
+            style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left),
+            layoutDirection = input.layoutDirection, density = input.density,
+        )
+        return local.takeIf { it.lineCount == 1 && kotlin.math.abs(it.getLineRight(0) - line.rect.width) < .01f }
     }
 
     /** Flutter 只将自动间距应用于同一行的相邻字符；被软换行拆开的边界不能留字距。 */
@@ -950,6 +970,7 @@ internal data class MeasuredLine(
     val offsetX: Float = 0f,
     val indent: Float = 0f,
     val isParagraphLast: Boolean = false,
+    val isolatedPaint: TextLayoutResult? = null,
 )
 
 private class LineSources(
