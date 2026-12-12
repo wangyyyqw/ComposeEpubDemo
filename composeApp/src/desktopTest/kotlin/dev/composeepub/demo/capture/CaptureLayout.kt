@@ -54,25 +54,32 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
     val images = page.captureImages().mapKeys { it.key.resourceRef() }
     val lines = capturePaintedLines(page)
     val painted = prepareReaderPagePaint(page, capturePalette)
+    val objects = captureObjects(page, lines, cfi, styles, painted)
+    // 按最终绘制顺序关联同页对象，同文注音和非文字对象都不会干扰索引。
+    val diagnostics = objects.mapIndexedNotNull { index, item ->
+        item.verticalRuby?.plus("objectIndex" to index)
+    }
     return mapOf(
         "index" to index,
         "startCfi" to page.firstCfi,
         "endCfi" to page.endCfi,
         "sourceRange" to listOf(page.firstOffset, page.endOffset),
         "lines" to lines.map { captureLine(it, styles, painted) },
-        "objects" to captureObjects(page, lines, cfi, styles, painted),
+        "objects" to objects.map { it.fields },
         "images" to images.map { (path, decoded) -> mapOf("ref" to path, "decoded" to decoded) },
         "warnings" to images.filterValues { !it }.keys.map { "W_CAPTURE_IMAGE_UNAVAILABLE: ${it ?: "无有效资源路径"}" },
         "png" to png,
-    )
+    ) + if (diagnostics.isEmpty()) emptyMap() else mapOf("verticalRubyDiagnostics" to diagnostics)
 }
 
-private data class PageObject(val order: Int, val offset: Int, val fields: CaptureJson)
+private data class PageObject(
+    val order: Int, val offset: Int, val fields: CaptureJson, val verticalRuby: CaptureJson? = null,
+)
 
 /** 同行先按宿主标记排列行内盒与图片，再导出注音。格框先于格内图片，空格保持表格遍历顺序。 */
 private fun captureObjects(
     page: ReaderPage, lines: List<ReaderLine>, cfi: ChapterCfiIndex, styles: CaptureStyles, painted: ReaderPagePaint,
-): List<CaptureJson> {
+): List<PageObject> {
     val markers = buildMap {
         for (line in page.lines) for (marker in line.sourceMarkers) {
             marker.domPath?.let { put(it, line.paintOrder to marker.layoutOffset) }
@@ -101,10 +108,9 @@ private fun captureObjects(
             captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi, styles, painted))
     }
     lines.forEachIndexed { index, line ->
-        for (ruby in line.verticalRubies) objects += PageObject(line.paintOrder, Int.MAX_VALUE,
-            captureVerticalRuby(ruby, line, index, cfi, styles, painted))
+        for (ruby in line.verticalRubies) objects += line.captureVerticalRuby(ruby, index, cfi, styles, painted)
     }
-    return objects.sortedWith(compareBy({ it.order }, { it.offset })).map { it.fields }
+    return objects.sortedWith(compareBy({ it.order }, { it.offset }))
 }
 
 /** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
@@ -197,27 +203,32 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
     )
 }
 
-private fun captureVerticalRuby(ruby: ReaderVerticalRuby, line: ReaderLine, lineIndex: Int, cfi: ChapterCfiIndex,
-    styles: CaptureStyles, painted: ReaderPagePaint): CaptureJson {
-    val first = line.sourceRuns.firstOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
-    val last = line.sourceRuns.lastOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
+private fun ReaderLine.captureVerticalRuby(
+    ruby: ReaderVerticalRuby, lineIndex: Int, cfi: ChapterCfiIndex, styles: CaptureStyles, painted: ReaderPagePaint,
+): PageObject {
+    val first = sourceRuns.firstOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
+    val last = sourceRuns.lastOrNull { it.layoutEnd > ruby.baseStart && it.layoutStart < ruby.baseEnd }
     val start = first?.let { cfi.pointAt(it.domPath, it.domStart + (ruby.baseStart - it.layoutStart).coerceAtLeast(0)) }
     val end = last?.let {
         cfi.pointAt(it.domPath, if (ruby.baseEnd >= it.layoutEnd) it.domEnd else it.domStart + ruby.baseEnd - it.layoutStart)
     }
-    return mapOf(
-        "kind" to "ruby", "text" to ruby.glyphs.joinToString("") { it.layout.layoutInput.text.text },
+    val mode = writingMode.name.replaceFirstChar { it.lowercaseChar() }
+    val fields = mapOf(
+        "kind" to "ruby", "cfi" to start, "baseLineRect" to rect.values(),
+        "text" to ruby.glyphs.joinToString("") { it.layout.layoutInput.text.text },
         "position" to ruby.style?.rubyPosition?.name?.lowercase(),
         "style" to ruby.style?.let(styles::objectStyle),
-        "cfi" to start, "endCfi" to end, "lineIndex" to lineIndex,
-        "baseLayoutRange" to listOf(ruby.baseStart, ruby.baseEnd),
-        "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
-        "rect" to enclosingRect(ruby.glyphs.map { it.rect }).values(), "baseLineRect" to line.rect.values(),
-        "drawBounds" to enclosingRect(ruby.glyphs.map(::verticalDrawBounds)).values(),
-        // 注音只有显示位置；不导出可被误当成正文来源的码元映射。
-        "glyphs" to ruby.glyphs.map { captureVerticalGlyph(it, null, styles, painted,
-            line.writingMode.name.replaceFirstChar(Char::lowercaseChar)) },
     )
+    val diagnostics = mapOf(
+        "endCfi" to end, "lineIndex" to lineIndex,
+        "baseLayoutRange" to listOf(ruby.baseStart, ruby.baseEnd),
+        "writingMode" to mode,
+        "rect" to enclosingRect(ruby.glyphs.map { it.rect }).values(),
+        "drawBounds" to enclosingRect(ruby.glyphs.map(::verticalDrawBounds)).values(),
+        // 注音只有显示位置，不导出可被误当成正文来源的码元映射。
+        "glyphs" to ruby.glyphs.map { captureVerticalGlyph(it, null, styles, painted, mode) },
+    )
+    return PageObject(paintOrder, Int.MAX_VALUE, fields, diagnostics)
 }
 
 private fun captureVerticalGlyph(glyph: ReaderVerticalGlyph, hostText: String?,
