@@ -68,6 +68,29 @@ class EpubResourceRepairTest {
     }
 
     @Test
+    fun `推断的TrueType媒体类型支持错误目录字体别名恢复`() {
+        val font = byteArrayOf(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        val entries = mapOf(
+            "mimetype" to "application/epub+zip".encodeToByteArray(),
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>".encodeToByteArray(),
+            "OPS/book.opf" to """
+                <package version="3.0"><manifest>
+                  <item id="chapter" href="text/chapter.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="font" href="missing/reader.ttf"/>
+                </manifest><spine><itemref idref="chapter"/></spine></package>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/text/chapter.xhtml" to "<html><body><p>Body</p></body></html>".encodeToByteArray(),
+            "OPS/fonts/reader.bin" to font,
+        )
+
+        withEpubBook(entries) { book ->
+            assertEquals(1, book.resourceRepairCount)
+            assertEquals(listOf("OPS/fonts/reader.bin"), book.fonts.map(EpubFontRef::path))
+            assertContentEquals(font, book.readFont("OPS/fonts/reader.bin")?.bytes)
+        }
+    }
+
+    @Test
     fun `章节相对与包根精确候选优先于大小写和同名恢复且保留CFI`() {
         val root = "Root/ch.xhtml"
         val relative = "OPS/Root/ch.xhtml"

@@ -153,12 +153,10 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.hasNavigationProperty }?.path
         ?: manifest.values.firstOrNull { it.isNavigation }?.path
-    // 冻结 OPF 解析先跳过空 href，并在缺失媒体类型时按 href 推断 NCX 类型。
+    // 冻结 OPF 解析先跳过空 href，并使用 manifest 的通用扩展推断结果。
     // 其后按精确媒体类型、.ncx 后缀、spine toc id 单候选选择；失败则退 spine。
     val ncx = manifest.values.firstOrNull { item ->
-        item.href.isNotBlank() && item.declaredMediaType.ifEmpty {
-            if (item.href.trim().substringAfterLast('.', "").equals("ncx", ignoreCase = true)) NCX_TYPE else ""
-        } == NCX_TYPE
+        item.href.isNotBlank() && item.declaredMediaType.ifEmpty { inferEpubManifestMediaType(item.href) } == NCX_TYPE
     }
         ?: manifest.values.firstOrNull { it.href.trim().endsWith(".ncx", ignoreCase = true) }
         ?: spineElement?.attr("toc")?.trim()?.let(manifest::get)?.takeIf { it.href.isNotBlank() }
@@ -299,7 +297,8 @@ private fun resourceStem(path: String): String {
 private fun classifySniffType(mediaType: String): String? = when {
     mediaType.startsWith("image/") -> "image"
     mediaType in setOf("application/x-font-ttf", "application/x-font-opentype", "application/x-font-woff",
-        "application/vnd.ms-opentype", "application/font-woff", "font/ttf", "font/otf", "font/woff",
+        "application/font-sfnt", "font/sfnt", "application/vnd.ms-opentype", "application/font-woff",
+        "font/ttf", "font/otf", "font/woff",
         "application/octet-stream") -> "font"
     else -> null
 }
@@ -515,14 +514,16 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
         val id = item.attr("id").trim()
         val href = item.attr("href").trim()
         if (item.localName() != "item" || id.isEmpty() || id in this || href.isEmpty()) continue
-        val mediaType = item.attr("media-type").substringBefore(';').trim().lowercase()
+        val declaredMediaType = item.attr("media-type").trim()
+        val mediaType = if (declaredMediaType.isEmpty()) inferEpubManifestMediaType(href)
+            else declaredMediaType.substringBefore(';').trim().lowercase()
         val hasNavigationProperty = item.hasToken("properties", "nav")
         put(id, ManifestItem(
             href = href,
             path = resolveEpubPath(path, href),
             opfDirectory = path.substringBeforeLast('/', ""),
             mediaType = mediaType,
-            declaredMediaType = item.attr("media-type").trim(),
+            declaredMediaType = declaredMediaType,
             fallbackId = item.attr("fallback").trim(),
             isNavigation = hasNavigationProperty ||
                 (id.contains("nav", ignoreCase = true) && mediaType.contains("xhtml")),
