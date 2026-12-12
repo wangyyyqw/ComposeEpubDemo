@@ -1349,7 +1349,7 @@ internal class PageComposer(
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
             addBackground(style.readerBackground(visible))
-            addBorder(style.readerBorder(visible, starts, ends))
+            addBorder(style.readerBorder(visible, starts, ends)?.copy(tableCell = table.element.style.display != CssDisplay.Flex))
         }
         for (line in cell.lines) {
             checkCancellation()
@@ -1389,15 +1389,19 @@ internal class PageComposer(
         val top = maxOf(line.rect.top, clip.top)
         val bottom = minOf(line.rect.bottom, clip.bottom)
         if (bottom <= top) return
+        // 单元格和表题已将合成上沿写入行基线，绘制时与正文共用行高修正。
+        val ascent = (line.baseline - line.rect.top).takeIf { line.textLayout.layoutInput.placeholders.isEmpty() }
+        val shift = textPaintShift(line, ascent)
         val last = draft.slices.lastOrNull()
         if (last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
+            abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.bottom - top) < 0.01f
         ) {
             draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom, tableSources = last.tableSources + line)
         } else {
             draft.slices += ReaderTextSlice(
                 line.textLayout, line.layoutOrigin, top, bottom, line.paintGroupId, line.paintOrder,
-                tableSources = listOf(line),
+                tableSources = listOf(line), paintShiftY = shift,
             )
         }
     }
@@ -1591,8 +1595,10 @@ internal class PageComposer(
     }
 
     /** 原生行度量按整数行高报告基线，字形却按未取整的上沿单独对齐。 */
-    private fun textPaintShift(measured: MeasuredLine): Float {
-        val line = measured.line
+    private fun textPaintShift(measured: MeasuredLine): Float =
+        textPaintShift(measured.line, measured.box.ascent.takeIf { measured.images.isEmpty() && measured.boxes.isEmpty() })
+
+    private fun textPaintShift(line: ReaderLine, ascent: Float?): Float {
         if (layoutContract != ChapterLayoutContract.FrozenPublication ||
             line.writingMode != CssWritingMode.HorizontalTb
         ) return 0f
@@ -1601,10 +1607,9 @@ internal class PageComposer(
         val rounding = cursor.height.roundToInt() - cursor.height
         // 整数度量没有丢失的小数。图片和原子盒可能独立抬高基线，只还原文字行高。
         if (rounding == 0f && nativeAscent == nativeAscent.roundToInt().toFloat() ||
-            measured.images.isNotEmpty() || measured.boxes.isNotEmpty()
+            ascent == null
         ) return rounding
         // 同一行的多个字号可使用不同的 CSS 行高，合成上沿与原生段落的上沿各自取整。
-        val ascent = measured.box.ascent
         return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
     }
 

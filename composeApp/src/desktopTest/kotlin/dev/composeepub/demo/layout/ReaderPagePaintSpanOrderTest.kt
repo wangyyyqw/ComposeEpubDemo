@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -27,6 +28,7 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.drawPaperPage
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -52,6 +54,54 @@ class ReaderPagePaintSpanOrderTest {
     private val brown = Color(0xFF24211E)
     private val nightText = Color(0xFFE6E6E6)
     private val mixed = "<p id='mixed'>A<strong>Log</strong> · <span class='large'>North Pier</span> Tail</p>"
+
+    @Test
+    fun `脚注链接按纸面透明度合成且透明预览不丢字`() {
+        val body = "<p><a href='#note'>〔01〕脚注</a></p>"
+        withFixture(body, "a{color:#8b3f27;text-decoration:underline}") { _, page ->
+            val slice = page.textSlices.single()
+            for (palette in listOf(white, ReaderPaintPalette(Color.Transparent, Color.Black))) {
+                val paint = prepareReaderPagePaint(page, palette)
+                val expected = raster(page, paint) {
+                    val blend = if (palette == white) BlendMode.SrcAtop else BlendMode.SrcOver
+                    drawText(paint.layoutFor(slice.layout), topLeft = slice.origin + Offset(0f, slice.paintShiftY),
+                        blendMode = blend)
+                }
+                val actual = raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
+                val w = expected.width
+                val h = expected.height
+                assertTrue(expected.getRGB(0, 0, w, h, null, 0, w).contentEquals(actual.getRGB(0, 0, w, h, null, 0, w)))
+                assertTrue(colorCount(page, actual, "脚注", Color(0xFF8B3F27)) > 0)
+            }
+        }
+    }
+
+    @Test
+    fun `小数行高表格按单元格基线落笔并独立绘制四边`() {
+        val css = "table{border-spacing:0;margin-left:12.2px}td{font-size:16px;line-height:1.7;padding:6.4px;border:1px solid #666}"
+        withFixture("<table><tr><td>后山窑口</td></tr></table>", css) { _, page ->
+            val line = page.tableLines.single()
+            val rect = page.borders.single().rect
+            val paint = prepareReaderPagePaint(page, white)
+            val expected = raster(page, paint) {
+                val gray = Color(0xFF666666)
+                val dy = Offset(0f, .5f)
+                val dx = Offset(.5f, 0f)
+                drawLine(gray, rect.topLeft + dy, rect.topRight + dy, 1f)
+                drawLine(gray, rect.bottomLeft - dy, rect.bottomRight - dy, 1f)
+                drawLine(gray, rect.topLeft + dx, rect.bottomLeft + dx, 1f)
+                drawLine(gray, rect.topRight - dx, rect.bottomRight - dx, 1f)
+                val layout = paint.layoutFor(line.textLayout)
+                val y = line.rect.top + (line.baseline - line.rect.top).roundToInt() -
+                    (layout.firstBaseline - layout.getCursorRect(0).top).roundToInt()
+                drawText(layout, topLeft = Offset(line.layoutOrigin.x, y))
+            }
+            val actual = raster(page, paint)
+            val w = expected.width
+            val h = expected.height
+            assertTrue(expected.getRGB(0, 0, w, h, null, 0, w).contentEquals(actual.getRGB(0, 0, w, h, null, 0, w)))
+        }
+    }
 
     @Test
     fun `小数行高及多个字号以逐行字母基线绘制且不移动逻辑行框`() {

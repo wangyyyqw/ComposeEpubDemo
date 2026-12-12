@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -31,12 +32,13 @@ internal data class ReaderBorder(
     val paintOrder: Int = 0,
     /** 正式滚动的自然装饰片；分页绘制仍使用 [rect]。 */
     val scrollRect: Rect? = null,
+    val tableCell: Boolean = false,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
 internal data class ReaderBorderImage(val spec: CssBorderImage, val bitmap: ImageBitmap?)
 
-internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
+internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMode) {
     val box = border.rect
     if (box.width <= 0f || box.height <= 0f) return
     val borderImage = border.borderImage
@@ -51,6 +53,7 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
         if (border.starts || border.clone) sides.top.effectiveWidth else 0f, sides.right.effectiveWidth,
         if (border.ends || border.clone) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
     )
+    if (border.tableCell) return drawCellBorder(box, sides, widths, inkBlend)
     val outer = listOf(box.topLeft, box.topRight, box.bottomRight, box.bottomLeft)
     val inner = listOf(
         Offset(box.left + widths[3], box.top + widths[0]), Offset(box.right - widths[1], box.top + widths[0]),
@@ -68,6 +71,25 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder) {
         }
         clipPath(clip) { drawBorderSide(side, box, index) }
     }
+}
+
+/** 单元格的四条边独立覆盖角点，不再用斜角路径对小数边缘做第二次抗锯齿。 */
+private fun DrawScope.drawCellBorder(box: Rect, sides: CssBorders, widths: List<Float>, inkBlend: BlendMode) {
+    fun side(index: Int, side: CssBorderSide, start: Offset, end: Offset) {
+        val width = widths[index]
+        if (width <= 0f) return
+        if (side.style == CssBorderStyle.Solid) {
+            drawLine(Color((side.color ?: 0xFF000000u).toInt()), start, end, width, blendMode = inkBlend)
+        } else drawBorderSide(side, box, index)
+    }
+    val top = box.top + widths[0] / 2f
+    val bottom = box.bottom - widths[2] / 2f
+    val left = box.left + widths[3] / 2f
+    val right = box.right - widths[1] / 2f
+    side(0, sides.top, Offset(box.left, top), Offset(box.right, top))
+    side(2, sides.bottom, Offset(box.left, bottom), Offset(box.right, bottom))
+    side(3, sides.left, Offset(left, box.top), Offset(left, box.bottom))
+    side(1, sides.right, Offset(right, box.top), Offset(right, box.bottom))
 }
 
 /** 画 `border-image` 九宫格：四角拉伸，四边 repeat/round/space 或 stretch，fill 补中心。 */

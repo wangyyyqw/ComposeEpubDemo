@@ -396,7 +396,9 @@ internal fun DrawScope.drawReaderPage(
                 page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
             )
         }
-        drawReaderGroupContent(page, paint, null)
+        // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
+        val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
+        drawReaderGroupContent(page, paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
     }
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
@@ -437,7 +439,9 @@ private sealed class ReaderPaintStep {
     }
 }
 
-private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?) {
+private fun DrawScope.drawReaderGroupContent(
+    page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
+) {
     for (background in page.backgrounds) {
         if (background.paintGroupId != groupId) continue
         background.color?.let {
@@ -449,7 +453,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
         background.image?.let { drawReaderBackgroundImage(it, background.rect) }
         background.gradient?.let { drawReaderBackgroundGradient(it, background.rect) }
     }
-    for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border)
+    for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border, inkBlend)
     val lines = page.lines + page.tableLines
     val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
     val transformedGroups = page.paintGroups.asSequence()
@@ -487,7 +491,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
     for (step in steps) {
         when (step) {
             is ReaderPaintStep.Text -> drawReaderTextSlice(
-                step.slice, page, paint,
+                step.slice, page, paint, inkBlend,
                 clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
             )
             is ReaderPaintStep.Line -> {
@@ -530,6 +534,7 @@ private fun DrawScope.drawReaderTextSlice(
     slice: ReaderTextSlice,
     page: ReaderPage,
     paint: ReaderPagePaint?,
+    inkBlend: BlendMode,
     clipToSlice: Boolean,
 ) {
     val layout = paint?.layoutFor(slice.layout) ?: slice.layout
@@ -548,10 +553,10 @@ private fun DrawScope.drawReaderTextSlice(
             right = if (clipBandOnly) Float.MAX_VALUE else page.viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {
-            drawText(layout, topLeft = origin)
+            drawText(layout, topLeft = origin, blendMode = inkBlend)
         }
     } else {
-        drawText(layout, topLeft = origin)
+        drawText(layout, topLeft = origin, blendMode = inkBlend)
     }
 }
 
