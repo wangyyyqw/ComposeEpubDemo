@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
@@ -17,11 +18,14 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.layout.isImage
 import dev.composeepub.demo.layout.toSpanStyle
 import dev.composeepub.demo.layout.usedFontSize
 import dev.composeepub.demo.ui.BookFontResolution
@@ -31,27 +35,35 @@ internal class CaptureStyles(
     chapter: StyledChapter?,
     private val resolutionFor: (FontFamily) -> BookFontResolution? = { null },
     private val resolver: FontRunResolver? = null,
+    contentWidth: Int? = null,
 ) {
-    private data class Source(val owner: StyledElement, val block: StyledElement?)
+    private class Style(val css: CssStyle, val margin: List<Double>? = null)
+    private class Block(val node: StyledElement, val style: Style)
+    private class Source(val style: Style, val block: Block?)
     private val sources = mutableMapOf<List<Int>, Source>()
     private val objectStyles = mutableMapOf<List<Int>, CssStyle>()
     private val unsupported = linkedSetOf<String>()
 
     init {
-        fun visit(node: StyledNode, owner: StyledElement?, block: StyledElement?) {
-            when (node) {
-                is StyledText -> if (owner != null) node.sourcePath?.let { sources[it] = Source(owner, block) }
+        fun visit(node: StyledElement, parent: Block?, margins: CaptureMargins?) {
+            if (node.style.display in objectDisplays || node.tag == "td" || node.tag == "th") {
+                node.sourcePath?.let { objectStyles[it] = node.style }
+            }
+            val block = if (node.style.display in textBlocks) Block(node, Style(node.style, margins?.project(node))) else parent
+            val owner = if (block?.node === node) block.style else Style(node.style)
+            val nested = if (node.children.any { it is StyledElement }) margins?.descendants(node) else null
+            for (child in node.children) when (child) {
+                is StyledText -> child.sourcePath?.let { sources[it] = Source(owner, block) }
                 is StyledElement -> {
-                    if (node.style.display == CssDisplay.TableCell || node.style.display == CssDisplay.InlineBlock ||
-                        node.tag == "td" || node.tag == "th") {
-                        node.sourcePath?.let { objectStyles[it] = node.style }
+                    // 图片和行内盒的占位符属于宿主，盒自身仍由 objectStyles 独立采集。
+                    if (block != null && (child.isImage() || child.style.display == CssDisplay.InlineBlock)) {
+                        child.sourcePath?.let { sources[it] = Source(block.style, block) }
                     }
-                    val next = if (node.style.display in textBlocks) node else block
-                    node.children.forEach { visit(it, node, next) }
+                    visit(child, block, nested)
                 }
             }
         }
-        chapter?.let { visit(it.root, null, null) }
+        chapter?.let { visit(it.root, null, contentWidth?.let { width -> CaptureMargins(width.toDouble()) }) }
     }
 
     val limitations: List<String> get() = unsupported.toList()
@@ -66,7 +78,7 @@ internal class CaptureStyles(
         }
         val base = css.toSpanStyle(null, family, css.usedFontSize(ratio))
         val span = if (css.color == null) base.copy(color = capturePalette.text) else base
-        return style(css, span, css.fontSize, css.fontFamilies, css.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+        return style(Style(css), span, css.fontSize, css.fontFamilies, css.writingMode.name.replaceFirstChar(Char::lowercaseChar))
     }
 
     fun detached(layout: TextLayoutResult, writingMode: String): CaptureJson {
@@ -78,39 +90,67 @@ internal class CaptureStyles(
     }
 
     fun line(line: ReaderLine, painted: TextLayoutResult): CaptureJson {
-        val blocks = line.sourceRuns.mapNotNull { sources[it.domPath]?.block }.distinct()
-        val css = blocks.singleOrNull()?.style
+        val block = line.block()
+        // 浮动行已由浮动盒定位，文字区间仍保留原段落投影。
+        val observed = block?.style?.let { if (it.css.float == CssFloat.None) it else Style(it.css) }
         val input = painted.layoutInput
         val colors = segments(line, painted).map { it.third.color }.distinct()
         val base = input.style.toSpanStyle().let { span ->
             if (colors.size == 1) span.copy(color = colors.single()) else span
         }
-        return style(css, base, input.style.fontSize.cssPx(), line.baseFontFamilies,
+        return style(observed, base, input.style.fontSize.cssPx(), line.baseFontFamilies,
             line.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+    }
+
+    private fun ReaderLine.block(): Block? {
+        val blocks = sourceRuns.mapNotNull { sources[it.domPath]?.block }
+        return blocks.ifEmpty { sourceMarkers.mapNotNull { sources[it.domPath]?.block } }.distinct().singleOrNull()
+    }
+
+    private fun ReaderLine.runStyle(start: Int, end: Int, block: Block?): Style? {
+        sourceRuns.firstOrNull { it.layoutStart <= start && it.layoutEnd > start }
+            ?.let { return sources[it.domPath]?.style }
+        sourceMarkers.firstOrNull { it.layoutOffset == start && it.kind != ReaderSourceMarkerKind.HardBreak }
+            ?.let { return sources[it.domPath]?.style }
+        // 生成文字没有原文路径，只接受与宿主边界和实际显示串同时匹配的伪元素。
+        val text = textLayout.layoutInput.text.text
+        val pseudo = block?.node?.children?.filterIsInstance<StyledElement>()?.singleOrNull {
+            val content = (it.children.singleOrNull() as? StyledText)?.text ?: return@singleOrNull false
+            val offset = when (it.source) {
+                StyledElementSource.Before -> 0
+                StyledElementSource.After -> text.length - content.length
+                else -> return@singleOrNull false
+            }
+            start >= offset && end <= offset + content.length && text.startsWith(content, offset)
+        }
+        return pseudo?.let { Style(it.style) }
     }
 
     fun runs(line: ReaderLine, painted: TextLayoutResult): List<CaptureJson> {
         val result = mutableListOf<CaptureJson>()
+        val block = line.block()
+        var previousSource: Style? = null
         for ((start, end, span) in segments(line, painted)) {
-            val source = line.sourceRuns.firstOrNull { it.layoutStart <= start && it.layoutEnd > start }
-                ?.let { sources[it.domPath] }
-            val css = source?.owner?.style
+            val source = line.runStyle(start, end, block)
             // 行保留作者声明，区间读取排版选中的单族，未投影时仍保留原请求。
-            val families = span.fontFamily?.let(resolutionFor)?.declared ?: css?.fontFamilies
+            val families = span.fontFamily?.let(resolutionFor)?.declared ?: source?.css?.fontFamilies
             val shift = span.baselineShift?.multiplier
             val baseline = if (shift == null || shift == 0f) 0f else null.also {
                 unsupported += "runs.baselineShift：TLR仅保留相对ascent的倍率，缺少实际glyph-run基线；倍率保留于layoutSpans"
             }
             val record = mapOf("displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
-                "style" to style(css, span, painted.layoutInput.style.fontSize.cssPx(), families,
+                "style" to style(source, span, painted.layoutInput.style.fontSize.cssPx(), families,
                     line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
             val previous = result.lastOrNull()
-            if (previous != null && previous["style"] == record["style"] && previous["baselineShift"] == baseline &&
+            // 同一节点内合并绘制细分，相邻注音等独立行内节点保留各自边界。
+            if (previous != null && previousSource === source && previous["style"] == record["style"] &&
+                previous["baselineShift"] == baseline &&
                 (previous["displayRange"] as List<*>)[1] == start - line.layoutStart
             ) {
                 result[result.lastIndex] = previous + ("displayRange" to listOf(
                     (previous["displayRange"] as List<*>)[0], end - line.layoutStart))
             } else result += record
+            previousSource = source
         }
         return result
     }
@@ -126,9 +166,13 @@ internal class CaptureStyles(
 
     private fun segments(line: ReaderLine, layout: TextLayoutResult): List<Triple<Int, Int, SpanStyle>> {
         val spans = layout.layoutInput.text.spanStyles
-        val boundaries = (listOf(line.layoutStart, line.layoutEnd) + spans.flatMap { listOf(it.start, it.end) } +
+        // 与 displayText 的 UTF-16 终点一致，原始换行跨度仍由 layoutSpans 记录。
+        val text = layout.layoutInput.text.text
+        val endOffset = if (line.layoutEnd > line.layoutStart && text[line.layoutEnd - 1] == '\n')
+            line.layoutEnd - 1 else line.layoutEnd
+        val boundaries = (listOf(line.layoutStart, endOffset) + spans.flatMap { listOf(it.start, it.end) } +
             line.sourceRuns.flatMap { listOf(it.layoutStart, it.layoutEnd) })
-            .filter { it in line.layoutStart..line.layoutEnd }.distinct().sorted()
+            .filter { it in line.layoutStart..endOffset }.distinct().sorted()
         return boundaries.zipWithNext().map { (start, end) ->
             val effective = spans.filter { it.start <= start && it.end >= end }
                 .fold(layout.layoutInput.style.toSpanStyle()) { value, range -> value.merge(range.item) }
@@ -136,7 +180,8 @@ internal class CaptureStyles(
         }
     }
 
-    private fun style(css: CssStyle?, span: SpanStyle, baseSize: Float?, families: List<String>?, writingMode: String): CaptureJson {
+    private fun style(source: Style?, span: SpanStyle, baseSize: Float?, families: List<String>?, writingMode: String): CaptureJson {
+        val css = source?.css
         val size = span.fontSize.usedSize(baseSize)
         val weight = span.fontWeight?.weight
         val fontStyle = span.fontStyle
@@ -157,7 +202,7 @@ internal class CaptureStyles(
             "textIndent" to css?.textIndentLength?.pixels("textIndent"),
             "whiteSpace" to css?.whiteSpace?.let { if (it == CssWhiteSpace.NoWrap) "nowrap" else it.name.replaceFirstChar(Char::lowercaseChar) },
             "letterSpacing" to (css?.letterSpacing ?: span.letterSpacing.cssPx()), "wordSpacing" to css?.wordSpacing,
-            "margin" to css?.margin?.edges("margin"), "padding" to css?.padding?.edges("padding"),
+            "margin" to (source?.margin ?: css?.margin?.edges("margin")), "padding" to css?.padding?.edges("padding"),
             "colorArgb" to span.color.takeIf { it.isSpecified }?.toArgb()?.toUInt()?.toLong(),
             "backgroundArgb" to css?.let { (it.backgroundColor ?: 0u).toLong() },
             "textDecoration" to css?.textDecorationLines?.let { lines ->
@@ -167,7 +212,6 @@ internal class CaptureStyles(
     }
 
     private fun CssInsets.edges(field: String): List<Float?> {
-        unsupported += "style.$field：来自正式节点局部盒；生产行未携带Flutter祖先投影后的盒属性"
         return listOf(left, top, right, bottom).map { it.pixels(field) }
     }
 
@@ -176,6 +220,7 @@ internal class CaptureStyles(
     }
 
     companion object {
+        private val objectDisplays = setOf(CssDisplay.TableCell, CssDisplay.InlineBlock)
         private val textBlocks = setOf(CssDisplay.Block, CssDisplay.ListItem, CssDisplay.TableCell, CssDisplay.TableCaption, CssDisplay.InlineBlock)
     }
 }

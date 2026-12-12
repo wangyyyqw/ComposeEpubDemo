@@ -33,10 +33,39 @@ import org.jetbrains.skia.Surface
 
 class CaptureStylesTest {
     @Test
+    fun `容器按内容框替换祖先投影且嵌套行内文字保留自己的盒`() {
+        render("<div><p>A<span>B</span>C</p></div>",
+            "body{margin:0 10px} div{margin-left:5px;width:calc(100% - 30px);padding:2px;border:1px solid}" +
+                "p{margin:3px 4px 6px 7px} span{margin:1px}", "ABC") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val margin = listOf(25.0, 3.0, 36.0, 6.0)
+            assertEquals(margin, (line["style"] as Map<*, *>)["margin"])
+            assertEquals(listOf(margin, listOf(1f, 1f, 1f, 1f), margin),
+                line.records("runs").map { (it["style"] as Map<*, *>)["margin"] })
+        }
+    }
+
+    @Test
+    fun `生成文字与相邻行内节点按来源区分且换行符不占显示区间`() {
+        render("<p><span>A</span><span>B</span><br/>C</p>",
+            "body{margin:0 8px} p::before{content:'序';color:red;margin:2px}", "AB\nC") { data, _ ->
+            val lines = data.records("pages").single().records("lines")
+            val runs = lines.first().records("runs")
+            assertEquals(listOf(listOf(0, 1), listOf(1, 2), listOf(2, 3)), runs.map { it["displayRange"] })
+            assertEquals(listOf(2f, 2f, 2f, 2f), (runs.first()["style"] as Map<*, *>)["margin"])
+            assertEquals(listOf(8.0, 0.0, 8.0, 0.0), (lines.last()["style"] as Map<*, *>)["margin"])
+        }
+    }
+
+    @Test
     fun `空行内盒保留元素命中且采集不伪造文字锚点`() {
         render("<p>前<span id='mark'></span>后</p>",
-            "#mark{display:inline-block;width:19px;height:19px;margin:0 4px;color:red}", "前后") { data, pages ->
+            "body{margin:0 8px} #mark{display:inline-block;width:19px;height:19px;margin:0 4px;color:red}", "前后") { data, pages ->
             val page = pages.single()
+            val runs = data.records("pages").single().records("lines").single().records("runs")
+            assertTrue(runs.isNotEmpty() && runs.all {
+                (it["style"] as Map<*, *>)["margin"] == listOf(8.0, 0.0, 8.0, 0.0)
+            })
             val box = page.inlineBoxes.single()
             assertNotNull(box.cfi)
             val record = data.records("pages").single().records("objects").single()
@@ -214,7 +243,7 @@ class CaptureStylesTest {
                 val projected = captureProjectedChapter(styled)
                 val pages = book.paginateCaptureChapter(chapter, projected, IntSize(320, 180),
                     TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = lease.resolve)
-                val styles = CaptureStyles(projected, lease::resolutionFor)
+                val styles = CaptureStyles(projected, lease::resolutionFor, contentWidth = 320)
                 val captured = captureChapter(chapter, pages, styles) { _, _ -> }
                 assertEquals(expected, captured["sourceText"])
                 assertEquals(expected.length, captured["utf16Length"])
