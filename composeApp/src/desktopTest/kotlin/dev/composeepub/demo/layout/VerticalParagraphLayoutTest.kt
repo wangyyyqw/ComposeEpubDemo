@@ -55,15 +55,17 @@ class VerticalParagraphLayoutTest {
     @Test
     fun `内联方向字号字重颜色进入实际字形测量且不被相邻跨度吞并`() = fixture(
         "中<span style='text-orientation:upright;color:red'>AB</span>" +
-            "<span style='text-orientation:sideways;font-size:12.75px;font-weight:bold'>山</span>。",
+            "<span style='text-orientation:sideways;font-size:12.75px;line-height:19px;font-weight:bold'>山</span>。",
         height = 400f,
     ) { f ->
         val glyphs = f.vertical.initialColumns.single().line.verticalGlyphs
         assertEquals(listOf(0f, 0f, 0f, 90f, 0f), glyphs.map { it.rotationDegrees })
         assertEquals(Color.Red, glyphs[1].layout.layoutInput.style.color)
+        assertEquals(28.sp, glyphs[1].layout.layoutInput.style.lineHeight)
         assertEquals(20f, glyphs[1].rect.height)
         val small = glyphs[3]
         assertEquals(12.75.sp, small.layout.layoutInput.style.fontSize)
+        assertEquals(19.sp, small.layout.layoutInput.style.lineHeight)
         assertEquals(FontWeight.Bold, small.layout.layoutInput.style.fontWeight)
         assertEquals(small.layout.getBoundingBox(0).width, small.rect.height, .001f)
         assertSame(glyphs.first().layout.layoutInput.fontFamilyResolver, small.layout.layoutInput.fontFamilyResolver)

@@ -281,7 +281,8 @@ private class VerticalColumnLayout(
     private fun measureText(text: AnnotatedString, run: InlineStyle): TextLayoutResult {
         checkCancellation()
         val style = input.style.merge(run.span).copy(
-            lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Left,
+            // 单字画笔按所属区间的行高居中，字格推进仍由字号和方向决定。
+            lineHeight = run.lineHeight?.sp ?: TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Left,
             letterSpacing = 0.sp, textDecoration = TextDecoration.None,
         )
         val clean = text.mapAnnotations { range ->
