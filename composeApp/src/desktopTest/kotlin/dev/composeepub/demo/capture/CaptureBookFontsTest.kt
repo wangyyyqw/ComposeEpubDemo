@@ -9,17 +9,58 @@ import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.parseFontFace
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.layout.FontRunResolver
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
 class CaptureBookFontsTest {
+    @Test
+    fun `冻结声明保留未命中地址且资源身份取自本章字节`() {
+        val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")
+        assumeTrue("真实采集字体验证需设置 COMPOSE_EPUB_CAPTURE_FONTS", directory != null)
+        val fonts = CaptureFonts(File(checkNotNull(directory)))
+        try {
+            // 独立 Dart 结果，含非 BMP 的 OPF 路径及未收录在归档中的第一个来源。
+            val original = identity(fonts, "missing", 2)
+            val face = original.faces.single()
+            assertEquals("bi_7149d5debd57557e242f1c54d5fd599c5be2c737985f788d446c775b8485349e_书内黑", original.family)
+            assertEquals("bi_face_f9527659532e71c880bfcec43101f83b316f93932e99f6caee83bcaa3126bfce", face.alias)
+            assertEquals("bi_data_03625b73e677f54c5fed061400532cd6d53658862b1fcf11b2c82a61e3884d46", face.data)
+            assertEquals(false, face.decoded)
+            val changed = identity(fonts, "missing", 3)
+            assertNotEquals(face.data, changed.faces.single().data)
+            assertNotEquals(original.family, changed.family)
+            val renamed = identity(fonts, "other", 2)
+            assertEquals(face.data, renamed.faces.single().data)
+            assertNotEquals(face.alias, renamed.faces.single().alias)
+            assertNotEquals(original.family, renamed.family)
+        } finally { fonts.close() }
+    }
+
+    private fun identity(fonts: CaptureFonts, missing: String, last: Byte): CaptureFontNames {
+        val face = assertNotNull(parseFontFace("OPS/reader.css",
+            "font-family:书内黑;src:url('fonts/$missing.woff2') format('woff2'),url('book.otf') format('opentype')"))
+        val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()),
+            listOf(face), EpubResourcePaths(listOf("OPS/book.otf")))
+        return fonts.withChapter(chapter, { path ->
+            assertEquals("OPS/book.otf", path)
+            EpubFont(path, null, byteArrayOf(0, 1, last))
+        }) { resolve ->
+            assertTrue(fonts.embeddedNames("OPS/潮🌊.opf", chapter, 0).isEmpty())
+            resolve(listOf("书内黑"))
+            fonts.embeddedNames("OPS/潮🌊.opf", chapter, 0).getValue("书内黑")
+        }
+    }
+
     @Test
     fun `冻结首个非空损坏src终止选择而非改读下一字体且章节退出释放来源`() {
         val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")

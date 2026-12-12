@@ -36,6 +36,7 @@ internal class CaptureStyles(
     private val resolutionFor: (FontFamily) -> BookFontResolution? = { null },
     private val resolver: FontRunResolver? = null,
     contentWidth: Int? = null,
+    private val embedded: Map<String, CaptureFontNames> = emptyMap(),
 ) {
     private class Style(val css: CssStyle, val margin: List<Double>? = null)
     private class Block(val node: StyledElement, val style: Style)
@@ -78,7 +79,8 @@ internal class CaptureStyles(
         }
         val base = css.toSpanStyle(null, family, css.usedFontSize(ratio))
         val span = if (css.color == null) base.copy(color = capturePalette.text) else base
-        return style(Style(css), span, css.fontSize, css.fontFamilies, css.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+        return style(Style(css), span, css.fontSize, css.fontFamilies.map(::groupName),
+            css.writingMode.name.replaceFirstChar(Char::lowercaseChar))
     }
 
     fun detached(layout: TextLayoutResult, writingMode: String): CaptureJson {
@@ -98,7 +100,7 @@ internal class CaptureStyles(
         val base = input.style.toSpanStyle().let { span ->
             if (colors.size == 1) span.copy(color = colors.single()) else span
         }
-        return style(observed, base, input.style.fontSize.cssPx(), line.baseFontFamilies,
+        return style(observed, base, input.style.fontSize.cssPx(), line.baseFontFamilies?.map(::groupName),
             line.writingMode.name.replaceFirstChar(Char::lowercaseChar))
     }
 
@@ -182,6 +184,8 @@ internal class CaptureStyles(
         }
     }
 
+    private fun groupName(name: String) = embedded[name.lowercase()]?.family ?: name
+
     private fun style(source: Style?, span: SpanStyle, baseSize: Float?, families: List<String>?, writingMode: String): CaptureJson {
         val css = source?.css
         val size = span.fontSize.usedSize(baseSize)
@@ -190,14 +194,20 @@ internal class CaptureStyles(
         val plan = span.fontFamily?.let(resolutionFor)?.variants?.singleOrNull {
             it.weight == weight && it.style == fontStyle
         }
+        val primary = plan?.requested?.firstOrNull()
+        val face = primary?.let { embedded[it.lowercase()] }?.faces?.singleOrNull {
+            it.key.weight.weight == weight && it.key.style == fontStyle
+        }
+        val declared = if (face != null && families?.singleOrNull().equals(primary, ignoreCase = true))
+            listOf(face.alias) else families
         if (css == null) unsupported += "style：部分行或生成文本缺少唯一的正式样式节点，CSS字段为空"
         if (plan == null) unsupported += "style.fontFamily/fontFallback：未取得该请求变体的真实lease记录"
         if (!span.color.isSpecified) unsupported += "style.colorArgb：TLR无统一基础颜色，不能用首个子跨度冒充"
         return mapOf(
-            "fontFamilies" to families, "fontSize" to css?.fontSize, "usedFontSize" to size,
+            "fontFamilies" to declared, "fontSize" to css?.fontSize, "usedFontSize" to size,
             "fontWeight" to weight, "fontStyle" to fontStyle?.toString()?.lowercase(),
-            // 此处是本次真实请求链，不宣称该族提供了实际glyph。
-            "fontFamily" to plan?.requested?.firstOrNull(), "fontFallback" to plan?.requested?.drop(1),
+            // 别名只标识请求资源，解码结果和原始请求链独立记录，不推断实际供字字体。
+            "fontFamily" to (face?.data ?: primary), "fontFallback" to plan?.requested?.drop(1),
             "lineHeight" to css?.lineHeight, "direction" to css?.direction?.name?.lowercase(),
             "writingMode" to writingMode, "textAlign" to css?.textAlign?.name?.lowercase(),
             "textJustify" to css?.textJustify?.name?.replaceFirstChar(Char::lowercaseChar),

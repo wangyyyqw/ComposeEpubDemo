@@ -5,13 +5,13 @@ import dev.composeepub.demo.epub.resolveEpubPath
 enum class CssFontFaceStyle { Normal, Italic, Oblique }
 
 sealed interface CssFontSource {
-    /** 已按声明所在样式表解析的 EPUB 包内路径，以及可选的格式提示。 */
+    /** 声明中的 URL 或解析后的 EPUB 包内路径，以及可选的格式提示。 */
     data class Resource(val path: String, val format: String? = null) : CssFontSource {
         val isUnsupportedFormat: Boolean
             get() = format?.lowercase() in unsupportedFontFormats
     }
 
-    data class Local(val name: String) : CssFontSource
+    data class Local(val name: String, internal val format: String? = null) : CssFontSource
 }
 
 private val unsupportedFontFormats = setOf("woff", "woff2", "ttc", "collection")
@@ -22,6 +22,9 @@ data class CssFontFace(
     val sources: List<CssFontSource>,
     val weight: IntRange = 400..400,
     val style: CssFontFaceStyle = CssFontFaceStyle.Normal,
+    /** 注册身份需要区分原始地址和包内命中路径。描述符不完整时不推断身份。 */
+    internal val declaredSources: List<CssFontSource>? = sources,
+    internal val basePath: String = "",
 ) {
     /** 按声明顺序试用包内来源。acceptFormat 可在读字节前过滤格式，decode 返回 null 时继续。 */
     fun <T : Any> firstBookSource(
@@ -42,6 +45,8 @@ data class CssFontFace(
 internal fun parseFontFace(path: String, block: String, checkCancellation: () -> Unit = {}): CssFontFace? {
     var family: String? = null
     var sources = emptyList<CssFontSource>()
+    var declared: List<CssFontSource>? = null
+    var hasRange = false
     var weight = 400..400
     var style = CssFontFaceStyle.Normal
     for ((name, value, important) in rawCssDeclarations(block, checkCancellation)) {
@@ -49,13 +54,11 @@ internal fun parseFontFace(path: String, block: String, checkCancellation: () ->
         if (important) continue
         when (name) {
             "font-family" -> cssFontFamilies(value)?.singleOrNull()?.takeIf { it.isNotBlank() }?.let { family = it }
-            "src" -> value.cssSplit(",", checkCancellation).mapNotNull {
-                checkCancellation()
-                val source = fontSource(path, it.cssTrim(), checkCancellation)
-                checkCancellation()
-                source
+            "src" -> fontSources(path, value, checkCancellation)?.let {
+                sources = it.first
+                declared = it.second
             }
-                .takeIf { it.isNotEmpty() }?.let { sources = it }
+            "unicode-range" -> hasRange = true
             "font-weight" -> fontFaceWeight(value.lowercase(), checkCancellation)?.let { weight = it }
             "font-style" -> when (value.lowercase()) {
                 "normal" -> style = CssFontFaceStyle.Normal
@@ -67,7 +70,7 @@ internal fun parseFontFace(path: String, block: String, checkCancellation: () ->
     }
     checkCancellation()
     val name = family ?: return null
-    return sources.takeIf { it.isNotEmpty() }?.let { CssFontFace(name, it, weight, style) }
+    return sources.takeIf { it.isNotEmpty() }?.let { CssFontFace(name, it, weight, style, declared.takeUnless { hasRange }, path) }
 }
 
 private fun fontFaceWeight(value: String, checkCancellation: () -> Unit): IntRange? {
@@ -78,22 +81,40 @@ private fun fontFaceWeight(value: String, checkCancellation: () -> Unit): IntRan
     return (start..end).takeUnless { it.isEmpty() }
 }
 
-private fun fontSource(path: String, source: String, checkCancellation: () -> Unit): CssFontSource? {
+private fun fontSources(
+    path: String, value: String, checkCancellation: () -> Unit,
+): Pair<List<CssFontSource>, List<CssFontSource>?>? {
+    val items = value.cssSplit(",", checkCancellation)
+    val raw = items.mapNotNull {
+        checkCancellation()
+        fontSource(it.cssTrim(), checkCancellation)
+    }
+    val resolved = raw.mapNotNull { source ->
+        checkCancellation()
+        when (source) {
+            is CssFontSource.Resource -> resolveEpubPath(path, source.path)?.let { source.copy(path = it) }
+            // local 格式提示只参与注册摘要，不改变正式解析器的别名选择。
+            is CssFontSource.Local -> if (source.format == null) source else CssFontSource.Local(source.name)
+        }
+    }
+    if (resolved.isEmpty()) return null
+    return resolved to raw.takeIf { it.size == items.size && it.size == resolved.size }
+}
+
+private fun fontSource(source: String, checkCancellation: () -> Unit): CssFontSource? {
     val cursor = CssCursor(source, checkCancellation)
     return when (cursor.identifier()?.lowercase()) {
         "url" -> {
             val href = cursor.urlArgument()?.takeIf { it.isNotBlank() && it.first() !in "#?" } ?: return null
-            val target = resolveEpubPath(path, href) ?: return null
             cursor.skipSpace()
             val format = if (cursor.next != null) fontFormat(cursor) ?: return null else null
-            CssFontSource.Resource(target, format)
+            CssFontSource.Resource(href, format)
         }
         "local" -> {
             val name = cursor.group('(', ')')?.let(::cssFontFamilies)?.singleOrNull() ?: return null
             cursor.skipSpace()
-            // local 先按别名选择，合法 format 提示不改变其输入身份。
-            if (cursor.next != null && fontFormat(cursor) == null) return null
-            name.takeIf { it.isNotBlank() }?.let { CssFontSource.Local(it) }
+            val format = if (cursor.next != null) fontFormat(cursor) ?: return null else null
+            name.takeIf { it.isNotBlank() }?.let { CssFontSource.Local(it, format) }
         }
         else -> null
     }

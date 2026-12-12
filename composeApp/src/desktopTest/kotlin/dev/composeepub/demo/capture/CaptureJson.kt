@@ -31,7 +31,7 @@ private fun <T> StringBuilder.entries(values: Iterable<T>, open: Char, close: Ch
     append(close)
 }
 
-private fun StringBuilder.quote(text: String) {
+internal fun StringBuilder.quote(text: String) {
     append('"')
     for (char in text) {
         when {

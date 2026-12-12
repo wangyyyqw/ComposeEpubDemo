@@ -218,6 +218,7 @@ private fun captureImagePng(width: Int, height: Int, color: Int): ByteArray =
 private fun captureBook(input: File, output: File, fonts: CaptureFonts, measurer: TextMeasurer, viewport: CaptureViewport) {
     check(output.mkdir()) { "无法创建采集目录 $output" }
     fonts.requests.clear()
+    fonts.identities.clear()
     val book = EpubBook.open(input.absolutePath.toPath())
     val layout = try {
         bookLayout(input, book, viewport, fonts, captureChapters(book, output, fonts, measurer, viewport))
@@ -243,7 +244,8 @@ private fun captureChapters(
     fonts.withChapter(styled, book::readFont) { resolve ->
         val pages = book.paginateCaptureChapter(chapter, projected, IntSize(viewport.width, viewport.height), measurer,
             fontFamilyFor = resolve)
-        val styles = CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver, viewport.width)
+        val styles = CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver, viewport.width,
+            fonts.embeddedNames(book.opfPath, styled, index))
         captureChapter(chapter, pages, styles) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
@@ -271,6 +273,7 @@ private fun bookLayout(
             "osVersion" to System.getProperty("os.version"),
             "arch" to System.getProperty("os.arch"),
             "fontRequests" to fonts.requests.values.toList(),
+            "embeddedFontIdentities" to fonts.identities.toList(),
         ),
         "input" to mapOf("name" to input.name, "sha256" to input.sha256()),
         "config" to captureConfig(viewport, fonts.records),
@@ -323,6 +326,7 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
 
 internal class CaptureFonts(directory: File) {
     val requests = linkedMapOf<List<String>, CaptureJson>()
+    val identities = mutableListOf<CaptureJson>()
     private var activeLease: BookFonts.ChapterLease? = null
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
         .flatMap { (family, stem) ->
@@ -381,6 +385,19 @@ internal class CaptureFonts(directory: File) {
             activeLease = null
             lease.close()
         }
+    }
+
+    fun embeddedNames(opf: String?, chapter: StyledChapter, index: Int): Map<String, CaptureFontNames> {
+        val names = CaptureFontNames.collect(opf, chapter, checkNotNull(activeLease))
+        for ((family, mapping) in names) for (face in mapping.faces) {
+            identities += mapOf(
+                "chapter" to index, "family" to family, "weight" to face.key.weight.weight,
+                "style" to face.key.style.toString().lowercase(), "path" to face.key.path,
+                "sha256" to face.digest, "decoded" to face.decoded, "familyAlias" to mapping.family,
+                "faceAlias" to face.alias, "dataAlias" to face.data,
+            )
+        }
+        return names
     }
 
     fun close() = production.close()

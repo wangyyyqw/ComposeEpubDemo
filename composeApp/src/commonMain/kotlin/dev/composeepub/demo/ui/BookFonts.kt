@@ -192,6 +192,13 @@ internal class BookFonts(
             return records[request]
         }
 
+        /** 登记身份取自当前租约实际读取的非空书内资源，原生解码结果另由 sourceBytes 表示。 */
+        internal fun bookSourceDigest(key: FontSourceKey): String? {
+            check(!closed) { "章节字体已释放" }
+            if (key.domain != FontSourceDomain.Book || key !in sources) return null
+            return loaded[key]?.takeIf { it.readable }?.sha256
+        }
+
         val sourceBytes: Map<FontSourceKey, Long>
             get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
 
