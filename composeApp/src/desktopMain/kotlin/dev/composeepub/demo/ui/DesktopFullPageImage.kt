@@ -1,5 +1,13 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.layout.drawFilteredImage
+import org.jetbrains.skia.Surface
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.jetbrains.skia.Bitmap
@@ -33,7 +41,15 @@ private fun Bitmap.resizeFullPage(width: Int, height: Int): ImageBitmap? {
     if (!output.allocN32Pixels(width, height, true)) return null
     Image.makeFromBitmap(this).use { source ->
         output.peekPixels()?.use { pixels ->
-            if (!source.scalePixels(pixels, SamplingMode.LINEAR, false)) return null
+            var painted = false
+            Surface.makeRasterDirect(pixels).use { surface ->
+                CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                    Size(width.toFloat(), height.toFloat())) {
+                    painted = drawFilteredImage(this@resizeFullPage.asComposeImageBitmap(),
+                        Rect(0f, 0f, width.toFloat(), height.toFloat()))
+                }
+            }
+            if (!painted && !source.scalePixels(pixels, SamplingMode.LINEAR, false)) return null
         } ?: return null
     }
     output.setImmutable()
