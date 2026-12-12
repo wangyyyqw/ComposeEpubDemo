@@ -217,6 +217,31 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `混排软换行的RTL尾空格在行框左端且正文命中与来源一致`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        try {
+            withPages(book, fonts, IntSize(358, 812), CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)) { chapter, pages ->
+                val page = pages.single { "مرحبا" in it.sourceText }
+                val start = page.firstOffset + page.sourceText.indexOf("مرحبا")
+                val line = page.lines.single { it.firstOffset == start }
+                val end = line.endOffset
+                assertEquals(' ', page.sourceText[end - page.firstOffset - 1])
+                val space = page.boundsForRange(end - 1, end).single()
+                assertEquals(line.rect.left, space.left, .001f)
+                assertTrue(space.width > 0f)
+                val index = ChapterCfiIndex(chapter)
+                val offset = page.firstOffset + page.sourceText.indexOf("Log 09")
+                val box = page.boundsForRange(offset, offset + 1).single()
+                val hit = assertNotNull(page.hitTest(box.center, index))
+                assertEquals(offset, hit.offset)
+                assertNotNull(index.resolve(assertNotNull(hit.cfi)))
+                assertToken(page, raster(page, prepareReaderPagePaint(page, white)), "Log 09", Color.Black)
+            }
+        } finally { book.close() }
+    }
+
+    @Test
     fun `冻结原书snapshot的粗体Log大字号NorthPier及扩展汉字逐token字芯使用黑色`() = withFonts { _, fonts ->
         val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")) { "需指定冻结 mixed-fonts.epub" })
         assertEquals("ff5730f33e08a4a811dec7e033bc0d89903941f1609859743a508b37bc985da2", sha256(input))

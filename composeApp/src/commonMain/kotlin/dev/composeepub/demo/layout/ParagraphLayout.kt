@@ -406,9 +406,26 @@ internal class ParagraphLayout(
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
         val justified = justification.apply(restored, css, box.width, alignedParagraph)
         val filled = if (fillProse) justification.fillProseLines(justified, css, box.width, alignedParagraph) else justified
+        val aligned = if (css.direction == CssDirection.Rtl && css.writingMode == CssWritingMode.HorizontalTb &&
+            css.whiteSpace == CssWhiteSpace.Normal
+        ) filled.map(::alignRtlWrap) else filled
         checkCancellation()
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
-            .apply(paragraph, original, filled, css.writingMode, plan.map)
+            .apply(paragraph, original, aligned, css.writingMode, plan.map)
+    }
+
+    /** 整段塑形时行尾空格可能悬在行框左侧，独立 RTL 行从该空格的左沿开始绘制。 */
+    private fun alignRtlWrap(measured: MeasuredLine): MeasuredLine {
+        checkCancellation()
+        val line = measured.line
+        val end = line.layoutEnd
+        if (measured.isParagraphLast || line.hardBreak || end <= line.layoutStart ||
+            line.textLayout.layoutInput.text[end - 1] != ' '
+        ) return measured
+        val space = line.textLayout.getBoundingBox(end - 1).translate(line.layoutOrigin)
+        if (space.left >= line.rect.left || space.width <= 0f) return measured
+        // 保留断行宽度，绘制、命中和选区共同消费同一原点。
+        return measured.copy(line = line.copy(layoutOrigin = line.layoutOrigin + Offset(line.rect.left - space.left, 0f)))
     }
 
     private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
