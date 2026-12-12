@@ -949,11 +949,20 @@ internal fun cssInitialLetter(value: String): CssInitialLetter? {
 
 internal enum class CssUnit { Px, Percent, Em, Rem, Ex, Number, Calc }
 
-internal data class CssMeasure(val value: Float, val unit: CssUnit, val calculation: CssCalcExpression? = null) {
+internal data class CssMeasure(
+    private val amount: Double,
+    val unit: CssUnit,
+    val calculation: CssCalcExpression? = null,
+) {
+    constructor(value: Float, unit: CssUnit, calculation: CssCalcExpression? = null) :
+        this(value.toDouble(), unit, calculation)
+
+    val value: Float get() = amount.toFloat()
+
     fun length(font: Float, rootFont: Float): CssLength = when (unit) {
         CssUnit.Px -> CssLength(value)
         CssUnit.Percent -> CssLength(value, CssLengthUnit.Percent)
-        CssUnit.Em, CssUnit.Number -> CssLength(value * font)
+        CssUnit.Em, CssUnit.Number -> CssLength((amount * font).toFloat())
         CssUnit.Rem -> CssLength(value * rootFont)
         CssUnit.Ex -> CssLength(value * font * .5f)
         CssUnit.Calc -> {
@@ -980,7 +989,7 @@ private val MEASURE = Regex("([+-]?(?:[0-9]*\\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?)(
 private val ABSOLUTE_UNITS = mapOf("px" to 1f, "in" to 96f, "pt" to 96f / 72f, "pc" to 16f,
     "cm" to 96f / 2.54f, "mm" to 96f / 25.4f, "q" to 96f / 101.6f)
 
-internal fun cssMeasure(raw: String, allowNumber: Boolean = false): CssMeasure? {
+internal fun cssMeasure(raw: String, allowNumber: Boolean = false, fontSize: Boolean = false): CssMeasure? {
     val value = raw.trim().lowercase()
     if (value.startsWith("calc(")) {
         val expression = parseCssCalculation(value) ?: return null
@@ -989,6 +998,11 @@ internal fun cssMeasure(raw: String, allowNumber: Boolean = false): CssMeasure? 
         return CssMeasure(sample.coerceAtLeast(0f), CssUnit.Calc, expression)
     }
     val token = MEASURE.matchEntire(value)?.groupValues ?: return null
+    // 相对字号先乘父字号再转 Float。提前舍入 1.35em 会让 18px 正文的标题字形发生变化。
+    if (fontSize && token[2] == "em") {
+        val scale = token[1].toDoubleOrNull()?.takeIf { it.toFloat().isFinite() } ?: return null
+        return CssMeasure(scale, CssUnit.Em)
+    }
     val amount = token[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
     return when (val unit = token[2]) {
         "" -> when {
@@ -1013,7 +1027,7 @@ internal fun cssFontSize(value: String): CssMeasure? = when (value) {
     "larger" -> CssMeasure(1.2f, CssUnit.Em)
     "smaller" -> CssMeasure(1f / 1.2f, CssUnit.Em)
     else -> FONT_SIZES[value]?.let { CssMeasure(it, CssUnit.Number) }
-        ?: cssMeasure(value)?.takeIf { it.value >= 0f }
+        ?: cssMeasure(value, fontSize = true)?.takeIf { it.value >= 0f }
 }
 
 internal enum class CssRelativeWeight { Bolder, Lighter }

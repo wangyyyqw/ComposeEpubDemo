@@ -10,6 +10,19 @@ import kotlin.test.assertEquals
 
 class CssReaderFontSizeTest {
     @Test
+    fun relativeHeadingSizeRoundsOnlyAfterScaling() {
+        val chapter = chapter(
+            "h1 { font-size:1.35em } h2 { font:bold 1.35em serif }",
+            node("h1", EpubText("注释结构总测")), node("h2", EpubText("普通链接对照页")),
+        )
+        val authored = styleChapter(chapter, baseFontSize = 18f).element(0)
+        for (body in listOf(authored, reading(chapter))) {
+            assertEquals(24.3f, body.element(0).style.fontSize)
+            assertEquals(24.3f, body.element(1).style.fontSize)
+        }
+    }
+
+    @Test
     fun ordinaryAbsoluteSizesYieldToReadingSizeRegardlessOfScope() {
         val chapter = chapter(
             "p { font-size:18.4px } .local { font-size:19.4px } #local { font-size:20.4px !important }",

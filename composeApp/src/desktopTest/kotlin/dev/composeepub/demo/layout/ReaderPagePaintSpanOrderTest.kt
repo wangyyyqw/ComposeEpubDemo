@@ -57,6 +57,23 @@ class ReaderPagePaintSpanOrderTest {
     private val mixed = "<p id='mixed'>A<strong>Log</strong> · <span class='large'>North Pier</span> Tail</p>"
 
     @Test
+    fun `相对字号与等值像素字号的粗体标题在三倍纸面上逐像素一致`() {
+        fun title(size: String): IntArray {
+            lateinit var pixels: IntArray
+            val css = "body{font-size:18px}h1{font-size:$size;font-weight:700;text-align:center;margin:0}"
+            withFixture("<h1>注释结构总测</h1>", css) { _, page ->
+                val paint = prepareReaderPagePaint(page, white)
+                val image = raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
+                pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            }
+            return pixels
+        }
+        val reference = title("24.3px")
+        assertTrue(reference.any { it == Color.Black.toArgb() })
+        assertTrue(reference.contentEquals(title("1.35em")))
+    }
+
+    @Test
     fun `缩小编号按正文行高落下划线且独占续行的链接保留来源命中`() = withFonts { _, fonts ->
         val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_FOOTNOTE_INPUT")))
         val book = EpubBook.open(input.absolutePath.toPath())
