@@ -102,9 +102,34 @@ private fun WhiteLinkScope.drawLinkUnderline(rect: Rect, color: Color) {
             (bottom - top - deviceHeight) / (deviceHeight + 2f))
         builder.uniform("scale", m[0], m[4])
         builder.uniform("ink", color.red, color.green, color.blue, alpha)
+        builder.underlineEnds(rect.center.x, width, m[0], left, right)
         builder.uniform("origin", box.left.toFloat(), box.top.toFloat())
         drawUnderlineStrip(builder, box)
     }
+}
+
+// 按扩展矩形的两个顶点插值。横向导数用同一对设备像素的中心重建，保留单精度舍入。
+// 最近边为上边或下边时使用纵向步长，横向坐标直接在片元中心插值。
+private fun RuntimeShaderBuilder.underlineEnds(center: Float, width: Float, scale: Float, left: Float, right: Float) {
+    val radius = width / 2f
+    val expanded = radius + 1f / scale
+    val start = left - 1f
+    val end = right + 1f
+    val inverse = 1f / (end - start)
+    fun position(x: Float): Float =
+        Math.fma(center + expanded, x - start, (center - expanded) * (end - x)) * inverse
+
+    fun endpoint(name: String, column: Int) {
+        val pairCenter = (column and -2) + 1f
+        val middle = position(pairCenter)
+        val offset = (column + .5f - pairCenter) * (2f * expanded * inverse)
+        val sample = middle + offset
+        val adjacent = middle - offset
+        uniform(name, abs(sample - center) - radius, abs(sample - adjacent),
+            abs(position(column + .5f) - center) - radius)
+    }
+    endpoint("leftEnd", floor(left).toInt())
+    endpoint("rightEnd", ceil(right).toInt() - 1)
 }
 
 // 只读取线段覆盖的小条带。字形先与白纸合成，再叠加装饰线，最后由纸面统一量化。
@@ -136,6 +161,8 @@ private val underlineEffect by lazy {
         uniform float2 inset;
         uniform float2 scale;
         uniform float2 origin;
+        uniform float3 leftEnd;
+        uniform float3 rightEnd;
         uniform float4 ink;
         float compose(float glyph, float paper, float src, float inverse) {
             return fp16(src) + fp16(glyph + paper) * inverse;
@@ -143,9 +170,18 @@ private val underlineEffect by lazy {
         half4 main(float2 p) {
             float2 pixel = 1.0 / (scale * (1.0 + inset));
             float2 edge = (max(bounds.xy - p, p - bounds.zw) + inset) * pixel;
+            float stepSize = abs(edge.x) < abs(edge.y) ? pixel.x : pixel.y;
+            // 外角同时跨过两条边，保留二维距离。直边只在端点列重建横向坐标。
+            bool atLeft = p.x < floor(bounds.x) + 1.0;
+            bool atRight = p.x > ceil(bounds.z) - 1.0;
+            if ((atLeft || atRight) && min(edge.x, edge.y) <= 0.0) {
+                float3 endpoint = atLeft ? leftEnd : rightEnd;
+                bool vertical = abs(endpoint.x) < abs(edge.y);
+                edge.x = vertical ? endpoint.x : endpoint.z;
+                stepSize = vertical ? endpoint.y : pixel.y;
+            }
             float distance = min(max(edge.x, edge.y), 0.0) + length(max(edge, float2(0)));
-            // 使用最近边所在轴的像素尺寸还原设备距离。
-            distance /= abs(edge.x) < abs(edge.y) ? pixel.x : pixel.y;
+            distance /= stepSize;
             float alpha = lineAlpha(distance, ink);
             float3 src = ink.rgb * alpha;
             float4 glyph = glyphs.eval(p - origin);

@@ -137,6 +137,37 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `白纸脚注端点在最近边切换时保留相邻像素的色阶`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_FOOTNOTE_INPUT")))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        fun paper(page: ReaderPage): BufferedImage {
+            val paint = prepareReaderPagePaint(page, white)
+            return raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
+        }
+        // 坐标与颜色来自冻结图，三倍内容画布不含每侧 16px 页边距。
+        fun BufferedImage.column(x: Int, rows: IntRange, argb: Long) {
+            for (y in rows) assertEquals(argb.toInt(), getRGB(x - 48, y - 48), "($x, $y)")
+        }
+        try {
+            val landscape = CssReaderStyle(fontSize = 22f, lineHeightMultiplier = 1.6f)
+            withPages(book, fonts, IntSize(600, 360), landscape) { _, pages ->
+                val second = paper(pages[1])
+                second.column(821, 529..530, 0xFFE5D5CF)
+                second.column(821, 531..531, 0xFFE6D5CF)
+                second.column(810, 658..659, 0xFFF0E7E4)
+                second.column(724, 1039..1041, 0xFFA1634F)
+                val fifth = paper(pages[4])
+                fifth.column(1354, 385..386, 0xFFA0624E)
+                fifth.column(985, 512..514, 0xFFEEE2DE)
+            }
+            val snapshot = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)
+            withPages(book, fonts, IntSize(358, 812), snapshot) { _, pages ->
+                paper(pages.first()).column(105, 760..760, 0xFFDCC5BD)
+            }
+        } finally { book.close() }
+    }
+
+    @Test
     fun `脚注链接按纸面透明度合成且透明预览不丢字`() {
         val body = "<p><a href='#note'>〔01〕脚注</a></p>"
         withFixture(body, "a{color:#8b3f27;text-decoration:underline}") { _, page ->
