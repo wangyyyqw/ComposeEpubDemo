@@ -639,8 +639,10 @@ internal class PageComposer(
         appendVerticalColumns(columns, box, top, bounds)
     }
 
-    private fun appendVerticalColumns(columns: List<MeasuredLine>, box: FlowBox, top: Float, clip: Rect?) {
-        val fragment = clip?.let { ReaderVerticalFragment(columns.first().line.firstOffset, columns.last().line.endOffset, it) }
+    private fun appendVerticalColumns(
+        columns: List<MeasuredLine>, box: FlowBox, top: Float, clip: Rect?, recolumned: Boolean = false,
+    ) {
+        val fragment = clip?.let { ReaderVerticalFragment(columns.first().line.firstOffset, columns.last().line.endOffset, it, recolumned) }
         val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
         val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
             (box.width - bandWidth).coerceAtLeast(0f)
@@ -701,7 +703,7 @@ internal class PageComposer(
             val clip = if (slice.columns.any { it.line.verticalRubies.isNotEmpty() }) null else Rect(
                 0f, top + minOf(0f, slice.leading), width.toFloat(), top + slice.height - minOf(0f, slice.trailing),
             )
-            appendVerticalColumns(slice.columns, box, top + slice.leading, clip)
+            appendVerticalColumns(slice.columns, box, top + slice.leading, clip, recolumned = split)
             publishStable()
         }
         // 冻结循环只追加与封页；全部chunk完成后才累加一次，保留中间usedHeight=0的真实页。

@@ -62,13 +62,17 @@ class CaptureStylesTest {
     }
 
     @Test
-    fun `相邻竖排注音只在当前列保留注音时拆分同样式区间`() {
+    fun `竖排重分列保留原生区间且普通列按实际注音划界`() {
         val pair = "<ruby>山<rt>a</rt></ruby><ruby>川<rt>b</rt></ruby>"
         for (tail in listOf("", "海".repeat(30))) {
             render("<p>$pair$tail</p>", "body{writing-mode:vertical-rl;margin:0 8px} p{font-size:18px}", "山川$tail") { data, pages ->
                 val line = pages.first().lines.first()
-                val runs = data.records("pages").first().records("lines").first().records("runs")
+                val records = data.records("pages").flatMap { it.records("lines") }
                 assertEquals(if (tail.isEmpty()) 2 else 0, line.verticalRubies.size)
+                if (tail.isNotEmpty()) {
+                    assertTrue(records.all { it.records("runs").isEmpty() && it.records("layoutRuns").isNotEmpty() })
+                }
+                val runs = records.first().records(if (tail.isEmpty()) "runs" else "layoutRuns")
                 assertEquals(listOf(0, if (tail.isEmpty()) 1 else 2), runs.first()["displayRange"])
                 assertEquals(listOf(0f, 0f, 0f, 0f), (runs.first()["style"] as Map<*, *>)["margin"])
             }
@@ -89,14 +93,29 @@ class CaptureStylesTest {
     }
 
     @Test
-    fun `生成文字与相邻行内节点按来源区分且换行符不占显示区间`() {
+    fun `生成文字与显式同色行内节点按来源区分且换行符不占显示区间`() {
         render("<p><span>A</span><span>B</span><br/>C</p>",
-            "body{margin:0 8px} p::before{content:'序';color:red;margin:2px}", "AB\nC") { data, _ ->
+            "body{margin:0 8px} span{color:black} p::before{content:'序';color:red;margin:2px}", "AB\nC") { data, _ ->
             val lines = data.records("pages").single().records("lines")
             val runs = lines.first().records("runs")
             assertEquals(listOf(listOf(0, 1), listOf(1, 2), listOf(2, 3)), runs.map { it["displayRange"] })
             assertEquals(listOf(2f, 2f, 2f, 2f), (runs.first()["style"] as Map<*, *>)["margin"])
             assertEquals(listOf(8.0, 0.0, 8.0, 0.0), (lines.last()["style"] as Map<*, *>)["margin"])
+        }
+    }
+
+    @Test
+    fun `无声明链接和脚注继承段落区间且生成文字跟随显示坐标`() {
+        render("<p>甲<a href='#n'>乙</a><i></i><span id='n'>丙</span>丁</p>",
+            "p{margin:4px} i{display:inline-block;width:10px;height:10px} p::after{content:'尾';color:red}", "甲乙丙丁") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            assertEquals("甲乙丙丁尾", line["displayText"])
+            // 合成宋体只覆盖首字，后续未声明样式的链接和脚注共用回退字体。
+            val runs = line.records("runs")
+            assertEquals(listOf(listOf(0, 1), listOf(1, 4), listOf(4, 5)), runs.map { it["displayRange"] })
+            assertEquals(listOf("builtin_song", "builtin_hei", "builtin_hei"), runs.map { (it["style"] as Map<*, *>)["fontFamily"] })
+            assertEquals(4, line.records("generated").single()["at"])
+            assertEquals(listOf(4f, 4f, 4f, 4f), (runs[1]["style"] as Map<*, *>)["margin"])
         }
     }
 
@@ -232,8 +251,12 @@ class CaptureStylesTest {
             val link = 0xff8b3f27L
             assertEquals(listOf(base, base), lines.map { it.colorArgb() })
             assertEquals(listOf(link), lines.first().records("runs").map { it.colorArgb() })
-            assertEquals("乙丙\uFFFC丁", lines.last()["displayText"])
-            assertEquals(listOf(base, link, base, link), lines.last().records("runs").map { it.colorArgb() })
+            val last = lines.last()
+            assertEquals("乙丙\uFFFC丁", last["layoutText"])
+            assertEquals(listOf(base, link, base, link), last.records("layoutRuns").map { it.colorArgb() })
+            assertEquals("乙丙丁", last["displayText"])
+            assertEquals(listOf(listOf(0, 1), listOf(1, 3)), last.records("runs").map { it["displayRange"] })
+            assertEquals(listOf(base, link), last.records("runs").map { it.colorArgb() })
         }
     }
 

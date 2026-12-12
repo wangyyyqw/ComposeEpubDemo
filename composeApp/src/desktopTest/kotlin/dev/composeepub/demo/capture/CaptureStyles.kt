@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
@@ -29,6 +30,7 @@ import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.layout.createsAuthoredInlineRun
 import dev.composeepub.demo.layout.isImage
 import dev.composeepub.demo.layout.toSpanStyle
 import dev.composeepub.demo.layout.usedFontSize
@@ -50,12 +52,18 @@ internal class CaptureStyles(
     private val unsupported = linkedSetOf<String>()
 
     init {
-        fun visit(node: StyledElement, parent: Block?, margins: CaptureMargins?) {
+        fun visit(node: StyledElement, parent: Block?, margins: CaptureMargins?, inherited: Style? = null) {
             if (node.style.display in objectDisplays || node.tag == "td" || node.tag == "th") {
                 node.sourcePath?.let { objectStyles[it] = node.style }
             }
             val block = if (node.style.display in textBlocks) Block(node, Style(node.style, margins?.project(node))) else parent
-            val owner = if (block?.node === node) block.style else Style(node.style)
+            // 横排无声明节点沿用最近的有效样式。竖排保留字形和注音基文的原始来源。
+            val owner = when {
+                block?.node === node -> block.style
+                inherited != null && block?.style?.css?.writingMode == CssWritingMode.HorizontalTb &&
+                    node.source == StyledElementSource.Document && !node.createsAuthoredInlineRun() -> inherited
+                else -> Style(node.style)
+            }
             val nested = if (node.children.any { it is StyledElement }) margins?.descendants(node) else null
             for (child in node.children) when (child) {
                 is StyledText -> child.sourcePath?.let { sources[it] = Source(owner, block) }
@@ -64,7 +72,7 @@ internal class CaptureStyles(
                     if (block != null && (child.isImage() || child.style.display == CssDisplay.InlineBlock)) {
                         child.sourcePath?.let { sources[it] = Source(block.style, block) }
                     }
-                    visit(child, block, nested)
+                    visit(child, block, nested, owner)
                 }
             }
         }
@@ -136,12 +144,17 @@ internal class CaptureStyles(
         return pseudo?.let { Style(it.style) }
     }
 
-    fun runs(line: ReaderLine, painted: ReaderPagePaint): List<CaptureJson> {
+    fun runs(
+        line: ReaderLine, painted: ReaderPagePaint, offset: (Int) -> Int = { it - line.layoutStart },
+    ): List<CaptureJson> {
         val result = mutableListOf<CaptureJson>()
         val block = line.block()
         val baseSize = painted.layoutFor(line.textLayout).layoutInput.style.fontSize.cssPx()
         var previousSource: Style? = null
         for ((start, end, span) in segments(line, painted)) {
+            val from = offset(start)
+            val to = offset(end)
+            if (from == to) continue
             val source = line.runStyle(start, end, block)
             // 行保留作者声明，区间读取排版选中的单族，未投影时仍保留原请求。
             val families = span.fontFamily?.let(resolutionFor)?.declared ?: source?.css?.fontFamilies
@@ -149,7 +162,7 @@ internal class CaptureStyles(
             val baseline = if (shift == null || shift == 0f) 0f else null.also {
                 unsupported += "runs.baselineShift：TLR仅保留相对ascent的倍率，缺少实际glyph-run基线；倍率保留于layoutSpans"
             }
-            val record = mapOf("displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
+            val record = mapOf("displayRange" to listOf(from, to),
                 "style" to style(source, span, baseSize, families,
                     line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
             val previous = result.lastOrNull()
@@ -158,10 +171,10 @@ internal class CaptureStyles(
                 else line.verticalRubies.any { it.baseStart == start || it.baseEnd == start }
             if (previous != null && !boundary && previous["style"] == record["style"] &&
                 previous["baselineShift"] == baseline &&
-                (previous["displayRange"] as List<*>)[1] == start - line.layoutStart
+                (previous["displayRange"] as List<*>)[1] == from
             ) {
                 result[result.lastIndex] = previous + ("displayRange" to listOf(
-                    (previous["displayRange"] as List<*>)[0], end - line.layoutStart))
+                    (previous["displayRange"] as List<*>)[0], to))
             } else result += record
             previousSource = source
         }

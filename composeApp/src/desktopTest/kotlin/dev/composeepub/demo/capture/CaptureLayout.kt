@@ -9,6 +9,7 @@ import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.prepareReaderPagePaint
+import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ReaderRuby
 import dev.composeepub.demo.layout.ReaderVerticalGlyph
 import dev.composeepub.demo.layout.ReaderVerticalRuby
@@ -161,20 +162,21 @@ private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex
 private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: ReaderPagePaint): CaptureJson {
     val input = line.textLayout.layoutInput
     val text = input.text.text
-    val generated = mutableListOf<CaptureJson>()
-    var cursor = line.layoutStart
-    for (run in line.sourceRuns) {
-        generated += generatedIn(text, cursor, run.layoutStart, line.layoutStart)
-        cursor = run.layoutEnd
+    // 普通行内盒仅在测量串插入占位符，图片则复用原文中的占位符。
+    val boxes = line.sourceMarkers.filter { it.kind == ReaderSourceMarkerKind.InlineBox }.map { it.layoutOffset }
+    fun offset(index: Int) = index - line.layoutStart - boxes.count { it < index }
+    val raw = text.substring(line.layoutStart, line.layoutEnd).removeSuffix("\n")
+    val displayed = if (boxes.isEmpty()) raw else raw.filterIndexed { i, _ -> line.layoutStart + i !in boxes }
+    val runs = styles.runs(line, painted)
+    // 冻结端重分列时只传入块文字和样式。保留原生区间以核查实际绘制与采集差异。
+    val projection = when {
+        line.verticalFragment?.recolumned == true -> mapOf("runs" to emptyList<CaptureJson>(), "layoutRuns" to runs)
+        boxes.isNotEmpty() -> mapOf("runs" to styles.runs(line, painted, ::offset), "layoutRuns" to runs, "layoutText" to raw)
+        else -> mapOf("runs" to runs)
     }
-    generated += generatedIn(text, cursor, line.layoutEnd, line.layoutStart)
-    line.listMarker?.let { marker ->
-        generated += mapOf("at" to 0, "text" to marker.text, "kind" to "listMarker")
-    }
-    val displayed = text.substring(line.layoutStart, line.layoutEnd)
     return mapOf(
         "sourceRanges" to sourceRanges(line),
-        "displayText" to displayed.removeSuffix("\n"),
+        "displayText" to displayed,
         "startCfi" to line.firstCfi,
         "endCfi" to line.endCfi,
         "hardBreak" to line.hardBreak,
@@ -182,14 +184,13 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
         "baseline" to line.baseline.takeIf { line.writingMode == CssWritingMode.HorizontalTb },
         "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
-        "generated" to generated,
+        "generated" to generatedContent(line, text, ::offset),
         "style" to styles.line(line, painted),
-        "runs" to styles.runs(line, painted),
         "layoutSpans" to styles.layoutSpans(line, painted.layoutFor(line.textLayout)),
         "sourceMarkers" to line.sourceMarkers.map { marker ->
             mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))
         },
-    ) + if (line.writingMode == CssWritingMode.HorizontalTb) emptyMap() else mapOf(
+    ) + projection + if (line.writingMode == CssWritingMode.HorizontalTb) emptyMap() else mapOf(
         "columnRect" to line.rect.values(),
         "glyphs" to line.verticalGlyphs.map { captureVerticalGlyph(it, text, styles, painted,
             line.writingMode.name.replaceFirstChar(Char::lowercaseChar)) },
@@ -276,11 +277,25 @@ private fun sourceRanges(line: ReaderLine): List<List<Int>> {
     return ranges.map { listOf(it.first, it.last + 1) }
 }
 
+private fun generatedContent(line: ReaderLine, text: String, offset: (Int) -> Int): List<CaptureJson> {
+    val generated = mutableListOf<CaptureJson>()
+    var cursor = line.layoutStart
+    for (run in line.sourceRuns) {
+        generated += generatedIn(text, cursor, run.layoutStart, offset)
+        cursor = run.layoutEnd
+    }
+    generated += generatedIn(text, cursor, line.layoutEnd, offset)
+    line.listMarker?.let { marker ->
+        generated += mapOf("at" to 0, "text" to marker.text, "kind" to "listMarker")
+    }
+    return generated
+}
+
 private val generatedText = Regex("[^\n\r\uFFFC]+")
 
-private fun generatedIn(text: String, start: Int, end: Int, lineStart: Int): List<CaptureJson> =
+private fun generatedIn(text: String, start: Int, end: Int, offset: (Int) -> Int): List<CaptureJson> =
     generatedText.findAll(text.substring(start, end)).map { fragment ->
-        mapOf("at" to start + fragment.range.first - lineStart, "text" to fragment.value, "kind" to "text")
+        mapOf("at" to offset(start + fragment.range.first), "text" to fragment.value, "kind" to "text")
     }.toList()
 
 private fun Rect.values(): List<Float> = listOf(left, top, width, height)

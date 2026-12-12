@@ -215,7 +215,11 @@ data class ReaderLine internal constructor(
 internal data class ReaderLineTail(val layout: TextLayoutResult, val advance: Float, val offsetX: Float = 0f)
 
 /** 同一竖排片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
-internal data class ReaderVerticalFragment(val firstOffset: Int, val endOffset: Int, val clip: Rect)
+internal data class ReaderVerticalFragment(
+    val firstOffset: Int, val endOffset: Int, val clip: Rect,
+    /** 正式分页按剩余高度重新分列，区别于普通的整块裁剪。 */
+    val recolumned: Boolean,
+)
 
 /** 竖排手绘装饰保留原CSS三条线、作者色及块级主题覆盖来源。 */
 internal data class ReaderVerticalDecoration(
