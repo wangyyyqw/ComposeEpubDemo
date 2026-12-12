@@ -38,7 +38,7 @@ import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
 import dev.composeepub.demo.ui.BookFontResolution
-import dev.composeepub.demo.ui.BookFontVariantResolution
+import dev.composeepub.demo.ui.BookFonts
 import dev.composeepub.demo.ui.FrozenFontRequest
 import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.drawPaperPage
@@ -242,7 +242,7 @@ private fun captureChapters(
     fonts.withChapter(styled, book::readFont) { resolve ->
         val pages = book.paginateCaptureChapter(chapter, projected, IntSize(viewport.width, viewport.height), measurer,
             fontFamilyFor = resolve)
-        captureChapter(chapter, pages, CaptureStyles(projected, fonts::variant)) { page, name ->
+        captureChapter(chapter, pages, CaptureStyles(projected, fonts::resolutionFor)) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
     }
@@ -317,7 +317,7 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
 
 internal class CaptureFonts(directory: File) {
     val requests = linkedMapOf<List<String>, CaptureJson>()
-    private val resolutions = linkedMapOf<List<String>, BookFontResolution>()
+    private var activeLease: BookFonts.ChapterLease? = null
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
         .flatMap { (family, stem) ->
             listOf(FontWeight.Normal to "Regular", FontWeight.Bold to "Bold").map { (weight, face) ->
@@ -339,13 +339,12 @@ internal class CaptureFonts(directory: File) {
     }
 
     fun <T> withChapter(chapter: StyledChapter, readFont: (String) -> EpubFont?, block: ((List<String>) -> FontFamily?) -> T): T {
-        resolutions.clear()
         val lease = production.chapterLease(chapter, readFont)
+        activeLease = lease
         return try {
             fun trackedResolve(names: List<String>, resolve: () -> FontFamily?): FontFamily? {
                 val resolved = resolve()
                 val request = lease.resolutions.first { it.declared.map(String::lowercase) == names.map(String::lowercase) }
-                resolutions[names.map(String::lowercase)] = request
                 requests[names.toList()] = mapOf(
                     "declared" to names, "requested" to request.requested, "loadedFamilies" to request.loaded,
                     "unresolved" to request.unresolved, "unattempted" to request.unattempted,
@@ -372,13 +371,15 @@ internal class CaptureFonts(directory: File) {
                         trackedResolve(names) { original.resolve(names, stretch) }
                 })
             }
-        } finally { lease.close() }
+        } finally {
+            activeLease = null
+            lease.close()
+        }
     }
 
     fun close() = production.close()
 
-    fun variant(names: List<String>, weight: Int, style: FontStyle): BookFontVariantResolution? =
-        resolutions[names.map(String::lowercase)]?.variants?.singleOrNull { it.weight == weight && it.style == style }
+    fun resolutionFor(family: FontFamily): BookFontResolution? = checkNotNull(activeLease).resolutionFor(family)
 
     private data class Face(val family: String, val weight: FontWeight, val file: File)
 }

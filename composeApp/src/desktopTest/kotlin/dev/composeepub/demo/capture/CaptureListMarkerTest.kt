@@ -129,7 +129,7 @@ class CaptureListMarkerTest {
                     val pages = paginateChapter(chapter, styled.root, width, height,
                         TextMeasurer(fonts.resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = resolve, trimTextEdges = true)
                     val before = pages.map { page -> page.lines.map { listOf(it.sourceRuns, it.firstCfi, it.endCfi, it.rect, it.baseline) } }
-                    val data = captureChapter(chapter, pages, CaptureStyles(styled, fonts::variant)) { _, _ -> }
+                    val data = captureChapter(chapter, pages, CaptureStyles(styled, fonts::resolutionFor)) { _, _ -> }
                     assertEquals(before, pages.map { page -> page.lines.map { listOf(it.sourceRuns, it.firstCfi, it.endCfi, it.rect, it.baseline) } })
                     assertEquals(expected, data["sourceText"])
                     val cfi = ChapterCfiIndex(chapter)

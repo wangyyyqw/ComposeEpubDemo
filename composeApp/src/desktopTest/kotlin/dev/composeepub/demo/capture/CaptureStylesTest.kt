@@ -48,6 +48,11 @@ class CaptureStylesTest {
             assertEquals(listOf(listOf(0, 1), listOf(1, 2), listOf(2, 3), listOf(3, 4)), runs.map { it["displayRange"] })
             assertEquals(listOf(700, 700, 700, 400), runs.map { (it["style"] as Map<*, *>)["fontWeight"] })
             assertEquals(listOf(18.4f, 23f, 18.4f, 18.4f), runs.map { (it["style"] as Map<*, *>)["usedFontSize"] })
+            assertEquals(listOf("serif"), style["fontFamilies"])
+            // 合成宋体只覆盖 A，后续字符进入下一族，不能用父节点的 serif 覆盖回退记录。
+            val requests = listOf("builtin_song", "builtin_hei", "builtin_hei", "builtin_hei")
+            assertEquals(requests.map { listOf(it) }, runs.map { (it["style"] as Map<*, *>)["fontFamilies"] })
+            assertEquals(requests, runs.map { (it["style"] as Map<*, *>)["fontFamily"] })
             assertTrue(runs.all { it["baselineShift"] == 0f })
             assertTrue(runs.all { (it["style"] as Map<*, *>)["colorArgb"] == 0xff000000L })
         }
@@ -191,9 +196,7 @@ class CaptureStylesTest {
                 val projected = captureProjectedChapter(styled)
                 val pages = book.paginateCaptureChapter(chapter, projected, IntSize(320, 180),
                     TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr), fontFamilyFor = lease.resolve)
-                val styles = CaptureStyles(projected) { names, weight, style ->
-                    lease.resolutions.firstOrNull { it.declared == names }?.variants?.singleOrNull { it.weight == weight && it.style == style }
-                }
+                val styles = CaptureStyles(projected, lease::resolutionFor)
                 val captured = captureChapter(chapter, pages, styles) { _, _ -> }
                 assertEquals(expected, captured["sourceText"])
                 assertEquals(expected.length, captured["utf16Length"])

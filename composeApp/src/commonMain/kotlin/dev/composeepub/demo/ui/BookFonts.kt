@@ -184,6 +184,14 @@ internal class BookFonts(
             check(!closed) { "章节字体已释放" }
             checkOpen()
         }
+        /** 只读回查已交给排版的族及宽度对应的请求，不触发新的字体解析。 */
+        fun resolutionFor(family: FontFamily): BookFontResolution? {
+            check(!closed) { "章节字体已释放" }
+            checkOpen()
+            val request = (resolveFamily as? FrozenChapterFonts)?.requestFor(family) ?: return null
+            return records[request]
+        }
+
         val sourceBytes: Map<FontSourceKey, Long>
             get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
 
@@ -313,6 +321,8 @@ internal class BookFonts(
         private val families = mutableMapOf<Pair<String, FontSourceDomain>, List<Font>>()
         private val resolved = mutableMapOf<FontFamilyRequest, FontFamily?>()
         private val declarations = mutableMapOf<FontFamily, FontFamilyRequest>()
+
+        fun requestFor(family: FontFamily): FontFamilyRequest? = declarations[family]
 
         override val supportsFontRuns get() = fontRunClusters != null
         override fun clusterEnds(text: String): List<Int> = checkNotNull(fontRunClusters).invoke(text)

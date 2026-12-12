@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.css.CssDisplay
@@ -18,12 +18,12 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.layout.ReaderLine
-import dev.composeepub.demo.ui.BookFontVariantResolution
+import dev.composeepub.demo.ui.BookFontResolution
 
 /** 只索引本次分页已消费的样式树；不解析 CSS，也不补造无法观测的渲染字段。 */
 internal class CaptureStyles(
     chapter: StyledChapter?,
-    private val fontVariant: (List<String>, Int, FontStyle) -> BookFontVariantResolution? = { _, _, _ -> null },
+    private val resolutionFor: (FontFamily) -> BookFontResolution? = { null },
 ) {
     private data class Source(val owner: StyledElement, val block: StyledElement?)
     private val sources = mutableMapOf<List<Int>, Source>()
@@ -70,12 +70,14 @@ internal class CaptureStyles(
             val source = line.sourceRuns.firstOrNull { it.layoutStart <= start && it.layoutEnd > start }
                 ?.let { sources[it.domPath] }
             val css = source?.owner?.style
+            // 行保留作者声明，区间读取排版选中的单族，未投影时仍保留原请求。
+            val families = span.fontFamily?.let(resolutionFor)?.declared ?: css?.fontFamilies
             val shift = span.baselineShift?.multiplier
             val baseline = if (shift == null || shift == 0f) 0f else null.also {
                 unsupported += "runs.baselineShift：TLR仅保留相对ascent的倍率，缺少实际glyph-run基线；倍率保留于layoutSpans"
             }
             val record = mapOf("displayRange" to listOf(start - line.layoutStart, end - line.layoutStart),
-                "style" to style(css, span, painted.layoutInput.style.fontSize.cssPx(), css?.fontFamilies,
+                "style" to style(css, span, painted.layoutInput.style.fontSize.cssPx(), families,
                     line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
             val previous = result.lastOrNull()
             if (previous != null && previous["style"] == record["style"] && previous["baselineShift"] == baseline &&
@@ -113,7 +115,9 @@ internal class CaptureStyles(
         val size = span.fontSize.usedSize(baseSize)
         val weight = span.fontWeight?.weight
         val fontStyle = span.fontStyle
-        val plan = if (families != null && weight != null && fontStyle != null) fontVariant(families, weight, fontStyle) else null
+        val plan = span.fontFamily?.let(resolutionFor)?.variants?.singleOrNull {
+            it.weight == weight && it.style == fontStyle
+        }
         if (css == null) unsupported += "style：部分行或生成文本缺少唯一的正式样式节点，CSS字段为空"
         if (plan == null) unsupported += "style.fontFamily/fontFallback：未取得该请求变体的真实lease记录"
         if (!span.color.isSpecified) unsupported += "style.colorArgb：TLR无统一基础颜色，不能用首个子跨度冒充"
