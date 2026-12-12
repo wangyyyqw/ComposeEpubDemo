@@ -78,6 +78,25 @@ class FilterCssTest {
         assertEquals(0x8000FFFFu, assertNotNull(filter.shadow).color)
     }
 
+    @Test
+    fun `滤镜相对长度使用元素与根字号并解析 calc`() {
+        val filters = style(
+            "html { font-size:24px } .outer { font-size:32px; " +
+                "filter:blur(1em) blur(1rem) drop-shadow(1em 1rem) blur(calc(1em + 2px)) }",
+        ).find("div").style.filters
+
+        assertEquals(
+            listOf(CssFilterKind.Blur, CssFilterKind.Blur, CssFilterKind.DropShadow, CssFilterKind.Blur),
+            filters.map { it.kind },
+        )
+        assertEquals(32f, filters[0].amount)
+        assertEquals(24f, filters[1].amount)
+        val shadow = assertNotNull(filters[2].shadow)
+        assertEquals(32f, shadow.offsetX)
+        assertEquals(24f, shadow.offsetY)
+        assertEquals(34f, filters[3].amount)
+    }
+
     private fun style(css: String): StyledElement {
         val box = EpubElement("div", mapOf("class" to "outer"), listOf(
             EpubElement("span", emptyMap(), listOf(EpubText("滤镜"))),

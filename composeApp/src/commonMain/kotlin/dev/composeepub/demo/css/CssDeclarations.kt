@@ -142,12 +142,15 @@ private fun expandDeclaration(
 
 private val CONTEXTUAL_LENGTHS = setOf(
     Transform, TransformOrigin, BackgroundImage, BackgroundSize, BackgroundPositionX, BackgroundPositionY,
+    Filter, BackdropFilter, WebkitBackdropFilter,
 )
+private val FILTER_CONTEXTUAL_LENGTHS = setOf(Filter, BackdropFilter, WebkitBackdropFilter)
 private val CONTEXTUAL_UNIT = Regex("[0-9.](?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
 
-internal fun CssDeclaration.resolveLengthContext(font: Float, checkCancellation: () -> Unit): CssDeclaration {
+internal fun CssDeclaration.resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit): CssDeclaration {
     val context = value as? CssContextualValue ?: return this
-    val text = resolveCssLengthTokens(context.text, font, checkCancellation)
+    val contextualRootFont = if (property in FILTER_CONTEXTUAL_LENGTHS) rootFont else 16f
+    val text = resolveCssLengthTokens(context.text, font, contextualRootFont, checkCancellation)
     val resolved = expandPlainDeclaration(context.name, text, important, context.basePath, context.resourcePaths)
         .firstOrNull { it.property == property }
     return copy(value = resolved?.value ?: CssKeyword.Initial)

@@ -46,6 +46,20 @@ class BackdropFilterCssTest {
         assertEquals(listOf(CssFilterKind.Sepia), child.map { it.kind })
     }
 
+    @Test
+    fun `backdrop滤镜相对长度使用元素与根字号且支持 calc`() {
+        val em = style("html { font-size:24px } .outer { font-size:32px; backdrop-filter:blur(1em) }")
+            .find("div").style.backdropFilters.single()
+        val rem = style("html { font-size:24px } .outer { font-size:32px; -webkit-backdrop-filter:blur(1rem) }")
+            .find("div").style.backdropFilters.single()
+        val calc = style("html { font-size:24px } .outer { font-size:32px; backdrop-filter:blur(calc(1rem + 2px)) }")
+            .find("div").style.backdropFilters.single()
+
+        assertEquals(32f, em.amount)
+        assertEquals(24f, rem.amount)
+        assertEquals(26f, calc.amount)
+    }
+
     private fun style(css: String): StyledElement {
         val box = EpubElement("div", mapOf("class" to "outer"), listOf(
             EpubElement("span", emptyMap(), listOf(EpubText("背景滤镜"))),

@@ -32,6 +32,31 @@ class EpubNavigationTest {
     }
 
     @Test
+    fun doesNotRecoverNavFromUppercaseDeclaredXhtmlMediaType() = withEpubBook(
+        mapOf(
+            "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+            "OPS/book.opf" to """
+                <package version="3.0"><manifest>
+                  <item id="chapter" href="Text/ch.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="nav-pages" href="nav.xhtml" media-type="APPLICATION/XHTML+XML"/>
+                </manifest><spine><itemref idref="chapter"/></spine></package>
+            """.trimIndent(),
+            "OPS/Text/ch.xhtml" to "<html><body>正文</body></html>",
+            "OPS/nav.xhtml" to """
+                <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+                  <nav epub:type="toc"><ol><li><a href="Text/ch.xhtml">冻结 NAV 标题</a></li></ol></nav>
+                </body></html>
+            """.trimIndent(),
+        ).mapValues { (_, text) -> text.encodeToByteArray() },
+    ) { book ->
+        assertEquals(EpubTocSource.Spine, book.tocSource)
+        assertEquals("ch.xhtml", book.toc.single().title)
+        assertEquals(EpubDocumentTarget(0, "OPS/Text/ch.xhtml"), book.toc.single().target)
+        assertNull(book.chapterTitles["OPS/Text/ch.xhtml"])
+        assertNull(book.chapters.single().title)
+    }
+
+    @Test
     fun preservesNavHierarchyAndKeepsSpineOrder() = withNavigationBook(nav = hierarchicalNav, ncx = nestedNcx) { book ->
         assertEquals(EpubTocSource.Nav, book.tocSource)
         assertEquals(listOf(secondPath, navPath, firstPath), book.chapters.map { it.path })

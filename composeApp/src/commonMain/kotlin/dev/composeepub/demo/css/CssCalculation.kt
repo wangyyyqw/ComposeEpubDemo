@@ -61,8 +61,8 @@ internal fun parseCssCalculation(source: String, checkCancellation: () -> Unit =
 private val CALC_NUMBER = Regex("([0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(px|pt|pc|in|cm|mm|em|rem|ex|%)?")
 private val CONTEXT_LENGTH_NUMBER = Regex("-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
 
-/** 背景和变换的冻结调用者以当前字体、16px 根字号及零百分比基准求解 calc。 */
-internal fun resolveCssLengthTokens(source: String, font: Float, checkCancellation: () -> Unit): String = buildString {
+/** 相对长度按调用者上下文求解；calc 百分比基准为零。 */
+internal fun resolveCssLengthTokens(source: String, font: Float, rootFont: Float, checkCancellation: () -> Unit): String = buildString {
     val cursor = CssCursor(source, checkCancellation)
     while (cursor.next != null) {
         checkCancellation()
@@ -75,7 +75,7 @@ internal fun resolveCssLengthTokens(source: String, font: Float, checkCancellati
         val relative = CONTEXT_LENGTH_NUMBER.matchAt(source, cursor.position)
         if (relative != null) {
             repeat(relative.value.length) { cursor.take() }
-            val value = cssMeasure(relative.value.lowercase())?.length(font, 16f)?.value
+            val value = cssMeasure(relative.value.lowercase())?.length(font, rootFont)?.value
             append(value?.let { "${it}px" } ?: relative.value)
             continue
         }
@@ -86,7 +86,7 @@ internal fun resolveCssLengthTokens(source: String, font: Float, checkCancellati
                 identifier.equals("calc", true) && cursor.next == '(' -> {
                     val inner = cursor.group('(', ')')
                     val result = inner?.let { parseCssCalculation("calc(${it.lowercase()})", checkCancellation) }
-                        ?.evaluate(font, 16f, 0f)
+                        ?.evaluate(font, rootFont, 0f)
                     append(result?.let { "${it}px" } ?: "invalid-calc")
                     continue
                 }

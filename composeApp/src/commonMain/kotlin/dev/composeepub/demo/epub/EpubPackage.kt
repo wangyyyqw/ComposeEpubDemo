@@ -430,7 +430,7 @@ private fun readBookMetadata(
         it.localName() == "meta" && it.attr("name").equals("cover", ignoreCase = true)
     }?.attr("content")?.trim()?.takeIf(String::isNotEmpty)
     val epub3Cover = manifest.values.firstNotNullOfOrNull { item ->
-        if (!item.isCover || !item.mediaType.startsWith("image/") || item.href.trim().startsWith("//")) {
+        if (!item.isCover || item.href.trim().startsWith("//")) {
             return@firstNotNullOfOrNull null
         }
         manifestResourcePath(opfPath, item, aliases)
@@ -439,7 +439,7 @@ private fun readBookMetadata(
     val epub2Cover = coverReference?.let { reference ->
         val byId = manifest[reference]?.let { item ->
             manifestResourcePath(opfPath, item, aliases)
-                ?.takeIf { item.mediaType.startsWith("image/") && !item.href.trim().startsWith("//") }
+                ?.takeIf { !item.href.trim().startsWith("//") }
                 ?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
         }
         byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }
@@ -526,7 +526,8 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
             declaredMediaType = declaredMediaType,
             fallbackId = item.attr("fallback").trim(),
             isNavigation = hasNavigationProperty ||
-                (id.contains("nav", ignoreCase = true) && mediaType.contains("xhtml")),
+                (id.contains("nav", ignoreCase = true) &&
+                    declaredMediaType.ifEmpty { mediaType }.contains("xhtml")),
             hasNavigationProperty = hasNavigationProperty,
             isCover = item.hasToken("properties", "cover-image"),
         ))

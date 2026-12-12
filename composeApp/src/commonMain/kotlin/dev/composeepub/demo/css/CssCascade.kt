@@ -85,12 +85,12 @@ internal class CssCascade {
         }
     }
 
-    fun resolveLengthContext(font: Float, checkCancellation: () -> Unit) {
+    fun resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit) {
         for (candidates in listOf(winners, uaWinners)) {
             for ((index, candidate) in candidates.withIndex()) {
                 checkCancellation()
                 if (candidate?.declaration?.value !is CssContextualValue) continue
-                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveLengthContext(font, checkCancellation))
+                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveLengthContext(font, rootFont, checkCancellation))
             }
         }
     }
@@ -169,7 +169,7 @@ internal class CssStyleComputer(
     private val textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed)
     private val axes = CssAxes(direction, writingMode)
 
-    init { cascade.resolveLengthContext(fontSize, checkCancellation) }
+    init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
 
     fun compute(hasParent: Boolean = true): ComputedCss {
         val color = color()

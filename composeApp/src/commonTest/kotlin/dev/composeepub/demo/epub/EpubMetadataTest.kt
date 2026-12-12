@@ -5,6 +5,13 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
+private val explicitCoverPng = pngBytes(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082",
+)
+private val fallbackSpinePng = pngBytes(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c6360f8cf0000020201007b0981780000000049454e44ae426082",
+)
+
 class EpubMetadataTest {
     @Test
     fun readsCreatorsAndEpub3CoverFromManifestProperties() = withEpubBook(metadataEntries(
@@ -14,6 +21,35 @@ class EpubMetadataTest {
         assertEquals("甲 & 乙、丙", book.author)
         assertEquals("OPS/Images/cover.png", book.coverPath)
         assertContentEquals(byteArrayOf(1, 2, 3), book.readResource(book.coverPath!!))
+    }
+
+    @Test
+    fun epub3CoverImageWithOctetStreamTypeTakesPrecedenceOverSpineImage() = withEpubBook(metadataEntries(
+        "",
+        "<item id='cover' href='Images/explicit.png' media-type='application/octet-stream' properties='cover-image'/>",
+        chapter = "<html><body><img src='Images/fallback.png'/></body></html>",
+        extraEntries = mapOf(
+            "OPS/Images/explicit.png" to explicitCoverPng,
+            "OPS/Images/fallback.png" to fallbackSpinePng,
+        ),
+    )) { book ->
+        assertEquals("OPS/Images/explicit.png", book.coverPath)
+        assertContentEquals(explicitCoverPng, book.readResource(book.coverPath!!))
+    }
+
+    @Test
+    fun epub2CoverIdWithOctetStreamTypeTakesPrecedenceOverSpineImage() = withEpubBook(metadataEntries(
+        "<meta name='cover' content='legacy'/>",
+        "",
+        chapter = "<html><body><img src='Images/fallback.png'/></body></html>",
+        extraManifest = "<item id='legacy' href='Images/explicit.png' media-type='application/octet-stream'/>",
+        extraEntries = mapOf(
+            "OPS/Images/explicit.png" to explicitCoverPng,
+            "OPS/Images/fallback.png" to fallbackSpinePng,
+        ),
+    )) { book ->
+        assertEquals("OPS/Images/explicit.png", book.coverPath)
+        assertContentEquals(explicitCoverPng, book.readResource(book.coverPath!!))
     }
 
     @Test
@@ -92,3 +128,6 @@ class EpubMetadataTest {
         putAll(extraEntries)
     }
 }
+
+private fun pngBytes(hex: String): ByteArray =
+    hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
