@@ -1,5 +1,9 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -11,4 +15,6 @@ internal data class NaturalFontExtents(val ascent: Float, val descent: Float)
 internal expect fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents?
 
 /** 仅当实际字体和线位可确认时替换原生下划线，其他情况仍由段落绘制。 */
-internal expect fun platformUnderline(layout: TextLayoutResult, text: AnnotatedString): ReaderUnderline?
+internal expect fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline>
+
+internal expect fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode)

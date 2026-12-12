@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.LayoutDirection
 internal class ReaderPagePaint(
     val palette: ReaderPaintPalette,
     private val layouts: Map<TextLayoutResult, TextLayoutResult>,
-    val underlines: Map<TextLayoutResult, ReaderUnderline> = emptyMap(),
+    val underlines: Map<TextLayoutResult, List<ReaderUnderline>> = emptyMap(),
 ) {
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
@@ -50,15 +50,15 @@ private fun pageLayouts(page: ReaderPage) = buildList {
 internal fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
     val originals = pageLayouts(page)
     val measurers = mutableMapOf<ReaderTextMeasurerKey, TextMeasurer>()
-    val underlines = mutableMapOf<TextLayoutResult, ReaderUnderline>()
+    val underlines = mutableMapOf<TextLayoutResult, List<ReaderUnderline>>()
     val layouts = originals.associate { (original, preserveExplicit) ->
         val input = original.layoutInput
         val colored = input.text.paintText(palette, preserveExplicit)
-        val stroke = platformUnderline(original, colored)
-        val text = if (stroke == null || page.textSlices.none { it.layout === original }) colored else {
-            underlines[original] = stroke
+        val strokes = platformUnderlines(original, colored)
+        val text = if (strokes.isEmpty() || page.textSlices.none { it.layout === original }) colored else {
+            underlines[original] = strokes
             AnnotatedString.Builder(colored).apply {
-                addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, colored.length)
+                for (stroke in strokes) addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, stroke.end)
             }.toAnnotatedString()
         }
         original to if (text == input.text) original else {
@@ -99,4 +99,4 @@ private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExpli
     return builder.toAnnotatedString()
 }
 
-internal data class ReaderUnderline(val start: Int, val rect: Rect, val color: Color)
+internal data class ReaderUnderline(val start: Int, val end: Int, val rect: Rect, val color: Color)

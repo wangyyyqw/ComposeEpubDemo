@@ -547,8 +547,11 @@ private fun DrawScope.drawReaderTextSlice(
     }
     fun drawSlice() {
         drawText(layout, topLeft = origin, blendMode = inkBlend)
-        paint?.underlines?.get(slice.layout)?.let {
-            drawRect(it.color, origin + it.rect.topLeft, it.rect.size, blendMode = inkBlend)
+        paint?.underlines?.get(slice.layout)?.forEach {
+            val rect = it.rect.translate(origin)
+            if ((!clipToSlice && !clipBandOnly) || (rect.top < slice.bottom && rect.bottom > slice.top)) {
+                drawReaderDecoration(rect, it.color, inkBlend)
+            }
         }
     }
     if (clipToSlice || clipBandOnly) {

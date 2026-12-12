@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -65,7 +66,7 @@ class ReaderPagePaintSpanOrderTest {
                 val paint = prepareReaderPagePaint(first, white)
                 val slice = first.textSlices.single { "[03]" in it.layout.layoutInput.text.text }
                 val line = first.lines.single { it.textLayout === slice.layout }
-                val marker = assertNotNull(paint.underlines[slice.layout])
+                val marker = assertNotNull(paint.underlines[slice.layout]).single()
                 val rect = marker.rect.translate(slice.origin + Offset(0f, slice.paintShiftY))
                 // 样书宋体下划线距基线为八分之一 em。正文行高 28.8 取整后有 0.2 的绘制补偿。
                 assertEquals(line.baseline + .2f + 18f * .83f / 8f, rect.center.y, .001f)
@@ -96,8 +97,13 @@ class ReaderPagePaintSpanOrderTest {
                 val paint = prepareReaderPagePaint(page, palette)
                 val expected = raster(page, paint) {
                     val blend = if (palette == white) BlendMode.SrcAtop else BlendMode.SrcOver
-                    drawText(paint.layoutFor(slice.layout), topLeft = slice.origin + Offset(0f, slice.paintShiftY),
-                        blendMode = blend)
+                    val origin = slice.origin + Offset(0f, slice.paintShiftY)
+                    val glyphs = paint.layoutFor(slice.layout)
+                    drawText(glyphs, topLeft = origin, blendMode = blend)
+                    // 本用例的 32px 宋体，线中心距基线 4px，厚度 1.6px。
+                    val y = slice.layout.firstBaseline + 4f
+                    val rect = Rect(0f, y - .8f, slice.layout.getLineRight(0), y + .8f)
+                    drawReaderDecoration(rect.translate(origin), Color(0xFF8B3F27), blend)
                 }
                 val actual = raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
                 val w = expected.width

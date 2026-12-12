@@ -12,6 +12,10 @@ import android.text.TextPaint
 import android.text.TextShaper
 import androidx.compose.ui.text.EmojiSupportMatch
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -128,4 +132,8 @@ private fun shapeNaturalFontExtents(text: String, direction: TextDirectionHeuris
     return if (shaped) NaturalFontExtents(ascent, descent) else null
 }
 
-internal actual fun platformUnderline(layout: TextLayoutResult, text: AnnotatedString): ReaderUnderline? = null
+internal actual fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline> = emptyList()
+
+internal actual fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode) {
+    drawRect(color, rect.topLeft, rect.size, blendMode = blend)
+}
