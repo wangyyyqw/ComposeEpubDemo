@@ -817,6 +817,7 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) 
         bounds,
     )
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        if (drawFilteredImage(bitmap, destination)) return@clipRect
         withTransform({
             translate(destination.left, destination.top)
             scale(destination.width / bitmap.width, destination.height / bitmap.height, pivot = Offset.Zero)
@@ -843,3 +844,5 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
         drawImage(bitmap)
     }
 }
+
+internal expect fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect): Boolean

@@ -68,3 +68,45 @@ private fun Rect.sampleBounds(m: FloatArray): Rect? {
     )
     return bounds.takeUnless { it.left % 1f == 0f && it.top % 1f == 0f && it.right % 1f == 0f && it.bottom % 1f == 0f }
 }
+
+// 显式按像素中心双线性插值，避免 CPU 纹理过滤对插值权重的中间量化。
+internal actual fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect): Boolean {
+    val m = drawContext.canvas.nativeCanvas.localToDeviceAsMatrix33.mat
+    if (m[1] != 0f || m[3] != 0f || m[6] != 0f || m[7] != 0f || m[0] <= 0f || m[4] <= 0f) return false
+    // 大幅缩小时继续使用带 mipmap 的原生过滤。
+    if (rect.width * m[0] < bitmap.width / 2f || rect.height * m[4] < bitmap.height / 2f) return false
+    RuntimeShaderBuilder(filteredImage).use { builder ->
+        builder.uniform("target", rect.left, rect.top)
+        builder.uniform("ratio", bitmap.width.toFloat(), bitmap.height.toFloat())
+        builder.uniform("size", rect.width, rect.height)
+        bitmap.asSkiaBitmap().makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.DEFAULT, null).use { texture ->
+            builder.child("texture", texture)
+            builder.makeShader().use { shader ->
+                Paint().use { paint ->
+                    paint.shader = shader
+                    drawContext.canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeLTRB(rect.left, rect.top, rect.right, rect.bottom), paint)
+                }
+            }
+        }
+    }
+    return true
+}
+
+private val filteredImage by lazy {
+    RuntimeEffect.makeForShader("""
+        uniform shader texture;
+        uniform float2 target;
+        uniform float2 ratio;
+        uniform float2 size;
+        half4 main(float2 p) {
+            float2 uv = ((p - target) / size) * ratio - 0.5;
+            float2 base = floor(uv) + 0.5;
+            float2 f = fract(uv);
+            float4 a = texture.eval(base);
+            float4 b = texture.eval(base + float2(1, 0));
+            float4 c = texture.eval(base + float2(0, 1));
+            float4 d = texture.eval(base + float2(1, 1));
+            return half4(mix(mix(a, b, f.x), mix(c, d, f.x), f.y));
+        }
+    """.trimIndent())
+}

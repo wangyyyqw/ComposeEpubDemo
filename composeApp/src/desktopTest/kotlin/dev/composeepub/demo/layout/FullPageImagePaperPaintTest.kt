@@ -108,7 +108,7 @@ class FullPageImagePaperPaintTest {
                 assertEquals(ReaderFullPageImagePaint(spec.contain, spec.alignment), image.fullPagePaint)
                 val before = image.copy()
                 val actual = paint(page, IntSize(110, 100), 1f, Offset(7f, 13f))
-                assertPixelsEqual(reference(page, IntSize(110, 100), spec), actual)
+                assertImageGeometry(reference(page, IntSize(110, 100), spec), actual)
                 assertEquals(before, page.images.single())
                 val chapter = book.loadChapter(0)
                 assertEquals(image.cfi, page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
@@ -197,7 +197,7 @@ class FullPageImagePaperPaintTest {
             assertEquals(original.firstCfi to original.endCfi, content.firstCfi to content.endCfi)
             assertEquals(original.images.single().fullPagePaint, content.images.single().fullPagePaint)
             val size = IntSize(content.viewportWidth, content.viewportHeight)
-            assertPixelsEqual(reference(content, size, FitSpec(contain = true)), paint(content, size, 1f, Offset.Zero))
+            assertImageGeometry(reference(content, size, FitSpec(contain = true)), paint(content, size, 1f, Offset.Zero))
         }
     }
 
@@ -314,6 +314,19 @@ class FullPageImagePaperPaintTest {
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
             }
         }
+
+    // Skia 参考图继续验证纸面 fit、对齐和裁剪。插值颜色由 FilteredImagePaintTest 独立验证。
+    private fun assertImageGeometry(expected: BufferedImage, actual: BufferedImage) {
+        assertEquals(expected.width to expected.height, actual.width to actual.height)
+        val interiors = setOf(0xFFD02030.toInt(), 0xFF287B4A.toInt(), 0xFF246FA3.toInt())
+        for (y in 0 until expected.height) for (x in 0 until expected.width) {
+            val before = expected.getRGB(x, y)
+            val after = actual.getRGB(x, y)
+            assertEquals(before ushr 24, after ushr 24, "透明度($x,$y)")
+            assertEquals(before == white, after == white, "纸面覆盖($x,$y)")
+            if (before in interiors) assertEquals(before, after, "色带内部($x,$y)")
+        }
+    }
 
     private fun assertPixelsEqual(expected: BufferedImage, actual: BufferedImage) {
         assertEquals(expected.width to expected.height, actual.width to actual.height)
