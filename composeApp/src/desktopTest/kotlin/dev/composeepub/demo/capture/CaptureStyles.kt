@@ -142,8 +142,10 @@ internal class CaptureStyles(
                 "style" to style(source, span, painted.layoutInput.style.fontSize.cssPx(), families,
                     line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
             val previous = result.lastOrNull()
-            // 同一节点内合并绘制细分，相邻注音等独立行内节点保留各自边界。
-            if (previous != null && previousSource === source && previous["style"] == record["style"] &&
+            // 竖排重分列后不再携带原注音。相同样式只按当前列实际保留的注音基文划界。
+            val boundary = if (line.verticalGlyphs.isEmpty()) previousSource !== source
+                else line.verticalRubies.any { it.baseStart == start || it.baseEnd == start }
+            if (previous != null && !boundary && previous["style"] == record["style"] &&
                 previous["baselineShift"] == baseline &&
                 (previous["displayRange"] as List<*>)[1] == start - line.layoutStart
             ) {

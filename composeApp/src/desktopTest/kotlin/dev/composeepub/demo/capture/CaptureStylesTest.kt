@@ -33,6 +33,20 @@ import org.jetbrains.skia.Surface
 
 class CaptureStylesTest {
     @Test
+    fun `相邻竖排注音只在当前列保留注音时拆分同样式区间`() {
+        val pair = "<ruby>山<rt>a</rt></ruby><ruby>川<rt>b</rt></ruby>"
+        for (tail in listOf("", "海".repeat(30))) {
+            render("<p>$pair$tail</p>", "body{writing-mode:vertical-rl;margin:0 8px} p{font-size:18px}", "山川$tail") { data, pages ->
+                val line = pages.first().lines.first()
+                val runs = data.records("pages").first().records("lines").first().records("runs")
+                assertEquals(if (tail.isEmpty()) 2 else 0, line.verticalRubies.size)
+                assertEquals(listOf(0, if (tail.isEmpty()) 1 else 2), runs.first()["displayRange"])
+                assertEquals(listOf(0f, 0f, 0f, 0f), (runs.first()["style"] as Map<*, *>)["margin"])
+            }
+        }
+    }
+
+    @Test
     fun `容器按内容框替换祖先投影且嵌套行内文字保留自己的盒`() {
         render("<div><p>A<span>B</span>C</p></div>",
             "body{margin:0 10px} div{margin-left:5px;width:calc(100% - 30px);padding:2px;border:1px solid}" +
