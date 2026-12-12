@@ -23,7 +23,7 @@ internal enum class FullPageImageDecisionMode { FixedLayout, ExplicitOpfFlag, Au
 
 internal enum class FullPageImageAlignment { Center, Left, Right }
 
-private data class FullPageImageAnalysis(
+internal data class FullPageImageAnalysis(
     val imageCount: Int,
     val image: StyledElement?,
     val imageSource: String?,
@@ -102,7 +102,7 @@ internal fun decideFullPageImage(
     return FullPageImageDecision(image, contain, alignment, mode)
 }
 
-private fun analyzeFullPageImageTree(
+internal fun analyzeFullPageImageTree(
     root: StyledElement,
     rendered: Boolean,
     viewportWidth: Float,

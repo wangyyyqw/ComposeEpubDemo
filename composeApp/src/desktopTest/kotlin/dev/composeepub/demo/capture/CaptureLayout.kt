@@ -17,14 +17,16 @@ import dev.composeepub.demo.layout.translated
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.verticalPositionRect
 import java.util.Locale
+import okio.ByteString.Companion.encodeUtf8
 
 internal fun captureChapter(chapter: EpubChapter, pages: List<ReaderPage>, paint: (ReaderPage, String) -> Unit): CaptureJson =
-    captureChapter(chapter, pages, null, paint)
+    captureChapter(chapter, pages, null, paint = paint)
 
 internal fun captureChapter(
     chapter: EpubChapter,
     pages: List<ReaderPage>,
     styles: CaptureStyles?,
+    layoutWarnings: List<String> = emptyList(),
     paint: (ReaderPage, String) -> Unit,
 ): CaptureJson {
     val cfi = ChapterCfiIndex(chapter)
@@ -42,14 +44,14 @@ internal fun captureChapter(
         "utf16Length" to original.length,
         "pageCount" to pages.size,
         "pages" to records,
-        "warnings" to pages.flatMap { it.imageWarnings() }.distinct(),
+        "warnings" to layoutWarnings,
         "unsupportedStyleFields" to observed.limitations,
     )
 }
 
 private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex,
     styles: CaptureStyles): CaptureJson {
-    val images = page.images.groupBy { it.resourcePath }
+    val images = page.captureImages().mapKeys { it.key.resourceRef() }
     val lines = capturePaintedLines(page)
     val painted = prepareReaderPagePaint(page, capturePalette)
     return mapOf(
@@ -59,10 +61,8 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
         "sourceRange" to listOf(page.firstOffset, page.endOffset),
         "lines" to lines.map { captureLine(it, styles, painted) },
         "objects" to captureObjects(page, lines, cfi, styles, painted),
-        "images" to images.map { (path, placements) ->
-            mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
-        },
-        "warnings" to page.imageWarnings(),
+        "images" to images.map { (path, decoded) -> mapOf("ref" to path, "decoded" to decoded) },
+        "warnings" to images.filterValues { !it }.keys.map { "W_CAPTURE_IMAGE_UNAVAILABLE: ${it ?: "无有效资源路径"}" },
         "png" to png,
     )
 }
@@ -93,7 +93,7 @@ private fun captureObjects(
     }
     for (image in page.images) {
         inline(image.domPath, image.paintOrder, mapOf("kind" to "image", "cfi" to image.cfi,
-            "anchorOffset" to image.anchorOffset, "ref" to image.resourcePath, "rect" to image.rect.values()))
+            "anchorOffset" to image.anchorOffset, "ref" to image.resourcePath.resourceRef(), "rect" to image.rect.values()))
     }
     for (ruby in page.rubies) {
         val line = page.lines[ruby.lineIndex]
@@ -123,10 +123,16 @@ internal fun capturePaintedLines(page: ReaderPage): List<ReaderLine> {
     return lines.sortedBy { it.paintOrder }
 }
 
-private fun ReaderPage.imageWarnings(): List<String> =
-    images.groupBy { it.resourcePath }.mapNotNull { (path, placements) ->
-        if (placements.none { it.bitmap != null }) "W_CAPTURE_IMAGE_UNAVAILABLE: ${path ?: "无有效资源路径"}" else null
-    }
+/** 内嵌资源按冻结采集格式记录原始 URL 摘要，避免把整段图片载荷写入警告。 */
+private fun String?.resourceRef(): String? =
+    if (this != null && startsWith("data:")) "data:sha256:${encodeUtf8().sha256().hex()}" else this
+
+/** 背景与正文复用同一资源时只记录一次，保留实际解码状态。 */
+private fun ReaderPage.captureImages(): Map<String?, Boolean> = buildMap {
+    authorPageBackgroundImage?.resourcePath?.let { put(it, true) }
+    for (background in backgrounds) background.image?.resourcePath?.let { put(it, true) }
+    for (image in images) put(image.resourcePath, image.bitmap != null || get(image.resourcePath) == true)
+}
 
 private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex,
     styles: CaptureStyles, painted: ReaderPagePaint): CaptureJson {

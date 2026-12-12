@@ -39,6 +39,8 @@ class EpubBook private constructor(
     val progressIndex: BookProgressIndex = publication.progressIndex
     /** 按 manifest 图片／字体项统计的资源恢复次数；同一嗅探别名的缓存复用只计一次。 */
     val resourceRepairCount: Int = publication.resourceRepairCount
+    /** 清单中经路径恢复与内容嗅探后仍找不到的图片和字体，解码失败不计为缺失。 */
+    internal val missingResourceCount: Int = publication.missingResourceCount
 
     /** 只按真实 spine 包路径匹配 [chapters] 下标；正文端点由目标章分页后验证。此方法不读取章节。 */
     fun chapterIndexForCfi(cfi: String): Int? = spine.indexOfFirst { item ->

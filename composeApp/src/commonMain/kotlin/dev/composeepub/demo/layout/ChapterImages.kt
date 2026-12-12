@@ -86,9 +86,19 @@ internal class ChapterImages(
         return load(path)
     }
 
+    fun backgroundImage(style: CssStyle): ReaderBackgroundImage? =
+        backgroundImage(style, style.backgroundImageUrl?.let(::resourcePath))
+
     /** 冻结页级背景在 CSS 恢复后仍以章节路径再解析一次。 */
-    fun pageBackground(url: String): ImageBitmap? =
-        resolveEpubImageForDisplay(chapterPath, url, resourcePaths)?.key?.let(::load)
+    fun pageBackgroundImage(style: CssStyle): ReaderBackgroundImage? {
+        val url = style.backgroundImageUrl ?: return null
+        return backgroundImage(style, resolveEpubImageForDisplay(chapterPath, url, resourcePaths)?.key)
+    }
+
+    private fun backgroundImage(style: CssStyle, path: String?): ReaderBackgroundImage? {
+        val bitmap = path?.let(::load) ?: return null
+        return ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition, path)
+    }
 
     fun resourcePath(url: String): String? =
         resolveEpubImageForDisplay(if (resourcePaths == null) chapterPath else "", url, resourcePaths)?.key

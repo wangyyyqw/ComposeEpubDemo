@@ -194,10 +194,7 @@ internal fun paginateChapterWithImageMetadata(
     } else styledRoot
     val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
-        ?.let { style ->
-            val bitmap = style.backgroundImageUrl?.let(images::pageBackground) ?: return@let null
-            ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition)
-        }
+        ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
@@ -958,12 +955,6 @@ private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit
         }
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
-}
-
-private fun ChapterImages.backgroundImage(style: CssStyle): ReaderBackgroundImage? {
-    val url = style.backgroundImageUrl ?: return null
-    val bitmap = background(url) ?: return null
-    return ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition)
 }
 
 private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {

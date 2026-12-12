@@ -36,6 +36,7 @@ internal data class ReaderBackgroundImage(
     val repeat: CssBackgroundRepeat,
     val size: CssBackgroundSize,
     val position: CssBackgroundPosition,
+    val resourcePath: String? = null,
 )
 
 internal data class ReaderBackgroundGradient(

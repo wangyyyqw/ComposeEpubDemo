@@ -41,6 +41,7 @@ internal class EpubPackage(
     val resourceRepairCount: Int = 0,
     val opfPath: String? = null,
     val language: String = "",
+    val missingResourceCount: Int = 0,
 )
 
 private class ManifestItem(
@@ -193,10 +194,11 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     return EpubPackage(bookMetadata.title, spine, navigation, targets,
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
-        resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty())
+        resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
+        missingResourceCount = resourceRepairs.missing)
 }
 
-private data class ManifestResourceRepairs(val aliases: Map<String, String>, val count: Int)
+private data class ManifestResourceRepairs(val aliases: Map<String, String>, val count: Int, val missing: Int)
 private data class ManifestSniffIndex(
     val entries: List<String>,
     val exactPaths: EpubResourcePaths,
@@ -211,7 +213,7 @@ private fun sniffManifestResourceAliases(
     archiveEntryNames: List<String>,
 ): ManifestResourceRepairs {
     val index = readManifestSniffIndex(zip, opfPath, manifest, archiveEntryNames)
-        ?: return ManifestResourceRepairs(emptyMap(), 0)
+        ?: return ManifestResourceRepairs(emptyMap(), 0, 0)
     return countManifestResourceRepairs(opfPath, manifest, index)
 }
 
@@ -248,6 +250,7 @@ private fun countManifestResourceRepairs(
     val aliases = mutableMapOf<String, String>()
     val paths = EpubResourcePaths(index.entries, aliases)
     var repairCount = 0
+    var missing = 0
     for (item in manifest.values) {
         val expected = classifySniffType(item.mediaType) ?: continue
         val keys = epubResourceRepairKeys(opfPath, item.href)
@@ -256,12 +259,15 @@ private fun countManifestResourceRepairs(
             if (exactKeys.none(index.exactPaths::containsExact) && keys.none(aliases::containsKey)) repairCount++
             continue
         }
-        val request = index.requests[keys to expected] ?: continue
-        val selected = index.sniffed.singleStemMatch(request) ?: continue
+        val selected = index.requests[keys to expected]?.let { index.sniffed.singleStemMatch(it) }
+        if (selected == null) {
+            missing++
+            continue
+        }
         keys.forEach { aliases[it] = selected }
         repairCount++
     }
-    return ManifestResourceRepairs(aliases.toMap(), repairCount)
+    return ManifestResourceRepairs(aliases.toMap(), repairCount, missing)
 }
 
 private data class SniffRequest(val expected: String, val keys: Set<String>)

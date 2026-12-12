@@ -434,15 +434,15 @@ private fun assertLiteralDecorationPages(
     val images = ChapterImages(chapter.path, 250f, prepared.bitmaps::get, resourcePaths = chapter.resourcePaths)
     assertEquals(actual, images.resourcePath(actual))
     assertSame(bitmap, images.background(actual))
-    assertSame(pageBitmap, images.pageBackground(actual))
     val pages = paginateChapterWithImageMetadata(chapter, styled.root, 180, 250,
         bodyMeasurer(), checkCancellation = {}, imageMetadataFor = prepared.metadata::get,
         fullscreenVariant = prepared.fullscreenVariant, imageFor = prepared.bitmaps::get)
     assertEquals(actual, pages.flatMap { it.images }.single().resourcePath)
     assertTrue(pages.all { it.authorPageBackgroundImage?.bitmap === pageBitmap })
+    assertTrue(pages.all { it.authorPageBackgroundImage?.resourcePath == pageKey })
     val backgrounds = pages.flatMap { it.backgrounds }.mapNotNull { it.image }
     assertTrue(backgrounds.isNotEmpty())
-    assertTrue(backgrounds.all { it.bitmap === bitmap })
+    assertTrue(backgrounds.all { it.bitmap === bitmap && it.resourcePath == actual })
     val borders = pages.flatMap { it.borders }.mapNotNull { it.borderImage }
     assertTrue(borders.isNotEmpty())
     assertTrue(borders.all { it.spec.url == actual && it.bitmap === bitmap })

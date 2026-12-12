@@ -23,13 +23,16 @@ import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.EpubTocEntry
+import dev.composeepub.demo.epub.EpubTocSource
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.analyzeFullPageImageTree
 import dev.composeepub.demo.layout.applyProseLineFillEligibility
 import dev.composeepub.demo.layout.applyProseSpacingDefaults
 import dev.composeepub.demo.layout.prepareReaderPagePaint
@@ -48,6 +51,8 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -246,10 +251,29 @@ private fun captureChapters(
             fontFamilyFor = resolve)
         val styles = CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver, viewport.width,
             fonts.embeddedNames(book.opfPath, styled, index))
-        captureChapter(chapter, pages, styles) { page, name ->
+        val warnings = chapter.captureLayoutWarnings(projected, viewport.width)
+        captureChapter(chapter, pages, styles, warnings) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
     }
+}
+
+/** 章节只记录固定版布局降级，图片解码诊断由实际绘制页持有。 */
+internal fun EpubChapter.captureLayoutWarnings(styled: StyledChapter, width: Int): List<String> {
+    val layout = layoutExtension.layout
+    if (layout == EpubLayoutType.Reflow) return emptyList()
+    if (layout == EpubLayoutType.VerticalComic) return listOf(
+        "E_DUOKAN_VERTICAL_COMIC_UNSUPPORTED: vertical-comic 暂不支持连续纵向画布，已回退到普通可读路径",
+    )
+    val analysis = analyzeFullPageImageTree(styled.root, rendered = true, viewportWidth = width.toFloat())
+    val source = analysis.imageSource
+    val single = analysis.imageCount == 1 && !source.isNullOrEmpty()
+    if (single && resourcePaths != null && resourcePaths.resolve(path, source) == null) {
+        return listOf("E_DUOKAN_IMAGE_MISSING: ${layout.token} 单图资源不可用：$source")
+    }
+    if (single && !analysis.hasText) return emptyList()
+    return listOf("E_DUOKAN_FIXED_LAYOUT_UNSUPPORTED: ${layout.token} 章节不是单图无正文页" +
+        "（图片 ${analysis.imageCount}，正文 ${analysis.hasText}），已回退")
 }
 
 private fun bookLayout(
@@ -259,7 +283,6 @@ private fun bookLayout(
     fonts: CaptureFonts,
     chapters: List<CaptureJson>,
 ): CaptureJson {
-    val spineIndexes = chapters.map { it.getValue("index") as Int }
     return mapOf(
         "schemaVersion" to 1,
         "sourceCoordinates" to "chapter-anchor-utf16",
@@ -277,17 +300,36 @@ private fun bookLayout(
         ),
         "input" to mapOf("name" to input.name, "sha256" to input.sha256()),
         "config" to captureConfig(viewport, fonts.records),
-        "book" to mapOf(
+        "book" to book.captureBookReport(input, chapters.map { it.getValue("index") as Int }),
+        // 保留阅读器额外提供的书名和章节引用，不与冻结导入报告混用。
+        "bookMetadata" to mapOf(
             "title" to book.title,
-            "opfPath" to book.opfPath,
-            "language" to book.language,
-            "spineCount" to book.chapters.size,
-            "tocSource" to book.tocSource.name.lowercase(Locale.ROOT),
-            "toc" to book.toc.map { tocEntry(it, spineIndexes) },
             "chapterRefs" to book.chapters.map { chapter -> mapOf("path" to chapter.path, "title" to chapter.title) },
         ),
         "chapters" to chapters,
     )
+}
+
+internal fun EpubBook.captureBookReport(input: File, spineIndexes: List<Int>): CaptureJson = mapOf(
+    "opfPath" to opfPath,
+    "language" to language,
+    "spineCount" to chapters.size,
+    "tocSource" to tocSource.name.lowercase(Locale.ROOT),
+    "toc" to toc.map { tocEntry(it, spineIndexes) },
+    "warnings" to captureImportWarnings(input),
+)
+
+/** 依冻结导入顺序读取归档、目录、布局扩展与清单诊断。只访问 ZIP 目录，不解码资源。 */
+private fun EpubBook.captureImportWarnings(input: File): List<String> = buildList {
+    ZipFile(input).use { zip ->
+        val first = zip.entries().nextElement().name
+        if (first != "mimetype") add("mimetype 不是第一个条目（实际：$first），不符合 OCF")
+        if (zip.getEntry("mimetype")?.method == ZipEntry.DEFLATED) add("mimetype 被压缩（deflate），不符合 OCF")
+    }
+    if (tocSource == EpubTocSource.Spine) add("未找到可用目录，使用 spine 兜底")
+    addAll(layoutExtension.warnings)
+    if (missingResourceCount > 0) add("E_RESOURCE_MISSING: $missingResourceCount 个图片/字体资源缺失")
+    if (resourceRepairCount > 0) add("E_RESOURCE_REPAIRED: 已自动修复 $resourceRepairCount 处引用")
 }
 
 private fun tocEntry(entry: EpubTocEntry, spineIndexes: List<Int>): CaptureJson = mapOf(
