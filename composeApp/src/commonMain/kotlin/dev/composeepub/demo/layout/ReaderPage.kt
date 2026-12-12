@@ -29,6 +29,7 @@ import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssTransform
+import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssWritingMode
 import kotlin.math.floor
 
@@ -210,6 +211,14 @@ internal data class ReaderLineTail(val layout: TextLayoutResult, val advance: Fl
 /** 同一拆列片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
 internal data class ReaderVerticalFragment(val firstOffset: Int, val endOffset: Int, val clip: Rect)
 
+/** 竖排手绘装饰保留原CSS三条线、作者色及块级主题覆盖来源。 */
+internal data class ReaderVerticalDecoration(
+    val lines: Set<CssTextDecorationLine>,
+    val color: UInt?,
+    val rootPaint: ReaderPaintStyle,
+    val runColor: UInt,
+)
+
 /** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
 data class ReaderVerticalGlyph internal constructor(
     val layoutStart: Int,
@@ -220,10 +229,12 @@ data class ReaderVerticalGlyph internal constructor(
     val rotationDegrees: Float,
     val scale: Float = 1f,
     val combined: Boolean = false,
+    /** 保留既有Compose装饰投影供页面观测；竖排绘制只消费decorationSource。 */
     val decoration: TextDecoration? = null,
     internal val emphasis: ReaderTextEmphasis? = null,
     /** 纵向装饰取原CSS字号；无装饰的注音和尾字不消费此值。 */
     internal val decorationFontSize: Float = 0f,
+    internal val decorationSource: ReaderVerticalDecoration? = null,
 )
 
 /** 注音范围属于宿主段落；[glyphs] 的 UTF-16 位置只属于注音串，不构造正文来源。 */
@@ -479,7 +490,8 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
             )
             is ReaderPaintStep.Line -> {
                 step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
-                drawReaderLineDecorations(step.line, paint, step.line.paintGroupId !in transformedGroups)
+                drawReaderLineDecorations(step.line, paint, step.line.paintGroupId !in transformedGroups,
+                    page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
             }
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
             is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
@@ -540,7 +552,9 @@ private fun DrawScope.drawReaderTextSlice(
     }
 }
 
-private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderPagePaint?, clipVertical: Boolean) {
+private fun DrawScope.drawReaderLineDecorations(
+    line: ReaderLine, paint: ReaderPagePaint?, clipVertical: Boolean, preserveExplicit: Boolean,
+) {
     val clip = line.verticalFragment?.clip.takeIf { clipVertical }
     val content: DrawScope.() -> Unit = {
         drawReaderTextEmphasis(listOf(line), paint)
@@ -548,8 +562,8 @@ private fun DrawScope.drawReaderLineDecorations(line: ReaderLine, paint: ReaderP
             drawText(paint?.layoutFor(tail.layout) ?: tail.layout,
                 topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top))
         }
-        for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint)
-        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint)
+        for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
+        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
     }
     if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom) { content() }
 }
@@ -709,26 +723,39 @@ private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPa
     }
 }
 
-private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderVerticalGlyph(
+    glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?, preserveExplicit: Boolean,
+) {
     val layout = paint?.layoutFor(glyph.layout) ?: glyph.layout
+    drawReaderVerticalDecoration(glyph, paint?.palette, preserveExplicit)
     withTransform({
         translate(glyph.origin.x, glyph.origin.y)
         rotate(glyph.rotationDegrees, pivot = Offset.Zero)
         scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
     }) { drawText(layout, topLeft = Offset.Zero) }
     if (glyph.emphasis != null) drawReaderVerticalEmphasis(glyph, paint)
-    val decoration = glyph.decoration ?: return
+}
+
+private fun DrawScope.drawReaderVerticalDecoration(
+    glyph: ReaderVerticalGlyph, palette: ReaderPaintPalette?, preserveExplicit: Boolean,
+) {
+    val source = glyph.decorationSource ?: return
+    val lines = source.lines
     val rect = glyph.rect
-    val color = layout.layoutInput.text.spanStyles.lastOrNull {
-        it.start == 0 && it.end > 0 && it.item.color != Color.Unspecified
-    }?.item?.color ?: layout.layoutInput.style.color
+    if (rect.height <= 0f) return
+    val color = source.color?.let { Color(it.toInt()) }
+        ?: palette?.textColorOverride(source.rootPaint, preserveExplicit) ?: Color(source.runColor.toInt())
     val stroke = maxOf(1f, floor(glyph.decorationFontSize / 10f))
-    if (decoration.contains(TextDecoration.Underline)) {
+    if (CssTextDecorationLine.Underline in lines) {
         val x = rect.left + rect.width * .13f
         drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
     }
-    if (decoration.contains(TextDecoration.LineThrough)) {
+    if (CssTextDecorationLine.LineThrough in lines) {
         drawLine(color, Offset(rect.center.x, rect.top), Offset(rect.center.x, rect.bottom), strokeWidth = stroke)
+    }
+    if (CssTextDecorationLine.Overline in lines) {
+        val x = rect.left + rect.width * .87f
+        drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
     }
 }
 

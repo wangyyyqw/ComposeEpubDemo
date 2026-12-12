@@ -170,6 +170,8 @@ private class VerticalColumnLayout(
 ) {
     private val input = measured.line.textLayout.layoutInput
     private val text = paragraph.text.text
+    private val decorationRootPaint = paragraph.rootDecorationPaint ?: ReaderPaintStyle(css.color ?: 0xFF24211Eu,
+        css.backgroundColor, css.hasExplicitTextColor)
     private var styleIndex = 0
     private var imageIndex = 0
     private val defaultStyle = InlineStyle(input.style.toSpanStyle(), css.lineHeight,
@@ -266,9 +268,14 @@ private class VerticalColumnLayout(
         // 冻结正立字格和合并数字占原始 CSS 的一 em，绘制字号仍由 span 的 used 值控制。
         val size = style.computedFontSize ?: style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
         val advance = ((if (upright) size else layout.verticalTextBounds().width) + extraLetterSpacing(style)).coerceAtLeast(0f)
+        val source = style.spacingCss ?: css
+        val decoration = if (source.textDecorationLines.isEmpty()) null else
+            ReaderVerticalDecoration(source.textDecorationLines, source.textDecorationColor,
+                decorationRootPaint, source.color ?: 0xFF24211Eu)
         return ReaderVerticalGlyph(start, end, Rect(0f, 0f, 0f, advance), layout, Offset.Zero,
             if (upright) 0f else 90f, combined = combined, decoration = style.span.textDecoration,
-            emphasis = style.emphasis, decorationFontSize = style.computedFontSize ?: css.fontSize)
+            emphasis = style.emphasis, decorationFontSize = style.computedFontSize ?: css.fontSize,
+            decorationSource = decoration)
     }
 
     private fun measureText(text: AnnotatedString, run: InlineStyle): TextLayoutResult {

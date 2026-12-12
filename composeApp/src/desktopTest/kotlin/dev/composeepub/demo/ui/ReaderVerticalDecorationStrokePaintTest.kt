@@ -144,7 +144,7 @@ private fun verticalStrokeRaster(page: ReaderPage, density: Int, scroll: Boolean
     }
 }
 
-/** 同后端公开API参考：同一control字体TLR回放，每字之后用固定表粗细画Skia线；不调用产品renderer。 */
+/** 同后端公开API参考：同一control字体TLR回放，每字之前用固定表粗细画Skia线；不调用产品renderer。 */
 private fun verticalStrokeReference(page: ReaderPage, stroke: Float?, density: Int,
     scroll: Boolean, palette: ReaderPaintPalette): BufferedImage {
     val logical = if (scroll) IntSize(page.viewportWidth, page.viewportHeight) else IntSize(160, 200)
@@ -158,11 +158,6 @@ private fun verticalStrokeReference(page: ReaderPage, stroke: Float?, density: I
         CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, native.asComposeCanvas(),
             Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
             for (line in page.lines) for (glyph in line.verticalGlyphs) {
-                withTransform({
-                    translate(glyph.origin.x, glyph.origin.y)
-                    rotate(glyph.rotationDegrees, pivot = Offset.Zero)
-                    scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
-                }) { drawText(paint.layoutFor(glyph.layout), topLeft = Offset.Zero) }
                 if (stroke != null) Paint().use { pen ->
                     pen.color = 0xff000000.toInt()
                     pen.isAntiAlias = true
@@ -172,6 +167,11 @@ private fun verticalStrokeReference(page: ReaderPage, stroke: Float?, density: I
                         native.drawLine(x, rect.top, x, rect.bottom, pen)
                     }
                 }
+                withTransform({
+                    translate(glyph.origin.x, glyph.origin.y)
+                    rotate(glyph.rotationDegrees, pivot = Offset.Zero)
+                    scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
+                }) { drawText(paint.layoutFor(glyph.layout), topLeft = Offset.Zero) }
             }
         }
         verticalStrokeImage(surface)

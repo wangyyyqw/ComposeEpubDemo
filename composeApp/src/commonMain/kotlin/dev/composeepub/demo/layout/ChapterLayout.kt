@@ -266,7 +266,9 @@ private data class FullPageImageGeometry(val rect: Rect, val drawRect: Rect? = n
 internal data class FlowBox(val left: Float, val width: Float, val height: Float, val trimTextEdges: Boolean,
     val paintBackground: UInt? = null, val ancestorExtent: Float = 0f,
     /** 直接包含块的确定内容高；auto 中间盒切断祖先高度链。 */
-    val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true)
+    val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true,
+    /** 原最近扁平祖先背景；透明值仍有效，不与其它作者背景合成。 */
+    val rootDecorationBackground: UInt? = null)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -691,7 +693,9 @@ private class ChapterFlow(
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 node.flowRole(inlineDepth) != FlowRole.Inline -> {
                     flush()
-                    block(node, box, node.flowRole(inlineDepth) == FlowRole.PromotedBlock)
+                    // 提升块保留行内祖先的原背景声明；child自身背景仍在BlockBox内覆盖。
+                    block(node, box.copy(rootDecorationBackground = inheritedBackground ?: box.rootDecorationBackground),
+                        node.flowRole(inlineDepth) == FlowRole.PromotedBlock)
                 }
                 node.isImage() -> {
                     val image = images.resolve(node, box)
@@ -1021,6 +1025,7 @@ private class BlockBox(
         } else 0f,
         definiteHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
+        rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {
@@ -1029,6 +1034,29 @@ private class BlockBox(
         return heightStyle.resolveBoxHeight(containingWidth, measured, containingHeight)
     }
 }
+
+/** 冻结styleForChain只投影扁平祖先；保留容器和body的背景留在各自绘制盒。 */
+private fun StyledElement.decorationBackgroundForDescendants(inherited: UInt?, promoted: Boolean): UInt? {
+    val color = style.backgroundColor ?: return inherited
+    if (tag in setOf("html", "body", "ul", "ol", "li")) return inherited
+    val retained = style.float == CssFloat.None &&
+        style.position in setOf(CssPosition.Static, CssPosition.Relative) &&
+        (retainsFlowRole(promoted) || retainsFlowRole(true) && hasPromotedDecorationChild())
+    return if (retained) inherited else color
+}
+
+/** 与冻结TextAggregator的splitInlineFlow同源：只追踪行内链提升出来的直接块。 */
+private fun StyledElement.hasPromotedDecorationChild(inlineDepth: Int = 0): Boolean =
+    children.filterIsInstance<StyledElement>().any { child ->
+        if (child.style.display == CssDisplay.None || child.tag == "br" ||
+            child.tag in setOf("rt", "rtc", "rp") && child.style.display != CssDisplay.Block ||
+            child.tag in setOf("img", "image") || child.tag == "object" && !child.attributes["data"].isNullOrBlank()
+        ) false else when (child.flowRole(inlineDepth)) {
+            FlowRole.PromotedBlock -> true
+            FlowRole.Inline -> child.hasPromotedDecorationChild(inlineDepth + 1)
+            FlowRole.Block -> false
+        }
+    }
 
 private const val GALLERY_INDICATOR_HEIGHT = 24f
 private const val GALLERY_FRAME_PAGE_HEIGHT = 16_777_216

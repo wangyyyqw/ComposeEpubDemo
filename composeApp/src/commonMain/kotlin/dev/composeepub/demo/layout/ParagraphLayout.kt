@@ -626,7 +626,9 @@ internal class ParagraphLayout(
     }
 
     fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
-        val paragraph = measurementText(input, css)
+        val paragraph = measurementText(input, css).copy(rootDecorationPaint = ReaderPaintStyle(
+            css.color ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
+        ))
         val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),

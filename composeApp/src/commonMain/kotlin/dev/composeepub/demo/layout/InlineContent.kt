@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import kotlin.jvm.JvmOverloads
 
@@ -88,6 +89,8 @@ internal data class InlineParagraph(
     val hasAuthoredInlineRuns: Boolean = false,
     val layoutMap: Utf16TextMap? = null,
     val proseLineFillOwner: ProseLineFillOwner? = null,
+    /** 冻结竖排块的原背景来源；独立于已合成的文字绘制底色。 */
+    val rootDecorationPaint: ReaderPaintStyle? = null,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -135,6 +138,7 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         hasAuthoredInlineRuns,
         layoutMap?.window(start, textEnd),
         proseLineFillOwner,
+        rootDecorationPaint,
     )
 }
 
@@ -187,12 +191,14 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private val rubies = mutableListOf<InlineRuby>()
     private val rubyStack = mutableListOf<RubyCapture>()
     private var paragraphAutospace: ParagraphAutospace? = null
+    private var verticalParagraph = false
     private var authoredStyle: CssStyle? = null
 
     val isEmpty: Boolean get() = text.isEmpty()
 
     fun setParagraphStyle(style: CssStyle, width: Float) {
         paragraphAutospace = ParagraphAutospace(style, width)
+        verticalParagraph = style.writingMode != CssWritingMode.HorizontalTb
     }
 
     fun openInlineMark() = emitSpace()
@@ -230,7 +236,10 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, authoredRunStyle: CssStyle? = null) {
         val previous = authoredStyle
         authoredStyle = authoredRunStyle
-        addText(raw, style.copy(isAuthoredRun = authoredRunStyle != null), css.whiteSpace, path,
+        // 水平装饰继续传播祖先；冻结竖排逐字消费当前run自己发起的原始装饰。
+        val spacing = if (!verticalParagraph) style.spacingCss else
+            style.spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
+        addText(raw, style.copy(isAuthoredRun = authoredRunStyle != null, spacingCss = spacing), css.whiteSpace, path,
             authoredRun = authoredRunStyle != null)
         authoredStyle = previous
     }
@@ -370,7 +379,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             val amount = previousStyle.autospaceSpacing
             if (amount != 0f) spacingExtras[index - 1] = (spacingExtras[index - 1] ?: 0f) + amount
         }
-        if (!layoutStyle.sameLayoutStyle(currentStyle)) {
+        if (!layoutStyle.sameLayoutStyle(currentStyle, verticalParagraph)) {
             closeSpan()
             currentStyle = layoutStyle
             spanStart = index
@@ -432,16 +441,16 @@ internal class RubyTextBuffer {
 
 private class RubyCapture(val start: Int)
 
-private fun InlineStyle.sameLayoutStyle(other: InlineStyle?): Boolean = other != null &&
+private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
     autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
     computedFontSize == other.computedFontSize &&
     isAuthoredRun == other.isAuthoredRun &&
-    sameSpacingLayoutStyle(spacingCss, other.spacingCss)
+    sameSpacingLayoutStyle(spacingCss, other.spacingCss, vertical)
 
-private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?): Boolean = when {
+private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical: Boolean): Boolean = when {
     first == null || second == null -> first == second
     else -> first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
         first.writingMode == second.writingMode && first.verticalAlign == second.verticalAlign &&
@@ -451,7 +460,9 @@ private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?): Boolean
         first.fontVariantCaps == second.fontVariantCaps && first.fontVariantLigatures == second.fontVariantLigatures &&
         first.fontKerning == second.fontKerning && first.fontFeatureSettings == second.fontFeatureSettings &&
         first.fontStretch == second.fontStretch && first.fontSizeAdjust == second.fontSizeAdjust &&
-        first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright
+        first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&
+        (!vertical ||
+            first.textDecorationLines == second.textDecorationLines && first.textDecorationColor == second.textDecorationColor)
 }
 
 internal fun autospaceBoundary(left: Char, right: Char): Boolean =

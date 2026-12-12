@@ -540,7 +540,7 @@ internal fun StyledElement.flowRole(inlineDepth: Int): FlowRole = when {
     else -> FlowRole.Block
 }
 
-private fun StyledElement.retainsFlowRole(promoted: Boolean): Boolean =
+internal fun StyledElement.retainsFlowRole(promoted: Boolean): Boolean =
     style.writingMode == CssWritingMode.HorizontalTb && tag !in setOf("html", "body") &&
         (tag in containerTags || promoted)
 
