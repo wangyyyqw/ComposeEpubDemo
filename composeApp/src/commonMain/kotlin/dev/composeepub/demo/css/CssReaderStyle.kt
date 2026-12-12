@@ -9,12 +9,14 @@ data class CssReaderStyle(
     val fontSize: Float? = null,
     /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
     val paragraphSpacing: Float? = null,
-)
+) {
+    internal val overrideHeight = lineHeightMultiplier?.let { CssLineHeight(it, proportional = true) }
+}
 
 internal data class CssReaderTextStyle(
     val style: CssStyle,
     val localLineHeight: CssLocalLineHeight?,
-    val lineHeightMultiplier: Float? = null,
+    val overrideHeight: CssLineHeight? = null,
 )
 
 // 缺少局部值时继承父级，局部值为 null 时使用字体度量（normal）。
@@ -76,6 +78,15 @@ internal class CssReaderScope(
             else -> resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
         }
     } ?: css.fontSize
+    private val relativeSizePx: Double? = when {
+        fontMeasure?.unit == CssUnit.Em -> {
+            val reference = parent?.relativeSizePx
+                ?: (parent?.readingFontSize ?: reader.fontSize ?: rootFontSize).toString().toDouble()
+            (fontMeasure.amount * reference).takeIf { it.toFloat() == readingFontSize }
+        }
+        sizeDeclaration.inherits(CssProperty.FontSize) -> parent?.relativeSizePx?.takeIf { it.toFloat() == readingFontSize }
+        else -> null
+    }
     private val readingIndent: CssLength = if (reader.fontSize == null || authoredTable) css.textIndentLength else {
         resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize, reader.fontSize)
     }
@@ -94,7 +105,7 @@ internal class CssReaderScope(
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
-        return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.lineHeightMultiplier.takeIf { applyHeight },
+        return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
     }
 
@@ -111,12 +122,19 @@ internal class CssReaderScope(
     }
 
     private fun CssStyle.withReadingMargins(): CssStyle {
-        if (fontSize <= 0f || css.fontSize <= 0f || fontSize == css.fontSize) return this
+        if (fontSize <= 0f || css.fontSize <= 0f) return this
         val factor = fontSize / css.fontSize
         val axes = CssAxes(css.direction, css.writingMode)
+        var top: Double? = null
+        var bottom: Double? = null
         val margins = listOf(margin.top, margin.right, margin.bottom, margin.left).mapIndexed { index, length ->
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
             val measure = cascade.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
+            if (measure?.unit == CssUnit.Em && measure.value != 0f) {
+                if (index == 0) top = projectedMargin(measure, fontSize)
+                if (index == 2) bottom = projectedMargin(measure, fontSize)
+            }
+            if (fontSize == css.fontSize) return@mapIndexed length
             // 仅缩放当前元素的有效相对声明；继承值及其他盒尺寸保持作者阶段的解算结果。
             when (measure?.unit) {
                 CssUnit.Em, CssUnit.Rem, CssUnit.Ex -> length.copy(value = length.value * factor)
@@ -124,7 +142,16 @@ internal class CssReaderScope(
                 else -> length
             }
         }
-        return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
+        return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]),
+            scaledVerticalMargins = if (top == null && bottom == null) null else top to bottom)
+    }
+
+    /** 冻结块先缩放作者边距，再把差量并回已投影的边距，保留运算顺序。 */
+    private fun projectedMargin(measure: CssMeasure, size: Float): Double {
+        val authoredSize = css.fontSize.toString().toDouble()
+        val original = measure.value.toString().toDouble() * authoredSize
+        val factor = (relativeSizePx ?: size.toString().toDouble()) / authoredSize
+        return original + original * factor - original
     }
 
     /** 冻结行内后缀在最终父字号上级联；rem 先用作者根，只有根字号声明再缩放相对边距。 */
@@ -161,8 +188,9 @@ internal class CssReaderScope(
         return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
     }
 
-    private fun resolved(style: CssStyle, multiplier: Float? = null, preserveLineHeight: Boolean = false): CssReaderTextStyle {
+    private fun resolved(style: CssStyle, overrideHeight: CssLineHeight? = null, preserveLineHeight: Boolean = false): CssReaderTextStyle {
         val finalStyle = style.copy(allowProseJustify = reader.justifyUnspecifiedProse,
+            relativeFontSizePx = relativeSizePx?.takeIf { it.toFloat() == style.fontSize },
             authoredProseCompact = compact, authoredProseStructured = structured,
             readerTypographyApplied = !heading && !compact && !structured)
         resolvedStyle = finalStyle
@@ -170,7 +198,7 @@ internal class CssReaderScope(
         val size = if (preserveLineHeight) css.fontSize else style.fontSize
         return CssReaderTextStyle(finalStyle,
             authored.localReaderLineHeight(lineHeightDeclaration, size,
-                reader.fontSize.takeUnless { authoredTable || preserveLineHeight }), multiplier)
+                reader.fontSize.takeUnless { authoredTable || preserveLineHeight }), overrideHeight)
     }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {

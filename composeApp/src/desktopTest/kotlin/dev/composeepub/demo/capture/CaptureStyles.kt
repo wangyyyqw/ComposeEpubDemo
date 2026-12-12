@@ -186,9 +186,27 @@ internal class CaptureStyles(
 
     private fun groupName(name: String) = embedded[name.lowercase()]?.family ?: name
 
+    private fun CssStyle.computedSize(): Number =
+        relativeFontSizePx?.takeIf { it.toFloat() == fontSize } ?: fontSize
+
+    private fun CssStyle.computedHeight(): Number? {
+        val factor = unitlessLineHeight ?: return lineHeight
+        // 后续布局若覆盖了字号或行高，仍导出真实覆盖值。
+        if (lineHeight != factor.toFloat() * fontSize) return lineHeight
+        val size = relativeFontSizePx?.takeIf { it.toFloat() == fontSize } ?: fontSize.toString().toDouble()
+        return factor * size
+    }
+
+    private fun Style.margins(): List<Number?> {
+        val edges = margin ?: css.margin.edges("margin")
+        val scaled = css.scaledVerticalMargins ?: return edges
+        return listOf(edges[0], scaled.first ?: edges[1], edges[2], scaled.second ?: edges[3])
+    }
+
     private fun style(source: Style?, span: SpanStyle, baseSize: Float?, families: List<String>?, writingMode: String): CaptureJson {
         val css = source?.css
         val size = span.fontSize.usedSize(baseSize)
+        val computedSize = css?.computedSize()
         val weight = span.fontWeight?.weight
         val fontStyle = span.fontStyle
         val plan = span.fontFamily?.let(resolutionFor)?.variants?.singleOrNull {
@@ -204,17 +222,18 @@ internal class CaptureStyles(
         if (plan == null) unsupported += "style.fontFamily/fontFallback：未取得该请求变体的真实lease记录"
         if (!span.color.isSpecified) unsupported += "style.colorArgb：TLR无统一基础颜色，不能用首个子跨度冒充"
         return mapOf(
-            "fontFamilies" to declared, "fontSize" to css?.fontSize, "usedFontSize" to size,
+            "fontFamilies" to declared, "fontSize" to computedSize,
+            "usedFontSize" to if (css != null && size == css.fontSize) computedSize else size,
             "fontWeight" to weight, "fontStyle" to fontStyle?.toString()?.lowercase(),
             // 别名只标识请求资源，解码结果和原始请求链独立记录，不推断实际供字字体。
             "fontFamily" to (face?.data ?: primary), "fontFallback" to plan?.requested?.drop(1),
-            "lineHeight" to css?.lineHeight, "direction" to css?.direction?.name?.lowercase(),
+            "lineHeight" to css?.computedHeight(), "direction" to css?.direction?.name?.lowercase(),
             "writingMode" to writingMode, "textAlign" to css?.textAlign?.name?.lowercase(),
             "textJustify" to css?.textJustify?.name?.replaceFirstChar(Char::lowercaseChar),
             "textIndent" to css?.textIndentLength?.pixels("textIndent"),
             "whiteSpace" to css?.whiteSpace?.let { if (it == CssWhiteSpace.NoWrap) "nowrap" else it.name.replaceFirstChar(Char::lowercaseChar) },
             "letterSpacing" to (css?.letterSpacing ?: span.letterSpacing.cssPx()), "wordSpacing" to css?.wordSpacing,
-            "margin" to (source?.margin ?: css?.margin?.edges("margin")), "padding" to css?.padding?.edges("padding"),
+            "margin" to source?.margins(), "padding" to css?.padding?.edges("padding"),
             "colorArgb" to span.color.takeIf { it.isSpecified }?.toArgb()?.toUInt()?.toLong(),
             "backgroundArgb" to css?.let { (it.backgroundColor ?: 0u).toLong() },
             "textDecoration" to css?.textDecorationLines?.let { lines ->

@@ -950,7 +950,7 @@ internal fun cssInitialLetter(value: String): CssInitialLetter? {
 internal enum class CssUnit { Px, Percent, Em, Rem, Ex, Number, Calc }
 
 internal data class CssMeasure(
-    private val amount: Double,
+    val amount: Double,
     val unit: CssUnit,
     val calculation: CssCalcExpression? = null,
 ) {
@@ -998,18 +998,14 @@ internal fun cssMeasure(raw: String, allowNumber: Boolean = false, fontSize: Boo
         return CssMeasure(sample.coerceAtLeast(0f), CssUnit.Calc, expression)
     }
     val token = MEASURE.matchEntire(value)?.groupValues ?: return null
-    // 相对字号先乘父字号再转 Float。提前舍入 1.35em 会让 18px 正文的标题字形发生变化。
-    if (fontSize && token[2] == "em") {
+    // 相对字号与无单位行高保留声明倍率，避免在乘字号前先舍入。
+    if (fontSize && token[2] == "em" || allowNumber && token[2].isEmpty()) {
         val scale = token[1].toDoubleOrNull()?.takeIf { it.toFloat().isFinite() } ?: return null
-        return CssMeasure(scale, CssUnit.Em)
+        return CssMeasure(scale, if (token[2].isEmpty()) CssUnit.Number else CssUnit.Em)
     }
     val amount = token[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
     return when (val unit = token[2]) {
-        "" -> when {
-            allowNumber -> CssMeasure(amount, CssUnit.Number)
-            amount == 0f -> CssMeasure(0f, CssUnit.Px)
-            else -> null
-        }
+        "" -> if (amount == 0f) CssMeasure(0f, CssUnit.Px) else null
         "%" -> CssMeasure(amount, CssUnit.Percent)
         "em" -> CssMeasure(amount, CssUnit.Em)
         "rem" -> CssMeasure(amount, CssUnit.Rem)

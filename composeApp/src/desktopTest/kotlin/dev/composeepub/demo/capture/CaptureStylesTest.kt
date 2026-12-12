@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
@@ -32,6 +33,34 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
 class CaptureStylesTest {
+    @Test
+    fun `无单位行高按子字号计算且固定像素与正常行高不参与乘法`() {
+        render("<p>A<span>B</span><em>C</em><strong>D</strong></p>",
+            "p{line-height:1.6} span{font-size:20px} em{line-height:27.125px} strong{line-height:normal}", "ABCD") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val heights = line.records("runs").map { (it["style"] as Map<*, *>)["lineHeight"] }
+            assertEquals(listOf<Number?>(28.8, 32.0, 27.125f, null), heights)
+            assertTrue(encodeJson(data).contains("\"lineHeight\": 28.8,"))
+        }
+    }
+
+    @Test
+    fun `阅读字号覆盖保留相对字号乘积与上下边距投影的双精度结果`() {
+        render("<h1>标题</h1>", "h1{font-size:1.35em;margin:0.6em 0 1em}", "标题",
+            CssReaderStyle(fontSize = 22f, lineHeightMultiplier = 1.6f)) { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            val size = 22.0 * 1.35
+            val original = 18.0 * 1.35
+            for (item in listOf(line) + line.records("runs")) {
+                val style = item["style"] as Map<*, *>
+                assertEquals(size, style["fontSize"])
+                assertEquals(size, style["usedFontSize"])
+                assertEquals(size * 1.6, style["lineHeight"])
+                assertEquals(original + original * (size / original) - original, (style["margin"] as List<*>)[3])
+            }
+        }
+    }
+
     @Test
     fun `相邻竖排注音只在当前列保留注音时拆分同样式区间`() {
         val pair = "<ruby>山<rt>a</rt></ruby><ruby>川<rt>b</rt></ruby>"
@@ -240,10 +269,14 @@ class CaptureStylesTest {
         }
     }
 
-    private fun render(body: String, css: String, expected: String, test: (CaptureJson, List<ReaderPage>) -> Unit) {
+    private fun render(
+        body: String, css: String, expected: String, reader: CssReaderStyle? = null,
+        test: (CaptureJson, List<ReaderPage>) -> Unit,
+    ) {
         withEpubBook(progressBookEntries(listOf(body), "html,body,p {margin:0;padding:0} body {font-family:serif}" + css)) { book ->
             val chapter = book.loadChapter(0)
-            val styled = prepareChapterStyles(chapter, baseFontSize = 18f, baseLineHeight = null, loadResource = book::readResource)
+            val styled = prepareChapterStyles(chapter, baseFontSize = 18f, baseLineHeight = null,
+                readerStyle = reader, loadResource = book::readResource)
             val bytes = syntheticTrueTypeFont()
             val supply = ApplicationFontSupply(listOf(400, 700).map { weight ->
                 ApplicationFontAsset("probe-$weight.ttf", "builtin_song", weight, FontStyle.Normal,

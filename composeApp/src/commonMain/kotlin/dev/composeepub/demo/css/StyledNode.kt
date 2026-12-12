@@ -180,6 +180,11 @@ data class CssStyle(
     internal val authoredProseStructured: Boolean? = null,
     /** 作者阶段的正文阅读排版资格；正式构流再并入浮动、保留容器和提升块上下文。 */
     internal val readerTypographyApplied: Boolean? = null,
+    /** 保留相对字号和无单位行高的计算来源。绘制及断行仍使用上面的单精度像素。 */
+    internal val relativeFontSizePx: Double? = null,
+    internal val unitlessLineHeight: Double? = null,
+    /** 作者相对上下边距在阅读字号覆盖前后的双精度投影。 */
+    internal val scaledVerticalMargins: Pair<Double?, Double?>? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

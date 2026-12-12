@@ -434,7 +434,7 @@ private class ChapterStyler(
         val local = text?.localLineHeight
         val authored = if (local == null) authoredParent else local.value
         val used = when {
-            text?.lineHeightMultiplier != null -> CssLineHeight(text.lineHeightMultiplier, proportional = true)
+            text?.overrideHeight != null -> text.overrideHeight
             local == null && node.inheritsInlineLineHeight() -> usedParent
             else -> authored
         }
@@ -447,7 +447,9 @@ private class ChapterStyler(
             resolved
         }
         checkCancellation()
-        val style = if (pixels == node.style.lineHeight) node.style else node.style.copy(lineHeight = pixels)
+        val factor = used?.multiplier
+        val style = if (pixels == node.style.lineHeight && factor == node.style.unitlessLineHeight) node.style
+            else node.style.copy(lineHeight = pixels, unitlessLineHeight = factor)
         val letter = node.firstLetterStyle?.let { current ->
             val cascade = readerStyles[path to StyledElementSource.FirstLetter]?.cascade
             val declaration = cascade?.winner(CssProperty.LineHeight)

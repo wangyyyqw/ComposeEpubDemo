@@ -138,8 +138,15 @@ internal class CssCascade {
     }
 }
 
-internal data class CssLineHeight(val value: Float, val proportional: Boolean) {
-    fun resolve(fontSize: Float): Float = if (proportional) value * fontSize else value
+/** 无单位行高按子元素字号重新解算，长度和百分比继承已求出的固定像素。 */
+internal data class CssLineHeight(val value: Double, val proportional: Boolean) {
+    constructor(value: Float, proportional: Boolean) :
+        this(if (proportional) value.toString().toDouble() else value.toDouble(), proportional)
+
+    val multiplier: Double? get() = value.takeIf { proportional }
+
+    // 保留正式排版的 Float 乘法顺序，避免影响断行和基线。
+    fun resolve(fontSize: Float): Float = if (proportional) value.toFloat() * fontSize else value.toFloat()
 }
 
 internal data class ComputedCss(
@@ -217,6 +224,7 @@ internal class CssStyleComputer(
             fontStretch = fontStretch(),
             fontSizeAdjust = fontSizeAdjust(),
             lineHeight = lineHeight?.resolve(fontSize),
+            unitlessLineHeight = lineHeight?.multiplier,
             fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
             letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize),
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
@@ -477,7 +485,7 @@ internal class CssStyleComputer(
         val measure = declaration?.value as? CssMeasure
         return when {
             measure == null -> if (declaration.inherits(LineHeight)) parent.lineHeight else null
-            measure.unit == CssUnit.Number -> CssLineHeight(measure.value, proportional = true)
+            measure.unit == CssUnit.Number -> CssLineHeight(measure.amount, proportional = true)
             else -> measure.length(fontSize, rootFont).resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
         }
     }
