@@ -55,19 +55,7 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMod
         if (border.ends || border.clone) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
     )
     if (border.tableCell) return drawCellBorder(box, sides, widths, inkBlend)
-    // 冻结 Flutter 的完整等边实线框一次描边，四角与外沿只计算一次覆盖率。
-    val side = sides.top
-    if ((border.starts && border.ends || border.clone) &&
-        side == sides.right && side == sides.bottom && side == sides.left &&
-        side.style == CssBorderStyle.Solid && side.effectiveWidth > 0f
-    ) {
-        val half = side.effectiveWidth / 2f
-        val strokeBox = box.deflate(half)
-        val color = Color((side.color ?: 0xFF000000u).toInt())
-        drawRect(color, strokeBox.topLeft, strokeBox.size,
-            style = Stroke(side.effectiveWidth), blendMode = inkBlend)
-        return
-    }
+    if (drawUniformSolidBorder(border, inkBlend)) return
     val outer = listOf(box.topLeft, box.topRight, box.bottomRight, box.bottomLeft)
     val inner = listOf(
         Offset(box.left + widths[3], box.top + widths[0]), Offset(box.right - widths[1], box.top + widths[0]),
@@ -85,6 +73,20 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMod
         }
         clipPath(clip) { drawBorderSide(side, box, index) }
     }
+}
+
+// 冻结 Flutter 的完整等边实线框一次描边，四角与外沿只计算一次覆盖率。
+private fun DrawScope.drawUniformSolidBorder(border: ReaderBorder, inkBlend: BlendMode): Boolean {
+    val sides = border.sides
+    val side = sides.top
+    if (!(border.starts && border.ends || border.clone) ||
+        side != sides.right || side != sides.bottom || side != sides.left ||
+        side.style != CssBorderStyle.Solid || side.effectiveWidth <= 0f
+    ) return false
+    val strokeBox = border.rect.deflate(side.effectiveWidth / 2f)
+    drawRect(Color((side.color ?: 0xFF000000u).toInt()), strokeBox.topLeft, strokeBox.size,
+        style = Stroke(side.effectiveWidth), blendMode = inkBlend)
+    return true
 }
 
 /** 单元格的四条边独立覆盖角点，不再用斜角路径对小数边缘做第二次抗锯齿。 */
