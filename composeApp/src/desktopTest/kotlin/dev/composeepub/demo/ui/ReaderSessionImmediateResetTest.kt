@@ -108,6 +108,31 @@ class ReaderSessionImmediateResetTest {
             assertTrue(fixture.pages().all { it.viewportWidth == 280 })
         }
     }
+
+    @Test
+    fun `恢复到第零章且首批页未交付时仍报告当前章分页中`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val blocked = AtomicBoolean()
+        withImmediateReader(withImage = true, decodeImage = {
+            if (blocked.compareAndSet(false, true)) {
+                started.complete(Unit)
+                check(release.await(5, TimeUnit.SECONDS)) { "测试未释放恢复前图片解码" }
+            }
+            null
+        }, release = release::countDown) { fixture ->
+            try {
+                fixture.reader.setViewport(IntSize(320, 160), fixture.measurer)
+                withTimeout(5_000) { started.await() }
+                fixture.reader.restoreCfi(fixture.firstCfi)
+                fixture.assertReset()
+                assertTrue(fixture.reader.currentChapterPending)
+                assertFalse(fixture.reader.currentChapterFailed)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
 }
 
 private fun withImmediateReader(

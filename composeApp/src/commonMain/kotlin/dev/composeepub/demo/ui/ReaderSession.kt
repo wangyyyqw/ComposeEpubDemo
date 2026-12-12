@@ -243,7 +243,12 @@ internal class ReaderSession(
         pages(chapterIndex)?.getOrNull(pageIndex)
     } else null
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
-    val currentChapterPending: Boolean get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.let { !it.complete && !it.failed } == true
+    /** 当前章仍有分页请求但尚未交付首批页时也算待完成，不能把 Loading 误报为空闲。 */
+    val currentChapterPending: Boolean get() = when (val state = chapters[chapterIndex]) {
+        ChapterPages.Loading -> true
+        is ChapterPages.Ready -> !state.complete && !state.failed
+        else -> false
+    }
     /** 当前视口的首个可见来源，供书签、目录等纸面定位使用。 */
     val currentCfi: String?
         get() {
