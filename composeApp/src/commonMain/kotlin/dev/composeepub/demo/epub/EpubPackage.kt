@@ -46,6 +46,7 @@ private class ManifestItem(
     val path: String?,
     val opfDirectory: String,
     val mediaType: String,
+    val declaredMediaType: String,
     val fallbackId: String,
     val isNavigation: Boolean,
     val hasNavigationProperty: Boolean,
@@ -152,11 +153,17 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.hasNavigationProperty }?.path
         ?: manifest.values.firstOrNull { it.isNavigation }?.path
-    val ncx = spineElement?.attr("toc")?.trim()?.let { manifest[it]?.path }
-    val fallbackNcx = manifest.values.firstOrNull { it.mediaType == NCX_TYPE }?.path
-        ?: manifest.values.firstNotNullOfOrNull { it.path?.takeIf { entry -> entry.endsWith(".ncx", ignoreCase = true) } }
+    // 冻结 OPF 解析先跳过空 href，并在缺失媒体类型时按 href 推断 NCX 类型。
+    // 其后按精确媒体类型、.ncx 后缀、spine toc id 单候选选择；失败则退 spine。
+    val ncx = manifest.values.firstOrNull { item ->
+        item.href.isNotBlank() && item.declaredMediaType.ifEmpty {
+            if (item.href.trim().substringAfterLast('.', "").equals("ncx", ignoreCase = true)) NCX_TYPE else ""
+        } == NCX_TYPE
+    }
+        ?: manifest.values.firstOrNull { it.href.trim().endsWith(".ncx", ignoreCase = true) }
+        ?: spineElement?.attr("toc")?.trim()?.let(manifest::get)?.takeIf { it.href.isNotBlank() }
     val targets = EpubDocumentTargets(spine)
-    val navigation = readEpubNavigation(zip, nav, listOfNotNull(ncx, fallbackNcx).distinct(), spine, targets)
+    val navigation = readEpubNavigation(zip, nav, listOfNotNull(ncx?.path), spine, targets)
     val fontRefs = manifest.values.mapNotNull { item ->
         val entry = manifestResourcePath(path, item, resourceAliases) ?: return@mapNotNull null
         val mediaType = manifestFontMediaType(item.mediaType, item.path ?: item.href) ?: return@mapNotNull null
@@ -506,15 +513,16 @@ private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> 
     val items = opf.childNamed("manifest")?.children().orEmpty()
     for (item in items) {
         val id = item.attr("id").trim()
-        if (item.localName() != "item" || id.isEmpty() || id in this) continue
-        val href = item.attr("href").takeIf(String::isNotBlank)
+        val href = item.attr("href").trim()
+        if (item.localName() != "item" || id.isEmpty() || id in this || href.isEmpty()) continue
         val mediaType = item.attr("media-type").substringBefore(';').trim().lowercase()
         val hasNavigationProperty = item.hasToken("properties", "nav")
         put(id, ManifestItem(
-            href = href.orEmpty(),
-            path = href?.let { resolveEpubPath(path, it) },
+            href = href,
+            path = resolveEpubPath(path, href),
             opfDirectory = path.substringBeforeLast('/', ""),
             mediaType = mediaType,
+            declaredMediaType = item.attr("media-type").trim(),
             fallbackId = item.attr("fallback").trim(),
             isNavigation = hasNavigationProperty ||
                 (id.contains("nav", ignoreCase = true) && mediaType.contains("xhtml")),
