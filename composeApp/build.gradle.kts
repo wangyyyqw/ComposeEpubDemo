@@ -48,6 +48,29 @@ kotlin {
     }
 }
 
+// Windows 构建机没有 macOS 系统字体和仓外验收样本。完整桌面任务默认仍执行全部断言。
+if (providers.gradleProperty("portableDesktopTests").orNull == "true") {
+    tasks.withType<Test>().configureEach {
+        if (name == "desktopTest") {
+            val fixtureSuites = listOf(
+                "CaptureListMarkerTest", "FallbackLineHeightC19Test", "PageEdgeTrimC20Test",
+                "InlineBaselineExtentC23Test", "InlineImageMiddleAlignmentTest", "VerticalPaintedOverlapTest",
+                "RunFontClusterSelectionTest", "RunFontProjectionProductTest", "ReaderPagePaintSpanOrderTest",
+                "GenericAutoHyphenPublicationTest", "ManualHyphenPublicationTest", "PureAutoHyphenPublicationTest",
+                "ReaderManualHyphenSessionTest", "ProseSpacingDefaultsLayoutTest", "SpacedParagraphIndentTest",
+                "ProseLineFillProductTest", "JustifySpacingPlanTest", "PresentationAlignProseDefaultsTest",
+                "TextSpacingTrimLayoutTest", "TextSpacingTrimFrozenOracleTest", "ReaderBackgroundSyntaxPaintTest",
+                "ReaderFootnoteImageArrangementTest", "ReaderFootnoteImageFinishTest", "ReaderFootnoteImageRatioTest",
+                "ReaderFootnoteImageStateTest", "ReaderFootnoteOverlineMultilinePaintTest", "ReaderFootnoteOverlinePaintTest",
+                "ReaderFootnoteOverlineWordPaintTest", "ReaderVerticalDecorationPaintTest", "ReaderVerticalDecorationStrokePaintTest",
+            )
+            fixtureSuites.forEach { filter.excludeTestsMatching("*.$it") }
+            filter.excludeTestsMatching("*.CssTextAutospaceLayoutTest.同字节正式正文*")
+            filter.excludeTestsMatching("*.CssTextAutospaceLayoutTest.仅改变挤压模式*")
+        }
+    }
+}
+
 val prepareReaderFontAssets by tasks.registering {
     val manifest = layout.projectDirectory.file("reader-fonts.tsv")
     val directory = providers.gradleProperty("readerFontsDir").orElse(providers.environmentVariable("EPUB_READER_FONTS_DIR"))
