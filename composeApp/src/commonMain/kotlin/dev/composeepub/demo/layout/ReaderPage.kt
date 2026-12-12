@@ -325,7 +325,7 @@ data class ReaderImage internal constructor(
     internal val paintOrder: Int = 0,
     /** 内容视口内的实际绘制框；整页出血绘制另由 [fullPagePaint] 解析，不改变此几何。 */
     internal val drawRect: Rect? = null,
-    /** 资源缺失时是否绘制阅读器占位色。整页背景图可关闭以保留空白页。 */
+    /** 无配色的独立页面预览是否显示缺图占位色。正式纸面保留底色。 */
     val drawMissingPlaceholder: Boolean = true,
     /** 仅正式整页分支提供；普通块图与行内图始终使用内容视口裁剪。 */
     internal val fullPagePaint: ReaderFullPageImagePaint? = null,
@@ -403,7 +403,7 @@ internal fun DrawScope.drawReaderPage(
             drawReaderFullPageImage(image, fullPageBounds)
         } else {
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-                drawReaderImage(image, paint?.palette)
+                drawReaderImage(image, preview = paint == null)
             }
         }
     }
@@ -494,7 +494,7 @@ private fun DrawScope.drawReaderGroupContent(page: ReaderPage, paint: ReaderPage
                     page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
             }
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
-            is ReaderPaintStep.Image -> drawReaderImage(step.image, paint?.palette)
+            is ReaderPaintStep.Image -> drawReaderImage(step.image, preview = paint == null)
             is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
             is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
         }
@@ -783,20 +783,18 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) 
     }
 }
 
-private fun DrawScope.drawReaderImage(image: ReaderImage, palette: ReaderPaintPalette?) {
+private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
     val rect = image.contentRect
     val bitmap = image.bitmap
     if (bitmap == null) {
-        if (image.drawMissingPlaceholder) {
-            drawRect(palette?.text?.copy(alpha = .094f) ?: Color(0x18000000), rect.topLeft, rect.size)
-        }
-    } else {
-        val drawRect = rect
-        withTransform({
-            translate(drawRect.left, drawRect.top)
-            scale(drawRect.width / bitmap.width, drawRect.height / bitmap.height, pivot = Offset.Zero)
-        }) {
-            drawImage(bitmap)
-        }
+        // 正式纸面仅保留排版位置，缺失的位图不遮挡纸色和作者背景。
+        if (preview && image.drawMissingPlaceholder) drawRect(Color(0x18000000), rect.topLeft, rect.size)
+        return
+    }
+    withTransform({
+        translate(rect.left, rect.top)
+        scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
+    }) {
+        drawImage(bitmap)
     }
 }

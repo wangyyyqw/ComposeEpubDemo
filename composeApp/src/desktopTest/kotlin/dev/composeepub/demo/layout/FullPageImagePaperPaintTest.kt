@@ -126,6 +126,27 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
+    fun `普通缺图保留位置和来源且不遮盖纸面底色`() {
+        val entries = displayBoxEntries(DisplayBoxBookSpec(
+            "<figure><img width='32' height='24' src='picture.png'/><figcaption>图注</figcaption></figure>",
+            picture = patternPng(),
+        )) - "OPS/picture.png"
+        withEpubBook(entries) { book ->
+            val page = pages(book, 0, viewport).single()
+            val image = page.images.single()
+            assertNull(image.bitmap)
+            assertNotNull(image.cfi)
+            assertFalse(image.contentRect.isEmpty)
+            val paper = ReaderPaintPalette(Color(0xffeadfc0), Color.Black)
+            val pixels = raster(viewport, 1f) {
+                drawPaperPage(page, 0f, Offset.Zero, prepareReaderPagePaint(page, paper))
+            }
+            val center = image.contentRect.center
+            assertEquals(0xffeadfc0.toInt(), pixels.getRGB(center.x.toInt(), center.y.toInt()))
+        }
+    }
+
+    @Test
     fun `缺图整页保留空白而固定版缺资源回退普通图片`() {
         for (spec in listOf(FitSpec("duokan-page-fullscreen"), FitSpec(contain = true), FitSpec(layout = "fixed-page"))) {
             withEpubBook(entries(spec) - "OPS/picture.png") { book ->
