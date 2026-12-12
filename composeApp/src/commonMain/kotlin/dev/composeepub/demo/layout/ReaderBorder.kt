@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -54,6 +55,19 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMod
         if (border.ends || border.clone) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
     )
     if (border.tableCell) return drawCellBorder(box, sides, widths, inkBlend)
+    // 冻结 Flutter 的完整等边实线框一次描边，四角与外沿只计算一次覆盖率。
+    val side = sides.top
+    if ((border.starts && border.ends || border.clone) &&
+        side == sides.right && side == sides.bottom && side == sides.left &&
+        side.style == CssBorderStyle.Solid
+    ) {
+        val half = side.effectiveWidth / 2f
+        val strokeBox = box.deflate(half)
+        val color = Color((side.color ?: 0xFF000000u).toInt())
+        drawRect(color, strokeBox.topLeft, strokeBox.size,
+            style = Stroke(side.effectiveWidth), blendMode = inkBlend)
+        return
+    }
     val outer = listOf(box.topLeft, box.topRight, box.bottomRight, box.bottomLeft)
     val inner = listOf(
         Offset(box.left + widths[3], box.top + widths[0]), Offset(box.right - widths[1], box.top + widths[0]),
