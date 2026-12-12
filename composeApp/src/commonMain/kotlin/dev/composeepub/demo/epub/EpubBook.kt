@@ -22,6 +22,9 @@ class EpubBook private constructor(
     private val documents = publication.documents
     private val linkedDocumentTargets = EpubDocumentTargets(documents)
 
+    /** 保留实际打开的包路径和首个语言声明，直接扫描章节时没有包路径。 */
+    internal val opfPath: String? = publication.opfPath
+    internal val language: String = publication.language
     val author: String = publication.author
     val coverPath: String? = publication.coverPath
     val toc: List<EpubTocEntry> = publication.navigation.entries

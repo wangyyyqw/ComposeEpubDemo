@@ -14,6 +14,14 @@ private val fallbackSpinePng = pngBytes(
 
 class EpubMetadataTest {
     @Test
+    fun `保留实际包路径与首个语言声明`() = withEpubBook(metadataEntries(
+        "<dc:language> zh-Hans </dc:language><dc:language>en</dc:language>", "",
+    )) { book ->
+        assertEquals("OPS/book.opf", book.opfPath)
+        assertEquals("zh-Hans", book.language)
+    }
+
+    @Test
     fun readsCreatorsAndEpub3CoverFromManifestProperties() = withEpubBook(metadataEntries(
         "<dc:creator>甲 &amp; 乙</dc:creator><dc:creator>丙</dc:creator>",
         "<item id='cover' href='Images/cover.png' media-type='image/png' properties='cover-image'/>",
@@ -59,6 +67,7 @@ class EpubMetadataTest {
            <item id='legacy' href='Images/cover.png' media-type='image/png'/>""",
     )) { book ->
         assertEquals("", book.author)
+        assertEquals("", book.language)
         assertEquals("OPS/Images/cover.png", book.coverPath)
     }
 
@@ -69,6 +78,7 @@ class EpubMetadataTest {
         extraEntries = mapOf("OPS/example.org/cover.png" to byteArrayOf(9)),
     )) { book ->
         assertEquals("", book.author)
+        assertEquals("", book.language)
         assertNull(book.coverPath)
     }
 

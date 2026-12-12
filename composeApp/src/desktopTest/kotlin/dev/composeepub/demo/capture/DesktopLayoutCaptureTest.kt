@@ -274,6 +274,8 @@ private fun bookLayout(
         "config" to captureConfig(viewport, fonts.records),
         "book" to mapOf(
             "title" to book.title,
+            "opfPath" to book.opfPath,
+            "language" to book.language,
             "spineCount" to book.chapters.size,
             "tocSource" to book.tocSource.name.lowercase(Locale.ROOT),
             "toc" to book.toc.map { tocEntry(it, spineIndexes) },
@@ -285,7 +287,9 @@ private fun bookLayout(
 
 private fun tocEntry(entry: EpubTocEntry, spineIndexes: List<Int>): CaptureJson = mapOf(
     "title" to entry.title,
-    "spine" to entry.target?.chapterIndex?.let(spineIndexes::get),
+    "spine" to entry.target?.chapterIndex?.let(spineIndexes::getOrNull),
+    // 只对有跳转目标的目录项检查实际完成采集的章节，分组标题不推断缺章。
+    "missing" to entry.target?.let { it.chapterIndex !in spineIndexes.indices },
     "fragment" to entry.target?.fragment,
     "children" to entry.children.map { tocEntry(it, spineIndexes) },
 )

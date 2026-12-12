@@ -39,6 +39,8 @@ internal class EpubPackage(
     val layoutExtension: EpubLayoutExtension,
     val resourceAliases: Map<String, String> = emptyMap(),
     val resourceRepairCount: Int = 0,
+    val opfPath: String? = null,
+    val language: String = "",
 )
 
 private class ManifestItem(
@@ -191,7 +193,7 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     return EpubPackage(bookMetadata.title, spine, navigation, targets,
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
-        resourceRepairs.count)
+        resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty())
 }
 
 private data class ManifestResourceRepairs(val aliases: Map<String, String>, val count: Int)
