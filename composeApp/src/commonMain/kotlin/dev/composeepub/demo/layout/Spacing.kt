@@ -59,7 +59,7 @@ internal class LineSpacing(
 
     val fingerprint: String by lazy {
         buildString {
-            glyphs.toSortedMap().values.forEach { glyph ->
+            glyphs.entries.sortedBy { it.key }.forEach { (_, glyph) ->
                 append(glyph.offset).append(':').append(glyph.length).append(':')
                     .append(glyph.letterSpacing).append(':').append(glyph.halfWidth).append(':')
                     .append(glyph.reduction).append(';')

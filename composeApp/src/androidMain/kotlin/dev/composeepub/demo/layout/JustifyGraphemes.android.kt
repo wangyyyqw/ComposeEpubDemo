@@ -1,6 +1,6 @@
 package dev.composeepub.demo.layout
 
-import android.icu.text.BreakIterator
+import java.text.BreakIterator
 import java.util.Locale
 
 internal actual fun justifyGraphemeBoundaries(text: String, checkCancellation: () -> Unit): List<Int> {

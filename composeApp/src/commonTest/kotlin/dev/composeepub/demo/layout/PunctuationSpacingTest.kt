@@ -19,6 +19,16 @@ import kotlin.test.assertTrue
 
 class PunctuationSpacingTest {
     @Test
+    fun 字距指纹按位置排序且不受插入顺序影响() {
+        val left = GlyphSpacing(1, letterSpacing = 2f)
+        val right = GlyphSpacing(3, halfWidth = true)
+        val forward = LineSpacing(mapOf(1 to left, 3 to right))
+        val reverse = LineSpacing(mapOf(3 to right, 1 to left))
+        assertEquals(forward.fingerprint, reverse.fingerprint)
+        assertTrue(reverse.fingerprint.startsWith("1:1:2.0:false:0.0;3:1:0.0:true:0.0;"))
+    }
+
+    @Test
     fun `六种模式分别保留相邻规则起始边末边与首行例外`() {
         val text = "「中，文」"
         val expected = mapOf(
