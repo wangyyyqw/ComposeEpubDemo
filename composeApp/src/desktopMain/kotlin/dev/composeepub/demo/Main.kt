@@ -50,6 +50,7 @@ fun main() = application {
             libraryDirectory = desktopLibraryDirectory(),
             pickBook = { null },
             pickBooks = { pickDesktopBooks(window) },
+            exportEpub = { source, fileName -> saveEpubWithDesktopPicker(window, source, fileName) },
             decodeImage = { bytes -> runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull() },
             onLifecycleReady = { flush, close -> flushReader = flush; closeReader = close },
         )

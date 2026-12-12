@@ -64,6 +64,8 @@ import dev.composeepub.demo.library.TxtChapterPreview
 import dev.composeepub.demo.library.TxtChapterRule
 import dev.composeepub.demo.library.projectShelf
 
+internal data class BookExportMessage(val bookId: String, val text: String)
+
 internal data class BookshelfState(
     val books: List<BookEntry> = emptyList(),
     val covers: Map<String, ImageBitmap> = emptyMap(),
@@ -77,6 +79,8 @@ internal data class BookshelfState(
     val selection: ShelfSelection = ShelfSelection(),
     val pendingRemovalCount: Int = 0,
     val importSummary: String? = null,
+    val bookExportingId: String? = null,
+    val bookExportMessage: BookExportMessage? = null,
     val txtImportPreview: TxtImportPreview? = null,
     val tags: List<ShelfTag> = emptyList(),
     val txtRules: List<TxtChapterRule> = emptyList(),
@@ -91,6 +95,7 @@ internal data class TxtImportPreview(
 
 internal class BookshelfActions(
     val onImport: () -> Unit,
+    val onExport: (BookEntry) -> Unit,
     val onOpen: (BookEntry) -> Unit,
     val onUpdateMetadata: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
     val onRetry: () -> Unit,
@@ -156,7 +161,7 @@ internal fun BookshelfScreen(
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
     details?.let { original ->
         val book = state.books.firstOrNull { it.id == original.id } ?: original
-        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata,
+        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata, actions.onExport,
             onPreviewTxtRules = { details = null; previewingTxtRules = book }) { updated ->
             details = updated
         }
@@ -411,6 +416,7 @@ private fun BookDetailDialog(
     cover: ImageBitmap?,
     onDismiss: () -> Unit,
     onSave: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
+    onExport: (BookEntry) -> Unit,
     onPreviewTxtRules: () -> Unit,
     onBookUpdated: (BookEntry) -> Unit,
 ) {
@@ -487,6 +493,13 @@ private fun BookDetailDialog(
                 } else {
                     Text(book.title, style = MaterialTheme.typography.titleMedium)
                     Text(book.author.ifBlank { "佚名" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ShelfBookExportControls(
+                        book = book,
+                        enabled = enabled,
+                        exporting = state.bookExportingId == book.id,
+                        message = state.bookExportMessage?.takeIf { it.bookId == book.id }?.text,
+                        onExport = { onExport(book) },
+                    )
                 }
                 if (!editing) {
                     TextButton(onClick = onPreviewTxtRules, enabled = enabled) { Text("预览 TXT 规则") }

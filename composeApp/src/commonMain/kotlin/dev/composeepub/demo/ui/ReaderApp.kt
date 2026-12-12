@@ -30,6 +30,8 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.BookMetadataException
 import dev.composeepub.demo.library.LibraryStore
+import dev.composeepub.demo.library.LibraryBookExport
+import dev.composeepub.demo.library.LibraryBookExportResult
 import dev.composeepub.demo.library.ShelfPreferences
 import dev.composeepub.demo.library.ShelfGroupException
 import dev.composeepub.demo.library.ShelfTag
@@ -99,6 +101,7 @@ fun ReaderApp(
     sampleImage: ((ByteArray, Int) -> ImageBitmap?)? = null,
     planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     onLifecycleReady: (((suspend () -> Unit)?, (suspend () -> String?)?) -> Unit)? = null,
+    exportEpub: (suspend (Path, String) -> Boolean)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
@@ -106,7 +109,7 @@ fun ReaderApp(
     val picker = remember(libraryDirectory, coverResources) {
         ReaderPicker(
             scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory),
-            sampleImage, planImageDecode, coverResources, txtRuleStore = TxtRuleStore(libraryDirectory),
+            sampleImage, planImageDecode, coverResources, txtRuleStore = TxtRuleStore(libraryDirectory), exportEpub = exportEpub,
         )
     }
     val lifecycleCallback by rememberUpdatedState(onLifecycleReady)
@@ -133,6 +136,7 @@ fun ReaderApp(
                         onImport = {
                             if (pickBooks == null) picker.importBook(pickBook) else picker.importBooks(pickBooks)
                         },
+                        onExport = picker::exportBook,
                         onOpen = { picker.open(it, fontPlatform) },
                         onUpdateMetadata = picker::updateBookMetadata,
                         onRetry = picker::loadLibrary,
@@ -167,6 +171,7 @@ internal class ReaderPicker(
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     private val coverResources: BookshelfCoverResources? = null,
     private val txtRuleStore: TxtRuleStore? = null,
+    private val exportEpub: (suspend (Path, String) -> Boolean)? = null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -249,6 +254,21 @@ internal class ReaderPicker(
             expectedTxtDigest = prepareTxtPreview(selection) ?: return@run
         }
         importSelectedBooks(selected, expectedTxtDigest)
+    }
+
+    fun exportBook(entry: BookEntry) {
+        if (metadataSave?.isActive == true || shelf.loading != null) return
+        run("正在导出 EPUB…", "保存文件失败，请重试。") {
+            shelf = shelf.copy(bookExportingId = entry.id)
+            val result = exportEpub?.let { LibraryBookExport(library, it).export(entry) }
+            val message = when (result) {
+                LibraryBookExportResult.Saved -> "EPUB 已导出，书库未改变。"
+                LibraryBookExportResult.Cancelled -> "已取消导出，书库未改变。"
+                is LibraryBookExportResult.Failed -> result.message
+                null -> "当前平台暂不支持 EPUB 导出。"
+            }
+            shelf = shelf.copy(bookExportMessage = BookExportMessage(entry.id, message))
+        }
     }
 
     private fun PickedBookSelection.isPreviewableTxt(): Boolean =
@@ -641,7 +661,7 @@ internal class ReaderPicker(
     }
 
     fun updateBookMetadata(id: String, title: String, author: String, onResult: (BookEntry?, String?) -> Unit) {
-        if (metadataSave?.isActive == true) {
+        if (metadataSave?.isActive == true || shelf.bookExportingId != null) {
             onResult(null, "书籍信息正在保存，请稍后重试。")
             return
         }
@@ -729,7 +749,7 @@ internal class ReaderPicker(
 
     private fun run(message: String, failure: String, action: suspend () -> Unit) {
         if (closed || operation != null || tagSave != null || txtRuleJob != null) return
-        shelf = shelf.copy(loading = message, error = null, importSummary = null)
+        shelf = shelf.copy(loading = message, error = null, importSummary = null, bookExportMessage = null)
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 ensureActive()
@@ -745,7 +765,7 @@ internal class ReaderPicker(
                 bookmarks?.close()
                 bookmarks = null
                 session = null
-                shelf = shelf.copy(loading = null, txtImportPreview = null)
+                shelf = shelf.copy(loading = null, txtImportPreview = null, bookExportingId = null)
                 operation = null
             }
         }

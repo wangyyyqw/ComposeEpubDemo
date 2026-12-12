@@ -38,6 +38,34 @@ import kotlin.test.assertTrue
 /** 经真实书库、EPUB、偏好磁盘和 Picker 入口验证设置保存与阅读生命周期。 */
 class ReaderPickerTest {
     @Test
+    fun 导出互斥且保存失败后可重试() = withPicker { fixture ->
+        val book = fixture.library.importBook(writePickerEpub(fixture.directory.parent!!, "原书.epub", "正文"))
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val picker = ReaderPicker(fixture.scope, fixture.library, { null }, fixture.directory / "images", fixture.store,
+            exportEpub = { _, _ ->
+                calls++
+                release.await()
+                if (calls == 1) throw IOException("写入失败")
+                true
+            })
+        picker.loadLibrary()
+        awaitPicker { picker.shelf.ready && picker.shelf.loading == null }
+        picker.exportBook(book)
+        picker.exportBook(book)
+        assertEquals(book.id, picker.shelf.bookExportingId)
+        release.complete(Unit)
+        awaitPicker { picker.shelf.loading == null }
+        assertEquals(1, calls)
+        assertTrue(assertNotNull(picker.shelf.bookExportMessage).text.contains("写入失败"))
+        assertNull(picker.shelf.bookExportingId)
+        picker.exportBook(book)
+        awaitPicker { picker.shelf.loading == null }
+        assertEquals(2, calls)
+        assertEquals(BookExportMessage(book.id, "EPUB 已导出，书库未改变。"), picker.shelf.bookExportMessage)
+    }
+
+    @Test
     fun `单个TXT确认前只展示章名确认后才转换并入架`() = withPicker { fixture ->
         val source = writePickerTxt(fixture.directory.parent!!, "确认.txt", "第一章 起点\n正文\n第二章 终点\n末段")
         var released = 0
@@ -407,7 +435,7 @@ class ReaderPickerTest {
     }
 }
 
-private class PreferencesFixture(val directory: Path, scope: CoroutineScope) {
+private class PreferencesFixture(val directory: Path, val scope: CoroutineScope) {
     val writes = PreferenceWrites()
     val store = ReaderPreferencesStore(directory, writes)
     val library = LibraryStore(directory)

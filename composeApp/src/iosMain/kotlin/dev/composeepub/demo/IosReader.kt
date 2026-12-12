@@ -7,12 +7,22 @@ import androidx.compose.ui.window.ComposeUIViewController
 import dev.composeepub.demo.ui.PickedBook
 import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.ReaderApp
+import kotlin.coroutines.resume
 import kotlin.native.ref.WeakReference
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path
 import okio.Path.Companion.toPath
+import okio.SYSTEM
+import platform.Foundation.NSUUID
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSURL
@@ -33,6 +43,7 @@ fun createReaderViewController(): UIViewController {
             pickBook = { null },
             decodeImage = { bytes -> runCatching { bytes.decodeToImageBitmap() }.getOrNull() },
             pickBooks = picker::pick,
+            exportEpub = picker::export,
         )
     }.also { picker.host = WeakReference(it) }
 }
@@ -40,10 +51,11 @@ fun createReaderViewController(): UIViewController {
 private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
     var host: WeakReference<UIViewController>? = null
     private var pending: CancellableContinuation<List<PickedBookSelection>?>? = null
+    private var pendingExport: CancellableContinuation<Boolean>? = null
 
     suspend fun pick(): List<PickedBookSelection>? {
         val presenter = host?.get() ?: return null
-        if (pending != null || presenter.presentedViewController != null) return null
+        if (pending != null || pendingExport != null || presenter.presentedViewController != null) return null
         return suspendCancellableCoroutine { continuation ->
             pending = continuation
             val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeEPUB, UTTypePlainText), asCopy = true)
@@ -53,7 +65,35 @@ private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
         }
     }
 
+    suspend fun export(source: Path, fileName: String): Boolean {
+        val presenter = host?.get() ?: return false
+        if (pending != null || pendingExport != null || presenter.presentedViewController != null) return false
+        val directory = NSTemporaryDirectory().toPath() / NSUUID().UUIDString
+        val temporary = directory / fileName
+        try {
+            withContext(Dispatchers.IO) {
+                FileSystem.SYSTEM.createDirectory(directory, mustCreate = true)
+                FileSystem.SYSTEM.copy(source, temporary)
+            }
+            return suspendCancellableCoroutine { continuation ->
+                pendingExport = continuation
+                val url = NSURL.fileURLWithPath(temporary.toString())
+                val picker = UIDocumentPickerViewController(forExportingURLs = listOf(url), asCopy = true)
+                picker.delegate = this
+                presenter.presentViewController(picker, animated = true, completion = null)
+            }
+        } finally {
+            pendingExport = null
+            withContext(NonCancellable + Dispatchers.IO) {
+                FileSystem.SYSTEM.deleteRecursively(directory, mustExist = false)
+            }
+        }
+    }
+
     override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
+        pendingExport?.let { it.resume(didPickDocumentsAtURLs.isNotEmpty()); return }
+        // 导出取消后的迟到回调不能当成导入副本清理。
+        if (pending == null) return
         val selections = didPickDocumentsAtURLs.mapNotNull { it as? NSURL }.map { url ->
             val name = url.lastPathComponent ?: "未命名 EPUB"
             val cleanup = {
@@ -71,7 +111,10 @@ private class IosEpubPicker : NSObject(), UIDocumentPickerDelegateProtocol {
         finish(selections)
     }
 
-    override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) = finish(null)
+    override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
+        pendingExport?.let { it.resume(false); return }
+        finish(null)
+    }
 
     private fun finish(selections: List<PickedBookSelection>?) {
         val continuation = pending

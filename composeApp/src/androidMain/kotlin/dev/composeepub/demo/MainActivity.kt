@@ -70,6 +70,11 @@ private fun AndroidReader() {
     val context = LocalContext.current.applicationContext
     val request = remember { OpenDocumentRequest<List<Uri>>() }
     val launcher = rememberLauncherForActivityResult(OpenLocalDocuments, request::complete)
+    val exportRequest = remember { OpenDocumentRequest<Uri>() }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/epub+zip"),
+        exportRequest::complete,
+    )
 
     ReaderApp(
         libraryDirectory = context.filesDir.absolutePath.toPath() / "library",
@@ -116,6 +121,14 @@ private fun AndroidReader() {
                     throw error
                 }
             }
+        },
+        exportEpub = { source, fileName ->
+            saveEpubWithAndroidPicker(
+                context,
+                exportRequest,
+                { exportLauncher.launch(fileName) },
+                source,
+            )
         },
         decodeImage = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() },
         onBack = { enabled, action -> BackHandler(enabled = enabled, onBack = action) },
