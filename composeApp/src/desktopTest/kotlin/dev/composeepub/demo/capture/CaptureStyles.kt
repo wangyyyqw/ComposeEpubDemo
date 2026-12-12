@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
@@ -44,7 +45,7 @@ internal class CaptureStyles(
     contentWidth: Int? = null,
     private val embedded: Map<String, CaptureFontNames> = emptyMap(),
 ) {
-    private class Style(val css: CssStyle, val margin: List<Double>? = null)
+    private class Style(val css: CssStyle, val margin: List<Double>? = null, val runDirection: CssDirection = css.direction)
     private class Block(val node: StyledElement, val style: Style)
     private class Source(val style: Style, val block: Block?)
     private val sources = mutableMapOf<List<Int>, Source>()
@@ -62,7 +63,8 @@ internal class CaptureStyles(
                 block?.node === node -> block.style
                 inherited != null && block?.style?.css?.writingMode == CssWritingMode.HorizontalTb &&
                     node.source == StyledElementSource.Document && !node.createsAuthoredInlineRun() -> inherited
-                else -> Style(node.style)
+                // 冻结端行内级联读取 CSS 声明，单独的 HTML dir 不覆盖父级区间方向。
+                else -> Style(node.style, runDirection = node.style.declaredDirection ?: inherited?.runDirection ?: node.style.direction)
             }
             val nested = if (node.children.any { it is StyledElement }) margins?.descendants(node) else null
             for (child in node.children) when (child) {
@@ -144,16 +146,28 @@ internal class CaptureStyles(
         return pseudo?.let { Style(it.style) }
     }
 
-    fun runs(
-        line: ReaderLine, painted: ReaderPagePaint, offset: (Int) -> Int = { it - line.layoutStart },
-    ): List<CaptureJson> {
+    fun runFields(line: ReaderLine, painted: ReaderPagePaint, offset: (Int) -> Int, layoutText: String?): CaptureJson {
+        val native = runs(line, painted, null)
+        // 冻结端重分列时只传入块文字和样式，原生区间仍供核查。
+        if (line.verticalFragment?.recolumned == true) return mapOf("runs" to emptyList<CaptureJson>(), "layoutRuns" to native)
+        val project = layoutText != null || line.sourceMarkers.any { it.kind == ReaderSourceMarkerKind.Image } ||
+            line.sourceRuns.any { run -> sources[run.domPath]?.style?.let { it.runDirection != it.css.direction } == true }
+        val displayed = if (project) runs(line, painted, offset) else native
+        return buildMap {
+            put("runs", displayed)
+            if (layoutText != null || displayed != native) put("layoutRuns", native)
+            if (layoutText != null) put("layoutText", layoutText)
+        }
+    }
+
+    private fun runs(line: ReaderLine, painted: ReaderPagePaint, offset: ((Int) -> Int)?): List<CaptureJson> {
         val result = mutableListOf<CaptureJson>()
         val block = line.block()
         val baseSize = painted.layoutFor(line.textLayout).layoutInput.style.fontSize.cssPx()
         var previousSource: Style? = null
         for ((start, end, span) in segments(line, painted)) {
-            val from = offset(start)
-            val to = offset(end)
+            val from = offset?.invoke(start) ?: (start - line.layoutStart)
+            val to = offset?.invoke(end) ?: (end - line.layoutStart)
             if (from == to) continue
             val source = line.runStyle(start, end, block)
             // 行保留作者声明，区间读取排版选中的单族，未投影时仍保留原请求。
@@ -162,9 +176,9 @@ internal class CaptureStyles(
             val baseline = if (shift == null || shift == 0f) 0f else null.also {
                 unsupported += "runs.baselineShift：TLR仅保留相对ascent的倍率，缺少实际glyph-run基线；倍率保留于layoutSpans"
             }
-            val record = mapOf("displayRange" to listOf(from, to),
-                "style" to style(source, span, baseSize, families,
-                    line.writingMode.name.replaceFirstChar(Char::lowercaseChar)), "baselineShift" to baseline)
+            val measured = style(source, span, baseSize, families, line.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+            val effective = if (offset == null || source == null) measured else line.displayStyle(start, source, measured, baseSize)
+            val record = mapOf("displayRange" to listOf(from, to), "style" to effective, "baselineShift" to baseline)
             val previous = result.lastOrNull()
             // 竖排重分列后不再携带原注音。相同样式只按当前列实际保留的注音基文划界。
             val boundary = if (line.verticalGlyphs.isEmpty()) previousSource !== source
@@ -179,6 +193,16 @@ internal class CaptureStyles(
             previousSource = source
         }
         return result
+    }
+
+    private fun ReaderLine.displayStyle(start: Int, source: Style, measured: CaptureJson, baseSize: Float?): CaptureJson {
+        // 图片替换掉原行内区间，冻结端按宿主的有效字号记录占位符。上标本身仍使用原测量字号。
+        if (baseSize != null && sourceMarkers.any { it.layoutOffset == start && it.kind == ReaderSourceMarkerKind.Image }) {
+            val size = if (baseSize == source.css.fontSize) source.css.computedSize() else baseSize
+            return measured + ("usedFontSize" to size)
+        }
+        if (source.runDirection == source.css.direction) return measured
+        return measured + ("direction" to source.runDirection.name.lowercase())
     }
 
     /** 原生跨度保留叠加顺序；手动两端对齐、word-spacing 和绘制 palette 的覆盖不丢失。 */

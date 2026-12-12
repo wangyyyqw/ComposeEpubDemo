@@ -185,6 +185,8 @@ data class CssStyle(
     internal val unitlessLineHeight: Double? = null,
     /** 作者相对上下边距在阅读字号覆盖前后的双精度投影。 */
     internal val scaledVerticalMargins: Pair<Double?, Double?>? = null,
+    /** 仅本地 CSS 指定的方向。HTML dir 提示仍参与正式排版的 direction 计算。 */
+    internal val declaredDirection: CssDirection? = null,
 ) {
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =

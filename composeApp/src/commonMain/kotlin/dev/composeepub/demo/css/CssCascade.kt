@@ -261,6 +261,9 @@ internal class CssStyleComputer(
                     (declaration?.value as? CssTextSpacingTrimValue)?.let { it.mode == null } == true
             },
             direction = direction,
+            declaredDirection = direction.takeIf {
+                cascade.hasDeclaredTextWinner(Direction) && !cascade.winner(Direction).inherits(Direction)
+            },
             whiteSpace = computed(WhiteSpace, inherited.whiteSpace, CssWhiteSpace.Normal),
             tabSize = when (val value = cascade.winner(TabSize)?.value) {
                 CssKeyword.Initial -> 8

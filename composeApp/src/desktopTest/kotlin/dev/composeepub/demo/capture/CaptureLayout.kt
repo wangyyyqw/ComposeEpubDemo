@@ -167,13 +167,7 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
     fun offset(index: Int) = index - line.layoutStart - boxes.count { it < index }
     val raw = text.substring(line.layoutStart, line.layoutEnd).removeSuffix("\n")
     val displayed = if (boxes.isEmpty()) raw else raw.filterIndexed { i, _ -> line.layoutStart + i !in boxes }
-    val runs = styles.runs(line, painted)
-    // 冻结端重分列时只传入块文字和样式。保留原生区间以核查实际绘制与采集差异。
-    val projection = when {
-        line.verticalFragment?.recolumned == true -> mapOf("runs" to emptyList<CaptureJson>(), "layoutRuns" to runs)
-        boxes.isNotEmpty() -> mapOf("runs" to styles.runs(line, painted, ::offset), "layoutRuns" to runs, "layoutText" to raw)
-        else -> mapOf("runs" to runs)
-    }
+    val projection = styles.runFields(line, painted, ::offset, raw.takeIf { boxes.isNotEmpty() })
     return mapOf(
         "sourceRanges" to sourceRanges(line),
         "displayText" to displayed,

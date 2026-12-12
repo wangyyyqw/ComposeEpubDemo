@@ -261,6 +261,34 @@ class CaptureStylesTest {
     }
 
     @Test
+    fun `上标图片占位符使用宿主字号且保留旁边上标和原测量字号`() {
+        render("<p>前<sup>注<a href='#n'><img src='missing.png'/></a></sup>后</p>",
+            "p{font-size:20px} sup{font-size:70%} img{width:12px;height:12px}", "前注\uFFFC后") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            fun sizes(key: String) = line.records(key).map { (it["style"] as Map<*, *>)["usedFontSize"] }
+            assertEquals(listOf(20f, 14f, 14f, 20f), sizes("layoutRuns"))
+            // 占位符与后面的同字体正文共用区间，前面的上标文字独立。
+            assertEquals(listOf(listOf(0, 1), listOf(1, 2), listOf(2, 4)), line.records("runs").map { it["displayRange"] })
+            assertEquals(listOf(20f, 14f, 20f), sizes("runs"))
+        }
+    }
+
+    @Test
+    fun `阿拉伯文行内方向继承最近的CSS声明且保留原生dir提示`() {
+        render("<p>س<bdi dir='ltr'>AB</bdi><span><bdi dir='rtl'>CD</bdi></span><bdi class='latin' dir='rtl'>EF</bdi></p>",
+            "p{direction:rtl} span,.latin{direction:ltr}", "سABCDEF") { data, _ ->
+            val line = data.records("pages").single().records("lines").single()
+            fun directions(key: String) = line.records(key).flatMap { run ->
+                val range = run["displayRange"] as List<*>
+                List((range[1] as Int) - (range[0] as Int)) { (run["style"] as Map<*, *>)["direction"] }
+            }
+            assertEquals(true, line["rtl"])
+            assertEquals(listOf("rtl", "rtl", "rtl", "ltr", "ltr", "ltr", "ltr"), directions("runs"))
+            assertEquals(listOf("rtl", "ltr", "ltr", "rtl", "rtl", "ltr", "ltr"), directions("layoutRuns"))
+        }
+    }
+
+    @Test
     fun `竖排区间按字形绘制色区分主题色与同值作者色`() {
         render("<p>甲<span>乙</span>丙</p>", "body{writing-mode:vertical-rl} span{color:#24211e}", "甲乙丙") { data, _ ->
             val line = data.records("pages").single().records("lines").single()
