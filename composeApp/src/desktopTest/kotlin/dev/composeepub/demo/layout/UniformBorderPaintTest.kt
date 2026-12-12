@@ -34,6 +34,13 @@ class UniformBorderPaintTest {
         }
     }
 
+    @Test
+    fun `零宽实线框不绘制发丝线`() {
+        val side = CssBorderSide(0f, CssBorderStyle.Solid, 0xFF333333u)
+        val border = ReaderBorder(CssBorders(side, side, side, side), Rect(4f, 5f, 54f, 41f), true, true)
+        assertContentEquals(raster {}, raster { drawReaderBorder(border, BlendMode.SrcOver) })
+    }
+
     private fun raster(draw: DrawScope.() -> Unit): ByteArray =
         Surface.makeRasterN32Premul(192, 150).use { surface ->
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(192f, 150f)) {

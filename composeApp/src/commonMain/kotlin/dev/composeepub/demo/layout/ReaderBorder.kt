@@ -59,7 +59,7 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMod
     val side = sides.top
     if ((border.starts && border.ends || border.clone) &&
         side == sides.right && side == sides.bottom && side == sides.left &&
-        side.style == CssBorderStyle.Solid
+        side.style == CssBorderStyle.Solid && side.effectiveWidth > 0f
     ) {
         val half = side.effectiveWidth / 2f
         val strokeBox = box.deflate(half)
