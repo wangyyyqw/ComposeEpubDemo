@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssRubyAlign
 import dev.composeepub.demo.css.CssRubyPosition
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 
 /** 基文范围属于最终宿主 TLR；注音不占正文码元、宽度或行高。 */
@@ -21,6 +22,7 @@ internal data class MeasuredRuby(
     val origin: Offset,
     val baseStart: Int,
     val baseEnd: Int,
+    val style: CssStyle?,
 )
 
 internal class HorizontalRubyLayout(
@@ -77,7 +79,7 @@ internal class HorizontalRubyLayout(
         val dx = if (ruby.style.align != CssRubyAlign.Start) slack / 2f
             else if (ruby.style.direction == CssDirection.Rtl) slack else 0f
         val y = if (ruby.style.position == CssRubyPosition.Under) base.bottom - top else base.top - bottom
-        return MeasuredRuby(layout, Offset(base.left + dx, y), from, until)
+        return MeasuredRuby(layout, Offset(base.left + dx, y), from, until, ruby.style.inline.spacingCss)
     }
 
     private fun measure(ruby: InlineRuby, input: TextLayoutInput): TextLayoutResult {

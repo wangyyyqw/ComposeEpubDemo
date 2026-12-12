@@ -497,7 +497,7 @@ internal class PageComposer(
             } else null,
         )
         for (ruby in measured.rubies) draft.rubies += ReaderRuby(
-            ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex,
+            ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex, ruby.style,
         )
         val imageDelta = Offset(origin.x, delta.y)
         for (image in measured.images) draft.images += image.copy(
@@ -522,7 +522,10 @@ internal class PageComposer(
                 draft.floatPaintGroups += ReaderPaintGroup(id, groupId, atomic.style.opacity, draft.nextOrder(), borderBox = bounds)
                 id
             } else groupId
-            draft.inlineBoxes += ReaderInlineBox(atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup)
+            draft.inlineBoxes += ReaderInlineBox(
+                atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
+                contentCfi = atomic.content?.lines?.firstOrNull()?.line?.firstCfi, paintOrder = draft.paintOrder,
+            )
             addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = boxGroup))
             addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = boxGroup))
             val content = atomic.content ?: continue
@@ -900,7 +903,7 @@ internal class PageComposer(
         }
         draft.rubies += page.rubies.map { it.copy(origin = it.origin + origin, lineIndex = it.lineIndex + lineBase) }
         draft.inlineBoxes += page.inlineBoxes.map {
-            it.copy(rect = it.rect.translate(origin), paintGroupId = groupFor(it.paintGroupId))
+            it.copy(rect = it.rect.translate(origin), paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
     }
 

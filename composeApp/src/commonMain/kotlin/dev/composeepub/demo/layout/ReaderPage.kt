@@ -28,6 +28,7 @@ import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssWritingMode
@@ -247,6 +248,7 @@ data class ReaderVerticalRuby internal constructor(
     val baseStart: Int,
     val baseEnd: Int,
     val glyphs: List<ReaderVerticalGlyph>,
+    internal val style: CssStyle? = null,
 )
 
 /** 翻页和试排只复制几何，真实 TLR 及来源保持共享。 */
@@ -385,6 +387,7 @@ internal data class ReaderRuby(
     val baseStart: Int,
     val baseEnd: Int,
     val lineIndex: Int,
+    val style: CssStyle?,
 )
 
 /** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */

@@ -59,6 +59,9 @@ data class ReaderInlineBox(
     /** 非空盒的文字和图片有独立命中几何，盒背景只作为空隙命中的回退。 */
     val hasContent: Boolean = false,
     val paintGroupId: Int? = null,
+    /** 盒内首行来源与元素命中 CFI 分开，空盒没有文字锚点。 */
+    internal val contentCfi: String? = null,
+    internal val paintOrder: Int = 0,
 )
 
 internal fun StyledElement.measureEmptyInlineBox(

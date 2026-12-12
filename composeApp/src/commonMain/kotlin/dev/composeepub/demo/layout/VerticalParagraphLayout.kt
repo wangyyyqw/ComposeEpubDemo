@@ -319,7 +319,7 @@ private class VerticalColumnLayout(
             val bases = line.verticalGlyphs.filter { checkCancellation(); it.layoutStart >= ruby.start && it.layoutEnd <= end }
             if (bases.isEmpty()) continue
             val base = Rect(0f, bases.first().rect.top, line.rect.width, bases.last().rect.bottom)
-            add(ReaderVerticalRuby(ruby.start, end, rubyGlyphs(ruby, base)))
+            add(ReaderVerticalRuby(ruby.start, end, rubyGlyphs(ruby, base), ruby.style.inline.spacingCss))
         }
     }
 

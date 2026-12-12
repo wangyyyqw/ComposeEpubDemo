@@ -83,6 +83,8 @@ class CaptureVerticalTest {
             val end = cfi.pointAt(chapter.resolveFragment("two") + 0, 1)
             assertEquals("前山川后", capture["sourceText"])
             assertEquals("note", record["text"])
+            assertEquals("over", record["position"])
+            assertEquals(10f, (record["style"] as Map<*, *>)["usedFontSize"])
             assertEquals(start, record["cfi"])
             assertEquals(end, record["endCfi"])
             assertEquals(cfi.resolve(start!!), cfi.resolve(record["cfi"] as String))

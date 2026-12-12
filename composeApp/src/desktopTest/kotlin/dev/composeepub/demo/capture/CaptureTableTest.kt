@@ -29,12 +29,13 @@ class CaptureTableTest {
         val merged = EpubElement("td", mapOf("colspan" to "2", "style" to "color:#123456"),
             listOf(EpubElement("span", mapOf("style" to "color:red"), listOf(EpubText("甲"))), image()))
         val table = element("table", element("tr", merged, empty))
-        val chapter = chapter(element("p", image()), table, element("p", image()))
+        val box = EpubElement("span", mapOf("style" to "display:inline-block;width:10px;height:10px"), emptyList())
+        val chapter = chapter(element("p", box, image()), table, element("p", image(), box))
         val styled = prepareChapterStyles(chapter)
         val pages = paginateChapter(chapter, styled.root, 260, 400, measurer, imageFor = { ImageBitmap(8, 8) })
         val data = captureChapter(chapter, pages, CaptureStyles(styled)) { _, _ -> }
         val objects = data.records("pages").single().records("objects")
-        assertEquals(listOf("image", "cell", "image", "cell", "image"), objects.map { it["kind"] })
+        assertEquals(listOf("inlineBox", "image", "cell", "image", "cell", "image", "inlineBox"), objects.map { it["kind"] })
         val cfi = ChapterCfiIndex(chapter)
         val cells = objects.filter { it["kind"] == "cell" }
         assertEquals((0..1).map { assertNotNull(cfi.pointAt(listOf(0, 1, 0, it))) }, cells.map { it["cfi"] })

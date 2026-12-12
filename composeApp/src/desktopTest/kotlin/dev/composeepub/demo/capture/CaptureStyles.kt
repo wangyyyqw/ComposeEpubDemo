@@ -34,7 +34,7 @@ internal class CaptureStyles(
 ) {
     private data class Source(val owner: StyledElement, val block: StyledElement?)
     private val sources = mutableMapOf<List<Int>, Source>()
-    private val cells = mutableMapOf<List<Int>, CssStyle>()
+    private val objectStyles = mutableMapOf<List<Int>, CssStyle>()
     private val unsupported = linkedSetOf<String>()
 
     init {
@@ -42,8 +42,9 @@ internal class CaptureStyles(
             when (node) {
                 is StyledText -> if (owner != null) node.sourcePath?.let { sources[it] = Source(owner, block) }
                 is StyledElement -> {
-                    if (node.style.display == CssDisplay.TableCell || node.tag == "td" || node.tag == "th") {
-                        node.sourcePath?.let { cells[it] = node.style }
+                    if (node.style.display == CssDisplay.TableCell || node.style.display == CssDisplay.InlineBlock ||
+                        node.tag == "td" || node.tag == "th") {
+                        node.sourcePath?.let { objectStyles[it] = node.style }
                     }
                     val next = if (node.style.display in textBlocks) node else block
                     node.children.forEach { visit(it, node, next) }
@@ -55,9 +56,10 @@ internal class CaptureStyles(
 
     val limitations: List<String> get() = unsupported.toList()
 
-    /** 单元格样式取自格节点，不能借用格内首行或子元素的样式。 */
-    fun cell(path: List<Int>): CaptureJson? {
-        val css = cells[path] ?: return null
+    /** 对象样式取自自身节点，不能借用首行或子元素的样式。 */
+    fun box(path: List<Int>?): CaptureJson? = path?.let { objectStyles[it] }?.let(::objectStyle)
+
+    fun objectStyle(css: CssStyle): CaptureJson {
         val family = resolver?.resolve(css.fontFamilies, css.fontStretch) ?: css.fontFamilies.composeFamily()
         val ratio = css.fontSizeAdjust?.let {
             resolver?.xHeightRatio(css.fontFamilies, FontWeight(css.fontWeight), if (css.italic) FontStyle.Italic else FontStyle.Normal)

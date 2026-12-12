@@ -29,7 +29,7 @@ class CaptureRubyTest {
         val paragraph = EpubElement("p", emptyMap(), listOf(EpubText("前"), ruby, EpubText("后")))
         val body = EpubElement("body", emptyMap(), listOf(paragraph))
         val chapter = EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(body)), listOf(EpubStyleSheet(path,
-            "html,body,p {margin:0;padding:0} p {font-size:18.4px;line-height:30px} rt {font-size:9.2px;color:red}")))
+            "html,body,p {margin:0;padding:0} p {font-size:18.4px;line-height:30px} rt {font-size:9.2px;color:red;ruby-position:under}")))
         val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
         val pages = paginateChapter(chapter, styleChapter(chapter), 320, 200, measurer)
         val capture = captureChapter(chapter, pages) { _, _ -> }
@@ -38,6 +38,7 @@ class CaptureRubyTest {
         assertEquals("前山水后", capture["sourceText"])
         assertEquals("ruby", record["kind"])
         assertEquals("shan shui", record["text"])
+        assertEquals("under", record["position"])
         val cfi = ChapterCfiIndex(chapter)
         assertEquals(cfi.pointAt(listOf(0, 0, 1, 0, 0), 0), record["cfi"])
         assertEquals(cfi.pointAt(listOf(0, 0, 1, 1, 0), 1), record["endCfi"])

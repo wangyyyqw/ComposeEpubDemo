@@ -33,6 +33,24 @@ import org.jetbrains.skia.Surface
 
 class CaptureStylesTest {
     @Test
+    fun `空行内盒保留元素命中且采集不伪造文字锚点`() {
+        render("<p>前<span id='mark'></span>后</p>",
+            "#mark{display:inline-block;width:19px;height:19px;margin:0 4px;color:red}", "前后") { data, pages ->
+            val page = pages.single()
+            val box = page.inlineBoxes.single()
+            assertNotNull(box.cfi)
+            val record = data.records("pages").single().records("objects").single()
+            assertEquals("inlineBox", record["kind"])
+            assertTrue(record.containsKey("cfi"))
+            assertNull(record["cfi"])
+            assertEquals(listOf(box.rect.left, box.rect.top, box.rect.width, box.rect.height), record["rect"])
+            val style = record["style"] as Map<*, *>
+            assertEquals(0xffff0000L, style["colorArgb"])
+            assertEquals(listOf(4f, 0f, 4f, 0f), style["margin"])
+        }
+    }
+
+    @Test
     fun `正式样式和真实lease补齐有效字号字重字族并合并绘制颜色覆盖`() {
         render("<p><strong>A<span style='font-size:1.25em'>B</span>C</strong>D</p>",
             "p {font-size:18.4px;line-height:29.44px;margin:3px 5px 7px 11px;padding:2px}", "ABCD") { data, _ ->

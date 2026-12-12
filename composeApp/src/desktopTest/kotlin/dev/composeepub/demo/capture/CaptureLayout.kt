@@ -66,26 +66,45 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
     )
 }
 
-/** 按分页流顺序合并对象。空格没有绘制步骤，同序的格框仍先于格内图片。 */
+private data class PageObject(val order: Int, val offset: Int, val fields: CaptureJson)
+
+/** 同行先按宿主标记排列行内盒与图片，再导出注音。格框先于格内图片，空格保持表格遍历顺序。 */
 private fun captureObjects(
     page: ReaderPage, lines: List<ReaderLine>, cfi: ChapterCfiIndex, styles: CaptureStyles, painted: ReaderPagePaint,
-): List<CaptureJson> = buildList<Pair<Int, CaptureJson>> {
+): List<CaptureJson> {
+    val markers = buildMap {
+        for (line in page.lines) for (marker in line.sourceMarkers) {
+            marker.domPath?.let { put(it, line.paintOrder to marker.layoutOffset) }
+        }
+    }
+    val objects = mutableListOf<PageObject>()
+    fun inline(path: List<Int>?, order: Int, fields: CaptureJson) {
+        val marker = path?.let(markers::get)
+        objects += PageObject(marker?.first ?: order, marker?.second ?: 0, fields)
+    }
     for (flow in page.tableFlowLines) for (cell in flow.cells) {
-        add(cell.order to mapOf("kind" to "cell", "cfi" to cfi.pointAt(cell.sourcePath),
-            "rect" to cell.rect.values(), "style" to styles.cell(cell.sourcePath)))
+        objects += PageObject(cell.order, -1, mapOf("kind" to "cell", "cfi" to cfi.pointAt(cell.sourcePath),
+            "rect" to cell.rect.values(), "style" to styles.box(cell.sourcePath)))
+    }
+    for (box in page.inlineBoxes) {
+        inline(box.domPath, box.paintOrder, mapOf("kind" to "inlineBox", "cfi" to box.contentCfi,
+            "rect" to box.rect.values(), "style" to styles.box(box.domPath)))
     }
     for (image in page.images) {
-        add(image.paintOrder to mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
-            "ref" to image.resourcePath, "rect" to image.rect.values()))
+        inline(image.domPath, image.paintOrder, mapOf("kind" to "image", "cfi" to image.cfi,
+            "anchorOffset" to image.anchorOffset, "ref" to image.resourcePath, "rect" to image.rect.values()))
     }
     for (ruby in page.rubies) {
         val line = page.lines[ruby.lineIndex]
-        add(line.paintOrder to captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi, styles, painted))
+        objects += PageObject(line.paintOrder, Int.MAX_VALUE,
+            captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi, styles, painted))
     }
     lines.forEachIndexed { index, line ->
-        for (ruby in line.verticalRubies) add(line.paintOrder to captureVerticalRuby(ruby, line, index, cfi, styles, painted))
+        for (ruby in line.verticalRubies) objects += PageObject(line.paintOrder, Int.MAX_VALUE,
+            captureVerticalRuby(ruby, line, index, cfi, styles, painted))
     }
-}.sortedBy { it.first }.map { it.second }
+    return objects.sortedWith(compareBy({ it.order }, { it.offset })).map { it.fields }
+}
 
 /** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
 internal fun capturePaintedLines(page: ReaderPage): List<ReaderLine> {
@@ -129,7 +148,9 @@ private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex
         "rect" to bounds.translate(ruby.origin).values(), "baseLineRect" to line.rect.values(),
         "baseline" to ruby.origin.y + layout.firstBaseline,
         "layoutOrigin" to listOf(ruby.origin.x, ruby.origin.y),
-        "style" to styles.detached(layout, line.writingMode.name.replaceFirstChar(Char::lowercaseChar)),
+        "position" to ruby.style?.rubyPosition?.name?.lowercase(),
+        "style" to (ruby.style?.let(styles::objectStyle)
+            ?: styles.detached(layout, line.writingMode.name.replaceFirstChar(Char::lowercaseChar))),
         "runs" to text.spanStyles.map { span ->
             mapOf("displayRange" to listOf(span.start, span.end),
                 "style" to rawSpan(span.item, layout.layoutInput.style.fontSize.value))
@@ -185,6 +206,8 @@ private fun captureVerticalRuby(ruby: ReaderVerticalRuby, line: ReaderLine, line
     }
     return mapOf(
         "kind" to "ruby", "text" to ruby.glyphs.joinToString("") { it.layout.layoutInput.text.text },
+        "position" to ruby.style?.rubyPosition?.name?.lowercase(),
+        "style" to ruby.style?.let(styles::objectStyle),
         "cfi" to start, "endCfi" to end, "lineIndex" to lineIndex,
         "baseLayoutRange" to listOf(ruby.baseStart, ruby.baseEnd),
         "writingMode" to line.writingMode.name.replaceFirstChar { it.lowercaseChar() },
