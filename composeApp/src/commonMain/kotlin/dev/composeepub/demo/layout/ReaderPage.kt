@@ -30,6 +30,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssWritingMode
+import kotlin.math.floor
 
 /** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
 class ReaderPage internal constructor(
@@ -221,6 +222,8 @@ data class ReaderVerticalGlyph internal constructor(
     val combined: Boolean = false,
     val decoration: TextDecoration? = null,
     internal val emphasis: ReaderTextEmphasis? = null,
+    /** 纵向装饰取原CSS字号；无装饰的注音和尾字不消费此值。 */
+    internal val decorationFontSize: Float = 0f,
 )
 
 /** 注音范围属于宿主段落；[glyphs] 的 UTF-16 位置只属于注音串，不构造正文来源。 */
@@ -719,7 +722,7 @@ private fun DrawScope.drawReaderVerticalGlyph(glyph: ReaderVerticalGlyph, paint:
     val color = layout.layoutInput.text.spanStyles.lastOrNull {
         it.start == 0 && it.end > 0 && it.item.color != Color.Unspecified
     }?.item?.color ?: layout.layoutInput.style.color
-    val stroke = maxOf(1f, layout.layoutInput.style.fontSize.value / 16f)
+    val stroke = maxOf(1f, floor(glyph.decorationFontSize / 10f))
     if (decoration.contains(TextDecoration.Underline)) {
         val x = rect.left + rect.width * .13f
         drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
