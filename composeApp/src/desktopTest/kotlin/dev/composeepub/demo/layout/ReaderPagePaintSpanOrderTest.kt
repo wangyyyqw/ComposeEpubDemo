@@ -113,6 +113,30 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `白纸下划线的端点和字形交叠处与冻结脚注图同色`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_FOOTNOTE_INPUT")))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        try {
+            val style = CssReaderStyle(fontSize = 16f, lineHeightMultiplier = 1.6f)
+            withPages(book, fonts, IntSize(320, 480), style) { _, pages ->
+                val page = pages.first()
+                val paint = prepareReaderPagePaint(page, white)
+                val image = raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) }
+                // 冻结 default 首图含每侧 16px 页边距，三倍内容画布需去除 48 个设备像素。
+                fun pixel(x: Int, y: Int) = image.getRGB(x - 48, y - 48)
+                assertEquals(0xFFDBC3BB.toInt(), pixel(105, 605))
+                for (x in 106..851) assertEquals(0xFFA26450.toInt(), pixel(x, 605), "列 $x")
+                assertEquals(0xFFC29A8D.toInt(), pixel(852, 605))
+                // [03] 底部与下划线相交，白纸和字形需先合成并按半精度取整。
+                assertEquals(0xFFA0614E.toInt(), pixel(635, 1123))
+                assertEquals(0xFFA36652.toInt(), pixel(636, 1123))
+                assertEquals(0xFFA66B58.toInt(), pixel(637, 1123))
+                assertEquals(0xFFC49E92.toInt(), pixel(692, 1125))
+            }
+        } finally { book.close() }
+    }
+
+    @Test
     fun `脚注链接按纸面透明度合成且透明预览不丢字`() {
         val body = "<p><a href='#note'>〔01〕脚注</a></p>"
         withFixture(body, "a{color:#8b3f27;text-decoration:underline}") { _, page ->

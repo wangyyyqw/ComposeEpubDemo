@@ -17,6 +17,8 @@ import org.jetbrains.skia.Surface
 import kotlin.math.ceil
 import kotlin.math.floor
 
+internal class WhiteLinkScope(scope: DrawScope, val layer: Surface) : DrawScope by scope
+
 // 先在透明半精度图层绘制字形、下划线和行内图片。平移保留设备像素的小数部分。
 internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope.() -> Unit): Boolean {
     val canvas = drawContext.canvas
@@ -31,7 +33,9 @@ internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope
     Surface.makeRaster(info).use { layer ->
         layer.canvas.translate(m[2] - left, m[5] - top)
         layer.canvas.scale(m[0], m[4])
-        CanvasDrawScope().draw(this, layoutDirection, layer.canvas.asComposeCanvas(), size, block = content)
+        CanvasDrawScope().draw(this, layoutDirection, layer.canvas.asComposeCanvas(), size) {
+            WhiteLinkScope(this, layer).content()
+        }
         layer.makeImageSnapshot().use { ink ->
             canvas.withSave {
                 canvas.nativeCanvas.resetMatrix()
@@ -57,10 +61,8 @@ private fun Image.drawOnWhite(canvas: org.jetbrains.skia.Canvas) {
     }
 }
 
-// 冻结白纸图的有效通道为 XR，黑白之间有 510 个间隔。按半精度合成后再转到 16 位和 8 位。
-private val whitePaper by lazy {
-    RuntimeEffect.makeForShader("""
-        uniform shader ink;
+// CPU 栅格的着色器会提升到单精度；在半精度运算边界显式按最近偶数舍入。
+internal const val halfPrecision = """
         float nearest(float x) {
             float f = floor(x);
             return x-f == 0.5 ? f+mod(f,2.0) : floor(x+0.5);
@@ -69,6 +71,13 @@ private val whitePaper by lazy {
             float unit = exp2(floor(log2(max(x,0.00006103515625))) - 10.0);
             return nearest(x/unit)*unit;
         }
+"""
+
+// 冻结白纸图的有效通道为 XR，黑白之间有 510 个间隔。按半精度合成后再转到 16 位和 8 位。
+private val whitePaper by lazy {
+    RuntimeEffect.makeForShader("""
+        uniform shader ink;
+        $halfPrecision
         float channel8(float xr) {
             float channel = nearest((xr * (1.0 / 510.0)) * 65535.0);
             return floor(channel/257.0+0.5) / 255.0;
