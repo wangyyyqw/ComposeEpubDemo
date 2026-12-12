@@ -5,12 +5,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.capture.CaptureFonts
@@ -36,6 +38,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -49,6 +52,31 @@ class ReaderPagePaintSpanOrderTest {
     private val brown = Color(0xFF24211E)
     private val nightText = Color(0xFFE6E6E6)
     private val mixed = "<p id='mixed'>A<strong>Log</strong> · <span class='large'>North Pier</span> Tail</p>"
+
+    @Test
+    fun `小数行高及多个字号以逐行字母基线绘制且不移动逻辑行框`() {
+        val body = "<p>潮汐日志</p><p style='font-size:22px'>浮动内容</p>" + mixed
+        withFixture(body, "p{font-size:18px;line-height:1.6}") { _, page ->
+            assertEquals(3, page.lines.size)
+            val paint = prepareReaderPagePaint(page, white)
+            val expected = raster(page, paint) {
+                for (line in page.lines) {
+                    val layout = paint.layoutFor(line.textLayout)
+                    assertEquals(1, layout.lineCount)
+                    assertEquals(line.baseline, line.layoutOrigin.y + layout.firstBaseline, .001f)
+                    // 独立按各行未裁边前的上沿落笔，直接绘制最终单行，不使用产品绘制带。
+                    val top = line.rect.top - line.textTopTrim
+                    val alphabetic = layout.firstBaseline - layout.getCursorRect(0).top
+                    val y = top + (line.baseline - top).roundToInt() - alphabetic.roundToInt()
+                    drawText(layout, topLeft = Offset(line.layoutOrigin.x, y))
+                }
+            }
+            val actual = raster(page, paint)
+            val w = expected.width
+            val h = expected.height
+            assertTrue(expected.getRGB(0, 0, w, h, null, 0, w).contentEquals(actual.getRGB(0, 0, w, h, null, 0, w)))
+        }
+    }
 
     @Test
     fun `正式混排逐token使用主题色且白暗白往返不改变来源几何命中`() = withFixture(mixed) { chapter, page ->
@@ -284,12 +312,13 @@ class ReaderPagePaintSpanOrderTest {
         }
     }
 
-    private fun raster(page: ReaderPage, paint: ReaderPagePaint? = null): BufferedImage =
+    private fun raster(page: ReaderPage, paint: ReaderPagePaint? = null,
+        draw: DrawScope.() -> Unit = { drawReaderPage(page, paint) }): BufferedImage =
         Surface.makeRasterN32Premul(page.viewportWidth * 3, page.viewportHeight * 3).use { surface ->
             CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(page.viewportWidth * 3f, page.viewportHeight * 3f)) {
                 drawRect(paint?.palette?.background ?: Color.White)
-                scale(3f, pivot = Offset.Zero) { drawReaderPage(page, paint) }
+                scale(3f, pivot = Offset.Zero, block = draw)
             }
             surface.makeImageSnapshot().use { image ->
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }

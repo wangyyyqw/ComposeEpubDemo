@@ -368,6 +368,8 @@ internal data class ReaderTextSlice(
     val paintOrder: Int = 0,
     /** 表格生成该绘制带时的真实源行；续绘保留引用，坐标以各源行的 layoutOrigin 为基准。 */
     val tableSources: List<ReaderLine> = emptyList(),
+    /** 仅校正栅格绘制，保持来源、裁剪、选区和分页的逻辑原点。 */
+    val paintShiftY: Float = 0f,
 )
 
 /** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
@@ -531,6 +533,7 @@ private fun DrawScope.drawReaderTextSlice(
     clipToSlice: Boolean,
 ) {
     val layout = paint?.layoutFor(slice.layout) ?: slice.layout
+    val origin = slice.origin + Offset(0f, slice.paintShiftY)
     val transformed = !clipToSlice || generateSequence(
         page.paintGroups.firstOrNull { it.id == slice.paintGroupId },
     ) { group -> page.paintGroups.firstOrNull { it.id == group.parentId } }.any { it.transforms.isNotEmpty() }
@@ -545,10 +548,10 @@ private fun DrawScope.drawReaderTextSlice(
             right = if (clipBandOnly) Float.MAX_VALUE else page.viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {
-            drawText(layout, topLeft = slice.origin)
+            drawText(layout, topLeft = origin)
         }
     } else {
-        drawText(layout, topLeft = slice.origin)
+        drawText(layout, topLeft = origin)
     }
 }
 

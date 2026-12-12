@@ -22,6 +22,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private const val CONTINUATION_EDGE_GUARD = 1f
 
@@ -502,7 +503,7 @@ internal class PageComposer(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
-        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, textPaintShift(measured))
         draft.sourceText.append(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
@@ -549,7 +550,7 @@ internal class PageComposer(
             rect = Rect(line.rect.left + left, top, line.rect.right + left, top + measured.box.height),
             paintGroupId = groupId, paintOrder = order,
         )
-        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y)
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, textPaintShift(measured))
         for (ruby in measured.rubies) {
             val point = ruby.origin + delta
             draft.slices += ReaderTextSlice(ruby.layout, point, point.y, point.y + ruby.layout.size.height,
@@ -1574,18 +1575,36 @@ internal class PageComposer(
     private fun ownedImage(image: ReaderImage): ReaderImage =
         image.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
 
-    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float) {
+    /** 原生行度量按整数行高报告基线，字形却按未取整的上沿单独对齐。 */
+    private fun textPaintShift(measured: MeasuredLine): Float {
+        val line = measured.line
+        if (layoutContract != ChapterLayoutContract.FrozenPublication ||
+            line.writingMode != CssWritingMode.HorizontalTb || line.layoutStart >= line.layoutEnd
+        ) return 0f
+        val cursor = line.textLayout.getCursorRect(line.layoutStart)
+        val nativeAscent = line.baseline - line.layoutOrigin.y - cursor.top
+        val rounding = cursor.height.roundToInt() - cursor.height
+        // 整数度量没有丢失的小数。图片和原子盒可能独立抬高基线，只还原文字行高。
+        if (rounding == 0f && nativeAscent == nativeAscent.roundToInt().toFloat() ||
+            measured.images.isNotEmpty() || measured.boxes.isNotEmpty()
+        ) return rounding
+        // 同一行的多个字号可使用不同的 CSS 行高，合成上沿与原生段落的上沿各自取整。
+        val ascent = measured.box.ascent
+        return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
+    }
+
+    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, shift: Float) {
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy
         val bottom = line.rect.bottom + dy
         val last = draft.slices.lastOrNull()
-        if (last?.layout === line.textLayout && last.origin.x == origin.x &&
+        if (last?.layout === line.textLayout && last.origin.x == origin.x && abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
         ) {
             draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
         } else {
             draft.slices += ReaderTextSlice(
-                line.textLayout, origin, top, bottom, line.paintGroupId, line.paintOrder,
+                line.textLayout, origin, top, bottom, line.paintGroupId, line.paintOrder, paintShiftY = shift,
             )
         }
     }
