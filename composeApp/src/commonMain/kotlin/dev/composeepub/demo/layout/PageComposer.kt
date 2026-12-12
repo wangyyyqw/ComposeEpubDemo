@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssClipPath
@@ -1575,13 +1576,27 @@ internal class PageComposer(
     private fun ownedImage(image: ReaderImage): ReaderImage =
         image.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
 
+    /** 纯占位行没有文字度量。RTL 硬换行后的首个码元可能仅是组合字形的一部分。 */
+    private fun ReaderLine.paintCursorOffset(): Int? {
+        val input = textLayout.layoutInput
+        if (layoutStart >= layoutEnd || (layoutStart until layoutEnd).all { input.text[it] == '\uFFFC' }) return null
+        if (input.style.textDirection != TextDirection.Rtl || input.text.getOrNull(layoutStart - 1) != '\n') {
+            return layoutStart
+        }
+        return when {
+            hardBreak -> (layoutEnd - 1).takeIf { it > layoutStart }
+            layoutEnd == input.text.length -> layoutEnd
+            else -> null
+        }
+    }
+
     /** 原生行度量按整数行高报告基线，字形却按未取整的上沿单独对齐。 */
     private fun textPaintShift(measured: MeasuredLine): Float {
         val line = measured.line
         if (layoutContract != ChapterLayoutContract.FrozenPublication ||
-            line.writingMode != CssWritingMode.HorizontalTb || line.layoutStart >= line.layoutEnd
+            line.writingMode != CssWritingMode.HorizontalTb
         ) return 0f
-        val cursor = line.textLayout.getCursorRect(line.layoutStart)
+        val cursor = line.textLayout.getCursorRect(line.paintCursorOffset() ?: return 0f)
         val nativeAscent = line.baseline - line.layoutOrigin.y - cursor.top
         val rounding = cursor.height.roundToInt() - cursor.height
         // 整数度量没有丢失的小数。图片和原子盒可能独立抬高基线，只还原文字行高。
