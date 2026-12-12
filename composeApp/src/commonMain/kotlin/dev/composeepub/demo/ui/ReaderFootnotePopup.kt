@@ -31,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -291,7 +294,15 @@ private fun FootnoteImage(image: ReaderFootnoteImage) {
     val bitmap: ImageBitmap? = image.bitmap
     if (bitmap != null) {
         Image(bitmap, contentDescription = "注释图片：${image.path.substringAfterLast('/')}",
-            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp), contentScale = ContentScale.Fit)
+            modifier = Modifier.fillMaxWidth().layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val height = (width.toDouble() * bitmap.height / bitmap.width).roundToInt()
+                    .coerceIn(1, Constraints.Infinity - 1)
+                // 仅按公开约束上界限制布局高度；Fit 缩放完整位图。
+                val fitted = Constraints.fitPrioritizingWidth(width, width, height, height)
+                val placeable = measurable.measure(fitted)
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }, contentScale = ContentScale.Fit)
     } else {
         Surface(
             modifier = Modifier.fillMaxWidth(),
