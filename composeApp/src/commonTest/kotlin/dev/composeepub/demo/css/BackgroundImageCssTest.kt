@@ -178,6 +178,58 @@ class BackgroundImageCssTest {
         }
     }
 
+    @Test
+    fun `反序中心边缘位置与四方向原写法等价`() {
+        val directions = listOf("left", "right", "top", "bottom")
+        for (direction in directions) {
+            val expected = styled(".box { background-position: $direction center }").find("div").style.backgroundPosition
+            for (declaration in listOf(
+                "background-position: CENTER $direction",
+                "background: white url(tile.png) no-repeat center $direction / 18px 10px",
+            )) {
+                assertEquals(expected, styled(".box { $declaration }").find("div").style.backgroundPosition, declaration)
+            }
+        }
+    }
+
+    @Test
+    fun `双轴重复长属性和斜线两侧简写归一为已有四模式`() {
+        val cases = listOf(
+            "repeat repeat" to CssBackgroundRepeat.Repeat,
+            "repeat no-repeat" to CssBackgroundRepeat.RepeatX,
+            "no-repeat repeat" to CssBackgroundRepeat.RepeatY,
+            "no-repeat no-repeat" to CssBackgroundRepeat.NoRepeat,
+        )
+        for ((axes, expected) in cases) {
+            val declarations = listOf(
+                "background-repeat: $axes",
+                "background-repeat: ${axes.uppercase().replace(" ", "  /*轴*/  ")}",
+                "background: white url(tile.png) $axes 7px 3px / 18px 10px",
+                "background: white url(tile.png) 7px 3px / 18px 10px $axes",
+            )
+            for (declaration in declarations) {
+                assertEquals(expected, styled(".box { $declaration }").find("div").style.backgroundRepeat, declaration)
+            }
+        }
+    }
+
+    @Test
+    fun `非法双轴与分隔重复字段不覆盖已有背景`() {
+        for (value in listOf("repeat repeat repeat", "repeat-x no-repeat", "repeat-y repeat", "repeat round")) {
+            val style = styled(".box { background-repeat: no-repeat; background-repeat: $value }").find("div").style
+            assertEquals(CssBackgroundRepeat.NoRepeat, style.backgroundRepeat, value)
+        }
+        for (value in listOf(
+            "repeat url(new.png) no-repeat", "repeat red no-repeat", "repeat repeat repeat",
+            "repeat-x no-repeat", "repeat 7px 3px / 18px 10px no-repeat",
+        )) {
+            val style = styled(".box { background: blue url(old.png) no-repeat; background: $value }").find("div").style
+            assertEquals("/OPS/old.png", style.backgroundImageUrl, value)
+            assertEquals(0xFF0000FFu, style.backgroundColor, value)
+            assertEquals(CssBackgroundRepeat.NoRepeat, style.backgroundRepeat, value)
+        }
+    }
+
     private fun styled(css: String): StyledElement =
         styleChapter(chapter(css), baseFontSize = 16f, baseLineHeight = null)
 

@@ -306,7 +306,7 @@ private fun expandPlainDeclaration(
                 CssDeclaration(BackgroundPositionY, keyword, important),
             )
         }
-        val position = parseBackgroundPosition(value) ?: return emptyList()
+        val position = parseBackgroundPosition(lower) ?: return emptyList()
         return listOf(
             CssDeclaration(BackgroundPositionX, position.x, important),
             CssDeclaration(BackgroundPositionY, position.y, important),
@@ -610,7 +610,7 @@ private fun parseBackground(value: String, basePath: String?, resourcePaths: Epu
     if (layers.size != 1) return null
     val slash = layers[0].cssSplit("/")
     if (slash.size > 2) return null
-    val words = slash[0].cssWords()
+    val words = mergeBackgroundRepeatAxes(slash[0].cssWords())
     if (words.isEmpty()) return null
     var color: Any? = null
     var url: String? = null
@@ -644,7 +644,7 @@ private fun parseBackground(value: String, basePath: String?, resourcePaths: Epu
         }
     }
     val sizeWords = mutableListOf<String>()
-    for (token in slash.getOrNull(1)?.cssWords().orEmpty()) {
+    for (token in mergeBackgroundRepeatAxes(slash.getOrNull(1)?.cssWords().orEmpty())) {
         val lowerToken = token.lowercase()
         val parsedRepeat = parseBackgroundRepeat(lowerToken)
         if (parsedRepeat != null) {
@@ -700,11 +700,25 @@ private fun parseBackgroundUrl(value: String, basePath: String?, resourcePaths: 
     return url?.takeIf { it.isNotEmpty() }?.let { cssImageUrl(it, basePath, resourcePaths) }
 }
 
-private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? = when (value) {
-    "repeat" -> CssBackgroundRepeat.Repeat
-    "repeat-x" -> CssBackgroundRepeat.RepeatX
-    "repeat-y" -> CssBackgroundRepeat.RepeatY
-    "no-repeat" -> CssBackgroundRepeat.NoRepeat
+/** 简写只合并相邻的双轴词，保留跨颜色、资源或斜线的重复字段校验。 */
+private fun mergeBackgroundRepeatAxes(words: List<String>): List<String> = buildList {
+    val axes = setOf("repeat", "no-repeat")
+    var index = 0
+    while (index < words.size) {
+        val first = words[index++]
+        val second = words.getOrNull(index)
+        if (first.lowercase() in axes && second?.lowercase() in axes) {
+            add("$first $second")
+            index++
+        } else add(first)
+    }
+}
+
+private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? = when (value.cssWords().joinToString(" ")) {
+    "repeat", "repeat repeat" -> CssBackgroundRepeat.Repeat
+    "repeat-x", "repeat no-repeat" -> CssBackgroundRepeat.RepeatX
+    "repeat-y", "no-repeat repeat" -> CssBackgroundRepeat.RepeatY
+    "no-repeat", "no-repeat no-repeat" -> CssBackgroundRepeat.NoRepeat
     else -> null
 }
 
@@ -749,7 +763,8 @@ private fun parseBackgroundPositionWords(words: List<String>): CssBackgroundPosi
     }
     var first = words[0]
     var second = words[1]
-    if (first in setOf("top", "bottom") && second in setOf("left", "right", "center")) {
+    if ((first in setOf("top", "bottom") && second in setOf("left", "right", "center")) ||
+        (first == "center" && second in setOf("left", "right"))) {
         val swap = first
         first = second
         second = swap
