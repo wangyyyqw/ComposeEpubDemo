@@ -10,6 +10,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWritingMode
@@ -42,7 +43,7 @@ internal class TextLineMetrics(
     private val measuredMap: Utf16TextMap? = null,
 ) {
     private val input = layout.layoutInput
-    private val text = input.text
+    private val text = if (css.float == CssFloat.None) input.text else input.text.floatMetricText()
     private val naturalStyle = input.style.copy(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )

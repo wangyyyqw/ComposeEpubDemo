@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -11,6 +12,7 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.skia.EncodedImageFormat
@@ -31,6 +33,45 @@ class DecoratedFloatPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val baseCss = "html,body,p,div {margin:0;padding:0} " +
         "body {font-family:monospace;font-size:16px;line-height:20px;text-align:left}"
+
+    @Test
+    fun `浮动按行内字号测量表情且文字变体和非浮动沿用原生字宽`() {
+        val css = ".f{float:left;width:100px}span{font-size:24px;letter-spacing:2px}"
+        fun width(text: String, contract: ChapterLayoutContract, style: String = css) =
+            render("<div class='f'><span>$text</span></div>", style, contract = contract).pages.single().lines.single().rect.width
+        val formal = ChapterLayoutContract.FrozenPublication
+        val raw = ChapterLayoutContract.RawViewport
+        assertEquals(26f, width("❤️", formal), .01f)
+        assertEquals(26f, width("⌚", formal), .01f)
+        assertEquals(width("❤︎", raw), width("❤︎", formal), .01f)
+        assertEquals(width("😀", raw, ""), width("😀", formal, ""), .01f)
+    }
+
+    @Test
+    fun `正式浮动每个表情簇占一字位且保留原文命中与彩色绘制`() {
+        for ((side, size) in listOf("left" to 16, "right" to 22)) {
+            val text = "😀👩🏽‍🚀"
+            val css = ".f{float:$side;width:2em;font-size:${size}px;line-height:1.6}"
+            val result = render("<div class='f'>$text</div>", css, contract = ChapterLayoutContract.FrozenPublication)
+            assertSource(result, text)
+            val page = result.pages.single()
+            val line = page.lines.single()
+            assertEquals(size * 2f, line.rect.width, .01f)
+            assertEquals(size * 1.6f, line.rect.height, .01f)
+            val index = ChapterCfiIndex(result.chapter)
+            for ((i, offset) in listOf(0, 2).withIndex()) {
+                val point = Offset(line.rect.left + (i + .5f) * size, line.rect.center.y)
+                val hit = assertNotNull(page.hitTest(point, index))
+                assertEquals(offset, hit.offset)
+                assertEquals(size.toFloat(), hit.rect.width, .01f)
+                assertNotNull(index.resolve(assertNotNull(hit.cfi)))
+            }
+            val image = paint(page)
+            assertTrue(image.getRGB(0, 0, image.width, image.height, null, 0, image.width).any {
+                (it shr 16 and 255) > (it and 255) + 64
+            })
+        }
+    }
 
     @Test
     fun `完全空的浮动盒保留占位和页面但不制造文字或CFI`() {
@@ -266,12 +307,14 @@ class DecoratedFloatPaginationTest {
 
     private data class Result(val chapter: EpubChapter, val pages: List<ReaderPage>)
 
-    private fun render(body: String, css: String, height: Int = 400): Result {
+    private fun render(
+        body: String, css: String, height: Int = 400, contract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
+    ): Result {
         var result: Result? = null
         withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { book ->
             val chapter = book.loadChapter(0)
-            result = Result(chapter, paginateChapter(chapter, styleChapter(chapter), 320, height, measurer,
-                trimTextEdges = false))
+            result = Result(chapter, paginateChapterWithImageMetadata(chapter, styleChapter(chapter), 320, height, measurer,
+                trimTextEdges = false, checkCancellation = {}, layoutContract = contract, imageFor = { null }))
         }
         return assertNotNull(result)
     }

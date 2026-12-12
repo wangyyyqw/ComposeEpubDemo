@@ -52,14 +52,10 @@ internal class ParagraphLayout(
     private val cfi: ChapterCfiIndex,
     private val fontFamilyFor: (List<String>) -> FontFamily?,
     private val checkCancellation: () -> Unit = {},
+    private val projectRuns: Boolean = false,
 ) {
-    private var runFonts: FontRunResolver? = null
     private val fontResolver = fontFamilyFor as? FontRunResolver
-
-    constructor(measurer: TextMeasurer, cfi: ChapterCfiIndex, fontFamilyFor: (List<String>) -> FontFamily?,
-        checkCancellation: () -> Unit, projectRuns: Boolean) : this(measurer, cfi, fontFamilyFor, checkCancellation) {
-        if (projectRuns) runFonts = (fontFamilyFor as? FontRunResolver)?.takeIf { it.supportsFontRuns }
-    }
+    private val runFonts = fontResolver?.takeIf { projectRuns && it.supportsFontRuns }
 
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
@@ -216,8 +212,15 @@ internal class ParagraphLayout(
             if (css.italic) FontStyle.Italic else FontStyle.Normal))
     }
 
-    /** 按每个行内 owner 的完整族表选覆盖，只在最终文本上投影单族。 */
     private fun projectedText(text: AnnotatedString, css: CssStyle): AnnotatedString {
+        val projected = projectFonts(text, css)
+        if (!projectRuns || css.float == CssFloat.None || css.writingMode != CssWritingMode.HorizontalTb) return projected
+        val style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None)
+        return projected.withFloatEmojiSpacing(style, measurer, checkCancellation)
+    }
+
+    /** 按每个行内 owner 的完整族表选覆盖，只在最终文本上投影单族。 */
+    private fun projectFonts(text: AnnotatedString, css: CssStyle): AnnotatedString {
         val resolver = runFonts ?: return text
         val base = family(css)
         val builder = AnnotatedString.Builder(text)
@@ -401,7 +404,11 @@ internal class ParagraphLayout(
         val plan = softBreakPlan(input, css, box.width)
         val paragraph = input.mappedDisplay(plan.text, plan.map)
         val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan, firstLine)
-        val original = center(measured, css, box)
+        val original = if (projectRuns && css.float != CssFloat.None) measured.map { item ->
+            // 刚好占满列宽时，原生首簇负字距会向左溢出半个字距。同步移动绘制、选区和命中。
+            val shift = item.indent - item.line.rect.left
+            if (shift > 0f && item.line.startsWithFloatEmoji()) item.shiftX(shift) else item
+        } else center(measured, css, box)
         checkCancellation()
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
