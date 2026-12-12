@@ -83,8 +83,13 @@ class ReaderPage internal constructor(
     internal fun withTableFlowLines(lines: List<ReaderTableFlowLine>): ReaderPage = apply { tableFlow = lines }
 }
 
-/** 表格外层的空显示行；只保留实际流终点和顺序，不生成文字、来源或绘制载荷。 */
-internal data class ReaderTableFlowLine(val bottom: Float, val order: Int)
+/** 表格外层的空显示行保留流终点、顺序和当前页格框，不生成额外文字或绘制步骤。 */
+internal data class ReaderTableFlowLine(
+    val bottom: Float, val order: Int, val cells: List<ReaderTableCell> = emptyList(),
+)
+
+/** 当前页可见的真实单元格。跨页及重复表头仍指向原元素，不占用正文偏移。 */
+internal data class ReaderTableCell(val sourcePath: List<Int>, val rect: Rect, val order: Int)
 
 /** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
 internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(

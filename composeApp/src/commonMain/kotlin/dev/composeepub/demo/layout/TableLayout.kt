@@ -30,6 +30,7 @@ internal data class MeasuredTableCell(
     val startOffset: Int,
     val endOffset: Int,
     val empty: Boolean,
+    val sourcePath: List<Int>? = null,
 )
 
 internal data class MeasuredTable(
@@ -174,7 +175,7 @@ internal class TableLayout(
                         )
                     },
                     prepared.content.startOffset, prepared.content.endOffset,
-                    prepared.content.paragraphs.isEmpty(),
+                    prepared.content.paragraphs.isEmpty(), prepared.content.cell.sourcePath,
                 )
             }
         }

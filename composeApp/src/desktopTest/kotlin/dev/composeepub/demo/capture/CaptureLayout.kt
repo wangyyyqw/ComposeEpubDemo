@@ -57,15 +57,7 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
         "endCfi" to page.endCfi,
         "sourceRange" to listOf(page.firstOffset, page.endOffset),
         "lines" to lines.map { captureLine(it, styles, painted) },
-        "objects" to page.images.map { image ->
-            mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
-                "ref" to image.resourcePath, "rect" to image.rect.values())
-        } + page.rubies.map { ruby ->
-            val line = page.lines[ruby.lineIndex]
-            captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi, styles, painted)
-        } + lines.flatMapIndexed { lineIndex, line ->
-            line.verticalRubies.map { captureVerticalRuby(it, line, lineIndex, cfi, styles, painted) }
-        },
+        "objects" to captureObjects(page, lines, cfi, styles, painted),
         "images" to images.map { (path, placements) ->
             mapOf("ref" to path, "decoded" to placements.any { it.bitmap != null })
         },
@@ -73,6 +65,27 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
         "png" to png,
     )
 }
+
+/** 按分页流顺序合并对象。空格没有绘制步骤，同序的格框仍先于格内图片。 */
+private fun captureObjects(
+    page: ReaderPage, lines: List<ReaderLine>, cfi: ChapterCfiIndex, styles: CaptureStyles, painted: ReaderPagePaint,
+): List<CaptureJson> = buildList<Pair<Int, CaptureJson>> {
+    for (flow in page.tableFlowLines) for (cell in flow.cells) {
+        add(cell.order to mapOf("kind" to "cell", "cfi" to cfi.pointAt(cell.sourcePath),
+            "rect" to cell.rect.values(), "style" to styles.cell(cell.sourcePath)))
+    }
+    for (image in page.images) {
+        add(image.paintOrder to mapOf("kind" to "image", "cfi" to image.cfi, "anchorOffset" to image.anchorOffset,
+            "ref" to image.resourcePath, "rect" to image.rect.values()))
+    }
+    for (ruby in page.rubies) {
+        val line = page.lines[ruby.lineIndex]
+        add(line.paintOrder to captureRuby(ruby.copy(lineIndex = lines.indexOf(line)), line, cfi, styles, painted))
+    }
+    lines.forEachIndexed { index, line ->
+        for (ruby in line.verticalRubies) add(line.paintOrder to captureVerticalRuby(ruby, line, index, cfi, styles, painted))
+    }
+}.sortedBy { it.first }.map { it.second }
 
 /** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
 internal fun capturePaintedLines(page: ReaderPage): List<ReaderLine> {

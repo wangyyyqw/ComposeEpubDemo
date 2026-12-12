@@ -224,7 +224,12 @@ class CaptureTableSliceProvenanceTest {
         val continued = pages.drop(1).filter { page -> page.textSlices.any { it.layout === source.first().textLayout } }
         assertTrue(continued.isNotEmpty(), "必须实际走到跨页续格绘制载荷")
         val data = records(chapter, pages)
+        val cellCfi = assertNotNull(ChapterCfiIndex(chapter).pointAt(listOf(0, 0, 0, 0)))
         for ((page, record) in pages.zip(data)) {
+            val cells = (record["objects"] as List<*>).map { it as Map<*, *> }
+            val rect = cells.single { it["cfi"] == cellCfi }["rect"] as List<*>
+            assertEquals(0f, rect[1] as Float, .01f)
+            assertTrue((rect[3] as Float) in 40f..50f)
             val slices = page.textSlices.filter { it.layout === source.first().textLayout }
             val actual = record.lines().filter { (it["sourceRanges"] as List<*>).any { range -> ((range as List<*>)[0] as Int) < 2 } }
             assertEquals(slices.size, actual.size, "每条真实续绘slice都须有且仅有其所属源行")

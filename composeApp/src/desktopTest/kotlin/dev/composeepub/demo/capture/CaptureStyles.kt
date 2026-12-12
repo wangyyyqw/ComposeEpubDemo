@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.demo.css.CssDisplay
@@ -17,16 +19,22 @@ import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.layout.toSpanStyle
+import dev.composeepub.demo.layout.usedFontSize
 import dev.composeepub.demo.ui.BookFontResolution
 
 /** 只索引本次分页已消费的样式树；不解析 CSS，也不补造无法观测的渲染字段。 */
 internal class CaptureStyles(
     chapter: StyledChapter?,
     private val resolutionFor: (FontFamily) -> BookFontResolution? = { null },
+    private val resolver: FontRunResolver? = null,
 ) {
     private data class Source(val owner: StyledElement, val block: StyledElement?)
     private val sources = mutableMapOf<List<Int>, Source>()
+    private val cells = mutableMapOf<List<Int>, CssStyle>()
     private val unsupported = linkedSetOf<String>()
 
     init {
@@ -34,6 +42,9 @@ internal class CaptureStyles(
             when (node) {
                 is StyledText -> if (owner != null) node.sourcePath?.let { sources[it] = Source(owner, block) }
                 is StyledElement -> {
+                    if (node.style.display == CssDisplay.TableCell || node.tag == "td" || node.tag == "th") {
+                        node.sourcePath?.let { cells[it] = node.style }
+                    }
                     val next = if (node.style.display in textBlocks) node else block
                     node.children.forEach { visit(it, node, next) }
                 }
@@ -43,6 +54,18 @@ internal class CaptureStyles(
     }
 
     val limitations: List<String> get() = unsupported.toList()
+
+    /** 单元格样式取自格节点，不能借用格内首行或子元素的样式。 */
+    fun cell(path: List<Int>): CaptureJson? {
+        val css = cells[path] ?: return null
+        val family = resolver?.resolve(css.fontFamilies, css.fontStretch) ?: css.fontFamilies.composeFamily()
+        val ratio = css.fontSizeAdjust?.let {
+            resolver?.xHeightRatio(css.fontFamilies, FontWeight(css.fontWeight), if (css.italic) FontStyle.Italic else FontStyle.Normal)
+        }
+        val base = css.toSpanStyle(null, family, css.usedFontSize(ratio))
+        val span = if (css.color == null) base.copy(color = capturePalette.text) else base
+        return style(css, span, css.fontSize, css.fontFamilies, css.writingMode.name.replaceFirstChar(Char::lowercaseChar))
+    }
 
     fun detached(layout: TextLayoutResult, writingMode: String): CaptureJson {
         unsupported += "ruby/glyph.style：生产载荷未携带独立计算样式，只导出真实绘制TLR可观测字段"

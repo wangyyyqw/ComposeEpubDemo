@@ -1255,7 +1255,8 @@ internal class PageComposer(
             addTableCaption(caption, Offset(tableLeft, top), pieceRect)
         }
         // 外层空行包含格内 padding 和重复表头，末尾 caption／块 trailing 另行消费。
-        draft.tableFlowLines += ReaderTableFlowLine(bodyVisible.bottom, draft.nextOrder())
+        val flowOrder = draft.nextOrder()
+        val cells = mutableListOf<ReaderTableCell>()
         if (repeatsHeader) {
             for (row in 0 until headerRows) {
                 checkCancellation()
@@ -1267,7 +1268,7 @@ internal class PageComposer(
                     addTableCell(
                         table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
                         body = false, starts = true, ends = true,
-                    )
+                    )?.let(cells::add)
                 }
             }
         }
@@ -1288,8 +1289,9 @@ internal class PageComposer(
                 body = startsHere,
                 starts = startsHere,
                 ends = cell.row + cell.rowspan <= endRow,
-            )
+            )?.let(cells::add)
         }
+        draft.tableFlowLines += ReaderTableFlowLine(bodyVisible.bottom, flowOrder, cells)
         if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
             addTableCaption(caption, Offset(tableLeft, top + pieceHeight - bottomCaptionHeight), pieceRect)
         }
@@ -1341,10 +1343,10 @@ internal class PageComposer(
         body: Boolean,
         starts: Boolean,
         ends: Boolean,
-    ) {
-        val cellRect = cell.rect.translate(origin)
-        val visible = cellRect.intersect(clip)
-        if (visible.width <= 0f || visible.height <= 0f) return
+    ): ReaderTableCell? {
+        val visible = cell.rect.translate(origin).intersect(clip)
+        if (visible.isEmpty) return null
+        val order = draft.paintOrder
         val style = cell.style
         val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
             style.borderCollapse == CssBorderCollapse.Separate
@@ -1384,6 +1386,7 @@ internal class PageComposer(
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
             offset = pageLine.endOffset
         }
+        return cell.sourcePath?.let { ReaderTableCell(it, visible, order) }
     }
 
     private fun addTableSlice(line: ReaderLine, clip: Rect) {

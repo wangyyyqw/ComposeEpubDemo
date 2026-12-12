@@ -243,7 +243,7 @@ private fun captureChapters(
     fonts.withChapter(styled, book::readFont) { resolve ->
         val pages = book.paginateCaptureChapter(chapter, projected, IntSize(viewport.width, viewport.height), measurer,
             fontFamilyFor = resolve)
-        captureChapter(chapter, pages, CaptureStyles(projected, fonts::resolutionFor)) { page, name ->
+        captureChapter(chapter, pages, CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver)) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
     }

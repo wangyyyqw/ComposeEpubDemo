@@ -1,8 +1,10 @@
 package dev.composeepub.demo.capture
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -19,6 +21,29 @@ import kotlin.test.assertTrue
 
 class CaptureTableTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `格框按流序穿插图片且空格与合并格使用自身节点样式`() {
+        fun image() = EpubElement("img", mapOf("src" to "a.png"), emptyList())
+        val empty = EpubElement("td", mapOf("style" to "empty-cells:hide"), emptyList())
+        val merged = EpubElement("td", mapOf("colspan" to "2", "style" to "color:#123456"),
+            listOf(EpubElement("span", mapOf("style" to "color:red"), listOf(EpubText("甲"))), image()))
+        val table = element("table", element("tr", merged, empty))
+        val chapter = chapter(element("p", image()), table, element("p", image()))
+        val styled = prepareChapterStyles(chapter)
+        val pages = paginateChapter(chapter, styled.root, 260, 400, measurer, imageFor = { ImageBitmap(8, 8) })
+        val data = captureChapter(chapter, pages, CaptureStyles(styled)) { _, _ -> }
+        val objects = data.records("pages").single().records("objects")
+        assertEquals(listOf("image", "cell", "image", "cell", "image"), objects.map { it["kind"] })
+        val cfi = ChapterCfiIndex(chapter)
+        val cells = objects.filter { it["kind"] == "cell" }
+        assertEquals((0..1).map { assertNotNull(cfi.pointAt(listOf(0, 1, 0, it))) }, cells.map { it["cfi"] })
+        assertEquals(listOf(0xff123456L, 0xff000000L), cells.map { (it["style"] as Map<*, *>)["colorArgb"] })
+        val rects = cells.map { it["rect"] as List<*> }
+        assertEquals(240f, rects.sumOf { (it[2] as Float).toDouble() }.toFloat(), .01f)
+        assertEquals(rects.first()[1], rects.last()[1])
+        assertEquals(rects.first()[3], rects.last()[3])
+    }
 
     @Test
     fun `真实表格行进入采集且保留前文格内流序后文几何和CFI`() {
@@ -54,7 +79,10 @@ class CaptureTableTest {
         val data = captureChapter(chapter, pages) { _, _ -> }
         val records = data.records("pages")
         val header = records.first().records("lines").first { it["displayText"] == "列" }
+        val heading = records.first().records("objects").take(2)
+        assertEquals(listOf("cell", "cell"), heading.map { it["kind"] })
         for (page in records.drop(1)) {
+            assertEquals(heading, page.records("objects").take(2))
             val repeated = page.records("lines").first { it["displayText"] == "列" }
             assertEquals(header["startCfi"], repeated["startCfi"])
             assertEquals(header["sourceRanges"], repeated["sourceRanges"])

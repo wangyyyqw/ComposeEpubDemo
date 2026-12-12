@@ -183,7 +183,9 @@ private fun ReaderPage.copyForScroll(
         tailTextTrim = tailTextTrim,
         preserveScrollViewport = preserveScrollViewport,
     ).withInlineBoxes(inlineBoxes.map { it.copy(rect = it.rect.translate(shift)) })
-        .withTableFlowLines(tableFlowLines.map { it.copy(bottom = it.bottom + topShift) })
+        .withTableFlowLines(tableFlowLines.map { flow ->
+            flow.copy(bottom = flow.bottom + topShift, cells = flow.cells.map { it.copy(rect = it.rect.translate(shift)) })
+        })
 }
 
 private fun ReaderLine.translatedForScroll(

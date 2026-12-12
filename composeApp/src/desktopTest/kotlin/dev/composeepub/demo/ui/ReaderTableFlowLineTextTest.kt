@@ -133,6 +133,8 @@ class ReaderTableFlowLineTextTest {
         val scroll = reader.scrollPages.single { it.pageIndex == index }.segment.content
         assertEquals(raw.tableFlowLines.single().bottom + shift, scroll.tableFlowLines.single().bottom)
         assertEquals(raw.tableFlowLines.single().order, scroll.tableFlowLines.single().order)
+        val cell = raw.tableFlowLines.single().cells.single()
+        assertEquals(cell.copy(rect = cell.rect.translate(0f, shift)), scroll.tableFlowLines.single().cells.single())
         reader.expectTableFlowLine(index, scroll.tableFlowLines.single().bottom - 5f, "")
     }
 
