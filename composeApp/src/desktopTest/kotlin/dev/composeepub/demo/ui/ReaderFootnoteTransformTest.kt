@@ -295,15 +295,17 @@ class ReaderFootnoteTransformTest {
         try {
             Surface.makeRasterN32Premul(640, 800).use { surface ->
                 scene.setContent { MaterialTheme { ReaderFootnoteDialog(note, images = null, onClose = {}) } }
+                fun texts(node: SemanticsNode): List<AnnotatedString> =
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty() + node.children.flatMap(::texts)
+                fun visibleTexts() = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
+                fun renderedTexts() = visibleTexts().filter { it.text in expected }.map { it.text }
                 withTimeout(5_000) {
                     do {
                         scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
                         yield()
-                    } while (scene.hasInvalidations())
+                    } while (!expected.all { it in renderedTexts() })
                 }
-                fun texts(node: SemanticsNode): List<AnnotatedString> =
-                    node.config.getOrNull(SemanticsProperties.Text).orEmpty() + node.children.flatMap(::texts)
-                val visible = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
+                val visible = visibleTexts()
                 val rendered = visible.filter { it.text in expected }
                 assertEquals(expected, rendered.map { it.text }, "正式Dialog各段文本及顺序必须完整保留")
                 if (expected.joinToString("\n") != note.text) assertFalse(note.text in visible.map { it.text }, "正式Text不能继续消费原文副本")

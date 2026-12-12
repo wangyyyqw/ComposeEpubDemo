@@ -56,12 +56,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -471,6 +476,33 @@ internal class ReaderSession(
             ReaderFootnoteImage(path, bitmap)
         }
     }
+
+    /** 每个URL独立完成；最终批量接口仍保持原路径顺序与兼容行为。 */
+    internal fun footnoteImageUpdates(
+        footnote: EpubFootnote,
+        expectedPage: ReaderPage,
+        expectedChapterIndex: Int,
+        expectedNavigationVersion: Int,
+        owner: ReaderImageOwnership.Lease?,
+    ): Flow<ReaderFootnoteImage> = channelFlow {
+        val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@channelFlow
+        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
+            return@channelFlow
+        }
+        val imageByteLimit = ReaderImagePolicy().maxImageBytes
+        footnote.imagePaths.distinct().map { path -> async {
+            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
+            val bitmap = try {
+                loadFootnoteBitmap(path, imageByteLimit, owner)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
+            send(ReaderFootnoteImage(path, bitmap))
+        } }.awaitAll()
+    }.flowOn(Dispatchers.IO)
 
     private suspend fun loadFootnoteBitmap(
         path: String, byteLimit: Int, owner: ReaderImageOwnership.Lease?,

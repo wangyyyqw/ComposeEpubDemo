@@ -270,15 +270,30 @@ class ReaderDirectGeneratedFootnoteTest {
         try {
             Surface.makeRasterN32Premul(640, 800).use { surface ->
                 scene.setContent { MaterialTheme { ReaderFootnoteDialog(note, images = null, onClose = {}) } }
-                withTimeout(5_000) {
-                    do { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
-                    while (scene.hasInvalidations())
-                }
                 fun texts(node: SemanticsNode): List<String> =
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
-                val visible = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
-                assertTrue(expected.ifBlank { "（此注释没有文字内容）" } in visible)
-                if (expected != note.text) assertFalse(note.text in visible)
+                fun visibleTexts() = owners.flatMap { texts(it.unmergedRootSemanticsNode) }
+                val visibleExpected = when {
+                    expected.isNotBlank() -> expected
+                    note.imagePaths.isEmpty() -> "这条注释暂无内容"
+                    else -> null
+                }
+                withTimeout(5_000) {
+                    do { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
+                    while (visibleExpected?.let { it !in visibleTexts() } == true || owners.isEmpty())
+                }
+                val visible = visibleTexts()
+                if (visibleExpected != null) assertTrue(visibleExpected in visible)
+                else {
+                    val permanentDialogText = setOf("脚注", "关闭")
+                    assertEquals(permanentDialogText, visible.toSet(),
+                        "纯图片注释只显示弹窗标题和关闭按钮，不得出现noteText、空态或加载失败文案；visible=$visible")
+                    assertTrue(note.text.isBlank(), "纯图片注释不得生成正文noteText；visible=$visible")
+                    assertNull(note.displayText, "纯图片注释不得生成显示副本；visible=$visible")
+                    assertFalse("这条注释暂无内容" in visible, "不得显示空态文案；visible=$visible")
+                    assertFalse("图片加载失败" in visible, "未完成图片等待时不得显示失败文案；visible=$visible")
+                }
+                if (note.text.isNotBlank() && expected != note.text) assertFalse(note.text in visible)
             }
         } finally { scene.close() }
     }

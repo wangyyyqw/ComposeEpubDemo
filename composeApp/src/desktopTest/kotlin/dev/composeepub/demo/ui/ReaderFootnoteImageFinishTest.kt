@@ -272,7 +272,7 @@ private class FinishFixture(private val book: EpubBook, scope: CoroutineScope) {
                 fullScreenNext = false, enabled = true, openMenu = { error("注号不能打开菜单") })
         }
         withTimeout(5_000) { while (popup(continuous) == null) delay(1) }
-        if (continuous) withTimeout(5_000) { while (popup(true)?.images == null) delay(1) }
+        if (continuous) withTimeout(5_000) { while (popup(true)?.images?.let { it.pendingPaths.isEmpty() } != true) delay(1) }
         else paged.loadPopupImages()
         return assertNotNull(popup(continuous)).also { assertTrue(assertNotNull(it.images).values.all { image -> image.bitmap != null }) }
     }

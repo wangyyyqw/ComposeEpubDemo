@@ -99,17 +99,18 @@ class ReaderFootnoteImageArrangementTest {
     fun `图片未加载解码失败和真正空脚注均保留可见状态`() = withImageArrangementFailures { f ->
         val waiting = f.open("#note-images", loaded = false)
         withImageArrangementDialog(waiting, f.resolver, cssDensity) { nodes ->
-            assertTrue("正在载入注释图片…" in imageArrangementText(nodes))
+            assertEquals(2, nodes.count { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null })
+            assertFalse(imageArrangementText(nodes).any { it.contains("这条注释暂无内容") })
         }
         val failed = f.open("#note-missing", loaded = true)
         assertTrue(assertNotNull(failed.images).values.all { it.bitmap == null })
         withImageArrangementDialog(failed, f.resolver, cssDensity) { nodes ->
-            assertTrue("图片无法显示" in imageArrangementText(nodes))
-            assertTrue("（此注释没有文字内容）" in imageArrangementText(nodes))
+            assertTrue("图片加载失败" in imageArrangementText(nodes))
+            assertFalse(imageArrangementText(nodes).any { it.contains("这条注释暂无内容") })
         }
         val empty = f.open("#note-empty", loaded = true)
         withImageArrangementDialog(empty, f.resolver, cssDensity) { nodes ->
-            assertTrue("（此注释没有文字内容）" in imageArrangementText(nodes))
+            assertTrue("这条注释暂无内容" in imageArrangementText(nodes))
             assertTrue(imageArrangementPictures(nodes).isEmpty())
         }
     }
@@ -144,9 +145,14 @@ private suspend fun withImageArrangementDialog(popup: ReaderFootnotePopup, resol
             scene.setContent { MaterialTheme {
                 ReaderFootnoteDialog(assertNotNull(popup.resolved.footnote), popup.images, {}, popup.fonts, resolver)
             } }
+            val pending = popup.resolved.footnote?.imagePaths.orEmpty().isNotEmpty() &&
+                (popup.images == null || popup.images.pendingPaths.isNotEmpty())
             withTimeout(5_000) {
-                do { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
-                while (scene.hasInvalidations())
+                if (pending) {
+                    // indeterminate动画没有静止帧；宿主仅驱动两帧后读取真实等待语义。
+                    repeat(2) { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
+                } else do { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
+                while (!pending && scene.hasInvalidations())
             }
             test(owners.flatMap { imageArrangementNodes(it.unmergedRootSemanticsNode) })
         }
@@ -204,7 +210,7 @@ private class ImageArrangementFixture(val book: EpubBook, scope: CoroutineScope)
         }
         withTimeout(5_000) { while (popup(scroll) == null) delay(1) }
         if (loaded) {
-            if (scroll) withTimeout(5_000) { while (popup(true)?.images == null) delay(1) }
+            if (scroll) withTimeout(5_000) { while (popup(true)?.images?.let { it.pendingPaths.isEmpty() } != true) delay(1) }
             else paged.loadPopupImages()
         }
         return assertNotNull(popup(scroll))

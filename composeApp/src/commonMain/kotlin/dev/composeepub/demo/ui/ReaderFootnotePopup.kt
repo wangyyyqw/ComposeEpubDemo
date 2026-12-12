@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,10 +47,12 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -71,6 +75,7 @@ internal data class ReaderFootnotePopup(
 internal class ReaderFootnoteImages(
     val values: List<ReaderFootnoteImage>,
     private val owner: ReaderImageOwnership.Lease?,
+    val pendingPaths: List<String> = emptyList(),
 ) {
     fun presentingLease(): ReaderImageOwnership.Lease? = owner?.fork(ReaderImageOwnerKind.Presenting)
     fun close() { owner?.close() }
@@ -179,19 +184,10 @@ internal class ReaderFootnoteController(
     suspend fun loadPopupImages() {
         val request = popup ?: return
         if (request.images != null) return
-        val footnote = request.resolved.footnote ?: return
-        val owner = reader.footnoteImageLease()
-        var delivered = false
-        try {
-            val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion, owner)
-            currentCoroutineContext().ensureActive()
+        loadReaderFootnoteImages(reader, request) { images ->
             if (popup?.requestId != request.requestId ||
-                !isCurrent(request.requestId, request.page, request.chapterIndex, request.navigationVersion, true)) return
-            replacePopup(request.copy(images = ReaderFootnoteImages(images, owner)))
-            delivered = true
-        } finally {
-            // pending owner 只归加载栈清理，dismiss不能提前关闭仍在发请求的它。
-            if (!delivered) owner?.close()
+                !isCurrent(request.requestId, request.page, request.chapterIndex, request.navigationVersion, true)) false
+            else { replacePopup(request.copy(images = images)); true }
         }
     }
 
@@ -207,6 +203,36 @@ internal class ReaderFootnoteController(
     override fun onRemembered() = Unit
     override fun onForgotten() = dismiss()
     override fun onAbandoned() = dismiss()
+}
+
+/** 两种纸面共用快照交接；加载owner只归本栈，各快照持有完成时的独立准备租约。 */
+internal suspend fun loadReaderFootnoteImages(
+    reader: ReaderSession,
+    request: ReaderFootnotePopup,
+    publish: (ReaderFootnoteImages) -> Boolean,
+) {
+    val footnote = request.resolved.footnote ?: return
+    val paths = footnote.imagePaths.distinct()
+    val completed = mutableMapOf<String, ReaderFootnoteImage>()
+    val owner = reader.footnoteImageLease()
+    fun deliver() {
+        val next = ReaderFootnoteImages(paths.mapNotNull(completed::get),
+            owner?.fork(ReaderImageOwnerKind.Preparing), paths.filterNot(completed::containsKey))
+        var delivered = false
+        try {
+            if (!publish(next)) throw CancellationException("脚注所属页面已改变")
+            delivered = true
+        } finally { if (!delivered) next.close() }
+    }
+    try {
+        reader.footnoteImageUpdates(footnote, request.page, request.chapterIndex, request.navigationVersion, owner).collect { image ->
+            currentCoroutineContext().ensureActive()
+            completed[image.path] = image
+            deliver()
+        }
+        currentCoroutineContext().ensureActive()
+        if (paths.isEmpty()) deliver()
+    } finally { owner?.close() }
 }
 
 @Composable
@@ -263,9 +289,8 @@ private fun ColumnScope.FootnoteDialogBody(
     ) {
         if (text == null) {
             val displayText = footnote.displayText ?: footnote.text
-            val hasDecodedImage = images?.values?.any { it.bitmap != null } == true
-            if (displayText.isNotBlank() || !hasDecodedImage) {
-                Text(displayText.ifBlank { "（此注释没有文字内容）" }, style = MaterialTheme.typography.bodyLarge,
+            if (displayText.isNotBlank() || footnote.imagePaths.isEmpty()) {
+                Text(displayText.ifBlank { "这条注释暂无内容" }, style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface)
             }
         } else {
@@ -282,11 +307,11 @@ private fun ColumnScope.FootnoteDialogBody(
                 }
             }
         }
-        if (footnote.imagePaths.isNotEmpty()) {
-            if (images == null) {
-                Text("正在载入注释图片…", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else images.values.forEach { image -> FootnoteImage(image) }
+        for (path in footnote.imagePaths.distinct()) {
+            val image = images?.values?.firstOrNull { it.path == path }
+            if (image != null) FootnoteImage(image) else Box(
+                Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
         }
     }
 }
@@ -306,13 +331,7 @@ private fun FootnoteImage(image: ReaderFootnoteImage) {
                 layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
             }, contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
     } else {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(8.dp),
-        ) {
-            Text("图片无法显示", Modifier.padding(16.dp), textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text("图片加载失败", Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodySmall)
     }
 }

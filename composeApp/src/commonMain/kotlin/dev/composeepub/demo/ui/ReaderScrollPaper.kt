@@ -404,16 +404,9 @@ internal class ScrollFootnoteController(
     }
 
     private suspend fun loadImages(request: ReaderFootnotePopup) {
-        val footnote = request.resolved.footnote ?: return
-        val owner = reader.footnoteImageLease()
-        var delivered = false
-        try {
-            val images = reader.loadFootnoteImages(footnote, request.page, request.chapterIndex, request.navigationVersion, owner)
-            if (popup?.requestId != request.requestId || request.navigationVersion != reader.navigationVersion) return
-            replacePopup(request.copy(images = ReaderFootnoteImages(images, owner)))
-            delivered = true
-        } finally {
-            if (!delivered) owner?.close()
+        loadReaderFootnoteImages(reader, request) { images ->
+            if (popup?.requestId != request.requestId || request.navigationVersion != reader.navigationVersion) false
+            else { replacePopup(request.copy(images = images)); true }
         }
     }
 

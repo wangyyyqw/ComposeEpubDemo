@@ -278,12 +278,13 @@ private suspend fun withFontDialog(
     try {
         Surface.makeRasterN32Premul(640, 800).use { surface ->
             scene.setContent { MaterialTheme { ReaderFootnoteDialog(note, popup.images, {}, popup.fonts, resolver) } }
+            fun targetLayout() = owners.flatMap { footnoteTextLayouts(it.unmergedRootSemanticsNode) }
+                .firstOrNull { it.layoutInput.text.text == expected }
             withTimeout(5_000) {
                 do { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()); yield() }
-                while (scene.hasInvalidations())
+                while (targetLayout() == null)
             }
-            val layouts = owners.flatMap { footnoteTextLayouts(it.unmergedRootSemanticsNode) }
-            test(assertNotNull(layouts.firstOrNull { it.layoutInput.text.text == expected }, "正式Dialog没有目标文字布局"))
+            test(assertNotNull(targetLayout(), "正式Dialog没有目标文字布局"))
         }
     } finally { scene.close() }
 }
