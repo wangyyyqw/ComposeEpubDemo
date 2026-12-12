@@ -11,11 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import dev.composeepub.demo.layout.drawReaderDecoration
 
 internal const val ReaderFootnoteOverlineTag = "reader-footnote-solid-overline"
 internal data class ReaderFootnoteOverline(val rect: Rect, val color: Color)
@@ -29,7 +31,7 @@ internal fun ReaderFootnoteStyledText(text: AnnotatedString) {
     var lines by remember(text, style, density, resolver) { mutableStateOf(emptyList<ReaderFootnoteOverline>()) }
     Text(text, Modifier.fillMaxWidth().drawWithContent {
         drawContent()
-        lines.forEach { drawRect(it.color, it.rect.topLeft, it.rect.size) }
+        lines.forEach { drawReaderDecoration(it.rect, it.color, BlendMode.SrcOver) }
     }, style = style, color = MaterialTheme.colorScheme.onSurface,
         onTextLayout = { lines = readerFootnoteOverlines(it) })
 }

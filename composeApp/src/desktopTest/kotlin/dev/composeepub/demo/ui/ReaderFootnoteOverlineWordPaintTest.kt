@@ -103,7 +103,7 @@ class ReaderFootnoteOverlineWordPaintTest {
                         val visible = captureWordOverlineDialog(popup.copy(fonts = actual), fixture.resolver, density)
                         val blank = captureWordOverlineDialog(popup.copy(fonts = control), fixture.resolver, density)
                         val reference = wordNativeOverlineReference(blank, note.copy(displayContent = changed))
-                        assertContentEquals(wordOverlinePixels(reference.overlay), wordOverlinePixels(visible.body))
+                        assertDecorationRendering(visible.layout, visible.body, blank.body, reference.overlay)
                         assertTrue(!wordOverlinePixels(visible.body).contentEquals(wordOverlinePixels(blank.body)))
                     }
                 } finally {
@@ -219,8 +219,7 @@ private fun assertWordOverlinePair(pair: WordOverlinePair, reference: WordOverli
     assertEquals(expected[2] * dpr, selection.right, .01f)
     assertContentEquals(wordOverlinePixels(reference.glyphs), wordOverlinePixels(wordOverlineGlyphRaster(control)),
         "独立native未装饰glyph必须先等实际Text布局的glyph，以验证相同resolved face与字号")
-    assertContentEquals(wordOverlinePixels(reference.overlay), wordOverlinePixels(pair.actual.body),
-        "正式Text绘制结果必须逐RGBA等独立native overline，参考不消费产品rect/厚度")
+    assertDecorationRendering(actual, pair.actual.body, pair.control.body, reference.overlay)
     assertTrue(!wordOverlinePixels(pair.actual.body).contentEquals(wordOverlinePixels(pair.control.body)))
 }
 

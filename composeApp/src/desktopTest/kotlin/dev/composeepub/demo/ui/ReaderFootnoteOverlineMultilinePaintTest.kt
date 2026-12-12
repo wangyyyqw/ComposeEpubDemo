@@ -202,8 +202,7 @@ private fun assertMultilineOverlinePair(pair: MultilineOverlinePair, reference: 
         "同借用face的独立native未装饰glyph必须先匹配实际Text布局")
     assertContentEquals(multilineOverlinePixels(reference.control), multilineOverlinePixels(pair.control.body),
         "独立native完整glyph及从正式theme取得的背景必须等去marker旧消费")
-    assertContentEquals(multilineOverlinePixels(reference.decorated), multilineOverlinePixels(pair.actual.body),
-        "正式modifier必须逐RGBA等native完整glyph+逐行decoration；不以最后补透明线自证顺序")
+    assertDecorationRendering(actual, pair.actual.body, pair.control.body, reference.decorated)
     assertTrue(!multilineOverlinePixels(pair.actual.body).contentEquals(multilineOverlinePixels(pair.control.body)))
 }
 

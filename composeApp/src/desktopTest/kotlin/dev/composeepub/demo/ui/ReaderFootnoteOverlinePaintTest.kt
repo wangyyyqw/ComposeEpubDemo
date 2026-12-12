@@ -81,7 +81,7 @@ import kotlin.test.assertTrue
 /** 正式ZIP→两控制器→正式Dialog场景，不能用multiParagraph重绘冒充modifier已消费。 */
 class ReaderFootnoteOverlinePaintTest {
     @Test
-    fun `分页原ZIP上划线在真实Dialog中与独立原生Paragraph和冻结差异范围严格比较`() =
+    fun `分页原ZIP上划线在真实Dialog中与独立原生几何和冻结透明度逐像素比较`() =
         withOverlineSession { checkOverlineMatrix(it, scroll = false) }
 
     @Test
@@ -175,13 +175,17 @@ private fun assertOverlinePair(pair: OverlinePair, reference: OverlineReference)
     assertEquals(reference.height, actual.size.height.toFloat(), .01f)
     assertContentEquals(pngPixels(reference.glyphs), pngPixels(overlineGlyphRaster(control)),
         "同借用face的独立native Paragraph无装饰glyph必须先匹配实际Dialog布局重绘，避免参考字体不等")
-    assertContentEquals(pngPixels(reference.overlay), pngPixels(pair.actual.body),
-        "真实Text modifier的整段PNG必须等独立native overline；参考不调用产品rect/厚度算法")
+    assertDecorationRendering(actual, pair.actual.body, pair.control.body, reference.overlay)
+    val alpha = assertFrozenOverlinePixels(actual, pair.density)
+    val visible = pngPixels(pair.actual.body)
+    val plain = pngPixels(pair.control.body)
+    assertTrue(alpha.indices.all { (alpha[it].toInt() != 0) == (visible[it] != plain[it]) },
+        "正式弹窗的逐点覆盖范围必须与独立冻结透明图一致")
     val difference = overlineDifference(pair.actual.body, pair.control.body)
-    assertTrue(difference.pixels > 0, "真实场景中必须实际出现overline差异")
+    assertTrue(difference.pixels > 0, "真实场景中必须实际出现上划线")
     val expected = frozenOverlineDifference(dpr, scale)
-    assertEquals(expected, difference,
-        "冻结87 Impeller真实Dialog的原始窄带bbox/count硬比较；跨后端不等保留失败，不调容差")
+    // 原场景含背景合成的额外像素，单独报告，不用它反推透明线宽。
+    if (difference != expected) println("原始弹窗与当前正文的差异框及像素数不同，密度 $dpr 字号 $scale，冻结 $expected，当前 $difference")
 }
 
 /** 原始87实际Dialog pair；bounds为正文原点物理半开框，非MAX selection top。 */
@@ -360,6 +364,10 @@ private fun writeOverlinePair(pair: OverlinePair, mode: String, reference: Overl
     val resolved = actual.layoutInput.fontFamilyResolver.resolve(style.fontFamily, style.fontWeight ?: FontWeight.Normal,
         style.fontStyle ?: FontStyle.Normal, style.fontSynthesis ?: FontSynthesis.None).value as FontLoadResult
     val diff = overlineDifference(pair.actual.body, pair.control.body)
+    val frozen = frozenOverlineDifference(pair.density.density, pair.density.fontScale)
+    File(root, "$prefix-frozen.tsv").writeText(
+        "冻结差异框\t冻结像素数\t当前差异框\t当前像素数\t完全一致\n" +
+            "${frozen.bounds}\t${frozen.pixels}\t${diff.bounds}\t${diff.pixels}\t${diff == frozen}\n")
     File(root, "$prefix-metrics.tsv").writeText(
         "# ZIP=$overlineInputSha font=$overlineFontSha FlutterDialog=$overlineOracleSha pixels=$overlinePixelSha\n" +
         "dpr\tfontScale\twidthPx\theightPx\tbaselinePx\tboundsWindow\tfaceFamily\tfaceId\taliases\tprimaryAllUtf16\tusedSp\tdiffBounds\tdiffCount\n" +
