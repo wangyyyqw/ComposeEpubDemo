@@ -81,6 +81,39 @@ import kotlin.test.assertTrue
 /** 新ZIP→Session→两种控制器→正式Dialog；原87的严格raw比较仍在旧测试中原样保留。 */
 class ReaderFootnoteOverlineWordPaintTest {
     @Test
+    fun `紧邻正文的带括号数字脚注在弹窗中按真实编号范围绘制上划线`() =
+        withWordOverlineSession(wordOverlineCases.first()) { fixture ->
+            val popup = fixture.open(false)
+            val note = assertNotNull(popup.resolved.footnote)
+            val content = assertNotNull(note.displayContent)
+            val paragraph = content.paragraphs.single()
+            val family = assertNotNull(popup.fonts).text.spanStyles.map { it.item.fontFamily }.distinct().single()
+            for (marker in listOf("[03]", "〔22〕")) {
+                val runs = paragraph.runs.map { run ->
+                    val label = if (CssTextDecorationLine.Overline in run.style.textDecorationLines) marker else run.text.trim()
+                    run.copy(text = label)
+                }
+                val changed = content.copy(paragraphs = listOf(paragraph.copy(runs = runs)))
+                val text = projectReaderFootnoteText(changed, { family }, {})
+                val plain = AnnotatedString(text.text, text.spanStyles, text.paragraphStyles)
+                val actual = ReaderFootnoteFonts(text) {}
+                val control = ReaderFootnoteFonts(plain) {}
+                try {
+                    for (density in listOf(Density(1f), Density(2f, 2f))) {
+                        val visible = captureWordOverlineDialog(popup.copy(fonts = actual), fixture.resolver, density)
+                        val blank = captureWordOverlineDialog(popup.copy(fonts = control), fixture.resolver, density)
+                        val reference = wordNativeOverlineReference(blank, note.copy(displayContent = changed))
+                        assertContentEquals(wordOverlinePixels(reference.overlay), wordOverlinePixels(visible.body))
+                        assertTrue(!wordOverlinePixels(visible.body).contentEquals(wordOverlinePixels(blank.body)))
+                    }
+                } finally {
+                    actual.close()
+                    control.close()
+                }
+            }
+        }
+
+    @Test
     fun `分页小写完整词在正式Dialog中消费真实字体上划线`() =
         withWordOverlineSession(wordOverlineCases.first()) { checkWordOverlineMatrix(it, false) }
 
@@ -103,7 +136,7 @@ class ReaderFootnoteOverlineWordPaintTest {
         val paragraph = content.paragraphs.single()
         val family = assertNotNull(popup.fonts).text.spanStyles.map { it.item.fontFamily }.distinct().single()
         val measurer = TextMeasurer(fixture.resolver, cssDensity, LayoutDirection.Ltr)
-        for (word in listOf("over中文", "中文over", "over.line", "中文，", "a\u0301", "😀")) {
+        for (word in listOf("[12〕", "〔A〕", "[]", "over中文", "中文over", "over.line", "中文，", "a\u0301", "😀")) {
             val changed = paragraph.copy(runs = paragraph.runs.map { run ->
                 if (CssTextDecorationLine.Overline in run.style.textDecorationLines) run.copy(text = word) else run
             })

@@ -81,11 +81,7 @@ private fun TextLayoutResult.overlineStrokes(
     range: AnnotatedString.Range<String>, metrics: FontMetrics, thickness: Float,
 ): List<ReaderFootnoteOverline> {
     val text = layoutInput.text
-    val word = text.text.substring(range.start, range.end)
-    val ascii = word.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
-    val han = word.all { it in '\u4e00'..'\u9fff' }
-    if (word.isEmpty() || (!ascii && !han) ||
-        (range.start > 0 && text[range.start - 1] != ' ') || (range.end < text.length && text[range.end] != ' ') ||
+    if (!text.isOverlineWord(range) ||
         (range.start until range.end).any { getBidiRunDirection(it) != ResolvedTextDirection.Ltr }) return emptyList()
     val authorColor = range.item.takeIf { it.isNotEmpty() }?.toUIntOrNull()
     val own = text.spanStyles.singleOrNull { it.start == range.start && it.end == range.end } ?: return emptyList()
@@ -102,4 +98,17 @@ private fun TextLayoutResult.overlineStrokes(
         if (rect.left < 0f || rect.top < 0f || rect.right > size.width || rect.bottom > size.height) null
         else ReaderFootnoteOverline(rect, color)
     }
+}
+
+private val markerBrackets = mapOf('[' to ']', '〔' to '〕', '(' to ')', '（' to '）', '【' to '】', '［' to '］')
+
+/** 成对括号已限定数字脚注的范围，中文正文中编号两侧通常没有空格。 */
+private fun AnnotatedString.isOverlineWord(range: AnnotatedString.Range<String>): Boolean {
+    val word = text.substring(range.start, range.end)
+    if (word.isEmpty()) return false
+    val closing = markerBrackets[word.first()]
+    if (closing != null) return word.length > 2 && word.last() == closing &&
+        word.substring(1, word.lastIndex).all { it in '0'..'9' }
+    if ((range.start > 0 && text[range.start - 1] != ' ') || (range.end < length && text[range.end] != ' ')) return false
+    return word.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' } || word.all { it in '\u4e00'..'\u9fff' }
 }
