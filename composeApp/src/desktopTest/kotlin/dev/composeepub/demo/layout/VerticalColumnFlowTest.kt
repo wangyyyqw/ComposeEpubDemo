@@ -11,6 +11,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.paintDisplayBoxPage
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,6 +23,41 @@ class VerticalColumnFlowTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val baseCss = "html,body,p,div {margin:0;padding:0} " +
         "body {font-family:monospace;font-size:16px;line-height:24px;text-align:left}"
+
+    @Test
+    fun `正式竖排仅重分列时省略注音且不污染原段落和普通排版`() {
+        val body = "<p>甲乙丙丁<ruby>山<rt>音</rt></ruby>川异域</p>"
+        for ((mode, _) in modes) withChapter(body,
+            "p{writing-mode:$mode;text-orientation:upright;height:64px}rt{font-size:10px;color:red}",
+        ) { chapter ->
+            val styled = styleChapter(chapter)
+            fun pages(w: Int, h: Int, contract: ChapterLayoutContract = ChapterLayoutContract.FrozenPublication) =
+                paginateChapterWithImageMetadata(chapter, styled, w, h, measurer, trimTextEdges = false,
+                    checkCancellation = {}, layoutContract = contract, imageFor = { null })
+            val full = pages(144, 128).single()
+            assertTrue(full.lines.size > 1)
+            assertTrue(full.lines.all { it.verticalFragment == null })
+            assertEquals(1, full.lines.drop(1).sumOf { it.verticalRubies.size })
+            assertTrue(hasRubyInk(full))
+            for (split in listOf(pages(144, 48), pages(40, 128))) {
+                assertSource(chapter, split, "甲乙丙丁山川异域")
+                assertTrue(split.flatMap { it.lines }.all { it.verticalRubies.isEmpty() && it.verticalFragment != null })
+                assertTrue(split.none(::hasRubyInk))
+                val scroll = ScrollChapterLayout.fromPages(0, split)
+                assertTrue(scroll.segments.none { hasRubyInk(it.content) })
+            }
+            val raw = pages(144, 48, ChapterLayoutContract.RawViewport)
+            assertEquals(1, raw.flatMap { it.lines }.sumOf { it.verticalRubies.size })
+            assertTrue(hasRubyInk(pages(144, 128).single()))
+        }
+    }
+
+    private fun hasRubyInk(page: ReaderPage): Boolean {
+        val image = paintDisplayBoxPage(page)
+        return image.getRGB(0, 0, image.width, image.height, null, 0, image.width).any {
+            (it shr 16 and 255) > (it shr 8 and 255) + 64
+        }
+    }
 
     @Test
     fun `冻结竖排书的标题四段注音和页底拆列保持两页及全部列区间`() {

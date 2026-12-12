@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -9,7 +10,6 @@ import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 正式 EPUB 章节入口的竖排片段裁剪已经确定可绘制范围，滚动几何复用同一载荷。 */
@@ -59,7 +59,7 @@ class VerticalFragmentScrollTest {
         withPages("<p style='writing-mode:vertical-rl;height:80px'>甲乙丙</p>") { pages ->
             val page = pages.single()
             val line = page.lines.single()
-            assertNull(line.verticalFragment, "可完整放下的竖排段没有拆列裁片")
+            assertEquals(Rect(0f, 0f, 100f, 80f), assertNotNull(line.verticalFragment).clip)
             assertEquals(80f, page.flowExtent)
             assertTrue(line.verticalGlyphs.isNotEmpty())
             assertTrue(line.rect.bottom <= page.flowExtent)

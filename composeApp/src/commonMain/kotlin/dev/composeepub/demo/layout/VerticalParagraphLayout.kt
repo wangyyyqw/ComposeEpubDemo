@@ -56,8 +56,10 @@ internal class MeasuredVerticalParagraph(
     fun measurePublicationColumn(columnLength: Float): List<MeasuredLine> {
         val adjusted = style.copy(height = null)
         val minimum = if (adjusted.width == null && adjusted.display != CssDisplay.InlineBlock) adjusted.fontSize * 3f else 1f
-        val measured = measureLines(columnLength.coerceAtLeast(minimum))
-        return vertical.applyPublication(measured.first, adjusted, measured.second)
+        val (source, lines) = measureLines(columnLength.coerceAtLeast(minimum))
+        // 冻结 Flutter 的 _verticalChunk 不携带注音。只投影本次重排，保留原段落和初排列。
+        val chunk = if (source.rubies.isEmpty()) source else source.copy(rubies = emptyList())
+        return vertical.applyPublication(chunk, adjusted, lines)
     }
 
     // 冻结断行对 auto 正文保留 3em；作者列高、宽度和行内块保留请求值。

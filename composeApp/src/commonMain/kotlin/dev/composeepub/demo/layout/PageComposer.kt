@@ -67,7 +67,7 @@ private data class BandRange(val top: Float, val bottom: Float, val starts: Bool
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 /** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
 private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
-    val leading: Float, val trailing: Float, val split: Boolean)
+    val leading: Float, val trailing: Float)
 private data class MulticolCursor(val item: Int = 0, val line: Int = 0, val started: Boolean = false)
 private data class MulticolPiece(
     val item: Int,
@@ -632,14 +632,12 @@ internal class PageComposer(
         columns: List<MeasuredLine>, box: FlowBox, layout: VerticalPageLayout, endings: List<PreparedBox>, clip: Boolean,
     ) {
         val (top) = place(LineBox(0f, layout.extent, trimMargin = trimTextEdges), endings, omitLeading = layout.split)
-        appendVerticalColumns(columns, box, top, layout.extent, clip)
+        val bounds = if (clip) Rect(0f, top, width.toFloat(), top + layout.extent) else null
+        appendVerticalColumns(columns, box, top, bounds)
     }
 
-    private fun appendVerticalColumns(columns: List<MeasuredLine>, box: FlowBox, top: Float, extent: Float, clip: Boolean) {
-        val fragment = if (clip) ReaderVerticalFragment(
-            columns.first().line.firstOffset, columns.last().line.endOffset,
-            Rect(0f, top, width.toFloat(), top + extent),
-        ) else null
+    private fun appendVerticalColumns(columns: List<MeasuredLine>, box: FlowBox, top: Float, clip: Rect?) {
+        val fragment = clip?.let { ReaderVerticalFragment(columns.first().line.firstOffset, columns.last().line.endOffset, it) }
         val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
         val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
             (box.width - bandWidth).coerceAtLeast(0f)
@@ -682,7 +680,7 @@ internal class PageComposer(
         val extent = if (split) minOf(available, blockLeading + columns.maxOf { it.line.rect.height } + blockTrailing)
             else blockLeading + contentHeight + blockTrailing
         val slices = (if (split) verticalChunks(columns, width.toFloat()) else listOf(columns)).map {
-            PreparedSlice(it, extent, if (split) 0f else blockLeading, if (split) 0f else blockTrailing, split)
+            PreparedSlice(it, extent, if (split) 0f else blockLeading, if (split) 0f else blockTrailing)
         }
         if (!split && draft.hasContent && extent > available + 2f) writePage()
         val starts = activeBands.filter { !it.hasFlowContent }.map { it.box }.toSet()
@@ -696,8 +694,11 @@ internal class PageComposer(
             if (index > 0) writePage()
             val top = used
             publicationBands(top, slice.height, slice.leading, slice.trailing, endings, starts)
-            appendVerticalColumns(slice.columns, box, top + slice.leading, slice.height - slice.leading - slice.trailing,
-                slice.split && measured.initialColumns.none { it.line.verticalRubies.isNotEmpty() })
+            // 保留侧注的整块允许越界。其余竖排片按本片占高裁剪，负段距向外扩展边界。
+            val clip = if (slice.columns.any { it.line.verticalRubies.isNotEmpty() }) null else Rect(
+                0f, top + minOf(0f, slice.leading), width.toFloat(), top + slice.height - minOf(0f, slice.trailing),
+            )
+            appendVerticalColumns(slice.columns, box, top + slice.leading, clip)
             publishStable()
         }
         // 冻结循环只追加与封页；全部chunk完成后才累加一次，保留中间usedHeight=0的真实页。

@@ -197,7 +197,7 @@ data class ReaderLine internal constructor(
     /** 本行测量、绘制与命中共享的标点及字距调整。 */
     internal val spacing: LineSpacing? = null,
 ) {
-    /** 封页前绑定所属竖排拆列片；列框和来源保留，裁剪只约束该片的绘制。 */
+    /** 封页前绑定所属竖排片；列框和来源保留，裁剪只约束该片的绘制。 */
     internal var verticalFragment: ReaderVerticalFragment? = null
         private set
 
@@ -208,7 +208,7 @@ data class ReaderLine internal constructor(
 
 internal data class ReaderLineTail(val layout: TextLayoutResult, val advance: Float, val offsetX: Float = 0f)
 
-/** 同一拆列片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
+/** 同一竖排片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
 internal data class ReaderVerticalFragment(val firstOffset: Int, val endOffset: Int, val clip: Rect)
 
 /** 竖排手绘装饰保留原CSS三条线、作者色及块级主题覆盖来源。 */
@@ -497,7 +497,7 @@ private fun DrawScope.drawReaderGroupContent(
             )
             is ReaderPaintStep.Line -> {
                 step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
-                drawReaderLineDecorations(step.line, paint, step.line.paintGroupId !in transformedGroups,
+                drawReaderLineDecorations(step.line, paint, inkBlend, step.line.paintGroupId !in transformedGroups,
                     page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
             }
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
@@ -571,7 +571,7 @@ private fun DrawScope.drawReaderTextSlice(
 }
 
 private fun DrawScope.drawReaderLineDecorations(
-    line: ReaderLine, paint: ReaderPagePaint?, clipVertical: Boolean, preserveExplicit: Boolean,
+    line: ReaderLine, paint: ReaderPagePaint?, inkBlend: BlendMode, clipVertical: Boolean, preserveExplicit: Boolean,
 ) {
     val clip = line.verticalFragment?.clip.takeIf { clipVertical }
     val content: DrawScope.() -> Unit = {
@@ -581,7 +581,7 @@ private fun DrawScope.drawReaderLineDecorations(
                 topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top))
         }
         for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
-        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
+        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit, inkBlend)
     }
     if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom) { content() }
 }
@@ -742,7 +742,7 @@ private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPa
 }
 
 private fun DrawScope.drawReaderVerticalGlyph(
-    glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?, preserveExplicit: Boolean,
+    glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?, preserveExplicit: Boolean, inkBlend: BlendMode = BlendMode.SrcOver,
 ) {
     val layout = paint?.layoutFor(glyph.layout) ?: glyph.layout
     drawReaderVerticalDecoration(glyph, paint?.palette, preserveExplicit)
@@ -750,7 +750,7 @@ private fun DrawScope.drawReaderVerticalGlyph(
         translate(glyph.origin.x, glyph.origin.y)
         rotate(glyph.rotationDegrees, pivot = Offset.Zero)
         scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
-    }) { drawText(layout, topLeft = Offset.Zero) }
+    }) { drawText(layout, topLeft = Offset.Zero, blendMode = inkBlend) }
     if (glyph.emphasis != null) drawReaderVerticalEmphasis(glyph, paint)
 }
 
