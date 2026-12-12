@@ -55,6 +55,26 @@ class EpubFontTest {
     }
 
     @Test
+    fun restoresIdpfFontFromFirstIdentifierWhenUniqueIdentifierCannotBeResolved() {
+        val original = syntheticTrueTypeFont()
+        val fallbackIdentifier = "urn:demo:fallback-id"
+        val protected = original.masked("fd6a38dbaa1c9cdae36b181e8fb8e2a609f38321", 1040)
+
+        for (uniqueIdentifier in listOf(null, "missing", "primary")) {
+            val entries = fontBook(
+                listOf(FontEntry("fallback.ttf", "font/ttf", protected, idpfAlgorithm)),
+                identifier = "",
+                uniqueIdentifier = uniqueIdentifier,
+                fallbackIdentifier = fallbackIdentifier,
+            )
+            withEpubBook(entries) { book ->
+                val font = assertNotNull(book.readFont(book.fonts.single().path))
+                assertContentEquals(original, font.bytes, "unique-identifier=$uniqueIdentifier")
+            }
+        }
+    }
+
+    @Test
     fun `正式字体读取区分非空损坏与不可读取并保留保护和格式边界`() {
         val original = syntheticTrueTypeFont()
         val entries = fontBook(
@@ -99,10 +119,16 @@ private data class FontEntry(val name: String, val mediaType: String, val bytes:
     val href: String get() = name.replace(" ", "%20")
 }
 
-private fun fontBook(fonts: List<FontEntry>, identifier: String = uuidIdentifier): Map<String, ByteArray> {
+private fun fontBook(
+    fonts: List<FontEntry>,
+    identifier: String = uuidIdentifier,
+    uniqueIdentifier: String? = "primary",
+    fallbackIdentifier: String = "urn:demo:decoy",
+): Map<String, ByteArray> {
     val fontItems = fonts.mapIndexed { index, font ->
         """<item id="f$index" href="Fonts/${font.href}" media-type="${font.mediaType}"/>"""
     }.joinToString("\n")
+    val uniqueIdentifierAttribute = uniqueIdentifier?.let { " unique-identifier=\"$it\"" }.orEmpty()
     val encryptedItems = fonts.mapNotNull { font ->
         val algorithm = font.algorithm ?: return@mapNotNull null
         """
@@ -120,8 +146,8 @@ private fun fontBook(fonts: List<FontEntry>, identifier: String = uuidIdentifier
             </encryption>
         """.trimIndent(),
         "OPS/book.opf" to """
-            <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" unique-identifier="primary" version="3.0">
-              <metadata><dc:identifier id="secondary">urn:demo:decoy</dc:identifier>
+            <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"$uniqueIdentifierAttribute version="3.0">
+              <metadata><dc:identifier id="secondary">$fallbackIdentifier</dc:identifier>
                 <dc:title>书内字体</dc:title><dc:identifier id="primary"> $identifier </dc:identifier>
               </metadata>
               <manifest><item id="chapter" href="Text/ch.xhtml" media-type="application/xhtml+xml"/>

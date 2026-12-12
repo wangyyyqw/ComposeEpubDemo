@@ -504,8 +504,12 @@ private val coverImageExtensions = setOf("apng", "avif", "bmp", "gif", "jpeg", "
 private val coverChapterExtensions = setOf("xhtml", "html", "htm")
 
 private fun Element.publicationIdentifier(id: String): String? {
-    if (id.isEmpty()) return null
-    return children().firstOrNull { it.localName() == "identifier" && it.attr("id") == id }?.wholeText()
+    val identifiers = children().filter { it.localName() == "identifier" }
+    val selected = id.takeIf(String::isNotEmpty)?.let { uniqueId ->
+        identifiers.firstOrNull { it.attr("id") == uniqueId }
+            ?.wholeText()?.trim()?.takeIf(String::isNotEmpty)
+    }
+    return selected ?: identifiers.firstOrNull()?.wholeText()?.trim()
 }
 
 private fun readManifest(opf: Element, path: String): Map<String, ManifestItem> = buildMap {

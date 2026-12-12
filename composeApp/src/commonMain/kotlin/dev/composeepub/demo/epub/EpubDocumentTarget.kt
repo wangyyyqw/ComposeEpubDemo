@@ -6,10 +6,10 @@ data class EpubDocumentTarget(val chapterIndex: Int, val path: String, val fragm
 internal class EpubDocumentTargets(spine: List<EpubSpineItem>) {
     private val byPath = buildMap {
         for ((index, item) in spine.withIndex()) {
-            getOrPut(item.path) { EpubDocumentTarget(index, item.path) }
+            this[item.path] = EpubDocumentTarget(index, item.path)
         }
         for ((index, item) in spine.withIndex()) {
-            getOrPut(item.declaredPath) { EpubDocumentTarget(index, item.path) }
+            this[item.declaredPath] = EpubDocumentTarget(index, item.path)
         }
     }
     private val byLowercasePath = byPath.entries.groupBy({ it.key.lowercase() }, { it.value })

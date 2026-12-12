@@ -76,7 +76,7 @@ class EpubNavigationTest {
 
     @Test
     fun successfulNavDoesNotUseNcxTitlesForUnlistedSpineChapters() = withNavigationBook(
-        nav = "<html><body><nav role='doc-toc'><ol><li><a href='../Text/甲%20章.xhtml'>NAV 第一章</a></li></ol></nav></body></html>",
+        nav = "<html><body><nav id='toc'><ol><li><a href='../Text/甲%20章.xhtml'>NAV 第一章</a></li></ol></nav></body></html>",
         ncx = nestedNcx,
     ) { book ->
         assertEquals(EpubTocSource.Nav, book.tocSource)
@@ -84,6 +84,48 @@ class EpubNavigationTest {
         assertEquals("NAV 第一章", book.chapterTitles[firstPath])
         assertNull(book.chapterTitles[secondPath])
         assertNull(book.chapters.single { it.path == secondPath }.title)
+    }
+
+    @Test
+    fun ignoresUnmarkedNavAndFallsBackToNcx() = withNavigationBook(
+        nav = "<html><body><nav class='chapter-list'><ol><li><a href='../Text/甲%20章.xhtml'>未标记 NAV</a></li></ol></nav></body></html>",
+        ncx = nestedNcx,
+    ) { book ->
+        assertEquals(EpubTocSource.Ncx, book.tocSource)
+        assertEquals("NCX 甲", book.toc.first().title)
+        assertEquals("NCX 甲", book.chapterTitles[firstPath])
+    }
+
+    @Test
+    fun ignoresRoleOnlyNavAndFallsBackToSpine() = withNavigationBook(
+        nav = "<html><body><nav role='doc-toc'><ol><li><a href='../Text/甲%20章.xhtml'>Role NAV</a></li></ol></nav></body></html>",
+    ) { book ->
+        assertEquals(EpubTocSource.Spine, book.tocSource)
+        assertEquals(listOf("乙.xhtml", "甲 章.xhtml"), book.toc.map { it.title })
+        assertEquals(emptyMap(), book.chapterTitles)
+    }
+
+    @Test
+    fun ulOnlyNavIsRejectedAndFallsBackToNcx() = withNavigationBook(
+        nav = "<html><body><nav id='toc'><ul><li><a href='../Text/甲%20章.xhtml'>UL NAV</a></li></ul></nav></body></html>",
+        ncx = nestedNcx,
+    ) { book ->
+        assertEquals(EpubTocSource.Ncx, book.tocSource)
+        assertEquals("NCX 甲", book.toc.first().title)
+    }
+
+    @Test
+    fun ignoresNestedUlButKeepsNestedOlInNav() = withNavigationBook(
+        nav = """
+            <html><body><nav id='toc'><ol><li><a href='../Text/甲%20章.xhtml'>外层</a>
+              <ul><li><a href='../Text/乙.xhtml'>忽略的 UL</a></li></ul>
+              <ol><li><a href='../Text/乙.xhtml'>内层 OL</a></li></ol>
+            </li></ol></nav></body></html>
+        """.trimIndent(),
+    ) { book ->
+        assertEquals(EpubTocSource.Nav, book.tocSource)
+        assertEquals("外层", book.toc.single().title)
+        assertEquals(listOf("内层 OL"), book.toc.single().children.map { it.title })
     }
 
     @Test
@@ -224,7 +266,7 @@ private val hierarchicalNav = """
 """.trimIndent()
 
 private val brokenLinksNav = """
-    <html><body><nav role="doc-toc"><ol>
+    <html><body><nav id="toc"><ol>
       <li><a href="absent.xhtml#XML%E9%94%9A">前置坏链</a></li>
       <li><a href="../Text/甲%20章.xhtml">甲</a></li>
       <li><a href="not-in-spine.xhtml#失效">等距坏链</a></li>

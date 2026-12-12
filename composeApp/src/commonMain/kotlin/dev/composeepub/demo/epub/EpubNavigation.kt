@@ -51,12 +51,10 @@ private fun readNav(zip: FileSystem, path: String): List<TocItem> {
     val document = zip.readEpubXml(path, requireClosedTree = true) ?: return emptyList()
     val navs = document.nodeStream().filterIsInstance<Element>().filter { it.localName() == "nav" }.toList()
     val toc = navs.firstOrNull { nav ->
-        nav.attr("id") == "toc" || nav.hasToken("role", "doc-toc") ||
+        nav.attr("id") == "toc" ||
             nav.attributes().asList().any { it.key.substringAfterLast(':') == "type" && nav.hasToken(it.key, "toc") }
-    } ?: navs.firstOrNull { nav ->
-        !nav.hasAttr("role") && nav.attributes().asList().none { it.key.substringAfterLast(':') == "type" }
     } ?: return emptyList()
-    val list = toc.nodeStream().filterIsInstance<Element>().firstOrNull { it.isNavList() } ?: return emptyList()
+    val list = toc.nodeStream().filterIsInstance<Element>().firstOrNull { it.localName() == "ol" } ?: return emptyList()
     return readNavItems(list, path)
 }
 
@@ -72,7 +70,7 @@ private fun readNavItems(list: Element, path: String): List<TocItem> = buildList
     }
 }
 
-private fun Element.isNavList(): Boolean = localName() == "ol" || localName() == "ul"
+private fun Element.isNavList(): Boolean = localName() == "ol"
 
 private fun readNcx(zip: FileSystem, path: String): List<TocItem> {
     val document = zip.readEpubXml(path, requireClosedTree = true) ?: return emptyList()
