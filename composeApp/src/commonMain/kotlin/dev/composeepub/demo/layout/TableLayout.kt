@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
+import kotlin.math.ceil
 import kotlin.math.max
 
 internal data class MeasuredTableRow(
@@ -269,7 +270,10 @@ private class TableCellPrepared(
 
     fun layout(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): TableCellContentLayout {
         if (width == lastWidth) return requireNotNull(lastLayout)
-        val result = measureTableCellContent(content, width, paragraphs, checkCancellation)
+        // 网格保留小数列宽，仅在取整会拆开原本放得下的词时放宽原生排版约束。
+        val minimum = minWidth - horizontalInset
+        val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
+        val result = measureTableCellContent(content, width, paragraphs, checkCancellation, nativeWidth)
         lastWidth = width
         lastLayout = result
         return result

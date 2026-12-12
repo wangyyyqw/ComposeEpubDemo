@@ -23,6 +23,18 @@ class TableIntrinsicWidthTest {
         "table {border-spacing:0} td {background:#ffeecc;vertical-align:top}"
 
     @Test
+    fun `数字列最小宽保留实际小数且不会被原生整数约束拆行`() {
+        val natural = render("<p>12</p>").pages.single().lines.single().rect.width
+        val other = "文".repeat(40)
+        val result = render("<table><tr><td>12</td><td>$other</td></tr></table>", "table{width:80px}")
+        val first = result.pages.single().backgrounds.first().rect
+        assertTrue(first.width >= natural - .001f && first.width < kotlin.math.ceil(natural))
+        assertEquals("12", result.pages.single().tableLines.first().textLayout.layoutInput.text.text)
+        assertEquals(2, result.pages.single().tableLines.first().layoutEnd)
+        assertSource(result, "12$other")
+    }
+
+    @Test
     fun `自动表格不以紧急逐字换行代替西文词的最小宽`() {
         for (word in listOf("longword", "right/bottom", "AA\u00A0BB", "e\u0301clair")) {
             val natural = render("<p>$word</p>").pages.single().lines.single().rect.width

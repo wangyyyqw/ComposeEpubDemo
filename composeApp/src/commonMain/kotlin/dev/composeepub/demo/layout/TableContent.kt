@@ -282,6 +282,7 @@ internal fun measureTableCellContent(
     width: Float,
     paragraphs: ParagraphLayout,
     checkCancellation: () -> Unit,
+    nativeWidth: Int? = null,
 ): TableCellContentLayout {
     var y = 0f
     var previousBottomMargin = 0f
@@ -290,7 +291,7 @@ internal fun measureTableCellContent(
         checkCancellation()
         val topMargin = block.marginTop.resolve(width)
         y += if (index == 0) topMargin else maxOf(previousBottomMargin, topMargin)
-        val measured = content.measureBlock(index, width, paragraphs)
+        val measured = content.measureBlock(index, width, paragraphs, nativeWidth)
         measured.forEachIndexed { lineIndex, measuredLine ->
             checkCancellation()
             val trimTop = if (lineIndex == 0) measuredLine.box.trimTop else 0f
@@ -317,13 +318,15 @@ internal fun measureTableCellContent(
 }
 
 /** 格内块保留行内样式，根 strut 与下一块分隔的字体盒共同决定真实行框。 */
-private fun TableCellContent.measureBlock(index: Int, width: Float, layout: ParagraphLayout): List<MeasuredLine> {
+private fun TableCellContent.measureBlock(
+    index: Int, width: Float, layout: ParagraphLayout, nativeWidth: Int?,
+): List<MeasuredLine> {
     val block = paragraphs[index]
     val cellFlow = cell.tag in setOf("td", "th", "caption") ||
         cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
     val style = if (cellFlow) cell.style else block.style
     val box = FlowBox(0f, width, Float.MAX_VALUE, trimTextEdges = false)
-    val measured = layout.measure(block.paragraph, style, box).closeCellBreak(block.paragraph)
+    val measured = layout.measure(block.paragraph, style, box, nativeWidth).closeCellBreak(block.paragraph)
     val boundaryStyle = block.paragraph.styles.lastOrNull()?.takeIf { range ->
         cellFlow && range.start == block.paragraph.text.lastIndex &&
             block.paragraph.sourceMarkers.any { it.domPath == null && it.layoutOffset == range.start }

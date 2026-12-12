@@ -337,9 +337,9 @@ internal class ParagraphLayout(
         }
     }
 
-    fun measure(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        return measureParagraph(measurementText(paragraph, css), css, box, null)
-    }
+    fun measure(
+        paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null,
+    ): List<MeasuredLine> = measureParagraph(measurementText(paragraph, css), css, box, nativeWidth)
 
     /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
     fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
@@ -638,8 +638,8 @@ internal class ParagraphLayout(
                 line, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true,
             ).width)
         }
-        // 正式 TLR 以整数约束排版；最小分配宽须容纳完整 advance，避免 floor 后再次拆词。
-        return IntrinsicWidths(ceil(minimumWidth), maximum)
+        // 表格用真实词宽在多列之间分配余量，提前取整会平移相邻列的文字和边线。
+        return IntrinsicWidths(if (table) minimumWidth else ceil(minimumWidth), maximum)
     }
 
     fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
