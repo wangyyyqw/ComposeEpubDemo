@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -275,22 +276,23 @@ private fun ScrollPaperSegment(
     val content = page.segment.content
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, palette, reader.fontResolver) { prepareReaderPagePaint(content, palette) }
-    val lines = content.lines
+    val description = remember(content) {
+        AnnotatedString(content.lines.joinToString("\n") { line ->
+            line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+        })
+    }
     Canvas(
-        Modifier.fillMaxWidth().height(extent.dp)
-            .semantics {
-                if (lines.isNotEmpty()) text = AnnotatedString(lines.joinToString("\n") { line ->
-                    line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
-                })
-            },
+        Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
+            .semantics { if (description.isNotEmpty()) text = description },
     ) {
-        val shift = reader.pageAt(PageTarget(page.chapterIndex, page.pageIndex))
-            ?.let { scrollGeometryShift(content, it) } ?: 0f
         val highlights = reader.searchHighlight
             ?.takeIf { it.chapterIndex == page.chapterIndex }
             ?.rectsForPage(page.pageIndex)
-            .orEmpty()
-            .map { it.translate(Offset(0f, shift)) }
+            ?.let { rects ->
+                val shift = reader.pageAt(PageTarget(page.chapterIndex, page.pageIndex))
+                    ?.let { scrollGeometryShift(content, it) } ?: 0f
+                rects.map { it.translate(Offset(0f, shift)) }
+            }.orEmpty()
         drawPaperPage(content, 0f, Offset(originX, 0f), paint, highlights)
     }
 }

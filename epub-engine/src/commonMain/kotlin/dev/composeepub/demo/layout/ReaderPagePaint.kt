@@ -93,22 +93,27 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
 }
 
 private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExplicit: Boolean): AnnotatedString {
-    val builder = AnnotatedString.Builder(this)
     val sources = getStringAnnotations(ReaderPaintAnnotation, 0, length)
+    if (sources.isEmpty()) return this
+    // 一个原文字色区间会被两端对齐切成很多字距跨度，颜色解码和对比度只算一次。
+    val overrides = sources.distinctBy { it.item }.associate { range ->
+        val source = ReaderPaintStyle.decode(range.item)
+        val color = palette.textColor(source, preserveExplicit)
+        range.item to color.takeIf { it != Color(source.color.toInt()) }
+    }
+    if (overrides.values.all { it == null }) return this
+    val builder = AnnotatedString.Builder(this)
     val spans = spanStyles.sortedBy { it.start }
     val boundaries = (listOf(0, length) + spanStyles.flatMap { listOf(it.start, it.end) } +
         sources.flatMap { listOf(it.start, it.end) }).distinct().sorted()
     for ((start, end) in boundaries.zipWithNext()) {
-        val source = sources.lastOrNull { it.start <= start && it.end >= end }
-            ?.let { ReaderPaintStyle.decode(it.item) } ?: continue
+        val color = sources.lastOrNull { it.start <= start && it.end >= end }
+            ?.let { overrides[it.item] } ?: continue
         // Skiko 按起点加入活动跨度；保留间距处理等运行期追加的有效透明前景。
         val foreground = spans.lastOrNull { it.start <= start && it.end >= end && it.item.color.isSpecified }?.item?.color
         if (foreground?.alpha == 0f) continue
-        val color = palette.textColor(source, preserveExplicit)
-        if (color.value != Color(source.color.toInt()).value) {
-            // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
-            builder.addStyle(SpanStyle(color = color), start, end)
-        }
+        // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
+        builder.addStyle(SpanStyle(color = color), start, end)
     }
     return builder.toAnnotatedString()
 }

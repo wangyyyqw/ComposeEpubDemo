@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -296,10 +297,14 @@ private fun ReaderPageCanvas(
                     prepareReaderPagePaint(page, palette, safeBounds)
                 }
                 val marks = if (side == 0) highlights else emptyList()
+                // 邻页切换为当前页只更新图层平移，纸面和标注未变时保留绘制回调。
+                val draw: DrawScope.() -> Unit = remember(paint, inset, marks) {
+                    { drawPaperPage(page, 0f, inset, paint, marks) }
+                }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
                     translationX = coverShift(side, turn.offset, next != null) * size.width
                     clip = true
-                }) { drawPaperPage(page, 0f, inset, paint, marks) }
+                }, onDraw = draw)
             }
         }
         CoverShadow(turn, previous != null, next != null)
