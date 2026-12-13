@@ -12,7 +12,7 @@ internal val BLOCK_TREE_HIDDEN_TAGS = setOf("basefont", "datalist", "noframes")
 
 internal data class CssRule(val selector: CssSelector, val declarations: List<CssParsedDeclaration>, val origin: CssOrigin)
 
-internal data class CssAuthorStyles(val rules: List<CssRule>, val fontFaces: List<CssFontFace>)
+internal data class CssAuthorStyles(val rules: List<CssRule>, val fontFaces: List<CssFontFace>, val cacheable: Boolean = true)
 
 private const val MAX_IMPORTED_SHEETS = 128
 private const val MAX_IMPORTED_SHEET_BYTES = 2 * 1024 * 1024
@@ -26,6 +26,7 @@ internal class CssStyleSheets(
     private val rules = mutableListOf<CssRule>()
     private val fontFaces = mutableListOf<CssFontFace>()
     private val activePaths = mutableSetOf<String>()
+    private var importsComplete = true
     private var remainingFiles = MAX_IMPORTED_SHEETS
     private var remainingBytes = MAX_IMPORTED_TOTAL_BYTES
 
@@ -35,7 +36,8 @@ internal class CssStyleSheets(
             if (matchesReadingMedia(sheet.media, viewport, checkCancellation)) collect(sheet.path, sheet.text, checkCancellation)
         }
         checkCancellation()
-        val result = CssAuthorStyles(rules.toList(), fontFaces.toList())
+        val result = CssAuthorStyles(rules.toList(), fontFaces.toList(),
+            importsComplete && MAX_IMPORTED_TOTAL_BYTES - remainingBytes <= 256 * 1024)
         checkCancellation()
         return result
     }
@@ -66,7 +68,7 @@ internal class CssStyleSheets(
             val text = bytes.decodeEpubText()
             checkCancellation()
             collect(path, text, checkCancellation)
-        }
+        } else importsComplete = false
     }
 }
 

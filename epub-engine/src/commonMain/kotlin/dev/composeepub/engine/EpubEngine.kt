@@ -15,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import dev.composeepub.demo.css.AuthorStyleCache
 import okio.Path
 
 /** 宿主提供专用图片缓存目录。引擎不创建书库，不持久化阅读位置。 */
@@ -27,6 +28,7 @@ class EpubEngine(
     private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
     // 保留原构造器和默认参数签名，配置只在新实例交付前绑定。
+    private val authorStyles = AuthorStyleCache()
     private var imageOptions: EpubImageOptions? = null
 
     /** 使用新图片配置打开后续会话，不改变原引擎和已打开的书。 */
@@ -76,6 +78,7 @@ class EpubEngine(
             return coroutineScope {
                 val reader = ReaderSession(book, imageOptions?.decoder?.decode ?: decodeImage, bookFonts, resolver, this,
                     initialCfi = initialPosition?.cfi, initialPageHint = initialPosition?.pageHint,
+                    authorRules = authorStyles.forBook(file, contentRevision),
                     contentRevision = contentRevision, onReadingPositionChanged = onPositionChanged,
                     imageResources = images)
                 session = reader
