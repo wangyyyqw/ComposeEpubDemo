@@ -58,7 +58,7 @@ kotlin {
 
 ### 新接入推荐入口
 
-自建分页界面和 Compose 组件共用 `EpubReadingRequest`，宿主按书籍保存原文 CFI 字符串即可。以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
+自建界面和 Compose 组件共用 `EpubReadingRequest`，宿主按书籍保存原文 CFI 字符串即可。以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
 
 #### 自建分页界面
 
@@ -101,7 +101,92 @@ fun ReaderScreen(
 }
 ```
 
-初始位置仅在开书时读取。需要保留同版本页码提示、控制连续滚动、全文搜索或自定义组件偏好时，使用下文的完整会话接口。
+初始位置仅在开书时读取。需要绑定自己的目录或搜索面板时，使用下面的组件状态入口。已使用 `withBook` 或 `rememberEpubSession` 的项目可以通过原会话的 `session.reading` 获得同一套接口，无需重新开书。
+
+#### 目录、搜索和文字样式
+
+书架阶段可以读取 `readEpubMetadata(file).contents`，阅读时使用 `book.contents`。其中 `source` 区分 Nav、NCX 和按阅读顺序生成的目录，`chapters` 按原书顺序排列，`entries` 与 `children` 保留目录层级。纯分组的 `chapterIndex` 为空，点击时可展开子项。`activeContentsPath` 是当前目录项的层级下标。
+
+```kotlin
+import dev.composeepub.engine.EpubContentsEntry
+import dev.composeepub.engine.EpubMatch
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubTextStyle
+
+suspend fun applyStyle(book: EpubReadingSession, width: Int, height: Int) =
+    book.layoutWithStyle(width, height, EpubTextStyle(
+        fontSize = 18f,
+        lineHeightMultiplier = 1.7f,
+        paragraphSpacing = 8f,
+        defaultFontFamilies = listOf("serif"),
+        justifyUnspecifiedProse = true,
+    ))
+
+suspend fun selectEntry(book: EpubReadingSession, entry: EpubContentsEntry) =
+    book.goToContents(entry)
+
+suspend fun searchBook(book: EpubReadingSession, query: String, display: (List<EpubMatch>) -> Unit) =
+    book.search.scan(query) { update -> display(update.results) }
+
+suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
+    book.search.goTo(match)
+```
+
+字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。扫描会逐章回调累计结果，界面可用 `scanned`、`total` 显示进度。只需最终列表时调用 `book.search.scan(query)`。请在用户选择后再定位，隐藏内容、其他会话的命中或失效结果返回空值。分页高亮矩形通过 `book.search.highlightRects` 读取，宿主可用 `clearHighlight()` 清除。切换查询时取消上一次扫描。
+
+#### 自建连续滚动界面
+
+```kotlin
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubScrollSlice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+fun CoroutineScope.showContinuous(
+    book: EpubReadingSession,
+    display: (List<EpubScrollSlice>) -> Unit,
+) = launch {
+    book.scrolling.enabled = true
+    book.scrolling.updates.collect { slices -> display(slices) }
+}
+```
+
+在 `read` 的界面协程作用域内启动收集。首屏交付时长章可能仍在分页，持续更新列表并用章节和页下标共同标识切片。一次性读取可用 `book.scrolling.slices`。退出滚动界面时取消收集任务并设置 `enabled = false`。
+
+- 用切片的 `extent` 设置高度，调用 `draw(scope)` 绘制。切片内的 `cfiAt(point)`、`openLinkAt(point)` 接收相对切片的 CSS 像素坐标。接近边缘时可用 `prepareChapter(index)` 预取邻章。
+- 若 `book.scrolling.pendingRestore` 非空，按它的 `chapterIndex`、`pageIndex` 和 `offset` 定位。滚动完成后用 `restore.acknowledge(firstVisible, actualOffset)` 确认实际视口，避免列表边界钳制改变锚点。失败时重新读取最新切片和回位目标。
+- 仅在用户主动滚动时调用 `firstVisible.stagePosition(offset)`，停止时调用 `book.scrolling.flush()`。离开 `read` 时会提交未通知的最后一次位置。若需持久化同版本页码提示、滚动偏移和布局指纹，可继续使用完整会话。
+
+#### 在 Compose 组件中控制目录、搜索和滚动
+
+```kotlin
+import androidx.compose.runtime.Composable
+import dev.composeepub.compose.EpubReader
+import dev.composeepub.compose.EpubReaderOptions
+import dev.composeepub.compose.rememberEpubReaderState
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.EpubReadingSession
+
+@Composable
+fun ControlledReader(
+    engine: EpubEngine,
+    request: EpubReadingRequest,
+    save: (String) -> Unit,
+    openMenu: (EpubReadingSession) -> Unit,
+    showError: @Composable (Throwable) -> Unit,
+) {
+    val result = rememberEpubReaderState(engine, request, save) ?: return
+    val state = result.getOrNull()
+    if (state == null) showError(checkNotNull(result.exceptionOrNull()))
+    else EpubReader(state,
+        options = EpubReaderOptions(fontSize = 18f, continuousScroll = true),
+        onOpenMenu = { openMenu(state.book) },
+    )
+}
+```
+
+`state.book` 与组件共用会话，宿主用它访问目录和搜索。组件负责测量、排版和滚动位置，修改 `EpubReaderOptions` 即可切换模式和样式，不要同时手动排版或上报视口。组件沿用字号 12～32、行高倍率 1.2～3、段距 0～40 的范围。自建界面可以使用 `EpubTextStyle` 另外指定字体和对齐方式。
 
 ### 只读取书架信息
 
@@ -200,7 +285,7 @@ fun onNoteClosed(session: EpubSession) = session.links.dismissFootnote()
 - `Footnote` 表示已打开脚注或尾注，不移动原位置。`Unavailable` 表示页面已失效、正在导航或注释无法显示，应忽略此次点击。连续滚动使用 `session.setReadingLayoutMode(EpubLayoutMode.ContinuousScroll)`，绘制 `session.scrollPages` 中的 `slice.segment.content`，点击时调用 `session.links.openAt(point, slice)`，坐标相对该切片。
 - 点击关闭按钮时调用 `dismissFootnote()`，可重复调用。新点击、换页、重排、导航、退出或取消会话都会撤销旧脚注并归还资源。不要跨弹窗缓存样式文字或位图。被替换的脚注准备任务会收到协程取消。已打开的弹窗由会话管理，点击协程返回后仍可显示。
 
-### 搜索全文并定位
+### 使用完整会话搜索全文并定位
 
 在已经排版的会话中调用。搜索逐章提供累计结果，宿主可以用新快照替换上一批。下例使用第一个结果，实际应用可将定位部分放在用户选择结果时执行。
 
@@ -232,7 +317,7 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证书架信息、封面、目录回退、分页、绘制、命中、书内往返、滚动切片、脚注图文与关闭、宿主取消、全文搜索、跳转失败恢复、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
+第一条验证新旧接口的目录层级、隐藏搜索命中、文字重排、滚动回位、跨章恢复、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、搜索与目录共用会话、切换滚动和退出释放。
 
 ### 检查版本兼容性
 

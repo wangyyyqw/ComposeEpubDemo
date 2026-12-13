@@ -17,6 +17,7 @@ internal fun <T> withFixture(
     cover: ByteArray? = null,
     firstBody: String? = null,
     secondBody: String = "<p id='end'>书末的港湾</p>",
+    navigation: String? = null,
     block: (Path, Path) -> T,
 ): T {
     val dir = Files.createTempDirectory("epub-consumer").toFile()
@@ -31,21 +32,23 @@ internal fun <T> withFixture(
             add("mimetype", "application/epub+zip")
             add("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
                 <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
-            val extras = if (cover == null) "" else {
+            val coverItem = if (cover == null) "" else {
                 zip.putNextEntry(ZipEntry("cover.png"))
                 zip.write(cover)
                 zip.closeEntry()
+                """<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>"""
+            }
+            val navItem = if (navigation == null && cover == null) "" else {
+                val items = navigation ?: """<li><a href="a.xhtml">灯塔</a></li><li><a href="b.xhtml#end">港湾</a></li>"""
                 add("nav.xhtml", """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
-                    <nav epub:type="toc"><ol><li><a href="a.xhtml">灯塔</a></li>
-                    <li><a href="b.xhtml#end">港湾</a></li></ol></nav></body></html>""")
-                """<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
-                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"""
+                    <nav epub:type="toc"><ol>$items</ol></nav></body></html>""")
+                """<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"""
             }
             add("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
                 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>山海行记</dc:title>
                 <dc:creator>林海</dc:creator><dc:language>zh-CN</dc:language></metadata>
                 <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>$extras</manifest>
+                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>$coverItem$navItem</manifest>
                 <spine><itemref idref="a"/><itemref idref="b"/></spine></package>""")
             val text = firstBody ?: (1..42).joinToString("") { "<p id='p$it'>第 $it 段，山海之间，灯塔照亮归程。</p>" }
             add("a.xhtml", "<html><body>$text</body></html>")

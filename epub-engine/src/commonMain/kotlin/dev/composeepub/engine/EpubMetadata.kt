@@ -19,6 +19,7 @@ class EpubMetadata internal constructor(book: EpubBook, val coverBytes: ByteArra
     val chapters: List<EpubChapterRef> = book.chapters
     val toc: List<EpubTocEntry> = book.toc
     val tocSource: EpubTocSource = book.tocSource
+    val contents: EpubContents by lazy { EpubContents(this) }
     val coverPath: String? = book.coverPath
     /** 清单中已恢复和仍缺失的图片、字体数，不统计解码错误。 */
     val resourceRepairCount: Int = book.resourceRepairCount

@@ -21,10 +21,21 @@ suspend fun <T> EpubEngine.read(
     request.file,
     initialPosition = request.initialCfi?.let { EpubPosition(it) },
     onPositionChanged = { onCfiChanged(it.cfi) },
-) { block(EpubReadingSession(it)) }
+) { session ->
+    val reader = session.reading
+    try {
+        block(reader)
+    } finally {
+        reader.scrolling.flush()
+    }
+}
 
-/** 分页阅读入口。导航方法在目标页就绪后返回，失败时保留已提交的位置。 */
+/** 阅读会话入口。导航方法在目标页就绪后返回，失败时保留已提交的位置。 */
 class EpubReadingSession internal constructor(private val session: EpubSession) {
+    val contents: EpubContents get() = session.metadata.contents
+    val activeContentsPath: List<Int>? get() = session.activeTocPath
+    val search = EpubTextSearch(session)
+    val scrolling = EpubScrolling(session)
     val title: String get() = session.title
     val chapterCount: Int get() = session.chapterCount
     val chapterIndex: Int get() = session.currentChapterIndex
@@ -38,6 +49,18 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
         require(fontSize == null || fontSize.isFinite() && fontSize > 0f) { "字号必须为正数" }
         val style = fontSize?.let { EpubReaderStyle(fontSize = it) }
         return EpubPageView(session, session.layout(width, height, style, devicePixelRatio))
+    }
+
+    /** 自定义字体、行高、段距及对齐。沿用原分页器的重排和 CFI 恢复。 */
+    suspend fun layoutWithStyle(
+        width: Int, height: Int, style: EpubTextStyle, devicePixelRatio: Float = 1f,
+    ): EpubPageView = EpubPageView(session, session.layout(width, height, style.style, devicePixelRatio))
+
+    /** 按目录中的真实锚点跳转。纯分组没有目标，返回空值且不移动阅读位置。 */
+    suspend fun goToContents(item: EpubContentsEntry): EpubPageView? {
+        if (item.chapterIndex == null) return null
+        session.jumpToTocEntry(item.entry)
+        return EpubPageView(session, session.awaitPage())
     }
 
     /** 书首或书尾无法继续翻页时返回 false。 */

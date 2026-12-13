@@ -3,6 +3,27 @@ public final class dev/composeepub/compose/EpubReaderKt {
 	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/ui/PageTurnMode;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
 }
 
+public final class dev/composeepub/compose/EpubReaderOptions {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (FFFZ)V
+	public synthetic fun <init> (FFFZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getContinuousScroll ()Z
+	public final fun getFontSize ()F
+	public final fun getLineHeightMultiplier ()F
+	public final fun getParagraphSpacing ()F
+}
+
+public final class dev/composeepub/compose/EpubReaderState {
+	public static final field $stable I
+	public final fun getBook ()Ldev/composeepub/engine/EpubReadingSession;
+}
+
+public final class dev/composeepub/compose/EpubReaderStateKt {
+	public static final fun EpubReader (Ldev/composeepub/compose/EpubReaderState;Landroidx/compose/ui/Modifier;Ldev/composeepub/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+	public static final fun rememberEpubReaderState (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubReadingRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+}
+
 public final class dev/composeepub/compose/EpubReadingKt {
 	public static final fun EpubReader (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
 }

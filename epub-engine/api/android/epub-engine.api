@@ -2844,6 +2844,7 @@ public final class dev/composeepub/demo/ui/ReaderSession : dev/composeepub/demo/
 	public final fun getMetadata ()Ldev/composeepub/engine/EpubMetadata;
 	public final fun getNavigationState ()Ldev/composeepub/demo/navigation/ReaderNavigationState;
 	public final fun getNavigationVersion ()I
+	public final fun getReading ()Ldev/composeepub/engine/EpubReadingSession;
 	public final fun getReadingCfi ()Ljava/lang/String;
 	public final fun getReadingLayoutMode ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
 	public final fun getReadingPercent ()Ljava/lang/Double;
@@ -2912,6 +2913,39 @@ public final class dev/composeepub/engine/AndroidEpubEngineKt {
 	public static synthetic fun androidEpubEngine$default (Landroid/content/Context;Lokio/Path;ILjava/lang/Object;)Ldev/composeepub/engine/EpubEngine;
 }
 
+public final class dev/composeepub/engine/EpubChapterInfo {
+	public static final field $stable I
+	public final fun getIndex ()I
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubContents {
+	public static final field $stable I
+	public final fun getChapters ()Ljava/util/List;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getSource ()Ldev/composeepub/engine/EpubContentsSource;
+}
+
+public final class dev/composeepub/engine/EpubContentsEntry {
+	public static final field $stable I
+	public final fun getChapterIndex ()Ljava/lang/Integer;
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getFragment ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getPlayOrder ()Ljava/lang/Integer;
+	public final fun getTitle ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubContentsSource : java/lang/Enum {
+	public static final field Nav Ldev/composeepub/engine/EpubContentsSource;
+	public static final field Ncx Ldev/composeepub/engine/EpubContentsSource;
+	public static final field Spine Ldev/composeepub/engine/EpubContentsSource;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubContentsSource;
+	public static fun values ()[Ldev/composeepub/engine/EpubContentsSource;
+}
+
 public final class dev/composeepub/engine/EpubEngine {
 	public static final field $stable I
 	public fun <init> (Ldev/composeepub/demo/ui/ReaderFontPlatform;Lokio/Path;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
@@ -2955,10 +2989,21 @@ public final class dev/composeepub/engine/EpubLinks {
 	public static synthetic fun openAt-9KIMszo$default (Ldev/composeepub/engine/EpubLinks;JLdev/composeepub/demo/layout/ReaderPage;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class dev/composeepub/engine/EpubMatch {
+	public static final field $stable I
+	public final fun getChapterIndex ()I
+	public final fun getChapterTitle ()Ljava/lang/String;
+	public final fun getCharOffset ()I
+	public final fun getContext ()Ljava/lang/String;
+	public final fun getContextMatchStart ()I
+	public final fun getQuery ()Ljava/lang/String;
+}
+
 public final class dev/composeepub/engine/EpubMetadata {
 	public static final field $stable I
 	public final fun getAuthor ()Ljava/lang/String;
 	public final fun getChapters ()Ljava/util/List;
+	public final fun getContents ()Ldev/composeepub/engine/EpubContents;
 	public final fun getCoverBytes ()[B
 	public final fun getCoverPath ()Ljava/lang/String;
 	public final fun getLanguage ()Ljava/lang/String;
@@ -3008,17 +3053,83 @@ public final class dev/composeepub/engine/EpubReadingRequest {
 public final class dev/composeepub/engine/EpubReadingSession {
 	public static final field $stable I
 	public final fun dismissFootnote ()V
+	public final fun getActiveContentsPath ()Ljava/util/List;
 	public final fun getChapterCount ()I
 	public final fun getChapterIndex ()I
 	public final fun getChapterTitle ()Ljava/lang/String;
+	public final fun getContents ()Ldev/composeepub/engine/EpubContents;
 	public final fun getCurrentCfi ()Ljava/lang/String;
 	public final fun getCurrentPage ()Ldev/composeepub/engine/EpubPageView;
 	public final fun getFootnote ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getScrolling ()Ldev/composeepub/engine/EpubScrolling;
+	public final fun getSearch ()Ldev/composeepub/engine/EpubTextSearch;
 	public final fun getTitle ()Ljava/lang/String;
 	public final fun goToCfi (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun goToChapter (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun goToContents (Ldev/composeepub/engine/EpubContentsEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun layout (IILjava/lang/Float;FLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun layout$default (Ldev/composeepub/engine/EpubReadingSession;IILjava/lang/Float;FLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun layoutWithStyle (IILdev/composeepub/engine/EpubTextStyle;FLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun layoutWithStyle$default (Ldev/composeepub/engine/EpubReadingSession;IILdev/composeepub/engine/EpubTextStyle;FLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun turnPage (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubScrollRestore {
+	public static final field $stable I
+	public final fun acknowledge (Ldev/composeepub/engine/EpubScrollSlice;F)Z
+	public final fun getChapterIndex ()I
+	public final fun getOffset ()F
+	public final fun getPageIndex ()I
+}
+
+public final class dev/composeepub/engine/EpubScrollSlice {
+	public static final field $stable I
+	public final fun cfiAt-k-4lQ0M (J)Ljava/lang/String;
+	public final fun draw (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
+	public final fun getChapterIndex ()I
+	public final fun getExtent ()F
+	public final fun getPageIndex ()I
+	public final fun getSourceText ()Ljava/lang/String;
+	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun stagePosition (F)V
+}
+
+public final class dev/composeepub/engine/EpubScrolling {
+	public static final field $stable I
+	public final fun flush ()V
+	public final fun getEnabled ()Z
+	public final fun getPendingRestore ()Ldev/composeepub/engine/EpubScrollRestore;
+	public final fun getSlices ()Ljava/util/List;
+	public final fun getUpdates ()Lkotlinx/coroutines/flow/Flow;
+	public final fun prepareChapter (I)V
+	public final fun setEnabled (Z)V
+}
+
+public final class dev/composeepub/engine/EpubSearchUpdate {
+	public static final field $stable I
+	public final fun getResults ()Ljava/util/List;
+	public final fun getScanned ()I
+	public final fun getTotal ()I
+}
+
+public final class dev/composeepub/engine/EpubTextSearch {
+	public static final field $stable I
+	public final fun clearHighlight ()V
+	public final fun getHighlightRects ()Ljava/util/List;
+	public final fun goTo (Ldev/composeepub/engine/EpubMatch;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun scan (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun scan$default (Ldev/composeepub/engine/EpubTextSearch;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubTextStyle {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;Ljava/util/List;Z)V
+	public synthetic fun <init> (Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDefaultFontFamilies ()Ljava/util/List;
+	public final fun getFontSize ()Ljava/lang/Float;
+	public final fun getJustifyUnspecifiedProse ()Z
+	public final fun getLineHeightMultiplier ()Ljava/lang/Float;
+	public final fun getParagraphSpacing ()Ljava/lang/Float;
 }
 

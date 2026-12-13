@@ -6,6 +6,9 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.compose.EpubReader
+import dev.composeepub.compose.EpubReaderOptions
+import dev.composeepub.compose.EpubReaderState
+import dev.composeepub.compose.rememberEpubReaderState
 import dev.composeepub.compose.rememberEpubSession
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
@@ -14,6 +17,7 @@ import dev.composeepub.engine.desktopEpubEngine
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertNotNull
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -67,6 +71,38 @@ class ReaderTest {
                 scene.renderUntil(surface) { failure != null }
                 selection.value = file
                 scene.renderUntil(surface) { cfi != null && hasBody(surface) }
+            } finally {
+                scene.close()
+                surface.close()
+            }
+        }
+    }
+
+    @Test
+    fun 组件目录搜索与切换滚动共用同一会话() = withFixture { file, cache ->
+        runBlocking {
+            val engine = desktopEpubEngine(cache)
+            val options = mutableStateOf(EpubReaderOptions(fontSize = 18f))
+            val scene = CanvasLayersComposeScene(size = IntSize(360, 480), coroutineContext = coroutineContext)
+            val surface = Surface.makeRasterN32Premul(360, 480)
+            var state: EpubReaderState? = null
+            try {
+                scene.setContent {
+                    state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
+                    state?.let { EpubReader(it, options = options.value) }
+                }
+                scene.renderUntil(surface) { state?.book?.currentPage != null }
+                val book = assertNotNull(state).book
+                val result = async { book.search.goTo(book.search.scan("港湾").single()) }
+                scene.renderUntil(surface) { result.isCompleted }
+                check("港湾" in assertNotNull(result.await()).sourceText)
+                options.value = EpubReaderOptions(fontSize = 22f, paragraphSpacing = 12f, continuousScroll = true)
+                scene.renderUntil(surface) { book.scrolling.enabled && book.scrolling.slices.isNotEmpty() }
+                check(book === state?.book)
+                val jump = async { book.goToContents(book.contents.entries.first()) }
+                scene.renderUntil(surface) { jump.isCompleted }
+                assertNotNull(jump.await())
+                check(book.chapterIndex == 0)
             } finally {
                 scene.close()
                 surface.close()

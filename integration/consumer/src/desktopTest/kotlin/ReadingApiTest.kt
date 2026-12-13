@@ -3,16 +3,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubPageHint
-import dev.composeepub.engine.EpubPageView
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.desktopEpubEngine
 import dev.composeepub.engine.read
+import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -74,12 +75,19 @@ class ReadingApiTest {
             withTimeout(30_000) {
                 desktopEpubEngine(cache).read(EpubReadingRequest(file)) { session ->
                     val page = session.layout(300, 420)
-                    val point = firstGlyph(page)
+                    val point = firstGlyph(page.width, page.height, page::draw, page::cfiAt)
                     assertEquals(EpubLinkResult.Footnote, page.openLinkAt(point))
                     assertTrue("灯塔说明" in assertNotNull(session.footnote.value).text)
                     session.dismissFootnote()
                     assertNull(session.footnote.value)
+                    session.scrolling.enabled = true
+                    val slice = session.scrolling.slices.first { it.chapterIndex == 0 }
+                    val local = firstGlyph(page.width, ceil(slice.extent).toInt(), slice::draw, slice::cfiAt)
+                    assertEquals(EpubLinkResult.Footnote, slice.openLinkAt(local))
+                    assertTrue("灯塔说明" in assertNotNull(session.footnote.value).text)
                     session.goToChapter(1)
+                    assertNull(session.footnote.value)
+                    assertNull(slice.cfiAt(local))
                     assertNull(page.cfiAt(point))
                     assertEquals(EpubLinkResult.Unavailable, page.openLinkAt(point))
                 }
@@ -87,15 +95,17 @@ class ReadingApiTest {
         }
     }
 
-    private fun firstGlyph(page: EpubPageView): Offset {
-        val bitmap = ImageBitmap(page.width, page.height)
-        val size = Size(page.width.toFloat(), page.height.toFloat())
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), size) { page.draw(this) }
+    private fun firstGlyph(
+        width: Int, height: Int, paint: (DrawScope) -> Unit, cfiAt: (Offset) -> String?,
+    ): Offset {
+        val bitmap = ImageBitmap(width, height)
+        val size = Size(width.toFloat(), height.toFloat())
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), size) { paint(this) }
         val pixels = bitmap.toPixelMap()
-        for (y in 0 until page.height) for (x in 0 until page.width) {
+        for (y in 0 until height) for (x in 0 until width) {
             if (pixels[x, y].alpha == 0f) continue
             val point = Offset(x + 0.5f, y + 0.5f)
-            if (page.cfiAt(point) != null) return point
+            if (cfiAt(point) != null) return point
         }
         error("未找到可定位的正文像素")
     }

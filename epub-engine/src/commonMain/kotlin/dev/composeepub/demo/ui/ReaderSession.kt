@@ -24,6 +24,7 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubMetadata
+import dev.composeepub.engine.EpubReadingSession
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
@@ -157,6 +158,8 @@ class ReaderSession internal constructor(
     /** 复用当前归档的书架信息，不额外加载封面。 */
     val metadata = EpubMetadata(book)
     val links = EpubLinks(this, scope)
+    /** 供完整会话与阅读组件共用，避免为目录和搜索另开一本书。 */
+    val reading: EpubReadingSession by lazy { EpubReadingSession(this) }
     val title: String = metadata.title
     val fontResolver by fontResolver
 
@@ -779,7 +782,10 @@ class ReaderSession internal constructor(
             scrollPositionDirty = true
             pendingScrollNotification = cfi
         }
-        if (changedChapter) retainNearbyChapters(retrySkipped = true)
+        if (changedChapter) {
+            retainNearbyChapters(retrySkipped = true)
+            publications.value++
+        }
     }
 
     /** 程序化恢复完成后只确认列表的实际视口；不以被钳制的位置重选原文锚点。 */
@@ -840,6 +846,7 @@ class ReaderSession internal constructor(
 
     // 自建界面不一定有 Compose 帧时钟。分页交付或导航失效时直接唤醒调用者。
     private val publications = MutableStateFlow(0)
+    internal val pagePublications: Flow<Int> get() = publications
     private val textMeasurer by lazy { TextMeasurer(this.fontResolver, Density(1f), LayoutDirection.Ltr) }
 
     private fun advanceNavigation() {
