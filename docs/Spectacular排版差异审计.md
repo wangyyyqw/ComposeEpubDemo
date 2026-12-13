@@ -1,10 +1,10 @@
 # Spectacular 排版差异审计
 
-2026-12-13。对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 958609b](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b)。当前改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
+原审计日期为 2026-12-13。对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 958609b](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b)。当时改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
 
 ## 2026-12-14 复验
 
-本节对照 [Spectacular 9da4dc2](https://github.com/wangyyyqw/Spectacular/tree/9da4dc26870cc849df83b3e770aa829e7a96ba65) 与 [b515c15b](https://github.com/wangyyyqw/Spectacular/tree/b515c15b55493153674c1b2a5aaffb002f79bf39)，Compose 从 `763315a` 更新到 `d42b32a`。下文原审计保留旧版行号与当时缺口，重叠项目以本节复验为准。
+本节对照 [Spectacular 9da4dc2](https://github.com/wangyyyqw/Spectacular/tree/9da4dc26870cc849df83b3e770aa829e7a96ba65) 与 [b515c15b](https://github.com/wangyyyqw/Spectacular/tree/b515c15b55493153674c1b2a5aaffb002f79bf39)，Compose 从 `763315a` 更新到 `bf46935`。下文原审计保留旧版行号与当时缺口，重叠项目以本节复验为准。
 
 桌面按 snapshot、portrait、landscape、default 四档采集混排和竖排书，另在 snapshot 采集 100%、80%、300px 三种头图以及 body 和 flex 背景，共 13 组、89 页。历史 29 组冻结样本的完整目录未找到。使用 `tools/compare_layout.py --checks --details` 检查布局，几何容差 0.5 CSS px。图像按解码后 RGBA 逐像素比较。
 
@@ -17,7 +17,22 @@
 - 采集端补齐纸面外延与样式视口，三种头图的纵坐标差异消失。仍有文字宽度差异，例如 80% 头图首行参照宽 72，Compose 宽 47.754。差异像素减少包含采集口径修正，不能据此推断真机性能或全部排版能力。
 - 四档混排的首处区间差异都涉及 RTL 段落。采集所用四份思源字体缺阿拉伯字形，两版 Flutter 采集图中的对应行无墨迹，Compose 使用后备字体。保留可见字形，后续需统一后备字体复验。竖排原文和 CFI 相同，仍有行内替换对象宽度和图像可见性差异。
 - 已补齐超高表格与跨行格的格内续排、可容纳正文时的多行表头重复、后续行的列宽约束。超出整页且无法拆分的单行仍会裁剪，嵌套表格沿用降级排版。此次矩阵不覆盖表格，表格结论来自独立回归。
-- 已补充 `:has()`、`:lang()`、筛选序号、禁用样式表、按视口筛选媒体条件、常用厂商属性、统一正字距的中文补距和固定背景注号的绘制与命中。样式层能识别配色条件，阅读器还未传入夜间状态。定位容器、字体分片和完整 Flex 行为仍需专项验证。
+- 已补充 `:has()`、`:lang()`、筛选序号、禁用样式表、按视口筛选媒体条件、常用厂商属性、统一正字距的中文补距和固定背景注号的绘制与命中。两种阅读模式均传递作者日夜条件，墨水屏沿用浅色。补充同族字体按 Unicode 范围和完整字簇回退、首行相对字号、横竖排单行省略、行尾悬挂和深色背景文字对比度。
+
+### 本轮复核结果
+
+在同一套样书和四档视口上，`bf46935` 与前轮修复后的 13 份布局 JSON 除引擎标识外逐项一致，89 张 PNG 逐字节相同。这里的比较对象是两轮 Compose 输出。与 Spectacular 的差异仍见上表。原文与页数相同也不能推断每处点击都等价。
+
+| 项目 | 已复核的行为 | 证据与边界 |
+| --- | --- | --- |
+| 定位与浮动 | 按包含块计算绝对及固定偏移，保留负外边距、清除浮动和气泡内缩 | `PositionedPaginationTest` 等专项。复杂定位子树遇表格或强制分页仍可能降级。 |
+| 表格 | 综合后续行声明、合并格和固有宽度，按最终格宽重算百分比图片，固定图保留最小宽度 | `TableColumnParityTest`、`TableMergedContentParityTest`、`TableIntrinsicWidthTest`。纯图段使用插入点，不额外写入分隔符。 |
+| 多栏和 Flex | 处理纯图片伪元素的样式表基址、匿名文本、嵌套块、页尾换栏和浮动避让 | `GeneratedImageContentTest` 和 `FlexColumnParityTest`。跨页浮动栏组回退到普通多栏流，多页嵌套 Flex 按原格位处理。混合 URL 内容及远程伪元素图片不参与本次扩展。 |
+| 绘制 | 区分单轴裁剪、滚动溢出，按分片绘制内外阴影、轮廓和圆角 | `ReaderPagePaintTest`。支持首层投影，尚无多层投影等价证据。 |
+| 画廊与提示框 | 标题、画廊、上下内边距恰好占满 118 像素时保留同页，去掉页尾多计的 10 像素滚动空白 | `GalleryPaginationTest`、`PageEndMarginTest`。同时覆盖嵌套边框、负外边距、显式空白页与纯图页。 |
+| 重开与换版 | 可选磁盘页界、同版作者规则复用、跨版 CFI 迁移 | `PaginationCacheTest`、`AuthorStyleCacheTest`、`EpubRevisionTest`。磁盘复用仍需从章首测量，迁移结果由宿主采纳。 |
+
+下文保留 2026-12-13 源码审计的历史行号和判断。与本节重复的项目以本次回归为准。
 
 ## 范围与计数
 
