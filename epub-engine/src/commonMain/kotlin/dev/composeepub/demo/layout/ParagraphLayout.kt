@@ -63,6 +63,8 @@ internal class ParagraphLayout(
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
     private val metricsCache = ChapterTextMetrics()
+    private val punctuationWidths = linkedMapOf<Pair<String, TextStyle>, Float>()
+    private var lineMeasurer: TextMeasurer? = null
     private val justification = CjkJustification(measurer, checkCancellation)
 
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
@@ -321,17 +323,26 @@ internal class ParagraphLayout(
                         textDirection = TextDirection.Ltr,
                         textMotion = TextMotion.Animated,
                     )
-                    val layout = measurer.measure(
-                        AnnotatedString(char), style = probeStyle, overflow = TextOverflow.Visible,
-                        softWrap = false, maxLines = 1,
-                        layoutDirection = LayoutDirection.Ltr, density = cssDensity, skipCache = true,
-                    )
-                    checkCancellation()
-                    layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = false).width
+                    punctuationWidth(char, probeStyle)
                 }, face = face)
             },
             clusterEndsProvider = { value -> fontResolver?.clusterEnds(value) ?: justifyGraphemeBoundaries(value, checkCancellation) },
         )
+    }
+
+    // 每次章节排版独占解析器与密度。完整样式键区分常规字形、halt 和字体分片。
+    private fun punctuationWidth(char: String, style: TextStyle): Float {
+        val key = char to style
+        punctuationWidths[key]?.let { return it }
+        val layout = measurer.measure(
+            AnnotatedString(char), style = style, overflow = TextOverflow.Visible, softWrap = false, maxLines = 1,
+            layoutDirection = LayoutDirection.Ltr, density = cssDensity, skipCache = true,
+        )
+        checkCancellation()
+        val width = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = false).width
+        if (punctuationWidths.size == 128) punctuationWidths.remove(punctuationWidths.keys.first())
+        punctuationWidths[key] = width
+        return width
     }
 
     private fun autospaceOffsets(paragraph: InlineParagraph): Map<Int, Float> = buildMap {
@@ -797,9 +808,11 @@ internal class ParagraphLayout(
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null, metricsCache)
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
-        val spaced = punctuation?.let {
+        val spaced = punctuation?.takeIf { it.hasAdjustments || it.hasEdgeAdjustments }?.let {
+            val probes = lineMeasurer ?: TextMeasurer(result.layoutInput.fontFamilyResolver, cssDensity,
+                LayoutDirection.Ltr, cacheSize = 64).also { lineMeasurer = it }
             SpacedParagraph(SpacedParagraphInput(resolved, result.layoutInput, box.width, firstLine,
-                autospaceOffsets(prepared)), it, measurer, checkCancellation).lines(result)
+                autospaceOffsets(prepared)), it, probes, checkCancellation).lines(result)
         }
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
         return (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->

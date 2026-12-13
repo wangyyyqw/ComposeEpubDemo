@@ -165,7 +165,9 @@ internal class SpacedParagraph(
             placeholders = slots, overflow = TextOverflow.Visible, softWrap = wrap, maxLines = 1,
             constraints = Constraints(maxWidth = pixels, maxHeight = Constraints.Infinity),
             layoutDirection = LayoutDirection.Ltr, density = input.native.density,
-            fontFamilyResolver = input.native.fontFamilyResolver, skipCache = true,
+            fontFamilyResolver = input.native.fontFamilyResolver,
+            // 仅复用短行及断点探针。图片、过长行及多跨度输入仍按原路径独立测量。
+            skipCache = slots.isNotEmpty() || source.length > 192 || source.spanStyles.size > 16,
         ).also { checkCancellation() }
     }
 

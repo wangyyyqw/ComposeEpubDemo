@@ -86,6 +86,18 @@ class SpacedParagraphIndentTest {
     }
 
     @Test
+    fun `同章相同标点短行只塑形一次而改变宽度重新断行`() {
+        withFixture("甲，乙丙丁戊。己庚辛", "text-indent:0") { fixture ->
+            fun lines(width: Float) = fixture.layout.measure(fixture.inline, fixture.p.style, FlowBox(0f, width, 400f, false))
+            val a = lines(100f)
+            val b = lines(100f)
+            assertTrue(a.first().line.spacing != null)
+            assertTrue(a.first().line.textLayout.multiParagraph === b.first().line.textLayout.multiParagraph)
+            assertTrue(lines(60f).size > a.size)
+        }
+    }
+
+    @Test
     fun `最大行尾回收量只扫描一次段内样式`() {
         var reads = 0
         val style = SpacingStyle(CssStyle(textSpacingTrim = CssTextSpacingTrim.TrimAll), SpanStyle(fontSize = 20.sp), 0f)
