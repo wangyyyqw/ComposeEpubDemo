@@ -297,6 +297,58 @@ suspend fun resumeBook(
 - 连续阅读在首次排版前启用滚动。同版同布局时可恢复切片内的 `scrollOffset`，单位为 CSS 像素。请原样保存 `layoutFingerprint`。长章分页完成前指纹可能为空，后续回调会补齐。指纹缺失或因字号、窗口等变化而不符时，按原文重新定位。
 - `book.currentLocation`、`book.pageIndex` 和 `book.readingProgress` 分别提供位置、章内页号和全书进度（0 到 1）。尚未就绪时可为空。以保存回调为准，退出阅读作用域前会提交最后一次暂存的滚动位置。
 
+### 可选的跨会话分页索引
+
+默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubLocation
+import dev.composeepub.engine.EpubPaginationCacheOptions
+import dev.composeepub.engine.EpubResumeRequest
+import dev.composeepub.engine.readWithLocation
+import okio.Path
+
+suspend fun reopen(
+    engine: EpubEngine, cache: Path, file: Path, revision: String, saved: EpubLocation?,
+) = engine.withPaginationCache(EpubPaginationCacheOptions(cache))
+    .readWithLocation(EpubResumeRequest(file, saved, revision)) { book ->
+        book.layout(360, 480)
+        book.currentLocation
+    }
+```
+
+- 配置返回新引擎，可与 `withFonts`、`withImages` 组合。建议在宿主中复用配置好的实例。传入 `maxBytes = 0` 停用磁盘读写，已有缓存不随之删除。`withBook` 同样接受 `contentRevision`。未提供、留空或只使用无版本的开书入口时，跳过磁盘复用。
+- 目录内的 `chapter-pagination-v1` 由引擎维护。只写成功完成的章，保存页数、UTF-16 和 DOM 边界、页首 CFI 摘要及布局依赖摘要。正文、图片和阅读记录由宿主管理。损坏或过期的索引按未命中处理。
+- 旧页数和页码用于安排目标批次。引擎仍从章首测量。长段落中的纯文字片段通过字体依赖、原文来源和实际行高检查后复用断点。表格、浮动、定位与避页组合沿用普通分页。首次可读页面和位置通知仍以当前排版为准。
+
+### 迁移修订版书籍的位置
+
+保留旧 EPUB，传入新旧版本路径以及按原记录顺序组织的位置。点位置使用原 CFI，范围输入使用同一章内的范围 CFI。
+
+```kotlin
+import dev.composeepub.engine.EpubLocation
+import dev.composeepub.engine.EpubRevisionKind
+import dev.composeepub.engine.EpubRevisionRecord
+import dev.composeepub.engine.relocateEpubPositions
+import okio.Path
+
+suspend fun previewRevision(old: Path, revised: Path, progress: EpubLocation, bookmark: EpubLocation) =
+    relocateEpubPositions(old, revised, listOf(
+        EpubRevisionRecord(EpubRevisionKind.Progress, progress),
+        EpubRevisionRecord(EpubRevisionKind.Bookmark, bookmark),
+    ))
+```
+
+| 返回状态 | 建议处理 |
+| --- | --- |
+| `Verified` | 已核实原位置，使用返回的新版位置。 |
+| `Relocated` | 章节或文字位置改变，已按原文和上下文定位。 |
+| `Approximate` | 只用于进度，显示近似标识。 |
+| `Pending` | 证据不足或 CFI 无效，保留 `original` 供人工确认。 |
+
+笔记使用 `EpubRevisionKind.Note`。范围起点在 `location`，终点在 `endCfi`，两端仍在同章时还提供 `rangeCfi`。若新版分章把范围拆开，需要保留两个端点。函数只返回建议，宿主自行决定是否写回。请勿沿用旧版页码提示。读取失败和协程取消会传给调用方。迁移会读取新版原文，长书建议一次提交整批记录，避免反复扫描。
+
 ### 从原文命中创建高亮
 
 ```kotlin
