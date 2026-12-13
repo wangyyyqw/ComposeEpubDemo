@@ -5,12 +5,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.resolveBlockMargins
+import dev.composeepub.demo.css.resolveBoxWidth
 
 internal data class TableCellParagraph(
     val paragraph: InlineParagraph,
@@ -18,6 +21,9 @@ internal data class TableCellParagraph(
     val marginTop: CssLength = CssLength(0f),
     val marginBottom: CssLength = CssLength(0f),
     val startsNestedCell: Boolean = false,
+    val frame: FlowBox? = null,
+    val insetTop: Float = 0f,
+    val insetBottom: Float = 0f,
 )
 
 internal data class TableCellContent(
@@ -25,6 +31,8 @@ internal data class TableCellContent(
     val paragraphs: List<TableCellParagraph>,
     val startOffset: Int,
     val endOffset: Int,
+    val fixedImageWidth: Float,
+    val relativeImages: Boolean,
 )
 
 /** 行内坐标仍相对单元格内容盒左上角；表格测量完成后再平移到最终格位。 */
@@ -64,7 +72,12 @@ internal class TableCellContentBuilder(
     private var scope: InlineScope? = null
     private var contentWidth = 0f
 
-    fun build(cell: StyledElement, box: FlowBox): TableCellContent {
+    private var fitImageBlocks = false
+    private var fixedImageWidth = 0f
+    private var relativeImages = false
+
+    fun build(cell: StyledElement, box: FlowBox, fitImageBlocks: Boolean = false): TableCellContent {
+        this.fitImageBlocks = fitImageBlocks
         contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
@@ -76,7 +89,7 @@ internal class TableCellContentBuilder(
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
-        return TableCellContent(cell, paragraphs.toList(), startOffset, offset)
+        return TableCellContent(cell, paragraphs.toList(), startOffset, offset, fixedImageWidth, relativeImages)
     }
 
     /** 格内分隔占章节锚点码元，不生成 DOM 来源、字形或独立 CFI。 */
@@ -86,8 +99,11 @@ internal class TableCellContentBuilder(
             checkCancellation()
             val block = paragraphs[index]
             val paragraph = block.paragraph
-            val separator = paragraphs.getOrNull(index + 1)?.startsNestedCell == false &&
-                !paragraph.text.text.endsWith('\n')
+            // 纯图段只提供插入点。与章节坐标一致，仅两段有原文的格内文字之间产生分隔符。
+            val following = paragraphs.getOrNull(index + 1)
+            val separator = following != null && !following.startsNestedCell &&
+                following.paragraph.sourceText.isNotEmpty() &&
+                paragraph.firstOffset + paragraph.sourceText.length > startOffset && !paragraph.text.text.endsWith('\n')
             val next = if (separator) paragraphs[index + 1].style else null
             val boundaryStyle = next?.let { span(it, it.backgroundColor) }
             val boundary = AnnotatedString.Builder().apply {
@@ -184,6 +200,11 @@ internal class TableCellContentBuilder(
         }
         val image = images.resolve(node, box)
         if (image.size.width <= 0f || image.size.height <= 0f) return
+        val width = node.style.width
+        if (width?.unit == CssLengthUnit.Percent || width?.calculation != null ||
+            width == null && node.attributes["width"]?.trim()?.endsWith('%') == true
+        ) relativeImages = true
+        else fixedImageWidth = maxOf(fixedImageWidth, image.size.width)
         inline(paragraphStyle).addImage(
             image, span(node.style, background), node.sourcePath, node.style.imageAlignment(paragraphStyle),
         )
@@ -193,15 +214,39 @@ internal class TableCellContentBuilder(
     private fun visitBlock(node: StyledElement, style: CssStyle, background: UInt?, box: FlowBox) {
         flush()
         val first = paragraphs.size
-        visitChildren(node, style, background, 0, box, style)
+        val frame = if (fitImageBlocks && style.display == CssDisplay.Block) style.imageFrame(box) else null
+        contentWidth = frame?.width ?: box.width
+        visitChildren(node, style, background, 0, frame ?: box, style)
         flush()
+        contentWidth = box.width
         if (paragraphs.size == first) return
+        if (frame != null) {
+            for (i in first..paragraphs.lastIndex) {
+                checkCancellation()
+                val block = paragraphs[i]
+                paragraphs[i] = block.copy(
+                    frame = block.frame ?: frame,
+                    insetTop = block.insetTop + if (i == first) style.padding.top.resolve(box.width) +
+                        style.border.top.effectiveWidth else 0f,
+                    insetBottom = block.insetBottom + if (i == paragraphs.lastIndex)
+                        style.padding.bottom.resolve(box.width) + style.border.bottom.effectiveWidth else 0f,
+                )
+            }
+        }
         // 嵌套表格在外格中按块续排，但相邻格之间不在章节锚点串中插入段落分隔。
         val nested = node.tag == "td" || node.tag == "th" || node.tag == "caption"
         paragraphs[first] = paragraphs[first].copy(marginTop = style.margin.top,
             startsNestedCell = nested || paragraphs[first].startsNestedCell)
         val last = paragraphs.lastIndex
         paragraphs[last] = paragraphs[last].copy(marginBottom = style.margin.bottom)
+    }
+
+    private fun CssStyle.imageFrame(parent: FlowBox): FlowBox {
+        val content = resolveBoxWidth(parent.width)
+        val left = padding.left.resolve(parent.width) + border.left.effectiveWidth
+        val width = left + content + padding.right.resolve(parent.width) + border.right.effectiveWidth
+        val margins = resolveBlockMargins(parent.width, width, replaced = false)
+        return parent.copy(left = parent.left + left + margins.left.resolve(parent.width), width = content)
     }
 
     private fun visitRuby(
@@ -306,6 +351,7 @@ internal fun measureTableCellContent(
         checkCancellation()
         val topMargin = block.marginTop.resolve(width)
         y += if (index == 0) topMargin else maxOf(previousBottomMargin, topMargin)
+        y += block.insetTop
         val measured = content.measureBlock(index, width, paragraphs, nativeWidth)
         measured.forEachIndexed { lineIndex, measuredLine ->
             checkCancellation()
@@ -322,10 +368,12 @@ internal fun measureTableCellContent(
                 layoutOrigin = measuredLine.line.layoutOrigin + Offset(0f, baseline - measuredLine.line.baseline),
             )
             val imageDelta = Offset(0f, baseline - measuredLine.line.baseline)
-            lines += TableCellLine(line, measuredLine.images.map { it.copy(rect = it.rect.translate(imageDelta)) },
+            val local = TableCellLine(line, measuredLine.images.map { it.copy(rect = it.rect.translate(imageDelta)) },
                 measuredLine.sourceText, measuredLine.inlineBackgrounds)
+            lines += block.frame?.let { local.translated(Offset(it.left, 0f)) } ?: local
             y += extent
         }
+        y += block.insetBottom
         previousBottomMargin = block.marginBottom.resolve(width)
     }
     y += previousBottomMargin
@@ -339,9 +387,10 @@ private fun TableCellContent.measureBlock(
     val block = paragraphs[index]
     val cellFlow = cell.tag in setOf("td", "th", "caption") ||
         cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
-    val style = if (cellFlow) cell.style else block.style
-    val box = FlowBox(0f, width, Float.MAX_VALUE, trimTextEdges = false)
-    val measured = layout.measure(block.paragraph, style, box, nativeWidth).closeCellBreak(block.paragraph)
+    val style = if (cellFlow && block.frame == null) cell.style else block.style
+    val box = FlowBox(0f, block.frame?.width ?: width, Float.MAX_VALUE, trimTextEdges = false)
+    val constraint = nativeWidth.takeIf { block.frame == null }
+    val measured = layout.measure(block.paragraph, style, box, constraint).closeCellBreak(block.paragraph)
     val boundaryStyle = block.paragraph.styles.lastOrNull()?.takeIf { range ->
         cellFlow && range.start == block.paragraph.text.lastIndex &&
             block.paragraph.sourceMarkers.any { it.domPath == null && it.layoutOffset == range.start }

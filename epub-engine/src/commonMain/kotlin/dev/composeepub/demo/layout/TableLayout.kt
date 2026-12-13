@@ -99,10 +99,14 @@ internal class TableLayout(
                 offset = content.endOffset
                 val style = cell.node.style
                 val inset = cellInsets(style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
+                val refit = imageLayout(content, box)
                 val intrinsic = cellIntrinsicWidths(content)
+                // 仅百分比图片需要窄宽探测。探测不能把同格定宽图或自然尺寸图的最小宽也压成 8px。
+                val minimum = if (content.relativeImages && refit != null && table.style.tableLayout != CssTableLayout.Fixed)
+                    max(content.fixedImageWidth, cellIntrinsicWidths(refit(8f)).minimum) else intrinsic.minimum
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
-                    content, intrinsic.maximum + inset.horizontal, intrinsic.minimum + inset.horizontal,
-                    inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical,
+                    content, intrinsic.maximum + inset.horizontal, minimum + inset.horizontal,
+                    inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical, refit,
                 )
             }
         }
@@ -184,7 +188,8 @@ internal class TableLayout(
         val caption = captionContent?.let { content ->
             val inset = cellInsets(content.cell.style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
             val contentWidth = (grid.tableWidth - inset.horizontal).coerceAtLeast(1f)
-            val layout = measureTableCellContent(content, contentWidth, paragraphs, checkCancellation)
+            val fitted = imageLayout(content, box)?.invoke(contentWidth) ?: content
+            val layout = measureTableCellContent(fitted, contentWidth, paragraphs, checkCancellation)
             val delta = Offset(inset.left, inset.top)
             MeasuredTableCaption(
                 content.cell.style,
@@ -222,6 +227,16 @@ internal class TableLayout(
         },
         headerRowCount = 0, headerHeight = 0f, startOffset = startOffset, endOffset = caption?.endOffset ?: startOffset,
     )
+
+    /** 仅有图的格需要按终宽重算替换元素。仍使用本章资源缓存，原文区间由第一遍构流唯一确定。 */
+    private fun imageLayout(content: TableCellContent, box: FlowBox): ((Float) -> TableCellContent)? {
+        if (content.paragraphs.none { it.paragraph.images.isNotEmpty() }) return null
+        return { width ->
+            val builder = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation)
+            val fitted = builder.build(content.cell, box.copy(left = 0f, width = width), fitImageBlocks = true)
+            fitted.takeIf { it.endOffset == content.endOffset } ?: content
+        }
+    }
 
     private fun cellIntrinsicWidths(content: TableCellContent): IntrinsicWidths {
         var minimum = 0f
@@ -261,6 +276,7 @@ private class TableCellPrepared(
     val contentLeft: Float,
     val contentTop: Float,
     val paintVerticalInset: Float,
+    private val imageLayout: ((Float) -> TableCellContent)?,
 ) {
     private var lastWidth = Float.NaN
     private var lastLayout: TableCellContentLayout? = null
@@ -270,7 +286,8 @@ private class TableCellPrepared(
         // 网格保留小数列宽，仅在取整会拆开原本放得下的词时放宽原生排版约束。
         val minimum = minWidth - horizontalInset
         val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
-        val result = measureTableCellContent(content, width, paragraphs, checkCancellation, nativeWidth)
+        val fitted = imageLayout?.invoke(width) ?: content
+        val result = measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth)
         lastWidth = width
         lastLayout = result
         return result
