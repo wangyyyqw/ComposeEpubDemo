@@ -970,6 +970,31 @@ final enum class dev.composeepub.engine/EpubRemoteMode : kotlin/Enum<dev.compose
     final fun values(): kotlin/Array<dev.composeepub.engine/EpubRemoteMode> // dev.composeepub.engine/EpubRemoteMode.values|values#static(){}[0]
 }
 
+final enum class dev.composeepub.engine/EpubRevisionKind : kotlin/Enum<dev.composeepub.engine/EpubRevisionKind> { // dev.composeepub.engine/EpubRevisionKind|null[0]
+    enum entry Bookmark // dev.composeepub.engine/EpubRevisionKind.Bookmark|null[0]
+    enum entry Note // dev.composeepub.engine/EpubRevisionKind.Note|null[0]
+    enum entry Progress // dev.composeepub.engine/EpubRevisionKind.Progress|null[0]
+
+    final val entries // dev.composeepub.engine/EpubRevisionKind.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<dev.composeepub.engine/EpubRevisionKind> // dev.composeepub.engine/EpubRevisionKind.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): dev.composeepub.engine/EpubRevisionKind // dev.composeepub.engine/EpubRevisionKind.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<dev.composeepub.engine/EpubRevisionKind> // dev.composeepub.engine/EpubRevisionKind.values|values#static(){}[0]
+}
+
+final enum class dev.composeepub.engine/EpubRevisionStatus : kotlin/Enum<dev.composeepub.engine/EpubRevisionStatus> { // dev.composeepub.engine/EpubRevisionStatus|null[0]
+    enum entry Approximate // dev.composeepub.engine/EpubRevisionStatus.Approximate|null[0]
+    enum entry Pending // dev.composeepub.engine/EpubRevisionStatus.Pending|null[0]
+    enum entry Relocated // dev.composeepub.engine/EpubRevisionStatus.Relocated|null[0]
+    enum entry Verified // dev.composeepub.engine/EpubRevisionStatus.Verified|null[0]
+
+    final val entries // dev.composeepub.engine/EpubRevisionStatus.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<dev.composeepub.engine/EpubRevisionStatus> // dev.composeepub.engine/EpubRevisionStatus.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): dev.composeepub.engine/EpubRevisionStatus // dev.composeepub.engine/EpubRevisionStatus.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<dev.composeepub.engine/EpubRevisionStatus> // dev.composeepub.engine/EpubRevisionStatus.values|values#static(){}[0]
+}
+
 final enum class dev.composeepub.engine/EpubWritingMode : kotlin/Enum<dev.composeepub.engine/EpubWritingMode> { // dev.composeepub.engine/EpubWritingMode|null[0]
     enum entry HorizontalTb // dev.composeepub.engine/EpubWritingMode.HorizontalTb|null[0]
     enum entry VerticalLr // dev.composeepub.engine/EpubWritingMode.VerticalLr|null[0]
@@ -4142,6 +4167,28 @@ final class dev.composeepub.engine/EpubResumeRequest { // dev.composeepub.engine
         final fun <get-initialLocation>(): dev.composeepub.engine/EpubLocation? // dev.composeepub.engine/EpubResumeRequest.initialLocation.<get-initialLocation>|<get-initialLocation>(){}[0]
 }
 
+final class dev.composeepub.engine/EpubRevisionRecord { // dev.composeepub.engine/EpubRevisionRecord|null[0]
+    constructor <init>(dev.composeepub.engine/EpubRevisionKind, dev.composeepub.engine/EpubLocation) // dev.composeepub.engine/EpubRevisionRecord.<init>|<init>(dev.composeepub.engine.EpubRevisionKind;dev.composeepub.engine.EpubLocation){}[0]
+
+    final val kind // dev.composeepub.engine/EpubRevisionRecord.kind|{}kind[0]
+        final fun <get-kind>(): dev.composeepub.engine/EpubRevisionKind // dev.composeepub.engine/EpubRevisionRecord.kind.<get-kind>|<get-kind>(){}[0]
+    final val location // dev.composeepub.engine/EpubRevisionRecord.location|{}location[0]
+        final fun <get-location>(): dev.composeepub.engine/EpubLocation // dev.composeepub.engine/EpubRevisionRecord.location.<get-location>|<get-location>(){}[0]
+}
+
+final class dev.composeepub.engine/EpubRevisionResult { // dev.composeepub.engine/EpubRevisionResult|null[0]
+    final val endCfi // dev.composeepub.engine/EpubRevisionResult.endCfi|{}endCfi[0]
+        final fun <get-endCfi>(): kotlin/String? // dev.composeepub.engine/EpubRevisionResult.endCfi.<get-endCfi>|<get-endCfi>(){}[0]
+    final val location // dev.composeepub.engine/EpubRevisionResult.location|{}location[0]
+        final fun <get-location>(): dev.composeepub.engine/EpubLocation? // dev.composeepub.engine/EpubRevisionResult.location.<get-location>|<get-location>(){}[0]
+    final val original // dev.composeepub.engine/EpubRevisionResult.original|{}original[0]
+        final fun <get-original>(): dev.composeepub.engine/EpubRevisionRecord // dev.composeepub.engine/EpubRevisionResult.original.<get-original>|<get-original>(){}[0]
+    final val rangeCfi // dev.composeepub.engine/EpubRevisionResult.rangeCfi|{}rangeCfi[0]
+        final fun <get-rangeCfi>(): kotlin/String? // dev.composeepub.engine/EpubRevisionResult.rangeCfi.<get-rangeCfi>|<get-rangeCfi>(){}[0]
+    final val status // dev.composeepub.engine/EpubRevisionResult.status|{}status[0]
+        final fun <get-status>(): dev.composeepub.engine/EpubRevisionStatus // dev.composeepub.engine/EpubRevisionResult.status.<get-status>|<get-status>(){}[0]
+}
+
 final class dev.composeepub.engine/EpubRuby { // dev.composeepub.engine/EpubRuby|null[0]
     final val baseEnd // dev.composeepub.engine/EpubRuby.baseEnd|{}baseEnd[0]
         final fun <get-baseEnd>(): kotlin/Int // dev.composeepub.engine/EpubRuby.baseEnd.<get-baseEnd>|<get-baseEnd>(){}[0]
@@ -4540,6 +4587,8 @@ final val dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stabl
 final val dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop|#static{}dev_composeepub_engine_EpubReadingSession$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop|#static{}dev_composeepub_engine_EpubRemoteImageRequest$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop|#static{}dev_composeepub_engine_EpubResumeRequest$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubRevisionRecord$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRevisionRecord$stableprop|#static{}dev_composeepub_engine_EpubRevisionRecord$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubRevisionResult$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRevisionResult$stableprop|#static{}dev_composeepub_engine_EpubRevisionResult$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop|#static{}dev_composeepub_engine_EpubRuby$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop|#static{}dev_composeepub_engine_EpubScrollRestore$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubScrollSlice$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubScrollSlice$stableprop|#static{}dev_composeepub_engine_EpubScrollSlice$stableprop[0]
@@ -4755,6 +4804,8 @@ final fun dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stabl
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop_getter|dev_composeepub_engine_EpubReadingSession$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter|dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop_getter|dev_composeepub_engine_EpubResumeRequest$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubRevisionRecord$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRevisionRecord$stableprop_getter|dev_composeepub_engine_EpubRevisionRecord$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubRevisionResult$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRevisionResult$stableprop_getter|dev_composeepub_engine_EpubRevisionResult$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop_getter|dev_composeepub_engine_EpubRuby$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop_getter|dev_composeepub_engine_EpubScrollRestore$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubScrollSlice$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubScrollSlice$stableprop_getter|dev_composeepub_engine_EpubScrollSlice$stableprop_getter(){}[0]
@@ -4775,3 +4826,4 @@ final fun dev.composeepub.engine/iosEpubEngine(okio/Path): dev.composeepub.engin
 final suspend fun <#A: kotlin/Any?> (dev.composeepub.engine/EpubEngine).dev.composeepub.engine/read(dev.composeepub.engine/EpubReadingRequest, kotlin/Function1<kotlin/String, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction2<kotlinx.coroutines/CoroutineScope, dev.composeepub.engine/EpubReadingSession, #A>): #A // dev.composeepub.engine/read|read@dev.composeepub.engine.EpubEngine(dev.composeepub.engine.EpubReadingRequest;kotlin.Function1<kotlin.String,kotlin.Unit>;kotlin.coroutines.SuspendFunction2<kotlinx.coroutines.CoroutineScope,dev.composeepub.engine.EpubReadingSession,0:0>){0§<kotlin.Any?>}[0]
 final suspend fun <#A: kotlin/Any?> (dev.composeepub.engine/EpubEngine).dev.composeepub.engine/readWithLocation(dev.composeepub.engine/EpubResumeRequest, kotlin/Function1<dev.composeepub.engine/EpubLocation, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction2<kotlinx.coroutines/CoroutineScope, dev.composeepub.engine/EpubReadingSession, #A>): #A // dev.composeepub.engine/readWithLocation|readWithLocation@dev.composeepub.engine.EpubEngine(dev.composeepub.engine.EpubResumeRequest;kotlin.Function1<dev.composeepub.engine.EpubLocation,kotlin.Unit>;kotlin.coroutines.SuspendFunction2<kotlinx.coroutines.CoroutineScope,dev.composeepub.engine.EpubReadingSession,0:0>){0§<kotlin.Any?>}[0]
 final suspend fun dev.composeepub.engine/readEpubMetadata(okio/Path, kotlin/Boolean = ...): dev.composeepub.engine/EpubMetadata // dev.composeepub.engine/readEpubMetadata|readEpubMetadata(okio.Path;kotlin.Boolean){}[0]
+final suspend fun dev.composeepub.engine/relocateEpubPositions(okio/Path, okio/Path, kotlin.collections/List<dev.composeepub.engine/EpubRevisionRecord>): kotlin.collections/List<dev.composeepub.engine/EpubRevisionResult> // dev.composeepub.engine/relocateEpubPositions|relocateEpubPositions(okio.Path;okio.Path;kotlin.collections.List<dev.composeepub.engine.EpubRevisionRecord>){}[0]

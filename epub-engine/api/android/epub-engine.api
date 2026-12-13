@@ -3479,6 +3479,45 @@ public final class dev/composeepub/engine/EpubResumeRequest {
 	public final fun getInitialLocation ()Ldev/composeepub/engine/EpubLocation;
 }
 
+public final class dev/composeepub/engine/EpubRevisionKind : java/lang/Enum {
+	public static final field Bookmark Ldev/composeepub/engine/EpubRevisionKind;
+	public static final field Note Ldev/composeepub/engine/EpubRevisionKind;
+	public static final field Progress Ldev/composeepub/engine/EpubRevisionKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubRevisionKind;
+	public static fun values ()[Ldev/composeepub/engine/EpubRevisionKind;
+}
+
+public final class dev/composeepub/engine/EpubRevisionKt {
+	public static final fun relocateEpubPositions (Lokio/Path;Lokio/Path;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubRevisionRecord {
+	public static final field $stable I
+	public fun <init> (Ldev/composeepub/engine/EpubRevisionKind;Ldev/composeepub/engine/EpubLocation;)V
+	public final fun getKind ()Ldev/composeepub/engine/EpubRevisionKind;
+	public final fun getLocation ()Ldev/composeepub/engine/EpubLocation;
+}
+
+public final class dev/composeepub/engine/EpubRevisionResult {
+	public static final field $stable I
+	public final fun getEndCfi ()Ljava/lang/String;
+	public final fun getLocation ()Ldev/composeepub/engine/EpubLocation;
+	public final fun getOriginal ()Ldev/composeepub/engine/EpubRevisionRecord;
+	public final fun getRangeCfi ()Ljava/lang/String;
+	public final fun getStatus ()Ldev/composeepub/engine/EpubRevisionStatus;
+}
+
+public final class dev/composeepub/engine/EpubRevisionStatus : java/lang/Enum {
+	public static final field Approximate Ldev/composeepub/engine/EpubRevisionStatus;
+	public static final field Pending Ldev/composeepub/engine/EpubRevisionStatus;
+	public static final field Relocated Ldev/composeepub/engine/EpubRevisionStatus;
+	public static final field Verified Ldev/composeepub/engine/EpubRevisionStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubRevisionStatus;
+	public static fun values ()[Ldev/composeepub/engine/EpubRevisionStatus;
+}
+
 public final class dev/composeepub/engine/EpubRuby {
 	public static final field $stable I
 	public final fun getBaseEnd ()I
