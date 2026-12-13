@@ -27,7 +27,6 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -1228,127 +1227,50 @@ internal class PageComposer(
         checkCancellation()
         if (table.rowHeights.isEmpty() || table.width <= 0f || table.height <= 0f) return
         advanceLeading()
-        val rowCount = table.rowHeights.size
-        val headerRows = min(table.headerRowCount, rowCount)
-        val topCaptionHeight = table.caption?.takeIf { !it.bottom }?.flowHeight ?: 0f
-        val bottomCaptionHeight = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
-        var startRow = 0
-        while (startRow < rowCount) {
+        val flow = TablePageFlow(table, height.toFloat(), checkCancellation)
+        while (!flow.done) {
             checkCancellation()
-            val repeatsHeader = headerRows > 0 && startRow >= headerRows
-            val headerOffset = if (repeatsHeader) table.headerHeight else 0f
-            val minimumEnd = when {
-                startRow == 0 && headerRows in 1 until rowCount -> headerRows + 1
-                else -> startRow + 1
-            }.coerceAtMost(rowCount)
-            var endRow = startRow
-            var pieceHeight = 0f
-            var candidate = minimumEnd
-            while (candidate <= rowCount) {
-                checkCancellation()
-                val bodyHeight = table.rowYs[candidate] - table.rowYs[startRow]
-                val extent = (if (startRow == 0) topCaptionHeight else 0f) + headerOffset + bodyHeight +
-                    (if (candidate == rowCount) bottomCaptionHeight else 0f)
-                val tail = if (candidate == rowCount) tailExtent(extent, endings) + cloneBottom(endings) else 0f
-                val fits = flowTop(trimMargin = false) + extent + tail <= height + fitPolicy.tolerance
-                if (fits) {
-                    endRow = candidate
-                    pieceHeight = extent
-                    candidate++
-                } else if (endRow == startRow && !draft.hasContent && candidate == minimumEnd) {
-                    endRow = candidate
-                    pieceHeight = extent
-                    break
-                } else {
-                    break
-                }
+            val available = height + fitPolicy.tolerance - flowTop(trimMargin = false)
+            val piece = flow.take(available, !draft.hasContent) { tailExtent(it, endings) + cloneBottom(endings) }
+            if (piece == null) {
+                writePage()
+                continue
             }
-            if (endRow == startRow) {
-                if (draft.hasContent) {
-                    writePage()
-                    continue
-                }
-                endRow = minimumEnd
-                pieceHeight = (if (startRow == 0) topCaptionHeight else 0f) + headerOffset +
-                    table.rowYs[endRow] - table.rowYs[startRow] +
-                    (if (endRow == rowCount) bottomCaptionHeight else 0f)
-            }
-            val pieceEndings = if (endRow == rowCount) endings else emptyList()
-            val (top) = place(LineBox(0f, pieceHeight), pieceEndings)
-            addTablePiece(table, box, startRow, endRow, headerRows, headerOffset, top)
-            startRow = endRow
-            if (startRow < rowCount) writePage()
+            val (top) = place(LineBox(0f, piece.height), if (flow.done) endings else emptyList())
+            addTablePiece(piece, box, top)
+            if (!flow.done) writePage()
         }
         publishStable()
     }
 
-    private fun addTablePiece(
-        table: MeasuredTable,
-        box: FlowBox,
-        startRow: Int,
-        endRow: Int,
-        headerRows: Int,
-        headerOffset: Float,
-        top: Float,
-    ) {
-        val tableLeft = box.left
-        val bodyTop = table.rowYs[startRow]
+    private fun addTablePiece(piece: TablePiece, box: FlowBox, top: Float) {
+        val table = piece.table
+        val rect = Rect(box.left, top, box.left + table.width, top + piece.height)
         val caption = table.caption
-        val topCaptionHeight = if (startRow == 0 && caption != null && !caption.bottom) caption.flowHeight else 0f
-        val bottomCaptionHeight = if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
-            caption.flowHeight
-        } else {
-            0f
+        val bodyTop = top + piece.topCaption
+        val body = rect.copy(top = bodyTop + piece.headerOffset, bottom = rect.bottom - piece.bottomCaption)
+        if (caption != null && !caption.bottom) {
+            addTableCaption(caption, rect.topLeft, rect, piece.source == null)
         }
-        val bodyOriginY = top + topCaptionHeight
-        val pieceHeight = topCaptionHeight + headerOffset + table.rowYs[endRow] - bodyTop + bottomCaptionHeight
-        val pieceRect = Rect(tableLeft, top, tableLeft + table.width, top + pieceHeight)
-        val bodyVisible = Rect(
-            tableLeft, bodyOriginY + headerOffset, tableLeft + table.width, top + pieceHeight - bottomCaptionHeight,
-        )
-        val repeatsHeader = headerRows > 0 && startRow >= headerRows
-        val headerVisible = Rect(tableLeft, bodyOriginY, tableLeft + table.width, bodyOriginY + headerOffset)
-
-        if (startRow == 0 && caption != null && !caption.bottom) {
-            addTableCaption(caption, Offset(tableLeft, top), pieceRect)
-        }
-        // 外层空行包含格内 padding 和重复表头，末尾 caption／块 trailing 另行消费。
         val flowOrder = draft.nextOrder()
         val cells = mutableListOf<ReaderTableCell>()
-        if (repeatsHeader) {
-            val headerOrigin = Offset(tableLeft, bodyOriginY)
-            addRowBackgrounds(table, headerOrigin, headerVisible, 0 until headerRows)
-            for (cell in table.cells) {
-                checkCancellation()
-                if (cell.row >= headerRows) break
-                addTableCell(
-                    table, cell, headerOrigin, headerVisible,
-                    body = false, starts = true, ends = true, decorationBottom = pieceRect.bottom,
-                )?.let(cells::add)
-            }
+        if (piece.headerOffset > 0f) {
+            val header = rect.copy(top = bodyTop, bottom = body.top)
+            addCellArea(TableArea(piece, header, rect.bottom, repeated = true), cells)
         }
-        val bodyOrigin = Offset(tableLeft, bodyOriginY - bodyTop + headerOffset)
-        addRowBackgrounds(table, bodyOrigin, bodyVisible, startRow until endRow)
-        for (cell in table.cells) {
-            checkCancellation()
-            if (cell.row >= endRow || cell.row + cell.rowspan <= startRow) continue
-            val startsHere = cell.row >= startRow
-            addTableCell(
-                table, cell, bodyOrigin, bodyVisible,
-                body = startsHere,
-                starts = startsHere,
-                ends = cell.row + cell.rowspan <= endRow,
-                decorationBottom = pieceRect.bottom,
-            )?.let(cells::add)
+        addCellArea(TableArea(piece, body, rect.bottom, repeated = false), cells)
+        draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells)
+        if (caption != null && caption.bottom) {
+            addTableCaption(caption, Offset(box.left, body.bottom), rect, piece.source == null)
         }
-        draft.tableFlowLines += ReaderTableFlowLine(bodyVisible.bottom, flowOrder, cells)
-        if (endRow == table.rowHeights.size && caption != null && caption.bottom) {
-            addTableCaption(caption, Offset(tableLeft, top + pieceHeight - bottomCaptionHeight), pieceRect)
+        piece.source?.let {
+            draft.sourceText.append(it)
+            offset += it.length
         }
         draft.bottomTrim = 0f
     }
 
-    private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect) {
+    private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect, collectSource: Boolean) {
         val contentOrigin = origin + Offset(0f, caption.marginTop)
         val rect = caption.rect.translate(contentOrigin)
         val visible = rect.intersect(clip)
@@ -1362,24 +1284,11 @@ internal class PageComposer(
             val pageLine = ownedTableLine(line.line.translated(contentOrigin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             draft.tableLines += pageLine
-            line.images.forEach { image ->
-                val imageRect = image.rect.translate(contentOrigin)
-                val imageVisible = imageRect.intersect(clip)
-                if (!imageVisible.isEmpty) {
-                    val owned = ownedImage(image.copy(rect = imageVisible, drawRect = image.drawRect?.translate(contentOrigin)))
-                    draft.images += if (imageVisible == imageRect) owned else {
-                        // caption 沿用当前表格片段裁原像素，不能把整图压入剩余高度。
-                        val groupId = nextPaintGroupId++
-                        draft.floatPaintGroups += ReaderPaintGroup(
-                            groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = clip,
-                        )
-                        owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(contentOrigin))
-                    }
-                }
-            }
+            line.images.forEach { addTableImage(it, contentOrigin, clip) }
             addTableSlice(pageLine, clip)
-            draft.sourceText.append(line.sourceText)
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
+            if (!collectSource) continue
+            draft.sourceText.append(line.sourceText)
             // 底置 caption 的原文顺序在表体之前；更新流偏移时不得倒退。
             offset = maxOf(offset, pageLine.endOffset)
         }
@@ -1425,35 +1334,52 @@ internal class PageComposer(
         addBackground(pending)
     }
 
-    private fun addTableCell(
-        table: MeasuredTable,
-        cell: MeasuredTableCell,
-        origin: Offset,
-        clip: Rect,
-        body: Boolean,
-        starts: Boolean,
-        ends: Boolean,
-        decorationBottom: Float,
-    ): ReaderTableCell? {
-        val visible = cell.rect.translate(origin).intersect(clip)
-        if (visible.isEmpty) return null
-        val order = draft.paintOrder
-        val style = cell.style
-        if (!cell.hidesDecoration) {
-            // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
-            fun align(x: Float): Float {
-                val magnitude = abs(x)
-                val spacing = Float.fromBits(magnitude.toBits() + 1) - magnitude
-                return round(x).takeIf { abs(it - x) <= spacing } ?: x
-            }
-            val tableCell = table.element.style.display != CssDisplay.Flex
-            val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
-            addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
-            addBorder(style.readerBorder(decoration, starts, ends)?.copy(
-                tableCell = tableCell,
-                clipBottom = decorationBottom.takeIf { table.element.style.transforms.isEmpty() },
-            ))
+    private class TableArea(val piece: TablePiece, val clip: Rect, val bottom: Float, val repeated: Boolean) {
+        val rows = if (repeated) 0 until piece.table.headerRowCount else piece.startRow until piece.endRow
+        val top = piece.table.rowYs[rows.first]
+        val origin = Offset(clip.left, clip.top - top)
+        fun starts(cell: MeasuredTableCell) = repeated || cell.row >= rows.first && cell.rect.top >= top
+        fun ends(cell: MeasuredTableCell) = repeated || cell.row + cell.rowspan <= piece.endRow &&
+            cell.rect.bottom <= piece.table.rowYs[piece.endRow] + .01f
+    }
+
+    private fun addCellArea(area: TableArea, cells: MutableList<ReaderTableCell>) {
+        val table = area.piece.table
+        addRowBackgrounds(table, area.origin, area.clip, area.rows)
+        for (cell in table.cells) {
+            checkCancellation()
+            if (cell.row > area.rows.last) break
+            if (cell.row + cell.rowspan <= area.rows.first) continue
+            val visible = cell.rect.translate(area.origin).intersect(area.clip)
+            if (visible.isEmpty) continue
+            cell.sourcePath?.let { cells += ReaderTableCell(it, visible, draft.paintOrder) }
+            if (!cell.hidesDecoration) addTableCellDecoration(area, cell, visible)
+            addTableCellLines(area, cell, visible)
         }
+    }
+
+    private fun addTableCellDecoration(area: TableArea, cell: MeasuredTableCell, visible: Rect) {
+        val table = area.piece.table
+        val style = cell.style
+        // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
+        fun align(x: Float): Float {
+            val magnitude = abs(x)
+            val spacing = Float.fromBits(magnitude.toBits() + 1) - magnitude
+            return round(x).takeIf { abs(it - x) <= spacing } ?: x
+        }
+        val tableCell = table.element.style.display != CssDisplay.Flex
+        val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
+        addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
+        addBorder(style.readerBorder(decoration, area.starts(cell), area.ends(cell))?.copy(
+            tableCell = tableCell,
+            clipBottom = area.bottom.takeIf { table.element.style.transforms.isEmpty() },
+        ))
+    }
+
+    private fun addTableCellLines(area: TableArea, cell: MeasuredTableCell, visible: Rect) {
+        val origin = area.origin
+        val clip = area.clip
+        val collectSource = area.piece.source == null
         for (line in cell.lines) {
             checkCancellation()
             // 冻结横表（含 flex 复用）只计断词尾宽，不补尾字形；caption 仍走普通绘制。
@@ -1462,32 +1388,31 @@ internal class PageComposer(
             )
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             addInlineBackgrounds(pageLine, pageLine.layoutOrigin, line.inlineBackgrounds, visible)
-            line.images.forEach { image ->
-                val rect = image.rect.translate(origin)
-                val imageVisible = rect.intersect(visible)
-                if (!imageVisible.isEmpty) {
-                    val owned = ownedImage(image.copy(rect = imageVisible, drawRect = image.drawRect?.translate(origin)))
-                    draft.images += if (imageVisible == rect) owned else {
-                        // 裁剪保留原始像素坐标；剩余框只供布局与命中，不能重新缩放整图。
-                        val groupId = nextPaintGroupId++
-                        draft.floatPaintGroups += ReaderPaintGroup(
-                            groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = visible,
-                        )
-                        owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(origin))
-                    }
-                }
-            }
-            if (!body) {
-                addTableSlice(pageLine, clip)
-                continue
-            }
-            draft.tableLines += pageLine
+            line.images.forEach { addTableImage(it, origin, visible) }
             addTableSlice(pageLine, clip)
-            draft.sourceText.append(line.sourceText)
+            if (area.repeated || !area.starts(cell) && (collectSource || line.line.rect.top < area.top)) continue
+            draft.tableLines += pageLine
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
-            offset = pageLine.endOffset
+            if (collectSource) {
+                draft.sourceText.append(line.sourceText)
+                offset = pageLine.endOffset
+            }
         }
-        return cell.sourcePath?.let { ReaderTableCell(it, visible, order) }
+    }
+
+    private fun addTableImage(image: ReaderImage, origin: Offset, clip: Rect) {
+        val rect = image.rect.translate(origin)
+        val visible = rect.intersect(clip)
+        if (visible.isEmpty) return
+        val owned = ownedImage(image.copy(rect = visible, drawRect = image.drawRect?.translate(origin)))
+        draft.images += if (visible == rect) owned else {
+            // 裁剪保留原始像素坐标；剩余框只供布局与命中，不能重新缩放整图。
+            val groupId = nextPaintGroupId++
+            draft.floatPaintGroups += ReaderPaintGroup(
+                groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = clip,
+            )
+            owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(origin))
+        }
     }
 
     private fun addTableSlice(line: ReaderLine, clip: Rect) {

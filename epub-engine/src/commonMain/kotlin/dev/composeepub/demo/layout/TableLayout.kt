@@ -32,6 +32,8 @@ internal data class MeasuredTableCell(
     val endOffset: Int,
     val empty: Boolean,
     val sourcePath: List<Int>? = null,
+    val contentTop: Float = 0f,
+    val verticalInset: Float = 0f,
 )
 
 internal data class MeasuredTable(
@@ -170,15 +172,10 @@ internal class TableLayout(
                 measuredCells += MeasuredTableCell(
                     slot.row, slot.cellIndex, slot.colspan, slot.rowspan, slot.rect,
                     rows[slot.row].cells[slot.cellIndex].node.style,
-                    content.lines.map { line ->
-                        TableCellLine(
-                            line.line.translated(delta),
-                            line.images.map { image -> image.copy(rect = image.rect.translate(delta)) },
-                            line.sourceText,
-                        )
-                    },
+                    content.lines.map { it.translated(delta) },
                     prepared.content.startOffset, prepared.content.endOffset,
                     prepared.content.paragraphs.isEmpty(), prepared.content.cell.sourcePath,
+                    prepared.contentTop, prepared.verticalInset,
                 )
             }
         }
@@ -190,13 +187,7 @@ internal class TableLayout(
             MeasuredTableCaption(
                 content.cell.style,
                 Rect(0f, 0f, grid.tableWidth, layout.height + inset.vertical),
-                layout.lines.map { line ->
-                    TableCellLine(
-                        line.line.translated(delta),
-                        line.images.map { image -> image.copy(rect = image.rect.translate(delta)) },
-                        line.sourceText,
-                    )
-                },
+                layout.lines.map { it.translated(delta) },
                 content.cell.style.captionSide == CssCaptionSide.Bottom,
                 content.paragraphs.isEmpty(),
                 content.cell.style.margin.top.resolve(grid.tableWidth),

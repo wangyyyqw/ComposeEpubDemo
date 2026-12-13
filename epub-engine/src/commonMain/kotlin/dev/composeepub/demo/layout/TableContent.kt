@@ -17,6 +17,7 @@ internal data class TableCellParagraph(
     val style: CssStyle,
     val marginTop: CssLength = CssLength(0f),
     val marginBottom: CssLength = CssLength(0f),
+    val startsNestedCell: Boolean = false,
 )
 
 internal data class TableCellContent(
@@ -32,7 +33,12 @@ internal data class TableCellLine(
     val images: List<ReaderImage>,
     val sourceText: String,
     val inlineBackgrounds: List<InlineBackgroundRun> = emptyList(),
-)
+) {
+    fun translated(delta: Offset) = copy(
+        line = line.translated(delta),
+        images = images.map { it.copy(rect = it.rect.translate(delta), drawRect = it.drawRect?.translate(delta)) },
+    )
+}
 
 internal data class TableCellContentLayout(
     val height: Float,
@@ -80,7 +86,8 @@ internal class TableCellContentBuilder(
             checkCancellation()
             val block = paragraphs[index]
             val paragraph = block.paragraph
-            val separator = index < paragraphs.lastIndex && !paragraph.text.text.endsWith('\n')
+            val separator = paragraphs.getOrNull(index + 1)?.startsNestedCell == false &&
+                !paragraph.text.text.endsWith('\n')
             val next = if (separator) paragraphs[index + 1].style else null
             val boundaryStyle = next?.let { span(it, it.backgroundColor) }
             val boundary = AnnotatedString.Builder().apply {
@@ -189,7 +196,10 @@ internal class TableCellContentBuilder(
         visitChildren(node, style, background, 0, box, style)
         flush()
         if (paragraphs.size == first) return
-        paragraphs[first] = paragraphs[first].copy(marginTop = style.margin.top)
+        // 嵌套表格在外格中按块续排，但相邻格之间不在章节锚点串中插入段落分隔。
+        val nested = node.tag == "td" || node.tag == "th" || node.tag == "caption"
+        paragraphs[first] = paragraphs[first].copy(marginTop = style.margin.top,
+            startsNestedCell = nested || paragraphs[first].startsNestedCell)
         val last = paragraphs.lastIndex
         paragraphs[last] = paragraphs[last].copy(marginBottom = style.margin.bottom)
     }
