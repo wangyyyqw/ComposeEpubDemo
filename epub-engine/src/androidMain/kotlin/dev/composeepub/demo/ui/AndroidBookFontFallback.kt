@@ -4,6 +4,7 @@ package dev.composeepub.demo.ui
 
 import android.annotation.TargetApi
 import android.content.Context
+import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.fonts.Font as NativeFont
@@ -24,17 +25,27 @@ import kotlinx.coroutines.CancellationException
 
 /** 单族无尾部 generic 时沿用 Compose 文件加载器，其余有序回退请求读取 native 字体。 */
 @TargetApi(29)
-internal class AndroidBookFont(private val file: File, request: BookFontRequest) :
-    AndroidFont(FontLoadingStrategy.Blocking, Loader, request.variations) {
+internal class AndroidBookFont private constructor(
+    request: BookFontRequest, private val delegate: AndroidFont, private val builder: () -> NativeFont.Builder,
+) : AndroidFont(FontLoadingStrategy.Blocking, Loader, request.variations) {
+    constructor(file: File, request: BookFontRequest) : this(request,
+        Font(file, request.weight, request.style, request.variations) as AndroidFont, { NativeFont.Builder(file) })
+
+    constructor(assets: AssetManager, path: String, request: BookFontRequest) : this(request,
+        Font(path, assets, request.weight, request.style, request.variations) as AndroidFont,
+        { NativeFont.Builder(assets, path) })
+
     override val weight = request.weight
     override val style = request.style
-    private val delegate = Font(file, weight, style, variationSettings) as AndroidFont
 
-    fun native(density: Density, adjustment: Int): NativeFont = NativeFont.Builder(file)
-        .setWeight(weight.weight)
-        .setSlant(style.nativeSlant())
-        .setFontVariationSettings(variationSettings.nativeAxes(density, adjustment))
-        .build()
+    private val fixed by lazy { nativeBuilder().build() }
+
+    private fun nativeBuilder() = builder().setWeight(weight.weight).setSlant(style.nativeSlant())
+
+    fun native(density: Density, adjustment: Int): NativeFont {
+        if (adjustment == 0 && variationSettings.settings.isEmpty()) return fixed
+        return nativeBuilder().setFontVariationSettings(variationSettings.nativeAxes(density, adjustment)).build()
+    }
 
     private object Loader : AndroidFont.TypefaceLoader {
         override fun loadBlocking(context: Context, font: AndroidFont): Typeface? {

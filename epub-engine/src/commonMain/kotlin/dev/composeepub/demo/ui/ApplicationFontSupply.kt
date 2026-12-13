@@ -39,6 +39,9 @@ internal class ApplicationFontSupply private constructor(
         require(checkNotNull(this.assets).size == assets.size) { "应用字体来源路径重复" }
     }
 
+    // 仅由打包字体平台显式启用。宿主回调和书内来源必须重新检查真实字节。
+    var assetsPool: AssetFontPool? = null
+
     // 宿主按声明名称匹配，避免自定义字族被内置别名抢先改写。
     val hostFamilies = if (assets == null) faces.mapTo(hashSetOf()) { it.family.lowercase() } else emptySet()
 

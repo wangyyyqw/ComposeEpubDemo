@@ -39,6 +39,30 @@ import okio.ByteString.Companion.toByteString
 
 class ApplicationFontSessionTest {
     @Test
+    fun 不可变应用资产跨会话复用字体并逐次释放租约() = withEpubBook(applicationEntries(1)) { book ->
+        val fixture = ApplicationSessionFonts()
+        checkNotNull(fixture.platform.applicationFonts).assetsPool = AssetFontPool()
+        val chapter = book.loadChapter(0)
+        val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+        val pages = List(2) {
+            val fonts = fixture.platform.bookFonts(lazyOf(fixture.resolver))
+            val lease = fonts.chapterLease(styled) { error("内置字体不应读取 EPUB") }
+            try {
+                paginateChapter(chapter, styled.root, 137, 400, fixture.measurer(), fontFamilyFor = lease.resolve)
+                    .map { it.firstOffset to it.endOffset }
+            } finally {
+                lease.close()
+                fonts.close()
+            }
+        }
+        assertEquals(pages.first(), pages.last())
+        assertEquals(1, fixture.reads.get())
+        assertEquals(1, fixture.loads.get())
+        assertEquals(1, fixture.releases.get())
+        assertEquals(0, fixture.active.get())
+    }
+
+    @Test
     fun 同一视口在日夜间切换时重新级联并保留原文位置() {
         val css = "p{margin:0} @media(prefers-color-scheme:dark){p{break-before:page}}"
         withEpubBook(progressBookEntries(listOf("<p>甲</p><p>乙</p>"), css)) { book -> runBlocking {

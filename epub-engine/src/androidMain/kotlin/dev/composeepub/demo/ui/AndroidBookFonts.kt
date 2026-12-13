@@ -20,9 +20,15 @@ internal fun androidReaderFontPlatform(context: Context, useBundledFonts: Boolea
     if (Build.VERSION.SDK_INT >= 29) androidBookFontChainBuilder(context) else null,
     if (useBundledFonts) applicationFontSupply(context.assets.open("reader-fonts/manifest.tsv").bufferedReader().use { it.readText() }) { path ->
         context.assets.open("reader-fonts/$path").use { it.readBytes() }
-    } else null,
+    }.also { it.assetsPool = AssetFontPool() } else null,
 ) { request ->
-    cacheBookFont(context.cacheDir, request.bytes) { file ->
+    val path = request.assetPath
+    if (path != null) {
+        val asset = "reader-fonts/$path"
+        val font = if (Build.VERSION.SDK_INT >= 29) AndroidBookFont(context.assets, asset, request)
+        else Font(asset, context.assets, request.weight, request.style, request.variations)
+        LoadedBookFont(font) {}
+    } else cacheBookFont(context.cacheDir, request.bytes) { file ->
         if (Build.VERSION.SDK_INT >= 29) AndroidBookFont(file, request) else {
             Font(file, request.weight, request.style, request.variations)
         }

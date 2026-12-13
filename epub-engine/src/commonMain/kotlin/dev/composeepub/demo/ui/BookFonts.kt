@@ -154,6 +154,7 @@ internal class FontResourceData(val bytes: ByteArray, val mediaType: String? = b
 
 internal class BookFontRequest(
     private val resource: FontResourceData, val weight: FontWeight, val style: FontStyle, val variable: Boolean,
+    val assetPath: String? = null,
 ) {
     val bytes get() = resource.bytes
     val variations = if (variable) FontVariation.Settings(FontVariation.weight(weight.weight)) else FontVariation.Settings()
@@ -213,10 +214,30 @@ private class ActiveFontResource(resource: FontResourceData?) {
     var variants = 0
 }
 
-private class FontSource(
+/** 已通过清单摘要及平台解码检查的应用资产。缓存不持有读取回调、字节或书籍。 */
+internal class AssetFontPool {
+    private val entries = MutableStateFlow<Map<FontSourceKey, FontSource>>(emptyMap())
+
+    fun source(key: FontSourceKey, load: () -> FontSource): FontSource {
+        entries.value[key]?.let { return it.fresh() }
+        val source = load()
+        if (source.loaded == null) return source
+        val asset = source.fresh()
+        while (true) {
+            val current = entries.value
+            if (key in current || current.size >= 8) break
+            if (entries.compareAndSet(current, current + (key to asset))) break
+        }
+        return source
+    }
+}
+
+internal class FontSource(
     val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
     val xHeightRatio: Float?, val punctuationFace: PunctuationFontFace?, var references: Int = 0,
-)
+) {
+    fun fresh() = FontSource(loaded?.let { LoadedBookFont(it.font) {} }, bytes, readable, sha256, xHeightRatio, punctuationFace)
+}
 
 internal class BookFonts(
     private val applicationFonts: ApplicationFontSupply? = null,
@@ -626,13 +647,18 @@ internal class BookFonts(
     }
 
     private fun loadSource(key: FontSourceKey, readFont: (String) -> EpubFont?): FontSource {
+        val pool = applicationFonts?.assetsPool?.takeIf { key.domain == FontSourceDomain.Application }
+        return pool?.source(key) { createSource(key, readFont, key.path) } ?: createSource(key, readFont, null)
+    }
+
+    private fun createSource(key: FontSourceKey, readFont: (String) -> EpubFont?, assetPath: String?): FontSource {
         val book = key.domain == FontSourceDomain.Book
         val resource = when (key.domain) {
             FontSourceDomain.Application -> ActiveFontResource(applicationFonts?.readFont(key.path))
             FontSourceDomain.Book -> bookResources[key.path] ?: readBookResource(key.path, readFont)
         }
         val supported = resource.supported
-        val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
+        val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable, assetPath)) }
         if (book && font != null && font.covers == null) font.covers = resource.coverage
         val parsed = supported?.let(inspections::inspect)
         if (book) {
