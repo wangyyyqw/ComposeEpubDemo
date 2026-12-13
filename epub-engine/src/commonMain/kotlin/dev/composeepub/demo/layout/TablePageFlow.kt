@@ -24,7 +24,11 @@ internal class TablePageFlow(
 ) {
     private val rows = table.rowYs.toMutableList()
     private val last = rows.lastIndex
-    private val headers = table.headerRowCount.takeIf { it < last && table.headerHeight < height / 2 } ?: 0
+    // 以能否留出一行正文判断重复表头。多行表头即使超过半页也可保留原文锚点。
+    private val headers = table.headerRowCount.takeIf { count ->
+        val line = table.element.style.lineHeight ?: table.element.style.fontSize
+        count in 1 until last && table.headerHeight + minOf(line, rows[count + 1] - rows[count]) <= height
+    } ?: 0
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
     private val split = table.element.style.display != CssDisplay.Flex && table.cells.any {
