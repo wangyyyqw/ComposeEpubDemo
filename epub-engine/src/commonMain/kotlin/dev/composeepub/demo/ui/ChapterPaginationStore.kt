@@ -14,6 +14,7 @@ import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import okio.SYSTEM
 import kotlin.random.Random
 
 // 文件头是请求摘要、完整布局摘要和页数。行内只保留章节与 DOM 的 UTF-16 边界和可见页首 CFI 摘要。
