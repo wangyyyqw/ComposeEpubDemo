@@ -49,6 +49,59 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun `覆盖动画期间四次前进和两次后退逐一提交相邻页`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            await { reader.pageAt(PageTarget(0, 4)) != null }
+            assertTrue(turn.navigate(1))
+            await { turn.offset < 0f }
+            repeat(3) { assertTrue(turn.navigate(1)) }
+            repeat(2) { assertTrue(turn.navigate(-1)) }
+            assertEquals(1, positions.size)
+            clock.resume()
+            await { reader.currentChapterPageNumber == 3 && turn.offset == 0f && positions.size == 7 }
+            assertEquals(5, positions.take(5).distinct().size)
+            assertEquals(listOf(positions[3], positions[2]), positions.takeLast(2))
+            assertEquals(positions[2], reader.currentCfi)
+        }
+    }
+
+    @Test
+    fun `跨章排队在书尾停止且不把余下方向带给下一次输入`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>甲</p>", "<p>乙</p>", "<p>丙</p>"), positions) { reader, turn, clock ->
+            await { reader.pageAt(PageTarget(1, 0)) != null }
+            repeat(3) { assertTrue(turn.navigate(1)) }
+            assertTrue(turn.navigate(-1))
+            clock.resume()
+            await { reader.currentChapterIndex == 2 && turn.offset == 0f }
+            assertEquals(3, positions.size)
+            assertTrue(turn.navigate(-1))
+            await { reader.currentChapterIndex == 1 && turn.offset == 0f }
+            assertEquals(positions[1], positions.last())
+            assertEquals(4, positions.size)
+        }
+    }
+
+    @Test
+    fun `重置清空排队方向且3D动画期间不接受新翻页`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            await { reader.pageAt(PageTarget(0, 3)) != null }
+            repeat(3) { assertTrue(turn.navigate(1)) }
+            await { turn.offset < 0f }
+            turn.reset()
+            turn.mode = PageTurnMode.Simulation3d
+            turn.updatePaperSize(Size(80f, 50f))
+            assertTrue(turn.navigate(1))
+            turn.navigate(-1)
+            clock.resume()
+            await { reader.currentChapterPageNumber == 2 && turn.offset == 0f }
+            assertEquals(2, positions.size)
+        }
+    }
+
+    @Test
     fun `接续模式向目标方向过渡并提交相邻页`() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->

@@ -102,6 +102,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
     private var awaitingForward by mutableStateOf(false)
     private var showError by mutableStateOf(false)
     private var motion: Job? = null
+    private val queuedDirections = ArrayDeque<Int>()
     private var dragging = false
     private var dragOffset = 0f
 
@@ -181,6 +182,11 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     fun navigate(direction: Int): Boolean {
         if (!canTurn()) return false
+        // 已就绪的翻页动画按输入顺序处理，未发布邻页时仍只保留一次前进意图。
+        if (pending?.let(reader::pageAt) != null) {
+            if (mode != PageTurnMode.Simulation3d) queuedDirections.addLast(direction)
+            return true
+        }
         val adjacent = reader.adjacent(direction)
         if (dragging || (awaitingForward && direction > 0) || (adjacent != null && adjacent == pending)) return true
         prepareBesselNavigation(direction)
@@ -221,6 +227,7 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
 
     private fun interrupt() {
         motion?.cancel()
+        queuedDirections.clear()
         pending = null
         awaitingForward = false
         showError = false
@@ -237,35 +244,47 @@ internal class PageTurn(private val reader: ReaderSession, private val scope: Co
         pending = adjacent
         awaitingForward = adjacent == null
         motion = scope.launch {
-            checkVersion(version)
-            val target = adjacent ?: awaitForward(direction, version)
-            awaitingForward = false
-            pending = target
-            if (target == null) {
-                if (mode == PageTurnMode.None) pageOffset = 0f else slideTo(0f)
-                return@launch
+            var step = direction
+            while (settleTurn(step, version)) {
+                step = queuedDirections.removeFirstOrNull() ?: return@launch
+                // 上一页提交后再取邻页，反向和跨章输入都以新的当前位置为准。
+                val next = reader.adjacent(step)
+                if (next == null && !(step > 0 && reader.currentChapterPending)) break
+                prepareBesselNavigation(step)
+                next?.let(reader::prepareTarget)
+                pending = next
+                awaitingForward = next == null
             }
-            if (reader.pageAt(target) == null && !reader.failed(target)) {
-                // 保留当前页的可读部分，等候目标页排版完成。
-                if (mode == PageTurnMode.SlideHorizontal) slideTo(-direction * 0.28f)
-                snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
-            }
-            checkVersion(version)
-            if (reader.failed(target)) {
-                pending = null
-                showError = true
-                if (mode == PageTurnMode.None) pageOffset = 0f else slideTo(0f)
-            } else {
-                if (mode != PageTurnMode.None) slideTo(-direction.toFloat())
-                ensureActive()
-                checkVersion(version)
-                reader.commit(target)
-                pageOffset = 0f
-                besselTouch = null
-                besselDown = null
-                pending = null
-            }
+            queuedDirections.clear()
         }
+    }
+
+    private suspend fun CoroutineScope.settleTurn(direction: Int, version: Int): Boolean {
+        checkVersion(version)
+        val target = pending ?: awaitForward(direction, version)
+        awaitingForward = false
+        pending = target
+        if (target != null && reader.pageAt(target) == null && !reader.failed(target)) {
+            // 保留当前页的可读部分，等候目标页排版完成。
+            if (mode == PageTurnMode.SlideHorizontal) slideTo(-direction * 0.28f)
+            snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
+        }
+        checkVersion(version)
+        if (target == null || reader.failed(target)) {
+            pending = null
+            showError = target != null
+            if (mode == PageTurnMode.None) pageOffset = 0f else slideTo(0f)
+            return false
+        }
+        if (mode != PageTurnMode.None) slideTo(-direction.toFloat())
+        ensureActive()
+        checkVersion(version)
+        reader.commit(target)
+        pageOffset = 0f
+        besselTouch = null
+        besselDown = null
+        pending = null
+        return true
     }
 
     private suspend fun awaitForward(direction: Int, version: Int): PageTarget? {
