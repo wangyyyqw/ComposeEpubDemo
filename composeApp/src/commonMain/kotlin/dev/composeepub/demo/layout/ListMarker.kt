@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -120,12 +121,19 @@ internal fun DrawScope.drawReaderListMarker(line: ReaderLine, marker: ReaderList
         return
     }
     val diameter = size * .4f
-    val center = Offset(left + diameter / 2, top + marker.layout.firstBaseline - size * .43f)
-    when (marker.shape) {
-        CssListStyleType.Disc -> drawCircle(color, diameter / 2, center)
-        CssListStyleType.Circle -> drawCircle(color, diameter / 2, center, style = Stroke(maxOf(1f, size / 16)))
-        CssListStyleType.Square -> drawRect(color, Offset(left, center.y - diameter / 2), Size(diameter, diameter))
-        else -> Unit
+    // 几何标记用实际字母基线，扣除整数行框与字形上沿的偏移。
+    val cursor = marker.layout.getCursorRect(0)
+    val baseline = top + marker.layout.firstBaseline - cursor.top
+    val corner = Offset(left, baseline - size * .43f - diameter / 2)
+    val bounds = Size(diameter, diameter)
+    // 与正文共用分片覆盖，保留小数裁剪对椭圆抗锯齿的影响。
+    clipRect(top = line.rect.top, bottom = line.rect.bottom) {
+        when (marker.shape) {
+            CssListStyleType.Disc -> drawOval(color, corner, bounds)
+            CssListStyleType.Circle -> drawOval(color, corner, bounds, style = Stroke(maxOf(1f, size / 16)))
+            CssListStyleType.Square -> drawRect(color, corner, bounds)
+            else -> Unit
+        }
     }
 }
 

@@ -241,6 +241,25 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `实心列表标记使用回退字体的实际基线和行带裁剪`() {
+        val css = "ul{margin:0;padding-left:40px}li{font-family:serif;font-size:18px;line-height:1.6;list-style-type:disc}"
+        withFixture("<p>A</p><ul><li>甲</li></ul>", css) { _, page ->
+            val line = page.lines.single { it.listMarker != null }
+            val marker = assertNotNull(line.listMarker)
+            val expected = raster(page) {
+                // 同款 Flutter 字体探针测得项目符号行高 29，字母基线 22.248016。
+                val baseline = line.rect.top + (line.rect.height - 29f) / 2 + 22.248016f
+                clipRect(top = line.rect.top, bottom = line.rect.bottom) {
+                    drawOval(Color.Black, Offset(line.rect.left - 20f, baseline - 18f * .43f - 3.6f), Size(7.2f, 7.2f))
+                }
+            }
+            val actual = raster(page) { drawReaderListMarker(line, marker, white, false) }
+            fun pixels(image: BufferedImage) = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            assertTrue(pixels(expected).contentEquals(pixels(actual)))
+        }
+    }
+
+    @Test
     fun `单元格底色只铺一次且保留格内行内背景`() {
         withFixture("<table><tr><td>甲<span>乙</span></td></tr></table>",
             "td{background:#e8eef3}span{background:#fff088}") { _, page ->
