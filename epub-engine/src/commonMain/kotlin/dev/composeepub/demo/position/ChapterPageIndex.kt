@@ -2,12 +2,16 @@ package dev.composeepub.demo.position
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 
 /** 同一页的原文范围几何；页号从零开始，矩形使用页内 CSS 像素。 */
 data class ChapterPageBounds(val pageIndex: Int, val rects: List<Rect>)
+
+/** 页首、页尾各自文字节点内的偏移。两个端点不一定来自同一个节点。 */
+internal data class TextPageBoundary(val first: Int, val end: Int)
 
 /** 一次章节分页结果的原文定位桥；重排后应使用新页面重新建立。 */
 class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
@@ -17,8 +21,43 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private val pages = mutableListOf<ReaderPage>()
     private val pageCfis = mutableListOf<String?>()
     private var anchors = mutableListOf<PageSourceAnchor>()
+    private var replayedStarts: MutableMap<String, Int>? = null
+    internal val replayedPageCount: Int get() = replayedStarts?.size ?: 0
 
     init { append(pages) }
+
+    /**
+     * 仅回放本次真实封页已验证的普通文本来源，不复用旧字形、坐标或绘制对象。
+     * 页面必须按 DOM 单调交付；任何交错、重复来源或复杂页面均交还通用索引。
+     */
+    internal fun replay(
+        batch: List<ReaderPage>, checkpoint: (Int, ReaderPage) -> TextPageBoundary?, checkCancellation: () -> Unit,
+    ): Boolean {
+        if (batch.isEmpty()) return true
+        val additions = mutableListOf<PageSourceAnchor>()
+        val starts = mutableListOf<String>()
+        for ((i, page) in batch.withIndex()) {
+            checkCancellation()
+            if (page.spineIndex != spineIndex || page.chapterPath != chapterPath) return false
+            val number = pages.size + i
+            val boundary = checkpoint(number, page) ?: return false
+            val first = page.lines.firstOrNull()?.firstCfi ?: return false
+            if (!page.appendPlainAnchors(number, boundary, additions, checkCancellation)) return false
+            starts += first
+        }
+        val previous = anchors.lastOrNull()
+        if (previous != null && previous.end.sourceOrder(additions.first().start) > 0) return false
+        checkCancellation()
+        // 只有单调的完整前缀可直接按页首定位；后续别名交错时通用追加路径会撤销快捷表。
+        if (pages.isEmpty()) replayedStarts = mutableMapOf()
+        replayedStarts?.let { lookup ->
+            starts.forEachIndexed { i, cfi -> lookup.getOrPut(cfi) { pages.size + i } }
+        }
+        pages.addAll(batch)
+        pageCfis.addAll(starts)
+        anchors.addAll(additions)
+        return true
+    }
 
     /** 仅供同一分页任务在主 scope 追加稳定批次；不重新解析 DOM，也不替换既有页实例。 */
     internal fun append(batch: List<ReaderPage>, checkCancellation: () -> Unit = {}) {
@@ -46,6 +85,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         } else null
         // 取消只能发生在局部准备阶段；已交付页面和来源一起提交，不能留下半批索引。
         checkCancellation()
+        replayedStarts = null
         pages.addAll(batch)
         pageCfis.addAll(visibleCfis)
         if (merged != null) anchors = merged else anchors.addAll(additions)
@@ -72,11 +112,11 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
 
     /** 点 CFI 定位到对应页；范围 CFI 定位到起点。其他章节或无效 CFI 返回空值。 */
     fun pageForCfi(cfi: String): Int? =
-        (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let(::pageForPoint)
+        replayedStarts?.get(cfi) ?: (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let(::pageForPoint)
 
     /** 只命中实际已交付来源。文字区间半开，纯图/硬换行的零长度点仅命中自身。 */
     internal fun exactPageForCfi(cfi: String): Int? =
-        (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let { point ->
+        replayedStarts?.get(cfi) ?: (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let { point ->
             // 元素片段可以定位其真实已显示后代，不能跨到相邻元素的正文。
             if (point.offset == null) return@let anchors.firstOrNull {
                 it.start.sourcePath.take(point.sourcePath.size) == point.sourcePath
@@ -95,6 +135,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
 
     /** 指定页必须真实覆盖此来源；页号提示不能借相邻来源或章尾回退消歧。 */
     fun containsCfi(pageIndex: Int, cfi: String): Boolean {
+        if (replayedStarts?.get(cfi) == pageIndex) return true
         val point = cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start ?: return false
         return anchors.any { anchor ->
             anchor.pageIndex == pageIndex && if (point.offset == null) {
@@ -139,6 +180,29 @@ private data class PageSourceAnchor(
     val start: DocumentPoint,
     val end: DocumentPoint,
 )
+
+private fun ReaderPage.appendPlainAnchors(
+    number: Int, boundary: TextPageBoundary, target: MutableList<PageSourceAnchor>, checkCancellation: () -> Unit,
+): Boolean {
+    if (images.isNotEmpty() || galleries.isNotEmpty() || tableLines.isNotEmpty() ||
+        textSlices.any { it.tableSources.isNotEmpty() }) return false
+    val first = lines.first().sourceRuns.firstOrNull() ?: return false
+    val last = lines.last().sourceRuns.lastOrNull() ?: return false
+    if (first.domStart != boundary.first || last.domEnd != boundary.end) return false
+    for (line in lines) {
+        if (line.writingMode != CssWritingMode.HorizontalTb || line.sourceMarkers.isNotEmpty() ||
+            line.sourceRuns.isEmpty() || line.paintOrder < lines.first().paintOrder) return false
+        for (run in line.sourceRuns) {
+            checkCancellation()
+            if (run.aliases.isNotEmpty() || run.domEnd <= run.domStart) return false
+            val start = DocumentPoint(run.domPath, if (run === first) boundary.first else run.domStart)
+            val end = DocumentPoint(run.domPath, if (run === last) boundary.end else run.domEnd)
+            if ((target.lastOrNull()?.end?.sourceOrder(start) ?: 0) > 0) return false
+            target += PageSourceAnchor(number, start, end)
+        }
+    }
+    return true
+}
 
 private fun ReaderPage.visibleCfi(index: ChapterCfiIndex, checkCancellation: () -> Unit): String? = buildList {
     for (line in positionLines(checkCancellation)) {

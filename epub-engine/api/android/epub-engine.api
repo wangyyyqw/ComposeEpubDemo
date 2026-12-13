@@ -3064,6 +3064,7 @@ public final class dev/composeepub/engine/EpubEngine {
 	public static synthetic fun withBook$default (Ldev/composeepub/engine/EpubEngine;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun withFonts (Ljava/util/List;)Ldev/composeepub/engine/EpubEngine;
 	public final fun withImages (Ldev/composeepub/engine/EpubImageOptions;)Ldev/composeepub/engine/EpubEngine;
+	public final fun withPaginationCache (Ldev/composeepub/engine/EpubPaginationCacheOptions;)Ldev/composeepub/engine/EpubEngine;
 }
 
 public final class dev/composeepub/engine/EpubFont {
@@ -3390,6 +3391,14 @@ public final class dev/composeepub/engine/EpubPageView {
 	public final fun getWidth ()I
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubPaginationCacheOptions {
+	public static final field $stable I
+	public fun <init> (Lokio/Path;J)V
+	public synthetic fun <init> (Lokio/Path;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDirectory ()Lokio/Path;
+	public final fun getMaxBytes ()J
 }
 
 public final class dev/composeepub/engine/EpubPalette {

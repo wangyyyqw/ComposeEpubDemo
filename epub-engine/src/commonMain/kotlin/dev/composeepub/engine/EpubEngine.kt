@@ -8,6 +8,7 @@ import dev.composeepub.demo.ui.ReaderImageDecodePlan
 import dev.composeepub.demo.ui.ReaderImagePolicy
 import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.ReaderSession
+import dev.composeepub.demo.ui.ChapterPaginationStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -30,13 +31,20 @@ class EpubEngine(
     // 保留原构造器和默认参数签名，配置只在新实例交付前绑定。
     private val authorStyles = AuthorStyleCache()
     private var imageOptions: EpubImageOptions? = null
+    private var paginationStore: ChapterPaginationStore? = null
 
     /** 使用新图片配置打开后续会话，不改变原引擎和已打开的书。 */
     fun withImages(options: EpubImageOptions): EpubEngine = configured(fonts, options)
 
+    /** 为后续会话启用磁盘页界索引。仅使用宿主显式传入的非空内容版本。 */
+    fun withPaginationCache(options: EpubPaginationCacheOptions): EpubEngine =
+        configured(fonts, imageOptions).also {
+            it.paginationStore = if (options.maxBytes == 0L) null else ChapterPaginationStore(options)
+        }
+
     private fun configured(platform: ReaderFontPlatform, options: EpubImageOptions?) =
         EpubEngine(platform, imageCache, decodeImage, sampleImage, planImageDecode, sampleFullPage)
-            .also { it.imageOptions = options }
+            .also { it.imageOptions = options; it.paginationStore = paginationStore }
 
     /** 返回使用指定宿主字体集的新引擎。空列表恢复平台默认，原引擎和已打开的会话不变。 */
     fun withFonts(fonts: List<EpubFont>): EpubEngine {
@@ -80,7 +88,7 @@ class EpubEngine(
                     initialCfi = initialPosition?.cfi, initialPageHint = initialPosition?.pageHint,
                     authorRules = authorStyles.forBook(file, contentRevision),
                     contentRevision = contentRevision, onReadingPositionChanged = onPositionChanged,
-                    imageResources = images)
+                    imageResources = images, paginationCache = paginationStore?.forBook(file, contentRevision, fonts))
                 session = reader
                 try {
                     read(reader)

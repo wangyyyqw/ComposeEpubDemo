@@ -84,6 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
@@ -165,6 +166,7 @@ class ReaderSession internal constructor(
     private val imageResources: ReaderImageResources? = null,
     initialPageHint: ReaderPageHint? = null,
     private val contentRevision: String? = null,
+    private val paginationCache: BookPaginationCache? = null,
     private val authorRules: AuthorRules = AuthorRules(),
     private val onReadingPositionChanged: (ReaderPosition) -> Unit = {},
 ) : ReaderSearchSource {
@@ -860,6 +862,8 @@ class ReaderSession internal constructor(
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
     internal val imageOwnershipUsage: ReaderImageOwnershipUsage? get() = imageResources?.imageUsage
+    internal val replayedPageCount: Int
+        get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.replayedPageCount ?: 0
 
     /** 由正式Canvas的remember持有；新的保护先取得，旧值遗忘或组合废弃时归还。 */
     fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
@@ -1204,19 +1208,9 @@ class ReaderSession internal constructor(
             var lease: BookFonts.ChapterLease? = null
             val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
             val owner = coroutineContext[Job]
-            val delivered = mutableListOf<ReaderPage>()
             try {
                 try {
-                    paginate(index, request, { lease = it }) { batch ->
-                        ensureActive()
-                        if (pagination !== request || jobs[index] !== owner) throw CancellationException("分页代次已失效")
-                        batch.content.index.append(batch.pages) { ensureActive() }
-                        delivered.addAll(batch.pages)
-                        imageLease?.retain(batch.pages)
-                        val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
-                            batch.content.tocIndex, batch.estimate, batch.complete, batch.fontDependency)
-                        acceptPages(index, result)
-                    }
+                    deliverChapter(index, request, imageLease) { lease = it }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -1238,6 +1232,50 @@ class ReaderSession internal constructor(
                 } finally { imageLease?.close() }
             }
         }
+    }
+
+    private suspend fun deliverChapter(
+        index: Int, request: Pagination, images: ReaderImageOwnership.Lease?, acquired: (BookFonts.ChapterLease) -> Unit,
+    ) {
+        val context = currentCoroutineContext()
+        val lookup = paginationCache?.let { cache ->
+            withContext(Dispatchers.IO) {
+                cache.lookup(index, book.chapters[index].path, layoutFingerprint(request, ""))
+            }
+        }
+        val delivered = lookup?.cached?.let { ArrayList<ReaderPage>(it.count) } ?: mutableListOf()
+        val priority = lookup?.cached?.let { priorityPage(index, it) }
+        paginate(index, request, priority, acquired) { batch ->
+            context.ensureActive()
+            if (pagination !== request || jobs[index] !== context[Job]) throw CancellationException("分页代次已失效")
+            val layout = if (lookup != null && batch.complete) layoutFingerprint(request, batch.fontDependency).decodeHex() else null
+            val cached = lookup?.cached?.takeIf { layout == null || it.layout == layout }
+            if (cached == null || !batch.content.index.replay(batch.pages, cached::checkpoint) { context.ensureActive() }) {
+                batch.content.index.append(batch.pages) { context.ensureActive() }
+            }
+            delivered.addAll(batch.pages)
+            images?.retain(batch.pages)
+            val replayed = batch.content.index.replayedPageCount
+            val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
+            val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
+                batch.content.tocIndex, estimate, batch.complete, batch.fontDependency)
+            acceptPages(index, result)
+            if (lookup != null && layout != null) {
+                // 先发布，已确认的末批写入在关书时收拢；不持有资源锁或访问已关闭的字体。
+                withContext(NonCancellable + Dispatchers.IO) {
+                    lookup.remember(layout, delivered, result.index)
+                }
+            }
+        }
+    }
+
+    private suspend fun priorityPage(index: Int, cached: CachedPageBoundaries): Int? {
+        val target = navigation?.takeIf { it.chapterIndex == index }
+        val cfi = (target?.target as? ReaderNavigationTarget.Cfi)?.cfi
+            ?: if (index == chapterIndex) anchorCfi ?: pendingCfi else null
+        if (cfi == null && target?.ratio == null) return null
+        val hint = pendingPageHint?.pageIndex
+        return withContext(Dispatchers.IO) { cached.target(cfi, hint, target?.ratio) }
     }
 
     private fun acceptPages(index: Int, result: ChapterPages) {
@@ -1390,8 +1428,11 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(ready: ChapterPages.Ready): String? {
         if (!ready.complete || ready.failed) return null
-        val request = pagination ?: return null
-        return buildString {
+        return layoutFingerprint(pagination ?: return null, ready.fontDependency)
+    }
+
+    private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
+        buildString {
             append("compose-epub-layout-v23;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
@@ -1404,9 +1445,8 @@ class ReaderSession internal constructor(
                 append(';').append(style.fontSize).append(';').append(style.lineHeightMultiplier)
                 append(';').append(style.paragraphSpacing).append(';').append(style.justifyUnspecifiedProse)
             }
-            append(';').append(ready.fontDependency)
+            append(';').append(fontDependency)
         }.encodeToByteArray().toByteString().sha256().hex()
-    }
 
     private fun confirmPosition(notifyLegacy: Boolean) {
         val position = capturePosition() ?: return
@@ -1439,8 +1479,9 @@ class ReaderSession internal constructor(
     private suspend fun paginate(
         index: Int,
         request: Pagination,
+        priorityPage: Int?,
         acquired: (BookFonts.ChapterLease) -> Unit,
-        consume: (ChapterPageBatch) -> Unit,
+        consume: suspend (ChapterPageBatch) -> Unit,
     ) = coroutineScope {
         val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Preparing)
         val updates = Channel<ChapterPageDraft>(1)
@@ -1458,7 +1499,7 @@ class ReaderSession internal constructor(
             }
             val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
             producer = launch(Dispatchers.IO) {
-                try { producePages(index, request, preparation, prepared?.images, updates) }
+                try { producePages(priorityPage, request, preparation, prepared?.images, updates) }
                 catch (error: Exception) { updates.close(error) }
                 finally { updates.close() }
             }
@@ -1508,10 +1549,11 @@ class ReaderSession internal constructor(
     }
 
     private suspend fun producePages(
-        index: Int, request: Pagination, preparation: ChapterPreparation,
+        priorityPage: Int?, request: Pagination, preparation: ChapterPreparation,
         images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>,
     ) {
         val (chapter, styled, coordinates, lease) = preparation
+        val index = chapter.spineIndex
         val finalBatch = worker.withLock {
             val context = currentCoroutineContext()
             context.ensureActive()
@@ -1519,6 +1561,7 @@ class ReaderSession internal constructor(
                 ChapterTocIndex(chapter, book.toc, index))
             var pending = mutableListOf<ReaderPage>()
             var firstSent = false
+            var sent = 0
             paginateChapterWithImageMetadata(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
                 fontFamilyFor = lease.resolve,
@@ -1528,10 +1571,12 @@ class ReaderSession internal constructor(
                 layoutContract = request.layoutContract, paperBounds = request.paper,
                 onStablePages = { added, complete ->
                     pending.addAll(added)
-                    if (!complete && (!firstSent || pending.size >= 8)) {
+                    val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
+                    if (!complete && (!firstSent || pending.size >= 8 || atTarget)) {
                         // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
                         val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
                         if (updates.trySend(batch).isSuccess) {
+                            sent += pending.size
                             pending = mutableListOf()
                             firstSent = true
                         }
