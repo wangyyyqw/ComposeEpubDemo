@@ -95,6 +95,7 @@ internal fun CssDeclaration.resolveVariables(
 }
 
 private val PROPERTIES = CssProperty.entries.associateBy { property ->
+    if (property == ZIndex) return@associateBy "z-index"
     (if (property == WebkitBoxDecorationBreak) "-" else "") +
         property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
 } + mapOf(
@@ -353,6 +354,12 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
+    Overflow -> when (lower) {
+        "hidden", "clip" -> true
+        "visible", "auto", "scroll" -> false
+        else -> null
+    }
+    ZIndex -> if (lower == "auto") 0 else lower.toIntOrNull()
     AspectRatio -> cssAspectRatio(lower)
     MixBlendMode -> cssMixBlendMode(lower)
     ClipPath -> if (lower == "none") CssKeyword.None else cssClipPath(value)

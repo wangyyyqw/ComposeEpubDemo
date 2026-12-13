@@ -78,7 +78,10 @@ class TableCaptionImagePaintTest {
                 assertEquals(piece, group.contentClip)
                 assertEquals(background.paintGroupId, group.parentId)
                 assertEquals(1f, group.opacity)
-                if (opacity < 1f) assertEquals(opacity, page.paintGroups.single { it.id == group.parentId }.opacity)
+                val table = page.paintGroups.single { it.id == group.parentId }
+                assertEquals(1f, table.opacity)
+                val parent = page.paintGroups.singleOrNull { it.id == table.parentId }
+                assertEquals(opacity, parent?.opacity ?: 1f)
 
                 val index = ChapterCfiIndex(chapter)
                 val point = DocumentPoint(chapter.resolveFragment("picture"), null)

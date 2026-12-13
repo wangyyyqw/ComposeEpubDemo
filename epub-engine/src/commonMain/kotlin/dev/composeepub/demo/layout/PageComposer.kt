@@ -18,6 +18,10 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssPosition
+import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.clipOverflow
+import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
@@ -51,10 +55,11 @@ internal class PageBand(
     val bleed: CssBleed = noBleed,
     val cover: Boolean = false,
     val paper: Rect = Rect.Zero,
+    val zIndex: Int = 0,
+    val clipOverflow: Boolean = false,
 ) {
     var container: RetainedContainer? = null
-    /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
-    /** 仅当本元素自身 opacity 小于 1 时非空。 */
+    /** 定位、合成效果和需要整体绘制的元素独立分组。 */
     var effectGroupId: Int? = null
     /** 最近效果组 id；非效果元素继承祖先组。 */
     var ownerGroupId: Int? = null
@@ -151,6 +156,16 @@ internal class PageComposer(
         fitPolicy = policy
     }
 
+    private fun PreparedBox.paintsTogether(): Boolean {
+        val style = node.style
+        if (style.position != CssPosition.Static || band.zIndex != 0 || band.mixBlendMode != CssMixBlendMode.Normal) return true
+        if (style.display == CssDisplay.Table || style.display == CssDisplay.Flex || band.clipOverflow) return true
+        if (node.isImage() && (band.color != null || band.backgroundImage != null || band.gradient != null ||
+                style.border.horizontal + style.border.vertical > 0f || band.borderImage != null)) return true
+        return band.opacity < 1f || band.clipPath != null || band.filters.isNotEmpty() ||
+            band.backdropFilters.isNotEmpty() || band.transforms.isNotEmpty()
+    }
+
     fun beginBlock(box: PreparedBox) {
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
@@ -160,11 +175,7 @@ internal class PageComposer(
             clearMargin()
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
-        if ((box.band.opacity < 1f || box.band.clipPath != null || box.band.filters.isNotEmpty() ||
-                box.band.backdropFilters.isNotEmpty() ||
-                box.band.transforms.isNotEmpty()) &&
-            box.band.effectGroupId == null
-        ) {
+        if (box.band.effectGroupId == null && box.paintsTogether()) {
             box.band.effectGroupId = nextPaintGroupId++
         }
         box.band.parentGroupId = parentGroup
@@ -497,9 +508,15 @@ internal class PageComposer(
             textBottomTrim = box.trimBottom,
             paintGroupId = groupId, paintOrder = order,
         )
-        for (ruby in measured.rubies) draft.rubies += ReaderRuby(
-            ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex, ruby.style,
-        )
+        for (ruby in measured.rubies) {
+            val point = ruby.origin + delta
+            // 注音贴着基字定位。负上边距首片允许注音伸入页边，不移动基字或增加行高。
+            val above = point.y < 0f && activeBands.any { !it.continued && it.box.marginTop < 0f }
+            draft.rubies += ReaderRuby(
+                ruby.layout, point, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex, ruby.style,
+                marginEdges = if (above) CssBleed(top = true) else noBleed,
+            )
+        }
         val imageDelta = Offset(origin.x, delta.y)
         for (image in measured.images) draft.images += image.copy(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
@@ -518,17 +535,13 @@ internal class PageComposer(
             val bounds = placed.rect.translate(delta)
             val anchor = atomic.domPath?.let { cfi.pointAt(it) }
             // 祖先已由父组合成；这里只消费盒自身 opacity，避免重复累计 effectiveOpacity。
-            val boxGroup = if (atomic.style.opacity < 1f) {
-                val id = nextPaintGroupId++
-                draft.floatPaintGroups += ReaderPaintGroup(id, groupId, atomic.style.opacity, draft.nextOrder(), borderBox = bounds)
-                id
-            } else groupId
+            val owner = atomicGroup(atomic.style, bounds, groupId)
+            val boxGroup = owner.id
             draft.inlineBoxes += ReaderInlineBox(
                 atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
                 contentCfi = atomic.content?.lines?.firstOrNull()?.line?.firstCfi, paintOrder = draft.paintOrder,
             )
-            addBackground(atomic.style.readerBackground(bounds)?.copy(paintGroupId = boxGroup))
-            addBorder(atomic.style.readerBorder(bounds)?.copy(paintGroupId = boxGroup))
+            addGroupDecoration(atomic.style, owner)
             val content = atomic.content ?: continue
             val contentGroup = content.clip?.let { clip ->
                 val id = nextPaintGroupId++
@@ -826,13 +839,11 @@ internal class PageComposer(
         val rect = Rect(contentLeft, contentTop, contentLeft + image.size.width, contentTop + image.size.height)
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
+        val owner = floatPaintGroup(style, rect)
         draft.images += ReaderImage(
-            offset, path, anchor, image.path, rect, image.bitmap, currentPaintGroupId(), draft.nextOrder(),
+            offset, path, anchor, image.path, rect, image.bitmap, owner.id, draft.nextOrder(),
         )
-        addBackground(style.readerBackground(rect))
-        if (style.border.horizontal + style.border.vertical > 0f && style.visibility == CssVisibility.Visible) {
-            addBorder(ReaderBorder(style.border, rect, starts = true, ends = true))
-        }
+        addGroupDecoration(style, owner)
         floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.recordAnchors(anchor, anchor)
         publishStable()
@@ -873,11 +884,12 @@ internal class PageComposer(
         val borderLeft = placement.left + marginLeft
         val borderTop = placement.top + marginTop
         val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
-        val groupId = floatPaintGroup(style, borderRect)
+        val owner = floatPaintGroup(style, borderRect)
+        val groupId = owner.id
         val decorationClip = if (style.transforms.isEmpty()) Rect(
             minOf(0f, borderRect.left), borderRect.top, maxOf(width.toFloat(), borderRect.right), borderRect.bottom,
         ) else null
-        addBackground(style.readerBackground(borderRect)?.copy(paintGroupId = groupId, decorationClip = decorationClip))
+        addGroupDecoration(style, owner, decorationClip)
         var lineTop = borderTop + insetTop
         for (measured in float.paragraph?.lines.orEmpty()) {
             checkCancellation()
@@ -887,7 +899,6 @@ internal class PageComposer(
         float.blockPage?.let { page ->
             placeFloatPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
         }
-        addBorder(style.readerBorder(borderRect)?.copy(paintGroupId = groupId, decorationClip = decorationClip))
         floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.hasFloats = true
         publishStable()
@@ -958,7 +969,7 @@ internal class PageComposer(
         }
     }
 
-    private fun floatPaintGroup(style: CssStyle, rect: Rect): Int? {
+    private fun floatPaintGroup(style: CssStyle, rect: Rect): ReaderPaintGroup {
         for (active in activeBands) {
             val band = active.band
             val id = band.effectGroupId ?: continue
@@ -966,17 +977,27 @@ internal class PageComposer(
                 id, band.parentGroupId, band.opacity, draft.nextOrder(), band.clipPath,
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = rect.top, bottom = rect.bottom), band.border, band.padding, band.margin,
-                band.backdropFilters,
+                band.backdropFilters, zIndex = band.zIndex, clipOverflow = band.clipOverflow,
             )
         }
-        val parentId = currentPaintGroupId()
-        if (style.opacity >= 1f) return parentId
-        val id = nextPaintGroupId++
-        draft.floatPaintGroups += ReaderPaintGroup(
-            id, parentId, style.opacity, draft.nextOrder(), borderBox = rect,
-            borders = style.border, padding = style.padding, margin = style.margin,
-        )
-        return id
+        return atomicGroup(style, rect, currentPaintGroupId())
+    }
+
+    private fun atomicGroup(style: CssStyle, rect: Rect, parentId: Int?): ReaderPaintGroup =
+        ReaderPaintGroup(
+            nextPaintGroupId++, parentId, style.opacity, draft.nextOrder(), style.clipPath,
+            style.filters, style.transforms, style.transformOriginX, style.transformOriginY, rect,
+            style.border, style.padding, style.margin, style.backdropFilters,
+            zIndex = style.zIndex, clipOverflow = style.clipOverflow,
+        ).also { draft.floatPaintGroups += it }
+
+    private fun addGroupDecoration(style: CssStyle, owner: ReaderPaintGroup, clip: Rect? = null) {
+        style.readerBackground(owner.borderBox)?.let {
+            draft.tableBackgrounds += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip)
+        }
+        style.readerBorder(owner.borderBox)?.let {
+            draft.tableBorders += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip)
+        }
     }
 
     fun clearFloat(clear: CssClear) {
@@ -1584,7 +1605,8 @@ internal class PageComposer(
             checkCancellation()
             val band = active.band
             val range = draft.bands[band]
-            val start = if (active.continued) outerTop else (top - leading - pendingMargin + active.startLeading).coerceAtLeast(0f)
+            val start = if (active.continued) outerTop else
+                (top - leading - pendingMargin + active.startLeading).coerceAtLeast(minOf(0f, active.box.marginTop))
             if (range != null) draft.bands[band] = range.copy(bottom = maxOf(range.bottom, bottom))
             else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued, order = draft.nextOrder())
             if (active.continued) outerTop += band.container?.takeIf { it.clone }?.top ?: 0f
@@ -1798,6 +1820,7 @@ internal class PageComposer(
                 band.ownerGroupId, range.order, band.mixBlendMode,
                 scrollRects[band], backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
                 bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
+                marginEdges = band.marginEdges(band.rect(range), width),
             )
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
@@ -1809,6 +1832,7 @@ internal class PageComposer(
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
                 scrollRects[band],
                 bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
+                marginEdges = band.marginEdges(band.rect(range), width),
             )
         } + draft.tableBorders
         val paintGroups = draft.bands.mapNotNull { (band, range) ->
@@ -1820,6 +1844,7 @@ internal class PageComposer(
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom) },
+                zIndex = band.zIndex, clipOverflow = band.clipOverflow,
             )
         }.plus(draft.floatPaintGroups).distinctBy { it.id }
         pages += ReaderPage(

@@ -78,6 +78,9 @@ class ReaderPage internal constructor(
             blockImageClips.values.any { edge(it.bleed) }
 
     internal val hasBleed = extendsTo { it.any }
+    internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
+        rubies.any { it.marginEdges.any }
+    internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     /** 封面和没有正文的横向出血单图为图片让出页脚。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null } ||
         sourceText.isEmpty() && lines.isEmpty() && tableLines.isEmpty() &&
@@ -171,7 +174,11 @@ internal data class ReaderPaintGroup(
     val contentClip: Rect? = null,
     /** 正式滚动的自然效果参考盒；分页合成仍使用 [borderBox]。 */
     val scrollRect: Rect? = null,
-)
+    val zIndex: Int = 0,
+    val clipOverflow: Boolean = false,
+) {
+    val descendantClip: Rect? = if (clipOverflow) paddingBounds() else contentClip
+}
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
 data class ReaderLine internal constructor(
@@ -381,6 +388,7 @@ internal data class ReaderBackground(
     val backgroundBox: ReaderBackgroundBox? = null,
     val bleed: CssBleed = noBleed,
     val tableRow: Boolean = false,
+    val marginEdges: CssBleed = noBleed,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -415,6 +423,7 @@ internal data class ReaderRuby(
     val baseEnd: Int,
     val lineIndex: Int,
     val style: CssStyle?,
+    val marginEdges: CssBleed = noBleed,
 )
 
 /** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
@@ -426,7 +435,7 @@ fun DrawScope.drawReaderPage(
     paintAuthorBackground: Boolean = true,
     fullPageBounds: Rect? = null,
 ) {
-    val paper = fullPageBounds?.takeIf { page.hasBleed && paint != null }
+    val paper = fullPageBounds?.takeIf { (page.hasBleed || page.hasMarginOverflow) && paint != null }
     val bounds = paper ?: page.contentBounds
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (paintAuthorBackground) {
@@ -468,8 +477,16 @@ private fun ReaderPage.canLayerWhiteInk(paint: ReaderPagePaint): Boolean {
         (images.isEmpty() || images.any { it.bitmap != null } && images.all { it.isInline })
 }
 
-private sealed class ReaderPaintStep {
+internal sealed class ReaderPaintStep {
     abstract val order: Int
+
+    internal class Background(val item: ReaderBackground) : ReaderPaintStep() {
+        override val order get() = item.paintOrder
+    }
+
+    internal class Border(val item: ReaderBorder) : ReaderPaintStep() {
+        override val order get() = item.paintOrder
+    }
 
     data class Text(val slice: ReaderTextSlice) : ReaderPaintStep() {
         override val order get() = slice.paintOrder
@@ -521,82 +538,99 @@ private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
     if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
 }
 
-// 行底色先铺。单元格按排版时的顺序逐格画底色和边框，相邻格可以覆盖前一格的抗锯齿外沿。
-private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?, inkBlend: BlendMode, paper: Rect?) {
-    fun DrawScope.paintBackground(item: ReaderBackground) = page.clipContent(this, paper, item.bleed) {
-        drawReaderBackground(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+/** 组自身的底和框先于负层级子组。普通块按文档序逐盒画底和框，文字、替换图及定位组在前景叠放。 */
+private enum class PaintPhase { OwnBox, Negative, Decoration, Foreground, Positive }
+
+private fun ReaderPaintStep.phase(owner: Int?): PaintPhase = when (this) {
+    is ReaderPaintStep.Background, is ReaderPaintStep.Border ->
+        if (order == owner) PaintPhase.OwnBox else PaintPhase.Decoration
+    is ReaderPaintStep.Group -> when {
+        group.zIndex < 0 -> PaintPhase.Negative
+        group.zIndex > 0 -> PaintPhase.Positive
+        else -> PaintPhase.Foreground
     }
-    val cells = ArrayDeque<ReaderBackground>()
-    for (background in page.backgrounds) {
-        if (background.paintGroupId != groupId) continue
-        if (background.tableCell) cells.addLast(background) else paintBackground(background)
-    }
-    for (border in page.borders) {
-        if (border.paintGroupId != groupId) continue
-        if (border.tableCell) {
-            while (cells.isNotEmpty() && cells.first().paintOrder <= border.paintOrder) {
-                paintBackground(cells.removeFirst())
-            }
-        }
-        page.clipContent(this, paper, border.bleed) {
-            val item = if (paper == null || !border.bleed.any) border else border.copy(rect = border.rect.expandedTo(paper, border.bleed))
-            drawReaderBorder(item, inkBlend)
-        }
-    }
-    for (cell in cells) paintBackground(cell)
+    else -> PaintPhase.Foreground
 }
 
-private fun DrawScope.drawReaderGroupContent(
-    page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
-    imagesFirst: Boolean = false,
-) {
-    drawReaderGroupDecorations(page, groupId, inkBlend, paint?.bleedBounds)
-    val lines = page.lines + page.tableLines
-    val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
-    val transformedGroups = page.paintGroups.asSequence()
-        .filter { it.transforms.isNotEmpty() }.mapTo(mutableSetOf()) { it.id }
-    val steps = buildList {
-        for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
-        for (line in lines) {
-            if (line.paintGroupId == groupId &&
-                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
-                    line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail)
-            ) add(ReaderPaintStep.Line(line))
+/** 页面发布后绘制顺序不变。一次归组，避免每画一个嵌套组都遍历整页。 */
+internal class ReaderPaintPlan(page: ReaderPage) {
+    private val groups = page.paintGroups.associateBy { it.id }
+    val transformed = page.paintGroups.filter { it.transforms.isNotEmpty() }.mapTo(mutableSetOf()) { it.id }
+    private val steps = mutableMapOf<Int?, MutableList<ReaderPaintStep>>()
+
+    init {
+        for (item in page.backgrounds) add(item.paintGroupId, ReaderPaintStep.Background(item))
+        for (item in page.borders) add(item.paintGroupId, ReaderPaintStep.Border(item))
+        for (slice in page.textSlices) add(slice.paintGroupId, ReaderPaintStep.Text(slice))
+        for (line in page.lines + page.tableLines) {
+            if (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
+                line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail
+            ) add(line.paintGroupId, ReaderPaintStep.Line(line))
         }
         for (ruby in page.rubies) {
             val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
-            if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
+            add(line.paintGroupId, ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
         }
         for (image in page.images) {
-            if (image.paintGroupId == groupId && image.fullPagePaint == null && !imagesFirst) add(ReaderPaintStep.Image(image))
+            if (image.fullPagePaint == null) add(image.paintGroupId, ReaderPaintStep.Image(image))
         }
-        for (gallery in page.galleries) if (gallery.paintGroupId == groupId) add(ReaderPaintStep.Gallery(gallery))
-        for (group in page.paintGroups) {
-            val rootChild = group.parentId == null || group.parentId !in groupIds
-            if ((groupId == null && rootChild) || (groupId != null && group.parentId == groupId)) {
-                add(ReaderPaintStep.Group(group))
+        for (gallery in page.galleries) add(gallery.paintGroupId, ReaderPaintStep.Gallery(gallery))
+        for (group in page.paintGroups) add(group.parentId, ReaderPaintStep.Group(group))
+        for ((id, list) in steps) {
+            val owner = groups[id]?.order
+            // 稳定排序保留同一盒的背景、边框次序和同层兄弟的文档序。
+            list.sortWith(compareBy({ it.phase(owner) }, { (it as? ReaderPaintStep.Group)?.group?.zIndex ?: 0 }, { it.order }))
+        }
+    }
+
+    private fun add(id: Int?, step: ReaderPaintStep) {
+        steps.getOrPut(id?.takeIf(groups::containsKey)) { mutableListOf() }.add(step)
+    }
+
+    fun imagesInPaintOrder(): List<ReaderImage> = buildList {
+        fun collect(id: Int?) {
+            for (step in stepsFor(id)) when (step) {
+                is ReaderPaintStep.Image -> add(step.image)
+                is ReaderPaintStep.Group -> collect(step.group.id)
+                else -> Unit
             }
         }
-    }.sortedWith(compareBy<ReaderPaintStep>({ it.order }, {
-        when (it) {
-            is ReaderPaintStep.Text -> 0
-            is ReaderPaintStep.Line -> 1
-            is ReaderPaintStep.Ruby -> 2
-            is ReaderPaintStep.Image -> 3
-            is ReaderPaintStep.Gallery -> 4
-            is ReaderPaintStep.Group -> 4
-        }
-    }))
-    // 白纸行内图与字形共用半精度图层，字形外沿覆盖相邻图片的部分采样点。
+        collect(null)
+    }
+
+    fun stepsFor(id: Int?): List<ReaderPaintStep> = steps[id].orEmpty()
+}
+
+private fun ReaderPaintGroup.paddingBounds(): Rect {
+    val sides = borders ?: return borderBox
+    return Rect(borderBox.left + sides.left.effectiveWidth, borderBox.top + sides.top.effectiveWidth,
+        borderBox.right - sides.right.effectiveWidth, borderBox.bottom - sides.bottom.effectiveWidth)
+}
+
+private fun DrawScope.drawReaderGroupContent(
+    page: ReaderPage, paint: ReaderPagePaint?, group: ReaderPaintGroup?, inkBlend: BlendMode = BlendMode.SrcOver,
+    imagesFirst: Boolean = false,
+) {
+    val plan = page.paintPlan
+    val clip = group?.takeIf { it.clipOverflow }?.descendantClip
+    // 白纸行内图先于字形采样，仅在没有装饰和合成组时启用。
     if (imagesFirst) for (image in page.images) drawReaderImage(image, preview = false)
-    for (step in steps) {
+    for (step in plan.stepsFor(group?.id)) {
+        if (imagesFirst && step is ReaderPaintStep.Image) continue
         val edges = when (step) {
+            is ReaderPaintStep.Background -> step.item.bleed.withMargins(step.item.marginEdges)
+            is ReaderPaintStep.Border -> step.item.bleed.withMargins(step.item.marginEdges)
+            is ReaderPaintStep.Ruby -> step.ruby.marginEdges
             is ReaderPaintStep.Group -> allEdges
             is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.bleed
             else -> null
         }
         page.clipContent(this, paint?.bleedBounds, edges ?: noBleed) {
-            drawReaderStep(page, step, paint, inkBlend, transformedGroups)
+            if (clip != null && step.phase(group.order) != PaintPhase.OwnBox) {
+                clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                    drawReaderStep(page, step, paint, inkBlend, plan.transformed)
+                }
+            } else drawReaderStep(page, step, paint, inkBlend, plan.transformed)
         }
     }
 }
@@ -604,7 +638,16 @@ private fun DrawScope.drawReaderGroupContent(
 private fun DrawScope.drawReaderStep(
     page: ReaderPage, step: ReaderPaintStep, paint: ReaderPagePaint?, inkBlend: BlendMode, transformedGroups: Set<Int>,
 ) {
+    val paper = paint?.bleedBounds
     when (step) {
+        is ReaderPaintStep.Background -> {
+            val item = step.item
+            drawReaderBackground(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+        }
+        is ReaderPaintStep.Border -> {
+            val item = step.item
+            drawReaderBorder(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)), inkBlend)
+        }
         is ReaderPaintStep.Text -> drawReaderTextSlice(
             step.slice, page, paint, inkBlend,
             clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
@@ -846,7 +889,7 @@ private fun DrawScope.drawReaderDropShadow(
 
 private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     drawReaderBackdropFilter(page, group, paint)
-    drawReaderGroupContent(page, paint, group.id)
+    drawReaderGroupContent(page, paint, group)
 }
 
 /**

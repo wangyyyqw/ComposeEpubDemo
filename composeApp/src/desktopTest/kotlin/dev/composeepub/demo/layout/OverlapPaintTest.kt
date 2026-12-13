@@ -1,0 +1,256 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.drawPaperPage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Surface
+
+class OverlapPaintTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val paper = Rect(-12f, -32f, 228f, 368f)
+    private val tile = Surface.makeRasterN32Premul(480, 240).use {
+        it.canvas.clear(Color.Green.toArgb())
+        it.makeImageSnapshot().toComposeImageBitmap()
+    }
+
+    @Test
+    fun `扉页负边距白底遮住先前黑框的中段且保留上下边框`() {
+        val page = pages("<div class='frame'><br/></div><div class='title'><p>书名</p></div>", """
+            .frame{width:80px;height:280px;margin:8% auto 0;border:1px solid black}
+            .title{margin:-225px auto 0;background:white;padding-bottom:40px}
+            p{text-align:center}
+        """).single()
+        val frame = page.borders.single().rect
+        val title = page.backgrounds.single().rect
+        val x = (frame.left - paper.left).toInt()
+        assertEquals(frame.bottom - 225f, title.top, .01f)
+        pixels(page) { color ->
+            assertEquals(Color.Black, color(x, 70))
+            assertEquals(Color.White, color(x, 125))
+            assertEquals(Color.Black, color(x, 250))
+        }
+    }
+
+    @Test
+    fun `负边距普通背景位于图片下方而定位盒和合成组整体覆盖图片`() {
+        val body = "<img src='tile.png'/><div></div>"
+        for ((extra, expected) in listOf("" to Color.Green, "position:relative" to Color.Blue,
+            "transform:translateX(1px)" to Color.Blue, "position:relative;z-index:-1" to Color.Green)) {
+            val page = pages(body, "img{display:block;width:160px}div{margin-top:-40px;height:80px;background:blue;$extra}").single()
+            pixels(page) { color ->
+                assertEquals(expected, color(80, 100), extra)
+                assertEquals(Color.Blue, color(190, 100), extra)
+            }
+        }
+    }
+
+    @Test
+    fun `同级按层级和文档序绘制且后代不能越出父合成组`() {
+        val body = "<div class='a'><div class='child'></div></div><div class='b'></div>"
+        for ((level, expected) in listOf(2 to Color.Red, 1 to Color.Blue, -1 to Color.Blue)) {
+            val page = pages(body, """
+                div{position:relative;height:80px}
+                .a{z-index:$level;background:yellow}
+                .child{z-index:8;background:red}
+                .b{z-index:1;margin-top:-40px;background:blue}
+            """).single()
+            pixels(page) { color ->
+                assertEquals(Color.Red, color(60, 52))
+                assertEquals(expected, color(60, 92))
+            }
+        }
+    }
+
+    @Test
+    fun `跨页续框和负下边距在滚动与分页模式保持同序`() {
+        val pages = pages("<div class='frame'></div><div class='mask'></div>", """
+            .frame{height:400px;margin-bottom:-30px;border:4px solid red;box-decoration-break:clone}
+            .mask{height:60px;background:blue}
+        """)
+        assertEquals(2, pages.size)
+        val scroll = ScrollChapterLayout.fromPages(0, pages).segments.last().content
+        for (page in listOf(pages.last(), scroll)) {
+            val y = (page.backgrounds.single().rect.top - paper.top).toInt()
+            pixels(page) { color ->
+                assertEquals(Color.Red, color(14, y - 6))
+                assertEquals(Color.Blue, color(14, y + 6))
+            }
+        }
+    }
+
+    @Test
+    fun 负边距按作者盒延伸且续框不侵入页眉() {
+        val pages = pages("<h1>标题</h1>", """
+            h1{margin:-12px -6px 0;padding:20px;height:410px;border:3px solid red;background:blue}
+        """)
+        assertEquals(2, pages.size)
+        pixels(pages.first()) { color ->
+            assertEquals(Color.White, color(5, 50))
+            assertEquals(Color.Red, color(7, 50))
+            assertEquals(Color.Red, color(232, 50))
+            assertEquals(Color.White, color(100, 19))
+            assertEquals(Color.Red, color(100, 21))
+            assertEquals(Color.Blue, color(100, 26))
+        }
+        pixels(pages.last()) { color ->
+            assertEquals(Color.White, color(7, 25))
+            assertEquals(Color.Red, color(7, 38))
+        }
+    }
+
+    @Test
+    fun 单侧负边距保留另一侧留白且不能越出父盒裁剪() {
+        for (overflow in listOf("visible", "hidden", "clip")) {
+            val page = pages("<section><div></div></section>", """
+                section{margin:0 10px;border:3px solid red;overflow:$overflow}
+                div{height:60px;margin-left:-20px;margin-right:10px;background:blue}
+            """).single()
+            pixels(page) { color ->
+                val open = overflow == "visible"
+                assertEquals(if (open) Color.Blue else Color.White, color(8, 50), overflow)
+                assertEquals(if (open) Color.Blue else Color.Red, color(23, 50))
+                assertEquals(Color.Blue, color(40, 50))
+                assertEquals(Color.White, color(210, 50))
+            }
+        }
+    }
+
+    @Test
+    fun 浮动行内块和表格的底色与内容在同一层() {
+        for (box in listOf("<div class='float'></div>", "<p><span></span></p>",
+            "<table><tr><td>A</td></tr></table>")) {
+            val page = pages("<section>$box</section><div class='mask'></div>", """
+                section{height:80px}
+                .float{float:left}span{display:inline-block}
+                table{width:60px;border-spacing:0;margin:0}td{padding:0}
+                .float,span,td{width:60px;height:40px;background:red}
+                .mask{height:60px;margin-top:-75px;background:blue}
+            """).single()
+            assertTrue(page.backgrounds.size == 2, "$box " + page.backgrounds.map { it.rect })
+            val overlap = page.backgrounds.single { it.color == Color.Red }.rect
+                .intersect(page.backgrounds.single { it.color == Color.Blue }.rect)
+            assertTrue(!overlap.isEmpty, box)
+            pixels(page) { color ->
+                val point = overlap.center - paper.topLeft
+                assertEquals(Color.Red, color(point.x.toInt(), point.y.toInt()), box)
+            }
+        }
+    }
+
+    @Test
+    fun 负上边距目录首行注音完整绘制且正文位置不变() {
+        val body = "<h2><ruby>目录<rt>directory</rt></ruby></h2>"
+        for (margin in listOf("0", "-1em")) {
+            val page = pages(body, "h2{font-size:20px;line-height:140%;margin:$margin 0 1em}").single()
+            assertTrue(page.rubies.single().origin.y < 0f)
+            assertEquals(0f, page.lines.first().rect.top, .01f)
+            pixels(page) { color ->
+                val ink = (12..100).any { x -> (10..31).any { y -> color(x, y) != Color.White } }
+                assertEquals(margin == "-1em", ink, margin)
+            }
+        }
+    }
+
+    @Test
+    fun 负边距透明组的背景与边框只合成一次() {
+        val page = pages("<div></div><section></section>", """
+            div{height:90px;background:red}
+            section{height:60px;margin-top:-45px;opacity:.5;border:4px solid blue;background:blue}
+        """).single()
+        pixels(page) { color ->
+            val mixed = color(14, 90)
+            assertTrue(mixed.red in 0.48f..0.52f && mixed.blue in 0.48f..0.52f && mixed.green == 0f, "$mixed")
+            assertEquals(mixed, color(60, 90))
+        }
+    }
+
+    @Test
+    fun `表格属性进入级联且间距在格间和外沿各计一次`() {
+        val rows = "<tr><td>A</td><td>B</td></tr>".repeat(2)
+        for ((attr, css, spacing) in listOf(
+            Triple("10px", "", 10f to 10f), Triple(" 6.5 ", "", 6.5f to 6.5f),
+            Triple("0", "", 0f to 0f), Triple("-1", "", 2f to 2f), Triple("10%", "", 2f to 2f),
+            Triple("10f", "", 2f to 2f), Triple("10PX", "border-spacing:bad", 10f to 10f),
+            Triple("10", "border-spacing:3px 7px", 3f to 7f),
+            Triple("10px", "border-spacing:0", 0f to 0f),
+            Triple("10px", "border-collapse:collapse", 0f to 0f),
+        )) {
+            val page = pages("<table cellspacing='$attr'>$rows</table>",
+                "table{margin:0 auto;background:blue;$css}td{padding:0}").single()
+            val cells = page.tableFlowLines.single().cells.map { it.rect }
+            val table = page.backgrounds.first().rect
+            assertEquals(108f, table.center.x, .01f)
+            assertEquals(spacing.first, cells[1].left - cells[0].right, .01f, "$attr $css")
+            assertEquals(spacing.second, cells[2].top - cells[0].bottom, .01f)
+            assertEquals(spacing.first, cells[0].left - table.left, .01f)
+            assertEquals(spacing.second, cells[0].top - table.top, .01f)
+        }
+    }
+
+    @Test
+    fun 重叠图片按可见层级命中且父盒外不可命中() {
+        val body = "<section><img id='a' src='tile.png'/><img id='b' src='tile.png'/></section>"
+        val css = """
+            section{margin:0 20px;overflow:hidden}
+            img{position:relative;display:block;width:160px;margin-left:-16px}
+            #a{z-index:2}#b{z-index:1;margin-top:-40px}
+        """
+        pages(body, css) { page, index ->
+            assertEquals(null, page.hitTest(Offset(10f, 60f), index))
+            val hit = page.hitTest(Offset(40f, 60f), index)
+            assertEquals(page.images.first().domPath, hit?.point?.sourcePath)
+            assertEquals(20f, hit?.rect?.left)
+        }
+    }
+
+    private fun pages(
+        body: String, styles: String, verify: ((ReaderPage, ChapterCfiIndex) -> Unit)? = null,
+    ): List<ReaderPage> {
+        val css = "html,body,div,h1,p,section,img{margin:0;padding:0} $styles"
+        lateinit var result: List<ReaderPage>
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareStyledChapter(chapter, 16f, null, null, book::readResource, null, {},
+                CssViewport(IntSize(216, 344)))
+            result = paginateChapterWithImageMetadata(chapter, styled.root, 216, 344, measurer,
+                checkCancellation = {}, paperBounds = paper, layoutContract = ChapterLayoutContract.FrozenPublication) { tile }
+            verify?.invoke(result.single(), ChapterCfiIndex(chapter))
+        }
+        return result
+    }
+
+    private fun pixels(page: ReaderPage, verify: ((Int, Int) -> Color) -> Unit) {
+        Surface.makeRasterN32Premul(240, 400).use { surface ->
+            val palette = ReaderPaintPalette(Color.White, Color.Black)
+            val paint = prepareReaderPagePaint(page, palette, Rect(4f, 10f, 236f, 390f))
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 400f)) {
+                drawPaperPage(page, 0f, -paper.topLeft, paint)
+            }
+            Bitmap().use { pixels ->
+                check(pixels.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                verify { x, y -> Color(pixels.getColor(x, y)) }
+            }
+        }
+    }
+}

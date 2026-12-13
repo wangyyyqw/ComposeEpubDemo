@@ -36,6 +36,19 @@ internal fun PageBand.decorationBleed(rect: Rect, width: Int, height: Int, whole
     return bleed
 }
 
+/** 负外边距仅放宽对应侧的裁剪，不拉伸背景，也不让续页重画首片顶边。 */
+internal fun PageBand.marginEdges(rect: Rect, width: Int): CssBleed {
+    if (rect.left >= 0f && rect.right <= width && rect.top >= 0f) return noBleed
+    return CssBleed(
+        left = rect.left < 0f && margin.left.resolve(width.toFloat()) < 0f,
+        right = rect.right > width && margin.right.resolve(width.toFloat()) < 0f,
+        top = rect.top < 0f && margin.top.resolve(width.toFloat()) < 0f,
+    )
+}
+
+internal fun CssBleed.withMargins(margins: CssBleed) = if (!margins.any) this else
+    CssBleed(left || margins.left, right || margins.right, top || margins.top, bottom)
+
 internal fun Rect.expandedTo(paper: Rect, bleed: CssBleed): Rect = Rect(
     if (bleed.left) paper.left else left,
     if (bleed.top) paper.top else top,

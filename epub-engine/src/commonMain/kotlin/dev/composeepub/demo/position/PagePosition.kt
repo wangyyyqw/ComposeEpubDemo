@@ -24,7 +24,11 @@ data class ReaderPageHit(
 
 /** [position] 以正文区左上角为原点，单位为 CSS px。 */
 fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit? {
-    for (image in images.asReversed()) {
+    // 透明度只影响合成，保留透明内容的 CFI 命中。显式层级才改变图片的文档顺序。
+    val ordered = if (images.size > 1 && paintGroups.any { it.zIndex != 0 }) {
+        paintPlan.imagesInPaintOrder() + images.filter { it.fullPagePaint != null }
+    } else images
+    for (image in ordered.asReversed()) {
         val path = image.domPath ?: continue
         val bounds = inlineContentBounds(image.contentRect, image.paintGroupId)
         val clip = blockImageClips[image.paintOrder]
@@ -164,7 +168,7 @@ private fun ReaderPage.inlineContentBounds(bounds: Rect, groupId: Int?): Rect {
     var result = bounds
     var group = paintGroups.firstOrNull { it.id == groupId }
     while (group != null) {
-        group.contentClip?.let { result = result.intersect(it) }
+        group.descendantClip?.let { result = result.intersect(it) }
         group = paintGroups.firstOrNull { it.id == group?.parentId }
     }
     return result

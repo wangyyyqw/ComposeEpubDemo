@@ -66,7 +66,7 @@ class PaintGroupScrollTest {
     fun `纯内容裁剪保留自然内容导致的流占高并解除整页回退`() {
         render("<p>$clipped</p>") {
             val page = pages.single()
-            val clip = assertNotNull(page.paintGroups.single().contentClip)
+            val clip = page.paintGroups.mapNotNull { it.contentClip }.single()
             assertTrue(page.tableLines.last().rect.bottom > clip.bottom + .5f)
             assertTrue(page.flowExtent > clip.bottom + .5f, "冻结按切片和 usedHeight，不能裁到可见框")
             assertTrue(scroll.extent < 180f)
@@ -107,8 +107,11 @@ class PaintGroupScrollTest {
         render("<div style='opacity:.5'><p>$clipped</p></div>") {
             val actual = this
             render("<div style='opacity:1'><p>$clipped</p></div>") { sameScroll(this, actual) }
-            val groups = pages.single().paintGroups
-            assertEquals(groups.first().id, groups.last().parentId)
+            val page = pages.single()
+            val groups = page.paintGroups
+            val atomGroup = groups.single { it.id == page.inlineBoxes.single().paintGroupId }
+            assertEquals(groups.single { it.opacity == .5f }.id, atomGroup.parentId)
+            assertEquals(atomGroup.id, groups.single { it.contentClip != null }.parentId)
             assertTrue(scroll.extent < 180f)
         }
     }

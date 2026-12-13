@@ -598,6 +598,15 @@ private fun presentationalHints(context: CssElementContext): List<CssDeclaration
     if (context.tag in ALIGN_ATTRIBUTES) {
         attributes["align"]?.lowercase()?.let(::cssTextAlign)?.let { add(CssDeclaration(CssProperty.TextAlign, it)) }
     }
+    if (context.tag == "table") {
+        // HTML 间距属于表现提示，作者的 border-spacing（包含显式零）优先。
+        val raw = attributes["cellspacing"]?.cssTrim()?.lowercase()?.removeSuffix("px")
+        val spacing = raw?.takeIf(CSS_NUMBER::matches)?.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+        if (spacing != null) {
+            val length = CssMeasure(spacing, CssUnit.Px)
+            add(CssDeclaration(CssProperty.BorderSpacing, CssBorderSpacingSpec(length, length)))
+        }
+    }
     if (context.tag in SIZE_ATTRIBUTES) {
         for ((name, property) in listOf("width" to CssProperty.Width, "height" to CssProperty.Height)) {
             val raw = attributes[name]?.cssTrim()?.lowercase() ?: continue

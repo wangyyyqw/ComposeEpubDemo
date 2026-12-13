@@ -12,7 +12,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
-    FloatFlow, Clear, Position, InitialLetter,
+    FloatFlow, Clear, Position, ZIndex, Overflow, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
@@ -338,7 +338,7 @@ internal fun cssAspectRatio(raw: String): Float? {
     if (parts.size > 2) return null
     fun positive(token: String): Double? {
         val number = token.trim()
-        if (!ASPECT_RATIO_NUMBER.matches(number)) return null
+        if (!CSS_NUMBER.matches(number)) return null
         return number.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     }
     val numerator = positive(parts[0]) ?: return null
@@ -346,7 +346,7 @@ internal fun cssAspectRatio(raw: String): Float? {
     return (numerator / denominator).toFloat()
 }
 
-private val ASPECT_RATIO_NUMBER = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?")
+internal val CSS_NUMBER = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?")
 
 /** CSS `mix-blend-mode`；分页阅读器只建模冻结引擎支持的六种模式。 */
 enum class CssMixBlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }
@@ -1489,7 +1489,12 @@ internal data class CssBackgroundArea(
     val bleed: CssBleed? = null,
     val following: List<CssBackgroundLayer> = emptyList(),
     val borderRadiusClip: CssClipPath? = null,
+    val zIndex: Int = 0,
+    val clipOverflow: Boolean = false,
 )
+
+internal val CssStyle.clipOverflow get() = backgroundPosition.area.clipOverflow
+internal val CssStyle.zIndex get() = backgroundPosition.area.zIndex
 
 internal val defaultBackgroundArea = CssBackgroundArea()
 internal val defaultBleed = CssBleed()

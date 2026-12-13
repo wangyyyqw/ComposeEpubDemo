@@ -97,7 +97,10 @@ class TablePartialImagePaintTest {
                     assertEquals(cell.rect, group.contentClip)
                     assertEquals(cell.paintGroupId, group.parentId)
                     assertEquals(1f, group.opacity)
-                    if (opacity < 1f) assertEquals(opacity, page.paintGroups.single { it.id == group.parentId }.opacity)
+                    val table = page.paintGroups.single { it.id == group.parentId }
+                    assertEquals(1f, table.opacity)
+                    val parent = page.paintGroups.singleOrNull { it.id == table.parentId }
+                    assertEquals(opacity, parent?.opacity ?: 1f)
                 } else assertTrue(page.images.isEmpty())
                 if (cell.rect.bottom + 3f < page.viewportHeight) {
                     assertNull(page.hitTest(Offset(original.center.x, cell.rect.bottom + 2f), cfi))

@@ -609,9 +609,11 @@ internal class CssStyleComputer(
         }
         val first = backgroundLayer(0)
         val radius = borderRadiusClip()
-        if (radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        val zIndex = computed(ZIndex, inherited.zIndex, 0)
+        val clipOverflow = computed(Overflow, inherited.clipOverflow, false)
+        if (!clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius)
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 

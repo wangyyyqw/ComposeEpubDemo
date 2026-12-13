@@ -108,7 +108,7 @@ private fun ReaderPage.flowHeight(): Float {
 /** 不把分页器用来填满视口的作者背景带当作真实流高。 */
 private fun ReaderPage.scrollGeometryExtent(): Float {
     // 内容盒按实际父链裁剪几何，绘制变换和滤镜不增加流占位；自然内容流高仍由 flowExtent 保留。
-    val groups = if (paintGroups.any { it.contentClip != null }) {
+    val groups = if (paintGroups.any { it.descendantClip != null }) {
         paintGroups.associateBy { it.id }
     } else emptyMap()
     fun bottom(rect: Rect, groupId: Int?): Float {
@@ -116,7 +116,7 @@ private fun ReaderPage.scrollGeometryExtent(): Float {
         var id = groupId
         while (id != null) {
             val group = groups[id] ?: break
-            group.contentClip?.let {
+            group.descendantClip?.let {
                 bounds = bounds.intersect(it)
                 if (bounds.isEmpty) return 0f
             }

@@ -29,6 +29,8 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
+import dev.composeepub.demo.css.clipOverflow
+import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubImageMetadata
@@ -374,7 +376,8 @@ private class ChapterFlow(
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(),
-            bleed = bleed, cover = node === cover, paper = paper,
+            bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
+            clipOverflow = style.clipOverflow,
         )
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
