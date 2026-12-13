@@ -186,6 +186,7 @@ internal class PageComposer(
         consumePublicationTop()
         val band = box.band
         val beforeRange = draft.bands[band]
+        if (box.insetBottom > 0f && box in acceptedEnds) limitPageEndMargin()
         val measured = (position - active.start).toFloat().coerceAtLeast(0f)
         val difference = box.resolveHeight(measured) - measured
         if (difference < 0f && !active.continued) {
@@ -597,7 +598,7 @@ internal class PageComposer(
     private fun verticalLayout(
         measured: MeasuredVerticalParagraph, specifiedHeight: Float?, endings: List<PreparedBox>,
     ): VerticalPageLayout {
-        val tail = endings.sumOf { it.insetBottom.toDouble() }.toFloat() + cloneBottom(endings)
+        val tail = bottomInsets(endings)
         // 零余高也先重排并切列；测量列长下限不应凭空增加流占高或提前换页。
         val available = (height - flowTop(false) - tail).coerceAtLeast(0f)
         val initial = measured.initialColumns
@@ -1559,7 +1560,17 @@ internal class PageComposer(
         return (after - before).toFloat()
     }
 
-    private fun cloneBottom(endings: List<PreparedBox>): Float = activeBands.sumOf { active ->
+    /** 末行已为祖先的下内边距和边框留位，折叠后的正外边距只能用剩余空间。 */
+    private fun limitPageEndMargin() {
+        if (pendingMargin <= 0f) return
+        val room = height - used - leading - cloneLeading - bottomInsets(acceptedEnds)
+        positiveMargin = minOf(positiveMargin, room.coerceAtLeast(0f) - negativeMargin)
+    }
+
+    private fun bottomInsets(endings: Collection<PreparedBox>): Float =
+        endings.sumOf { it.insetBottom.toDouble() }.toFloat() + cloneBottom(endings)
+
+    private fun cloneBottom(endings: Collection<PreparedBox>): Float = activeBands.sumOf { active ->
         if (active.box !in endings) active.band.container?.takeIf { it.clone }?.bottom?.toDouble() ?: 0.0 else 0.0
     }.toFloat()
 
