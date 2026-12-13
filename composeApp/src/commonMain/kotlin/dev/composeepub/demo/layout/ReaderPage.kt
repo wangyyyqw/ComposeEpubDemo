@@ -563,6 +563,19 @@ private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPag
     }
 }
 
+// 不透明底色已在组内铺好时，保持目标 alpha，避免快速混合截断字形边缘的颜色。
+// 装饰裁剪不约束文字。溢出行及半透明底色仍需在透明图层上正常叠加。
+private fun ReaderPage.hasOpaqueFloatBase(slice: ReaderTextSlice): Boolean {
+    val group = slice.paintGroupId ?: return false
+    return backgrounds.any { background ->
+        val clip = background.decorationClip ?: return@any false
+        if (background.paintGroupId != group || background.color?.alpha != 1f) return@any false
+        val area = background.rect.intersect(clip)
+        slice.top > area.top && slice.bottom < area.bottom &&
+            slice.origin.x > area.left && slice.origin.x + slice.layout.size.width < area.right
+    }
+}
+
 private fun DrawScope.drawReaderTextSlice(
     slice: ReaderTextSlice,
     page: ReaderPage,
@@ -579,7 +592,8 @@ private fun DrawScope.drawReaderTextSlice(
         it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
     }
     fun drawSlice() {
-        drawText(layout, topLeft = origin, blendMode = inkBlend)
+        val blend = if (clipToSlice && page.hasOpaqueFloatBase(slice)) BlendMode.SrcAtop else inkBlend
+        drawText(layout, topLeft = origin, blendMode = blend)
         paint?.underlines?.get(slice.layout)?.forEach {
             val rect = it.rect.translate(origin)
             if ((!clipToSlice && !clipBandOnly) || (rect.top < slice.bottom && rect.bottom > slice.top)) {

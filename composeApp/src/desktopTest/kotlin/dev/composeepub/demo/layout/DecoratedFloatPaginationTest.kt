@@ -3,10 +3,14 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
@@ -130,6 +134,27 @@ class DecoratedFloatPaginationTest {
         val frozen = mapOf(18 to 0xFFFFFFFF, 19 to 0xFFF8F7F7, 20 to 0xFF797979,
             25 to 0xFF92817E, 26 to 0xFFF49D90, 91 to 0xFFAD9E9B, 92 to 0xFFFFFFFF)
         for ((row, color) in frozen) assertEquals(color.toInt(), image.getRGB(60, row), "第 $row 行")
+    }
+
+    @Test
+    fun `透明度组内的彩色字形在实底与半透明底上分别合成一次`() {
+        for (opaque in listOf(true, false)) {
+            val css = if (opaque) "#ef6a55" else "rgba(239,106,85,.5)"
+            val page = render("<div class='f'>Alpha</div>",
+                ".f{float:left;width:100px;height:40px;padding:6px;background:$css;color:#245687;opacity:.65}").pages.single()
+            val slice = page.textSlices.single()
+            val base = page.backgrounds.single()
+            val expected = paint(page, 3) {
+                drawContext.canvas.saveLayer(base.rect, Paint().apply { alpha = .65f })
+                drawReaderSolidRect(base.rect, checkNotNull(base.color), BlendMode.SrcOver)
+                drawText(slice.layout, topLeft = slice.origin + Offset(0f, slice.paintShiftY),
+                    blendMode = if (opaque) BlendMode.SrcAtop else BlendMode.SrcOver)
+                drawContext.canvas.restore()
+            }
+            val actual = paint(page, 3)
+            fun pixels(image: BufferedImage) = image.getRGB(0, 0, 300, 120, null, 0, 300)
+            assertTrue(pixels(expected).contentEquals(pixels(actual)), css)
+        }
     }
 
     @Test
@@ -382,12 +407,14 @@ class DecoratedFloatPaginationTest {
         assertEquals(text.length, offset)
     }
 
-    private fun paint(page: ReaderPage, dpr: Int = 1): BufferedImage =
+    private fun paint(
+        page: ReaderPage, dpr: Int = 1, draw: DrawScope.() -> Unit = { drawReaderPage(page) },
+    ): BufferedImage =
         Surface.makeRasterN32Premul(page.viewportWidth * dpr, page.viewportHeight * dpr).use { surface ->
             CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(page.viewportWidth * dpr.toFloat(), page.viewportHeight * dpr.toFloat())) {
                 drawRect(Color.White)
-                scale(dpr.toFloat(), pivot = Offset.Zero) { drawReaderPage(page) }
+                scale(dpr.toFloat(), pivot = Offset.Zero, block = draw)
             }
             surface.makeImageSnapshot().use { image ->
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { data ->
