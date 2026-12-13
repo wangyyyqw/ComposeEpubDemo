@@ -103,6 +103,7 @@ class EpubPageView internal constructor(private val session: EpubSession, privat
     private val current: Boolean get() = session.isActive && session.currentPage === page
     val width: Int get() = page.viewportWidth
     val height: Int get() = page.viewportHeight
+    val data: EpubPageData by lazy { EpubPageData(page) }
     val sourceText: String get() = page.sourceText
     val firstCfi: String? get() = page.firstCfi
     val endCfi: String? get() = page.endCfi

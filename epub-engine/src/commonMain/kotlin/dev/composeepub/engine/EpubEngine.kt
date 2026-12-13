@@ -25,6 +25,13 @@ class EpubEngine(
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
+    /** 返回使用指定宿主字体集的新引擎。空列表恢复平台默认，原引擎和已打开的会话不变。 */
+    fun withFonts(fonts: List<EpubFont>): EpubEngine {
+        val supply = fonts.takeIf { it.isNotEmpty() }?.asFontSupply()
+        return EpubEngine(this.fonts.withApplicationFonts(supply), imageCache, decodeImage,
+            sampleImage, planImageDecode, sampleFullPage)
+    }
+
     /**
      * 在调用者的协程上下文中使用一本书。请在同一界面线程访问会话。
      * 返回、异常或取消都会终止分页任务并释放资源。不要将会话带出 [read]。

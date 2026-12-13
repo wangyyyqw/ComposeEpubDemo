@@ -2911,6 +2911,52 @@ public final class dev/composeepub/engine/DesktopEpubEngineKt {
 	public static final fun desktopEpubEngine (Lokio/Path;)Ldev/composeepub/engine/EpubEngine;
 }
 
+public final class dev/composeepub/engine/EpubBackground {
+	public static final field $stable I
+	public final fun getColor-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
+	public final fun getHasGradient ()Z
+	public final fun getHasImage ()Z
+	public final fun getPaintOrder ()I
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getTableCell ()Z
+}
+
+public final class dev/composeepub/engine/EpubBorder {
+	public static final field $stable I
+	public final fun getBottom ()Ldev/composeepub/engine/EpubBorderSide;
+	public final fun getEnds ()Z
+	public final fun getLeft ()Ldev/composeepub/engine/EpubBorderSide;
+	public final fun getPaintOrder ()I
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getRight ()Ldev/composeepub/engine/EpubBorderSide;
+	public final fun getStarts ()Z
+	public final fun getTableCell ()Z
+	public final fun getTop ()Ldev/composeepub/engine/EpubBorderSide;
+}
+
+public final class dev/composeepub/engine/EpubBorderSide {
+	public static final field $stable I
+	public final fun getColor-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
+	public final fun getStyle ()Ldev/composeepub/engine/EpubBorderStyle;
+	public final fun getWidth ()F
+}
+
+public final class dev/composeepub/engine/EpubBorderStyle : java/lang/Enum {
+	public static final field Dashed Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Dotted Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Double Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Groove Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Hidden Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Inset Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field None Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Outset Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Ridge Ldev/composeepub/engine/EpubBorderStyle;
+	public static final field Solid Ldev/composeepub/engine/EpubBorderStyle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubBorderStyle;
+	public static fun values ()[Ldev/composeepub/engine/EpubBorderStyle;
+}
+
 public final class dev/composeepub/engine/EpubChapterInfo {
 	public static final field $stable I
 	public final fun getIndex ()I
@@ -2950,6 +2996,16 @@ public final class dev/composeepub/engine/EpubEngine {
 	public synthetic fun <init> (Ldev/composeepub/demo/ui/ReaderFontPlatform;Lokio/Path;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun withBook (Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun withBook$default (Ldev/composeepub/engine/EpubEngine;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun withFonts (Ljava/util/List;)Ldev/composeepub/engine/EpubEngine;
+}
+
+public final class dev/composeepub/engine/EpubFont {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;IZLkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;IZLkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getFamily ()Ljava/lang/String;
+	public final fun getItalic ()Z
+	public final fun getWeight ()I
 }
 
 public final class dev/composeepub/engine/EpubFootnoteImage {
@@ -2966,6 +3022,37 @@ public final class dev/composeepub/engine/EpubFootnotePopup {
 	public final fun getStyledText ()Landroidx/compose/ui/text/AnnotatedString;
 	public final fun getText ()Ljava/lang/String;
 	public final fun isEndnote ()Z
+}
+
+public final class dev/composeepub/engine/EpubInlineBox {
+	public static final field $stable I
+	public final fun getAnchorOffset ()I
+	public final fun getCfi ()Ljava/lang/String;
+	public final fun getHasContent ()Z
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
+public final class dev/composeepub/engine/EpubLine {
+	public static final field $stable I
+	public final fun getBaseFontFamilies ()Ljava/util/List;
+	public final fun getBaseline ()F
+	public final fun getEndCfi ()Ljava/lang/String;
+	public final fun getEndOffset ()I
+	public final fun getFirstCfi ()Ljava/lang/String;
+	public final fun getFirstOffset ()I
+	public final fun getHardBreak ()Z
+	public final fun getLayoutEnd ()I
+	public final fun getLayoutOrigin-F1C5BW0 ()J
+	public final fun getLayoutStart ()I
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getSourceMarkers ()Ljava/util/List;
+	public final fun getSourceRuns ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTextLayout ()Landroidx/compose/ui/text/TextLayoutResult;
+	public final fun getVerticalGlyphs ()Ljava/util/List;
+	public final fun getVerticalRubies ()Ljava/util/List;
+	public final fun getWritingMode ()Ldev/composeepub/engine/EpubWritingMode;
 }
 
 public final class dev/composeepub/engine/EpubLinkResult : java/lang/Enum {
@@ -3026,6 +3113,15 @@ public final class dev/composeepub/engine/EpubLocationKt {
 	public static synthetic fun readWithLocation$default (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubResumeRequest;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class dev/composeepub/engine/EpubMarkerKind : java/lang/Enum {
+	public static final field HardBreak Ldev/composeepub/engine/EpubMarkerKind;
+	public static final field Image Ldev/composeepub/engine/EpubMarkerKind;
+	public static final field InlineBox Ldev/composeepub/engine/EpubMarkerKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubMarkerKind;
+	public static fun values ()[Ldev/composeepub/engine/EpubMarkerKind;
+}
+
 public final class dev/composeepub/engine/EpubMatch {
 	public static final field $stable I
 	public final fun getChapterIndex ()I
@@ -3057,9 +3153,56 @@ public final class dev/composeepub/engine/EpubMetadataKt {
 	public static synthetic fun readEpubMetadata$default (Lokio/Path;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class dev/composeepub/engine/EpubPageData {
+	public static final field $stable I
+	public final fun getAuthorBackground-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
+	public final fun getBackgrounds ()Ljava/util/List;
+	public final fun getBorders ()Ljava/util/List;
+	public final fun getChapterIndex ()I
+	public final fun getChapterPath ()Ljava/lang/String;
+	public final fun getEndCfi ()Ljava/lang/String;
+	public final fun getEndOffset ()I
+	public final fun getFirstCfi ()Ljava/lang/String;
+	public final fun getFirstOffset ()I
+	public final fun getHeight ()I
+	public final fun getImages ()Ljava/util/List;
+	public final fun getInlineBoxes ()Ljava/util/List;
+	public final fun getLines ()Ljava/util/List;
+	public final fun getRubies ()Ljava/util/List;
+	public final fun getSourceText ()Ljava/lang/String;
+	public final fun getTableCells ()Ljava/util/List;
+	public final fun getTableLines ()Ljava/util/List;
+	public final fun getTextSlices ()Ljava/util/List;
+	public final fun getWidth ()I
+	public final fun preparePaint (Ldev/composeepub/engine/EpubPalette;)Ldev/composeepub/engine/EpubPagePaint;
+}
+
+public final class dev/composeepub/engine/EpubPageImage {
+	public static final field $stable I
+	public final fun getAnchorOffset ()I
+	public final fun getBitmap ()Landroidx/compose/ui/graphics/ImageBitmap;
+	public final fun getCfi ()Ljava/lang/String;
+	public final fun getContentRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getDrawMissingPlaceholder ()Z
+	public final fun getFullPage ()Z
+	public final fun getInline ()Z
+	public final fun getPaintOrder ()I
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getResourcePath ()Ljava/lang/String;
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
 public final class dev/composeepub/engine/EpubPageKt {
 	public static final fun drawEpubPage (Landroidx/compose/ui/graphics/drawscope/DrawScope;Ldev/composeepub/demo/layout/ReaderPage;)V
 	public static final fun jumpToCfi (Ldev/composeepub/demo/ui/ReaderSession;Ljava/lang/String;)V
+}
+
+public final class dev/composeepub/engine/EpubPagePaint {
+	public static final field $stable I
+	public final fun draw-d-4ec7I (Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;)V
+	public static synthetic fun draw-d-4ec7I$default (Ldev/composeepub/engine/EpubPagePaint;Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;ILjava/lang/Object;)V
+	public final fun getPalette ()Ldev/composeepub/engine/EpubPalette;
+	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;
 }
 
 public final class dev/composeepub/engine/EpubPageView {
@@ -3068,6 +3211,7 @@ public final class dev/composeepub/engine/EpubPageView {
 	public final fun boundsForRange (Ldev/composeepub/engine/EpubSourceRange;)Ljava/util/List;
 	public final fun cfiAt-k-4lQ0M (J)Ljava/lang/String;
 	public final fun draw (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
+	public final fun getData ()Ldev/composeepub/engine/EpubPageData;
 	public final fun getEndCfi ()Ljava/lang/String;
 	public final fun getFirstCfi ()Ljava/lang/String;
 	public final fun getHeight ()I
@@ -3075,6 +3219,23 @@ public final class dev/composeepub/engine/EpubPageView {
 	public final fun getWidth ()I
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubPalette {
+	public static final field $stable I
+	public synthetic fun <init> (JJZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-0d7_KjU ()J
+	public final fun component2-0d7_KjU ()J
+	public final fun component3 ()Z
+	public final fun copy-jxsXWHM (JJZ)Ldev/composeepub/engine/EpubPalette;
+	public static synthetic fun copy-jxsXWHM$default (Ldev/composeepub/engine/EpubPalette;JJZILjava/lang/Object;)Ldev/composeepub/engine/EpubPalette;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackground-0d7_KjU ()J
+	public final fun getInkMode ()Z
+	public final fun getText-0d7_KjU ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/composeepub/engine/EpubReadingKt {
@@ -3130,6 +3291,15 @@ public final class dev/composeepub/engine/EpubResumeRequest {
 	public final fun getInitialLocation ()Ldev/composeepub/engine/EpubLocation;
 }
 
+public final class dev/composeepub/engine/EpubRuby {
+	public static final field $stable I
+	public final fun getBaseEnd ()I
+	public final fun getBaseStart ()I
+	public final fun getLayout ()Landroidx/compose/ui/text/TextLayoutResult;
+	public final fun getLineIndex ()I
+	public final fun getOrigin-F1C5BW0 ()J
+}
+
 public final class dev/composeepub/engine/EpubScrollRestore {
 	public static final field $stable I
 	public final fun acknowledge (Ldev/composeepub/engine/EpubScrollSlice;F)Z
@@ -3145,6 +3315,7 @@ public final class dev/composeepub/engine/EpubScrollSlice {
 	public final fun cfiAt-k-4lQ0M (J)Ljava/lang/String;
 	public final fun draw (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
 	public final fun getChapterIndex ()I
+	public final fun getData ()Ldev/composeepub/engine/EpubPageData;
 	public final fun getExtent ()F
 	public final fun getPageIndex ()I
 	public final fun getSourceText ()Ljava/lang/String;
@@ -3171,12 +3342,31 @@ public final class dev/composeepub/engine/EpubSearchUpdate {
 	public final fun getTotal ()I
 }
 
+public final class dev/composeepub/engine/EpubSourceAlias {
+	public static final field $stable I
+	public final fun getLayoutOffset ()I
+	public final fun getNodeEnd ()I
+	public final fun getNodeStart ()I
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
 public final class dev/composeepub/engine/EpubSourceHit {
 	public static final field $stable I
 	public final fun getCfi ()Ljava/lang/String;
 	public final fun getNodeOffset ()Ljava/lang/Integer;
 	public final fun getOffset ()I
 	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
+public final class dev/composeepub/engine/EpubSourceMarker {
+	public static final field $stable I
+	public final fun getEndOffset ()I
+	public final fun getFirstOffset ()I
+	public final fun getKind ()Ldev/composeepub/engine/EpubMarkerKind;
+	public final fun getLayoutOffset ()I
+	public final fun getNodeEnd ()Ljava/lang/Integer;
+	public final fun getNodeStart ()Ljava/lang/Integer;
 	public final fun getSourcePath ()Ljava/util/List;
 }
 
@@ -3187,6 +3377,27 @@ public final class dev/composeepub/engine/EpubSourceRange {
 	public final fun getStartCfi ()Ljava/lang/String;
 }
 
+public final class dev/composeepub/engine/EpubSourceRun {
+	public static final field $stable I
+	public final fun getAliases ()Ljava/util/List;
+	public final fun getEndOffset ()I
+	public final fun getFirstOffset ()I
+	public final fun getLayoutEnd ()I
+	public final fun getLayoutStart ()I
+	public final fun getNodeEnd ()I
+	public final fun getNodeStart ()I
+	public final fun getSourcePath ()Ljava/util/List;
+	public final fun sourceOffset (IZ)Ljava/lang/Integer;
+	public static synthetic fun sourceOffset$default (Ldev/composeepub/engine/EpubSourceRun;IZILjava/lang/Object;)Ljava/lang/Integer;
+}
+
+public final class dev/composeepub/engine/EpubTableCell {
+	public static final field $stable I
+	public final fun getOrder ()I
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
 public final class dev/composeepub/engine/EpubTextSearch {
 	public static final field $stable I
 	public final fun clearHighlight ()V
@@ -3194,6 +3405,16 @@ public final class dev/composeepub/engine/EpubTextSearch {
 	public final fun goTo (Ldev/composeepub/engine/EpubMatch;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun scan (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun scan$default (Ldev/composeepub/engine/EpubTextSearch;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubTextSlice {
+	public static final field $stable I
+	public final fun getBottom ()F
+	public final fun getLayout ()Landroidx/compose/ui/text/TextLayoutResult;
+	public final fun getOrigin-F1C5BW0 ()J
+	public final fun getPaintOrder ()I
+	public final fun getPaintShiftY ()F
+	public final fun getTop ()F
 }
 
 public final class dev/composeepub/engine/EpubTextStyle {
@@ -3206,5 +3427,34 @@ public final class dev/composeepub/engine/EpubTextStyle {
 	public final fun getJustifyUnspecifiedProse ()Z
 	public final fun getLineHeightMultiplier ()Ljava/lang/Float;
 	public final fun getParagraphSpacing ()Ljava/lang/Float;
+}
+
+public final class dev/composeepub/engine/EpubVerticalGlyph {
+	public static final field $stable I
+	public final fun getCombined ()Z
+	public final fun getDecoration ()Landroidx/compose/ui/text/style/TextDecoration;
+	public final fun getLayout ()Landroidx/compose/ui/text/TextLayoutResult;
+	public final fun getLayoutEnd ()I
+	public final fun getLayoutStart ()I
+	public final fun getOrigin-F1C5BW0 ()J
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getRotationDegrees ()F
+	public final fun getScale ()F
+}
+
+public final class dev/composeepub/engine/EpubVerticalRuby {
+	public static final field $stable I
+	public final fun getBaseEnd ()I
+	public final fun getBaseStart ()I
+	public final fun getGlyphs ()Ljava/util/List;
+}
+
+public final class dev/composeepub/engine/EpubWritingMode : java/lang/Enum {
+	public static final field HorizontalTb Ldev/composeepub/engine/EpubWritingMode;
+	public static final field VerticalLr Ldev/composeepub/engine/EpubWritingMode;
+	public static final field VerticalRl Ldev/composeepub/engine/EpubWritingMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubWritingMode;
+	public static fun values ()[Ldev/composeepub/engine/EpubWritingMode;
 }
 

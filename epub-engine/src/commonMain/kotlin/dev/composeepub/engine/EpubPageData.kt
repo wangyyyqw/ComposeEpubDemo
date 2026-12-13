@@ -1,0 +1,142 @@
+package dev.composeepub.engine
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextLayoutResult
+import dev.composeepub.demo.css.CssBorderSide
+import dev.composeepub.demo.layout.ReaderBackground
+import dev.composeepub.demo.layout.ReaderBorder
+import dev.composeepub.demo.layout.ReaderImage
+import dev.composeepub.demo.layout.ReaderInlineBox
+import dev.composeepub.demo.layout.ReaderPagePaint
+import dev.composeepub.demo.layout.ReaderPaintPalette
+import dev.composeepub.demo.layout.ReaderRuby
+import dev.composeepub.demo.layout.ReaderTableCell
+import dev.composeepub.demo.layout.ReaderTextSlice
+import dev.composeepub.demo.layout.prepareReaderPagePaint
+import dev.composeepub.demo.position.positionLines
+import dev.composeepub.demo.ui.drawPaperPage
+
+/** 当前排版的只读绘制数据，随页面使用。表格来源行只用于定位，文字绘制带已包含表格。 */
+class EpubPageData internal constructor(private val page: EpubPage) {
+    val chapterIndex: Int get() = page.spineIndex
+    val chapterPath: String get() = page.chapterPath
+    val width: Int get() = page.viewportWidth
+    val height: Int get() = page.viewportHeight
+    val firstOffset: Int get() = page.firstOffset
+    val endOffset: Int get() = page.endOffset
+    val sourceText: String get() = page.sourceText
+    val firstCfi: String? get() = page.firstCfi
+    val endCfi: String? get() = page.endCfi
+    val lines: List<EpubLine> by lazy { page.lines.map(::EpubLine) }
+    /** 与命中共用来源，包含续格和重复表头在当前页的可见部分。 */
+    val tableLines: List<EpubLine> by lazy { page.positionLines().drop(page.lines.size).map(::EpubLine) }
+    val tableCells: List<EpubTableCell> by lazy { page.tableFlowLines.flatMap { it.cells }.map(::EpubTableCell) }
+    val images: List<EpubPageImage> by lazy { page.images.map(::EpubPageImage) }
+    val inlineBoxes: List<EpubInlineBox> by lazy { page.inlineBoxes.map(::EpubInlineBox) }
+    val textSlices: List<EpubTextSlice> by lazy { page.textSlices.map(::EpubTextSlice) }
+    val rubies: List<EpubRuby> by lazy { page.rubies.map(::EpubRuby) }
+    val authorBackground: Color? get() = page.authorPageBackground
+    val backgrounds: List<EpubBackground> by lazy { page.backgrounds.map(::EpubBackground) }
+    val borders: List<EpubBorder> by lazy { page.borders.map(::EpubBorder) }
+
+    /** 仅配色变化时复用原有分页，页面或配色改变时重新准备。 */
+    fun preparePaint(palette: EpubPalette): EpubPagePaint {
+        val colors = ReaderPaintPalette(palette.background, palette.text, palette.inkMode)
+        return EpubPagePaint(page, palette, prepareReaderPagePaint(page, colors))
+    }
+}
+
+data class EpubPalette(val background: Color, val text: Color, val inkMode: Boolean = false)
+
+/** 配色结果与生成它的页面绑定。请勿在关书后保留排版、图片或绘制对象。 */
+class EpubPagePaint internal constructor(
+    private val page: EpubPage,
+    val palette: EpubPalette,
+    private val paint: ReaderPagePaint,
+) {
+    fun layoutFor(original: TextLayoutResult): TextLayoutResult = paint.layoutFor(original)
+
+    /** 沿用阅读组件整纸绘制。inset 使用画布物理像素，高亮使用正文局部 CSS 像素。 */
+    fun draw(scope: DrawScope, inset: Offset = Offset.Zero, highlights: List<Rect> = emptyList()) =
+        scope.drawPaperPage(page, 0f, inset, paint, highlights)
+}
+
+class EpubTableCell internal constructor(cell: ReaderTableCell) {
+    val sourcePath: List<Int> = cell.sourcePath.toList()
+    val rect: Rect = cell.rect
+    val order: Int = cell.order
+}
+
+/** 位图由引擎持有，缺图时为空。整页出血时最终绘制范围还取决于纸张尺寸。 */
+class EpubPageImage internal constructor(image: ReaderImage) {
+    val anchorOffset: Int = image.anchorOffset
+    val sourcePath: List<Int>? = image.domPath?.toList()
+    val cfi: String? = image.cfi
+    val resourcePath: String? = image.resourcePath
+    val rect: Rect = image.rect
+    val contentRect: Rect = image.contentRect
+    val bitmap: ImageBitmap? = image.bitmap
+    val inline: Boolean = image.isInline
+    val fullPage: Boolean = image.fullPagePaint != null
+    val drawMissingPlaceholder: Boolean = image.drawMissingPlaceholder
+    val paintOrder: Int = image.paintOrder
+}
+
+class EpubInlineBox internal constructor(box: ReaderInlineBox) {
+    val anchorOffset: Int = box.anchorOffset
+    val sourcePath: List<Int>? = box.domPath?.toList()
+    val cfi: String? = box.cfi
+    val rect: Rect = box.rect
+    val hasContent: Boolean = box.hasContent
+}
+
+/** 文字绘制带。栅格微调不改变命中原点。 */
+class EpubTextSlice internal constructor(slice: ReaderTextSlice) {
+    val layout: TextLayoutResult = slice.layout
+    val origin: Offset = slice.origin
+    val top: Float = slice.top
+    val bottom: Float = slice.bottom
+    val paintShiftY: Float = slice.paintShiftY
+    val paintOrder: Int = slice.paintOrder
+}
+
+class EpubRuby internal constructor(ruby: ReaderRuby) {
+    val layout: TextLayoutResult = ruby.layout
+    val origin: Offset = ruby.origin
+    val baseStart: Int = ruby.baseStart
+    val baseEnd: Int = ruby.baseEnd
+    val lineIndex: Int = ruby.lineIndex
+}
+
+class EpubBackground internal constructor(background: ReaderBackground) {
+    val rect: Rect = background.rect
+    val color: Color? = background.color
+    val hasGradient: Boolean = background.gradient != null
+    val hasImage: Boolean = background.image != null
+    val tableCell: Boolean = background.tableCell
+    val paintOrder: Int = background.paintOrder
+}
+
+enum class EpubBorderStyle { None, Hidden, Solid, Double, Dotted, Dashed, Groove, Ridge, Inset, Outset }
+
+class EpubBorderSide internal constructor(side: CssBorderSide) {
+    val width: Float = side.effectiveWidth
+    val style: EpubBorderStyle = EpubBorderStyle.valueOf(side.style.name)
+    val color: Color? = side.color?.let { Color(it.toInt()) }
+}
+
+class EpubBorder internal constructor(border: ReaderBorder) {
+    val top: EpubBorderSide = EpubBorderSide(border.sides.top)
+    val right: EpubBorderSide = EpubBorderSide(border.sides.right)
+    val bottom: EpubBorderSide = EpubBorderSide(border.sides.bottom)
+    val left: EpubBorderSide = EpubBorderSide(border.sides.left)
+    val rect: Rect = border.rect
+    val starts: Boolean = border.starts
+    val ends: Boolean = border.ends
+    val tableCell: Boolean = border.tableCell
+    val paintOrder: Int = border.paintOrder
+}

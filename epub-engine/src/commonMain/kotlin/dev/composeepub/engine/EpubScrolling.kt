@@ -43,6 +43,7 @@ class EpubScrollSlice internal constructor(private val session: EpubSession, pri
     val chapterIndex: Int get() = page.chapterIndex
     val pageIndex: Int get() = page.pageIndex
     val extent: Float get() = page.segment.extent
+    val data: EpubPageData by lazy { EpubPageData(page.segment.content) }
     val sourceText: String get() = page.segment.content.sourceText
     private val current: Boolean get() = session.isActive && session.navigationVersion == version &&
         session.sourcePageForScroll(page) != null

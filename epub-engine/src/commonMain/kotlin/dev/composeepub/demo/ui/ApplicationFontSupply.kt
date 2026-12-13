@@ -26,15 +26,30 @@ internal data class ApplicationFontAsset(
 }
 
 /** 供应清单固定到内容身份；实际字体仍按章节请求读取，并进入同一 lease。 */
-internal class ApplicationFontSupply(assets: List<ApplicationFontAsset>, private val readResource: (String) -> ByteArray?) {
-    private val assets = assets.associateBy(ApplicationFontAsset::path)
-    val faces = assets.filter { it.family != "-" }.map(ApplicationFontAsset::face)
+internal class ApplicationFontSupply private constructor(
+    private val assets: Map<String, ApplicationFontAsset>?,
+    val faces: List<CssFontFace>,
+    private val readResource: (String) -> ByteArray?,
+) {
+    constructor(assets: List<ApplicationFontAsset>, readResource: (String) -> ByteArray?) : this(
+        assets.associateBy(ApplicationFontAsset::path),
+        assets.filter { it.family != "-" }.map(ApplicationFontAsset::face),
+        readResource,
+    ) {
+        require(checkNotNull(this.assets).size == assets.size) { "应用字体来源路径重复" }
+    }
 
-    init { require(this.assets.size == assets.size) { "应用字体来源路径重复" } }
+    // 宿主按声明名称匹配，避免自定义字族被内置别名抢先改写。
+    val hostFamilies = if (assets == null) faces.mapTo(hashSetOf()) { it.family.lowercase() } else emptySet()
+
+    companion object {
+        fun host(faces: List<CssFontFace>, read: (String) -> ByteArray?) = ApplicationFontSupply(null, faces, read)
+    }
 
     fun readFont(path: String): FontResourceData? {
-        val asset = assets[path] ?: return null
         return try {
+            if (assets == null) return readResource(path)?.let { FontResourceData(it) }?.takeIf { it.mediaType != null }
+            val asset = assets[path] ?: return null
             readResource(path)?.let(asset::verify)?.takeIf { it.mediaType != null }
         } catch (error: CancellationException) {
             throw error

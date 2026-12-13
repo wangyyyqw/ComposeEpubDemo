@@ -35,6 +35,11 @@ class ReaderFontPlatform internal constructor(
 ) {
     internal var fontRunClusters: ((String) -> List<Int>)? = null
 
+    internal fun withApplicationFonts(supply: ApplicationFontSupply?) =
+        ReaderFontPlatform(createResolver, buildChain, supply, systemFont, createFont).also {
+            it.fontRunClusters = fontRunClusters
+        }
+
     internal fun bookFonts(resolver: Lazy<FontFamily.Resolver>) = BookFonts(applicationFonts, buildChain, systemFont) { load(it, resolver.value) }
         .also { it.fontRunClusters = fontRunClusters }
 
@@ -177,6 +182,7 @@ internal class BookFonts(
 ) {
     constructor(chain: BookFontChainBuilder?, load: (BookFontRequest) -> LoadedBookFont?) : this(null, chain, null, load)
 
+    private val hostFamilies = applicationFonts?.hostFamilies.orEmpty()
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
     private val legacySources = mutableSetOf<FontSourceKey>()
     private var closed = false
@@ -290,7 +296,7 @@ internal class BookFonts(
             if (keys !in resolved) {
                 val primary = keys.firstOrNull()?.takeIf { it in faces }?.let { fonts(RequestedFontFamily(it, FontSourceDomain.Book, null)) }
                 val localPrimary = "builtin_hei".takeIf { primary?.isNotEmpty() == true && primary.all { it is LocalBookFont && it.selection.alias == "builtin_hei" } }
-                val plan = applicationFonts?.let { FrozenFontRequest(names, faces.keys, localPrimary) }
+                val plan = applicationFonts?.takeIf { hostFamilies.isEmpty() }?.let { FrozenFontRequest(names, faces.keys, localPrimary) }
                 val candidates = requestedFamilies(names, plan?.sequence ?: keys, faces.keys)
                 val visited = mutableMapOf<RequestedFontFamily, Boolean>()
                 var limitation: String? = null
@@ -309,9 +315,10 @@ internal class BookFonts(
 
     private fun requestedFamilies(names: List<String>, sequence: List<String>, bookFamilies: Set<String>) =
         sequence.mapIndexed { index, name ->
+            val key = name.lowercase()
             val book = applicationFonts == null || (index < names.size && names[index].lowercase() in bookFamilies)
-            RequestedFontFamily(name.lowercase(), if (book) FontSourceDomain.Book else FontSourceDomain.Application,
-                if (book && name.lowercase() in bookFamilies) null else name.lowercase().genericFamily(),
+            RequestedFontFamily(key, if (book) FontSourceDomain.Book else FontSourceDomain.Application,
+                if (key in hostFamilies || book && key in bookFamilies) null else key.genericFamily(),
                 applicationFonts != null && index >= names.size)
         }
 
@@ -369,6 +376,7 @@ internal class BookFonts(
             val native = names.map { (selected[it] as? LocalBookFont)?.selection?.alias ?: it }
             val registered = selected.filterValues { it != null && it !is LocalBookFont && it !is UnloadedBookFont }
                 .keys.mapTo(hashSetOf(), String::lowercase)
+            registered.addAll(hostFamilies)
             return FrozenFontRequest(native, registered).sequence.mapIndexed { index, name ->
                 val declared = names.getOrNull(index)?.let(selected::get)
                 val actual = when (declared) {
@@ -445,6 +453,7 @@ internal class BookFonts(
             val nativeNames = names.map { name -> (selected[name] as? LocalBookFont)?.selection?.alias ?: name }
             val registered = bookFaces.filterValues { it.isNotEmpty() }.keys
                 .filter { selected[it] !is LocalBookFont }.mapTo(hashSetOf(), String::lowercase)
+            registered.addAll(hostFamilies)
             val requested = FrozenFontRequest(nativeNames, registered).sequence
             val actual = mutableListOf<Font>()
             val loaded = mutableListOf<String>()

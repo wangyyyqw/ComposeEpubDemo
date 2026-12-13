@@ -6,7 +6,7 @@
 
 - **自建界面已可用。** 桌面独立工程仅应用 Kotlin Multiplatform 插件，在编译期只声明引擎和测试库，运行时提供本机 Skia 支持。已实际读取书籍、生成页面、绘制到位图并从文字命中取得 CFI。排版、绘制仍使用 Compose UI，宿主需要提供运行时。
 - **可选组件已可用。** 仅声明 `epub-compose` 即可取得引擎。组件处理视图与手势。文件授权、书架、内容版本、书签及持久化由宿主管理。
-- **公开接口仍处于快照阶段。** 分页、目录、搜索、样式、滚动、完整位置、原文区间和翻页控制器都有主包实际类型，完整会话的部分签名仍通过 Kotlin 类型别名引用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
+- **公开接口仍处于快照阶段。** 分页、目录、搜索、样式、滚动、完整位置、原文区间、翻页控制器、行框、绘制数据和宿主字体都有主包实际类型，完整会话的部分签名仍通过 Kotlin 类型别名引用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
 
 ## 能力与边界
 
@@ -17,7 +17,9 @@
 | 书架扫描 | [readEpubMetadata](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
 | 会话与资源 | [EpubEngine.withBook](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubEngine.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
 | 字体、样式、分页 | [EpubTextStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt)、`layoutWithStyle`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
-| 绘制与命中 | [drawEpubPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPage.kt)、`hitTestCurrentPage` | 已验证正文位图产生非透明像素，同页文字可映射回 CFI。宿主负责纸面、画布变换和事件坐标换算。原书页绘制不含阅读器菜单与弹窗。 |
+| 宿主字体 | [EpubFont](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubFont.kt)、`engine.withFonts` | 静态字重与斜体可分别注册。按需读取，空值或无效数据走回退。更换字体集会得到新引擎，原会话不变。已有内置资产仍核验清单。 |
+| 行框与来源 | [EpubLine](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLine.kt)、`page.data.lines`、`slice.data.tableLines` | 分清章节、段落和 DOM 节点内的 UTF-16 偏移。表格来源含续格、重复表头。竖排字形和注音分别保留基文与注音坐标。 |
+| 绘制与命中 | [EpubPageData](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt)、`preparePaint`、`hitTest` | 透明预览使用原来的 `draw`。配色对象提供正式整纸绘制，复用作者背景和整页图处理。图片、表格、背景、边框与文字绘制带可供宿主检查。 |
 | 目录与位置 | [EpubContents](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubContents.kt)、`goToContents`、`activeContentsPath` | 书架和会话均可读取。章节下标从 0 开始。分组无跳转目标，子项保留原文路径和锚点。已验证跨章跳转和目录活动路径。 |
 | 连续滚动 | [EpubScrolling](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt)、`updates`、`pendingRestore` | 首次交付可能只有一页。收集增量窗口，程序回位后确认实际位置，用户滚动时暂存并在停止时提交。重排或导航后旧切片的命中和位置更新失效。 |
 | 完整位置 | [EpubLocation](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLocation.kt)、`EpubResumeRequest`、`readWithLocation`、`rememberEpubReaderStateWithLocation` | 分书保存已确认位置。版本匹配且目标页含该 CFI 时使用页号，滚动偏移还需匹配布局指纹。长章尚未完成分页时指纹可为空。 |
@@ -41,13 +43,16 @@
 
 ### 接口选择与迁移
 
-原类型和原函数继续保留，直接移动历史类会改变旧宿主引用的二进制名称。旧 `ReaderSession` 通过 `reading` 属性提供已打开的主包会话。六份 Kotlin ABI 差异只增加声明，新接口的参数、返回值和泛型均未新增 `dev.composeepub.demo.*` 类型。旧类作为声明所属者仍出现在 KLIB 签名注释中。这项核对针对 Kotlin 公开声明，不涵盖 JVM 上可反射访问的内部成员。
+原类型和原函数继续保留，直接移动历史类会改变旧宿主引用的二进制名称。旧 `ReaderSession` 通过 `reading` 属性提供已打开的主包会话。六份 Kotlin ABI 中只有引擎的三份新增声明，新接口的参数、返回值和泛型均未新增 `dev.composeepub.demo.*` 类型。旧类作为声明所属者仍出现在 KLIB 签名注释中。这项核对针对 Kotlin 公开声明，不涵盖 JVM 上可反射访问的内部成员。
 
 | 原接口 | 新接入方式 | 取舍 |
 | --- | --- | --- |
 | `EpubPosition`、`EpubPageHint` | `EpubLocation`、`EpubLocationHint`、`EpubResumeRequest(file, saved, contentRevision)` | 各字段及单位保持一致。旧宿主可直接使用 `session.reading.currentLocation`。只存 CFI 时仍可使用 `EpubReadingRequest`。 |
 | `withBook` | `read(request)` | 分页可调用 `layout`、`turnPage`、`goToCfi` 和 `goToChapter`。会话的 `contents`、`search` 和 `scrolling` 可直接用于自建界面。 |
-| `drawEpubPage` 和会话命中 | `page.draw(scope)`、`page.cfiAt(point)`、`page.openLinkAt(point)` | 旧页不再把点击转发到新页。查看底层行框仍需完整页面模型。 |
+| `drawEpubPage` 和会话命中 | `page.draw(scope)`、`page.cfiAt(point)`、`page.openLinkAt(point)` | 旧页不再把点击转发到新页。读取数据时使用当前页或有效切片。 |
+| `ReaderLine`、`ReaderSourceRun` | `page.data.lines`、`tableLines`、`EpubSourceRun.sourceOffset` | 测量边界按段落计，返回章内原文偏移。持久化仍用 CFI。 |
+| `ReaderPagePaint`、`drawPaperPage` | `data.preparePaint(EpubPalette(...))`、`paint.draw(scope, inset, highlights)` | 整纸绘制负责缩放，正文原点以物理像素计，高亮为正文 CSS 像素。页面或配色变化时重新准备。 |
+| `ReaderFontPlatform` 与应用字体清单 | 平台工厂返回的引擎调用 `withFonts(listOf(EpubFont(...)))` | 供宿主注册字体文件，不要求实现平台解析器。实际字体回退仍由排版后端决定。 |
 | `EpubPageHit`、原文节点与范围索引 | `page.hitTest(point)`、`book.sourceRange(startCfi, endCfi)`、`page.boundsForRange(range)` | 半开区间只对已排版章节解析。邻章切片传 `chapterIndex`。保存 `range.cfi`，重排后重新获取矩形。 |
 | `EpubTocEntry`、`EpubChapterRef` | `metadata.contents`、`book.contents`、`book.goToContents(entry)` | 纯分组返回空值。使用同一本书的目录项，切换书籍后重新读取。 |
 | `EpubSearch`、`EpubSearchHit` | `book.search.scan`、`book.search.goTo`、`EpubMatch` | 结果绑定当前会话，不持久化命中偏移。调用方取消被替代的扫描。 |
@@ -87,18 +92,20 @@ git diff -- epub-engine/api epub-compose/api
 
 ### 本轮证据
 
-- 相对 `3555b3f`，未更新基线时两个库的检查均因新增接口失败。逐份核对六份签名没有删除或替换，更新后检查通过。
-- 桌面 JAR 及 Android AAR 的 `classes.jar` 与上一版逐个类比较。两库原有类均未删除，同名类的公开或受保护 JVM 签名没有移除。旧版独立宿主先用上一版库编译，再跳过 Kotlin 编译并替换两个运行库，77 个宿主类的 SHA-256 保持不变，21 项桌面测试通过。
-- 新版解压后纯引擎 23 项、含组件 29 项通过。保留 14 个历史类型别名的源码用例。README 13 段示例在 Android 和两个 iOS arm64 目标编译通过。iOS 仅完成 KLIB 签名和外部源码编译验证。
+- 相对 `f137b39`，未更新基线时引擎检查检出新增接口。六份签名无删除或替换，只更新引擎的三份。Compose 组件签名未改变，`checkPublicApi` 通过。
+- 桌面 JAR 及 Android AAR 的 `classes.jar` 逐个类比较，旧类及公开、受保护的 JVM 签名均无移除。用上一版编译宿主，跳过 Kotlin 编译后替换两个运行库，106 个宿主类的 SHA-256 保持不变。候选版曾发生一次翻页等待超时，最终产物连续四轮各 29 项通过。
+- 新版接入包解压后纯引擎 29 项、含组件 35 项通过，保留 14 个历史别名的源码用例。README 16 段示例在 Android 和两个 iOS arm64 目标编译通过。移动端未验证旧版二进制运行。
+- 仓外桌面宿主用相同字号及内容分别加载 Courier New、Arial，测得行宽 211.23438 和 205.21875 CSS 像素。保持同名字族并替换字体文件会改变布局指纹。有效书内字体与宿主同名时实测保留书内字体的行宽，现成组件也能按默认字族读取宿主字体。浅色、深色、墨水屏配色下，新旧接口在 2 倍密度、相同边距和高亮时的整纸输出逐像素相同。
 
 ## 发布前待办
 
 1. 明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
-2. 继续隔离底层行框、页面绘制数据和自定义字体后端的历史类型，核对桌面字体后端对内部接口的使用。
+2. 核对桌面字体后端依赖的 Compose 内部接口。主包可注册字体文件，替换整个平台解析器和自定义图片解码仍涉及历史类型。
 3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能以及 Android、iOS 旧宿主运行时兼容性仍待验证。项目级许可证和公共仓库发布仍待确定。
 
 ## 复验入口
 
+- [页面绘制数据测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt) 覆盖原文映射、竖排、表格、图片、边框、滚动和配色。[宿主字体测试](../integration/consumer/src/desktopTest/kotlin/FontTest.kt) 覆盖按需加载、隔离、无效资源回退与变体冲突。
 - [完整位置测试](../integration/consumer/src/desktopTest/kotlin/LocationTest.kt) 验证新旧会话双向恢复、缺失指纹、版本及窗口变化。[原文区间测试](../integration/consumer/src/desktopTest/kotlin/SourceRangeTest.kt) 覆盖代理对、嵌套节点、跨页、重排和失效的滚动切片。
 - [目录、搜索、样式和滚动测试](../integration/consumer/src/desktopTest/kotlin/ReadingFeaturesTest.kt) 覆盖书架跳转、隐藏命中、重排、长章切片、回位确认和跨章保存。
 - [分页接口测试](../integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt) 验证新旧 CFI 双向恢复、绘制与事件。[组件测试](../integration/consumer/src/readerTest/kotlin/ReaderTest.kt) 覆盖文件、会话、组件状态和高级翻页控制。

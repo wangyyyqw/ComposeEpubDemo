@@ -1,0 +1,147 @@
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.engine.EpubBorderStyle
+import dev.composeepub.engine.EpubMarkerKind
+import dev.composeepub.engine.EpubPalette
+import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.EpubWritingMode
+import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.read
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+class PageDataTest {
+    @Test
+    fun 行框与原文映射跟随正文和滚动切片() = withFixture(
+        firstBody = "<p>山😀<b>海</b><br/>灯塔</p>",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val page = book.layout(320, 360)
+                    val data = page.data
+                    assertEquals(page.sourceText.length, data.endOffset - data.firstOffset)
+                    assertEquals(book.chapterIndex, data.chapterIndex)
+                    val first = data.lines.first()
+                    assertEquals(EpubWritingMode.HorizontalTb, first.writingMode)
+                    assertTrue(first.baseline in first.rect.top..first.rect.bottom)
+                    assertTrue(first.text.startsWith("山😀海"))
+                    val run = first.sourceRuns.first()
+                    assertEquals(3, run.endOffset)
+                    assertEquals(3, run.sourceOffset(run.layoutEnd))
+                    assertNull(run.sourceOffset(run.layoutStart - 1))
+                    val hit = assertNotNull(page.hitTest(page.boundsForRange(0, 1).first().center))
+                    assertEquals(run.sourcePath, hit.sourcePath)
+                    assertTrue(data.lines.flatMap { it.sourceMarkers }.any { it.kind == EpubMarkerKind.HardBreak })
+                    book.scrolling.enabled = true
+                    val slice = book.scrolling.slices.first()
+                    assertEquals(slice.sourceText, slice.data.sourceText)
+                    val local = slice.boundsForRange(0, 1).first().center
+                    assertTrue(slice.data.lines.first().rect.contains(local))
+                    assertEquals(hit.cfi, slice.hitTest(local)?.cfi)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 表格图片和装饰几何来自实际页面() = withFixture(
+        cover = ByteArrayOutputStream().use { bytes ->
+            ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)
+            bytes.toByteArray()
+        },
+        firstBody = """<p style="border:2px solid #123456;background:#abcdee">图文
+            <img src="cover.png" width="12" height="10"/></p>
+            <table><tr><td>山</td><td>海</td></tr></table>""",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val page = book.layout(360, 480)
+                    val data = page.data
+                    val image = data.images.single()
+                    assertEquals("cover.png", image.resourcePath)
+                    assertNotNull(image.bitmap)
+                    assertEquals(assertNotNull(image.cfi), page.cfiAt(image.contentRect.center))
+                    assertTrue(data.backgrounds.any { it.color == Color(0xffabcdee) })
+                    val border = data.borders.first { it.top.style == EpubBorderStyle.Solid }
+                    assertEquals(2f, border.top.width)
+                    assertEquals(Color(0xff123456), border.top.color)
+                    assertEquals(2, data.tableCells.size)
+                    assertEquals(listOf("山", "海"), data.tableLines.map { it.text })
+                    for (line in data.tableLines) {
+                        assertTrue(data.tableCells.any { it.rect.contains(line.rect.center) })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 竖排字形保留测量范围和列方向() = withFixture(
+        firstBody = """<div style="writing-mode:vertical-rl">山川异域</div>""",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val line = book.layout(320, 360).data.lines.first()
+                    assertEquals(EpubWritingMode.VerticalRl, line.writingMode)
+                    val glyphs = line.verticalGlyphs
+                    assertEquals(4, glyphs.size)
+                    assertEquals(line.layoutStart, glyphs.first().layoutStart)
+                    assertEquals(line.layoutEnd, glyphs.last().layoutEnd)
+                    assertTrue(glyphs.all { it.rect.width > 0f && it.rect.height > 0f })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 纸面配色与高亮不影响原文和透明预览() = withFixture(firstBody = "<p>山海之间</p>") { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val page = book.layout(320, 360)
+                    val rects = page.boundsForRange(0, 1)
+                    val cfi = page.firstCfi
+                    val paint = page.data.preparePaint(EpubPalette(Color.Black, Color.White))
+                    val slice = page.data.textSlices.first()
+                    assertEquals(slice.layout.size, paint.layoutFor(slice.layout).size)
+                    val inset = Offset(8f, 12f)
+                    val plain = raster { paint.draw(this, inset) }.toPixelMap()
+                    val marked = raster { paint.draw(this, inset, rects) }.toPixelMap()
+                    assertEquals(Color.Black, plain[0, 0])
+                    val center = rects.first().center + inset
+                    val x = center.x.toInt()
+                    val y = center.y.toInt()
+                    assertTrue(plain[x, y] != marked[x, y])
+                    assertEquals(0f, raster { page.draw(this) }.toPixelMap()[335, 383].alpha)
+                    assertEquals(rects, page.boundsForRange(0, 1))
+                    assertEquals(cfi, page.firstCfi)
+                }
+            }
+        }
+    }
+
+    private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
+        val bitmap = ImageBitmap(336, 384)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)
+        return bitmap
+    }
+}

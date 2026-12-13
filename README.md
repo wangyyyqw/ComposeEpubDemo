@@ -134,6 +134,70 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。扫描会逐章回调累计结果，界面可用 `scanned`、`total` 显示进度。只需最终列表时调用 `book.search.scan(query)`。请在用户选择后再定位，隐藏内容、其他会话的命中或失效结果返回空值。分页高亮矩形通过 `book.search.highlightRects` 读取，宿主可用 `clearHighlight()` 清除。切换查询时取消上一次扫描。
 
+#### 读取行框和页面数据
+
+分页取 `page.data`，连续滚动取 `slice.data`。两者都返回 `EpubPageData`，几何相对本页或切片左上角，单位为 CSS 像素。以下示例按命中位置找到对应的行框，表格续页也能使用。
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import dev.composeepub.engine.EpubLine
+import dev.composeepub.engine.EpubPageData
+
+fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
+    (data.lines + data.tableLines).filter { it.rect.contains(point) }
+```
+
+- `lines` 提供正文行或竖排列，`tableLines` 包含格内文字、续格与重复表头。行框可用于辅助显示。需要精确选字时用页面或切片的 `hitTest` 和 `boundsForRange`。
+- `line.text` 是显示片段。`firstOffset` 和 `endOffset` 属于章内原文，`layoutStart` 和 `layoutEnd` 属于该行的 `textLayout`，均为 UTF-16 半开区间。用 `sourceRuns` 中的 `sourceOffset` 换算测量边界，折叠空格的其他来源在 `aliases` 中。图片、换行与行内盒在 `sourceMarkers` 中。
+- `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
+- 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
+
+#### 按正式阅读的配色绘制整纸
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import dev.composeepub.engine.EpubPageData
+import dev.composeepub.engine.EpubPagePaint
+import dev.composeepub.engine.EpubPalette
+
+fun prepareNightPage(data: EpubPageData): EpubPagePaint =
+    data.preparePaint(EpubPalette(background = Color.Black, text = Color.White))
+
+fun DrawScope.drawNightPage(paint: EpubPagePaint, marks: List<Rect>) {
+    paint.draw(this, inset = Offset(16f * density, 24f * density), highlights = marks)
+}
+```
+
+在页面或配色改变时准备一次，绘制时复用结果。整纸接口会铺纸色、绘制作者背景、正文和高亮，整页图片按纸面边界处理。`inset` 为正文原点相对画布左上角的物理像素偏移，正文及高亮由绘制器按画布密度缩放。自建透明预览仍可调用原来的 `page.draw(scope)` 或 `slice.draw(scope)`。
+
+#### 注册宿主字体
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFont
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubTextStyle
+
+fun configureFonts(
+    base: EpubEngine,
+    regular: () -> ByteArray?,
+    bold: () -> ByteArray?,
+): EpubEngine = base.withFonts(listOf(
+    EpubFont("Host Serif", readBytes = regular),
+    EpubFont("Host Serif", weight = 700, readBytes = bold),
+))
+
+suspend fun layoutWithHostFont(book: EpubReadingSession) =
+    book.layoutWithStyle(360, 480, EpubTextStyle(defaultFontFamilies = listOf("Host Serif", "serif")))
+```
+
+使用返回的引擎打开新会话。注册表替换此前的宿主字体集，原引擎及已打开的书不变。调用 `withFonts(emptyList())` 可清除宿主字体。自建界面可通过 `layoutWithStyle` 切换默认字族。使用现成组件时可将自带字体注册为默认族 `serif`。书内显式字体声明仍参与匹配。
+
+同一字族允许多种字重和斜体，字重范围 1～1000，名称忽略大小写。同族、同字重、同样式只能注册一次。回调按需在排版线程执行，返回宿主有权使用的 TTF 或 OTF 字节，不可用时返回 `null`。回调应支持多会话并发读取，确保同一引擎内内容稳定，返回后不修改字节。文件内容变化时重新配置引擎。读入的资源摘要参与滚动恢复的布局指纹。`baseFontFamilies` 只反映 CSS 声明，实际字形可能来自回退字体。
+
 #### 自建连续滚动界面
 
 ```kotlin
@@ -405,7 +469,7 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证新旧接口的完整位置互通、跨页原文高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
+第一条验证行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
 
 ### 检查版本兼容性
 
