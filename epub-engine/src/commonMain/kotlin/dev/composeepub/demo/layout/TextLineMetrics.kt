@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -10,6 +11,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDisplay
@@ -97,12 +99,13 @@ internal class TextLineMetrics(
         var used = strut
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
-        var canTrim = trimTextEdges && !hasRuby && sourceText(start, end).text.any { it != '\uFFFC' && !it.isWhitespace() }
+        val lineText = if (trimTextEdges && !hasRuby) sourceText(start, end) else null
+        var canTrim = lineText?.text?.any { it != '\uFFFC' && !it.isWhitespace() } == true
         for (run in runs) {
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)
             if (from >= until || run.item.isImage) continue
-            val fragment = sourceText(from, until)
+            val fragment = if (from == start && until == end && lineText != null) lineText else sourceText(from, until)
             if (fragment.isEmpty()) continue
             val raw = natural(fragment)
             val offset = run.item.baselineOffset
@@ -163,7 +166,7 @@ internal class TextLineMetrics(
         return LineBox(
             ascent, height,
             if (canTrim) (ascent - content.ascent).coerceAtLeast(0f) else 0f,
-            if (canTrim && images.isNotEmpty()) imageBottom(sourceText(start, end), ascent, height, images)
+            if (canTrim && images.isNotEmpty()) imageBottom(checkNotNull(lineText), ascent, height, images)
             else if (canTrim) (used.descent - content.descent).coerceAtLeast(0f) else 0f,
             canTrim,
             content.ascent,
@@ -216,13 +219,17 @@ internal class TextLineMetrics(
 
     private fun natural(text: AnnotatedString): FontExtents {
         checkCancellation()
-        val raw = metrics.natural(text, naturalStyle, input.layoutDirection) {
+        val raw = metrics.natural(text, naturalStyle, input.layoutDirection) measure@{
+            // Android 可以直接取得同质文本片段的真实回退字体范围，无需先建立一次无换行段落。
+            val probe = TextLayoutInput(text, naturalStyle, emptyList(), Int.MAX_VALUE, false, TextOverflow.Visible,
+                cssDensity, input.layoutDirection, input.fontFamilyResolver, Constraints())
+            platformNaturalFontExtents(probe)?.let { return@measure it.copy(shaped = true) }
             val layout = measurer.measure(
                 text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = input.layoutDirection, density = cssDensity,
             )
             checkCancellation()
-            layout.naturalFontExtents()
+            layout.cursorFontExtents()
         }
         checkCancellation()
         return FontExtents(raw.ascent, raw.descent, raw.shaped)
@@ -262,6 +269,10 @@ private fun AnnotatedString.unshifted(): AnnotatedString {
 
 internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
     platformNaturalFontExtents(layoutInput)?.let { return it.copy(shaped = true) }
+    return cursorFontExtents()
+}
+
+private fun TextLayoutResult.cursorFontExtents(): NaturalFontExtents {
     // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
     val bounds = getCursorRect(0)
     return NaturalFontExtents(firstBaseline - bounds.top, bounds.bottom - firstBaseline)
