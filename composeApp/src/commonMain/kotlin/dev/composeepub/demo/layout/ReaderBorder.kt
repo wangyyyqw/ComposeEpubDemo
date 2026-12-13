@@ -50,8 +50,9 @@ internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMod
 }
 
 private fun DrawScope.drawReaderSliceBorder(border: ReaderBorder, inkBlend: BlendMode) {
+    // 分片裁剪覆盖整个表格，内部单元格也沿用同一抗锯齿路径。
     val bottom = border.clipBottom
-    if (bottom == null || border.rect.bottom < bottom) drawReaderBorderContent(border, inkBlend)
+    if (bottom == null || (!border.tableCell && border.rect.bottom < bottom)) drawReaderBorderContent(border, inkBlend)
     else clipRect(bottom = bottom) { drawReaderBorderContent(border, inkBlend) }
 }
 
@@ -113,7 +114,10 @@ private fun DrawScope.drawCellBorder(box: Rect, sides: CssBorders, widths: List<
         val width = widths[index]
         if (width <= 0f) return
         if (side.style == CssBorderStyle.Solid) {
-            drawLine(Color((side.color ?: 0xFF000000u).toInt()), start, end, width, blendMode = inkBlend)
+            val color = Color((side.color ?: 0xFF000000u).toInt())
+            // 仅不透明纸面可替换合成模式。预览与透明分组保留原生线段。
+            if (inkBlend == BlendMode.SrcAtop && drawReaderSolidLine(start, end, color, width)) return
+            drawLine(color, start, end, width, blendMode = inkBlend)
         } else drawBorderSide(side, box, index)
     }
     val top = box.top + widths[0] / 2f
@@ -382,3 +386,5 @@ private fun Color.luminance(): Float {
 }
 
 internal expect fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float = 0f): Boolean
+
+internal expect fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean

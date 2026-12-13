@@ -362,6 +362,7 @@ internal data class ReaderBackground(
     val scrollRect: Rect? = null,
     /** 浮动盒自身装饰的切片范围，背景色另按自身绘制盒裁剪。 */
     val decorationClip: Rect? = null,
+    val tableCell: Boolean = false,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -482,11 +483,29 @@ private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
     if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = content)
 }
 
+// 行底色先铺。单元格按排版时的顺序逐格画底色和边框，相邻格可以覆盖前一格的抗锯齿外沿。
+private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?, inkBlend: BlendMode) {
+    val cells = ArrayDeque<ReaderBackground>()
+    for (background in page.backgrounds) {
+        if (background.paintGroupId != groupId) continue
+        if (background.tableCell) cells.addLast(background) else drawReaderBackground(background)
+    }
+    for (border in page.borders) {
+        if (border.paintGroupId != groupId) continue
+        if (border.tableCell) {
+            while (cells.isNotEmpty() && cells.first().paintOrder <= border.paintOrder) {
+                drawReaderBackground(cells.removeFirst())
+            }
+        }
+        drawReaderBorder(border, inkBlend)
+    }
+    for (background in cells) drawReaderBackground(background)
+}
+
 private fun DrawScope.drawReaderGroupContent(
     page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
 ) {
-    for (background in page.backgrounds) if (background.paintGroupId == groupId) drawReaderBackground(background)
-    for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border, inkBlend)
+    drawReaderGroupDecorations(page, groupId, inkBlend)
     val lines = page.lines + page.tableLines
     val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
     val transformedGroups = page.paintGroups.asSequence()

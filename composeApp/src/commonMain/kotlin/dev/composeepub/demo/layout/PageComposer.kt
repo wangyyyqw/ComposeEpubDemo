@@ -23,7 +23,9 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.ulp
 
 private const val CONTINUATION_EDGE_GUARD = 1f
 
@@ -1363,9 +1365,13 @@ internal class PageComposer(
         val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
-            addBackground(style.readerBackground(visible))
-            addBorder(style.readerBorder(visible, starts, ends)?.copy(
-                tableCell = table.element.style.display != CssDisplay.Flex,
+            // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
+            fun align(x: Float) = round(x).takeIf { abs(it - x) <= x.ulp } ?: x
+            val tableCell = table.element.style.display != CssDisplay.Flex
+            val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
+            addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
+            addBorder(style.readerBorder(decoration, starts, ends)?.copy(
+                tableCell = tableCell,
                 clipBottom = decorationBottom.takeIf { table.element.style.transforms.isEmpty() },
             ))
         }

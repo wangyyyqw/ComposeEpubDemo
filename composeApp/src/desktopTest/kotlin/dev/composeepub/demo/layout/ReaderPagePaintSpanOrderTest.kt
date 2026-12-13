@@ -241,6 +241,18 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `单元格底色只铺一次且保留格内行内背景`() {
+        withFixture("<table><tr><td>甲<span>乙</span></td></tr></table>",
+            "td{background:#e8eef3}span{background:#fff088}") { _, page ->
+            assertEquals(Color(0xFFE8EEF3), page.backgrounds.single { it.tableCell }.color)
+            val text = page.tableLines.single().textLayout.layoutInput.text
+            val backgrounds = text.spanStyles.filter { it.item.background != Color.Unspecified }
+            assertEquals(listOf("乙"), backgrounds.map { text.text.substring(it.start, it.end) })
+            assertEquals(Color(0xFFFFF088), backgrounds.single().item.background)
+        }
+    }
+
+    @Test
     fun `小数行高表格按单元格基线落笔并独立绘制四边`() {
         val css = "table{border-spacing:0;margin-left:12.2px}td{font-size:16px;line-height:1.7;padding:6.4px;border:1px solid #666}"
         withFixture("<table><tr><td>后山窑口</td></tr></table>", css) { _, page ->

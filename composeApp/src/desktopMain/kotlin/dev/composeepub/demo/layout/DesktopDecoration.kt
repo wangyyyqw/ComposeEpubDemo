@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -203,7 +204,18 @@ private val solidRectEffect by lazy {
     """.trimIndent())
 }
 
-internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean {
+internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean =
+    drawSolid(color, blend, strokeWidth) { paint ->
+        drawContext.canvas.nativeCanvas.drawRect(
+            org.jetbrains.skia.Rect.makeLTRB(rect.left, rect.top, rect.right, rect.bottom), paint)
+    }
+
+internal actual fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean =
+    drawSolid(color, BlendMode.SrcOver, width) { paint ->
+        drawContext.canvas.nativeCanvas.drawLine(start.x, start.y, end.x, end.y, paint)
+    }
+
+private inline fun drawSolid(color: Color, blend: BlendMode, strokeWidth: Float, draw: (Paint) -> Unit): Boolean {
     RuntimeShaderBuilder(solidRectEffect).use { builder ->
         builder.uniform("ink", color.red, color.green, color.blue, color.alpha)
         builder.makeShader().use { shader ->
@@ -218,8 +230,7 @@ internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blen
             }
             paint.asFrameworkPaint().use { nativePaint ->
                 nativePaint.shader = shader
-                drawContext.canvas.nativeCanvas.drawRect(
-                    org.jetbrains.skia.Rect.makeLTRB(rect.left, rect.top, rect.right, rect.bottom), nativePaint)
+                draw(nativePaint)
             }
         }
     }

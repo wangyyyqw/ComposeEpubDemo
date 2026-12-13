@@ -60,7 +60,9 @@ internal class TableCellContentBuilder(
         contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
-        visitChildren(cell, cell.style, cell.style.backgroundColor, 0, box, cell.style)
+        // 单元格底色已铺满盒子，只有格内作者声明的背景才应随文字再绘制。
+        val inlineBackground = cell.style.backgroundColor.takeUnless { cell.style.display == CssDisplay.TableCell }
+        visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
         return TableCellContent(cell, paragraphs.toList(), startOffset, offset)

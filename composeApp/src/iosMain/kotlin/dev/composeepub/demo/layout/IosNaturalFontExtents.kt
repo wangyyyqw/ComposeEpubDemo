@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -20,3 +21,5 @@ internal actual fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, ble
 internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope.() -> Unit): Boolean = false
 
 internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean = false
+
+internal actual fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean = false

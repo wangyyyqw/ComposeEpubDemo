@@ -78,6 +78,23 @@ class UniformBorderPaintTest {
             raster { drawReaderBorder(border.copy(clipBottom = 45f), BlendMode.SrcAtop) })
     }
 
+    @Test
+    fun `白纸单元格四边与冻结软件绘制的整框及分片覆盖一致`() {
+        val side = CssBorderSide(1f, CssBorderStyle.Solid, 0xFF666666u)
+        val border = ReaderBorder(CssBorders(side, side, side, side),
+            Rect(4.4f, 6.25f, 54.4f, 40.75f), true, true, tableCell = true)
+        // flutter_tester 在三倍纸面先裁分片，再依次画上、下、左、右四条线，取全图 BGRA。
+        val references = mapOf(
+            45.2f to "7755bfc4d8fd79cd1a818bbaa3d83b32023a546d8e24cf9f417b6b2926c1cc3c",
+            40.75f to "019c04360890d5532ce0bcbf5e1b3bf511b6050a1211f1aa1b7837aae752980d",
+        )
+        for ((bottom, reference) in references) {
+            val pixels = raster { drawReaderBorder(border.copy(clipBottom = bottom), BlendMode.SrcAtop) }
+            assertEquals(reference, MessageDigest.getInstance("SHA-256").digest(pixels)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }, "分片下沿 $bottom")
+        }
+    }
+
     private fun raster(draw: DrawScope.() -> Unit): ByteArray =
         Surface.makeRasterN32Premul(192, 150).use { surface ->
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(192f, 150f)) {
