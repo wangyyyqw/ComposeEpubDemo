@@ -34,7 +34,7 @@ fun EpubReader(
     enabled: Boolean = true,
     onOpenMenu: () -> Unit = {},
 ) {
-    LaunchedEffect(reader, reader.navigationVersion) { turn.reset() }
+    LaunchedEffect(reader, reader.navigationVersion) { turn.resetIfNavigationChanged() }
     LaunchedEffect(reader, preferences.readingLayoutMode) {
         reader.setReadingLayoutMode(preferences.readingLayoutMode)
     }

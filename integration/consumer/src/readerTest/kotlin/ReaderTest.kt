@@ -153,6 +153,31 @@ class ReaderTest {
     }
 
     @Test
+    fun 导航完成后首帧前接收的翻页不被迟到的重置取消() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            var state: EpubReaderState? = null
+            var controller: EpubPageTurnController? = null
+            scene.setContent {
+                state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
+                state?.let {
+                    controller = rememberEpubPageTurn(it, EpubPageTurnMode.SlideHorizontal)
+                    EpubReader(assertNotNull(controller))
+                }
+            }
+            scene.renderUntil(surface) { state?.book?.currentPage != null }
+            val book = assertNotNull(state).book
+            val turn = assertNotNull(controller)
+            check(book.turnPage(true))
+            // 同章导航同步完成，宿主可以在组件观察到新位置前发出输入。
+            book.goToChapter(0)
+            check(turn.next())
+            scene.renderUntil(surface) { !scene.hasInvalidations() }
+            check(book.pageIndex == 1)
+        }
+    }
+
+    @Test
     fun 动画拖动支持回弹取消和切换滚动() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
             val engine = desktopEpubEngine(cache)

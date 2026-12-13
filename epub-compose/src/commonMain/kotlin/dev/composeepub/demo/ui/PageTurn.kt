@@ -220,8 +220,13 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         besselHorizontal = true
     }
 
-    private fun canTurn(): Boolean {
+    // 宿主可能在下一帧重组前已对新页面发出输入，迟到的导航通知只清理旧版本。
+    internal fun resetIfNavigationChanged() {
         if (navigationVersion != reader.navigationVersion) reset()
+    }
+
+    private fun canTurn(): Boolean {
+        resetIfNavigationChanged()
         return currentNavigation
     }
 
