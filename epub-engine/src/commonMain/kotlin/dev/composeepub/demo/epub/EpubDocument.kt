@@ -7,6 +7,7 @@ import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Entities
 import com.fleeksoft.ksoup.nodes.TextNode
 import com.fleeksoft.ksoup.parser.Parser
+import dev.composeepub.demo.css.matchesReadingMedia
 import okio.FileSystem
 import okio.IOException
 
@@ -403,13 +404,15 @@ private fun readStyleSheets(
         if (node !is Element) continue
         val element = node
         if (size == MAX_CHAPTER_STYLESHEETS || remaining == 0L) break
+        val tag = element.localName()
+        if (tag != "style" && tag != "link" || element.hasAttr("disabled")) continue
         val type = element.attr("type").trim()
         if (type.isNotEmpty() && !type.equals("text/css", ignoreCase = true)) continue
         val limit = minOf(remaining, MAX_STYLE_BYTES)
         val media = element.attr("media")
-        val sheet = when (element.localName()) {
+        if (!matchesReadingMedia(media, null, checkCancellation, retainDynamic = true)) continue
+        val sheet = when (tag) {
             "style" -> {
-                if (!matchesReadingMedia(element.attr("media"))) continue
                 val css = element.inlineStyleText(checkCancellation)
                 checkCancellation()
                 val bytes = css.encodeToByteArray().size.toLong()
@@ -420,7 +423,6 @@ private fun readStyleSheets(
             }
             "link" -> {
                 if (!element.hasToken("rel", "stylesheet") || element.hasToken("rel", "alternate")) continue
-                if (!matchesReadingMedia(element.attr("media"))) continue
                 val href = element.attr("href").takeIf(String::isNotBlank) ?: continue
                 val target = resolveEpubPath(path, href) ?: continue
                 checkCancellation()
@@ -442,16 +444,6 @@ private fun readStyleSheets(
         add(sheet)
     }
     checkCancellation()
-}
-
-private fun matchesReadingMedia(value: String): Boolean {
-    if (value.isBlank()) return true
-    return value.split(',').any { query ->
-        when (query.trim().lowercase().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ")) {
-            "", "all", "screen", "only all", "only screen", "not print", "not speech" -> true
-            else -> false
-        }
-    }
 }
 
 private fun Element.inlineStyleText(checkCancellation: () -> Unit): String = buildString {

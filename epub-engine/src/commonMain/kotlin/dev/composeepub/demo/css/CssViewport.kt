@@ -3,7 +3,7 @@ package dev.composeepub.demo.css
 import androidx.compose.ui.unit.IntSize
 
 /** 视口长度以正文为基准。用 CSS 游标跳过长资源和引号，避免按字符递归匹配内嵌图片。 */
-internal class CssViewport(private val size: IntSize) {
+internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
     fun resolve(text: String, checkCancellation: () -> Unit = {}): String {
         var match = viewportUnit.find(text) ?: return text
         val cursor = CssCursor(text, checkCancellation)

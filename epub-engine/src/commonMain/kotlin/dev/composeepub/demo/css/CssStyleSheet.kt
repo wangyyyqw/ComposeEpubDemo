@@ -32,7 +32,7 @@ internal class CssStyleSheets(
     fun readAuthor(sheets: List<EpubStyleSheet>, checkCancellation: () -> Unit = {}): CssAuthorStyles {
         for (sheet in sheets) {
             checkCancellation()
-            if (matchesReadingMedia(sheet.media, checkCancellation)) collect(sheet.path, sheet.text, checkCancellation)
+            if (matchesReadingMedia(sheet.media, viewport, checkCancellation)) collect(sheet.path, sheet.text, checkCancellation)
         }
         checkCancellation()
         val result = CssAuthorStyles(rules.toList(), fontFaces.toList())
@@ -43,8 +43,9 @@ internal class CssStyleSheets(
     private fun collect(path: String, text: String, checkCancellation: () -> Unit) {
         checkCancellation()
         activePaths.add(path)
-        readSheet(CssCursor(viewport?.resolve(text, checkCancellation) ?: text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) },
-            rules, path, resourcePaths) { block ->
+        val cursor = CssCursor(viewport?.resolve(text, checkCancellation) ?: text, checkCancellation)
+        val sheet = SheetContext(CssOrigin.Author, rules, path, resourcePaths, viewport)
+        sheet.readSheet(cursor, { importSheet(path, it, checkCancellation) }) { block ->
             parseFontFace(path, block, checkCancellation)?.let(fontFaces::add)
         }
         activePaths.remove(path)
@@ -69,29 +70,27 @@ internal class CssStyleSheets(
     }
 }
 
-private fun readSheet(
+private class SheetContext(
+    val origin: CssOrigin,
+    val rules: MutableList<CssRule>,
+    val basePath: String? = null,
+    val resourcePaths: EpubResourcePaths? = null,
+    val viewport: CssViewport? = null,
+)
+
+private fun SheetContext.readSheet(
     source: CssCursor,
-    origin: CssOrigin,
-    importSheet: ((String) -> Unit)?,
-    rules: MutableList<CssRule>,
-    basePath: String? = null,
-    resourcePaths: EpubResourcePaths? = null,
+    importSheet: ((String) -> Unit)? = null,
     fontFace: ((String) -> Unit)? = null,
 ) {
     source.checkCancellation()
     val text = CssCursor(source.text.removePrefix("\uFEFF"), source.checkCancellation).withoutComments()
     val cursor = CssCursor(text, source.checkCancellation)
-    readRules(cursor, origin, importSheet, rules, basePath, resourcePaths, fontFace)
+    readRules(cursor, importSheet, fontFace)
 }
 
-private fun readRules(
-    cursor: CssCursor,
-    origin: CssOrigin,
-    importSheet: ((String) -> Unit)?,
-    rules: MutableList<CssRule>,
-    basePath: String? = null,
-    resourcePaths: EpubResourcePaths?,
-    fontFace: ((String) -> Unit)?,
+private fun SheetContext.readRules(
+    cursor: CssCursor, importSheet: ((String) -> Unit)?, fontFace: ((String) -> Unit)?,
 ) {
     var importsAllowed = importSheet != null
     while (true) {
@@ -117,11 +116,11 @@ private fun readRules(
                 val block = cursor.group('{', '}') ?: break
                 importsAllowed = false
                 when (atRule) {
-                    "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude, cursor.checkCancellation)) {
-                        readRules(CssCursor(block, cursor.checkCancellation), origin, null, rules, basePath, resourcePaths, fontFace)
+                    "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude, viewport, cursor.checkCancellation)) {
+                        readRules(CssCursor(block, cursor.checkCancellation), null, fontFace)
                     }
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
-                    null -> if (next != '@') addRule(prelude, block, origin, rules, basePath, resourcePaths, cursor.checkCancellation)
+                    null -> if (next != '@') addRule(prelude, block, cursor.checkCancellation)
                 }
             }
             else -> break
@@ -129,15 +128,7 @@ private fun readRules(
     }
 }
 
-private fun addRule(
-    prelude: String,
-    block: String,
-    origin: CssOrigin,
-    rules: MutableList<CssRule>,
-    basePath: String?,
-    resourcePaths: EpubResourcePaths?,
-    checkCancellation: () -> Unit,
-) {
+private fun SheetContext.addRule(prelude: String, block: String, checkCancellation: () -> Unit) {
     val selectors = parseCssSelectors(prelude, checkCancellation) ?: return
     val declarations = parseCssDeclarations(block, checkCancellation, basePath, resourcePaths)
     if (declarations.isEmpty()) return
@@ -147,30 +138,18 @@ private fun addRule(
     }
 }
 
-private fun parseImport(source: String, checkCancellation: () -> Unit): String? {
+private fun SheetContext.parseImport(source: String, checkCancellation: () -> Unit): String? {
     val cursor = CssCursor(source, checkCancellation)
     val href = cursor.string() ?: run {
         if (!cursor.identifier().equals("url", ignoreCase = true)) return null
         cursor.urlArgument()
     }
-    return href?.takeIf { it.isNotEmpty() && matchesReadingMedia(cursor.remainder, checkCancellation) }
-}
-
-private fun matchesReadingMedia(value: String, checkCancellation: () -> Unit): Boolean {
-    checkCancellation()
-    if (value.cssTrim().isEmpty()) return true
-    return value.cssSplit(",", checkCancellation).any { query ->
-        checkCancellation()
-        when (query.lowercase().cssWords(checkCancellation).joinToString(" ")) {
-            "all", "screen", "only all", "only screen", "not print", "not speech" -> true
-            else -> false
-        }
-    }
+    return href?.takeIf { it.isNotEmpty() && matchesReadingMedia(cursor.remainder, viewport, checkCancellation) }
 }
 
 // 阅读器容器控制默认页边距。章节声明仍可覆盖 HTML 的表现默认值。
 internal val UA_RULES: List<CssRule> = buildList {
-    readSheet(
+    SheetContext(CssOrigin.UserAgent, this).readSheet(
         CssCursor("""
         html, body, address, article, aside, blockquote, center, dd, details, dialog, div, dl, dt,
         fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hgroup,
@@ -224,8 +203,5 @@ internal val UA_RULES: List<CssRule> = buildList {
         h5 { font-size: .83em; margin-block: 1.67em }
         h6 { font-size: .67em; margin-block: 2.33em }
         """.trimIndent()),
-        CssOrigin.UserAgent,
-        null,
-        this,
     )
 }
