@@ -16,6 +16,8 @@ internal fun StyledElement.isImage(): Boolean =
     tag == "img" || tag == "image" ||
         (tag == "object" && attributes["data"]?.isNotBlank() == true)
 
+internal fun StyledElement.isZhangyueNote() = tag == "img" && !attributes["zy-footnote"].isNullOrBlank()
+
 internal class ChapterImages(
     private val chapterPath: String,
     private val viewportHeight: Float,
@@ -24,6 +26,16 @@ internal class ChapterImages(
     private val resourcePaths: EpubResourcePaths? = null,
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
+
+    /** 掌阅注号采用原图宽高比，不读取普通图片的 CSS 尺寸、边框或外边距。 */
+    fun noteImage(node: StyledElement): ResolvedImage {
+        val path = node.attributes["src"]?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
+        val bitmap = path?.let(::load)
+        val size = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
+        val width = size?.width ?: bitmap?.width ?: 1
+        val height = size?.height ?: bitmap?.height ?: 1
+        return ResolvedImage(path, bitmap, Size(width.toFloat(), height.toFloat()))
+    }
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage =
         resolve(node, containingBox, resourcePath = null)

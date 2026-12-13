@@ -1,0 +1,171 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.decodeDisplayBoxOriginal
+import dev.composeepub.demo.ui.displayBoxPng
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class InlineBaselineParityTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val bitmap = assertNotNull(decodeDisplayBoxOriginal(displayBoxPng(20, 20)))
+    private val note = "<img src='note.png' zy-footnote='掌阅注文'/>"
+
+    @Test
+    fun 无样式包装保留最近偏移且离开元素后恢复() {
+        for (box in listOf("p", "td")) {
+            val text = "A<sup><a href='#x'><span>1</span></a></sup>B<sub><span>2</span></sub>C"
+            val body = if (box == "p") "<p>$text</p>" else "<table><tr><td>$text</td></tr></table>"
+            render(body) { _, page ->
+                val line = (page.lines + page.tableLines).single()
+                assertEquals(-7f, shift(line, 1, 14.94f), .001f)
+                assertEquals(4.6f, shift(line, 3, 14.94f), .001f)
+                for (i in listOf(0, 2, 4)) assertEquals(0f, shift(line, i, 18f), .001f)
+            }
+        }
+    }
+
+    @Test
+    fun 父字号决定偏移且嵌套声明不重复累加() {
+        val text = "<sup style='font-size:.6em'>1</sup><sup><sup>2</sup></sup>" +
+            "<sup><span style='color:red'>3</span></sup><span style='vertical-align:3px'><span>4</span></span>"
+        render("<p>A${text}B</p>") { _, page ->
+            val line = page.lines.single()
+            assertEquals(-7f, shift(line, 1, 10.8f), .001f)
+            assertEquals(-5.98f, shift(line, 2, 12.4002f), .001f)
+            assertEquals(0f, shift(line, 3, 14.94f), .001f)
+            assertEquals(-3f, shift(line, 4, 18f), .001f)
+        }
+    }
+
+    @Test
+    fun 掌阅注号跟随正文半字号且不受图片尺寸和上标干扰() {
+        val css = "img{width:64px!important;height:80px;min-width:50px;margin:4px;vertical-align:bottom}"
+        for (size in listOf(18f, 26f)) {
+            render("<p>A<sup><a href='#x'>$note</a></sup>B</p>", css, size) { chapter, page ->
+                val image = page.images.single()
+                val line = page.lines.single()
+                assertEquals(Size(size / 2, size / 2), image.rect.size)
+                assertEquals(size / 2 + size / 3 + 1, line.baseline - image.rect.top, .001f)
+                assertEquals(size / 2, line.textLayout.layoutInput.placeholders.single().item.width.value, .001f)
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
+            }
+        }
+    }
+
+    @Test
+    fun 非方形掌阅图片等比居中且占位保持正方形() {
+        val wide = assertNotNull(decodeDisplayBoxOriginal(displayBoxPng(40, 20)))
+        render("<p>A$note,B</p>", "img{width:81px;height:81px}", image = wide) { chapter, page ->
+            val line = page.lines.single()
+            val bounds = page.images.single().rect
+            val placeholder = line.textLayout.layoutInput.placeholders.single().item
+            assertEquals(9f, placeholder.width.value, .001f)
+            assertEquals(9f, placeholder.height.value, .001f)
+            assertEquals(Size(9f, 4.5f), bounds.size)
+            assertEquals(11.5f, line.baseline - bounds.center.y, .001f)
+            assertEquals(page.images.single().cfi, page.hitTest(bounds.center, ChapterCfiIndex(chapter))?.cfi)
+        }
+    }
+
+    @Test
+    fun 单元格与正文均以包裹注号的实际文字字号为准() {
+        val text = "<span style='font-size:20px'>A<sup><a>$note</a></sup>B</span>"
+        for (body in listOf("<p>$text</p>", "<table><tr><td>$text</td></tr></table>")) {
+            render(body) { _, page ->
+                val line = (page.lines + page.tableLines).single()
+                val image = page.images.single()
+                assertEquals(Size(10f, 10f), image.rect.size)
+                assertEquals(10f + 20f / 3 + 1, line.baseline - image.rect.top, .001f)
+            }
+        }
+    }
+
+    @Test
+    fun 多看图按段落居中且百分比行高保留小数() {
+        val token = "<sup><a class='duokan-footnote' href='#note_1'><img src='note.png'/></a></sup>"
+        val css = "p{line-height:130%;font-family:sans-serif}a{color:#696969}.duokan-footnote img{width:1.3em;vertical-align:middle}"
+        render("<p>GMC Suburban 正在飞驰。</p>", css) { _, page ->
+            assertEquals(23.4f, page.lines.single().rect.height, .001f)
+        }
+        render("<p>GMC Suburban${token}正在飞驰。</p>", css) { _, page ->
+            val line = page.lines.single()
+            val image = page.images.single()
+            assertEquals(19.422f, image.rect.width, .001f)
+            assertEquals(14.211f, line.baseline - image.rect.top, .001f)
+            // 默认字体的下沿不一定能容下图片，必须保留实际超出的部分。
+            val descent = 19.422f - 14.211f
+            assertEquals(maxOf(23.4f, line.baseline - line.rect.top + descent), line.rect.height, .001f)
+        }
+    }
+
+    @Test
+    fun 普通图保留作者偏移且居中支持字体比例() {
+        val body = "<p>A<img src='note.png' zy-footnote=' ' style='vertical-align:middle'/>B" +
+            "<img src='note.png' style='vertical-align:3px'/>C</p>"
+        render(body, "p{font-size-adjust:.8}img{width:18px}") { _, page ->
+            val line = page.lines.single()
+            assertEquals(16.2f, line.baseline - page.images.first().rect.top, .001f)
+            assertEquals(21f, line.baseline - page.images.last().rect.top, .001f)
+        }
+    }
+
+    @Test
+    fun 行高只计一次位移且保留真正撑高的外部盒() {
+        render("<p>A<span style='vertical-align:3px'><span>B</span></span>C</p>") { _, page ->
+            assertEquals(31.8f, page.lines.single().rect.height, .001f)
+        }
+        render("<p>A<img src='note.png'/>B</p>", "p{line-height:130%}img{width:50.25px}") { _, page ->
+            assertTrue(page.lines.single().rect.height > 50.25f)
+            assertEquals(50.25f, page.images.single().rect.height, .001f)
+        }
+    }
+
+    @Test
+    fun 小数行高连续排版不累计取整误差() {
+        render("<p>" + List(12) { "ABC" }.joinToString("<br/>") + "</p>", "p{line-height:130%}") { _, page ->
+            assertEquals(12, page.lines.size)
+            assertEquals(23.4f * 12, page.lines.last().rect.bottom, .001f)
+        }
+    }
+
+    private fun shift(line: ReaderLine, offset: Int, size: Float): Float {
+        val input = line.textLayout.layoutInput
+        val span = input.text.spanStyles.lastOrNull { offset in it.start until it.end }?.item ?: return 0f
+        val style = TextStyle(fontSize = size.sp, fontFamily = span.fontFamily ?: input.style.fontFamily,
+            fontWeight = span.fontWeight, fontStyle = span.fontStyle)
+        val ascent = measurer.measure(AnnotatedString("x"), style).naturalFontExtents().ascent
+        return -ascent * (span.baselineShift?.multiplier ?: 0f)
+    }
+
+    private fun render(
+        body: String, extra: String = "", size: Float? = null, image: ImageBitmap = bitmap,
+        verify: (EpubChapter, ReaderPage) -> Unit,
+    ) {
+        val css = "html,body,p,td{margin:0;padding:0}body{font-size:18px;line-height:1.6}$extra"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val reader = size?.let { CssReaderStyle(fontSize = it) }
+            val root = prepareChapterStyles(chapter, 16f, null, reader).root
+            val pages = paginateChapterWithImageMetadata(chapter, root, 340, 530, measurer, trimTextEdges = false,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication) { image }
+            verify(chapter, pages.single())
+        }
+    }
+}

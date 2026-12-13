@@ -602,7 +602,7 @@ private class ChapterFlow(
         private var content: InlineContent? = null
         private val rubyText = RubyTextBuffer()
         private var rubyDepth = 0
-        private var authoredInlineStyle: CssStyle? = null
+        private var scope: InlineScope? = null
         private var firstParagraph = true
         private var firstLetterConsumed = false
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
@@ -613,9 +613,9 @@ private class ChapterFlow(
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
-                    node.text, span(owner.style, background, owner === backgroundRoot),
+                    node.text, span(scope?.textStyle ?: owner.style, background, owner === backgroundRoot),
                     owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
-                    authoredRunStyle = authoredInlineStyle,
+                    authoredRunStyle = scope?.authored,
                 )
                 is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
             }
@@ -692,14 +692,18 @@ private class ChapterFlow(
                 return
             }
             val previousDecorations = textDecorationLines
-            val previousAuthoredStyle = authoredInlineStyle
-            if (node.createsAuthoredInlineRun()) authoredInlineStyle = style
+            val previousScope = scope
+            val current = InlineScope(node, previousScope, block.style)
+            scope = current
             val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
             if (inlineBox) inline().openInlineMark()
             textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
                 else previousDecorations + style.textDecorationLines
             val background = style.backgroundColor ?: inheritedBackground
             when {
+                block.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() -> inline().addNoteImage(
+                    images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize(),
+                )
                 node in blockImages -> {
                     flush()
                     block(node, box)
@@ -749,7 +753,7 @@ private class ChapterFlow(
             }
             if (inlineBox) inline().endInlineBox()
             textDecorationLines = previousDecorations
-            authoredInlineStyle = previousAuthoredStyle
+            scope = previousScope
         }
 
         private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
@@ -855,7 +859,7 @@ private fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { c
 private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledElement? {
     checkCancellation()
     if (source != StyledElementSource.Document || style.position != CssPosition.Static) return null
-    if (isImage()) return this
+    if (isImage()) return takeUnless { isZhangyueNote() }
     if (tag !in setOf("p", "div", "figure", "a", "span", "b", "strong", "i", "em", "small") ||
         style.whiteSpace !in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)
     ) return null
@@ -972,17 +976,6 @@ internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Uni
         if (tag == "body") return null
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
-}
-
-private fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
-    val align = if (verticalAlignOffset != null) CssVerticalAlign.Baseline else verticalAlign
-    val shift = if (align == CssVerticalAlign.Middle) {
-        // 缺少引擎的 x-height 时，使用父字号的一半估算 x-height。
-        -parent.fontSize / 4f
-    } else {
-        verticalAlignShift(parent.fontSize, lineHeight ?: fontSize)
-    }
-    return InlineImageAlignment(align, shift)
 }
 
 private class BlockBox(

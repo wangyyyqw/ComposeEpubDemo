@@ -71,8 +71,10 @@ internal class ParagraphLayout(
         // 竖排与 RTL 保持原有字形和断行，避免把水平间距投影到独立列布局。
         val autospaceEnabled = css.textAutospace == CssTextAutospace.Normal &&
             css.writingMode == CssWritingMode.HorizontalTb && css.direction == CssDirection.Ltr
+        val offset = css.verticalAlignShift(css.fontSize, css.lineHeight ?: css.fontSize)
+        val span = css.toSpanStyle(background, family(css), usedSize)
         return InlineStyle(
-            css.toSpanStyle(background, family(css), usedSize), css.lineHeight,
+            if (offset == 0f) span else span.withBaselineOffset(offset), css.lineHeight,
             css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
                 css.verticalAlign == CssVerticalAlign.Baseline && css.verticalAlignOffset == null,
             paint = paint,
@@ -86,7 +88,17 @@ internal class ParagraphLayout(
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
             computedFontSize = css.fontSize,
             spacingCss = css,
+            baselineOffset = offset,
         )
+    }
+
+    /** Compose 的倍率相对字体 ascent，CSS 偏移则以像素计，不能用字号代替 ascent。 */
+    private fun SpanStyle.withBaselineOffset(offset: Float): SpanStyle {
+        val style = TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontStyle = fontStyle,
+            fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
+        val ascent = measurer.measure(AnnotatedString("x"), style, softWrap = false,
+            layoutDirection = LayoutDirection.Ltr, density = cssDensity).naturalFontExtents().ascent
+        return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
@@ -277,9 +289,8 @@ internal class ParagraphLayout(
             text = text.text,
             styleAt = { offset ->
                 val current = spanAt(offset)
-                SpacingStyle(owner(offset), current,
-                    -(current.baselineShift?.multiplier ?: 0f) *
-                        (if (current.fontSize.isSp) current.fontSize.value else usedFontSize(owner(offset))))
+                val run = owner(offset)
+                SpacingStyle(run, current, run.verticalAlignShift(run.fontSize, run.lineHeight ?: run.fontSize))
             },
             barriers = barriers,
             metricsOf = { char, spacingStyle ->

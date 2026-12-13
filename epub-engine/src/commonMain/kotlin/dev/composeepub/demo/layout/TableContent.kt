@@ -6,7 +6,7 @@ import androidx.compose.ui.text.AnnotatedString
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
@@ -55,7 +55,7 @@ internal class TableCellContentBuilder(
     private var offset = startOffset
     private var cellSource = false
     private var cellBackground: UInt? = null
-    private var authoredInlineStyle: CssStyle? = null
+    private var scope: InlineScope? = null
     private var contentWidth = 0f
 
     fun build(cell: StyledElement, box: FlowBox): TableCellContent {
@@ -128,8 +128,8 @@ internal class TableCellContentBuilder(
         checkCancellation()
         when (node) {
             is StyledText -> inline(paragraphStyle).addText(
-                node.text, span(spanStyle, background), spanStyle, node.sourcePath,
-                authoredRunStyle = authoredInlineStyle,
+                node.text, span(scope?.textStyle ?: spanStyle, background), spanStyle, node.sourcePath,
+                authoredRunStyle = scope?.authored,
             )
             is StyledElement -> visitElement(node, paragraphStyle, background, inlineDepth, box)
         }
@@ -145,10 +145,9 @@ internal class TableCellContentBuilder(
         val style = node.style
         if (style.display == CssDisplay.None || node.source != StyledElementSource.Document) return
         val background = style.backgroundColor ?: inheritedBackground
-        val previousAuthoredStyle = authoredInlineStyle
-        if (style.display.inlineForTable(inlineDepth, blockAtRoot)) {
-            if (node.createsAuthoredInlineRun()) authoredInlineStyle = style
-        }
+        val previousScope = scope
+        scope = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
+            InlineScope(node, previousScope, paragraphStyle) else null
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
             // 与正文聚合一致：显式块先提升，标签自身不再拦截其正文。
@@ -167,14 +166,19 @@ internal class TableCellContentBuilder(
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
         }
-        authoredInlineStyle = previousAuthoredStyle
+        scope = previousScope
     }
 
     private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox) {
+        if (paragraphStyle.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote()) {
+            inline(paragraphStyle).addNoteImage(images.noteImage(node), span(node.style, background), node.sourcePath,
+                scope?.noteFontSize() ?: paragraphStyle.fontSize)
+            return
+        }
         val image = images.resolve(node, box)
         if (image.size.width <= 0f || image.size.height <= 0f) return
         inline(paragraphStyle).addImage(
-            image, span(node.style, background), node.sourcePath, node.style.tableImageAlignment(paragraphStyle),
+            image, span(node.style, background), node.sourcePath, node.style.imageAlignment(paragraphStyle),
         )
     }
 
@@ -275,13 +279,6 @@ private fun CssDisplay.inlineForTable(inlineDepth: Int, blockAtRoot: Boolean): B
     CssDisplay.Inline, CssDisplay.InlineBlock -> true
     CssDisplay.Block -> blockAtRoot && inlineDepth == 0
     else -> false
-}
-
-private fun CssStyle.tableImageAlignment(parent: CssStyle): InlineImageAlignment {
-    val align = if (verticalAlignOffset != null) CssVerticalAlign.Baseline else verticalAlign
-    val shift = if (align == CssVerticalAlign.Middle) -parent.fontSize / 4f
-    else verticalAlignShift(parent.fontSize, lineHeight ?: fontSize)
-    return InlineImageAlignment(align, shift)
 }
 
 /** 单元格段落排版并保留逐行源映射；坐标原点为内容盒左上角。 */

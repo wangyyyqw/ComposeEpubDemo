@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -15,7 +16,6 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWritingMode
 import kotlin.math.roundToInt
-import kotlin.math.abs
 
 internal data class LineBox(
     val ascent: Float,
@@ -43,7 +43,7 @@ internal class TextLineMetrics(
     private val measuredMap: Utf16TextMap? = null,
 ) {
     private val input = layout.layoutInput
-    private val text = if (css.float == CssFloat.None) input.text else input.text.floatMetricText()
+    private val text = (if (css.float == CssFloat.None) input.text else input.text.floatMetricText()).unshifted()
     private val naturalStyle = input.style.copy(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )
@@ -59,7 +59,7 @@ internal class TextLineMetrics(
             if (from >= until || run.item.isImage) continue
             val fragment = sourceText(from, until)
             if (fragment.isEmpty()) continue
-            val raw = natural(fragment)
+            val raw = natural(fragment).shifted(run.item.baselineOffset)
             result = result?.merge(raw) ?: raw
         }
         return result?.let { NaturalFontExtents(it.ascent, it.descent) }
@@ -75,6 +75,7 @@ internal class TextLineMetrics(
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         var used = strut
+        var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
         var canTrim = trimTextEdges && !hasRuby && sourceText(start, end).text.any { it != '\uFFFC' && !it.isWhitespace() }
         for (run in runs) {
@@ -84,17 +85,25 @@ internal class TextLineMetrics(
             val fragment = sourceText(from, until)
             if (fragment.isEmpty()) continue
             val raw = natural(fragment)
-            content = content.merge(raw)
-            used = used.merge(leading(fragment, run.item.lineHeight, raw))
+            val offset = run.item.baselineOffset
+            val box = leading(fragment, run.item.lineHeight, raw)
+            content = content.merge(raw.shifted(offset))
+            used = used.merge(box)
+            if (offset != 0f) {
+                val moved = box.shifted(offset)
+                shifted = shifted?.merge(moved) ?: moved
+            }
             canTrim = canTrim && run.item.trimTextEdges
         }
         // 固定引擎先以段落字体的 U+FFFC 合成文字行，再放入外部盒。
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
-        val textHeight = if (hasInlineBox) {
+        val baseHeight = if (hasInlineBox) {
             maxOf(used.height(css.lineHeight), leading(inlineText(start, end), css.lineHeight).height(css.lineHeight))
         } else used.height(css.lineHeight)
         // 真实盒合成使用最终文字行高减 ascent；光标 descent 不含整行取整与占位回退的额度。
-        if (hasInlineBox) used = FontExtents(used.ascent, textHeight - used.ascent)
+        if (hasInlineBox || shifted != null) used = FontExtents(used.ascent, baseHeight - used.ascent)
+        if (shifted != null) used = used.merge(shifted)
+        val textHeight = if (shifted == null) baseHeight else used.ascent + used.descent
         var edgeAlignedHeight = 0f
         var edgeAlignedAscent = 0f
         var includeTextStrut = false
@@ -127,7 +136,7 @@ internal class TextLineMetrics(
         // 图片和原子盒继续保留实际小数尺寸；原生文字行高取整不作用于外部盒。
         val measuredHeight = if (hasInlineBox) {
             if (includeTextStrut) maxOf(textHeight, maxOf(used.ascent, edgeAlignedAscent) + used.descent) else textHeight
-        } else used.height(css.lineHeight)
+        } else textHeight
         val height = maxOf(measuredHeight, textHeight, edgeAlignedHeight, 1f)
         // top 盒参与最终基线；真实外部盒尺寸仍保留小数。
         val ascent = if (edgeAlignedAscent > 0f) minOf(height, maxOf(used.ascent, edgeAlignedAscent)) else used.ascent
@@ -219,6 +228,16 @@ internal class TextLineMetrics(
     }
 }
 
+/** 原生绘制保留位移，度量时先移除，合成行盒时只移动一次带行距的文字框。 */
+private fun AnnotatedString.unshifted(): AnnotatedString {
+    if (spanStyles.none { (it.item.baselineShift?.multiplier ?: 0f) != 0f }) return this
+    return mapAnnotations { range ->
+        val style = range.item as? SpanStyle
+        if (style?.baselineShift == null) range else
+            AnnotatedString.Range(style.copy(baselineShift = null), range.start, range.end, range.tag)
+    }
+}
+
 internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
     platformNaturalFontExtents(layoutInput)?.let { return it }
     // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
@@ -227,6 +246,8 @@ internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
 }
 
 private data class FontExtents(val ascent: Float, val descent: Float) {
+    fun shifted(offset: Float) = if (offset == 0f) this else FontExtents(ascent - offset, descent + offset)
+
     fun merge(other: FontExtents): FontExtents = FontExtents(maxOf(ascent, other.ascent), maxOf(descent, other.descent))
 
     // normal 与冻结引擎一致：两侧各自取整；自然 baseline 仍保留原始小数。
@@ -235,7 +256,7 @@ private data class FontExtents(val ascent: Float, val descent: Float) {
     } else {
         val measured = (ascent + descent).roundToInt().toFloat()
         // 与冻结产品相同：只把接近作者行高的原生取整还原为小数；fallback 扩展仍保留。
-        if (abs(measured - lineHeight) <= .6f) lineHeight else measured
+        if (measured in (lineHeight - .6f)..(lineHeight + .6f)) lineHeight else measured
     }
 
     fun withLeading(lineHeight: Float?): FontExtents {

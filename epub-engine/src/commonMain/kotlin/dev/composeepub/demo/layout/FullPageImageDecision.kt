@@ -81,6 +81,7 @@ internal fun decideFullPageImage(
         analysis.hasSingleImage && !analysis.imageSource.isNullOrEmpty()
     } ?: return null
 
+    if (mode == FullPageImageDecisionMode.AutomaticReflow && image.isZhangyueNote()) return null
     when (mode) {
         FullPageImageDecisionMode.FixedLayout -> if (analysis.hasText) return null
         FullPageImageDecisionMode.ExplicitOpfFlag -> Unit

@@ -211,10 +211,12 @@ data class CssStyle(
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
         verticalAlignOffset?.let { -it.resolve(lineHeight) } ?: when (verticalAlign) {
             CssVerticalAlign.Subscript -> parentFontSize / 5f + 1f
-            CssVerticalAlign.Superscript -> -(parentFontSize / 3f + 1f)
+            CssVerticalAlign.Superscript -> superscriptShift(parentFontSize)
             else -> 0f
         }
 }
+
+internal fun superscriptShift(parentFontSize: Float): Float = -(parentFontSize / 3f + 1f)
 
 enum class CssDisplay {
     Inline, Block, None, InlineBlock, ListItem, Table, Flex,

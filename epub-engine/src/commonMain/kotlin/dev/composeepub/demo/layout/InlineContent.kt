@@ -13,11 +13,45 @@ import dev.composeepub.demo.css.CssRubyAlign
 import dev.composeepub.demo.css.CssRubyPosition
 import dev.composeepub.demo.css.CssTextCombineUpright
 import dev.composeepub.demo.css.CssTextOrientation
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.superscriptShift
 import kotlin.jvm.JvmOverloads
+
+/** 只在行内构流期间保留祖先。无声明的包装延续最近文字偏移，有声明的节点重新定位。 */
+internal class InlineScope(
+    private val node: StyledElement,
+    private val parent: InlineScope?,
+    private val paragraph: CssStyle,
+) {
+    private val parentStyle get() = parent?.node?.style ?: paragraph
+    val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
+    val textStyle: CssStyle = node.style.let { css ->
+        val owner = if (!css.hasLocalDeclarations && css.verticalAlign == CssVerticalAlign.Baseline &&
+            css.verticalAlignOffset == null) parent?.textStyle ?: css else css
+        val shift = owner.verticalAlignShift(parentStyle.fontSize, owner.lineHeight ?: owner.fontSize)
+        if (shift == 0f) css else css.copy(verticalAlign = owner.verticalAlign, verticalAlignOffset = CssLength(-shift))
+    }
+
+    /** 掌阅注号只跳过直接包裹图片的链接和上标，保留外层正文的实际阅读字号。 */
+    fun noteFontSize(): Float {
+        var wrapper = parent
+        if (wrapper?.node?.tag == "a") wrapper = wrapper.parent
+        if (wrapper?.node?.tag == "sup") wrapper = wrapper.parent
+        return wrapper?.node?.style?.fontSize ?: paragraph.fontSize
+    }
+}
+
+internal fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
+    val align = if (verticalAlignOffset != null) CssVerticalAlign.Baseline else verticalAlign
+    val shift = if (align == CssVerticalAlign.Middle) {
+        -parent.fontSize * (parent.fontSizeAdjust ?: .5f) / 2f
+    } else verticalAlignShift(parent.fontSize, lineHeight ?: fontSize)
+    return InlineImageAlignment(align, shift)
+}
 
 internal data class InlineImage(
     val layoutOffset: Int,
@@ -67,6 +101,7 @@ internal data class InlineStyle(
     /** 该 run 是否由真实作者行内元素发起；首字伪元素不能覆盖它。 */
     val isAuthoredRun: Boolean = false,
     val backgroundBoxStyle: CssStyle? = null,
+    val baselineOffset: Float = 0f,
 )
 
 internal data class RubyStyle(
@@ -277,6 +312,16 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     fun addBreak(style: InlineStyle, path: List<Int>?) {
         pendingSpace = null
         marker('\n', style, path)
+    }
+
+    fun addNoteImage(image: ResolvedImage, style: InlineStyle, path: List<Int>?, fontSize: Float) {
+        val side = fontSize / 2f
+        val shift = InlineImageAlignment(CssVerticalAlign.Baseline, superscriptShift(fontSize))
+        // 居中留白计入方形占位，使非方形注号等比缩放且不改变基线。
+        val size = image.size * (side / maxOf(image.size.width, image.size.height))
+        val x = (side - size.width) / 2f
+        val y = (side - size.height) / 2f
+        addImage(image.copy(size = size), style, path, shift, InlineImageMargins(y, x, y, x))
     }
 
     fun addImage(
