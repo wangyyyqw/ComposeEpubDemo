@@ -1,0 +1,84 @@
+# Spectacular 排版差异审计
+
+2026-12-13。对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 958609b](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b)。当前改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
+
+## 范围与计数
+
+以 Git 对象为准，按目录清点 `*_test.dart`，核对历史对照提交 `9da4dc2` 之后的变动，再从代表性测试追查声明、测量、分页、绘制和命中路径。表中统计的是测试文件。没有逐项执行 Flutter 测试，不能据此给出通过率。既有 29 组冻结样本仍可用于回归，不覆盖下列所有场景。
+
+| Spectacular 测试目录 | 文件数 | 相对 9da4dc2 新增或变更 | 核查范围 |
+|---|---:|---:|---|
+| `reader_core/test/css` | 83 | 12 | 选择器、级联、字体、作者盒、表格、装饰 |
+| `layout`、`pagination`、`table` | 75 | 10 | 断行、横竖混排、浮动、分栏和分页 |
+| `paint` | 73 | 1 | 背景、边框、主题、阴影、坐标与合成 |
+| `epub`、`parser` | 49 | 9 | 文档、资源、书内字体、脚注、渐进布局 |
+| `text`、`position`、`cache` | 18 | 5 | 字簇、原文坐标、改版恢复、分页索引 |
+| `snapshot`、`audit` | 6 | 0 | 样本和集成检查 |
+| **核心合计** | **304** | **37** | 不含编辑器、TXT 转换、性能基准与顶层包测试 |
+| `reader_ui/test` | 116 | 41 | 清点全部文件，仅抽查与版面、资源和命中相关的交互 |
+
+以下行号固定在上述两个提交。Kotlin 路径默认相对 [epub-engine 的 demo 目录](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b/epub-engine/src/commonMain/kotlin/dev/composeepub/demo)，Dart 路径默认相对 [reader_core/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/lib)，测试相对 [reader_core/test](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/test)。`ui 包` 指 [reader_ui/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_ui/lib)。
+
+## 本轮背景与出血的验证边界
+
+| 场景 | 修复前行为 | 对方可复验的断言 |
+|---|---|---|
+| HTML 与 body 同时有背景 | `layout/ChapterLayout.kt:947` 只提取 body 为页背景 | `css/epub_style_compatibility_chapter_test.dart:109–132` 要求整页底色与正文盒底色分别保留 |
+| 单个满页 cover 容器 | `ui/PaperPage.kt:35` 只允许专用整页图越过正文裁剪 | `css/full_page_background_container_test.dart:129` 对照四边色带、文字、CFI 和点击 |
+| 多层图片、渐变和边缘偏移 | `css/CssDeclarations.kt:757–800` 最多两个定位值，未保留完整层列表 | `css/title_background_chapter_test.dart:176` 核对右侧 20px 留白，`paint/page_background_test.dart:155` 核对铺满 |
+| 多看父级头图出血 | `css/CssDeclarations.kt:97–108` 缺少两种出血属性入口 | `css/ancestor_bleed_chapter_test.dart:243` 用比例和定宽限制检查图宽、页顶、右边缘及后续正文 |
+| 表格行背景 | `layout/PageComposer.kt:1284–1305` 整行直接涂满，格间隙、跨行续格和隐藏格未分开 | `css/table_row_background_chapter_test.dart:133,188,221,447` 按起始行定位图层，在可见格裁剪，重复表头单独复核 |
+
+### 本轮同书实测
+
+使用 [fa6a5488](https://github.com/wangyyyqw/Spectacular/tree/fa6a5488e673d0ce128f9803bd6d01f4e05b5f05) 的 Flutter 测试环境离线执行上表相关的 9 个测试文件，90 项通过。复核至 [0157f9f9 的增量](https://github.com/wangyyyqw/Spectacular/compare/fa6a5488...0157f9f9)，变化限于编辑器及其测试，阅读排版、绘制和本轮用例均未改变。Flutter 的通过数只表示参照行为可复现。
+
+从对方测试导出 5 份合成 EPUB，交给本项目桌面端打开和绘制。双方均为单页。测试未改动参照引擎，没有把样书、像素文件或本机路径写入仓库。
+
+| 用例 | 条件 | 结果 |
+|---|---|---|
+| 祖先出血头图 | 1080 × 2400，倍率 2.8125，绿色区域按左、上、右、下记录，右下不含边界 | 两端的 100% 均为 (0, 0, 1080, 607)，80% 为 (108, 0, 972, 486)，300px 为 (119, 0, 961, 474) |
+| body 整纸色带图 | 384 × 853⅓，输出 384 × 854 | RGB 差异仅在第 213、426、853 行，坐标从零起算。前两行为色带过渡，末行为非整数纸面边缘 |
+| Flex 满页色带图叠加标题 | 同上，含居中 TEXT 标题 | 两侧边缘仅有上述三行存在差异。中部标题区域另有差异，两端未统一 Ahem 字体，不能据此判定文字像素一致 |
+
+[本项目的修复](https://github.com/wangyyyqw/ComposeEpubDemo/commit/d0f789e)对应的可移植回归见 `PageBleedTest`、`AuthorBackgroundLayersTest`、`TableRowBackgroundTest`。实测不包含设备系统栏、原书复现或全部 29 组冻结矩阵。连续滚动只在横向扩展至纸面，纵向按章节切片衔接。上述色带交界与字体差异仍需在相同字体、倍率和渲染后端下复核。
+
+## 其他已确认的实现差距
+
+以下按影响排序。已确认指源码中存在不同的处理规则。用户实际书籍受影响的页数和视觉程度仍需同书对照。
+
+| 优先级与场景 | Compose EPUB 路径 | Spectacular 路径与最小验证 |
+|---|---|---|
+| P0　超高表格续排 | `layout/PageComposer.kt:1190–1246,1392–1422` 按行推进，首行放不下可直接提交整行。格内缺少独立的续排游标，存在页外文字被裁掉的风险 | `layout/table_page_flow.dart:14–50,241–305` 按格保存下一文字行。用 `css/table_row_background_chapter_test.dart:299,328` 的长文本和 rowspan，拼接各页原文，核对不丢不重及首尾 CFI。行背景修复不改变该分页算法 |
+| P0　绝对和固定定位、堆叠顺序 | `css/CssValues.kt:6–41` 有 position 枚举，缺少 top、right、bottom、left、逻辑 inset 和 z-index。`layout/ChapterLayout.kt:372–387` 仍走常规内容流 | `css/computed_style.dart:2503–2506,3297`、`layout/paginator.dart:1912–1970`、`paint/page_renderer.dart:386`。定位标签跟随卡片换页，交换 z-index 后检查遮挡次序，参考 `css/orphaned_absolute_page_boundary_test.dart:14` 和 `paint/z_index_test.dart:70–95` |
+| P0　样式表条件 | `epub/EpubDocument.kt:421–454` 过滤 alternate，未排除 disabled。`css/CssStyleSheet.kt:158–168` 仅识别有限媒体类型 | `css/parser.dart:602`、`css/cascade.dart:759–821`。用禁用样式表和含 min/max-width、orientation 的规则切换横竖屏。支持 vw/vh 单位仍需单独验证媒体条件 |
+| P0　选择器漏配 | `css/CssSelector.kt:223–258` 支持 is、not、where 和基础 nth 公式，缺少 :lang、:has、nth-child(An+B of S)。同一列表解析失败可能跳过整条规则，见 `css/CssStyleSheet.kt:140` | `css/selector.dart:950–995`，对照 `css/selector_test.dart:255,298,316` 的继承语言、相邻图片和筛选后序号 |
+| P0　字体分片 | `css/CssFontFace.kt:49–73` 只记录是否声明 unicode-range，未保存范围供选字 | `css/font_face_selection.dart:19–68,94–96`。按 `css/book_font_subsets_test.dart:89,136,205` 以同族同字重的拉丁与汉字分片测试重叠范围、补充平面和整簇回退 |
+| P1　多看及旧前缀 | `css/CssDeclarations.kt:97–108` 未统一映射 duokan-paragraph-align、duokan-margin-before、-duokan-text-fill、-epub-writing-mode、-webkit-text-combine 等别名 | `css/property_aliases.dart:14–105,209–215`。核对 `css/private_properties_test.dart:27–44,61–74` 的缩进、对齐、渐变首色、段距及专用垂直对齐 |
+| P1　首行和行尾 | `css/CssSelector.kt:146–156` 支持首字，缺少 ::first-line。`css/CssValues.kt:6–41` 未声明 hanging-punctuation、text-overflow | `epub/chapter/chapter_styles.dart:315`、`layout/line_breaker.dart:3240,4857`。分别测重排后的首行范围、allow-end 及 nowrap 加 ellipsis 的有效宽度 |
+| P1　中文固定字距 | `layout/CjkJustification.kt:44–63` 对非零字距跳过行末补齐 | `layout/prose_line_fill.dart:6–23` 允许全段统一正字距。按 `css/prose_line_fill_chapter_test.dart:228` 验证 344px 宽、1px 字距，末行、缩进和命中不变 |
+| P1　复杂分栏 | `layout/MulticolLayout.kt:61–73,99–124` 遇嵌套多栏、块图、部分装饰子树时回退普通块流 | `layout/multicol_flow.dart:196–254`，参考 `css/multicol_container_chapter_test.dart:541,630,644`，检查嵌套跨页、浮动绕排和底边框 |
+| P1　Flex 生成内容 | `layout/FlexLayout.kt:27–43,167–170` 直接文本回退，过滤前后伪元素 | `epub/chapter/generated_block_builder.dart:12`。按 `css/generated_flex_metadata_chapter_test.dart:166–242` 检查动态标签、计数器、装饰短线和生成图片 |
+| P1　自动表格列宽和 HTML 格线 | `layout/TableLayout.kt:102–118,344–371` 取列及首行声明，未逐格传 preferredWidth。`css/StyleChapter.kt:593` 无 table border 属性映射 | `epub/chapter/table_block_builder.dart:752–769`、`css/cascade.dart:257–266`。首行合并两列，次行分配百分比列宽，见 `css/table_row_background_chapter_test.dart:391` |
+| P1　脚注尺寸与点击区 | `epub/EpubLinks.kt:456–459` 能识别注号，未见 `layout/ChapterImages.kt:28–62` 针对掌阅注图做半字号处理 | `epub/chapter/inline_content_builder.dart:48–74` 的掌阅图标按外层正文字号一半并上标。`epub/chapter/chapter_style_resolver.dart:714–755` 对指定注号属性的固定背景盒放大 1.4 倍。需分别测图片、背景盒和普通链接 |
+| P1　夜间文字可读性 | `layout/ReaderPaintStyle.kt:39–53` 显式色通常只在与底色相同时回退，未按深底深色中性色的对比度处理 | `paint/page_renderer.dart:1290–1343`。对照 `paint/page_background_test.dart:282–357`，检查接近底色的深灰、透明字、强调色及离开卡片后的恢复 |
+| P1　盒裁剪与装饰 | `css/CssValues.kt:6–41` 缺少 overflow 族、box-shadow 和 outline 族的作者声明 | `css/computed_style.dart:2040,2190`、`paint/page_renderer.dart:750,2395,2430,6315`。核对固定高度溢出、内外阴影及轮廓偏移。text-shadow 在对方有解析，尚未确认文字绘制消费，不按完整功能计入 |
+
+## 阅读时重排、定位与交互
+
+| 场景 | 源码差异与回归方向 |
+|---|---|
+| 读者样式覆盖 | `../engine/EpubTextStyle.kt:5–13` 的宿主入口缺少独立首行缩进、强制正文字体、紧凑中西文及字距选项，参见 `css/reader_overrides.dart:12–50`。书内 CSS 支持这些属性不能替代用户覆盖 |
+| 原文范围装饰 | `../engine/EpubReading.kt:86–127` 支持 CFI 范围和几何，未见按范围改变字体、字距和占位再重排的入口。对方 `text/reader_text_overlay.dart:10–50` 与 `epub/epub_chapter_source.dart:537` 区分测量和纯颜色变化 |
+| 双页与图片手势 | `ui/ReadingLayoutMode.kt:12–16` 和 `epub-compose` 的 `ReaderPaper.kt:255–266` 未见对开配页、页内双击图片预览。对照 ui 包 `reader_session.dart:492–550`、`reader_gallery_controller.dart:137–191`，测试跨章配页及双击不误翻页。OPF 左右裁切和双页阅读是独立能力 |
+| 阅读语义 | `epub-compose` 的 `ReaderPaper.kt:320–326` 合并正文行。对方 `paint/semantics_builder.dart:6–36` 与 ui 包 `a11y/semantics_layer.dart:81–84` 保留分块角色、位置和阅读顺序。需检查表格、标题、列表和滚动焦点 |
+| 会话间复用 | `ui/ChapterCacheBudget.kt:31` 与 `../engine/EpubLocation.kt:6–22` 提供内存预算和续读提示。未检出等价的分页索引落盘或外链样式解析跨会话复用，参见 `cache/chapter_pagination_store.dart:11–52`、`epub/epub_chapter_source.dart:1270–1310`、`epub/chapter/chapter_styles.dart:31,203–207`。未做耗时比较 |
+| 文件改版 | `../engine/EpubLocation.kt:15–22` 在版本不匹配时只使用 CFI。对方 `position/revision_relocator.dart:12–67` 还校验摘录、章节指纹并处理重新分章和歧义。这与同版改字号后恢复分开验证 |
+
+## 尚需同书验证
+
+- 浮动清除已有 `layout/PreparedChapterFlow.kt:287` 和 `layout/PageComposer.kt:966`，用 `css/chat_container_clear_chapter_test.dart:74` 的左右头像、双侧清除和行间距确认容器底边。不能仅凭对方修复记录判为缺失。
+- `layout/PageComposer.kt:317` 共用普通占位。对照 `layout/paginator.dart:3393` 和 `layout/image_gallery_test.dart:152`，仅尾外边距超页时核对标题和整组画廊能否同页。
+- 竖排、注音、双向文字、自动断词、固定版单图已有实现。窄 Flex 竖排标题、混合字簇、Ruby 内边距、SVG 变体分别参考 `css/vertical_flex_title_chapter_test.dart:92`、`text/script_fallback_test.dart:19`、`css/ruby_content_box_chapter_test.dart`、`css/fullscreen_svg_variant_chapter_test.dart`。两边的固定版复杂图文降级应另记，不用单图结果代表复杂固定版。
+
+复验时固定 EPUB、字体文件、字号、设备倍率、系统安全区和纸面边距，先比较章节原文、逐行 UTF-16 区间、页首尾 CFI 与命中，再核对可见矩形和像素。横竖屏、夜间、连续滚动及翻页快照分别采集。仓库的 `tools/capture_flutter.py:19` 仍固定到旧版，复测最新主线需单独标记来源提交和输出目录，保留旧基线。
