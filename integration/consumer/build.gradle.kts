@@ -6,12 +6,14 @@ plugins {
 
 val withReader = providers.gradleProperty("withReader").isPresent
 
+val epubVersion = if (providers.gradleProperty("epubSdk").isPresent) "0.1.0" else "0.1.0-SNAPSHOT"
+
 kotlin {
     jvm("desktop")
     sourceSets {
         commonMain.dependencies {
             val library = if (withReader) "epub-compose" else "epub-engine"
-            implementation("dev.composeepub:$library:0.1.0-SNAPSHOT")
+            implementation("dev.composeepub:$library:$epubVersion")
         }
         val desktopTest by getting {
             if (withReader) kotlin.srcDir("src/readerTest/kotlin")

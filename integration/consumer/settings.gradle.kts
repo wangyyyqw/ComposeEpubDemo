@@ -8,7 +8,14 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
-        mavenLocal { content { includeGroup("dev.composeepub") } }
+        val sdk = providers.gradleProperty("epubSdk").orNull
+        exclusiveContent {
+            forRepository {
+                if (sdk == null) mavenLocal()
+                else maven { url = uri(file(sdk).resolve("repository")) }
+            }
+            filter { includeGroup("dev.composeepub") }
+        }
         google()
         mavenCentral()
     }
