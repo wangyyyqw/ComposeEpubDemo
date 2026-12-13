@@ -12,10 +12,13 @@ from compare_android_benchmark import ACTIONS, BOOKS, compare
 def report(duration):
     samples = [[f"{book}-{i}", phase, duration if i else 200_000_000]
                for book in BOOKS for phase in ("open", "reflow") for i in range(21)]
+    samples.extend([["notes-20", "wait", duration] for _ in range(20)])
+    samples.append(["mixed-20", "crossed", 1])
+    resources = [[f"{name}-{i}", "closed", 1, 0, 0, 0, 0, 0] for name in BOOKS for i in range(21)]
     frames = [["mixed-20", phase, 12_000_000, 10_000_000, 0, 0] for phase in ACTIONS for _ in range(300)]
     return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
                 density=480, probe="采集器", books={name: name for name in BOOKS}, peakPssKiB=1000,
-                frames=frames, samples=samples)
+                frames=frames, samples=samples, resources=resources)
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -48,12 +51,22 @@ class BenchmarkTest(unittest.TestCase):
 
     def test_guardrails(self):
         after = report(75)
-        after["peakPssKiB"] = 1101
-        after["samples"][-2][-1] = after["samples"][-4][-1] = 106
+        after["peakPssKiB"] = 1051
+        after["samples"][122][-1] = after["samples"][124][-1] = 106
         result = compare(report(100), after)
         self.assertEqual("未达标", result["status"])
         self.assertEqual(2, len(result["failed"]))
         self.assertEqual("未达标", compare(report(100), report(81))["status"])
+
+    def test_tail_and_resource_evidence(self):
+        before, after = report(100), report(70)
+        before["frames"][0][2] = 1
+        after["resources"][0][6] = 20
+        result = compare(before, after)
+        self.assertEqual(2, len(result["failed"]))
+        self.assertEqual(299, result["before"]["frames"]["turn"]["consecutiveOverBudget"])
+        self.assertEqual(12, result["after"]["frames"]["turn"]["p99Ms"])
+        self.assertEqual(1, len(result["after"]["resources"]["outstanding"]))
 
     def test_invalid_inputs(self):
         for change in (dict(probe="其他版本"), dict(hz=60), dict(error="超时"), dict(samples=[])):

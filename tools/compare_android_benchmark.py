@@ -14,7 +14,8 @@ def percentiles(values):
         return {"count": 0}
     ordered = sorted(values)
     return {"count": len(values), "p50Ms": statistics.median(values) / 1e6,
-            "p95Ms": ordered[math.ceil(len(values) * .95) - 1] / 1e6}
+            "p95Ms": ordered[math.ceil(len(values) * .95) - 1] / 1e6,
+            "p99Ms": ordered[math.ceil(len(values) * .99) - 1] / 1e6}
 
 
 def frame_stats(frames, action):
@@ -22,8 +23,15 @@ def frame_stats(frames, action):
     valid = [(total, budget) for _, _, total, budget, first, _ in rows
              if first == 0 and total > 0 and budget > 0]
     lost = sum(row[-1] for row in rows)
+    streak = longest = 0
+    for _, phase, total, budget, first, lost_before in frames:
+        if lost_before:
+            streak = 0
+        streak = streak + 1 if phase == action and first == 0 and total > budget > 0 else 0
+        longest = max(streak, longest)
     return dict(percentiles([total for total, _ in valid]), droppedReports=lost,
-                excluded=len(rows) - len(valid),
+                excluded=len(rows) - len(valid), firstDraw=sum(row[4] == 1 for row in rows),
+                consecutiveOverBudget=longest,
                 overBudget=sum(total > budget for total, budget in valid),
                 overBudgetRatio=sum(total > budget for total, budget in valid) / len(valid) if valid else None)
 
@@ -36,17 +44,38 @@ def summarize(data):
         for phase in ("open", "reflow"):
             key = f"{book}/{phase}"
             rounds = {label: ns for label, action, ns in samples if action == phase and label.startswith(book + "-")}
-            if set(rounds) != {f"{book}-{i}" for i in range(21)} or min(rounds.values()) <= 0:
+            count = sum(action == phase and label.startswith(book + "-") for label, action, _ in samples)
+            if count != 21 or set(rounds) != {f"{book}-{i}" for i in range(21)} or min(rounds.values()) <= 0:
                 raise ValueError(f"{key} 缺少完整测量轮次")
             warmup[key] = rounds.pop(book + "-0") / 1e6
             timed[key] = percentiles(list(rounds.values()))
     return dict(source=data["source"], revision=data["revision"], warmupMs=warmup, timed=timed,
                 peakPssKiB=data["peakPssKiB"],
-                actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in ACTIONS},
+                actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in (*ACTIONS, "wait")},
+                crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
+                resources=resource_stats(data.get("resources", [])), phases=stage_stats(data.get("stages", [])),
                 frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
 
 
-def compare(before, after, tail_limit=.05, memory_limit=.10):
+def resource_stats(records):
+    names = ("chapterBytes", "imageBytes", "tasks", "owners", "fontBytes", "encodedBytes")
+    peaks = {name: max((r[i + 2] for r in records), default=0) for i, name in enumerate(names)}
+    closed = [r for r in records if r[1] == "closed"]
+    # 关书观察点持有最后的只读页面快照，另行报告快照估值，不能将其当成活跃租约。
+    return dict(peaks=peaks, closed=len(closed), retainedSnapshots=max((r[2] for r in closed), default=0),
+                outstanding=[r[0] for r in closed if any(r[3:])])
+
+
+def stage_stats(records):
+    groups = {}
+    for label, phase, index, name, duration in records:
+        if phase in ("open", "reflow") and index == 0 and not label.endswith("-0"):
+            key = f"{label.split('-')[0]}/{phase}/{name}"
+            groups.setdefault(key, []).append(duration)
+    return {k: percentiles(v) for k, v in groups.items()}
+
+
+def compare(before, after, tail_limit=.05, memory_limit=.05):
     for key in ("model", "os", "hz", "viewport", "density", "probe", "books"):
         if not before.get(key) or before[key] != after.get(key):
             raise ValueError(f"采集条件不一致或缺失 {key}")
@@ -63,12 +92,24 @@ def compare(before, after, tail_limit=.05, memory_limit=.10):
             failed.append(f"{name} P95 回退超限")
     if b["peakPssKiB"] > a["peakPssKiB"] * (1 + memory_limit):
         failed.append("采样峰值 PSS 回退超限")
+    pair_wait = [r["actions"]["wait"] for r in (a, b)]
+    if any(w["count"] < 20 for w in pair_wait):
+        missing.append("跨章等待")
+    elif pair_wait[1]["p50Ms"] > pair_wait[0]["p50Ms"] * .8:
+        failed.append("跨章等待中位数降幅不足 20%")
+    if any(not r["crossed"] for r in (a, b)):
+        missing.append("滚动跨章")
+    if any(r["resources"]["closed"] != 63 for r in (a, b)):
+        missing.append("关闭后资源检查")
+    if b["resources"]["outstanding"]:
+        failed.append("关闭后资源未释放")
     for name in ACTIONS:
         pair = [run["frames"][name] for run in (a, b)]
         if any(f["count"] < 300 or f["droppedReports"] for f in pair):
             missing.append(name)
-        elif pair[1]["p95Ms"] > pair[0]["p95Ms"] * (1 + tail_limit):
-            failed.append(f"{name} 帧耗时 P95 回退超限")
+        if name in ("turn", "scroll") and all(f["count"] for f in pair):
+            if pair[1]["overBudgetRatio"] > pair[0]["overBudgetRatio"]:
+                failed.append(f"{name} 超预算帧率上升")
     status = "未达标" if failed else "证据不足" if missing else "达标"
     return dict(status=status, failed=failed, insufficientFrames=missing, before=a, after=b,
                 model=before["model"], hz=before["hz"], tailLimit=tail_limit, memoryLimit=memory_limit)
@@ -79,7 +120,7 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--tail-limit", type=float, default=.05, help="P95 最大回退比例")
-    parser.add_argument("--memory-limit", type=float, default=.10, help="采样峰值 PSS 最大回退比例")
+    parser.add_argument("--memory-limit", type=float, default=.05, help="采样峰值 PSS 最大回退比例")
     args = parser.parse_args()
     try:
         reports = [json.loads(p.read_text()) for p in (args.before, args.after)]

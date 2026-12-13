@@ -9,6 +9,7 @@ import subprocess
 from zipfile import ZipFile, ZipInfo
 
 import build_mixed_epub as sample
+from benchmark_probes import instrument
 from capture_android import BUILD_INPUTS, PRODUCTION, ROOT, digest
 
 
@@ -44,6 +45,7 @@ def prepare(project, revision):
     with ZipFile(io.BytesIO(contents)) as archive:
         archive.extractall(project)
     (project / "gradlew").chmod(0o755)
+    instrument(project)
     module = project / "composeApp"
     src = module / "src/androidMain"
     probes = list((ROOT / "tools/android_benchmark").glob("*.kt"))
@@ -70,7 +72,7 @@ android {
     fingerprint = digest(project, [p for p in project.rglob("*") if p.is_file()])
     (assets / "identity.json").write_text(json.dumps(dict(
         revision=revision,
-        source=fingerprint, probe=digest(ROOT, probes),
+        source=fingerprint, probe=digest(ROOT, probes + [ROOT / "tools/benchmark_probes.py"]),
         books={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in assets.glob("*.epub")})))
 
 
