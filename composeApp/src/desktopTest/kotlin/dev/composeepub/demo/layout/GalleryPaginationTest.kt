@@ -61,6 +61,20 @@ class GalleryPaginationTest {
     }
 
     @Test
+    fun 标题和画廊只有底部外边距超高时同页() {
+        val html = "<p style='height:20px;break-after:avoid'>标题</p>" +
+            "<div class='duokan-image-gallery' style='width:80px;height:84px;margin:10px;padding:2px;break-inside:avoid'>" +
+            "<div class='duokan-image-gallery-cell'><p>A</p></div>" +
+            "<div class='duokan-image-gallery-cell'><p>B</p></div></div>"
+        withGalleryBook(html) { chapter ->
+            val page = paginateChapter(chapter, styleChapter(chapter), 104, 118, measurer, trimTextEdges = false).single()
+            assertEquals("标题AB", page.sourceText)
+            assertEquals(116f, page.galleries.single().rect.bottom, .01f)
+            assertEquals(118f, page.flowExtent, .01f)
+        }
+    }
+
+    @Test
     fun `精确可容纳的画廊留在当前页且超高画廊整组移页`() {
         val exactBody = "<p style='height:20px'>前</p><div class='duokan-image-gallery' style='height:40px'>" +
             "<div class='duokan-image-gallery-cell'><p>A</p></div><div class='duokan-image-gallery-cell'><p>B</p></div></div>"

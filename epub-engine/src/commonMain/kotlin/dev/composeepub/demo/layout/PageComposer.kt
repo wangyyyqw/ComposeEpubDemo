@@ -1869,11 +1869,15 @@ internal class PageComposer(
 
     /** 封页才消费真实续尾；自然片不含后继待消费段距，也不改变原分页填满视口的画框。 */
     private fun scrollDecorationRects(repeatDecoration: Boolean): Pair<Float, Map<PageBand, Rect>> {
-        if (layoutContract != ChapterLayoutContract.FrozenPublication) return flowTop(false) to emptyMap()
+        // 只截去超出纸面的折叠正外边距。真实超高内容、负边距和明确的空白高度仍计入滚动。
+        val natural = if (pendingMargin > 0f) {
+            minOf(flowTop(false), maxOf(height.toFloat(), used + leading + cloneLeading))
+        } else flowTop(false)
+        if (layoutContract != ChapterLayoutContract.FrozenPublication) return natural to emptyMap()
         val continuing = activeBands.filter { active ->
             draft.bands[active.band]?.let { !it.publication && !it.ends } == true
         }
-        if (continuing.isEmpty()) return flowTop(false) to emptyMap()
+        if (continuing.isEmpty()) return natural to emptyMap()
         val tails = continuing.map { active ->
             if (repeatDecoration) active.band.container?.takeIf { it.clone }?.bottom ?: 0f else 0f
         }
