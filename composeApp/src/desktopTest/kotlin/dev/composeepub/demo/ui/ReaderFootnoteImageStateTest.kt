@@ -20,6 +20,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.position.ReaderPageHit
+import dev.composeepub.engine.EpubLinkResult
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -51,6 +52,34 @@ import kotlin.test.assertTrue
 
 /** 独立正式ZIP→会话资源→分页/连续控制器→Dialog；闸门只注入既有decoder。 */
 class ReaderFootnoteImageStateTest {
+    @Test
+    fun 公共接口替换脚注后归还图片且旧解码不覆盖新内容() {
+        for (continuous in listOf(false, true)) withStateFixture(setOf(9), continuous) { f ->
+            val original = f.identity()
+            f.openPublic("#state-partial")
+            f.awaitBlocked(1)
+            withTimeout(5_000) {
+                while (f.links.footnote.value?.images?.count { !it.loading } != 2) delay(1)
+            }
+            val images = assertNotNull(f.links.footnote.value).images
+            assertTrue(images.first().loading)
+            assertNotNull(images[1].bitmap)
+            assertNull(images.last().bitmap)
+            f.openPublic("#state-empty")
+            val replacement = assertNotNull(f.links.footnote.value)
+            withTimeout(5_000) {
+                while ((f.resources.imageUsage.owners[ReaderImageOwnerKind.Preparing] ?: 0) != 0) delay(1)
+            }
+            assertEquals(1, f.resources.imageUsage.tasks)
+            f.release()
+            f.awaitTasks()
+            assertSame(replacement, f.links.footnote.value)
+            assertEquals(0, f.resources.imageUsage.bitmapCount)
+            f.links.dismissFootnote()
+            assertEquals(original, f.identity())
+        }
+    }
+
     @Test
     fun `慢首图不阻塞后图和失败项且所有快照保持URL原序`() {
         for (continuous in listOf(false, true)) withStateFixture(setOf(9), continuous) { f ->
@@ -173,6 +202,19 @@ private class StateFixture(val book: EpubBook, private val scope: CoroutineScope
         assertNotNull(reader.currentPage)
     }
     suspend fun identity() = page().let { it.sourceText to (it.firstCfi to it.endCfi) }
+    val links get() = reader.links
+
+    suspend fun openPublic(id: String) {
+        val result = if (continuous) {
+            val visible = reader.scrollPages.first { it.chapterIndex == 0 && it.pageIndex == 0 }
+            val hit = hit(visible.segment.content, id) { reader.hitTestScrollPage(0, 0, it) }
+            links.openAt(hit.rect.center, visible)
+        } else {
+            links.openAt(hit(page(), id, reader::hitTestCurrentPage).rect.center)
+        }
+        assertEquals(EpubLinkResult.Footnote, result)
+    }
+
     suspend fun open(id: String) {
         dismiss()
         val page = page()

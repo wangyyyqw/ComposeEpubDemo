@@ -19,7 +19,9 @@
 | 目录与位置 | `jumpToTocEntry`、`jumpToChapter`、`jumpToCfi`、`awaitPage` | 章节下标从 0 开始。目录分组可无目标。严格跳转失败保留原页，下一次翻页或重排不再重复抛出旧错误。 |
 | 进度恢复 | `currentPosition`、`onPositionChanged`、`EpubPosition`、`EpubPageHint` | 按书籍分别存储 CFI。只有内容版本匹配时才使用页号提示。已验证改变尺寸和关闭后重新开书。 |
 | 全文搜索 | `EpubSearch.scan`、`resolveSearchHit`、`jumpToCfi` | 逐章返回累计结果，命中需重验原文。已验证跨章定位。扫描结果数量大时应避免保留每个中间快照。 |
-| 链接与脚注 | [会话](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt) 的 `documentTargetFromHit`、`isFootnoteHit`、`resolveFootnoteFromHit` | 会话可解析目标。自建界面仍需传入原页、章节和导航版本处理过期请求。脚注图像资源管理涉及底层类型，这部分尚无独立宿主端到端用例。 |
+| 书内链接 | [session.links.openAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLinks.kt) | 接收正文局部坐标，可传绘制时的页面或滚动切片。已验证跨章往返、原页失效、外链交回宿主、缺失锚点回章首。 |
+| 脚注和尾注 | `session.links.footnote`、`dismissFootnote()` | 观察显示快照即可取得标签、纯文本、带字体样式的文字和图片。已验证图片有序更新、缺图回退、脚注与尾注切换、过期准备取消及重复关闭。 |
+| 弹窗资源 | 会话管理 | 新请求、重排、换页、跨章和关书都会清理旧状态。独立宿主验证退出、抛错和取消。桌面专项阻塞首图解码，验证替换脚注后撤回旧图片持有记录，迟到结果不覆盖新弹窗。 |
 | 页面组件 | [rememberEpubSession 与 EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 加载时返回 null，成功和失败由 Result 区分。已验证开书失败后换书、正文绘制和离开后释放。偏好与翻页控制器仍使用历史包。 |
 
 ## 接入时需处理的情况
@@ -27,18 +29,21 @@
 1. 本地文件交给 Okio。当前归档上限为 512 MiB，通用单项资源上限为 32 MiB。读取书架时会解析包、目录并可能探测资源。封面按需返回原字节，空值不区分未请求、缺失、超限和不可读。缺失资源计数只涉及清单中的图片和字体，布局告警仅来自多看扩展。
 2. 文件不存在、归档损坏、无可读章节与跳转失败的处理不同。开书失败时应提示用户重新选择文件。已显示页面时，严格导航失败由 `awaitPage()` 报告，可保留原页面并提示用户。请求被替换或离开页面时应传播协程取消。
 3. 平台可能加载书籍引用的外部图片。当前平台工厂未提供统一的宿主联网策略参数。对要求全离线的应用，需要单独核实资源加载路径。
+4. 书内链接和严格 CFI 跳转的回退策略不同。目录与普通链接指向可读章节但锚点不存在时回到目标章首。书签或搜索需要严格定位时使用 `jumpToCfi`。
+5. 自建弹窗只在当前快照有效时绘制。不要在宿主缓存中长期保存样式文字、图片或会话。取消时尚未返回的同步解码仍会占用任务预算，返回后释放。受管引用计数不能替代进程内存测量。使用现成 `EpubReader` 时保留组件自己的弹层与手势处理，避免重复消费同一次点击。
 
 ## 本轮兼容性复核
 
-以拆库首版 `0e28252` 为参照，检查桌面 JAR 和 Android AAR 的 `classes.jar`。引擎桌面类文件从 915 增至 919，Android 从 911 增至 915，两个平台均无原类删除。对内容变化的同名类执行 `javap -protected -s`，公开和受保护签名只新增了会话的 `getMetadata()`。组件的两个平台类文件均保持一致。该结果仅覆盖本次 JVM 字节码比较，不能推断所有 Kotlin 源码、内联函数或 Native 二进制均兼容。
+以 `adca62e` 为参照，检查桌面 JAR 和 Android AAR 的 `classes.jar`。引擎桌面类文件从 919 增至 930，Android 从 915 增至 926。对内容变化的同名类执行 `javap -protected -s`，两个平台均未删除已有类及公开或受保护的签名。会话新增 `getLinks()` 和一个 Kotlin 内部的滚动切片映射方法。组件两端的类文件均保持一致。这次 JVM 字节码比较不能推断所有 Kotlin 源码、内联函数或 Native 二进制均兼容。
 
 ## 发布前待办
 
-1. 优先简化链接和脚注的公共调用，增加外部宿主的内部链接跳转、过期命中和弹窗资源释放测试。再明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
+1. 明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
 2. 类型别名无法隔离底层二进制签名。发布稳定版前需确定兼容范围，建立公共 API 变更检查，复核桌面字体后端对内部接口的使用。
 3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能和跨版本二进制兼容性未由本轮验证。项目级许可证和公共仓库发布仍待确定。
 
 ## 复验入口
 
 - [独立宿主工程](../integration/consumer) 仅从 Maven 取库。[书架与自绘测试](../integration/consumer/src/desktopTest/kotlin/PublicApiTest.kt) 在临时目录生成样书，文件删除后继续校验封面字节。[导航测试](../integration/consumer/src/desktopTest/kotlin/NavigationTest.kt) 验证越界失败后双向翻页与重排。
+- [第三方链接测试](../integration/consumer/src/desktopTest/kotlin/LinkTest.kt) 使用发布包完成正文点击、滚动切片、脚注内容和会话生命周期验证。[慢图专项](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteImageStateTest.kt) 额外检查图片持有、任务和解码结果。
 - 运行 README 的两条 `desktopTest` 命令。第一条只在运行期加入桌面平台支持，第二条额外测试可选组件。平台编译和冻结对照结果见[实施与验收台账](实施与验收台账.md)。

@@ -123,6 +123,36 @@ suspend fun readNext(engine: EpubEngine, file: Path, saved: EpubPosition?): Epub
 - 在同一界面线程使用会话。保持 `withBook` 作用域存活，退出或取消时会停止分页并释放字体、图片和归档。宿主可保存 `EpubPosition.cfi`，或以 `EpubPosition(cfi)` 恢复。只有传入匹配的 `contentRevision` 时才使用已保存的页码提示。
 - 需要直接读取章节或资源时，可直接使用 [EpubBook.open](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubBook.kt)，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.composeepub.demo.*` 包名，它们已经随库分发。
 
+### 处理书内链接和脚注
+
+使用 `EpubReader` 时组件已经处理这些手势。自建界面在点击时传入绘制过的页面和正文区 CSS 像素坐标。每个点击使用独立的界面协程，以便新点击取消旧请求。
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import dev.composeepub.engine.EpubFootnotePopup
+import dev.composeepub.engine.EpubLinkResult
+import dev.composeepub.engine.EpubPage
+import dev.composeepub.engine.EpubSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+fun CoroutineScope.observeNotes(session: EpubSession, display: (EpubFootnotePopup?) -> Unit) =
+    launch { session.links.footnote.collect { display(it) } }
+
+suspend fun onPageTap(session: EpubSession, page: EpubPage, point: Offset): Boolean =
+    when (session.links.openAt(point, page)) {
+        EpubLinkResult.Unhandled -> false
+        EpubLinkResult.Navigated, EpubLinkResult.Footnote, EpubLinkResult.Unavailable -> true
+    }
+
+fun onNoteClosed(session: EpubSession) = session.links.dismissFootnote()
+```
+
+- 在 `withBook` 的接收作用域中调用一次 `observeNotes`，或在自建 Compose 界面中收集 `session.links.footnote`。空值表示关闭。非空时用 `label`、`isEndnote`、`styledText` 或纯文本 `text` 展示。图片按原书顺序保留位置，先显示文字，后续快照逐张更新。图片的 `loading` 为假且 `bitmap` 为空表示该图不可用。
+- 普通正文、外链及无法解析到书内文档的点击返回 `Unhandled`，宿主可继续判断菜单或翻页手势。引擎不会自动打开外链。`Navigated` 表示已交付目标页，重新读取 `session.currentPage`。沿用目录导航规则，可读章节缺少指定锚点时回到章首。目标章节加载失败沿用 `awaitPage` 的异常语义。
+- `Footnote` 表示已打开脚注或尾注，不移动原位置。`Unavailable` 表示页面已失效、正在导航或注释无法显示，应忽略此次点击。连续滚动使用 `session.setReadingLayoutMode(EpubLayoutMode.ContinuousScroll)`，绘制 `session.scrollPages` 中的 `slice.segment.content`，点击时调用 `session.links.openAt(point, slice)`，坐标相对该切片。
+- 点击关闭按钮时调用 `dismissFootnote()`，可重复调用。新点击、换页、重排、导航、退出或取消会话都会撤销旧脚注并归还资源。不要跨弹窗缓存样式文字或位图。被替换的脚注准备任务会收到协程取消。已打开的弹窗由会话管理，点击协程返回后仍可显示。
+
 ### 搜索全文并定位
 
 在已经排版的会话中调用。搜索逐章提供累计结果，宿主可以用新快照替换上一批。下例使用第一个结果，实际应用可将定位部分放在用户选择结果时执行。
@@ -155,7 +185,7 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证书架信息、封面、目录回退、分页、绘制、命中、全文搜索、跳转失败恢复、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
+第一条验证书架信息、封面、目录回退、分页、绘制、命中、书内往返、滚动切片、脚注图文与关闭、宿主取消、全文搜索、跳转失败恢复、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
 
 ## 运行阅读器 Demo
 

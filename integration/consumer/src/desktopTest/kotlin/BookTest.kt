@@ -13,7 +13,12 @@ import okio.Path
 import okio.Path.Companion.toPath
 
 /** 生成独立的两章样书，测试工程不读取阅读器源码、书库或应用字体。 */
-internal fun <T> withFixture(cover: ByteArray? = null, block: (Path, Path) -> T): T {
+internal fun <T> withFixture(
+    cover: ByteArray? = null,
+    firstBody: String? = null,
+    secondBody: String = "<p id='end'>书末的港湾</p>",
+    block: (Path, Path) -> T,
+): T {
     val dir = Files.createTempDirectory("epub-consumer").toFile()
     try {
         val file = dir.resolve("test.epub")
@@ -42,9 +47,9 @@ internal fun <T> withFixture(cover: ByteArray? = null, block: (Path, Path) -> T)
                 <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
                 <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>$extras</manifest>
                 <spine><itemref idref="a"/><itemref idref="b"/></spine></package>""")
-            val text = (1..42).joinToString("") { "<p id='p$it'>第 $it 段，山海之间，灯塔照亮归程。</p>" }
+            val text = firstBody ?: (1..42).joinToString("") { "<p id='p$it'>第 $it 段，山海之间，灯塔照亮归程。</p>" }
             add("a.xhtml", "<html><body>$text</body></html>")
-            add("b.xhtml", "<html><body><p id='end'>书末的港湾</p></body></html>")
+            add("b.xhtml", "<html><body>$secondBody</body></html>")
         }
         return block(file.absolutePath.toPath(), dir.absolutePath.toPath() / "images")
     } finally {

@@ -22,6 +22,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubMetadata
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -155,6 +156,7 @@ class ReaderSession internal constructor(
 ) : ReaderSearchSource {
     /** 复用当前归档的书架信息，不额外加载封面。 */
     val metadata = EpubMetadata(book)
+    val links = EpubLinks(this, scope)
     val title: String = metadata.title
     val fontResolver by fontResolver
 
@@ -309,6 +311,15 @@ class ReaderSession internal constructor(
         val state = scrollState(chapterIndex, ready)
         val segment = state.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return null
         return segment.content.hitTest(position, state.hitIndex)
+    }
+
+    /** 切片使用裁剪后的坐标命中，异步资源校验仍绑定产生它的原始分页。 */
+    internal fun sourcePageForScroll(page: ReaderScrollPage): ReaderPage? {
+        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || page.chapterIndex !in nearbyChapterIndices()) return null
+        val ready = chapters[page.chapterIndex] as? ChapterPages.Ready ?: return null
+        val segments = scrollState(page.chapterIndex, ready).layout.segments
+        if (segments.none { it === page.segment && it.pageIndex == page.pageIndex }) return null
+        return ready.pages.getOrNull(page.pageIndex)
     }
 
     /** 页面正文手势先同步筛选最近链接，只让真正的脚注/尾注进入异步资源路径。 */
@@ -750,6 +761,7 @@ class ReaderSession internal constructor(
         scrollRestorePending = false
         val cfi = state.index.cfiAt(pageIndex, offset) ?: return
         val changedChapter = this.chapterIndex != chapterIndex
+        if (changedChapter || this.pageIndex != pageIndex) links.dismissFootnote()
         val changedCfi = anchorCfi != cfi
         val previousPosition = confirmedPosition
         this.chapterIndex = chapterIndex
@@ -831,6 +843,7 @@ class ReaderSession internal constructor(
     private val textMeasurer by lazy { TextMeasurer(this.fontResolver, Density(1f), LayoutDirection.Ltr) }
 
     private fun advanceNavigation() {
+        links.dismissFootnote()
         navigationVersion++
         publications.value++
     }
@@ -1046,6 +1059,7 @@ class ReaderSession internal constructor(
         if (target.pageIndex == null && !ready.complete) return
         val nextPage = target.pageIndex ?: ready.pages.lastIndex
         if (nextPage !in ready.pages.indices) return
+        links.dismissFootnote()
         clearSearchHighlight()
         val changedChapter = chapterIndex != target.chapterIndex
         chapterIndex = target.chapterIndex

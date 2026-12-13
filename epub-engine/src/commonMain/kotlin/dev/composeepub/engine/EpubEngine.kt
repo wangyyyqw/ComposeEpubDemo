@@ -52,7 +52,12 @@ class EpubEngine(
                     contentRevision = contentRevision, onReadingPositionChanged = onPositionChanged,
                     imageResources = images)
                 session = reader
-                try { read(reader) } finally { coroutineContext.cancelChildren() }
+                try {
+                    read(reader)
+                } finally {
+                    reader.links.dismissFootnote()
+                    coroutineContext.cancelChildren()
+                }
             }
         } finally {
             images.close()
