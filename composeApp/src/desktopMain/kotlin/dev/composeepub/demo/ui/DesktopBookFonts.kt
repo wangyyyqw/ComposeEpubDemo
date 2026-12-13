@@ -20,6 +20,7 @@ import androidx.compose.ui.text.platform.PlatformFont
 import androidx.compose.ui.text.platform.SystemFont
 import androidx.compose.ui.text.platform.Typeface
 import dev.composeepub.demo.layout.composeFamily
+import java.io.ByteArrayOutputStream
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.BreakIterator
 import org.jetbrains.skia.FontMgr
@@ -50,7 +51,14 @@ internal actual fun rememberReaderFontPlatform(): ReaderFontPlatform = remember 
 internal fun desktopApplicationFontSupply(
     loader: ClassLoader = DesktopBookFontBackend::class.java.classLoader,
 ): ApplicationFontSupply {
-    fun read(path: String) = loader.getResourceAsStream("reader-fonts/$path")?.use { it.readBytes() }
+    fun read(path: String) = loader.getResourceAsStream("reader-fonts/$path")?.use { input ->
+        // available 只估算初始容量。资源流读到末尾后，恰好填满时直接交出缓冲区。
+        val output = object : ByteArrayOutputStream(input.available()) {
+            fun finish() = if (count == buf.size) buf else toByteArray()
+        }
+        input.copyTo(output)
+        output.finish()
+    }
     val manifest = checkNotNull(read("manifest.tsv")) { "桌面正式字体清单缺失" }.decodeToString()
     return applicationFontSupply(manifest, ::read)
 }

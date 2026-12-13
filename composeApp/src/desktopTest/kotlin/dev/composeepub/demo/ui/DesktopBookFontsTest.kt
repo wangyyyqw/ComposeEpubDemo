@@ -20,6 +20,7 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
 import kotlin.test.Test
@@ -36,6 +37,34 @@ import org.junit.Assume.assumeTrue
 
 /** 外置四款冻结字体：COMPOSE_EPUB_CAPTURE_FONTS 指向 test_fonts，不向源码仓提交资产。 */
 class DesktopBookFontsTest {
+    @Test
+    fun `资源流长度估计偏差不改变字体字节且跨块尾部篡改仍会被拒绝`() {
+        val font = applicationSfnt(1).copyOf(16385)
+        val license = "许可".encodeToByteArray()
+        val assets = listOf(applicationAsset(font), applicationAsset(license, "LICENSE.txt", "-", 0))
+        val manifest = assets.joinToString("\n") {
+            "${it.path}\t${it.family}\t${it.weight}\tnormal\t${it.byteCount}\t${it.sha256}"
+        }.encodeToByteArray()
+        var estimate = 0
+        val loader = object : ClassLoader() {
+            override fun getResourceAsStream(name: String) = when (name) {
+                "reader-fonts/manifest.tsv" -> manifest.inputStream()
+                "reader-fonts/LICENSE.txt" -> license.inputStream()
+                "reader-fonts/shared.ttf" -> object : ByteArrayInputStream(font) {
+                    override fun available() = estimate
+                }
+                else -> null
+            }
+        }
+        val supply = desktopApplicationFontSupply(loader)
+        for (size in listOf(0, font.size - 1, font.size, font.size + 1)) {
+            estimate = size
+            assertContentEquals(font, supply.readFont("shared.ttf")?.bytes)
+        }
+        font[font.lastIndex] = 1
+        assertNull(supply.readFont("shared.ttf"))
+    }
+
     @Test
     fun `正式macOS书内链按族顺序和真实缺字绘制且保留任意字重斜体`() {
         val fixture = DesktopFontFixture(frozenFonts())

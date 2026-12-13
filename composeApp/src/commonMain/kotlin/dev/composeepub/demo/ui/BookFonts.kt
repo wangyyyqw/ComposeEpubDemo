@@ -21,6 +21,10 @@ import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.PunctuationFontFace
 import kotlinx.coroutines.CancellationException
 import okio.ByteString.Companion.toByteString
+import okio.HashingSink
+import okio.blackholeSink
+import okio.buffer
+import okio.use
 
 internal class ReaderFontPlatform(
     val createResolver: () -> FontFamily.Resolver,
@@ -115,7 +119,21 @@ private class UnloadedBookFont(override val weight: FontWeight, override val sty
 
 /** 摘要只随本次读取的字节复用，释放后重读仍须重新校验。 */
 internal class FontResourceData(val bytes: ByteArray, val mediaType: String? = bytes.detectEpubFontMediaType()) {
-    val sha256 = bytes.toByteString().sha256().hex()
+    val sha256: String
+
+    init {
+        // 分块送入摘要，避免为大字体额外复制一份完整的 ByteString。
+        val digest = HashingSink.sha256(blackholeSink())
+        digest.buffer().use { sink ->
+            var offset = 0
+            while (offset < bytes.size) {
+                val count = minOf(8192, bytes.size - offset)
+                sink.write(bytes, offset, count)
+                offset += count
+            }
+        }
+        sha256 = digest.hash.hex()
+    }
 }
 
 internal class BookFontRequest(
