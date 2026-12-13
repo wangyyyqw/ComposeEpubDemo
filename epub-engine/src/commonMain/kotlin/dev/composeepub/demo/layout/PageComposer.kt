@@ -94,6 +94,16 @@ private data class MulticolFill(
     val done: Boolean,
 )
 
+/** 已测量段落的候选页界。字体与几何均在当次排版线程上校验。 */
+internal class TextPageBreaks(
+    val matchesLayout: () -> Boolean,
+    val lookup: (Int, ReaderLine) -> TextPageCut?,
+) {
+    var accepted = 0
+}
+
+internal data class TextPageCut(val endOffset: Int, val domEnd: Int)
+
 internal class PageComposer(
     private val chapter: EpubChapter,
     private val width: Int,
@@ -113,6 +123,7 @@ internal class PageComposer(
     /** 浮动章节自然换页保留待消费段距，独立于整章文字裁边开关。 */
     private val preservePageStartMargin: Boolean = trimTextEdges,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
+    private val pageBreaks: TextPageBreaks? = null,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -354,6 +365,75 @@ internal class PageComposer(
         publishStable()
     }
 
+    private fun placeParagraphLines(paragraph: PreparedParagraph, endings: List<PreparedBox>, naturalHeight: Float) {
+        val lines = paragraph.lines
+        val left = paragraph.box.left
+        val cuts = pageBreaks?.takeIf {
+            naturalHeight > height && lines.size >= 4 && canReuseParagraph() && it.matchesLayout()
+        }
+        var i = 0
+        while (i < lines.size) {
+            val measured = lines[i]
+            line(measured, left, if (i == lines.lastIndex) endings else emptyList())
+            i++
+            // 首行由正式路径消化页首裁边、外边距和前页发布。末行和跨段边界也交还正式路径。
+            if (cuts == null || draft.lines.size != 1 || i + 1 >= lines.lastIndex || !measured.plainText()) continue
+            if (draft.firstOffset != measured.line.firstOffset || activeBands.any { it.band !in draft.bands }) continue
+            val cut = cuts.lookup(pages.size, measured.line) ?: continue
+            val end = verifiedEnd(lines, i, cut) ?: continue
+            appendMeasuredLines(lines, i, end, left)
+            cuts.accepted++
+            i = end
+        }
+    }
+
+    private fun canReuseParagraph(): Boolean {
+        if (fitPolicy != ChapterFitPolicy.NormalTolerance2 || publicationSpecialAxis || probing || rollbackFloors.isNotEmpty()) return false
+        if (fixed.isNotEmpty() || draft.positioned.isNotEmpty() || !floats.isEmpty) return false
+        return activeBands.none {
+            val box = it.box
+            box.needsCapture || box.marginTop < 0f || box.marginBottom < 0f || box.node.style.position != CssPosition.Static ||
+                it.pendingPositioned.isNotEmpty() || it.band.container?.clone == true
+        }
+    }
+
+    private fun MeasuredLine.plainText(): Boolean = images.isEmpty() && boxes.isEmpty() && rubies.isEmpty() &&
+        line.sourceMarkers.isEmpty() && !line.hardBreak && line.sourceRuns.singleOrNull()?.aliases?.isEmpty() == true
+
+    /** 提交前按本次行盒的浮点累加顺序核对整片。后继必须确实放不下，旧页界不能强制换页。 */
+    private fun verifiedEnd(lines: List<MeasuredLine>, start: Int, cut: TextPageCut): Int? {
+        var source = offset
+        var bottom = used
+        val limit = height + fitPolicy.tolerance
+        var end = start
+        while (end < lines.lastIndex && source < cut.endOffset) {
+            checkCancellation()
+            val measured = lines[end++]
+            if (!measured.plainText() || measured.line.firstOffset != source || measured.box.height <= 0f) return null
+            bottom += measured.box.height
+            if (!bottom.isFinite() || bottom - measured.box.trimBottom > limit) return null
+            source = measured.line.endOffset
+        }
+        if (end == start || end >= lines.lastIndex || source != cut.endOffset) return null
+        if (lines[end - 1].line.sourceRuns.single().domEnd != cut.domEnd) return null
+        val next = lines[end].box
+        return end.takeIf { bottom + next.height - next.trimBottom > limit }
+    }
+
+    /** 只合并当前段内已打开的背景带。沿用逐行构造，保留绘制次序、来源、命中与滚动高度。 */
+    private fun appendMeasuredLines(lines: List<MeasuredLine>, start: Int, end: Int, left: Float) {
+        val top = used
+        for (i in start until end) {
+            checkCancellation()
+            val measured = lines[i]
+            placeLine(measured, left, used, 0f)
+            flowPosition += measured.box.height
+            used += measured.box.height
+        }
+        paintBands(top, used)
+        draft.bottomTrim = lines[end - 1].box.trimBottom
+    }
+
     /**
      * 无浮动时直接消费预测量行；有浮动时按当前页内占用逐行重测剩余正文。
      * 浮动文字绕排只影响横向可用宽度，纵向流位置仍由 [line] 统一推进。
@@ -365,10 +445,7 @@ internal class PageComposer(
         val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
         val top = flowTop(trimMargin = false)
         if (!floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
-            paragraph.lines.forEachIndexed { index, measured ->
-                checkCancellation()
-                line(measured, paragraph.box.left, if (index == paragraph.lines.lastIndex) endings else emptyList())
-            }
+            placeParagraphLines(paragraph, endings, height)
             return
         }
         var start = 0

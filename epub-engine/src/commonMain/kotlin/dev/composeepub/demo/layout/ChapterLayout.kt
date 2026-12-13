@@ -107,6 +107,7 @@ internal fun paginateChapterWithImageMetadata(
     fullscreenVariant: FullscreenImageVariant? = null,
     paperBounds: Rect? = null,
     layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
+    pageBreaks: TextPageBreaks? = null,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -208,7 +209,7 @@ internal fun paginateChapterWithImageMetadata(
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
-        preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract)
+        preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,

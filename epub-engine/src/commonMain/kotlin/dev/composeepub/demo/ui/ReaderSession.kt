@@ -46,6 +46,7 @@ import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.layout.ChapterLayoutContract
+import dev.composeepub.demo.layout.TextPageBreaks
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageBounds
@@ -109,9 +110,11 @@ private data class ChapterPreparation(
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
 )
 private data class FootnoteDisplayPreparation(val resolved: EpubResolvedLink, val styled: StyledChapter?)
+private class PaginationHints(val priorityPage: Int?, val cached: CachedPageBoundaries)
 private data class ChapterPageContent(
     val chapter: EpubChapter, val index: ChapterPageIndex,
     val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex,
+    val pageBreaks: TextPageBreaks?,
 )
 private data class ChapterPageBatch(
     val content: ChapterPageContent, val pages: List<ReaderPage>,
@@ -137,6 +140,7 @@ private sealed interface ChapterPages {
         val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
         val complete: Boolean, val fontDependency: String, val failed: Boolean = false,
+        val verifiedPageBreaks: Int = 0,
     ) : ChapterPages
 }
 
@@ -863,6 +867,8 @@ class ReaderSession internal constructor(
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
     internal val imageOwnershipUsage: ReaderImageOwnershipUsage? get() = imageResources?.imageUsage
+    internal val verifiedPageBreaks: Int
+        get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.verifiedPageBreaks ?: 0
     internal val replayedPageCount: Int
         get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.replayedPageCount ?: 0
 
@@ -1259,8 +1265,8 @@ class ReaderSession internal constructor(
             }
         }
         val delivered = lookup?.cached?.let { ArrayList<ReaderPage>(it.count) } ?: mutableListOf()
-        val priority = lookup?.cached?.let { priorityPage(index, it) }
-        paginate(index, request, priority, acquired) { batch ->
+        val hints = lookup?.cached?.let { PaginationHints(priorityPage(index, it), it) }
+        paginate(index, request, hints, acquired) { batch ->
             context.ensureActive()
             if (pagination !== request || jobs[index] !== context[Job]) throw CancellationException("分页代次已失效")
             val layout = if (lookup != null && batch.complete) layoutFingerprint(request, batch.fontDependency).decodeHex() else null
@@ -1273,7 +1279,8 @@ class ReaderSession internal constructor(
             val replayed = batch.content.index.replayedPageCount
             val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
             val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
-                batch.content.tocIndex, estimate, batch.complete, batch.fontDependency)
+                batch.content.tocIndex, estimate, batch.complete, batch.fontDependency,
+                verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0)
             acceptPages(index, result)
             if (lookup != null && layout != null) {
                 // 先发布，已确认的末批写入在关书时收拢；不持有资源锁或访问已关闭的字体。
@@ -1494,7 +1501,7 @@ class ReaderSession internal constructor(
     private suspend fun paginate(
         index: Int,
         request: Pagination,
-        priorityPage: Int?,
+        hints: PaginationHints?,
         acquired: (BookFonts.ChapterLease) -> Unit,
         consume: suspend (ChapterPageBatch) -> Unit,
     ) = coroutineScope {
@@ -1514,7 +1521,7 @@ class ReaderSession internal constructor(
             }
             val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
             producer = launch(Dispatchers.IO) {
-                try { producePages(priorityPage, request, preparation, prepared?.images, updates) }
+                try { producePages(hints, request, preparation, prepared?.images, updates) }
                 catch (error: Exception) { updates.close(error) }
                 finally { updates.close() }
             }
@@ -1564,7 +1571,7 @@ class ReaderSession internal constructor(
     }
 
     private suspend fun producePages(
-        priorityPage: Int?, request: Pagination, preparation: ChapterPreparation,
+        hints: PaginationHints?, request: Pagination, preparation: ChapterPreparation,
         images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>,
     ) {
         val (chapter, styled, coordinates, lease) = preparation
@@ -1572,8 +1579,13 @@ class ReaderSession internal constructor(
         val finalBatch = worker.withLock {
             val context = currentCoroutineContext()
             context.ensureActive()
+            val priorityPage = hints?.priorityPage
+            val pageBreaks = hints?.cached?.let { cached ->
+                // 只在跨页候选段落已经测量后检查实际字体。依赖尚未齐全时继续走普通分页。
+                TextPageBreaks({ layoutFingerprint(request, lease.layoutDependency).decodeHex() == cached.layout }, cached::textCut)
+            }
             val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
-                ChapterTocIndex(chapter, book.toc, index))
+                ChapterTocIndex(chapter, book.toc, index), pageBreaks)
             var pending = mutableListOf<ReaderPage>()
             var lastDelivery = TimeSource.Monotonic.markNow()
             var firstSent = false
@@ -1584,7 +1596,7 @@ class ReaderSession internal constructor(
                 checkCancellation = { context.ensureActive() },
                 imageMetadataFor = { path -> images?.metadata?.get(path) },
                 fullscreenVariant = images?.fullscreenVariant,
-                layoutContract = request.layoutContract, paperBounds = request.paper,
+                layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)

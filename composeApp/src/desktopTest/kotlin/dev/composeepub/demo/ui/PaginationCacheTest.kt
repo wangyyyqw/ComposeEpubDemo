@@ -1,11 +1,18 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubArchiveFile
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.TextPageBreaks
+import dev.composeepub.demo.layout.TextPageCut
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.engine.EpubEngine
@@ -129,6 +136,98 @@ class PaginationCacheTest {
         val saved = engine.complete(file)
         assertEquals(saved, engine.complete(file, resume = saved.position, replay = false))
     }
+
+    private val longText = "山川风雨入梦来".repeat(95)
+
+    @Test
+    fun 长段落重开复用实测页界且逐页几何与定位完全一致() = fixture(
+        css = "p{line-height:21.25px;background:#f0f0f0}",
+        prefix = "<p>$longText</p>",
+    ) { file, directory ->
+        val options = EpubPaginationCacheOptions(directory)
+        val first = engine(options).sample(file)
+        val resumed = engine(options).sample(file, first.pages[3].position)
+        assertEquals(0, first.verified)
+        assertTrue(resumed.verified > 1)
+        assertEquals(first.pages, resumed.pages)
+        assertTrue(resumed.pages.joinToString("") { it.text }.startsWith(longText))
+    }
+
+    @Test
+    fun 字体依赖改变即使原文字号不变也不能复用旧分页决策() = fixture(
+        css = "p{font-family:CacheTest;line-height:21.25px}",
+        prefix = "<p>$longText</p>",
+    ) { file, directory ->
+        val options = EpubPaginationCacheOptions(directory)
+        val supplied = engine(options).withFonts(listOf(EpubFont("CacheTest") { syntheticTrueTypeFont() }))
+        supplied.sample(file)
+        assertTrue(supplied.sample(file).verified > 1)
+        val missing = engine(options).withFonts(listOf(EpubFont("CacheTest") { null }))
+        val fallback = missing.sample(file)
+        assertEquals(0, fallback.verified)
+        val rebuilt = missing.sample(file)
+        assertTrue(rebuilt.verified > 1)
+        assertEquals(fallback.pages, rebuilt.pages)
+    }
+
+    @Test
+    fun 负外边距和避页组保留普通分页回退() = fixture(
+        prefix = "<p style='margin-top:-2px'>$longText</p><div style='break-inside:avoid'><p>$longText</p></div>",
+    ) { file, directory ->
+        val engine = engine(EpubPaginationCacheOptions(directory))
+        val first = engine.sample(file)
+        val reopened = engine.sample(file)
+        assertEquals(0, reopened.verified)
+        assertEquals(first.pages, reopened.pages)
+    }
+
+    @Test
+    fun 位置合法但少排一行的旧断点不能强制换页() = withEpubBook(
+        progressBookEntries(listOf("<p>$longText</p>"), "p { margin:0; line-height:21px }"),
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        val styled = styleChapter(chapter)
+        val measurer = TextMeasurer(createFontFamilyResolver(), Density(1f), LayoutDirection.Ltr)
+        fun pages(breaks: TextPageBreaks?) = paginateChapterWithImageMetadata(
+            chapter, styled, 180, 160, measurer, checkCancellation = {}, pageBreaks = breaks,
+        )
+        val reference = pages(null)
+        var attempts = 0
+        val early = TextPageBreaks({ true }) { number, _ ->
+            val lines = reference[number].lines
+            val line = lines[lines.lastIndex - 1]
+            attempts++
+            TextPageCut(line.endOffset, line.sourceRuns.last().domEnd)
+        }
+        val actual = pages(early)
+        assertTrue(attempts > 1)
+        assertEquals(0, early.accepted)
+        assertEquals(reference.map { it.sourceText }, actual.map { it.sourceText })
+        assertEquals(reference.map { it.firstCfi }, actual.map { it.firstCfi })
+    }
+
+    private data class PageGeometry(
+        val text: String, val offsets: IntRange, val position: ReaderPosition, val extent: Float,
+        val lines: List<Triple<Rect, Float, String?>>, val backgrounds: List<Rect>,
+    )
+
+    private data class Sample(val pages: List<PageGeometry>, val verified: Int)
+
+    private suspend fun EpubEngine.sample(file: Path, resume: ReaderPosition? = null) =
+        withBook(file, initialPosition = resume, contentRevision = "书籍内容版本") { reader ->
+            reader.layout(180, 160)
+            reader.pagePublications.first { !reader.currentChapterPending }
+            if (resume != null) assertEquals(resume, reader.currentPosition)
+            val pages = List(assertNotNull(reader.currentChapterPageCount)) { number ->
+                reader.commit(PageTarget(0, number))
+                val page = assertNotNull(reader.currentPage)
+                val position = assertNotNull(reader.currentPosition)
+                assertTrue(reader.isCfiOnCurrentPage(position.cfi))
+                PageGeometry(page.sourceText, page.firstOffset until page.endOffset, position, page.flowExtent,
+                    page.lines.map { Triple(it.rect, it.baseline, it.firstCfi) }, page.backgrounds.map { it.rect })
+            }
+            Sample(pages, reader.verifiedPageBreaks)
+        }
 
     private fun records(directory: Path) =
         FileSystem.SYSTEM.listOrNull(directory / "chapter-pagination-v1").orEmpty().filter { it.name.endsWith(".pagination") }

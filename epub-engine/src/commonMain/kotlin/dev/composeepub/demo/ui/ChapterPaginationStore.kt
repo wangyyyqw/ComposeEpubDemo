@@ -1,6 +1,8 @@
 package dev.composeepub.demo.ui
 
+import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.TextPageCut
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.TextPageBoundary
 import dev.composeepub.engine.EpubPaginationCacheOptions
@@ -128,6 +130,17 @@ internal class CachedPageBoundaries(
         val first = page.lines.firstOrNull()?.firstCfi ?: return null
         if (!data.rangeEquals(HEADER + i * ROW + 16, first.encodeUtf8().sha256(), 0, DIGEST)) return null
         return TextPageBoundary(boundary(i, 8), boundary(i, 12))
+    }
+
+    /** 只提议可接续的段内边界，测量侧必须再次验证实际换行和余高。 */
+    fun textCut(i: Int, first: ReaderLine): TextPageCut? {
+        if (i !in 0 until count - 1 || first.firstOffset != boundary(i, 0)) return null
+        if (first.sourceRuns.firstOrNull()?.domStart != boundary(i, 8)) return null
+        val end = boundary(i, 4)
+        if (end <= first.endOffset || end != boundary(i + 1, 0)) return null
+        val cfi = first.firstCfi ?: return null
+        if (!data.rangeEquals(HEADER + i * ROW + 16, cfi.encodeUtf8().sha256(), 0, DIGEST)) return null
+        return TextPageCut(end, boundary(i, 12))
     }
 
     fun target(cfi: String?, pageHint: Int?, ratio: Double?): Int? {
