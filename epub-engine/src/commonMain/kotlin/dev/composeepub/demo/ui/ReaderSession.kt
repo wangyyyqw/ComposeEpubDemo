@@ -88,6 +88,7 @@ import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
@@ -1142,10 +1143,24 @@ class ReaderSession internal constructor(
         positionReady = true
         updateProgress(ready)
         if (changedChapter) retainNearbyChapters(retrySkipped = true)
+        else if (direction != 0 && ready.complete) prioritizeEdge(ready.pages.lastIndex, direction)
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
         confirmPosition(notifyLegacy = true)
+    }
+
+    /** 只抢占尚未完成的反向预排。向前要首页，向后要整章排完的末页。 */
+    private fun prioritizeEdge(last: Int, direction: Int) {
+        if (readingLayoutMode != ReadingLayoutMode.Paged || explicitChapter != null) return
+        if ((if (direction > 0) last - pageIndex else pageIndex) > 1) return
+        val next = chapterIndex + direction
+        if (next !in book.chapters.indices) return
+        val state = chapters[next]
+        if (state is ChapterPages.Ready && (direction > 0 || state.complete || state.failed)) return
+        if (state != null && state != ChapterPages.Loading && state !is ChapterPages.Ready) return
+        yieldPrefetchTo(next)
+        prepareChapter(next)
     }
 
     private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
@@ -1433,7 +1448,7 @@ class ReaderSession internal constructor(
 
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v23;").append(request.layoutContract.name)
+            append("compose-epub-layout-v24;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
@@ -1560,6 +1575,7 @@ class ReaderSession internal constructor(
             val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
                 ChapterTocIndex(chapter, book.toc, index))
             var pending = mutableListOf<ReaderPage>()
+            var lastDelivery = TimeSource.Monotonic.markNow()
             var firstSent = false
             var sent = 0
             paginateChapterWithImageMetadata(
@@ -1572,13 +1588,16 @@ class ReaderSession internal constructor(
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
-                    if (!complete && (!firstSent || pending.size >= 8 || atTarget)) {
+                    // 首屏和定位目标立即送出；慢章不必等满八页，快章仍合并通知。
+                    if (!complete && (!firstSent || atTarget || pending.size >= 8 ||
+                            lastDelivery.elapsedNow().inWholeMilliseconds >= 48)) {
                         // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
                         val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
                         if (updates.trySend(batch).isSuccess) {
                             sent += pending.size
                             pending = mutableListOf()
                             firstSent = true
+                            lastDelivery = TimeSource.Monotonic.markNow()
                         }
                     }
                 },
