@@ -1,13 +1,19 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -181,6 +187,81 @@ class PageTurnTest {
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun `覆盖翻页纸面鼠标短拖回弹且随后长拖只提交一次`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(200)}</p>"), positions) { reader, turn, clock ->
+            val size = IntSize(360, 480)
+            val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
+            try {
+                Surface.makeRasterN32Premul(size.width, size.height).use { surface ->
+                    val version = reader.navigationVersion
+                    scene.setContent {
+                        ReaderPaper(reader, turn, Modifier.fillMaxSize(), ReaderPreferences(showDeviceStatus = false),
+                            ReaderPaperInteraction({ error("拖动不应打开菜单") }, enabled = true))
+                    }
+                    await {
+                        scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                        reader.navigationVersion != version && reader.currentPage != null &&
+                            reader.adjacent(1)?.let { reader.pageAt(it) != null } == true
+                    }
+                    clock.resume()
+                    checkMouseDrag(scene, reader, turn, positions)
+                }
+            } finally { scene.close() }
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private suspend fun checkMouseDrag(
+        scene: ComposeScene, reader: ReaderSession, turn: PageTurn, positions: List<String>,
+    ) {
+        val initial = assertNotNull(reader.currentCfi)
+        val saved = positions.toList()
+        val page = assertNotNull(reader.currentPageIndex)
+        var time = 0L
+        fun mouse(type: PointerEventType, x: Float) {
+            time += 32
+            scene.sendPointerEvent(type, Offset(x, 240f), timeMillis = time, type = PointerType.Mouse,
+                buttons = PointerButtons(if (type == PointerEventType.Release) 0 else 1))
+        }
+        mouse(PointerEventType.Press, 330f)
+        mouse(PointerEventType.Move, 270f)
+        assertTrue(turn.offset in -0.24f..<0f)
+        mouse(PointerEventType.Release, 270f)
+        await { turn.offset == 0f }
+        assertEquals(initial, reader.currentCfi)
+        assertEquals(saved, positions)
+        mouse(PointerEventType.Press, 330f)
+        mouse(PointerEventType.Move, 100f)
+        mouse(PointerEventType.Release, 100f)
+        await { reader.currentCfi != initial && turn.offset == 0f }
+        assertEquals(page + 1, reader.currentPageIndex)
+        assertEquals(saved + assertNotNull(reader.currentCfi), positions)
+    }
+
+    @Test
+    fun `覆盖翻页长拖被取消时回弹且不提交进度`() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
+            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
+            val initial = reader.currentCfi
+            val saved = positions.toList()
+            turn.startDrag()
+            turn.dragBy(-0.4f)
+            assertNotNull(turn.target)
+            turn.endDrag(commit = false)
+            await { clock.frameCount > 2 }
+            assertTrue(turn.offset < 0f)
+            clock.resume()
+            await { turn.offset == 0f }
+            assertNull(turn.target)
+            assertEquals(initial, reader.currentCfi)
+            assertEquals(saved, positions)
         }
     }
 
