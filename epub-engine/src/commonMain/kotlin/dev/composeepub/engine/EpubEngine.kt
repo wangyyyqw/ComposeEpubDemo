@@ -5,6 +5,7 @@ import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.ui.ReaderFontPlatform
 import dev.composeepub.demo.ui.ReaderImageDecodePlan
+import dev.composeepub.demo.ui.ReaderImagePolicy
 import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.ReaderSession
 import kotlinx.coroutines.CoroutineScope
@@ -25,11 +26,31 @@ class EpubEngine(
     private val planImageDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = null,
     private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
 ) {
+    // 保留原构造器和默认参数签名，配置只在新实例交付前绑定。
+    private var imageOptions: EpubImageOptions? = null
+
+    /** 使用新图片配置打开后续会话，不改变原引擎和已打开的书。 */
+    fun withImages(options: EpubImageOptions): EpubEngine = configured(fonts, options)
+
+    private fun configured(platform: ReaderFontPlatform, options: EpubImageOptions?) =
+        EpubEngine(platform, imageCache, decodeImage, sampleImage, planImageDecode, sampleFullPage)
+            .also { it.imageOptions = options }
+
     /** 返回使用指定宿主字体集的新引擎。空列表恢复平台默认，原引擎和已打开的会话不变。 */
     fun withFonts(fonts: List<EpubFont>): EpubEngine {
         val supply = fonts.takeIf { it.isNotEmpty() }?.asFontSupply()
-        return EpubEngine(this.fonts.withApplicationFonts(supply), imageCache, decodeImage,
-            sampleImage, planImageDecode, sampleFullPage)
+        return configured(this.fonts.withApplicationFonts(supply), imageOptions)
+    }
+
+    private fun imageResources(): ReaderImageResources {
+        val options = imageOptions
+        val directory = options?.cache?.directory ?: imageCache
+        val policy = options?.let(::ReaderImagePolicy) ?: ReaderImagePolicy()
+        val decoder = options?.decoder ?: return ReaderImageResources(directory, decodeImage, policy,
+            sampleImage = sampleImage, planImageDecode = planImageDecode, sampleFullPage = sampleFullPage)
+        return ReaderImageResources(directory, decoder.decode, policy,
+            sampleImage = decoder.sample, sampleFullPage = decoder.sampleFullPage,
+            planImageDecode = decoder.plan?.let { plan -> { bytes, width -> plan(bytes, width)?.asReaderPlan() } })
     }
 
     /**
@@ -46,15 +67,14 @@ class EpubEngine(
     ): T {
         val resolver = lazy(fonts.createResolver)
         val bookFonts = fonts.bookFonts(resolver)
-        val images = ReaderImageResources(imageCache, decodeImage, sampleImage = sampleImage,
-            planImageDecode = planImageDecode, sampleFullPage = sampleFullPage)
+        val images = imageResources()
         var opened: EpubBook? = null
         var session: ReaderSession? = null
         try {
             val book = withContext(Dispatchers.IO) { EpubBook.open(file).also { opened = it } }
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             return coroutineScope {
-                val reader = ReaderSession(book, decodeImage, bookFonts, resolver, this,
+                val reader = ReaderSession(book, imageOptions?.decoder?.decode ?: decodeImage, bookFonts, resolver, this,
                     initialCfi = initialPosition?.cfi, initialPageHint = initialPosition?.pageHint,
                     contentRevision = contentRevision, onReadingPositionChanged = onPositionChanged,
                     imageResources = images)

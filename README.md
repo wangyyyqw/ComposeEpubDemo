@@ -46,7 +46,7 @@ kotlin {
 }
 ```
 
-桌面宿主需要为当前系统提供 Skia 运行时，Compose Desktop 项目可在桌面源集中使用 `implementation(compose.desktop.currentOs)`。宿主负责把本地文件交给引擎，并选择专用图片缓存目录。对于系统选择器返回的 URI 或临时授权文件，应先取得会话期间可读的本地文件。书籍引用外部图片时，平台可能发起网络请求。
+桌面宿主需要为当前系统提供 Skia 运行时，Compose Desktop 项目可在桌面源集中使用 `implementation(compose.desktop.currentOs)`。宿主负责把本地文件交给引擎，并选择专用图片缓存目录。对于系统选择器返回的 URI 或临时授权文件，应先取得会话期间可读的本地文件。默认允许加载远程图片。离线应用可在开书前用 `withImages` 禁用，详见下方的图片来源配置。
 
 | 平台源集 | 创建引擎的方式，函数均在 `dev.composeepub.engine` |
 | --- | --- |
@@ -197,6 +197,95 @@ suspend fun layoutWithHostFont(book: EpubReadingSession) =
 使用返回的引擎打开新会话。注册表替换此前的宿主字体集，原引擎及已打开的书不变。调用 `withFonts(emptyList())` 可清除宿主字体。自建界面可通过 `layoutWithStyle` 切换默认字族。使用现成组件时可将自带字体注册为默认族 `serif`。书内显式字体声明仍参与匹配。
 
 同一字族允许多种字重和斜体，字重范围 1～1000，名称忽略大小写。同族、同字重、同样式只能注册一次。回调按需在排版线程执行，返回宿主有权使用的 TTF 或 OTF 字节，不可用时返回 `null`。回调应支持多会话并发读取，确保同一引擎内内容稳定，返回后不修改字节。文件内容变化时重新配置引擎。读入的资源摘要参与滚动恢复的布局指纹。`baseFontFamilies` 只反映 CSS 声明，实际字形可能来自回退字体。
+
+#### 控制图片来源、远程加载和缓存
+
+使用 `engine.withImages(options)` 返回的新引擎打开书籍。配置同时用于自建界面和 Compose 阅读组件。再次调用会替换整套图片选项，`withFonts` 与 `withImages` 可以按任意顺序组合。原引擎和已经打开的书保持原配置。
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubImageOptions
+import dev.composeepub.engine.EpubImageSources
+import dev.composeepub.engine.EpubRemoteMode
+
+fun offlineEngine(base: EpubEngine) = base.withImages(
+    EpubImageOptions(sources = EpubImageSources(remote = EpubRemoteMode.Disabled))
+)
+```
+
+| 远程策略 | 读取磁盘缓存 | 缓存未命中时 |
+| --- | --- | --- |
+| `Disabled` | 否 | 保留缺图状态 |
+| `CacheOnly` | 是 | 保留缺图状态，不请求、不写盘 |
+| `Online`（默认） | 是 | 调用宿主加载器，未配置时使用平台传输 |
+
+`allowArchive` 控制阅读时的包内图片和脚注图片，`allowInline` 控制 data URI 图片，默认均允许。图片来源设置不改变书架封面提取、字体读取或普通外链的处理方式。
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubImageCache
+import dev.composeepub.engine.EpubImageLimits
+import dev.composeepub.engine.EpubImageOptions
+import dev.composeepub.engine.EpubImageSources
+import dev.composeepub.engine.EpubRemoteImageRequest
+import okio.Path
+
+fun imageEngine(
+    base: EpubEngine,
+    directory: Path,
+    fetch: suspend (EpubRemoteImageRequest) -> ByteArray?,
+): EpubEngine = base.withImages(EpubImageOptions(
+    cache = EpubImageCache(directory, maxBytes = 64L * 1024 * 1024, maxEntries = 100),
+    limits = EpubImageLimits(maxImageBytes = 8 * 1024 * 1024, timeoutMillis = 5_000, maxRedirects = 2),
+    sources = EpubImageSources(loadRemote = fetch),
+))
+```
+
+- 远程原图按去除片段的 URL 缓存，保留查询参数。默认沿用平台工厂目录，容量 128 MiB、256 条，成功解码后落盘并按修改时间淘汰。请使用专用目录。任一缓存上限设为零会跳过读写，已有文件保留。
+- 缓存命中时不调用 `fetch`。不同账号或不同授权范围应使用独立目录。需要每次请求前自行判断 URL 时，关闭磁盘缓存。自定义加载器收到 `request.url` 和 `request.limits`，需自行限制重定向及流式读取量。返回空值、抛出普通异常或超时后不会改走平台传输。请传播协程取消，避免阻塞式加载。
+- 默认单张原图上限 20 MiB、超时 15 秒、最多 5 次重定向。默认传输在读取期间执行限制。自定义加载器返回后，引擎在解码前检查非空和字节上限。
+
+#### 自定义解码和采样
+
+仅修改缓存或联网策略时保留 `decoder = null`，继续使用各平台原来的实现。提供 `EpubImageDecoder` 后，宿主负责整套解码。回调可能并发执行，请勿修改或长期保留输入字节。
+
+```kotlin
+import androidx.compose.ui.graphics.ImageBitmap
+import dev.composeepub.engine.EpubImageDecoder
+
+fun sampledImages(
+    decodeOriginal: (ByteArray) -> ImageBitmap?,
+    decodeAtWidth: (ByteArray, Int) -> ImageBitmap?,
+) = EpubImageDecoder(
+    decode = decodeOriginal,
+    sample = decodeAtWidth,
+    sampleFullPage = decodeAtWidth,
+)
+```
+
+传入 `base.withImages(EpubImageOptions(decoder = sampledImages(decode, sample)))`。普通可采样正文图按显示框宽度乘设备倍率向上取整，目标不超过原图宽度。同批同源使用最大目标宽度。整页图按视口像素宽度请求，`sampleFullPage` 返回空值时尝试原图。无法可靠取得几何或不支持按框采样的页面沿用完整解码。
+
+```kotlin
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
+import dev.composeepub.engine.EpubImageDecodePlan
+import dev.composeepub.engine.EpubImageDecoder
+
+fun plannedImages(
+    decodeOriginal: (ByteArray) -> ImageBitmap?,
+    probe: (ByteArray) -> IntSize?,
+    decodeSized: (ByteArray, IntSize) -> ImageBitmap?,
+) = EpubImageDecoder(
+    decode = decodeOriginal,
+    plan = { bytes, width ->
+        probe(bytes)?.let { EpubImageDecodePlan.forTarget(it, width, decodeSized) }
+    },
+)
+```
+
+`probe` 只读图片尺寸，不分配像素。目标宽度为空时按原尺寸计算。`forTarget` 复用引擎取整与 RGBA 峰值估算，`decodeSized` 必须返回指定尺寸。受管路径优先使用计划，尺寸不符、计划无效或超预算时放弃该次解码。
+
+`maxEncodedImageBytes` 默认 64 MiB，受管包内图与内嵌图分别计量。`maxEstimatedPixelBytes` 默认 64 MiB，仅约束受管计划解码的估算峰值。远程图、整页图和未规划的直接解码仍需宿主控制像素分配。这些数值不能用作进程内存上限。
 
 #### 自建连续滚动界面
 
@@ -469,7 +558,7 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
+第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
 
 ### 检查版本兼容性
 

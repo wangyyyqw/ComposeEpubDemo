@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
@@ -14,9 +15,13 @@ import dev.composeepub.compose.rememberEpubPageTurn
 import dev.composeepub.compose.rememberEpubReaderState
 import dev.composeepub.compose.rememberEpubReaderStateWithLocation
 import dev.composeepub.compose.rememberEpubSession
+import dev.composeepub.engine.EpubImageDecoder
+import dev.composeepub.engine.EpubImageOptions
+import dev.composeepub.engine.EpubImageSources
 import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.EpubRemoteMode
 import dev.composeepub.engine.EpubResumeRequest
 import dev.composeepub.engine.EpubSession
 import dev.composeepub.engine.desktopEpubEngine
@@ -206,6 +211,32 @@ class ReaderTest {
                 scene.renderUntil(surface) { controller?.mode == effect && controller?.enabled == true }
                 check(!old.next() && !old.enabled)
             }
+        }
+    }
+
+    @Test
+    fun 组件更换引擎后禁用远程图不再显示旧缓存() = withFixture(
+        firstBody = """<p>正文<img width="20" height="10" src="https://images.invalid/p.png"/></p>""",
+    ) { file, cache ->
+        withReaderScene { scene, surface ->
+            val base = desktopEpubEngine(cache)
+            val options = EpubImageOptions(
+                decoder = EpubImageDecoder(decode = { ImageBitmap(20, 10) }),
+                sources = EpubImageSources(loadRemote = { byteArrayOf(1) }),
+            )
+            val engine = mutableStateOf(base.withImages(options))
+            var state: EpubReaderState? = null
+            scene.setContent {
+                state = rememberEpubReaderState(engine.value, EpubReadingRequest(file))?.getOrThrow()
+                state?.let { EpubReader(it) }
+            }
+            scene.renderUntil(surface) { state?.book?.currentPage?.data?.images?.singleOrNull()?.bitmap != null }
+            val old = state
+            val offline = options.sources.copy(remote = EpubRemoteMode.Disabled)
+            engine.value = base.withImages(options.copy(sources = offline))
+            scene.renderUntil(surface) { state !== old && state?.book?.currentPage != null }
+            val page = assertNotNull(state?.book?.currentPage)
+            check("正文" in page.sourceText && page.data.images.single().bitmap == null)
         }
     }
 

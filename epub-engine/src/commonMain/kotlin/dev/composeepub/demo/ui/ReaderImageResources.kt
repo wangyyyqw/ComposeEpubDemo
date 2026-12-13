@@ -18,6 +18,10 @@ import dev.composeepub.demo.layout.FullPageImageDecisionMode
 import dev.composeepub.demo.layout.FullscreenImageVariant
 import dev.composeepub.demo.layout.decideFullPageImage
 import dev.composeepub.demo.layout.fullscreenImageVariant
+import dev.composeepub.engine.EpubImageOptions
+import dev.composeepub.engine.EpubImageSources
+import dev.composeepub.engine.EpubRemoteImageRequest
+import dev.composeepub.engine.EpubRemoteMode
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.ceil
 import kotlin.random.Random
@@ -45,6 +49,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.IOException
@@ -62,6 +67,17 @@ internal data class ReaderImagePolicy(
     /** 仅有 owner、planner 的普通可靠 Archive 与 inline 新解码峰值估算；不是编码字节预算或 RSS 上限。 */
     val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024,
 ) {
+    var options: EpubImageOptions? = null
+        private set
+
+    constructor(options: EpubImageOptions) : this(
+        options.limits.timeoutMillis, options.limits.maxImageBytes, options.limits.maxRedirects,
+        options.cache.maxBytes, options.cache.maxEntries,
+        options.limits.maxEncodedImageBytes, options.limits.maxEstimatedPixelBytes,
+    ) {
+        this.options = options
+    }
+
     init {
         require(timeoutMillis > 0 && maxImageBytes > 0 && maxRedirects >= 0)
         require(maxCacheBytes >= 0 && maxCacheEntries >= 0)
@@ -108,13 +124,25 @@ internal class ReaderImageResources(
     private val permits = Semaphore(4)
     private val flights = mutableMapOf<ImageDecodeKey, ImageFlight>()
     private val completionJobs = MutableStateFlow<Set<Job>>(emptySet())
-    private val cache = ReaderImageDiskCache(directory, files, policy)
+    private val sources = policy.options?.sources ?: EpubImageSources()
+    private val cache = if (policy.maxCacheBytes > 0 && policy.maxCacheEntries > 0)
+        ReaderImageDiskCache(directory, files, policy) else null
     private val ownership = ReaderImageOwnership(policy.maxEstimatedPixelBytes)
     private val archiveEncodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
     /** 同资源实例普通data URI retained及在途原字节总额；不含至多一个256KiB头部探测暂存。 */
     private val inlineEncodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
     /** 聚合encoded额度拒绝后的头部探测串行化，不占解码许可、像素预算或Archive账本。 */
     private val inlineHeaderProbePermit = Semaphore(1)
+
+    // 旧资源实例的脚注限额独立于正文。仅主包显式配置可同时收紧脚注限额。
+    val footnoteByteLimit: Int? get() = policy.options?.limits?.maxImageBytes
+    val allowArchive: Boolean get() = sources.allowArchive
+
+    private fun allowed(reference: EpubImageReference): Boolean = when (reference) {
+        is EpubImageReference.Archive -> sources.allowArchive
+        is EpubImageReference.Inline -> sources.allowInline
+        is EpubImageReference.Remote -> sources.remote != EpubRemoteMode.Disabled
+    }
 
     val archiveImageByteLimit: Long get() = policy.maxImageBytes.toLong()
 
@@ -148,6 +176,7 @@ internal class ReaderImageResources(
         val tasks = ArrayList<Deferred<Pair<String, ImageBitmap>?>>(references.size)
         for (reference in references) {
             context.ensureActive()
+            if (!allowed(reference)) continue
             val width = target?.takeIf { it.key == reference.key }?.width
             tasks.add(async { image(reference, readArchive, width)?.let { reference.key to it } })
             context.ensureActive()
@@ -176,7 +205,7 @@ internal class ReaderImageResources(
         val metadata = linkedMapOf<String, EpubImageMetadata>()
         for (reference in imageReferences(chapter.path, styled, context)) {
             context.ensureActive()
-            if (reference is EpubImageReference.Archive) {
+            if (sources.allowArchive && reference is EpubImageReference.Archive) {
                 val facts = probeArchive(reference.key)
                 metadata[reference.key] = facts
                 if (facts.entryExists == true) metadata[facts.sourceKey] = facts
@@ -209,6 +238,7 @@ internal class ReaderImageResources(
     private fun fullPageTarget(
         chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float,
     ): FullPageTarget? {
+        if (!sources.allowArchive) return null
         if (sampleFullPage == null && (!chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow)) return null
         val decision = decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) ?: return null
         val attrs = decision.image.attributes
@@ -230,12 +260,15 @@ internal class ReaderImageResources(
         readArchive: suspend (String) -> ByteArray?,
     ): ReaderPageImagePreparation {
         val context = currentCoroutineContext()
-        val sampler = sampleImage ?: return ReaderPageImagePreparation(
+        val sampler = sampleImage
+        val planned = owner != null && policy.options?.decoder?.plan != null
+        if (sampler == null && !planned) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, readArchive))
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
             !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
             decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
-        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context, styled.resourcePaths) else null
+        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context, styled.resourcePaths)
+            ?.filter { allowed(it.reference) } else null
         if (usages == null) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, readArchive))
         val metadata = linkedMapOf<String, EpubImageMetadata>()
@@ -262,7 +295,7 @@ internal class ReaderImageResources(
                     sharedImage(ImageDecodeKey(source.key, width, controlled), owner, source.encoded,
                         decodeRequest = request) { pin, task ->
                         pin?.bytes?.let { bytes ->
-                            if (request == null) decode(bytes) { sampler(it, width) }
+                            if (request == null) decode(bytes) { sampler?.invoke(it, width) }
                             else decodePlanned(bytes, width, request, task)
                         }
                     }
@@ -652,16 +685,29 @@ internal class ReaderImageResources(
             val bytes = decodeEpubDataImage(reference.key, policy.maxImageBytes) ?: return null
             return decode(bytes)
         }
-        cache.read(reference.key)?.let { bytes ->
+        cache?.read(reference.key)?.let { bytes ->
             decode(bytes)?.let { return it }
-            cache.remove(reference.key)
+            if (sources.remote == EpubRemoteMode.Online) cache.remove(reference.key)
         }
-        val bytes = fetchReaderImage(reference.key, policy) ?: return null
+        if (sources.remote != EpubRemoteMode.Online) return null
+        val bytes = loadRemote(reference.key) ?: return null
         val bitmap = decode(bytes) ?: return null
         currentCoroutineContext().ensureActive()
-        cache.write(reference.key, bytes)
+        if (bytes.size <= policy.maxCacheBytes) cache?.write(reference.key, bytes)
         currentCoroutineContext().ensureActive()
         return bitmap
+    }
+
+    private suspend fun loadRemote(url: String): ByteArray? {
+        val loader = sources.loadRemote ?: return fetchReaderImage(url, policy)
+        val request = EpubRemoteImageRequest(url, checkNotNull(policy.options).limits)
+        return try {
+            withTimeoutOrNull(policy.timeoutMillis) { loader(request) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun decode(
@@ -806,7 +852,7 @@ private class ReaderImageDiskCache(
             val metadata = files.metadataOrNull(path) ?: return@withLock null
             val size = metadata.size ?: return@withLock null
             if (!metadata.isRegularFile || size !in 1L..policy.maxImageBytes.toLong()) {
-                files.delete(path, mustExist = false)
+                if (policy.options?.sources?.remote != EpubRemoteMode.CacheOnly) files.delete(path, mustExist = false)
                 return@withLock null
             }
             files.read(path) { if (request(policy.maxImageBytes.toLong() + 1)) null else readByteArray() }

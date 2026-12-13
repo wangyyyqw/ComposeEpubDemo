@@ -2999,6 +2999,7 @@ public final class dev/composeepub/engine/EpubEngine {
 	public final fun withBook (Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun withBook$default (Ldev/composeepub/engine/EpubEngine;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun withFonts (Ljava/util/List;)Ldev/composeepub/engine/EpubEngine;
+	public final fun withImages (Ldev/composeepub/engine/EpubImageOptions;)Ldev/composeepub/engine/EpubEngine;
 }
 
 public final class dev/composeepub/engine/EpubFont {
@@ -3024,6 +3025,110 @@ public final class dev/composeepub/engine/EpubFootnotePopup {
 	public final fun getStyledText ()Landroidx/compose/ui/text/AnnotatedString;
 	public final fun getText ()Ljava/lang/String;
 	public final fun isEndnote ()Z
+}
+
+public final class dev/composeepub/engine/EpubImageCache {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Lokio/Path;JI)V
+	public synthetic fun <init> (Lokio/Path;JIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lokio/Path;
+	public final fun component2 ()J
+	public final fun component3 ()I
+	public final fun copy (Lokio/Path;JI)Ldev/composeepub/engine/EpubImageCache;
+	public static synthetic fun copy$default (Ldev/composeepub/engine/EpubImageCache;Lokio/Path;JIILjava/lang/Object;)Ldev/composeepub/engine/EpubImageCache;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDirectory ()Lokio/Path;
+	public final fun getMaxBytes ()J
+	public final fun getMaxEntries ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubImageDecodePlan {
+	public static final field $stable I
+	public static final field Companion Ldev/composeepub/engine/EpubImageDecodePlan$Companion;
+	public synthetic fun <init> (JJJLkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDecode ()Lkotlin/jvm/functions/Function1;
+	public final fun getOutputSize-YbymL2g ()J
+	public final fun getPeakEstimatedPixelBytes ()J
+	public final fun getSourceSize-YbymL2g ()J
+}
+
+public final class dev/composeepub/engine/EpubImageDecodePlan$Companion {
+	public final fun forTarget-aZF9jCo (JLjava/lang/Integer;Lkotlin/jvm/functions/Function2;)Ldev/composeepub/engine/EpubImageDecodePlan;
+}
+
+public final class dev/composeepub/engine/EpubImageDecoder {
+	public static final field $stable I
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDecode ()Lkotlin/jvm/functions/Function1;
+	public final fun getPlan ()Lkotlin/jvm/functions/Function2;
+	public final fun getSample ()Lkotlin/jvm/functions/Function2;
+	public final fun getSampleFullPage ()Lkotlin/jvm/functions/Function2;
+}
+
+public final class dev/composeepub/engine/EpubImageLimits {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (IJJJI)V
+	public synthetic fun <init> (IJJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun copy (IJJJI)Ldev/composeepub/engine/EpubImageLimits;
+	public static synthetic fun copy$default (Ldev/composeepub/engine/EpubImageLimits;IJJJIILjava/lang/Object;)Ldev/composeepub/engine/EpubImageLimits;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxEncodedImageBytes ()J
+	public final fun getMaxEstimatedPixelBytes ()J
+	public final fun getMaxImageBytes ()I
+	public final fun getMaxRedirects ()I
+	public final fun getTimeoutMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubImageOptions {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Ldev/composeepub/engine/EpubImageDecoder;Ldev/composeepub/engine/EpubImageCache;Ldev/composeepub/engine/EpubImageLimits;Ldev/composeepub/engine/EpubImageSources;)V
+	public synthetic fun <init> (Ldev/composeepub/engine/EpubImageDecoder;Ldev/composeepub/engine/EpubImageCache;Ldev/composeepub/engine/EpubImageLimits;Ldev/composeepub/engine/EpubImageSources;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/composeepub/engine/EpubImageDecoder;
+	public final fun component2 ()Ldev/composeepub/engine/EpubImageCache;
+	public final fun component3 ()Ldev/composeepub/engine/EpubImageLimits;
+	public final fun component4 ()Ldev/composeepub/engine/EpubImageSources;
+	public final fun copy (Ldev/composeepub/engine/EpubImageDecoder;Ldev/composeepub/engine/EpubImageCache;Ldev/composeepub/engine/EpubImageLimits;Ldev/composeepub/engine/EpubImageSources;)Ldev/composeepub/engine/EpubImageOptions;
+	public static synthetic fun copy$default (Ldev/composeepub/engine/EpubImageOptions;Ldev/composeepub/engine/EpubImageDecoder;Ldev/composeepub/engine/EpubImageCache;Ldev/composeepub/engine/EpubImageLimits;Ldev/composeepub/engine/EpubImageSources;ILjava/lang/Object;)Ldev/composeepub/engine/EpubImageOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCache ()Ldev/composeepub/engine/EpubImageCache;
+	public final fun getDecoder ()Ldev/composeepub/engine/EpubImageDecoder;
+	public final fun getLimits ()Ldev/composeepub/engine/EpubImageLimits;
+	public final fun getSources ()Ldev/composeepub/engine/EpubImageSources;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubImageSources {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (ZZLdev/composeepub/engine/EpubRemoteMode;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (ZZLdev/composeepub/engine/EpubRemoteMode;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Ldev/composeepub/engine/EpubRemoteMode;
+	public final fun component4 ()Lkotlin/jvm/functions/Function2;
+	public final fun copy (ZZLdev/composeepub/engine/EpubRemoteMode;Lkotlin/jvm/functions/Function2;)Ldev/composeepub/engine/EpubImageSources;
+	public static synthetic fun copy$default (Ldev/composeepub/engine/EpubImageSources;ZZLdev/composeepub/engine/EpubRemoteMode;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ldev/composeepub/engine/EpubImageSources;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowArchive ()Z
+	public final fun getAllowInline ()Z
+	public final fun getLoadRemote ()Lkotlin/jvm/functions/Function2;
+	public final fun getRemote ()Ldev/composeepub/engine/EpubRemoteMode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/composeepub/engine/EpubInlineBox {
@@ -3282,6 +3387,21 @@ public final class dev/composeepub/engine/EpubReadingSession {
 	public final fun sourceRange (Ljava/lang/String;Ljava/lang/String;I)Ldev/composeepub/engine/EpubSourceRange;
 	public static synthetic fun sourceRange$default (Ldev/composeepub/engine/EpubReadingSession;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Ldev/composeepub/engine/EpubSourceRange;
 	public final fun turnPage (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubRemoteImageRequest {
+	public static final field $stable I
+	public final fun getLimits ()Ldev/composeepub/engine/EpubImageLimits;
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubRemoteMode : java/lang/Enum {
+	public static final field CacheOnly Ldev/composeepub/engine/EpubRemoteMode;
+	public static final field Disabled Ldev/composeepub/engine/EpubRemoteMode;
+	public static final field Online Ldev/composeepub/engine/EpubRemoteMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubRemoteMode;
+	public static fun values ()[Ldev/composeepub/engine/EpubRemoteMode;
 }
 
 public final class dev/composeepub/engine/EpubResumeRequest {

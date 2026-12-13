@@ -904,6 +904,18 @@ final enum class dev.composeepub.engine/EpubMarkerKind : kotlin/Enum<dev.compose
     final fun values(): kotlin/Array<dev.composeepub.engine/EpubMarkerKind> // dev.composeepub.engine/EpubMarkerKind.values|values#static(){}[0]
 }
 
+final enum class dev.composeepub.engine/EpubRemoteMode : kotlin/Enum<dev.composeepub.engine/EpubRemoteMode> { // dev.composeepub.engine/EpubRemoteMode|null[0]
+    enum entry CacheOnly // dev.composeepub.engine/EpubRemoteMode.CacheOnly|null[0]
+    enum entry Disabled // dev.composeepub.engine/EpubRemoteMode.Disabled|null[0]
+    enum entry Online // dev.composeepub.engine/EpubRemoteMode.Online|null[0]
+
+    final val entries // dev.composeepub.engine/EpubRemoteMode.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<dev.composeepub.engine/EpubRemoteMode> // dev.composeepub.engine/EpubRemoteMode.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): dev.composeepub.engine/EpubRemoteMode // dev.composeepub.engine/EpubRemoteMode.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<dev.composeepub.engine/EpubRemoteMode> // dev.composeepub.engine/EpubRemoteMode.values|values#static(){}[0]
+}
+
 final enum class dev.composeepub.engine/EpubWritingMode : kotlin/Enum<dev.composeepub.engine/EpubWritingMode> { // dev.composeepub.engine/EpubWritingMode|null[0]
     enum entry HorizontalTb // dev.composeepub.engine/EpubWritingMode.HorizontalTb|null[0]
     enum entry VerticalLr // dev.composeepub.engine/EpubWritingMode.VerticalLr|null[0]
@@ -3562,6 +3574,7 @@ final class dev.composeepub.engine/EpubEngine { // dev.composeepub.engine/EpubEn
     constructor <init>(dev.composeepub.demo.ui/ReaderFontPlatform, okio/Path, kotlin/Function1<kotlin/ByteArray, androidx.compose.ui.graphics/ImageBitmap?>, kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? = ..., kotlin/Function2<kotlin/ByteArray, kotlin/Int?, dev.composeepub.demo.ui/ReaderImageDecodePlan?>? = ..., kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? = ...) // dev.composeepub.engine/EpubEngine.<init>|<init>(dev.composeepub.demo.ui.ReaderFontPlatform;okio.Path;kotlin.Function1<kotlin.ByteArray,androidx.compose.ui.graphics.ImageBitmap?>;kotlin.Function2<kotlin.ByteArray,kotlin.Int,androidx.compose.ui.graphics.ImageBitmap?>?;kotlin.Function2<kotlin.ByteArray,kotlin.Int?,dev.composeepub.demo.ui.ReaderImageDecodePlan?>?;kotlin.Function2<kotlin.ByteArray,kotlin.Int,androidx.compose.ui.graphics.ImageBitmap?>?){}[0]
 
     final fun withFonts(kotlin.collections/List<dev.composeepub.engine/EpubFont>): dev.composeepub.engine/EpubEngine // dev.composeepub.engine/EpubEngine.withFonts|withFonts(kotlin.collections.List<dev.composeepub.engine.EpubFont>){}[0]
+    final fun withImages(dev.composeepub.engine/EpubImageOptions): dev.composeepub.engine/EpubEngine // dev.composeepub.engine/EpubEngine.withImages|withImages(dev.composeepub.engine.EpubImageOptions){}[0]
     final suspend fun <#A1: kotlin/Any?> withBook(okio/Path, dev.composeepub.demo.position/ReaderPosition? = ..., kotlin/String? = ..., kotlin/Function1<dev.composeepub.demo.position/ReaderPosition, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction2<kotlinx.coroutines/CoroutineScope, dev.composeepub.demo.ui/ReaderSession, #A1>): #A1 // dev.composeepub.engine/EpubEngine.withBook|withBook(okio.Path;dev.composeepub.demo.position.ReaderPosition?;kotlin.String?;kotlin.Function1<dev.composeepub.demo.position.ReaderPosition,kotlin.Unit>;kotlin.coroutines.SuspendFunction2<kotlinx.coroutines.CoroutineScope,dev.composeepub.demo.ui.ReaderSession,0:0>){0§<kotlin.Any?>}[0]
 }
 
@@ -3596,6 +3609,124 @@ final class dev.composeepub.engine/EpubFootnotePopup { // dev.composeepub.engine
         final fun <get-styledText>(): androidx.compose.ui.text/AnnotatedString // dev.composeepub.engine/EpubFootnotePopup.styledText.<get-styledText>|<get-styledText>(){}[0]
     final val text // dev.composeepub.engine/EpubFootnotePopup.text|{}text[0]
         final fun <get-text>(): kotlin/String // dev.composeepub.engine/EpubFootnotePopup.text.<get-text>|<get-text>(){}[0]
+}
+
+final class dev.composeepub.engine/EpubImageCache { // dev.composeepub.engine/EpubImageCache|null[0]
+    constructor <init>(okio/Path? = ..., kotlin/Long = ..., kotlin/Int = ...) // dev.composeepub.engine/EpubImageCache.<init>|<init>(okio.Path?;kotlin.Long;kotlin.Int){}[0]
+
+    final val directory // dev.composeepub.engine/EpubImageCache.directory|{}directory[0]
+        final fun <get-directory>(): okio/Path? // dev.composeepub.engine/EpubImageCache.directory.<get-directory>|<get-directory>(){}[0]
+    final val maxBytes // dev.composeepub.engine/EpubImageCache.maxBytes|{}maxBytes[0]
+        final fun <get-maxBytes>(): kotlin/Long // dev.composeepub.engine/EpubImageCache.maxBytes.<get-maxBytes>|<get-maxBytes>(){}[0]
+    final val maxEntries // dev.composeepub.engine/EpubImageCache.maxEntries|{}maxEntries[0]
+        final fun <get-maxEntries>(): kotlin/Int // dev.composeepub.engine/EpubImageCache.maxEntries.<get-maxEntries>|<get-maxEntries>(){}[0]
+
+    final fun component1(): okio/Path? // dev.composeepub.engine/EpubImageCache.component1|component1(){}[0]
+    final fun component2(): kotlin/Long // dev.composeepub.engine/EpubImageCache.component2|component2(){}[0]
+    final fun component3(): kotlin/Int // dev.composeepub.engine/EpubImageCache.component3|component3(){}[0]
+    final fun copy(okio/Path? = ..., kotlin/Long = ..., kotlin/Int = ...): dev.composeepub.engine/EpubImageCache // dev.composeepub.engine/EpubImageCache.copy|copy(okio.Path?;kotlin.Long;kotlin.Int){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.engine/EpubImageCache.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // dev.composeepub.engine/EpubImageCache.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // dev.composeepub.engine/EpubImageCache.toString|toString(){}[0]
+}
+
+final class dev.composeepub.engine/EpubImageDecodePlan { // dev.composeepub.engine/EpubImageDecodePlan|null[0]
+    constructor <init>(androidx.compose.ui.unit/IntSize, androidx.compose.ui.unit/IntSize, kotlin/Long, kotlin/Function1<kotlin/ByteArray, androidx.compose.ui.graphics/ImageBitmap?>) // dev.composeepub.engine/EpubImageDecodePlan.<init>|<init>(androidx.compose.ui.unit.IntSize;androidx.compose.ui.unit.IntSize;kotlin.Long;kotlin.Function1<kotlin.ByteArray,androidx.compose.ui.graphics.ImageBitmap?>){}[0]
+
+    final val decode // dev.composeepub.engine/EpubImageDecodePlan.decode|{}decode[0]
+        final fun <get-decode>(): kotlin/Function1<kotlin/ByteArray, androidx.compose.ui.graphics/ImageBitmap?> // dev.composeepub.engine/EpubImageDecodePlan.decode.<get-decode>|<get-decode>(){}[0]
+    final val outputSize // dev.composeepub.engine/EpubImageDecodePlan.outputSize|{}outputSize[0]
+        final fun <get-outputSize>(): androidx.compose.ui.unit/IntSize // dev.composeepub.engine/EpubImageDecodePlan.outputSize.<get-outputSize>|<get-outputSize>(){}[0]
+    final val peakEstimatedPixelBytes // dev.composeepub.engine/EpubImageDecodePlan.peakEstimatedPixelBytes|{}peakEstimatedPixelBytes[0]
+        final fun <get-peakEstimatedPixelBytes>(): kotlin/Long // dev.composeepub.engine/EpubImageDecodePlan.peakEstimatedPixelBytes.<get-peakEstimatedPixelBytes>|<get-peakEstimatedPixelBytes>(){}[0]
+    final val sourceSize // dev.composeepub.engine/EpubImageDecodePlan.sourceSize|{}sourceSize[0]
+        final fun <get-sourceSize>(): androidx.compose.ui.unit/IntSize // dev.composeepub.engine/EpubImageDecodePlan.sourceSize.<get-sourceSize>|<get-sourceSize>(){}[0]
+
+    final object Companion { // dev.composeepub.engine/EpubImageDecodePlan.Companion|null[0]
+        final fun forTarget(androidx.compose.ui.unit/IntSize, kotlin/Int?, kotlin/Function2<kotlin/ByteArray, androidx.compose.ui.unit/IntSize, androidx.compose.ui.graphics/ImageBitmap?>): dev.composeepub.engine/EpubImageDecodePlan? // dev.composeepub.engine/EpubImageDecodePlan.Companion.forTarget|forTarget(androidx.compose.ui.unit.IntSize;kotlin.Int?;kotlin.Function2<kotlin.ByteArray,androidx.compose.ui.unit.IntSize,androidx.compose.ui.graphics.ImageBitmap?>){}[0]
+    }
+}
+
+final class dev.composeepub.engine/EpubImageDecoder { // dev.composeepub.engine/EpubImageDecoder|null[0]
+    constructor <init>(kotlin/Function1<kotlin/ByteArray, androidx.compose.ui.graphics/ImageBitmap?>, kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? = ..., kotlin/Function2<kotlin/ByteArray, kotlin/Int?, dev.composeepub.engine/EpubImageDecodePlan?>? = ..., kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? = ...) // dev.composeepub.engine/EpubImageDecoder.<init>|<init>(kotlin.Function1<kotlin.ByteArray,androidx.compose.ui.graphics.ImageBitmap?>;kotlin.Function2<kotlin.ByteArray,kotlin.Int,androidx.compose.ui.graphics.ImageBitmap?>?;kotlin.Function2<kotlin.ByteArray,kotlin.Int?,dev.composeepub.engine.EpubImageDecodePlan?>?;kotlin.Function2<kotlin.ByteArray,kotlin.Int,androidx.compose.ui.graphics.ImageBitmap?>?){}[0]
+
+    final val decode // dev.composeepub.engine/EpubImageDecoder.decode|{}decode[0]
+        final fun <get-decode>(): kotlin/Function1<kotlin/ByteArray, androidx.compose.ui.graphics/ImageBitmap?> // dev.composeepub.engine/EpubImageDecoder.decode.<get-decode>|<get-decode>(){}[0]
+    final val plan // dev.composeepub.engine/EpubImageDecoder.plan|{}plan[0]
+        final fun <get-plan>(): kotlin/Function2<kotlin/ByteArray, kotlin/Int?, dev.composeepub.engine/EpubImageDecodePlan?>? // dev.composeepub.engine/EpubImageDecoder.plan.<get-plan>|<get-plan>(){}[0]
+    final val sample // dev.composeepub.engine/EpubImageDecoder.sample|{}sample[0]
+        final fun <get-sample>(): kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? // dev.composeepub.engine/EpubImageDecoder.sample.<get-sample>|<get-sample>(){}[0]
+    final val sampleFullPage // dev.composeepub.engine/EpubImageDecoder.sampleFullPage|{}sampleFullPage[0]
+        final fun <get-sampleFullPage>(): kotlin/Function2<kotlin/ByteArray, kotlin/Int, androidx.compose.ui.graphics/ImageBitmap?>? // dev.composeepub.engine/EpubImageDecoder.sampleFullPage.<get-sampleFullPage>|<get-sampleFullPage>(){}[0]
+}
+
+final class dev.composeepub.engine/EpubImageLimits { // dev.composeepub.engine/EpubImageLimits|null[0]
+    constructor <init>(kotlin/Int = ..., kotlin/Long = ..., kotlin/Long = ..., kotlin/Long = ..., kotlin/Int = ...) // dev.composeepub.engine/EpubImageLimits.<init>|<init>(kotlin.Int;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Int){}[0]
+
+    final val maxEncodedImageBytes // dev.composeepub.engine/EpubImageLimits.maxEncodedImageBytes|{}maxEncodedImageBytes[0]
+        final fun <get-maxEncodedImageBytes>(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.maxEncodedImageBytes.<get-maxEncodedImageBytes>|<get-maxEncodedImageBytes>(){}[0]
+    final val maxEstimatedPixelBytes // dev.composeepub.engine/EpubImageLimits.maxEstimatedPixelBytes|{}maxEstimatedPixelBytes[0]
+        final fun <get-maxEstimatedPixelBytes>(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.maxEstimatedPixelBytes.<get-maxEstimatedPixelBytes>|<get-maxEstimatedPixelBytes>(){}[0]
+    final val maxImageBytes // dev.composeepub.engine/EpubImageLimits.maxImageBytes|{}maxImageBytes[0]
+        final fun <get-maxImageBytes>(): kotlin/Int // dev.composeepub.engine/EpubImageLimits.maxImageBytes.<get-maxImageBytes>|<get-maxImageBytes>(){}[0]
+    final val maxRedirects // dev.composeepub.engine/EpubImageLimits.maxRedirects|{}maxRedirects[0]
+        final fun <get-maxRedirects>(): kotlin/Int // dev.composeepub.engine/EpubImageLimits.maxRedirects.<get-maxRedirects>|<get-maxRedirects>(){}[0]
+    final val timeoutMillis // dev.composeepub.engine/EpubImageLimits.timeoutMillis|{}timeoutMillis[0]
+        final fun <get-timeoutMillis>(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.timeoutMillis.<get-timeoutMillis>|<get-timeoutMillis>(){}[0]
+
+    final fun component1(): kotlin/Int // dev.composeepub.engine/EpubImageLimits.component1|component1(){}[0]
+    final fun component2(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.component2|component2(){}[0]
+    final fun component3(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.component3|component3(){}[0]
+    final fun component4(): kotlin/Long // dev.composeepub.engine/EpubImageLimits.component4|component4(){}[0]
+    final fun component5(): kotlin/Int // dev.composeepub.engine/EpubImageLimits.component5|component5(){}[0]
+    final fun copy(kotlin/Int = ..., kotlin/Long = ..., kotlin/Long = ..., kotlin/Long = ..., kotlin/Int = ...): dev.composeepub.engine/EpubImageLimits // dev.composeepub.engine/EpubImageLimits.copy|copy(kotlin.Int;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Int){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.engine/EpubImageLimits.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // dev.composeepub.engine/EpubImageLimits.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // dev.composeepub.engine/EpubImageLimits.toString|toString(){}[0]
+}
+
+final class dev.composeepub.engine/EpubImageOptions { // dev.composeepub.engine/EpubImageOptions|null[0]
+    constructor <init>(dev.composeepub.engine/EpubImageDecoder? = ..., dev.composeepub.engine/EpubImageCache = ..., dev.composeepub.engine/EpubImageLimits = ..., dev.composeepub.engine/EpubImageSources = ...) // dev.composeepub.engine/EpubImageOptions.<init>|<init>(dev.composeepub.engine.EpubImageDecoder?;dev.composeepub.engine.EpubImageCache;dev.composeepub.engine.EpubImageLimits;dev.composeepub.engine.EpubImageSources){}[0]
+
+    final val cache // dev.composeepub.engine/EpubImageOptions.cache|{}cache[0]
+        final fun <get-cache>(): dev.composeepub.engine/EpubImageCache // dev.composeepub.engine/EpubImageOptions.cache.<get-cache>|<get-cache>(){}[0]
+    final val decoder // dev.composeepub.engine/EpubImageOptions.decoder|{}decoder[0]
+        final fun <get-decoder>(): dev.composeepub.engine/EpubImageDecoder? // dev.composeepub.engine/EpubImageOptions.decoder.<get-decoder>|<get-decoder>(){}[0]
+    final val limits // dev.composeepub.engine/EpubImageOptions.limits|{}limits[0]
+        final fun <get-limits>(): dev.composeepub.engine/EpubImageLimits // dev.composeepub.engine/EpubImageOptions.limits.<get-limits>|<get-limits>(){}[0]
+    final val sources // dev.composeepub.engine/EpubImageOptions.sources|{}sources[0]
+        final fun <get-sources>(): dev.composeepub.engine/EpubImageSources // dev.composeepub.engine/EpubImageOptions.sources.<get-sources>|<get-sources>(){}[0]
+
+    final fun component1(): dev.composeepub.engine/EpubImageDecoder? // dev.composeepub.engine/EpubImageOptions.component1|component1(){}[0]
+    final fun component2(): dev.composeepub.engine/EpubImageCache // dev.composeepub.engine/EpubImageOptions.component2|component2(){}[0]
+    final fun component3(): dev.composeepub.engine/EpubImageLimits // dev.composeepub.engine/EpubImageOptions.component3|component3(){}[0]
+    final fun component4(): dev.composeepub.engine/EpubImageSources // dev.composeepub.engine/EpubImageOptions.component4|component4(){}[0]
+    final fun copy(dev.composeepub.engine/EpubImageDecoder? = ..., dev.composeepub.engine/EpubImageCache = ..., dev.composeepub.engine/EpubImageLimits = ..., dev.composeepub.engine/EpubImageSources = ...): dev.composeepub.engine/EpubImageOptions // dev.composeepub.engine/EpubImageOptions.copy|copy(dev.composeepub.engine.EpubImageDecoder?;dev.composeepub.engine.EpubImageCache;dev.composeepub.engine.EpubImageLimits;dev.composeepub.engine.EpubImageSources){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.engine/EpubImageOptions.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // dev.composeepub.engine/EpubImageOptions.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // dev.composeepub.engine/EpubImageOptions.toString|toString(){}[0]
+}
+
+final class dev.composeepub.engine/EpubImageSources { // dev.composeepub.engine/EpubImageSources|null[0]
+    constructor <init>(kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.engine/EpubRemoteMode = ..., kotlin.coroutines/SuspendFunction1<dev.composeepub.engine/EpubRemoteImageRequest, kotlin/ByteArray?>? = ...) // dev.composeepub.engine/EpubImageSources.<init>|<init>(kotlin.Boolean;kotlin.Boolean;dev.composeepub.engine.EpubRemoteMode;kotlin.coroutines.SuspendFunction1<dev.composeepub.engine.EpubRemoteImageRequest,kotlin.ByteArray?>?){}[0]
+
+    final val allowArchive // dev.composeepub.engine/EpubImageSources.allowArchive|{}allowArchive[0]
+        final fun <get-allowArchive>(): kotlin/Boolean // dev.composeepub.engine/EpubImageSources.allowArchive.<get-allowArchive>|<get-allowArchive>(){}[0]
+    final val allowInline // dev.composeepub.engine/EpubImageSources.allowInline|{}allowInline[0]
+        final fun <get-allowInline>(): kotlin/Boolean // dev.composeepub.engine/EpubImageSources.allowInline.<get-allowInline>|<get-allowInline>(){}[0]
+    final val loadRemote // dev.composeepub.engine/EpubImageSources.loadRemote|{}loadRemote[0]
+        final fun <get-loadRemote>(): kotlin.coroutines/SuspendFunction1<dev.composeepub.engine/EpubRemoteImageRequest, kotlin/ByteArray?>? // dev.composeepub.engine/EpubImageSources.loadRemote.<get-loadRemote>|<get-loadRemote>(){}[0]
+    final val remote // dev.composeepub.engine/EpubImageSources.remote|{}remote[0]
+        final fun <get-remote>(): dev.composeepub.engine/EpubRemoteMode // dev.composeepub.engine/EpubImageSources.remote.<get-remote>|<get-remote>(){}[0]
+
+    final fun component1(): kotlin/Boolean // dev.composeepub.engine/EpubImageSources.component1|component1(){}[0]
+    final fun component2(): kotlin/Boolean // dev.composeepub.engine/EpubImageSources.component2|component2(){}[0]
+    final fun component3(): dev.composeepub.engine/EpubRemoteMode // dev.composeepub.engine/EpubImageSources.component3|component3(){}[0]
+    final fun component4(): kotlin.coroutines/SuspendFunction1<dev.composeepub.engine/EpubRemoteImageRequest, kotlin/ByteArray?>? // dev.composeepub.engine/EpubImageSources.component4|component4(){}[0]
+    final fun copy(kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.engine/EpubRemoteMode = ..., kotlin.coroutines/SuspendFunction1<dev.composeepub.engine/EpubRemoteImageRequest, kotlin/ByteArray?>? = ...): dev.composeepub.engine/EpubImageSources // dev.composeepub.engine/EpubImageSources.copy|copy(kotlin.Boolean;kotlin.Boolean;dev.composeepub.engine.EpubRemoteMode;kotlin.coroutines.SuspendFunction1<dev.composeepub.engine.EpubRemoteImageRequest,kotlin.ByteArray?>?){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.engine/EpubImageSources.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // dev.composeepub.engine/EpubImageSources.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // dev.composeepub.engine/EpubImageSources.toString|toString(){}[0]
 }
 
 final class dev.composeepub.engine/EpubInlineBox { // dev.composeepub.engine/EpubInlineBox|null[0]
@@ -3904,6 +4035,13 @@ final class dev.composeepub.engine/EpubReadingSession { // dev.composeepub.engin
     final suspend fun layout(kotlin/Int, kotlin/Int, kotlin/Float? = ..., kotlin/Float = ...): dev.composeepub.engine/EpubPageView // dev.composeepub.engine/EpubReadingSession.layout|layout(kotlin.Int;kotlin.Int;kotlin.Float?;kotlin.Float){}[0]
     final suspend fun layoutWithStyle(kotlin/Int, kotlin/Int, dev.composeepub.engine/EpubTextStyle, kotlin/Float = ...): dev.composeepub.engine/EpubPageView // dev.composeepub.engine/EpubReadingSession.layoutWithStyle|layoutWithStyle(kotlin.Int;kotlin.Int;dev.composeepub.engine.EpubTextStyle;kotlin.Float){}[0]
     final suspend fun turnPage(kotlin/Boolean): kotlin/Boolean // dev.composeepub.engine/EpubReadingSession.turnPage|turnPage(kotlin.Boolean){}[0]
+}
+
+final class dev.composeepub.engine/EpubRemoteImageRequest { // dev.composeepub.engine/EpubRemoteImageRequest|null[0]
+    final val limits // dev.composeepub.engine/EpubRemoteImageRequest.limits|{}limits[0]
+        final fun <get-limits>(): dev.composeepub.engine/EpubImageLimits // dev.composeepub.engine/EpubRemoteImageRequest.limits.<get-limits>|<get-limits>(){}[0]
+    final val url // dev.composeepub.engine/EpubRemoteImageRequest.url|{}url[0]
+        final fun <get-url>(): kotlin/String // dev.composeepub.engine/EpubRemoteImageRequest.url.<get-url>|<get-url>(){}[0]
 }
 
 final class dev.composeepub.engine/EpubResumeRequest { // dev.composeepub.engine/EpubResumeRequest|null[0]
@@ -4293,6 +4431,12 @@ final val dev.composeepub.engine/dev_composeepub_engine_EpubEngine$stableprop //
 final val dev.composeepub.engine/dev_composeepub_engine_EpubFont$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubFont$stableprop|#static{}dev_composeepub_engine_EpubFont$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubFootnoteImage$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubFootnoteImage$stableprop|#static{}dev_composeepub_engine_EpubFootnoteImage$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubFootnotePopup$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubFootnotePopup$stableprop|#static{}dev_composeepub_engine_EpubFootnotePopup$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageCache$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageCache$stableprop|#static{}dev_composeepub_engine_EpubImageCache$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageDecodePlan$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageDecodePlan$stableprop|#static{}dev_composeepub_engine_EpubImageDecodePlan$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageDecoder$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageDecoder$stableprop|#static{}dev_composeepub_engine_EpubImageDecoder$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageLimits$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageLimits$stableprop|#static{}dev_composeepub_engine_EpubImageLimits$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageOptions$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageOptions$stableprop|#static{}dev_composeepub_engine_EpubImageOptions$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubImageSources$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubImageSources$stableprop|#static{}dev_composeepub_engine_EpubImageSources$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubInlineBox$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubInlineBox$stableprop|#static{}dev_composeepub_engine_EpubInlineBox$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubLine$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubLine$stableprop|#static{}dev_composeepub_engine_EpubLine$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubLinks$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubLinks$stableprop|#static{}dev_composeepub_engine_EpubLinks$stableprop[0]
@@ -4307,6 +4451,7 @@ final val dev.composeepub.engine/dev_composeepub_engine_EpubPageView$stableprop 
 final val dev.composeepub.engine/dev_composeepub_engine_EpubPalette$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubPalette$stableprop|#static{}dev_composeepub_engine_EpubPalette$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stableprop|#static{}dev_composeepub_engine_EpubReadingRequest$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop|#static{}dev_composeepub_engine_EpubReadingSession$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop|#static{}dev_composeepub_engine_EpubRemoteImageRequest$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop|#static{}dev_composeepub_engine_EpubResumeRequest$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop|#static{}dev_composeepub_engine_EpubRuby$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop|#static{}dev_composeepub_engine_EpubScrollRestore$stableprop[0]
@@ -4500,6 +4645,12 @@ final fun dev.composeepub.engine/dev_composeepub_engine_EpubEngine$stableprop_ge
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubFont$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubFont$stableprop_getter|dev_composeepub_engine_EpubFont$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubFootnoteImage$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubFootnoteImage$stableprop_getter|dev_composeepub_engine_EpubFootnoteImage$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubFootnotePopup$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubFootnotePopup$stableprop_getter|dev_composeepub_engine_EpubFootnotePopup$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageCache$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageCache$stableprop_getter|dev_composeepub_engine_EpubImageCache$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageDecodePlan$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageDecodePlan$stableprop_getter|dev_composeepub_engine_EpubImageDecodePlan$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageDecoder$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageDecoder$stableprop_getter|dev_composeepub_engine_EpubImageDecoder$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageLimits$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageLimits$stableprop_getter|dev_composeepub_engine_EpubImageLimits$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageOptions$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageOptions$stableprop_getter|dev_composeepub_engine_EpubImageOptions$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubImageSources$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubImageSources$stableprop_getter|dev_composeepub_engine_EpubImageSources$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubInlineBox$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubInlineBox$stableprop_getter|dev_composeepub_engine_EpubInlineBox$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubLine$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubLine$stableprop_getter|dev_composeepub_engine_EpubLine$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubLinks$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubLinks$stableprop_getter|dev_composeepub_engine_EpubLinks$stableprop_getter(){}[0]
@@ -4514,6 +4665,7 @@ final fun dev.composeepub.engine/dev_composeepub_engine_EpubPageView$stableprop_
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubPalette$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubPalette$stableprop_getter|dev_composeepub_engine_EpubPalette$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubReadingRequest$stableprop_getter|dev_composeepub_engine_EpubReadingRequest$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubReadingSession$stableprop_getter|dev_composeepub_engine_EpubReadingSession$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter|dev_composeepub_engine_EpubRemoteImageRequest$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubResumeRequest$stableprop_getter|dev_composeepub_engine_EpubResumeRequest$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubRuby$stableprop_getter|dev_composeepub_engine_EpubRuby$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubScrollRestore$stableprop_getter|dev_composeepub_engine_EpubScrollRestore$stableprop_getter(){}[0]

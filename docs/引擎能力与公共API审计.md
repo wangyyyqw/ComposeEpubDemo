@@ -6,7 +6,7 @@
 
 - **自建界面已可用。** 桌面独立工程仅应用 Kotlin Multiplatform 插件，在编译期只声明引擎和测试库，运行时提供本机 Skia 支持。已实际读取书籍、生成页面、绘制到位图并从文字命中取得 CFI。排版、绘制仍使用 Compose UI，宿主需要提供运行时。
 - **可选组件已可用。** 仅声明 `epub-compose` 即可取得引擎。组件处理视图与手势。文件授权、书架、内容版本、书签及持久化由宿主管理。
-- **公开接口仍处于快照阶段。** 分页、目录、搜索、样式、滚动、完整位置、原文区间、翻页控制器、行框、绘制数据和宿主字体都有主包实际类型，完整会话的部分签名仍通过 Kotlin 类型别名引用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
+- **公开接口仍处于快照阶段。** 分页、目录、搜索、样式、滚动、完整位置、原文区间、翻页控制器、行框、绘制数据、宿主字体和图片加载配置都有主包实际类型，完整会话的部分签名仍通过 Kotlin 类型别名引用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
 
 ## 能力与边界
 
@@ -17,6 +17,9 @@
 | 书架扫描 | [readEpubMetadata](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
 | 会话与资源 | [EpubEngine.withBook](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubEngine.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
 | 字体、样式、分页 | [EpubTextStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt)、`layoutWithStyle`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
+| 图片解码与采样 | [EpubImageOptions](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt)、`engine.withImages`、`EpubImageDecoder` | 平台解码可整套替换。普通正文按显示框采样，整页图按视口宽度请求。可靠几何的受管解码优先使用 `EpubImageDecodePlan`。 |
+| 图片缓存和预算 | `EpubImageCache`、`EpubImageLimits` | 远程原图按 URL 缓存。零容量或零条目跳过读写。单张限额覆盖正文和脚注，原字节与像素预算各有适用范围。 |
+| 图片来源 | `EpubImageSources`、`EpubRemoteMode`、`EpubRemoteImageRequest` | 包内图及 data URI 可分别禁用。远程图可禁用、只读缓存或在线加载。自定义加载器失败时不再尝试平台传输。 |
 | 宿主字体 | [EpubFont](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubFont.kt)、`engine.withFonts` | 静态字重与斜体可分别注册。按需读取，空值或无效数据走回退。更换字体集会得到新引擎，原会话不变。已有内置资产仍核验清单。 |
 | 行框与来源 | [EpubLine](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLine.kt)、`page.data.lines`、`slice.data.tableLines` | 分清章节、段落和 DOM 节点内的 UTF-16 偏移。表格来源含续格、重复表头。竖排字形和注音分别保留基文与注音坐标。 |
 | 绘制与命中 | [EpubPageData](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt)、`preparePaint`、`hitTest` | 透明预览使用原来的 `draw`。配色对象提供正式整纸绘制，复用作者背景和整页图处理。图片、表格、背景、边框与文字绘制带可供宿主检查。 |
@@ -35,7 +38,7 @@
 
 1. 本地文件交给 Okio。当前归档上限为 512 MiB，通用单项资源上限为 32 MiB。读取书架时会解析包、目录并可能探测资源。封面按需返回原字节，空值不区分未请求、缺失、超限和不可读。缺失资源计数只涉及清单中的图片和字体，布局告警仅来自多看扩展。
 2. 文件不存在、归档损坏、无可读章节与跳转失败的处理不同。开书失败时应提示用户重新选择文件。已显示页面时，严格导航失败由 `awaitPage()` 报告，可保留原页面并提示用户。请求被替换或离开页面时应传播协程取消。
-3. 平台可能加载书籍引用的外部图片。当前平台工厂未提供统一的宿主联网策略参数。对要求全离线的应用，需要单独核实资源加载路径。
+3. 阅读默认允许在线加载远程图片。离线宿主可用 `EpubRemoteMode.Disabled` 或 `CacheOnly`。缓存命中时不会调用加载器。账号或授权范围不同的内容应使用不同目录。宿主自定义传输要自行约束重定向和流式读取量，响应返回后引擎再检查单张限额。此配置不控制封面提取、普通外链或字体。
 4. 书内链接和严格 CFI 跳转的回退策略不同。目录与普通链接指向可读章节但锚点不存在时回到目标章首。书签或搜索需要严格定位时使用 `jumpToCfi`。
 5. 自建弹窗只在当前快照有效时绘制。不要在宿主缓存中长期保存样式文字、图片或会话。取消时尚未返回的同步解码仍会占用任务预算，返回后释放。受管引用计数不能替代进程内存测量。使用现成 `EpubReader` 时保留组件自己的弹层与手势处理，避免重复消费同一次点击。
 
@@ -47,6 +50,8 @@
 
 | 原接口 | 新接入方式 | 取舍 |
 | --- | --- | --- |
+| `EpubEngine` 构造器的解码回调与 `ReaderImageDecodePlan` | 平台工厂创建的引擎调用 `withImages(EpubImageOptions(...))` | 只改策略时保持 `decoder = null`。使用自定义解码器时显式提供所需的采样和计划回调。原构造器仍保留。 |
+| `ReaderImagePolicy` 的内部配置 | `EpubImageLimits`、`EpubImageCache`、`EpubImageSources` | 不需要构造包内资源管理器。替换图片配置和替换字体集可以组合，不影响已打开的会话。 |
 | `EpubPosition`、`EpubPageHint` | `EpubLocation`、`EpubLocationHint`、`EpubResumeRequest(file, saved, contentRevision)` | 各字段及单位保持一致。旧宿主可直接使用 `session.reading.currentLocation`。只存 CFI 时仍可使用 `EpubReadingRequest`。 |
 | `withBook` | `read(request)` | 分页可调用 `layout`、`turnPage`、`goToCfi` 和 `goToChapter`。会话的 `contents`、`search` 和 `scrolling` 可直接用于自建界面。 |
 | `drawEpubPage` 和会话命中 | `page.draw(scope)`、`page.cfiAt(point)`、`page.openLinkAt(point)` | 旧页不再把点击转发到新页。读取数据时使用当前页或有效切片。 |
@@ -92,19 +97,20 @@ git diff -- epub-engine/api epub-compose/api
 
 ### 本轮证据
 
-- 相对 `f137b39`，未更新基线时引擎检查检出新增接口。六份签名无删除或替换，只更新引擎的三份。Compose 组件签名未改变，`checkPublicApi` 通过。
-- 桌面 JAR 及 Android AAR 的 `classes.jar` 逐个类比较，旧类及公开、受保护的 JVM 签名均无移除。用上一版编译宿主，跳过 Kotlin 编译后替换两个运行库，106 个宿主类的 SHA-256 保持不变。候选版曾发生一次翻页等待超时，最终产物连续四轮各 29 项通过。
-- 新版接入包解压后纯引擎 29 项、含组件 35 项通过，保留 14 个历史别名的源码用例。README 16 段示例在 Android 和两个 iOS arm64 目标编译通过。移动端未验证旧版二进制运行。
-- 仓外桌面宿主用相同字号及内容分别加载 Courier New、Arial，测得行宽 211.23438 和 205.21875 CSS 像素。保持同名字族并替换字体文件会改变布局指纹。有效书内字体与宿主同名时实测保留书内字体的行宽，现成组件也能按默认字族读取宿主字体。浅色、深色、墨水屏配色下，新旧接口在 2 倍密度、相同边距和高亮时的整纸输出逐像素相同。
+- 相对 `2be32ee`，新增 8 个引擎主包类型和 `withImages`。六份 Kotlin 签名无删除或替换，组件三份无变化。引擎更新前检出新增，审核后 `checkPublicApi` 通过。桌面 JAR 和 Android AAR 中的原有类、公开和受保护的 JVM 签名均无移除。
+- 上一版独立宿主替换运行库，124 个宿主类哈希保持不变。首次运行出现与上一轮相同的翻页等待超时，未调整超时或断言。之后连续四次各 35 项通过。
+- 本地 HTTP 服务核验禁用、只读缓存和自定义加载器拒绝时均为零请求。默认传输按重定向上限执行。另验证了缓存淘汰、取消加载、脚注字节上限及组件切换引擎后不再绘制禁用的远程图片。
+- 新接入包解压后纯引擎 42 项、含组件 49 项通过。保留 14 个历史类型别名的源码用例。README 20 段示例在 Android 和两个 iOS arm64 目标编译通过。移动端未验证旧版二进制运行。
 
 ## 发布前待办
 
 1. 明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
-2. 核对桌面字体后端依赖的 Compose 内部接口。主包可注册字体文件，替换整个平台解析器和自定义图片解码仍涉及历史类型。
+2. 核对桌面字体后端依赖的 Compose 内部接口。主包可注册字体文件及配置图片解码，替换整个平台字体解析器仍涉及历史类型。
 3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能以及 Android、iOS 旧宿主运行时兼容性仍待验证。项目级许可证和公共仓库发布仍待确定。
 
 ## 复验入口
 
+- [图片解码测试](../integration/consumer/src/desktopTest/kotlin/ImageApiTest.kt) 验证采样、计划检查、来源和预算。[远程图片测试](../integration/consumer/src/desktopTest/kotlin/RemoteImageTest.kt) 使用宿主回调和本机 HTTP 服务验证传输、缓存与取消。
 - [页面绘制数据测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt) 覆盖原文映射、竖排、表格、图片、边框、滚动和配色。[宿主字体测试](../integration/consumer/src/desktopTest/kotlin/FontTest.kt) 覆盖按需加载、隔离、无效资源回退与变体冲突。
 - [完整位置测试](../integration/consumer/src/desktopTest/kotlin/LocationTest.kt) 验证新旧会话双向恢复、缺失指纹、版本及窗口变化。[原文区间测试](../integration/consumer/src/desktopTest/kotlin/SourceRangeTest.kt) 覆盖代理对、嵌套节点、跨页、重排和失效的滚动切片。
 - [目录、搜索、样式和滚动测试](../integration/consumer/src/desktopTest/kotlin/ReadingFeaturesTest.kt) 覆盖书架跳转、隐藏命中、重排、长章切片、回位确认和跨章保存。

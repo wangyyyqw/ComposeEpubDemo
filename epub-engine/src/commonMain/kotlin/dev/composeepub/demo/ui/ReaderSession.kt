@@ -490,7 +490,7 @@ class ReaderSession internal constructor(
             return@withContext emptyList()
         }
         val context = currentCoroutineContext()
-        val imageByteLimit = ReaderImagePolicy().maxImageBytes
+        val imageByteLimit = imageResources?.footnoteByteLimit ?: ReaderImagePolicy().maxImageBytes
         footnote.imagePaths.distinct().map { path ->
             context.ensureActive()
             ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
@@ -518,7 +518,7 @@ class ReaderSession internal constructor(
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
             return@channelFlow
         }
-        val imageByteLimit = ReaderImagePolicy().maxImageBytes
+        val imageByteLimit = imageResources?.footnoteByteLimit ?: ReaderImagePolicy().maxImageBytes
         footnote.imagePaths.distinct().map { path -> async {
             ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
             val bitmap = try {
@@ -538,6 +538,7 @@ class ReaderSession internal constructor(
     ): ImageBitmap? {
         val context = currentCoroutineContext()
         val resources = imageResources
+        if (resources?.allowArchive == false) return null
         for (candidate in book.footnoteImageCandidates(path)) {
             context.ensureActive()
             if (resources != null && owner != null) {
