@@ -2,6 +2,23 @@
 
 2026-12-13。对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 958609b](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b)。当前改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
 
+## 2026-12-14 复验
+
+本节对照 [Spectacular 9da4dc2](https://github.com/wangyyyqw/Spectacular/tree/9da4dc26870cc849df83b3e770aa829e7a96ba65) 与 [b515c15b](https://github.com/wangyyyqw/Spectacular/tree/b515c15b55493153674c1b2a5aaffb002f79bf39)，Compose 从 `763315a` 更新到 `d42b32a`。下文原审计保留旧版行号与当时缺口，重叠项目以本节复验为准。
+
+桌面按 snapshot、portrait、landscape、default 四档采集混排和竖排书，另在 snapshot 采集 100%、80%、300px 三种头图以及 body 和 flex 背景，共 13 组、89 页。历史 29 组冻结样本的完整目录未找到。使用 `tools/compare_layout.py --checks --details` 检查布局，几何容差 0.5 CSS px。图像按解码后 RGBA 逐像素比较。
+
+| 比较对象 | 原文及章节页数一致 | 行区间、行及页首尾 CFI 一致 | 含行框的严格比较通过 | 像素全同页 | 差异像素 |
+|---|---:|---:|---:|---:|---:|
+| 两版 Spectacular | 13/13 | 13/13 | 10/13 | 86/89 | 10,900 |
+| Compose 修复前与 b515c15b | 13/13 | 9/13 | 1/13 | 30/89 | 14,242,029 |
+| Compose 修复后与 b515c15b | 13/13 | 9/13 | 1/13 | 30/89 | 11,075,273 |
+
+- 采集端补齐纸面外延与样式视口，三种头图的纵坐标差异消失。仍有文字宽度差异，例如 80% 头图首行参照宽 72，Compose 宽 47.754。差异像素减少包含采集口径修正，不能据此推断真机性能或全部排版能力。
+- 四档混排的首处区间差异都涉及 RTL 段落。采集所用四份思源字体缺阿拉伯字形，两版 Flutter 采集图中的对应行无墨迹，Compose 使用后备字体。保留可见字形，后续需统一后备字体复验。竖排原文和 CFI 相同，仍有行内替换对象宽度和图像可见性差异。
+- 已补齐超高表格与跨行格的格内续排、可容纳正文时的多行表头重复、后续行的列宽约束。超出整页且无法拆分的单行仍会裁剪，嵌套表格沿用降级排版。此次矩阵不覆盖表格，表格结论来自独立回归。
+- 已补充 `:has()`、`:lang()`、筛选序号、禁用样式表、按视口筛选媒体条件、常用厂商属性、统一正字距的中文补距和固定背景注号的绘制与命中。样式层能识别配色条件，阅读器还未传入夜间状态。定位容器、字体分片和完整 Flex 行为仍需专项验证。
+
 ## 范围与计数
 
 以 Git 对象为准，按目录清点 `*_test.dart`，核对历史对照提交 `9da4dc2` 之后的变动，再从代表性测试追查声明、测量、分页、绘制和命中路径。表中统计的是测试文件。没有逐项执行 Flutter 测试，不能据此给出通过率。既有 29 组冻结样本仍可用于回归，不覆盖下列所有场景。
@@ -81,4 +98,4 @@
 - `layout/PageComposer.kt:317` 共用普通占位。对照 `layout/paginator.dart:3393` 和 `layout/image_gallery_test.dart:152`，仅尾外边距超页时核对标题和整组画廊能否同页。
 - 竖排、注音、双向文字、自动断词、固定版单图已有实现。窄 Flex 竖排标题、混合字簇、Ruby 内边距、SVG 变体分别参考 `css/vertical_flex_title_chapter_test.dart:92`、`text/script_fallback_test.dart:19`、`css/ruby_content_box_chapter_test.dart`、`css/fullscreen_svg_variant_chapter_test.dart`。两边的固定版复杂图文降级应另记，不用单图结果代表复杂固定版。
 
-复验时固定 EPUB、字体文件、字号、设备倍率、系统安全区和纸面边距，先比较章节原文、逐行 UTF-16 区间、页首尾 CFI 与命中，再核对可见矩形和像素。横竖屏、夜间、连续滚动及翻页快照分别采集。仓库的 `tools/capture_flutter.py:19` 仍固定到旧版，复测最新主线需单独标记来源提交和输出目录，保留旧基线。
+复验时固定 EPUB、字体文件、字号、设备倍率、系统安全区和纸面边距，先比较章节原文、逐行 UTF-16 区间、页首尾 CFI 与命中，再核对可见矩形和像素。横竖屏、夜间、连续滚动及翻页快照分别采集。`tools/capture_flutter.py` 默认使用旧版，复测其他版本用 `--baseline` 指定提交并使用独立输出目录。
