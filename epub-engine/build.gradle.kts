@@ -9,6 +9,9 @@ plugins {
 }
 
 kotlin {
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation { enabled.set(true) }
+
     androidTarget {
         publishLibraryVariants("release")
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
@@ -40,3 +43,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+// 当前 Kotlin 插件将 ABI 检查注册为独立任务，常规检查也要复核公开签名。
+tasks.named("check") { dependsOn("checkLegacyAbi") }
