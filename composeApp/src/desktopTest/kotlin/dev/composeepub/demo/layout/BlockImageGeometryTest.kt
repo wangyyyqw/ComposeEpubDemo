@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.LayoutDirection
@@ -149,6 +150,32 @@ class BlockImageGeometryTest {
             assertEquals(expected, source)
             assertEquals(source, pages.joinToString("") { it.sourceText })
             assertEquals(Size(18f, 18f), pages.flatMap { it.images }.single().rect.size)
+        }
+    }
+
+    @Test
+    fun `小数段距内的块图按分片与背景层合成上下边缘`() {
+        render("<figure style='margin-top:6.25px'><img width='64' height='64' src='known.png'/></figure>") { _, pages, _ ->
+            val page = pages.single().withImages(pages.single().images)
+            assertEquals(Rect(78f, 6.25f, 142f, 70.25f), page.images.single().contentRect)
+            val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            Surface.makeRasterN32Premul(660, 540).use { surface ->
+                CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(660f, 540f)) {
+                    drawRect(Color.White)
+                    scale(3f, pivot = Offset.Zero) { drawReaderPage(page, paint) }
+                }
+                surface.makeImageSnapshot().use { snapshot ->
+                    val png = checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG))
+                    val pixels = png.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+                    // 独立 Flutter 软件画布按切片、背景层、内容盒依次裁剪后绘制红色位图。
+                    for (x in 234 until 426) {
+                        assertEquals(0xFFFFFBFB.toInt(), pixels.getRGB(x, 18))
+                        assertEquals(0xFFFF0000.toInt(), pixels.getRGB(x, 19))
+                        assertEquals(0xFFFFAEAE.toInt(), pixels.getRGB(x, 210))
+                        assertEquals(-1, pixels.getRGB(x, 211))
+                    }
+                }
+            }
         }
     }
 

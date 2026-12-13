@@ -747,6 +747,8 @@ internal class PageComposer(
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
         checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
+        val previousDraft = draft
+        val previousBottom = used
         val (top) = place(LineBox(0f, image.size.height), endings)
         draft.bottomTrim = 0f
         val free = box.width - image.size.width
@@ -762,9 +764,17 @@ internal class PageComposer(
         val anchor = path?.let { cfi.pointAt(it) }
         val contentRect = Rect(Offset(x, top), image.size)
         val layoutRect = Rect(x, top, x + layoutWidth, top + image.size.height)
+        val order = draft.nextOrder()
+        val block = activeBands.lastOrNull()?.box
+        if (block != null && node.style.transforms.isEmpty()) {
+            val before = if (draft === previousDraft) previousBottom else 0f
+            draft.blockImageClips[order] = ReaderBlockImageClip(
+                maxOf(top - before, block.insetTop), block.insetTop, block.insetBottom,
+            )
+        }
         draft.images += ReaderImage(
             offset, path, anchor, image.path, layoutRect, image.bitmap,
-            currentPaintGroupId(), draft.nextOrder(),
+            currentPaintGroupId(), order,
             drawRect = contentRect.takeUnless { it == layoutRect },
         )
         draft.recordAnchors(anchor, anchor)
@@ -916,6 +926,7 @@ internal class PageComposer(
 
     private fun placeFloatPageDecoration(page: ReaderPage, origin: Offset,
         groupFor: (Int?) -> Int?, orderFor: (Int) -> Int) {
+        for ((order, clip) in page.blockImageClips) draft.blockImageClips[orderFor(order)] = clip
         draft.images += page.images.map {
             it.copy(rect = it.rect.translate(origin), drawRect = it.drawRect?.translate(origin),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
@@ -1745,6 +1756,7 @@ internal class PageComposer(
             paintGroups,
             authorPageOpacity,
             draft.galleries,
+            blockImageClips = draft.blockImageClips,
             flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
@@ -1776,6 +1788,7 @@ private class PageDraft(val firstOffset: Int) {
         private set
     val lines = mutableListOf<ReaderLine>()
     val images = mutableListOf<ReaderImage>()
+    val blockImageClips = mutableMapOf<Int, ReaderBlockImageClip>()
     val inlineBoxes = mutableListOf<ReaderInlineBox>()
     val slices = mutableListOf<ReaderTextSlice>()
     val rubies = mutableListOf<ReaderRuby>()
@@ -1807,6 +1820,7 @@ private class PageDraft(val firstOffset: Int) {
         result.bottomTrim = bottomTrim
         result.bottomTrimLineIndex = bottomTrimLineIndex
         result.images.addAll(images)
+        result.blockImageClips.putAll(blockImageClips)
         result.inlineBoxes.addAll(inlineBoxes)
         result.slices.addAll(slices)
         result.rubies.addAll(rubies)

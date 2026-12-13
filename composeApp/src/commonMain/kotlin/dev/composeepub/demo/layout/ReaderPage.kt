@@ -72,6 +72,7 @@ class ReaderPage internal constructor(
     internal val tailTextTrim: Float = 0f,
     /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
     internal val preserveScrollViewport: Boolean = false,
+    internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
 ) {
     private var boxGeometry: List<ReaderInlineBox> = emptyList()
     val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
@@ -105,6 +106,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = Read
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
+    blockImageClips = blockImageClips,
 ).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
@@ -345,6 +347,9 @@ data class ReaderImage internal constructor(
     val contentRect: Rect get() = drawRect ?: rect
 }
 
+/** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
+internal data class ReaderBlockImageClip(val leading: Float, val insetTop: Float, val insetBottom: Float)
+
 internal data class ReaderFullPageImagePaint(
     val contain: Boolean,
     val horizontalAlignment: FullPageImageAlignment,
@@ -552,7 +557,7 @@ private fun DrawScope.drawReaderGroupContent(
                     page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
             }
             is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
-            is ReaderPaintStep.Image -> drawReaderImage(step.image, preview = paint == null)
+            is ReaderPaintStep.Image -> drawReaderImage(step.image, paint == null, page.blockImageClips[step.order])
             is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
             is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
         }
@@ -870,7 +875,7 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) 
 /** 平台未接管时沿用原有缩放、裁剪和过滤。 */
 internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
 
-private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
+private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip: ReaderBlockImageClip? = null) {
     val rect = image.contentRect
     val bitmap = image.bitmap
     if (bitmap == null) {
@@ -879,11 +884,19 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean) {
         return
     }
     if (image.isInline && drawSampledImage(bitmap, rect)) return
-    withTransform({
-        translate(rect.left, rect.top)
-        scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
-    }) {
-        drawImage(bitmap)
+    fun tile(quality: FilterQuality) {
+        withTransform({
+            translate(rect.left, rect.top)
+            scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
+        }) { drawImage(bitmap, filterQuality = quality) }
+    }
+    if (clip == null || preview) return tile(FilterQuality.Low)
+    // 普通块图按无重复背景绘制，分片、背景层和内容盒的边缘覆盖分别参与合成。
+    val bottom = rect.bottom + clip.insetBottom
+    clipRect(top = rect.top - clip.leading, bottom = bottom) {
+        clipRect(top = rect.top - clip.insetTop, bottom = bottom) {
+            clipRect(top = rect.top, bottom = rect.bottom) { tile(FilterQuality.Medium) }
+        }
     }
 }
 
