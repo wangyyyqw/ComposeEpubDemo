@@ -1096,6 +1096,12 @@ internal class PageComposer(
     fun multicol(measured: MeasuredMulticol, box: FlowBox, endings: List<PreparedBox>) {
         checkCancellation()
         if (measured.items.isEmpty()) return
+        // 多栏已按整盒宽度确定列宽，不能与前一浮动重叠或临时缩窄某一行。
+        if (!floats.isEmpty) {
+            val top = flowTop(false)
+            val bottom = floats.firstCollisionBottom(top, height.toFloat(), box.left, box.left + box.width)
+            if (bottom != null) clearFloat(CssClear.Both)
+        }
         advanceLeading()
         var cursor = MulticolCursor()
         while (true) {
@@ -1134,8 +1140,13 @@ internal class PageComposer(
                 publishStable()
                 continue
             }
-            val fill = fillMulticol(measured, cursor, room, forceProgress = true)
-            if (fill.pieces.isEmpty()) break
+            // 不可拆的嵌套栏片比页尾剩余空间高时，不能把整片压入余高再绘制到页外。
+            val fill = fillMulticol(measured, cursor, room, forceProgress = !draft.hasContent)
+            if (fill.pieces.isEmpty()) {
+                writePage()
+                if (!trimTextEdges) clearMargin()
+                continue
+            }
             if (fill.done) {
                 val tail = tailExtent(fill.height, endings) + cloneBottom(endings)
                 if (draft.hasContent && top + fill.height + tail > height + fitPolicy.tolerance) {
@@ -1169,12 +1180,17 @@ internal class PageComposer(
             val left = box.left + geometry.leftOf(piece.column)
             val border = item.imageBorder
             var y = top + piece.top + piece.leading
+            val nested = item.nested
+            if (nested != null) {
+                placeSubPage(nested, Offset(left, y), currentPaintGroupId(), reserveSubPage(nested))
+                continue
+            }
             for (index in piece.start until piece.end) {
                 val line = item.lines[index]
                 placeLine(line, left + (border?.left?.effectiveWidth ?: 0f), y, 0f)
                 y += line.box.height
             }
-            val style = item.paragraph.style
+            val style = item.style
             val contentTop = top + piece.top + piece.leading
             val contentBottom = contentTop + item.lines.subList(piece.start, piece.end)
                 .sumOf { it.box.height.toDouble() }.toFloat()
@@ -1225,9 +1241,8 @@ internal class PageComposer(
         for (index in cursor.item until measured.items.size) {
             val item = measured.items[index]
             val start = if (index == cursor.item) cursor.line else 0
-            total += item.lines.drop(start).sumOf { it.box.height.toDouble() }.toFloat()
-            total += (if (start == 0) item.imageBorder?.top?.effectiveWidth ?: 0f else 0f) +
-                (item.imageBorder?.bottom?.effectiveWidth ?: 0f)
+            for (line in start until item.lineCount) total += item.extent(line)
+            total += (if (start == 0) item.insetTop else 0f) + item.insetBottom
             total += maxOf(0f, item.marginTop) + maxOf(0f, item.marginBottom)
         }
         return total
@@ -1253,8 +1268,8 @@ internal class PageComposer(
                 checkCancellation()
                 val item = measured.items[itemIndex]
                 val first = lineIndex == 0
-                val borderTop = if (first) item.imageBorder?.top?.effectiveWidth ?: 0f else 0f
-                val borderBottom = item.imageBorder?.bottom?.effectiveWidth ?: 0f
+                val borderTop = if (first) item.insetTop else 0f
+                val borderBottom = item.insetBottom
                 val margin = when {
                     !first -> 0f
                     columnContent -> maxOf(previousBottom, item.marginTop)
@@ -1263,15 +1278,15 @@ internal class PageComposer(
                 }
                 var end = lineIndex
                 var linesHeight = 0f
-                while (end < item.lines.size) {
-                    val lineHeight = item.lines[end].box.height
-                    val bottom = if (end == item.lines.lastIndex) item.marginBottom + borderBottom else 0f
+                while (end < item.lineCount) {
+                    val lineHeight = item.extent(end)
+                    val bottom = if (end == item.lineCount - 1) item.marginBottom + borderBottom else 0f
                     if (top + margin + borderTop + linesHeight + lineHeight + bottom > limit + 0.01f) break
                     linesHeight += lineHeight
                     end++
                 }
                 if (end == lineIndex && forceProgress && top == 0f && !columnContent) {
-                    linesHeight = item.lines[lineIndex].box.height
+                    linesHeight = item.extent(lineIndex)
                     end = lineIndex + 1
                 }
                 if (end == lineIndex) break
@@ -1279,7 +1294,7 @@ internal class PageComposer(
                 top += margin + borderTop + linesHeight
                 columnContent = true
                 started = true
-                if (end < item.lines.size) {
+                if (end < item.lineCount) {
                     lineIndex = end
                     break
                 }
@@ -1453,6 +1468,10 @@ internal class PageComposer(
         val origin = area.origin
         val clip = area.clip
         val collectSource = area.piece.source == null
+        cell.nestedFlex?.let {
+            placeSubPage(it.page, origin + it.origin, currentPaintGroupId(), reserveSubPage(it.page))
+            return
+        }
         for (line in cell.lines) {
             checkCancellation()
             // 冻结横表（含 flex 复用）只计断词尾宽，不补尾字形；caption 仍走普通绘制。

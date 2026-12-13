@@ -1,15 +1,19 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssAlignContent
 import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssFlexWrap
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveBoxHeight
@@ -23,13 +27,10 @@ internal class FlexLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
+    private val nestedContent: (StyledElement, FlowBox, Int) -> ReaderPage?,
 ) {
     fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
-        // 直接文本没有匿名 Flex 子项；回退普通块流，避免静默丢失原文。
-        if (element.children.any { it is dev.composeepub.demo.css.StyledText && it.text.isNotBlank() }) {
-            return null
-        }
         return when (style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, startOffset)
             CssFlexDirection.Column -> measureColumn(element, box, startOffset)
@@ -38,30 +39,46 @@ internal class FlexLayout(
         }
     }
 
-    private fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
-        val style = element.style
-        val nodes = element.children.filterIsInstance<StyledElement>()
-            .filter { it.style.display != dev.composeepub.demo.css.CssDisplay.None && it.source != dev.composeepub.demo.css.StyledElementSource.Before && it.source != dev.composeepub.demo.css.StyledElementSource.After }
-        if (nodes.isEmpty()) return null
+    /** 生成节点已在样式阶段求值。匿名文本只继承文字样式，不复制父盒尺寸、间距和装饰。 */
+    private fun measureItems(element: StyledElement, box: FlowBox, startOffset: Int): List<FlexItem> {
         var offset = startOffset
-        val items = nodes.map { item ->
+        return element.children.mapNotNull { child ->
             checkCancellation()
+            val item = when (child) {
+                is StyledElement -> child.takeUnless { it.style.display == CssDisplay.None } ?: return@mapNotNull null
+                is StyledText -> {
+                    if (child.text.isBlank()) return@mapNotNull null
+                    val style = element.style.copy(
+                        display = CssDisplay.Block, margin = CssInsets(), padding = CssInsets(), border = CssBorders(),
+                        width = null, height = null, maxWidth = null, minWidth = null, maxHeight = null, minHeight = null,
+                        flexGrow = 0f, flexShrink = 1f, flexBasis = null, backgroundColor = null,
+                        backgroundGradient = null, backgroundImageUrl = null, borderImage = null,
+                    )
+                    StyledElement("reader-anonymous", emptyMap(), style, listOf(child))
+                }
+            }
             val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
                 .build(item, box)
             offset = content.endOffset
-            val widths = content.paragraphs.fold(0f to 0f) { acc, paragraph ->
-                val intrinsic = paragraphs.intrinsicWidths(paragraph.paragraph, paragraph.style)
-                max(acc.first, intrinsic.minimum) to max(acc.second, intrinsic.maximum)
-            }
-            FlexItem(item, content, widths.second, measureInsets(item.style, box.width), box.width, box.height)
+            val width = content.paragraphs.maxOfOrNull {
+                paragraphs.intrinsicWidths(it.paragraph, it.style).maximum
+            } ?: 0f
+            FlexItem(item, content, width, measureInsets(item.style, box.width), box.width, box.height)
         }
+    }
+
+    private fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+        val style = element.style
+        val items = measureItems(element, box, startOffset)
+        if (items.isEmpty()) return null
+        val offset = items.last().content.endOffset
         val gap = style.columnGap.coerceAtLeast(0f)
         val rowGap = style.rowGap.coerceAtLeast(0f)
         val rows = flexRows(items, style, box.width, gap)
         if (rows.isEmpty()) return null
         val rowHeights = rows.map { row ->
             row.maxOfOrNull { item ->
-                measureOuterHeight(item, finalWidth(item, box.width, row, gap), paragraphs, checkCancellation)
+                measureOuterHeight(item, finalWidth(item, box.width, row, gap))
             } ?: 0f
         }.toMutableList()
         val naturalHeight = rowHeights.sumOf { it.toDouble() }.toFloat() +
@@ -95,7 +112,7 @@ internal class FlexLayout(
             for ((cellIndex, item) in row.withIndex()) {
                 checkCancellation()
                 val width = widths[cellIndex]
-                val height = measureOuterHeight(item, width, paragraphs, checkCancellation) -
+                val height = measureOuterHeight(item, width) -
                     item.marginTop - item.marginBottom
                 val outer = height + item.marginTop + item.marginBottom
                 val rowHeight = rowHeights[rowIndex]
@@ -117,25 +134,7 @@ internal class FlexLayout(
                     cellLeft + width + item.inset.left + item.inset.right,
                     cellTop + cellHeight,
                 )
-                val lines = measureLines(item, width, paragraphs, checkCancellation).map { line ->
-                    TableCellLine(
-                        line.line.translated(androidx.compose.ui.geometry.Offset(
-                            rect.left + item.inset.left,
-                            rect.top + item.inset.top,
-                        )),
-                        line.images.map { image ->
-                            image.copy(rect = image.rect.translate(androidx.compose.ui.geometry.Offset(
-                                rect.left + item.inset.left,
-                                rect.top + item.inset.top,
-                            )))
-                        },
-                        line.sourceText,
-                    )
-                }
-                cells += MeasuredTableCell(
-                    rowIndex, cellIndex, 1, 1, rect, item.element.style,
-                    lines, item.content.startOffset, item.content.endOffset, item.content.paragraphs.isEmpty(),
-                )
+                cells += measuredCell(item, rect, rowIndex, cellIndex, width)
             }
         }
         val paintStyle = style.copy(backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets())
@@ -152,29 +151,13 @@ internal class FlexLayout(
 
     private fun measureColumn(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
-        val nodes = element.children.filterIsInstance<StyledElement>()
-            .filter {
-                it.style.display != dev.composeepub.demo.css.CssDisplay.None &&
-                    it.source != dev.composeepub.demo.css.StyledElementSource.Before &&
-                    it.source != dev.composeepub.demo.css.StyledElementSource.After
-            }
-        if (nodes.isEmpty()) return null
-        var offset = startOffset
-        val items = nodes.map { item ->
-            checkCancellation()
-            val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
-                .build(item, box)
-            offset = content.endOffset
-            val widths = content.paragraphs.fold(0f to 0f) { acc, paragraph ->
-                val intrinsic = paragraphs.intrinsicWidths(paragraph.paragraph, paragraph.style)
-                max(acc.first, intrinsic.minimum) to max(acc.second, intrinsic.maximum)
-            }
-            FlexItem(item, content, widths.second, measureInsets(item.style, box.width), box.width, box.height)
-        }
+        val items = measureItems(element, box, startOffset)
+        if (items.isEmpty()) return null
+        val offset = items.last().content.endOffset
         val gap = style.rowGap.coerceAtLeast(0f)
         val widths = items.map { item -> columnItemWidth(item, style, box.width) }
         val measuredHeights = items.mapIndexed { index, item ->
-            measureFlexCellContent(item.content, widths[index], paragraphs, checkCancellation).height
+            measureItem(item, widths[index]).height
         }.toMutableList()
         val outerHeights = items.indices.map { index ->
             val basis = flexBasisHeight(items[index])
@@ -245,25 +228,7 @@ internal class FlexLayout(
                 left + width + item.inset.left + item.inset.right,
                 top + item.marginTop + cellHeight,
             )
-            val lines = measureFlexCellContent(item.content, width, paragraphs, checkCancellation).lines.map { line ->
-                TableCellLine(
-                    line.line.translated(androidx.compose.ui.geometry.Offset(
-                        rect.left + item.inset.left,
-                        rect.top + item.inset.top,
-                    )),
-                    line.images.map { image ->
-                        image.copy(rect = image.rect.translate(androidx.compose.ui.geometry.Offset(
-                            rect.left + item.inset.left,
-                            rect.top + item.inset.top,
-                        )))
-                    },
-                    line.sourceText,
-                )
-            }
-            cells += MeasuredTableCell(
-                index, 0, 1, 1, rect, item.element.style,
-                lines, item.content.startOffset, item.content.endOffset, item.content.paragraphs.isEmpty(),
-            )
+            cells += measuredCell(item, rect, index, 0, width)
         }
         val paintStyle = style.copy(backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets())
         val tableElement = element.copy(style = paintStyle)
@@ -401,40 +366,41 @@ internal class FlexLayout(
         return content.coerceIn(minimum, maximum)
     }
 
-    private fun measureHeight(
-        item: FlexItem,
-        width: Float,
-        paragraphs: ParagraphLayout,
-        checkCancellation: () -> Unit,
-    ): Float = measureLines(item, width, paragraphs, checkCancellation)
-        .sumOf { it.line.rect.height.toDouble() }.toFloat()
-
-    private fun measureOuterHeight(
-        item: FlexItem,
-        width: Float,
-        paragraphs: ParagraphLayout,
-        checkCancellation: () -> Unit,
-    ): Float {
-        val measured = measureHeight(item, width, paragraphs, checkCancellation)
+    private fun measureOuterHeight(item: FlexItem, width: Float): Float {
+        val measured = measureItem(item, width).height
         val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
         return resolved + item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
     }
 
-    private fun measureLines(
-        item: FlexItem,
-        width: Float,
-        paragraphs: ParagraphLayout,
-        checkCancellation: () -> Unit,
-    ): List<TableCellLine> = measureFlexCellContent(item.content, width, paragraphs, checkCancellation).lines
-
-    private fun measureFlexCellContent(
-        content: TableCellContent,
-        width: Float,
-        paragraphs: ParagraphLayout,
-        checkCancellation: () -> Unit,
-    ): TableCellContentLayout {
+    /** 行高与格位共用终宽测量；有嵌套排版时只构流一次，不能反复推进计数器或原文。 */
+    private fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
+        item.measured?.let { return it }
+        val content = item.content
+        if (width > 0 && item.element.needsNestedLayout()) {
+            val box = FlowBox(0f, width, item.containerHeight, false)
+            item.page = nestedContent(item.element, box, content.startOffset)?.takeIf { it.endOffset == content.endOffset }
+        }
         val cell = if (content.cell.isImage()) content.fitImage(width) else content
-        return measureTableCellContent(cell, width, paragraphs, checkCancellation)
+        val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
+            ?: measureTableCellContent(cell, width, paragraphs, checkCancellation)
+        item.measured = result
+        return result
+    }
+
+    private fun StyledElement.needsNestedLayout(): Boolean {
+        checkCancellation()
+        if (style.display == CssDisplay.Flex) return true
+        if (style.display == CssDisplay.Block && source != StyledElementSource.Document && !isImage()) return true
+        return children.any { it is StyledElement && it.style.display != CssDisplay.None && it.needsNestedLayout() }
+    }
+
+    private fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
+        val origin = rect.topLeft + Offset(item.inset.left, item.inset.top)
+        val lines = measureItem(item, width).lines.map { it.translated(origin) }
+        return MeasuredTableCell(
+            row, column, 1, 1, rect, item.element.style, lines, item.content.startOffset, item.content.endOffset,
+            item.content.paragraphs.isEmpty(), nestedFlex = item.page?.let { NestedFlex(it, origin) },
+        )
     }
 
     /** 直接作为弹性子项的图片按分配后的宽度缩小，避免行内占位超出格宽而消失。 */
@@ -495,6 +461,8 @@ internal class FlexLayout(
     }
 }
 
+internal class NestedFlex(val page: ReaderPage, val origin: Offset)
+
 private data class FlexInset(val left: Float, val right: Float, val top: Float, val bottom: Float)
 
 private data class FlexItem(
@@ -505,6 +473,8 @@ private data class FlexItem(
     val containerWidth: Float,
     val containerHeight: Float,
 ) {
+    var measured: TableCellContentLayout? = null
+    var page: ReaderPage? = null
     val autoLeft = element.style.margin.left == autoMargin
     val autoSides = (if (autoLeft) 1 else 0) + (if (element.style.margin.right == autoMargin) 1 else 0)
     val marginLeft: Float get() = element.style.margin.left.resolve(containerWidth)

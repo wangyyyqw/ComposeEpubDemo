@@ -42,13 +42,19 @@ internal data class MulticolGeometry(val count: Int, val columnWidth: Float, val
 }
 
 internal data class MulticolParagraphItem(
-    val paragraph: TableCellParagraph,
+    val style: CssStyle,
     val lines: List<MeasuredLine>,
     val marginTop: Float,
     val marginBottom: Float,
     /** 仅子段落自有边图占位；容器自身内缩已由 BlockBox 消费。 */
     val imageBorder: CssBorders? = null,
-)
+    val insetTop: Float = 0f,
+    val insetBottom: Float = 0f,
+    val nested: ReaderPage? = null,
+) {
+    val lineCount get() = if (nested == null) lines.size else 1
+    fun extent(index: Int): Float = nested?.flowExtent ?: lines[index].box.height
+}
 
 internal data class MeasuredMulticol(
     val element: StyledElement,
@@ -59,18 +65,19 @@ internal data class MeasuredMulticol(
 )
 
 /**
- * 多栏首版：只接受横向、无浮动/表格/flex/嵌套多栏的文本子流。
+ * 普通段落按行续排，嵌套多栏与图文卡片按单列宽独立构流。
  * 不支持的子树返回 null，由普通块流完整排版，避免静默丢原文。
  */
 internal class MulticolLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
+    private val subPages: (StyledElement, FlowBox, Int) -> List<ReaderPage>,
 ) {
     fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredMulticol? {
         val geometry = MulticolGeometry.fromStyle(element.style, box.width) ?: return null
         if (element.style.writingMode != CssWritingMode.HorizontalTb) return null
-        if (hasUnsupportedDescendant(element)) return null
+        if (hasUnsupportedDescendant(element)) return nestedColumns(element, geometry, box, startOffset)
         val columnBox = FlowBox(0f, geometry.columnWidth, Float.MAX_VALUE, trimTextEdges = false)
         val content = TableCellContentBuilder(
             startOffset, images, paragraphs, checkCancellation, blockAtRoot = false,
@@ -85,15 +92,47 @@ internal class MulticolLayout(
             val lines = paragraphs.measure(paragraph.paragraph, paragraph.style, columnBox.copy(width = contentWidth))
             if (lines.isEmpty()) null
             else MulticolParagraphItem(
-                paragraph,
+                paragraph.style,
                 lines,
                 paragraph.marginTop.resolve(geometry.columnWidth),
                 paragraph.marginBottom.resolve(geometry.columnWidth),
                 imageBorder,
+                imageBorder?.top?.effectiveWidth ?: if (paragraph.style === element.style) 0f else
+                    paragraph.style.padding.top.resolve(geometry.columnWidth),
+                imageBorder?.bottom?.effectiveWidth ?: if (paragraph.style === element.style) 0f else
+                    paragraph.style.padding.bottom.resolve(geometry.columnWidth),
             )
         }
         if (items.isEmpty()) return null
         return MeasuredMulticol(element, geometry, items, startOffset, content.endOffset)
+    }
+
+    /** 每一片局部页只出现一次，列平衡探测只读已测量的高度和原文区间。 */
+    private fun nestedColumns(
+        element: StyledElement, geometry: MulticolGeometry, box: FlowBox, startOffset: Int,
+    ): MeasuredMulticol? {
+        if (element.children.any { it is StyledText && it.text.isNotBlank() }) return null
+        val blocks = element.children.filterIsInstance<StyledElement>().filter { it.style.display != CssDisplay.None }
+        if (blocks.any { it.style.display != CssDisplay.Block || it.style.float != CssFloat.None ||
+                it.style.outOfFlowPosition || it.style.writingMode != CssWritingMode.HorizontalTb }) return null
+        if (blocks.none { child ->
+                child.style.columnCount != null || child.style.columnWidth != null ||
+                    child.style.borderImage == null && child.children.any { it is StyledElement && it.style.display == CssDisplay.Block }
+            }) return null
+        val column = box.copy(left = 0f, width = geometry.columnWidth, trimTextEdges = false)
+        val items = mutableListOf<MulticolParagraphItem>()
+        var offset = startOffset
+        for (block in blocks) {
+            checkCancellation()
+            for (page in subPages(block, column, offset)) {
+                if (page.tableFlowLines.isNotEmpty()) return null
+                if (page.flowExtent <= 0f && page.sourceText.isEmpty() && page.images.isEmpty()) continue
+                items += MulticolParagraphItem(block.style, emptyList(), 0f, 0f, nested = page)
+                offset = page.endOffset
+            }
+        }
+        if (items.isEmpty()) return null
+        return MeasuredMulticol(element, geometry, items, startOffset, offset)
     }
 
     private fun hasUnsupportedDescendant(element: StyledElement, insideImageBorder: Boolean = false): Boolean {
@@ -101,7 +140,7 @@ internal class MulticolLayout(
             if (child !is StyledElement) continue
             checkCancellation()
             if (child.style.display == CssDisplay.None) continue
-            if (child.source != StyledElementSource.Document) return true
+            if (child.source != StyledElementSource.Document && child.style.display != CssDisplay.Inline) return true
             if (child.style.float != CssFloat.None) return true
             if (child.style.writingMode != CssWritingMode.HorizontalTb) return true
             if (child.style.display == CssDisplay.Table || child.style.display == CssDisplay.Flex) return true
@@ -128,7 +167,10 @@ internal class MulticolLayout(
                     if (child.style.breakBefore || child.style.breakAfter || child.style.breakInsideAvoid) return true
                     if (!hasBorderImageText(child)) return true
                 }
-                if (child.style.padding.anyNonZero()) return true
+                val padding = child.style.padding
+                if (padding.left.nonZero() || padding.right.nonZero()) return true
+                if ((padding.top.nonZero() || padding.bottom.nonZero()) &&
+                    (imageBorderBlock || child.children.any { it is StyledElement && it.style.display == CssDisplay.Block })) return true
                 if (child.style.margin.left.value != 0f || child.style.margin.right.value != 0f) return true
             }
             if (hasUnsupportedDescendant(child, insideImageBorder || imageBorderBlock)) return true
@@ -147,7 +189,4 @@ internal class MulticolLayout(
     }
 }
 
-private fun dev.composeepub.demo.css.CssInsets.anyNonZero(): Boolean =
-    listOf(top, right, bottom, left).any(CssLength::nonZero)
-
-private fun CssLength.nonZero(): Boolean = value != 0f
+private fun CssLength.nonZero(): Boolean = value != 0f || calculation != null

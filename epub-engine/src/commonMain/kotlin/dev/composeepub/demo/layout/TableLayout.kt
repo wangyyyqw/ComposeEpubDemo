@@ -34,6 +34,7 @@ internal data class MeasuredTableCell(
     val sourcePath: List<Int>? = null,
     val contentTop: Float = 0f,
     val verticalInset: Float = 0f,
+    val nestedFlex: NestedFlex? = null,
 )
 
 internal data class MeasuredTable(

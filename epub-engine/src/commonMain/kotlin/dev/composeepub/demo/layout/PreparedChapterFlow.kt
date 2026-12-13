@@ -649,6 +649,7 @@ private class PreparedReferenceMeter {
         }
         if (event is PreparedTable) {
             for (cell in event.table.cells) {
+                cell.nestedFlex?.page?.resources(delta, ::layout, ::bitmap)
                 for (tableLine in cell.lines) {
                     layout(tableLine.line.textLayout, delta)
                     tableLine.line.verticalGlyphs.forEach { layout(it.layout, delta) }
@@ -660,6 +661,7 @@ private class PreparedReferenceMeter {
         }
         if (event is PreparedMulticol) {
             for (item in event.multicol.items) {
+                item.nested?.resources(delta, ::layout, ::bitmap)
                 for (measured in item.lines) {
                     layout(measured.line.textLayout, delta)
                     measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
@@ -712,10 +714,11 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() } +
         (blockPage?.estimatedPreparedBytes() ?: 0L)
     is PreparedTable -> 512L + table.cells.sumOf { cell ->
-        128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L }
+        128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L } +
+            (cell.nestedFlex?.page?.estimatedPreparedBytes() ?: 0L)
     }
     is PreparedMulticol -> 512L + multicol.items.sumOf { item ->
-        128L + item.lines.sumOf { it.preparedBytes() }
+        128L + item.lines.sumOf { it.preparedBytes() } + (item.nested?.estimatedPreparedBytes() ?: 0L)
     }
     is PreparedGallery -> 128L + gallery.sourceText.length * 2L + gallery.frames.sumOf { frame ->
         64L + frame.sourcePath.size * 4L + (frame.imageResourcePath?.length ?: 0) * 2L +

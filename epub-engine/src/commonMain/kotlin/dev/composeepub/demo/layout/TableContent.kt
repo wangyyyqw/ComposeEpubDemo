@@ -150,7 +150,7 @@ internal class TableCellContentBuilder(
         box: FlowBox,
     ) {
         val style = node.style
-        if (style.display == CssDisplay.None || node.source != StyledElementSource.Document) return
+        if (style.display == CssDisplay.None || blockAtRoot && node.source != StyledElementSource.Document) return
         val background = style.backgroundColor ?: inheritedBackground
         val previousScope = scope
         scope = if (style.display.inlineForTable(inlineDepth, blockAtRoot))

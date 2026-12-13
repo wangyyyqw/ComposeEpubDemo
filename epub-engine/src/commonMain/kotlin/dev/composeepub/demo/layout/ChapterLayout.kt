@@ -292,8 +292,12 @@ private class ChapterFlow(
 ) {
     private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
-    private val flexes = FlexLayout(paragraphs, images, checkCancellation)
-    private val multicols = MulticolLayout(paragraphs, images, checkCancellation)
+    private val flexes = FlexLayout(paragraphs, images, checkCancellation) { node, box, offset ->
+        nestedPages(node, box, offset, includeRoot = false).singleOrNull()
+    }
+    private val multicols = MulticolLayout(paragraphs, images, checkCancellation) { node, box, offset ->
+        nestedPages(node, box, offset, includeRoot = true)
+    }
     private val lists = mutableListOf<ListMarkerContext>()
     private var pendingMarker: PendingMarker? = null
     private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement, var consumed: Boolean = false)
@@ -543,7 +547,9 @@ private class ChapterFlow(
     private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
         if (!parent.allowsTextFloat || !node.supportsBasicTextFloat()) return false
-        if (!node.hasOnlyTextFloatInlines(checkCancellation)) return prepareBlockFloat(node, parent)
+        if (style.columnCount != null || style.columnWidth != null || !node.hasOnlyTextFloatInlines(checkCancellation)) {
+            return prepareBlockFloat(node, parent)
+        }
 
         val blockBackground = readerPaintBackground(
             parent.paintBackground,
@@ -588,7 +594,8 @@ private class ChapterFlow(
         val style = node.style
         if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
             style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
-            node.children.none { it is StyledElement && it.style.display == CssDisplay.Block } ||
+            (style.columnCount == null && style.columnWidth == null &&
+                node.children.none { it is StyledElement && it.style.display == CssDisplay.Block }) ||
             (style.width ?: style.maxWidth)?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
         ) return false
         val margins = listOf(style.margin.top, style.margin.right, style.margin.bottom, style.margin.left)
@@ -632,26 +639,41 @@ private class ChapterFlow(
             padding.right.resolve(width) + border.horizontal
 
     private fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
+        val page = nestedPages(node, box, prepared.offset, includeRoot = false).singleOrNull() ?: return null
+        val extent = page.flowExtent
+        if (extent > viewportHeight + .01f || page.galleries.isNotEmpty() || page.tableFlowLines.isNotEmpty()) return null
+        if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
+            page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
+        ) return null
+        return page
+    }
+
+    /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
+    private fun nestedPages(node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean): List<ReaderPage> {
         val pages = PageComposer(
             chapter, viewportWidth, viewportHeight, cfi, false,
-            checkCancellation = checkCancellation, initialOffset = prepared.offset,
+            checkCancellation = checkCancellation, initialOffset = offset,
             backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
             preservePageStartMargin = true, layoutContract = layoutContract,
         )
-        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract)
         try {
-            ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
+            val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
                 viewportWidth, viewportHeight, false, textDecorationLines, layoutContract)
-                .content(node, box)
+            when {
+                includeRoot -> child.block(node, box)
+                node.style.display == CssDisplay.Flex -> {
+                    val table = child.flexes.measure(node, box, offset) ?: return emptyList()
+                    flow.table(table, box)
+                }
+                node.style.columnCount != null || node.style.columnWidth != null -> {
+                    val columns = child.multicols.measure(node, box, offset) ?: return emptyList()
+                    flow.multicol(columns, box)
+                }
+                else -> child.content(node, box)
+            }
             flow.finish()
-            val extent = pages.flowExtentForCurrentPage
-            val page = pages.finish().singleOrNull() ?: return null
-            if (extent > viewportHeight + .01f || page.galleries.isNotEmpty() || page.tableFlowLines.isNotEmpty()) return null
-            // 缩高溢出或负定位不在单页普通块合同内，继续使用原回退。
-            if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
-                page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
-            ) return null
-            return page
+            return pages.finish()
         } finally {
             flow.clear()
         }
@@ -968,8 +990,7 @@ private fun StyledElement.supportsBasicTextFloat(): Boolean {
     return style.display in setOf(CssDisplay.Block, CssDisplay.Inline, CssDisplay.InlineBlock) && style.direction == CssDirection.Ltr &&
         style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
         style.whiteSpace == CssWhiteSpace.Normal && !style.breakInsideAvoid &&
-        style.columnCount == null && style.columnWidth == null && style.initialLetterLines == null &&
-        style.clipPath == null && style.transforms.isEmpty() &&
+        style.initialLetterLines == null && style.clipPath == null && style.transforms.isEmpty() &&
         style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
         style.mixBlendMode == CssMixBlendMode.Normal && source == StyledElementSource.Document
 }
