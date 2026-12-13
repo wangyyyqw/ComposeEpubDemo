@@ -116,6 +116,21 @@ class InlineBaselineParityTest {
     }
 
     @Test
+    fun 仅带注释属性的固定背景盒放大且命中区域同步() {
+        val css = "span{display:inline-block;width:12px;height:10px;background-image:url(note.png)}"
+        val marker = "data-wr-footernote='说明'"
+        render("<p>A<span $marker></span>B<span></span>C<span $marker style='height:10%'></span>D</p>", css) { chapter, page ->
+            val boxes = page.inlineBoxes
+            assertEquals(16.8f, boxes.first().rect.width, .001f)
+            assertEquals(14f, boxes.first().rect.height, .001f)
+            assertEquals(12f, boxes[1].rect.width, .001f)
+            assertEquals(12f, boxes[2].rect.width, .001f)
+            val edge = boxes.first().rect.centerRight - androidx.compose.ui.geometry.Offset(.5f, 0f)
+            assertEquals(assertNotNull(boxes.first().cfi), page.hitTest(edge, ChapterCfiIndex(chapter))?.cfi)
+        }
+    }
+
+    @Test
     fun 普通图保留作者偏移且居中支持字体比例() {
         val body = "<p>A<img src='note.png' zy-footnote=' ' style='vertical-align:middle'/>B" +
             "<img src='note.png' style='vertical-align:3px'/>C</p>"

@@ -453,7 +453,7 @@ private fun decodeFootnoteImageUri(href: String): String {
 private val whitespace = Regex("[\\s\\u00a0]+")
 private val ignoredNoteTags = setOf("script", "style", "head", "noscript")
 private val noteBlockTags = setOf("p", "div", "li", "aside", "section", "blockquote", "dd", "td", "ul", "ol")
-private val directNoteAttributes = listOf(
+internal val directNoteAttributes = listOf(
     "data-wr-footernote", "reader_footer_note", "js_readerfooternote", "data-reeden-footnote-body", "zy-footnote",
 )
 private val directImageAttributes = setOf("data-wr-footernote", "reader_footer_note", "js_readerfooternote", "zy-footnote")
