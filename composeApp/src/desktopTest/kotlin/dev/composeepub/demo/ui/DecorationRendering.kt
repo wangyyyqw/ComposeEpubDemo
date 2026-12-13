@@ -21,6 +21,7 @@ import kotlin.math.sqrt
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.IRect
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 
@@ -37,10 +38,18 @@ private fun pixels(bytes: ByteArray): IntArray = ImageIO.read(ByteArrayInputStre
     it.getRGB(0, 0, it.width, it.height, null, 0, it.width)
 }
 
-private fun decorationRaster(layout: TextLayoutResult, background: ByteArray?, clear: Int = 0): IntArray {
+private fun decorationRaster(
+    layout: TextLayoutResult, background: ByteArray?, clear: Int = 0, sceneDensity: Int? = null,
+): IntArray {
     val size = layout.size
-    return Surface.makeRasterN32Premul(size.width, size.height).use { surface ->
+    // 阶段 89 冻结整景中的正文原点为 (20, 2)，局部图的原点为 (0, 0)。
+    val x = 20 * (sceneDensity ?: 0)
+    val y = 2 * (sceneDensity ?: 0)
+    val width = sceneDensity?.let { 640 * it } ?: size.width
+    val height = sceneDensity?.let { 3000 * it } ?: size.height
+    return Surface.makeRasterN32Premul(width, height).use { surface ->
         surface.canvas.clear(clear)
+        surface.canvas.translate(x.toFloat(), y.toFloat())
         if (background != null) Image.makeFromEncoded(background).use { surface.canvas.drawImage(it, 0f, 0f) }
         CanvasDrawScope().draw(layout.layoutInput.density, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
             Size(size.width.toFloat(), size.height.toFloat())) {
@@ -49,7 +58,7 @@ private fun decorationRaster(layout: TextLayoutResult, background: ByteArray?, c
                 else drawRect(stroke.color, stroke.rect.topLeft, stroke.rect.size)
             }
         }
-        surface.makeImageSnapshot().use { image ->
+        checkNotNull(surface.makeImageSnapshot(IRect.makeXYWH(x, y, size.width, size.height))).use { image ->
             checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { pixels(it.bytes) }
         }
     }
@@ -100,6 +109,9 @@ internal fun assertFrozenOverlinePixels(layout: TextLayoutResult, density: Densi
     val colors = decorationRaster(layout, null, 0xfffef7ff.toInt())
     val bytes = ByteArray(colors.size * 4) { (colors[it / 4] ushr (24 - it % 4 * 8)).toByte() }
     assertEquals(opaque, digest(bytes), "冻结实线的原背景合成不符，密度与字号 $density")
+    // 整景的 Metal 有损纹理会改变线外背景。无损绘制在整数平移前后须逐通道相同。
+    val translated = decorationRaster(layout, null, 0xfffef7ff.toInt(), sceneDensity = density.density.toInt())
+    assertContentEquals(colors, translated, "冻结场景原点改变了无损实线的像素，密度与字号 $density")
     return alpha
 }
 
