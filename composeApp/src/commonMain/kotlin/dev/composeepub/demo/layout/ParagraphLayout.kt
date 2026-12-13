@@ -710,7 +710,7 @@ internal class ParagraphLayout(
             } else line.spacing
             val edged = textEdges(measured.copy(line = line.copy(
                 originalDisplayText = display, originalDisplayStart = start, spacing = mappedSpacing,
-            ), isolatedPaint = if (changed) null else wrappedUnderline(line)))
+            ), isolatedPaint = if (changed) null else isolatedWrappedLine(line)))
             if (tail == null || !plan.hyphenated(measured.paragraphEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
                 edged.copy(line = edged.line.copy(
@@ -726,15 +726,17 @@ internal class ParagraphLayout(
         } to metrics
     }
 
-    /** 链接独占续行时按该行塑形，避免前一行的文字影响数字字形。分页及命中保留整段坐标。 */
-    private fun wrappedUnderline(line: ReaderLine): TextLayoutResult? {
+    /** 软换行前的拉丁文可能触发字体 locl 替换，改变续行数字的字形。仅重画等宽末行，分页和命中沿用整段。 */
+    private fun isolatedWrappedLine(line: ReaderLine): TextLayoutResult? {
         val start = line.layoutStart
         if (start == 0 || line.hardBreak || line.writingMode != CssWritingMode.HorizontalTb) return null
         val input = line.textLayout.layoutInput
         val end = line.layoutEnd
-        if (end != input.text.length || input.placeholders.isNotEmpty() || input.text.spanStyles.none {
-                it.start == start && it.end == end && it.item.textDecoration == TextDecoration.Underline
-            }) return null
+        if (end != input.text.length || input.placeholders.isNotEmpty() || start >= end) return null
+        val underline = input.text.spanStyles.any {
+            it.start == start && it.end == end && it.item.textDecoration == TextDecoration.Underline
+        }
+        if (!underline && !input.text[start].isDigit()) return null
         if (line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
         checkCancellation()
         val local = measurer.measure(

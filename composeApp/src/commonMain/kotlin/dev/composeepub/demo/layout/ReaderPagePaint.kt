@@ -30,7 +30,10 @@ private data class ReaderTextMeasurerKey(
 private fun pageLayouts(page: ReaderPage) = buildList {
     fun collect(current: ReaderPage) {
         val preserveExplicit = current.authorPageBackground != null
-        addAll(current.textSlices.map { it.layout to preserveExplicit })
+        for (slice in current.textSlices) {
+            add(slice.layout to preserveExplicit)
+            slice.sourceLayout?.let { add(it to preserveExplicit) }
+        }
         addAll(current.rubies.map { it.layout to preserveExplicit })
         for (line in current.lines + current.tableLines) {
             if (line.paintHyphenTail) line.hyphenTail?.let { add(it.layout to preserveExplicit) }

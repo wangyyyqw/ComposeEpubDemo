@@ -1656,7 +1656,8 @@ internal class PageComposer(
         val bottom = line.rect.bottom + dy
         measured.isolatedPaint?.let { local ->
             val point = origin + Offset(line.rect.left - line.layoutOrigin.x, line.baseline - local.firstBaseline)
-            draft.slices += ReaderTextSlice(local, point, top, bottom, line.paintGroupId, line.paintOrder, paintShiftY = shift)
+            draft.slices += ReaderTextSlice(local, point, top, bottom, line.paintGroupId, line.paintOrder,
+                paintShiftY = shift, sourceLayout = line.textLayout)
             return
         }
         val last = draft.slices.lastOrNull()

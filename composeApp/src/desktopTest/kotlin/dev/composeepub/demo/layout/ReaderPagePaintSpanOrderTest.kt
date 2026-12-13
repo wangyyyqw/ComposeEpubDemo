@@ -501,6 +501,11 @@ class ReaderPagePaintSpanOrderTest {
                 val paint = prepareReaderPagePaint(page, white)
                 val image = raster(page, paint)
                 for (token in listOf("Log 01", "North Pier", "𠮷")) assertToken(page, image, token, Color.Black)
+                // 冻结原图扣除纸边后，续行开头两个数字的灰度摘要。两套本地化字形等宽但高度不同。
+                val digits = MessageDigest.getInstance("SHA-256")
+                for (y in 612 until 672) for (x in 0 until 63) digits.update(image.getRGB(x, y).toByte())
+                assertEquals("4bf8733ec4b471e8478f14f9c7bf99f8d3a0fb501fdfdd58f6346099b584ca16",
+                    digits.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
                 page.textSlices.forEach { assertGeometry(it.layout, paint.layoutFor(it.layout)) }
             }
         } finally { book.close() }

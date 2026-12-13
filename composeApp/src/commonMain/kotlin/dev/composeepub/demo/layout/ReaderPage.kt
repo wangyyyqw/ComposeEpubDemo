@@ -390,6 +390,8 @@ internal data class ReaderTextSlice(
     val tableSources: List<ReaderLine> = emptyList(),
     /** 仅校正栅格绘制，保持来源、裁剪、选区和分页的逻辑原点。 */
     val paintShiftY: Float = 0f,
+    /** 独立塑形的末行保留原段落，来源区间与实际字形使用同一主题。 */
+    val sourceLayout: TextLayoutResult? = null,
 )
 
 /** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
