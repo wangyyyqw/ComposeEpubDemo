@@ -16,6 +16,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint
+import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,15 +55,50 @@ class DesktopGlyphCoverageTest {
         assertEquals(Color.WHITE, pixels.last())
     }
 
+    @Test
+    fun `透明纸面压缩后延迟回放仍保留预乘颜色和灰阶`() {
+        val rgba = ByteArray(256 * 256 * 4)
+        for (pixel in 0 until 256 * 256) {
+            val x = pixel % 256
+            val y = pixel / 256
+            rgba[4 * pixel] = x.toByte()
+            rgba[4 * pixel + 1] = (if (x % 4 == 0) x else 255 - x).toByte()
+            rgba[4 * pixel + 2] = (if (x % 4 == 0) x else x * 13 + y * 3).toByte()
+            rgba[4 * pixel + 3] = y.toByte()
+        }
+        val picture = PictureRecorder().use { recorder ->
+            val canvas = recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(256f, 256f))
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas.asComposeCanvas(), Size(256f, 256f)) {
+                assertTrue(drawWhiteLinkLayer(Rect(0f, 0f, 256f, 256f), null) {
+                    val info = ImageInfo(256, 256, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+                    Image.makeRaster(info, rgba, 1024).use { drawContext.canvas.nativeCanvas.drawImage(it, 0f, 0f) }
+                })
+            }
+            recorder.finishRecordingAsPicture()
+        }
+        val pixels = picture.use {
+            Surface.makeRasterN32Premul(256, 256).use { surface ->
+                surface.canvas.drawPicture(it)
+                surface.colors()
+            }
+        }
+        // 旧白纸着色器输出的 BGRA 摘要，按行覆盖全部透明度和 256 档源色。
+        val bgra = ByteArray(rgba.size) { (pixels[it / 4] ushr (8 * (it % 4))).toByte() }
+        val hash = MessageDigest.getInstance("SHA-256").digest(bgra).joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("1ae11e62731dbb9418dd09940be3b9f5f301f1b3b6cd90a8f113fded9b85ea6b", hash)
+    }
+
     private fun render(text: String, draw: DrawScope.() -> Unit): IntArray =
         Surface.makeRasterN32Premul(256, 256).use { surface ->
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(256f, 256f)) {
                 assertTrue(drawWhiteLinkLayer(Rect(0f, 0f, 256f, 256f), text, draw))
             }
-            Bitmap().use { bitmap ->
-                bitmap.allocPixels(surface.imageInfo)
-                assertTrue(surface.readPixels(bitmap, 0, 0))
-                IntArray(256 * 256) { bitmap.getColor(it % 256, it / 256) }
-            }
+            surface.colors()
         }
+
+    private fun Surface.colors(): IntArray = Bitmap().use { bitmap ->
+        bitmap.allocPixels(imageInfo)
+        assertTrue(readPixels(bitmap, 0, 0))
+        IntArray(256 * 256) { bitmap.getColor(it % 256, it / 256) }
+    }
 }

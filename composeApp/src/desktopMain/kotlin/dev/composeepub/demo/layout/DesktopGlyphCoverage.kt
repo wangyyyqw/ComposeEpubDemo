@@ -2,10 +2,13 @@ package dev.composeepub.demo.layout
 
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Color
 import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintFilterCanvas
-import org.jetbrains.skia.RuntimeEffect
+import kotlin.math.abs
+import kotlin.math.round
+import kotlin.math.sqrt
 
 // 在同一张 F16 图层中记录覆盖率，不拆分原段落的连写字形。只有源色不贡献亮度时，
 // 白纸上的结果才完全由透光率决定。作者颜色、阴影及复杂画笔回到原始彩色合成。
@@ -15,7 +18,7 @@ internal class GlyphCoverageCanvas(canvas: Canvas) : PaintFilterCanvas(canvas, f
 
     override fun onFilter(paint: Paint): Boolean {
         if (!supported || paint.alphaf == 0f) return false
-        if (paint.color != org.jetbrains.skia.Color.BLACK || paint.blendMode != BlendMode.SRC_OVER ||
+        if (paint.color != Color.BLACK || paint.blendMode != BlendMode.SRC_OVER ||
             paint.shader.use { it != null } || paint.colorFilter.use { it != null } ||
             paint.imageFilter.use { it != null } || paint.maskFilter.use { it != null }) {
             supported = false
@@ -44,39 +47,36 @@ internal fun Canvas.clearGlyphCoverage() {
 // 先从蓝通道直接读第二次覆盖。第一笔很浅时用和与积求根，交换两根不影响透光率。
 // 和小于 1/4 时红通道额外校验半精度舍入。求积时红通道取低幅值区间，
 // 其余情况用蓝通道。小覆盖率在初始 alpha 0.5 上累加时，步长为 1/2048。
-internal val glyphCoverage by lazy {
-    RuntimeEffect.makeForShader("""
-        uniform shader ink;
-        $halfPrecision
-        $xrChannel
-        float transmittance(float mask) {
-            return fp16(1.0 - fp16(mask / 255.0));
-        }
-        float firstMask(float3 c, float total) {
-            float second = nearest((0.5-c.b)*16.0*255.0);
-            float first = total-second;
-            float x = first/255.0;
-            float y = second/255.0;
-            float green = fp16(0.5-(fp16(0.5+0.5*x)-0.5)*y);
-            float red = fp16(fp16(0.75*x)*(1.0-2.0*y)+0.75*y);
-            if (x >= 1.0/15.0 && green == c.g && (total >= 64.0 || red == c.r)) return first;
-            float product = c.r < 0.75*0.25 && total < 128.0 ?
-                (total-255.0*c.r/0.75)*127.5 : (0.5-c.b)*256.0*255.0/0.9375;
-            return nearest(0.5*(total-sqrt(max(0.0,total*total-4.0*product))));
-        }
-        half4 main(float2 p) {
-            float4 s = ink.eval(p);
-            if (s.a == 0.5) return half4(1.0);
-            if (s.a == 1.0) return half4(0.0,0.0,0.0,1.0);
-            float3 c = s.rgb / $scale;
-            float total = nearest(510.0*(s.a-c.g));
-            if (c.b == 0.5) return half4(float3(1.0-total/255.0),1.0);
-            float first = firstMask(c,total);
-            float t = fp16(transmittance(first)*transmittance(total-first));
-            // 多重交叠不满足双字形关系时，直接取图层保存的累计透光率。
-            float actual = 2.0*(1.0-s.a);
-            if (abs(t-actual) > 1.0/255.0) t = actual;
-            return half4(float3(channel8(nearest(t*510.0))),1.0);
-        }
-    """.trimIndent())
+private fun firstMask(r: Float, g: Float, b: Float, total: Float): Float {
+    val second = round((.5f - b) * 16f * 255f)
+    val first = total - second
+    val x = first / 255f
+    val y = second / 255f
+    val green = roundToHalf(.5f - (roundToHalf(.5f + .5f * x) - .5f) * y)
+    val red = roundToHalf(roundToHalf(.75f * x) * (1f - 2f * y) + .75f * y)
+    if (x >= 1f / 15f && green == g && (total >= 64f || red == r)) return first
+    val product = if (r < .75f * .25f && total < 128f) (total - 255f * r / .75f) * 127.5f
+        else (.5f - b) * 256f * 255f / .9375f
+    return round(.5f * (total - sqrt(maxOf(0f, total * total - 4f * product))))
+}
+
+internal fun maskPixel(rgba: Long): Int {
+    val a = rgba.inkChannel(48)
+    if (a == .5f) return Color.WHITE
+    if (a == 1f) return Color.BLACK
+    val g = rgba.inkChannel(16) / scale
+    val b = rgba.inkChannel(32) / scale
+    val total = round(510f * (a - g))
+    val gray = if (b == .5f) {
+        (255 - total.toInt()).coerceIn(0, 255)
+    } else {
+        fun transmittance(mask: Float) = roundToHalf(1f - roundToHalf(mask / 255f))
+        val first = firstMask(rgba.inkChannel(0) / scale, g, b, total)
+        val t = roundToHalf(transmittance(first) * transmittance(total - first))
+        // 多重交叠不满足双字形关系时，直接取图层保存的累计透光率。
+        val actual = 2f * (1f - a)
+        val transmission = if (abs(t - actual) > 1f / 255f) actual else t
+        xrByte(round(transmission * 510f))
+    }
+    return Color.makeRGB(gray, gray, gray)
 }
