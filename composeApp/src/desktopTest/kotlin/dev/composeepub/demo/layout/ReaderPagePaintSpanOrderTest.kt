@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -250,10 +251,14 @@ class ReaderPagePaintSpanOrderTest {
                 val gray = Color(0xFF666666)
                 val dy = Offset(0f, .5f)
                 val dx = Offset(.5f, 0f)
-                drawLine(gray, rect.topLeft + dy, rect.topRight + dy, 1f)
-                drawLine(gray, rect.bottomLeft - dy, rect.bottomRight - dy, 1f)
-                drawLine(gray, rect.topLeft + dx, rect.bottomLeft + dx, 1f)
-                drawLine(gray, rect.topRight - dx, rect.bottomRight - dx, 1f)
+                // 原生四边仍独立绘制，表格切片末端另外裁去边缘覆盖。
+                assertEquals(rect.bottom, page.borders.single().clipBottom)
+                clipRect(bottom = rect.bottom) {
+                    drawLine(gray, rect.topLeft + dy, rect.topRight + dy, 1f)
+                    drawLine(gray, rect.bottomLeft - dy, rect.bottomRight - dy, 1f)
+                    drawLine(gray, rect.topLeft + dx, rect.bottomLeft + dx, 1f)
+                    drawLine(gray, rect.topRight - dx, rect.bottomRight - dx, 1f)
+                }
                 val layout = paint.layoutFor(line.textLayout)
                 val y = line.rect.top + (line.baseline - line.rect.top).roundToInt() -
                     (layout.firstBaseline - layout.getCursorRect(0).top).roundToInt()
@@ -263,6 +268,25 @@ class ReaderPagePaintSpanOrderTest {
             val w = expected.width
             val h = expected.height
             assertTrue(expected.getRGB(0, 0, w, h, null, 0, w).contentEquals(actual.getRGB(0, 0, w, h, null, 0, w)))
+        }
+    }
+
+    @Test
+    fun `浮动表格的分片裁剪随嵌套原点平移`() {
+        val body = "<div style='float:left;width:200px;margin-top:14px'>" +
+            "<table><tr><td>后山窑口</td></tr></table></div>"
+        withFixture(body, "table{border-spacing:0}td{padding:6.4px;border:1px solid #666}") { _, page ->
+            val border = page.borders.single { it.tableCell }
+            assertEquals(border.rect.bottom, border.clipBottom)
+            assertTrue(border.rect.top >= 14f)
+        }
+    }
+
+    @Test
+    fun `自带变换的表格保留冻结引擎跳过分片裁剪的行为`() {
+        withFixture("<table><tr><td>后山窑口</td></tr></table>",
+            "table{transform:translateY(2px)}td{border:1px solid #666}") { _, page ->
+            assertEquals(null, page.borders.single().clipBottom)
         }
     }
 

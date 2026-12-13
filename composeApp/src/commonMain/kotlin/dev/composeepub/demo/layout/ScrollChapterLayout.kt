@@ -166,6 +166,7 @@ private fun ReaderPage.copyForScroll(
         ) },
         textSlices = textSlices.map { it.translatedForScroll(shift) },
         borders = borders.map { it.copy(
+            clipBottom = it.clipBottom?.plus(shift.y),
             rect = (it.scrollRect ?: it.rect).translate(shift), scrollRect = it.scrollRect?.translate(shift),
         ) },
         authorPageBackground = authorPageBackground,

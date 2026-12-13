@@ -1,5 +1,9 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssBorderSide
+import dev.composeepub.demo.css.CssBorderStyle
+import dev.composeepub.demo.css.CssBorders
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -42,6 +46,32 @@ class ScrollChapterLayoutTest {
         val nextBaseline = scroll.offsetOfPage(second.pageIndex) + second.content.lines.first().baseline
         assertEquals(40f, nextBaseline - previousBaseline, 0.05f)
         assertTrue(scroll.segments.all { it.content.chapterPath == chapter.path })
+    }
+
+    @Test
+    fun `滚动切片同时平移边框及表格分片裁剪下沿`() {
+        val chapter = chapter("p{margin:0;line-height:40px}") {
+            listOf(EpubElement("p", emptyMap(), listOf(EpubText("word ".repeat(80)))))
+        }
+        val side = CssBorderSide(1f, CssBorderStyle.Solid, 0xFF666666u)
+        val border = ReaderBorder(CssBorders(side, side, side, side),
+            Rect(0f, 10f, 80f, 80.75f), true, true, tableCell = true, clipBottom = 80.75f)
+        val pages = paginate(chapter, 105, 105).map { page -> ReaderPage(
+            spineIndex = page.spineIndex, chapterPath = page.chapterPath,
+            viewportWidth = page.viewportWidth, viewportHeight = page.viewportHeight,
+            firstOffset = page.firstOffset, endOffset = page.endOffset, sourceText = page.sourceText,
+            firstCfi = page.firstCfi, endCfi = page.endCfi,
+            lines = page.lines.map { it.copy(textTopTrim = 3.25f) },
+            images = emptyList(), backgrounds = emptyList(), textSlices = emptyList(), borders = listOf(border),
+        ) }
+        assertTrue(pages.size > 1)
+        val segments = ScrollChapterLayout.fromPages(chapter.spineIndex, pages).segments
+        for ((index, segment) in segments.withIndex()) {
+            val shift = if (index == 0) 0f else 3.25f
+            val actual = segment.content.borders.single()
+            assertEquals(border.rect.bottom + shift, actual.rect.bottom)
+            assertEquals(border.clipBottom!! + shift, actual.clipBottom)
+        }
     }
 
     @Test

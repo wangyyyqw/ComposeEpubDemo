@@ -921,6 +921,7 @@ internal class PageComposer(
         }
         draft.tableBorders += page.borders.map {
             it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
+                clipBottom = it.clipBottom?.plus(origin.y),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
     }
@@ -1272,7 +1273,7 @@ internal class PageComposer(
                 for (cell in table.cells.filter { it.row == row }) {
                     addTableCell(
                         table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
-                        body = false, starts = true, ends = true,
+                        body = false, starts = true, ends = true, decorationBottom = pieceRect.bottom,
                     )?.let(cells::add)
                 }
             }
@@ -1294,6 +1295,7 @@ internal class PageComposer(
                 body = startsHere,
                 starts = startsHere,
                 ends = cell.row + cell.rowspan <= endRow,
+                decorationBottom = pieceRect.bottom,
             )?.let(cells::add)
         }
         draft.tableFlowLines += ReaderTableFlowLine(bodyVisible.bottom, flowOrder, cells)
@@ -1348,6 +1350,7 @@ internal class PageComposer(
         body: Boolean,
         starts: Boolean,
         ends: Boolean,
+        decorationBottom: Float,
     ): ReaderTableCell? {
         val visible = cell.rect.translate(origin).intersect(clip)
         if (visible.isEmpty) return null
@@ -1357,7 +1360,10 @@ internal class PageComposer(
             style.borderCollapse == CssBorderCollapse.Separate
         if (!hidden) {
             addBackground(style.readerBackground(visible))
-            addBorder(style.readerBorder(visible, starts, ends)?.copy(tableCell = table.element.style.display != CssDisplay.Flex))
+            addBorder(style.readerBorder(visible, starts, ends)?.copy(
+                tableCell = table.element.style.display != CssDisplay.Flex,
+                clipBottom = decorationBottom.takeIf { table.element.style.transforms.isEmpty() },
+            ))
         }
         for (line in cell.lines) {
             checkCancellation()

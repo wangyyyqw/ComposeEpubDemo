@@ -34,12 +34,20 @@ internal data class ReaderBorder(
     /** 正式滚动的自然装饰片；分页绘制仍使用 [rect]。 */
     val scrollRect: Rect? = null,
     val tableCell: Boolean = false,
+    /** 表格片的下沿，保留抗锯齿裁剪与边框覆盖的合成。 */
+    val clipBottom: Float? = null,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
 internal data class ReaderBorderImage(val spec: CssBorderImage, val bitmap: ImageBitmap?)
 
 internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMode) {
+    val bottom = border.clipBottom
+    if (bottom == null || border.rect.bottom < bottom) drawReaderBorderContent(border, inkBlend)
+    else clipRect(bottom = bottom) { drawReaderBorderContent(border, inkBlend) }
+}
+
+private fun DrawScope.drawReaderBorderContent(border: ReaderBorder, inkBlend: BlendMode) {
     val box = border.rect
     if (box.width <= 0f || box.height <= 0f) return
     val borderImage = border.borderImage

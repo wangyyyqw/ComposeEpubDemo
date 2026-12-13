@@ -19,6 +19,8 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class UniformBorderPaintTest {
     @Test
@@ -39,6 +41,28 @@ class UniformBorderPaintTest {
         val side = CssBorderSide(0f, CssBorderStyle.Solid, 0xFF333333u)
         val border = ReaderBorder(CssBorders(side, side, side, side), Rect(4f, 5f, 54f, 41f), true, true)
         assertContentEquals(raster {}, raster { drawReaderBorder(border, BlendMode.SrcOver) })
+    }
+
+    @Test
+    fun `表格分片末端裁掉边框的抗锯齿外沿`() {
+        val side = CssBorderSide(1f, CssBorderStyle.Solid, 0xFF666666u)
+        val border = ReaderBorder(CssBorders(side, side, side, side),
+            Rect(4f, 6.25f, 54f, 40.75f), true, true, tableCell = true)
+        val original = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+        val clipped = raster { drawReaderBorder(border.copy(clipBottom = 40.75f), BlendMode.SrcOver) }
+        fun channel(bytes: ByteArray, y: Int) = bytes[(y * 192 + 60) * 4].toInt() and 255
+        assertTrue(channel(clipped, 122) > channel(original, 122))
+        assertEquals(0x66, channel(clipped, 120))
+        assertEquals(255, channel(clipped, 123))
+    }
+
+    @Test
+    fun `未触及表格分片下沿的边框保持原覆盖率`() {
+        val side = CssBorderSide(1f, CssBorderStyle.Solid, 0xFF666666u)
+        val border = ReaderBorder(CssBorders(side, side, side, side),
+            Rect(4f, 6.25f, 54f, 40.75f), true, true, tableCell = true)
+        assertContentEquals(raster { drawReaderBorder(border, BlendMode.SrcAtop) },
+            raster { drawReaderBorder(border.copy(clipBottom = 45f), BlendMode.SrcAtop) })
     }
 
     private fun raster(draw: DrawScope.() -> Unit): ByteArray =
