@@ -164,7 +164,7 @@ data class CssStyle(
     val textAlignLast: CssTextAlign? = null,
     /** 本元素的非 UA 显式赢家；inherit/unset 不算局部显式值。 */
     val hasExplicitTextJustify: Boolean = false,
-    /** 祖先或本元素的作者字词距/两端对齐声明，供普通正文自动补距屏蔽。 */
+    /** 祖先或本元素禁止自动补距的声明。统一正字距仍按实际行内字号和字距逐段判断。 */
     val hasAuthoredProseSpacing: Boolean = false,
     val textSpacingTrim: CssTextSpacingTrim = CssTextSpacingTrim.TrimAdjacent,
     /** 祖先或本元素存在作者或行内赢家，包含显式继承与计算期无效值。 */

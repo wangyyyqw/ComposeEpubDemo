@@ -47,7 +47,7 @@ internal class CjkJustification(
         if (paragraph.proseLineFillOwner?.eligible != true || lines.size < 2 ||
             css.writingMode != CssWritingMode.HorizontalTb || css.direction != CssDirection.Ltr ||
             css.textAlign !in setOf(CssTextAlign.Left, CssTextAlign.Start) ||
-            css.letterSpacing != 0f || css.wordSpacing != 0f || css.hasAuthoredProseSpacing ||
+            css.letterSpacing < 0f || css.wordSpacing != 0f || css.hasAuthoredProseSpacing ||
             css.initialLetterLines != null || paragraph.rubies.isNotEmpty() || paragraph.boxes.isNotEmpty() ||
             paragraph.styles.any { range -> checkCancellation(); range.item.preventsProseFill(css) }
         ) return lines
@@ -60,7 +60,7 @@ internal class CjkJustification(
     private fun InlineStyle.preventsProseFill(css: CssStyle): Boolean = hasAuthoredProseSpacing ||
         (computedFontSize ?: spacingCss?.fontSize ?: css.fontSize) != css.fontSize ||
         (span.baselineShift?.multiplier ?: 0f) != 0f || wordSpacing != 0f ||
-        (spacingCss?.letterSpacing ?: span.letterSpacing.takeIf { it.isSp }?.value ?: 0f) != 0f
+        (spacingCss?.letterSpacing ?: span.letterSpacing.takeIf { it.isSp }?.value ?: 0f) != css.letterSpacing
 
     private fun fillProseLine(measured: MeasuredLine, css: CssStyle, width: Float): MeasuredLine {
         val line = measured.line

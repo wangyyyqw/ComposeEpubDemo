@@ -196,6 +196,7 @@ internal class CssStyleComputer(
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
         val background = computeBackground()
+        val letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize)
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
@@ -227,7 +228,7 @@ internal class CssStyleComputer(
             lineHeight = lineHeight?.resolve(fontSize),
             unitlessLineHeight = lineHeight?.multiplier,
             fontFamilies = computed(FontFamily, inherited.fontFamilies, emptyList()),
-            letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize),
+            letterSpacing = letterSpacing,
             textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
             initialLetterLines = initialLetter(),
             textAlign = computed(TextAlign, inherited.textAlign, CssTextAlign.Start),
@@ -252,7 +253,9 @@ internal class CssStyleComputer(
             textAlignLast = textAlignLast(hasParent),
             hasExplicitTextJustify = cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
             hasAuthoredProseSpacing = inherited.hasAuthoredProseSpacing ||
-                listOf(LetterSpacing, WordSpacing, TextJustify).any { cascade.hasExplicitAuthorWinner(it, hasParent) },
+                (letterSpacing <= 0f && cascade.hasExplicitAuthorWinner(LetterSpacing, hasParent)) ||
+                cascade.hasExplicitAuthorWinner(WordSpacing, hasParent) ||
+                cascade.hasExplicitAuthorWinner(TextJustify, hasParent),
             hasDeclaredTextAlign = inherited.hasDeclaredTextAlign || cascade.hasDeclaredTextWinner(TextAlign),
             hasDeclaredTextSpacingTrim = inherited.hasDeclaredTextSpacingTrim ||
                 cascade.hasDeclaredTextWinner(TextSpacingTrim),

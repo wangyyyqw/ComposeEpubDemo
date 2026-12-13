@@ -45,6 +45,23 @@ class ProseLineFillProductTest {
     }
 
     @Test
+    fun 统一正字距只补齐非末行且显式词距和混合字距仍禁止() {
+        val css = "body{font-size:16px}div{letter-spacing:1px}p{font-size:.8em;text-align:left;" +
+            "text-indent:2em;text-spacing-trim:space-all}"
+        fun sample(extra: String = "") = harness.fixture("<div><p><span>$prose</span></p></div>",
+            css + extra, width = 344, reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f))
+        val filled = sample()
+        val natural = sample("p{word-spacing:normal}")
+        assertTrue(filled.lines.dropLast(1).any { !it.spacing?.justifyGaps.isNullOrEmpty() })
+        assertTrue(filled.lines.last().spacing?.justifyGaps.isNullOrEmpty())
+        assertEquals(natural.lines.map { it.firstCfi to it.endCfi }, filled.lines.map { it.firstCfi to it.endCfi })
+        assertProseSpacingSource(filled, prose)
+        for (result in listOf(natural, sample("span{letter-spacing:0}"), sample("p{text-justify:auto}"))) {
+            assertTrue(result.lines.all { it.spacing?.justifyGaps.isNullOrEmpty() })
+        }
+    }
+
+    @Test
     fun `作者字距和短正文禁止行尾补距`() {
         val spaced = harness.fixture(
             "<p>$prose</p>",
