@@ -556,6 +556,9 @@ private class ChapterStyler(
             for (part in content) {
                 checkCancellation()
                 append(when (part) {
+                    is CssContentPart.Image -> return StyledElement(
+                        "img", mapOf("src" to part.src), style, emptyList(), source = source,
+                    )
                     is CssContentPart.Text -> part.text
                     is CssContentPart.Attribute -> context.element.attributes[part.name].orEmpty()
                     is CssContentPart.Counter -> cssCounterText(

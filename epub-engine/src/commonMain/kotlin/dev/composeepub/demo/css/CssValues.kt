@@ -977,6 +977,7 @@ internal data class CssMeasure(
 
 internal sealed interface CssContentPart {
     data class Text(val text: String) : CssContentPart
+    data class Image(val src: String) : CssContentPart
     data class Attribute(val name: String) : CssContentPart
     data class Counter(val name: String, val style: String? = null) : CssContentPart
     data class Counters(val name: String, val style: String? = null) : CssContentPart
@@ -1058,7 +1059,7 @@ internal fun cssFontFamilies(value: String): List<String>? = value.cssSplit(",")
     }.takeIf { it.isNotEmpty() }?.joinToString(" ") ?: return null
 }
 
-internal fun cssContent(value: String): List<CssContentPart>? = buildList {
+internal fun cssContent(value: String, imageUrl: (String) -> String? = { null }): List<CssContentPart>? = buildList {
     val cursor = CssCursor(value)
     cursor.skipSpace()
     while (cursor.next != null) {
@@ -1074,8 +1075,11 @@ internal fun cssContent(value: String): List<CssContentPart>? = buildList {
                     add(CssContentPart.Attribute(name))
                 }
                 "url" -> {
-                    cursor.urlArgument() ?: return null
-                    add(CssContentPart.OpaqueContent)
+                    val href = cursor.urlArgument() ?: return null
+                    cursor.skipSpace()
+                    // 仅纯图片有替换元素语义，混排仍作为不显示的有效赢家。
+                    val src = if (isEmpty() && cursor.next == null) imageUrl(href) else null
+                    add(if (src == null) CssContentPart.OpaqueContent else CssContentPart.Image(src))
                 }
                 "counter" -> {
                     val args = cursor.group('(', ')')?.cssSplit(",") ?: return null

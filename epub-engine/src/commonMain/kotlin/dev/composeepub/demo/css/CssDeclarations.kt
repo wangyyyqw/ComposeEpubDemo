@@ -2,6 +2,7 @@ package dev.composeepub.demo.css
 
 import dev.composeepub.demo.css.CssProperty.*
 import dev.composeepub.demo.epub.EpubResourcePaths
+import dev.composeepub.demo.epub.resolveEpubPath
 
 internal sealed interface CssParsedDeclaration {
     val property: CssProperty?
@@ -469,7 +470,7 @@ private fun parseLonghand(
     }
     Content -> when (lower) {
         "normal", "none" -> CssKeyword.None
-        else -> cssContent(value)
+        else -> cssContent(value) { generatedImageUrl(it, basePath, resourcePaths) }
     }
     CounterReset, CounterIncrement -> CssCounterDeclaration(value)
     BorderImage -> if (lower == "none") CssKeyword.None else cssBorderImage(value, basePath, resourcePaths)
@@ -799,6 +800,15 @@ private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths
     parseGradient(text)?.let { return CssBackgroundImage(gradient = it) }
     parseBackgroundUrl(text, basePath, resourcePaths)?.let { return CssBackgroundImage(url = it) }
     return null
+}
+
+/** 生成图片后续与普通 img 走相同的章节 URL 入口，先把样式表相对地址固定到归档根。 */
+private fun generatedImageUrl(raw: String, basePath: String?, paths: EpubResourcePaths?): String? {
+    val href = raw.trim()
+    if (href.isEmpty() || href.first() in "#?" || ':' in href || href.startsWith("//")) return null
+    if (basePath == null && paths == null) return href
+    val path = if (paths == null) resolveEpubPath(basePath.orEmpty(), href) else paths.resolve(basePath.orEmpty(), href)
+    return path?.let { "/" + it.replace("%", "%25").replace("#", "%23").replace("?", "%3F") }
 }
 
 private fun parseBackgroundUrl(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): String? {
