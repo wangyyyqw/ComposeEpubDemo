@@ -34,6 +34,8 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import javax.imageio.ImageIO
 import kotlin.test.Test
@@ -235,7 +237,18 @@ class FullPageImagePaperPaintTest {
         assertEquals(image.cfi, page.endCfi)
         assertEquals(ReaderFullPageImagePaint(false, FullPageImageAlignment.Center), image.fullPagePaint)
         assertEquals(image.cfi, page.hitTest(image.rect.center, ChapterCfiIndex(book.loadChapter(index)))?.cfi)
-        assertNoWhiteEdge(paint(page, paperSize, 3f, Offset(48f, 48f)))
+        val paper = paint(page, paperSize, 3f, Offset(48f, 48f))
+        assertNoWhiteEdge(paper)
+        // 两张原书插图的冻结三倍整纸像素相同，逐行按 BGRA 累计摘要。
+        val digest = MessageDigest.getInstance("SHA-256")
+        val row = ByteBuffer.allocate(paper.width * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (y in 0 until paper.height) {
+            row.clear()
+            for (x in 0 until paper.width) row.putInt(paper.getRGB(x, y))
+            digest.update(row.array())
+        }
+        assertEquals("49f49ed909e0ff0fd54ee297d159f2e489dba6f3a4e90da002f2949b57f97ef9",
+            digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
         assertCaptureMatches(page)
     }
 

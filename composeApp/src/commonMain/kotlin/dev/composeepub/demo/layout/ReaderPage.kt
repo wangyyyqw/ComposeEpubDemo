@@ -18,9 +18,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
 import dev.composeepub.demo.css.CssBorders
-import dev.composeepub.demo.css.CssBackgroundPosition
-import dev.composeepub.demo.css.CssBackgroundRepeat
-import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
 import dev.composeepub.demo.css.CssFilterKind
@@ -859,22 +856,26 @@ private fun DrawScope.drawReaderVerticalDecoration(
     }
 }
 
+// 保留双精度直到四条纸面边界分别落到画布，避免先舍入宽度再平分余量。
+private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Rect): Rect {
+    val sx = bounds.width.toDouble() / bitmap.width
+    val sy = bounds.height.toDouble() / bitmap.height
+    val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
+    val width = bitmap.width * scale
+    val height = bitmap.height * scale
+    val left = when (horizontalAlignment) {
+        FullPageImageAlignment.Left -> bounds.left.toDouble()
+        FullPageImageAlignment.Center -> bounds.left + (bounds.width - width) / 2
+        FullPageImageAlignment.Right -> bounds.right - width
+    }
+    val top = bounds.top + (bounds.height - height) / 2
+    return Rect(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat())
+}
+
 private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) {
     val bitmap = image.bitmap ?: return
     val fullPage = image.fullPagePaint ?: return
-    val horizontal = when (fullPage.horizontalAlignment) {
-        FullPageImageAlignment.Left -> 0f
-        FullPageImageAlignment.Center -> 50f
-        FullPageImageAlignment.Right -> 100f
-    }
-    val destination = readerBackgroundImageTileRect(
-        ReaderBackgroundImage(
-            bitmap, CssBackgroundRepeat.NoRepeat,
-            if (fullPage.contain) CssBackgroundSize.Contain else CssBackgroundSize.Cover,
-            CssBackgroundPosition(CssLength(horizontal, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent)),
-        ),
-        bounds,
-    )
+    val destination = fullPage.destination(bitmap, bounds)
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (drawFilteredImage(bitmap, destination)) return@clipRect
         withTransform({

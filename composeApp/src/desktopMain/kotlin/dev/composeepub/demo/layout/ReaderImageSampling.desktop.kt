@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.withSave
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.RuntimeEffect
@@ -76,15 +77,18 @@ internal actual fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect)
     // 大幅缩小时继续使用带 mipmap 的原生过滤。
     if (rect.width * m[0] < bitmap.width / 2f || rect.height * m[4] < bitmap.height / 2f) return false
     RuntimeShaderBuilder(filteredImage).use { builder ->
-        builder.uniform("target", rect.left, rect.top)
-        builder.uniform("ratio", bitmap.width.toFloat(), bitmap.height.toFloat())
-        builder.uniform("size", rect.width, rect.height)
         bitmap.asSkiaBitmap().makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.DEFAULT, null).use { texture ->
             builder.child("texture", texture)
             builder.makeShader().use { shader ->
                 Paint().use { paint ->
                     paint.shader = shader
-                    drawContext.canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeLTRB(rect.left, rect.top, rect.right, rect.bottom), paint)
+                    // 先合并图像与纸面变换，再一次逆映射设备像素中心到纹素，避免重复取整。
+                    drawContext.canvas.withSave {
+                        val canvas = drawContext.canvas.nativeCanvas
+                        canvas.translate(rect.left, rect.top)
+                        canvas.scale(rect.width / bitmap.width, rect.height / bitmap.height)
+                        canvas.drawRect(org.jetbrains.skia.Rect.makeWH(bitmap.width.toFloat(), bitmap.height.toFloat()), paint)
+                    }
                 }
             }
         }
@@ -95,18 +99,15 @@ internal actual fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect)
 private val filteredImage by lazy {
     RuntimeEffect.makeForShader("""
         uniform shader texture;
-        uniform float2 target;
-        uniform float2 ratio;
-        uniform float2 size;
         half4 main(float2 p) {
-            float2 uv = ((p - target) / size) * ratio - 0.5;
-            float2 base = floor(uv) + 0.5;
-            float2 f = fract(uv);
+            float2 base = floor(p - 0.5) + 0.5;
+            float2 f = fract(p + 0.5);
+            float2 g = 1.0 - f;
             float4 a = texture.eval(base);
             float4 b = texture.eval(base + float2(1, 0));
             float4 c = texture.eval(base + float2(0, 1));
             float4 d = texture.eval(base + float2(1, 1));
-            return half4(mix(mix(a, b, f.x), mix(c, d, f.x), f.y));
+            return half4(a * (g.x*g.y) + b * (f.x*g.y) + c * (g.x*f.y) + d * (f.x*f.y));
         }
     """.trimIndent())
 }
