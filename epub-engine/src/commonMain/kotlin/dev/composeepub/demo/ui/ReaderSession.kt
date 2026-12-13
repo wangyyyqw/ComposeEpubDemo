@@ -22,6 +22,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.engine.EpubMetadata
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
@@ -152,7 +153,9 @@ class ReaderSession internal constructor(
     private val contentRevision: String? = null,
     private val onReadingPositionChanged: (ReaderPosition) -> Unit = {},
 ) : ReaderSearchSource {
-    val title: String = book.title
+    /** 复用当前归档的书架信息，不额外加载封面。 */
+    val metadata = EpubMetadata(book)
+    val title: String = metadata.title
     val fontResolver by fontResolver
 
     private val worker = Mutex()

@@ -10,6 +10,8 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 
 当前提供本地 Maven 快照 `0.1.0-SNAPSHOT`，支持桌面 JVM、Android、iOS arm64 和 iOS 模拟器 arm64。iOS 通过 Kotlin Multiplatform 使用。尚未向公共 Maven 仓库发布。仓库根目录尚无项目级开源许可证，使用或分发前请先确认授权范围。
 
+[引擎能力与公共 API 审计](docs/引擎能力与公共API审计.md) 列出各项能力的入口、验证范围和兼容性限制。
+
 ## 接入已有工程
 
 使用 JDK 17。在配置好 Android SDK 36 和 Xcode 的 macOS 上，从仓库根目录执行以下命令。两个库都不需要设置 `EPUB_READER_FONTS_DIR`。首次构建缺少缓存时，移除 `--offline` 重试。
@@ -54,6 +56,21 @@ kotlin {
 
 文件与目录均使用 Okio 的 `Path`。默认采用平台和书内字体。请在应用初始化或 Compose 的 `remember` 中创建引擎，避免随重组反复开书。
 
+### 只读取书架信息
+
+在创建引擎之前即可调用。函数会在后台解析归档并自动关闭，返回值可以独立保存。
+
+```kotlin
+import dev.composeepub.engine.EpubMetadata
+import dev.composeepub.engine.readEpubMetadata
+import okio.Path
+
+suspend fun inspect(file: Path): EpubMetadata =
+    readEpubMetadata(file, includeCover = true)
+```
+
+批量扫描时可以省略 `includeCover`，避免为每本书保留封面原始字节。`coverBytes` 在未请求、无封面、不可读或超限时为 `null`。宿主负责按需解码。已开书时直接读取 `session.metadata`，它包含书名、作者、语言、章节、目录、封面路径和资源统计，不加载封面字节。
+
 ### 嵌入阅读组件
 
 以下函数可以放在宿主的 `commonMain` 中。菜单和进度由宿主接收，用户切换文件或离开组合时自动关闭会话。
@@ -89,21 +106,45 @@ fun BookScreen(
 ```kotlin
 import dev.composeepub.engine.EpubEngine
 import dev.composeepub.engine.EpubPosition
+import dev.composeepub.engine.EpubReaderStyle
 import okio.Path
 
 suspend fun readNext(engine: EpubEngine, file: Path, saved: EpubPosition?): EpubPosition? =
     engine.withBook(file, initialPosition = saved) { session ->
-        val page = session.layout(width = 360, height = 480)
+        val page = session.layout(width = 360, height = 480, style = EpubReaderStyle(fontSize = 18f))
         println("本页有 ${page.lines.size} 行正文")
         if (session.turnPage(forward = true)) println(session.currentChapterPageNumber)
         session.currentPosition
     }
 ```
 
-- `layout` 接收扣除边距后的 CSS 像素尺寸并等待当前页。改变尺寸或样式后再次调用时，按原文锚点重排。可使用 `currentPage` 读取当前页，或在 Compose 的 `DrawScope` 中调用 `dev.composeepub.demo.layout.drawReaderPage` 绘制。
-- `turnPage` 按前后顺序调用，到达边界时返回 `false`。调用 `jumpToChapter`、`jumpToTocEntry`、`restoreCfi` 后，用 `awaitPage()` 等待结果。详情见[会话接口](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt)。
+- `layout` 接收扣除边距后的 CSS 像素尺寸并等待当前页。改变尺寸或样式后再次调用时，按原文锚点重排。可使用 `currentPage` 读取当前页，或在 Compose 的 `DrawScope` 中调用 `dev.composeepub.engine` 包的 `drawEpubPage(page)`。使用相同的正文区坐标调用 `session.hitTestCurrentPage(offset)`，需先逆转宿主设置的缩放和平移。
+- `turnPage` 按前后顺序调用，到达边界时返回 `false`。调用 `jumpToChapter`、`jumpToTocEntry` 或 `jumpToCfi` 后，用 `awaitPage()` 等待结果。严格跳转失败会抛出 `IllegalStateException`，保留已提交的页面和位置。下一次翻页或重排可直接继续。导航被替换时请向上传递协程取消。详情见[会话接口](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt)。
 - 在同一界面线程使用会话。保持 `withBook` 作用域存活，退出或取消时会停止分页并释放字体、图片和归档。宿主可保存 `EpubPosition.cfi`，或以 `EpubPosition(cfi)` 恢复。只有传入匹配的 `contentRevision` 时才使用已保存的页码提示。
-- 只需读取元数据、章节或资源时，可直接使用 [EpubBook.open](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubBook.kt)，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.composeepub.demo.*` 包名，它们已经随库分发。
+- 需要直接读取章节或资源时，可直接使用 [EpubBook.open](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubBook.kt)，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.composeepub.demo.*` 包名，它们已经随库分发。
+
+### 搜索全文并定位
+
+在已经排版的会话中调用。搜索逐章提供累计结果，宿主可以用新快照替换上一批。下例使用第一个结果，实际应用可将定位部分放在用户选择结果时执行。
+
+```kotlin
+import dev.composeepub.engine.EpubPage
+import dev.composeepub.engine.EpubSearch
+import dev.composeepub.engine.EpubSearchHit
+import dev.composeepub.engine.EpubSession
+import dev.composeepub.engine.jumpToCfi
+
+suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
+    var first: EpubSearchHit? = null
+    EpubSearch(session).scan(query) { first = it.results.firstOrNull() }
+    val hit = first ?: return null
+    val cfi = session.resolveSearchHit(hit) ?: return null
+    session.jumpToCfi(cfi)
+    return session.awaitPage()
+}
+```
+
+搜索偏移仅用于排序和展示。定位前需重新验证命中的原文来源，隐藏或无法映射的命中可能返回 `null`。发起新搜索、翻页或关闭阅读页时，宿主应取消仍在等待的旧搜索与定位任务。
 
 ### 验证第三方接入
 
@@ -114,7 +155,7 @@ suspend fun readNext(engine: EpubEngine, file: Path, saved: EpubPosition?): Epub
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证分页、前后翻页、搜索、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
+第一条验证书架信息、封面、目录回退、分页、绘制、命中、全文搜索、跳转失败恢复、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
 
 ## 运行阅读器 Demo
 

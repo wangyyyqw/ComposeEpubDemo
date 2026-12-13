@@ -13,7 +13,7 @@ import okio.Path
 import okio.Path.Companion.toPath
 
 /** 生成独立的两章样书，测试工程不读取阅读器源码、书库或应用字体。 */
-internal fun <T> withFixture(block: (Path, Path) -> T): T {
+internal fun <T> withFixture(cover: ByteArray? = null, block: (Path, Path) -> T): T {
     val dir = Files.createTempDirectory("epub-consumer").toFile()
     try {
         val file = dir.resolve("test.epub")
@@ -26,10 +26,21 @@ internal fun <T> withFixture(block: (Path, Path) -> T): T {
             add("mimetype", "application/epub+zip")
             add("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
                 <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+            val extras = if (cover == null) "" else {
+                zip.putNextEntry(ZipEntry("cover.png"))
+                zip.write(cover)
+                zip.closeEntry()
+                add("nav.xhtml", """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+                    <nav epub:type="toc"><ol><li><a href="a.xhtml">灯塔</a></li>
+                    <li><a href="b.xhtml#end">港湾</a></li></ol></nav></body></html>""")
+                """<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"""
+            }
             add("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
-                <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>山海行记</dc:title></metadata>
+                <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>山海行记</dc:title>
+                <dc:creator>林海</dc:creator><dc:language>zh-CN</dc:language></metadata>
                 <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest>
+                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>$extras</manifest>
                 <spine><itemref idref="a"/><itemref idref="b"/></spine></package>""")
             val text = (1..42).joinToString("") { "<p id='p$it'>第 $it 段，山海之间，灯塔照亮归程。</p>" }
             add("a.xhtml", "<html><body>$text</body></html>")

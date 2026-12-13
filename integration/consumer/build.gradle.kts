@@ -17,7 +17,8 @@ kotlin {
             if (withReader) kotlin.srcDir("src/readerTest/kotlin")
             dependencies {
                 implementation(kotlin("test"))
-                implementation(compose.desktop.currentOs)
+                if (withReader) implementation(compose.desktop.currentOs)
+                else runtimeOnly(compose.desktop.currentOs)
             }
         }
     }

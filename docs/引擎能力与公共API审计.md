@@ -1,0 +1,44 @@
+# 引擎能力与公共 API 审计
+
+2026-12-13，针对 `0.1.0-SNAPSHOT`。审计以外部 Kotlin 工程能否单独消费 Maven 产物为准。构建与完整示例见 [README](../README.md)。推荐优先使用 `dev.composeepub.engine`，需要现成交互时再使用 `dev.composeepub.compose`。
+
+## 接入结论
+
+- **自建界面已可用。** 桌面独立工程仅应用 Kotlin Multiplatform 插件，在编译期只声明引擎和测试库，运行时提供本机 Skia 支持。已实际读取书籍、生成页面、绘制到位图并从文字命中取得 CFI。排版、绘制仍使用 Compose UI，宿主需要提供运行时。
+- **可选组件已可用。** 仅声明 `epub-compose` 即可取得引擎。组件处理视图与手势。文件授权、书架、内容版本、书签及持久化由宿主管理。
+- **公开接口仍处于快照阶段。** 部分类型使用 Kotlin 类型别名。宿主源码可直接导入主包，底层类名及二进制签名仍使用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
+
+## 能力与边界
+
+| 宿主任务 | 入口 | 确认结果与限制 |
+| --- | --- | --- |
+| 书架扫描 | [readEpubMetadata](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
+| 会话与资源 | [EpubEngine.withBook](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubEngine.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
+| 字体、样式、分页 | `EpubReaderStyle`、`layout`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
+| 绘制与命中 | [drawEpubPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPage.kt)、`hitTestCurrentPage` | 已验证正文位图产生非透明像素，同页文字可映射回 CFI。宿主负责纸面、画布变换和事件坐标换算。原书页绘制不含阅读器菜单与弹窗。 |
+| 目录与位置 | `jumpToTocEntry`、`jumpToChapter`、`jumpToCfi`、`awaitPage` | 章节下标从 0 开始。目录分组可无目标。严格跳转失败保留原页，下一次翻页或重排不再重复抛出旧错误。 |
+| 进度恢复 | `currentPosition`、`onPositionChanged`、`EpubPosition`、`EpubPageHint` | 按书籍分别存储 CFI。只有内容版本匹配时才使用页号提示。已验证改变尺寸和关闭后重新开书。 |
+| 全文搜索 | `EpubSearch.scan`、`resolveSearchHit`、`jumpToCfi` | 逐章返回累计结果，命中需重验原文。已验证跨章定位。扫描结果数量大时应避免保留每个中间快照。 |
+| 链接与脚注 | [会话](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt) 的 `documentTargetFromHit`、`isFootnoteHit`、`resolveFootnoteFromHit` | 会话可解析目标。自建界面仍需传入原页、章节和导航版本处理过期请求。脚注图像资源管理涉及底层类型，这部分尚无独立宿主端到端用例。 |
+| 页面组件 | [rememberEpubSession 与 EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 加载时返回 null，成功和失败由 Result 区分。已验证开书失败后换书、正文绘制和离开后释放。偏好与翻页控制器仍使用历史包。 |
+
+## 接入时需处理的情况
+
+1. 本地文件交给 Okio。当前归档上限为 512 MiB，通用单项资源上限为 32 MiB。读取书架时会解析包、目录并可能探测资源。封面按需返回原字节，空值不区分未请求、缺失、超限和不可读。缺失资源计数只涉及清单中的图片和字体，布局告警仅来自多看扩展。
+2. 文件不存在、归档损坏、无可读章节与跳转失败的处理不同。开书失败时应提示用户重新选择文件。已显示页面时，严格导航失败由 `awaitPage()` 报告，可保留原页面并提示用户。请求被替换或离开页面时应传播协程取消。
+3. 平台可能加载书籍引用的外部图片。当前平台工厂未提供统一的宿主联网策略参数。对要求全离线的应用，需要单独核实资源加载路径。
+
+## 本轮兼容性复核
+
+以拆库首版 `0e28252` 为参照，检查桌面 JAR 和 Android AAR 的 `classes.jar`。引擎桌面类文件从 915 增至 919，Android 从 911 增至 915，两个平台均无原类删除。对内容变化的同名类执行 `javap -protected -s`，公开和受保护签名只新增了会话的 `getMetadata()`。组件的两个平台类文件均保持一致。该结果仅覆盖本次 JVM 字节码比较，不能推断所有 Kotlin 源码、内联函数或 Native 二进制均兼容。
+
+## 发布前待办
+
+1. 优先简化链接和脚注的公共调用，增加外部宿主的内部链接跳转、过期命中和弹窗资源释放测试。再明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
+2. 类型别名无法隔离底层二进制签名。发布稳定版前需确定兼容范围，建立公共 API 变更检查，复核桌面字体后端对内部接口的使用。
+3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能和跨版本二进制兼容性未由本轮验证。项目级许可证和公共仓库发布仍待确定。
+
+## 复验入口
+
+- [独立宿主工程](../integration/consumer) 仅从 Maven 取库。[书架与自绘测试](../integration/consumer/src/desktopTest/kotlin/PublicApiTest.kt) 在临时目录生成样书，文件删除后继续校验封面字节。[导航测试](../integration/consumer/src/desktopTest/kotlin/NavigationTest.kt) 验证越界失败后双向翻页与重排。
+- 运行 README 的两条 `desktopTest` 命令。第一条只在运行期加入桌面平台支持，第二条额外测试可选组件。平台编译和冻结对照结果见[实施与验收台账](实施与验收台账.md)。
