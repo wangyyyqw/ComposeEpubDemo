@@ -2035,6 +2035,7 @@ public final class dev/composeepub/demo/layout/ReaderPagePaint {
 
 public final class dev/composeepub/demo/layout/ReaderPagePaintKt {
 	public static final fun prepareReaderPagePaint (Ldev/composeepub/demo/layout/ReaderPage;Ldev/composeepub/demo/layout/ReaderPaintPalette;)Ldev/composeepub/demo/layout/ReaderPagePaint;
+	public static final fun prepareReaderPagePaint (Ldev/composeepub/demo/layout/ReaderPage;Ldev/composeepub/demo/layout/ReaderPaintPalette;Landroidx/compose/ui/geometry/Rect;)Ldev/composeepub/demo/layout/ReaderPagePaint;
 }
 
 public final class dev/composeepub/demo/layout/ReaderPaintPalette {

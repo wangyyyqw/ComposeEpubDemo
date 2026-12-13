@@ -1,5 +1,7 @@
 package dev.composeepub.compose
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -33,6 +35,18 @@ fun EpubReader(
     turn: PageTurn = rememberReaderPageTurn(reader, preferences.effectivePageTurnMode),
     enabled: Boolean = true,
     onOpenMenu: () -> Unit = {},
+) = EpubReader(reader, WindowInsets(0, 0, 0, 0), modifier, preferences, turn, enabled, onOpenMenu)
+
+/** 分页模式允许全屏图延伸到安全区，连续滚动仍按原有内容区域裁剪。 */
+@Composable
+fun EpubReader(
+    reader: EpubSession,
+    contentInsets: WindowInsets,
+    modifier: Modifier,
+    preferences: ReaderPreferences,
+    turn: PageTurn,
+    enabled: Boolean,
+    onOpenMenu: () -> Unit,
 ) {
     LaunchedEffect(reader, reader.navigationVersion) { turn.resetIfNavigationChanged() }
     LaunchedEffect(reader, preferences.readingLayoutMode) {
@@ -40,7 +54,9 @@ fun EpubReader(
     }
     val interaction = ReaderPaperInteraction(onOpenMenu, enabled && reader.navigationState !is ReaderNavigationState.Loading)
     when (preferences.readingLayoutMode) {
-        ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, modifier, preferences, interaction)
-        ReadingLayoutMode.ContinuousScroll -> ReaderScrollPaper(reader, modifier, preferences, interaction)
+        ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, modifier, preferences, interaction, contentInsets)
+        ReadingLayoutMode.ContinuousScroll -> ReaderScrollPaper(
+            reader, modifier.windowInsetsPadding(contentInsets), preferences, interaction,
+        )
     }
 }

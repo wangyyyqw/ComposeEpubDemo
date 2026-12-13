@@ -134,6 +134,35 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
+    fun `全屏图跨过安全区且平移翻页时相邻正文仍在原安全区内`() {
+        val size = IntSize(180, 300)
+        val safe = Rect(6f, 25f, 174f, 288f)
+        val origin = safe.topLeft + Offset(10f, 30f)
+        val viewport = IntSize(148, 203)
+        lateinit var cover: ReaderPage
+        withEpubBook(entries(FitSpec("duokan-page-fullscreen"))) { cover = pages(it, 0, viewport).single() }
+        val body = displayBoxEntries(DisplayBoxBookSpec("<p>正文</p>", bodyStyle = "background:#287b4a"))
+        withEpubBook(body) { book ->
+            val page = pages(book, 0, viewport).single()
+            val front = prepareReaderPagePaint(cover, capturePalette, safe)
+            val next = prepareReaderPagePaint(page, capturePalette, safe)
+            assertNoWhiteEdge(raster(size, 1f) { drawPaperPage(cover, 0f, origin, front) })
+            val frame = raster(size, 1f) {
+                drawPaperPage(cover, -90f, origin, front)
+                drawPaperPage(page, 90f, origin, next)
+            }
+            for (y in listOf(0, 24, 288, 299)) {
+                assertTrue(frame.getRGB(89, y) != white)
+                assertEquals(white, frame.getRGB(90, y))
+                assertEquals(white, frame.getRGB(120, y))
+            }
+            assertEquals(white, frame.getRGB(95, 25))
+            assertEquals(0xff287b4a.toInt(), frame.getRGB(96, 25))
+            assertEquals(0xff287b4a.toInt(), frame.getRGB(120, 287))
+        }
+    }
+
+    @Test
     fun `普通块图和行内图没有整页载荷且绘制内容继续受原视口裁切`() {
         for (body in listOf(
             "<p>普通段落</p><img src='picture.png' width='100' height='70'/>",

@@ -34,6 +34,7 @@ public final class dev/composeepub/compose/EpubPageTurnMode : java/lang/Enum {
 }
 
 public final class dev/composeepub/compose/EpubReaderKt {
+	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/foundation/layout/WindowInsets;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
 	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/ui/PageTurnMode;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
 }

@@ -17,6 +17,7 @@ class ReaderPagePaint internal constructor(
     val palette: ReaderPaintPalette,
     private val layouts: Map<TextLayoutResult, TextLayoutResult>,
     internal val underlines: Map<TextLayoutResult, List<ReaderUnderline>> = emptyMap(),
+    internal val paperBounds: Rect? = null,
 ) {
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
@@ -50,7 +51,11 @@ private fun pageLayouts(page: ReaderPage) = buildList {
     collect(page)
 }.distinctBy { it.first }
 
-fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint {
+fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint =
+    prepareReaderPagePaint(page, palette, null)
+
+/** 安全区使用画布物理像素，随绘制结果进入快照键，不参与分页。 */
+fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBounds: Rect?): ReaderPagePaint {
     val originals = pageLayouts(page)
     val measurers = mutableMapOf<ReaderTextMeasurerKey, TextMeasurer>()
     val underlines = mutableMapOf<TextLayoutResult, List<ReaderUnderline>>()
@@ -78,7 +83,8 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): Reade
             )
         }
     }
-    return ReaderPagePaint(palette, layouts, underlines)
+    val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false
+    return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds)
 }
 
 private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExplicit: Boolean): AnnotatedString {

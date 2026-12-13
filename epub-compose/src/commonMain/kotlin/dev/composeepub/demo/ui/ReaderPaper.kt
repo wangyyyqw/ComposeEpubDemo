@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.css.CssReaderStyle
@@ -108,27 +111,24 @@ internal fun ReaderPaper(
     modifier: Modifier,
     preferences: ReaderPreferences,
     interaction: ReaderPaperInteraction,
+    contentInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, preferences.volumeKeyPaging) { direction ->
         turn.navigate(direction)
     }
-    val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val density = LocalDensity.current
-    var paperSize by remember { mutableStateOf(IntSize.Zero) }
-    val geometry = readerPaperGeometry(paperSize, density.density, preferences.margins, preferences.cornerInfo,
-        preferences.showDeviceStatus)
-    val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
-        preferences.readerStyle()
-    }
-    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density) {
-        turn.reset()
-        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density)
-    }
+    // 安全区内实测分页尺寸，画布和翻页手势始终共用完整窗口坐标。
+    var safeSize by remember { mutableStateOf(IntSize.Zero) }
+    val safeOrigin = Offset(
+        contentInsets.getLeft(density, LocalLayoutDirection.current).toFloat(),
+        contentInsets.getTop(density).toFloat(),
+    )
+    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences)
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
-    val tapHandler = rememberUpdatedState<(Offset, IntSize) -> Unit> { position, size ->
-        footnotes.tap(position, size, geometry.contentOrigin, density.density, preferences.fullScreenTapNext,
+    val tapHandler = rememberUpdatedState<(Offset) -> Unit> { position ->
+        footnotes.tap(position - safeOrigin, safeSize, geometry.contentOrigin, density.density, preferences.fullScreenTapNext,
             preferences.tapZones,
             interaction.enabled, menuCallback.value)
     }
@@ -139,45 +139,58 @@ internal fun ReaderPaper(
         footnotes.loadPopupImages()
     }
     val visiblePopup = footnotes.visiblePopup(interaction.enabled)
-    val paperModifier = modifier.onSizeChanged { paperSize = it }
+    val paperModifier = modifier
         .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, preferences.tapZones,
             tapHandler) { menuCallback.value() }
     val palette = preferences.readerPalette(isSystemInDarkTheme())
-    PaperContent(reader, turn, geometry.contentOrigin, paperModifier, palette, preferences.cornerInfo, preferences.margins,
-        preferences.showDeviceStatus,
-        visiblePopup, footnotes::dismiss)
-}
-
-@Composable
-private fun PaperContent(
-    reader: ReaderSession,
-    turn: PageTurn,
-    inset: Offset,
-    modifier: Modifier,
-    palette: ReaderPaintPalette,
-    cornerInfo: ReaderCornerInfo,
-    margins: ReaderContentMargins,
-    showDeviceStatus: Boolean,
-    footnotePopup: ReaderFootnotePopup?,
-    onCloseFootnote: () -> Unit,
-) {
-    Box(
-        modifier.fillMaxSize().background(palette.background),
-    ) {
-        ReaderPageCanvas(reader, turn, inset, palette)
-        if (palette.inkMode) {
-            MaterialTheme(colorScheme = lightColorScheme(
-                background = Color.White, surface = Color.White,
-                onBackground = Color.Black, onSurface = Color.Black, onSurfaceVariant = Color.Black,
-            )) { ReaderStatus(reader, turn) }
-        } else ReaderStatus(reader, turn)
-        ReaderCornerOverlay(reader, cornerInfo, palette, margins, showDeviceStatus)
-        footnotePopup?.let { popup ->
+    Box(paperModifier.fillMaxSize().background(palette.background)) {
+        ReaderPageCanvas(reader, turn, geometry.contentOrigin + safeOrigin, palette, Rect(safeOrigin, safeSize.toSize()))
+        Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { safeSize = it }) {
+            PaperOverlays(reader, turn, preferences, palette)
+        }
+        visiblePopup?.let { popup ->
             popup.resolved.footnote?.let { footnote ->
-                ReaderFootnoteDialog(footnote, popup.images, onCloseFootnote, popup.fonts, reader.fontResolver)
+                ReaderFootnoteDialog(footnote, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
             }
         }
     }
+}
+
+@Composable
+private fun rememberPaperGeometry(
+    reader: ReaderSession,
+    turn: PageTurn,
+    safeSize: IntSize,
+    preferences: ReaderPreferences,
+): ReaderPaperGeometry {
+    val density = LocalDensity.current
+    val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
+    val geometry = readerPaperGeometry(safeSize, density.density, preferences.margins, preferences.cornerInfo,
+        preferences.showDeviceStatus)
+    val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
+        preferences.readerStyle()
+    }
+    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density) {
+        turn.reset()
+        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density)
+    }
+    return geometry
+}
+
+@Composable
+private fun BoxScope.PaperOverlays(
+    reader: ReaderSession,
+    turn: PageTurn,
+    preferences: ReaderPreferences,
+    palette: ReaderPaintPalette,
+) {
+    if (palette.inkMode) {
+        MaterialTheme(colorScheme = lightColorScheme(
+            background = Color.White, surface = Color.White,
+            onBackground = Color.Black, onSurface = Color.Black, onSurfaceVariant = Color.Black,
+        )) { ReaderStatus(reader, turn) }
+    } else ReaderStatus(reader, turn)
+    ReaderCornerOverlay(reader, preferences.cornerInfo, palette, preferences.margins, preferences.showDeviceStatus)
 }
 
 @Composable
@@ -241,7 +254,7 @@ private fun ReaderCornerText(value: String, modifier: Modifier, palette: ReaderP
 
 private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, enabled: Boolean,
     fullScreenTapNext: Boolean, tapZones: ReaderTapZones?,
-    onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>, onOpenMenu: () -> Unit) =
+    onTap: androidx.compose.runtime.State<(Offset) -> Unit>, onOpenMenu: () -> Unit) =
     readerGestures(turn, enabled, fullScreenTapNext, tapZones, onTap).semantics(mergeDescendants = true) {
         paneTitle = reader.title
         customActions = buildList {
@@ -254,14 +267,20 @@ private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, en
     }
 
 @Composable
-private fun ReaderPageCanvas(reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette) {
+private fun ReaderPageCanvas(
+    reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
+) {
     val current = reader.currentPage
     val adjacent = turn.target?.let(reader::pageAt)
     // 租约是RememberObserver：替换前先保护新页，遗忘/放弃组合时归还；不回收平台像素。
     remember(reader, current, adjacent) { reader.retainPresentedPages(listOfNotNull(current, adjacent)) }
     // 缓存只属于当前/过渡两页；最终 TLR 和 resolver 换代时重新派生真实绘制段落。
-    val currentPaint = remember(current, palette, reader.fontResolver) { current?.let { prepareReaderPagePaint(it, palette) } }
-    val adjacentPaint = remember(adjacent, palette, reader.fontResolver) { adjacent?.let { prepareReaderPagePaint(it, palette) } }
+    val currentPaint = remember(current, palette, reader.fontResolver, safeBounds) {
+        current?.let { prepareReaderPagePaint(it, palette, safeBounds) }
+    }
+    val adjacentPaint = remember(adjacent, palette, reader.fontResolver, safeBounds) {
+        adjacent?.let { prepareReaderPagePaint(it, palette, safeBounds) }
+    }
     val snapshotDensity = LocalDensity.current.let { Density(it.density, it.fontScale) }
     val layoutDirection = LocalLayoutDirection.current
     var canvasPixelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -665,7 +684,7 @@ private fun TargetNotice(message: String, modifier: Modifier) {
 }
 
 private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreenTapNext: Boolean,
-    tapZones: ReaderTapZones?, onTap: androidx.compose.runtime.State<(Offset, IntSize) -> Unit>): Modifier =
+    tapZones: ReaderTapZones?, onTap: androidx.compose.runtime.State<(Offset) -> Unit>): Modifier =
     if (!enabled) consumeReaderTouches() else this
     .pointerInput(turn) {
         detectHorizontalDragGestures(
@@ -677,7 +696,7 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreen
     }
     .pointerInput(turn, fullScreenTapNext, tapZones, onTap) {
         detectTapGestures { position ->
-            onTap.value(position, size)
+            onTap.value(position)
         }
     }
 

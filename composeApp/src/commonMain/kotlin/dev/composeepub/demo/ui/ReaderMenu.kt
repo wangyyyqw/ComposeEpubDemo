@@ -111,9 +111,9 @@ internal fun ReadingScreenWithMenu(
         if (menu.layer == ReaderMenuLayer.Reading) focus.requestFocus()
         if (menu.layer != ReaderMenuLayer.Search) search?.dismiss()
     }
+    val safeInsets = readerStableInsets()
     Box(
         Modifier.fillMaxSize().background(if (settings.preferences.inkMode) Color.White else appearance.palette.background)
-            .windowInsetsPadding(readerStableInsets())
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) { actions.back(); true }
@@ -126,9 +126,11 @@ internal fun ReadingScreenWithMenu(
                 }
             }.focusRequester(focus).focusable(),
     ) {
-        EpubReader(reader, Modifier.fillMaxSize(), settings.preferences, turn,
+        EpubReader(reader, safeInsets, Modifier.fillMaxSize(), settings.preferences, turn,
             enabled = menu.layer == ReaderMenuLayer.Reading, onOpenMenu = menu::open)
-        ReaderMenu(reader, menu, actions, settings, bookmarks, search)
+        Box(Modifier.fillMaxSize().windowInsetsPadding(safeInsets)) {
+            ReaderMenu(reader, menu, actions, settings, bookmarks, search)
+        }
     }
 }
 

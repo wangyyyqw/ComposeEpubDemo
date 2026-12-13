@@ -2,6 +2,7 @@
 
 package dev.composeepub.demo.ui
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.compose.EpubReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -48,16 +50,16 @@ private suspend fun renderMeasuredPaper(reader: ReaderSession, mode: ReadingLayo
     val geometry = readerPaperGeometry(size, density, preferences.margins, preferences.cornerInfo)
     assertEquals(IntSize(60, 100), geometry.viewport)
     assertEquals(Offset(3 * density, 7 * density), geometry.contentOrigin)
-    val scene = CanvasLayersComposeScene(size = size, density = Density(density), coroutineContext = coroutineContext)
-    val surface = Surface.makeRasterN32Premul(size.width, size.height)
+    // 安全区外增加的宽高超过最小视口补偿，漏扣任一方向都会改变最终分页。
+    val window = IntSize(size.width + 60, size.height + 90)
+    val scene = CanvasLayersComposeScene(size = window, density = Density(density), coroutineContext = coroutineContext)
+    val surface = Surface.makeRasterN32Premul(window.width, window.height)
     val turn = PageTurn(reader, CoroutineScope(coroutineContext))
     val version = reader.navigationVersion
     try {
         scene.setContent {
-            val interaction = ReaderPaperInteraction({}, enabled = true)
-            if (mode == ReadingLayoutMode.Paged)
-                ReaderPaper(reader, turn, Modifier.fillMaxSize(), preferences, interaction)
-            else ReaderScrollPaper(reader, Modifier.fillMaxSize(), preferences, interaction)
+            EpubReader(reader, WindowInsets(20, 60, 40, 30), Modifier.fillMaxSize(),
+                preferences.copy(readingLayoutMode = mode), turn, enabled = true, onOpenMenu = {})
         }
         withTimeout(5_000) {
             do {
