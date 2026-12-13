@@ -1,6 +1,5 @@
 package dev.composeepub.demo.ui
 
-import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -8,7 +7,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.SkiaGraphicsContext
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -39,7 +37,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.imageio.ImageIO
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
@@ -226,25 +223,6 @@ class ReaderAuthorBackgroundDensityTest {
                 assertPixelsEqual(referenceImage(bitmap, paperSize, 3, Rect(7f, 9f, 37f, 29f)), ImageIO.read(output))
             } finally { output.delete() }
         }
-
-    @OptIn(InternalComposeUiApi::class)
-    @Test
-    fun `真实Skia快照使用物理纸面和密度时作者px背景与独立物理预期一致`() =
-        withBackground("background:url(picture.png) no-repeat 7px 9px / 30px 20px") { book -> runBlocking {
-            val page = page(book, IntSize(100, 80))
-            val bitmap = assertNotNull(page.authorPageBackgroundImage).bitmap
-            val paint = prepareReaderPagePaint(page, capturePalette)
-            val key = ReaderPageSnapshotKey(page, paint, IntSize(240, 200), Density(2f), LayoutDirection.Ltr, Offset(20f, 20f), emptyList())
-            val context = SkiaGraphicsContext()
-            val cache = ReaderPageSnapshotCache()
-            try {
-                cache.retain(setOf(key))
-                val snapshot = assertNotNull(cache.capture(key, context) { drawPaperPage(page, 0f, key.contentOrigin, paint) })
-                val actual = raster(key.pixelSize, 1f) { drawImage(snapshot) }
-                assertPixelsEqual(referenceImage(bitmap, IntSize(120, 100), 2, Rect(7f, 9f, 37f, 29f)), actual)
-                assertEquals(0, context.activeGraphicsLayersCount)
-            } finally { cache.clear(); context.dispose() }
-        } }
 
     @Test
     fun `真实滚动切片的作者百分比渐变使用实际切片高度及零inset`() =

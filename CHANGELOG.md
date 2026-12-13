@@ -1,5 +1,11 @@
 # Compose EPUB 版本记录
 
+## 未发布
+
+- 阅读方式精简为左右覆盖和连续滚动。旧设置保留原阅读布局，其他分页效果统一迁移至左右覆盖。墨水屏模式保留高对比配色。
+- 覆盖翻页复用相邻纸面，按松手速度和剩余距离收尾。邻章优先按阅读方向预排。
+- 本次翻页接口变更需要宿主重新编译。移除旧模式枚举、模式参数和仿真触点参数，改用 `rememberEpubPageTurn(state)`、`startDrag()` 和 `dragBy(delta)`。连续滚动由 `EpubReaderOptions(continuousScroll = true)` 开启。
+
 ## 0.1.0 · 2026-12-13
 
 首个独立分发版本，提供 Android、桌面 JVM、iOS arm64 和 iOS 模拟器 arm64 的 Kotlin Multiplatform 产物及源码。

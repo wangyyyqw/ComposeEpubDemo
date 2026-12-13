@@ -198,8 +198,6 @@ data class ReaderLine internal constructor(
     val baseFontFamilies: List<String>? = null,
     /** 当前文字样式没有阴影、背景或装饰等超出字体度量的绘制效果。 */
     internal val continuationSafe: Boolean = false,
-    /** 横排行接续裁切使用不含行高 leading 的内容字形度量；未观测时安全回退整页。 */
-    internal val continuationBounds: Rect? = null,
     /** 分页器实际应用到本页首部的文字 trim；仅本页首行可能非零。 */
     internal val textTopTrim: Float = 0f,
     /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
@@ -270,7 +268,6 @@ data class ReaderVerticalRuby internal constructor(
 /** 翻页和试排只复制几何，真实 TLR 及来源保持共享。 */
 internal fun ReaderLine.translated(delta: Offset): ReaderLine = copy(
     rect = rect.translate(delta), baseline = baseline + delta.y, layoutOrigin = layoutOrigin + delta,
-    continuationBounds = continuationBounds?.translate(delta),
     verticalGlyphs = verticalGlyphs.map { it.translated(delta) },
     verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(delta) }) },
 ).withVerticalFragment(verticalFragment?.let { it.copy(clip = it.clip.translate(delta)) })

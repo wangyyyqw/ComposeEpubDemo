@@ -32,7 +32,7 @@
 | 脚注和尾注 | `session.links.footnote`、`dismissFootnote()` | 观察显示快照即可取得标签、纯文本、带字体样式的文字和图片。已验证图片有序更新、缺图回退、脚注与尾注切换、过期准备取消及重复关闭。 |
 | 弹窗资源 | 会话管理 | 新请求、重排、换页、跨章和关书都会清理旧状态。独立宿主验证退出、抛错和取消。桌面专项阻塞首图解码，验证替换脚注后撤回旧图片持有记录，迟到结果不覆盖新弹窗。 |
 | 页面组件 | [rememberEpubReaderState](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReaderState.kt)、`EpubReaderOptions`、`EpubReader(state)` | 组件与宿主用 `state.book` 共享目录和搜索。已验证切换字号、滚动模式后会话身份不变。 |
-| 高级翻页 | [rememberEpubPageTurn](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubPageTurnController.kt)、`EpubReader(controller)` | 按键、拖动与组件手势共享队列。桌面已验证七种模式切换、前后翻页、回弹和取消，禁用、连续滚动与移除组件后拒绝输入。 |
+| 高级翻页 | [rememberEpubPageTurn](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubPageTurnController.kt)、`EpubReader(controller)` | 按键、拖动与组件手势共享队列。桌面覆盖左右翻页、回弹、取消及连续滚动切换，禁用、连续滚动与移除组件后拒绝输入。 |
 
 ## 接入时需处理的情况
 
@@ -64,7 +64,7 @@
 | `EpubReaderStyle` | `book.layoutWithStyle` 和 `EpubTextStyle` | 自建界面传入字号、行高倍率、段距、字体列表和默认对齐。原 `layout` 保持签名。 |
 | `EpubScrollPage`、`EpubLayoutMode` | `book.scrolling.enabled`、`updates`、`EpubScrollSlice` | 自建界面负责回位确认、滚动暂存和提交。无需手动管理导航版本。 |
 | `rememberEpubSession` 和 `EpubReader(session)` | `rememberEpubReaderState`、`EpubReader(state, options = …)` | 用选项控制字号、行高、段距及滚动，组件负责测量及视口。无上下文类型的 `::EpubReader` 函数引用需指定目标重载。 |
-| `rememberReaderPageTurn`、`PageTurn` | `rememberEpubPageTurn(state, mode)`、`EpubPageTurnController` | 用 `next()`、`previous()` 发送方向，`dragBy` 传页宽比例。读取 `mode` 获取平台实际生效的模式。 |
+| `rememberReaderPageTurn`、`PageTurn` | `rememberEpubPageTurn(state)`、`EpubPageTurnController` | 用 `next()`、`previous()` 发送方向，`dragBy` 传页宽比例。默认左右覆盖，连续滚动由 `EpubReaderOptions(continuousScroll = true)` 开启。 |
 
 ### 日常校验
 

@@ -350,14 +350,13 @@ fun ControlledReader(
 }
 ```
 
-`state.book` 与组件共用会话，宿主用它访问目录和搜索。组件负责测量、排版和滚动位置，修改 `EpubReaderOptions` 即可切换模式和样式，不要同时手动排版或上报视口。组件沿用字号 12～32、行高倍率 1.2～3、段距 0～40 的范围。自建界面可以使用 `EpubTextStyle` 另外指定字体和对齐方式。
+`state.book` 与组件共用会话，宿主用它访问目录和搜索。组件负责测量、排版和滚动位置。默认使用左右覆盖翻页，传入 `EpubReaderOptions(continuousScroll = true)` 可切换至连续滚动。不要同时手动排版或上报视口。组件沿用字号 12～32、行高倍率 1.2～3、段距 0～40 的范围。自建界面可以使用 `EpubTextStyle` 另外指定字体和对齐方式。
 
 ### 用宿主按键或手势控制翻页
 
 ```kotlin
 import androidx.compose.runtime.Composable
 import dev.composeepub.compose.EpubPageTurnController
-import dev.composeepub.compose.EpubPageTurnMode
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.rememberEpubPageTurn
 import dev.composeepub.compose.rememberEpubReaderStateWithLocation
@@ -379,7 +378,7 @@ fun ReaderWithControls(
         showError(checkNotNull(result.exceptionOrNull()))
         return
     }
-    val turn = rememberEpubPageTurn(state, EpubPageTurnMode.SlideHorizontal)
+    val turn = rememberEpubPageTurn(state)
     EpubReader(turn)
     controls(turn)
 }
@@ -387,7 +386,7 @@ fun ReaderWithControls(
 
 将按钮或键盘事件绑定到 `turn.previous()` 和 `turn.next()`。返回值表示组件是否接收输入，最终页号以会话为准。控制器与正文手势共享动画和队列。仅使用 CFI 时也可将 `rememberEpubReaderState` 返回的状态传给 `rememberEpubPageTurn`。
 
-自定义拖动依次调用 `startDrag`、`dragBy`、`endDrag`。位移增量除以组件宽度，向左为负。传 `endDrag(false)` 回弹，`reset()` 立即取消动画与队列。可读取 `offset`、`waiting`、`error` 和实际生效的 `mode`。每个控制器只绑定一个阅读组件。组件禁用、进入连续滚动或离开组合后不接收翻页输入。
+自定义拖动时先调用 `startDrag()`，移动时调用 `dragBy(delta)`，松手时调用 `endDrag(commit)`。`delta` 为位移增量除以组件宽度，向左为负。传 `endDrag(false)` 回弹，`reset()` 立即取消动画与队列。可读取 `offset`、`waiting` 和 `error`。每个控制器只绑定一个阅读组件。组件禁用、进入连续滚动或离开组合后不接收翻页输入。
 
 ### 只读取书架信息
 

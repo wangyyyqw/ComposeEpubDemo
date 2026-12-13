@@ -1,9 +1,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.MonotonicFrameClock
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -19,7 +17,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -31,6 +28,7 @@ import dev.composeepub.demo.position.progressBookEntries
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +46,75 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PageTurnTest {
+    @Test
+    fun 快甩短拖可提交而反向松手撤销长拖且剩余距离越短耗时越少() {
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>甲</p>", "<p>乙</p>"), positions) { reader, turn, clock ->
+            await { reader.pageAt(PageTarget(1, 0)) != null }
+            clock.resume()
+            turn.startDrag()
+            turn.dragBy(-.12f)
+            turn.releaseDrag(true, -10f)
+            await { reader.currentChapterIndex == 1 && turn.offset == 0f }
+            val fastFrames = clock.frameCount
+            turn.startDrag()
+            turn.dragBy(.72f)
+            turn.releaseDrag(true, -2f)
+            await { turn.offset == 0f }
+            assertEquals(1, reader.currentChapterIndex)
+            assertEquals(2, positions.size)
+            val beforeTap = clock.frameCount
+            turn.navigate(-1)
+            await { reader.currentChapterIndex == 0 && turn.offset == 0f }
+            val tapFrames = clock.frameCount - beforeTap
+            assertTrue(fastFrames < tapFrames && tapFrames <= 11, "快甩 $fastFrames 帧，点按 $tapFrames 帧")
+            assertTrue(coverSettleMillis(.15f, 0f) < coverSettleMillis(.8f, 0f))
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun 跨章覆盖前后方向复用同一纸面且翻到一半时两页都可见() {
+        val bodies = listOf("red", "blue").map { "<div style='background:$it;height:280px'>文字</div>" }
+        withTurn(bodies, mutableListOf()) { reader, turn, clock ->
+            val size = IntSize(360, 480)
+            val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
+            try {
+                Surface.makeRasterN32Premul(360, 480).use { surface ->
+                    scene.setContent {
+                        ReaderPaper(reader, turn, Modifier.fillMaxSize(), ReaderPreferences(showDeviceStatus = false),
+                            ReaderPaperInteraction({}, enabled = true))
+                    }
+                    await {
+                        scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                        reader.currentPage?.viewportWidth == 340 && reader.pageAt(PageTarget(1, 0)) != null
+                    }
+                    clock.resume()
+                    for (direction in listOf(1, -1)) {
+                        turn.startDrag()
+                        turn.dragBy(-direction * .5f)
+                        assertEquals(1 - reader.currentChapterIndex, turn.target?.chapterIndex)
+                        // 首帧提交重排后的图层，下一帧应用拖动位移。
+                        repeat(2) {
+                            Snapshot.sendApplyNotifications()
+                            scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                            yield()
+                        }
+                        Bitmap().use { pixels ->
+                            check(pixels.allocPixels(surface.imageInfo))
+                            surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                            assertEquals(0xffff0000.toInt(), pixels.getColor(80, 200))
+                            assertEquals(0xff0000ff.toInt(), pixels.getColor(280, 200), "方向 $direction，位移 ${turn.offset}")
+                        }
+                        turn.endDrag(true)
+                        await { turn.offset == 0f }
+                        assertEquals(if (direction == 1) 1 else 0, reader.currentChapterIndex)
+                    }
+                }
+            } finally { scene.close() }
+        }
+    }
+
     @Test
     fun `覆盖动画期间四次前进和两次后退逐一提交相邻页`() {
         val positions = mutableListOf<String>()
@@ -84,17 +151,16 @@ class PageTurnTest {
     }
 
     @Test
-    fun `重置清空排队方向且3D动画期间不接受新翻页`() {
+    fun `重置清空排队方向且下一次只提交一页`() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
             await { reader.pageAt(PageTarget(0, 3)) != null }
             repeat(3) { assertTrue(turn.navigate(1)) }
             await { turn.offset < 0f }
             turn.reset()
-            turn.mode = PageTurnMode.Simulation3d
-            turn.updatePaperSize(Size(80f, 50f))
+            assertEquals(0f, turn.offset)
+            assertNull(turn.target)
             assertTrue(turn.navigate(1))
-            turn.navigate(-1)
             clock.resume()
             await { reader.currentChapterPageNumber == 2 && turn.offset == 0f }
             assertEquals(2, positions.size)
@@ -102,144 +168,31 @@ class PageTurnTest {
     }
 
     @Test
-    fun `接续模式向目标方向过渡并提交相邻页`() {
+    fun `覆盖拖动按方向切换相邻页且释放后才保存进度`() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
-            turn.mode = PageTurnMode.Continuation
-            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
-            val initial = assertNotNull(reader.currentCfi)
-
-            assertTrue(turn.navigate(1))
-            await { turn.offset < 0f }
-            clock.resume()
-            await { reader.currentCfi != initial && turn.offset == 0f }
-
-            assertEquals(2, positions.size)
-            assertEquals(reader.currentCfi, positions.last())
-        }
-    }
-
-    @Test
-    fun `3D模式将角点与中央抓点投影到右页缘圆柱网格`() {
-        val positions = mutableListOf<String>()
-        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, _ ->
-            turn.mode = PageTurnMode.Simulation3d
-            turn.updatePaperSize(Size(80f, 50f))
-            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
-
-            turn.startDrag(Offset(75f, 2f), Size(80f, 50f))
-            turn.dragBy(-0.4f, Offset(43f, 4f))
-            val corner = assertNotNull(turn.curl3dGeometry(Size(80f, 50f)))
-            assertEquals(Offset(80f, 0f), corner.grab)
-            assertEquals(Offset(43f, 4f), corner.touch)
-            assertTrue(corner.active)
-            assertTrue(corner.vertices.any { it.height > 0f })
-
-            turn.startDrag(Offset(40f, 25f), Size(80f, 50f))
-            turn.dragBy(-0.2f, Offset(25f, 45f))
-            val center = assertNotNull(turn.curl3dGeometry(Size(80f, 50f)))
-            assertEquals(Offset(80f, 25f), center.grab)
-            assertEquals(Offset(25f, 25f), center.touch)
-        }
-    }
-
-    @Test
-    fun `贝塞尔模式跟随真实触点并在释放后提交目标页`() {
-        val positions = mutableListOf<String>()
-        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
-            turn.mode = PageTurnMode.SimulationBessel
-            turn.updatePaperSize(Size(80f, 50f))
-            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
-            val initial = assertNotNull(reader.currentCfi)
-
-            turn.startDrag(Offset(75f, 2f), Size(80f, 50f))
-            turn.dragBy(-0.4f, Offset(43f, 4f))
-            val geometry = assertNotNull(turn.besselGeometry(Size(80f, 50f)))
-            assertEquals(43f, geometry.a.x)
-            assertTrue(geometry.top)
-            assertEquals(-0.4f, turn.offset)
-
-            turn.endDrag(commit = true)
-            clock.resume()
-            await { reader.currentCfi != initial && turn.offset == 0f }
-
-            assertEquals(2, positions.size)
-            assertNull(turn.besselGeometry(Size(80f, 50f)))
-        }
-    }
-
-    @Test
-    fun `无动画就绪点击和拖拽直接提交且拖动仍跟手`() {
-        val positions = mutableListOf<String>()
-        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
-            turn.noAnimationPageTurn = true
-            val initial = assertNotNull(reader.currentCfi)
-            await { reader.adjacent(1) != null }
-            val firstTarget = assertNotNull(reader.adjacent(1))
-            await { reader.pageAt(firstTarget) != null }
-            assertTrue(turn.navigate(1))
-            await { reader.currentCfi != initial }
-            assertEquals(firstTarget.pageIndex, reader.currentChapterPageNumber?.minus(1))
-            assertEquals(0f, turn.offset)
-
-            await { reader.adjacent(1) != null }
-            val next = assertNotNull(reader.adjacent(1))
-            await { reader.pageAt(next) != null }
-            val beforeDrag = reader.currentCfi
+            await { reader.pageAt(PageTarget(0, 2)) != null }
+            val first = assertNotNull(reader.currentCfi)
             turn.startDrag()
-            turn.dragBy(-0.4f)
-            assertEquals(-0.4f, turn.offset)
+            turn.dragBy(-0.6f)
+            assertEquals(-0.6f, turn.offset)
+            assertEquals(reader.adjacent(1), turn.target)
+            assertEquals(listOf(first), positions)
             turn.endDrag(commit = true)
-            await { reader.currentCfi != beforeDrag }
-            assertEquals(next.pageIndex, reader.currentChapterPageNumber?.minus(1))
-            assertEquals(0f, turn.offset)
-            assertEquals(3, positions.size)
-            assertEquals(0, clock.frameCount)
-        }
-    }
+            clock.resume()
+            await { reader.currentChapterPageNumber == 2 && turn.offset == 0f }
 
-    @OptIn(InternalComposeUiApi::class)
-    @Test
-    fun `Compose偏好重组更新PageTurn设置并直接提交翻页`() {
-        val positions = mutableListOf<String>()
-        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, _, clock ->
-            val noAnimation = mutableStateOf(false)
-            var turn: PageTurn? = null
-            var appliedPreference: Boolean? = null
-            val scene = CanvasLayersComposeScene(size = IntSize(640, 800), coroutineContext = coroutineContext)
-            try {
-                Surface.makeRasterN32Premul(640, 800).use { surface ->
-                    suspend fun renderPreference() = withTimeout(5_000) {
-                        do {
-                            scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
-                            yield()
-                        } while (appliedPreference != noAnimation.value || scene.hasInvalidations())
-                    }
-                    scene.setContent {
-                        turn = rememberReaderPageTurn(reader, noAnimation.value)
-                        SideEffect { appliedPreference = noAnimation.value }
-                    }
-                    renderPreference()
-                    val pageTurn = assertNotNull(turn)
-                    assertFalse(pageTurn.noAnimationPageTurn)
-
-                    noAnimation.value = true
-                    renderPreference()
-                    assertTrue(pageTurn.noAnimationPageTurn)
-
-                    val initial = assertNotNull(reader.currentCfi)
-                    await { reader.adjacent(1) != null }
-                    val target = assertNotNull(reader.adjacent(1))
-                    await { reader.pageAt(target) != null }
-                    assertTrue(pageTurn.navigate(1))
-                    await { reader.currentCfi != initial }
-                    assertEquals(0f, pageTurn.offset)
-                    assertEquals(2, positions.size)
-                    assertEquals(0, clock.frameCount)
-                }
-            } finally {
-                scene.close()
-            }
+            val second = assertNotNull(reader.currentCfi)
+            turn.startDrag()
+            turn.dragBy(-0.2f)
+            assertEquals(reader.adjacent(1), turn.target)
+            turn.dragBy(0.8f)
+            assertEquals(0.6f, turn.offset, .001f)
+            assertEquals(reader.adjacent(-1), turn.target)
+            assertEquals(listOf(first, second), positions)
+            turn.endDrag(commit = true)
+            await { reader.currentChapterPageNumber == 1 && turn.offset == 0f }
+            assertEquals(listOf(first, second, first), positions)
         }
     }
 
@@ -278,7 +231,7 @@ class PageTurnTest {
         val page = assertNotNull(reader.currentPageIndex)
         var time = 0L
         fun mouse(type: PointerEventType, x: Float) {
-            time += 32
+            time += 200
             scene.sendPointerEvent(type, Offset(x, 240f), timeMillis = time, type = PointerType.Mouse,
                 buttons = PointerButtons(if (type == PointerEventType.Release) 0 else 1))
         }
@@ -319,55 +272,11 @@ class PageTurnTest {
     }
 
     @Test
-    fun `无动画拖拽取消恢复位移且不提交`() {
-        val positions = mutableListOf<String>()
-        withTurn(listOf("<p>${"甲乙丙丁".repeat(100)}</p>"), positions) { reader, turn, clock ->
-            turn.noAnimationPageTurn = true
-            val initial = assertNotNull(reader.currentCfi)
-            val initialPositions = positions.toList()
-            await { reader.adjacent(1)?.let { reader.pageAt(it) != null } == true }
-
-            turn.startDrag()
-            turn.dragBy(-0.4f)
-            assertEquals(-0.4f, turn.offset)
-            turn.endDrag(commit = false)
-
-            assertEquals(0f, turn.offset)
-            assertEquals(initial, reader.currentCfi)
-            assertEquals(initialPositions, positions)
-            assertEquals(0, clock.frameCount)
-        }
-    }
-
-    @Test
-    fun `无动画等待未发布邻页时不改位移且就绪后直接提交`() = withPendingPageTurn { reader, turn, positions, gate, clock ->
-        try {
-            val initial = assertNotNull(reader.currentCfi)
-            assertNull(reader.pageAt(PageTarget(0, 1)))
-            turn.noAnimationPageTurn = true
-            assertTrue(turn.navigate(1))
-            assertTrue(turn.waiting)
-            assertEquals(0f, turn.offset)
-            assertEquals(listOf(initial), positions)
-
-            gate.countDown()
-            await { reader.currentChapterPageNumber == 2 && reader.currentCfi != initial }
-            assertEquals(0f, turn.offset)
-            assertFalse(turn.waiting)
-            assertEquals(2, positions.size)
-            assertEquals(0, clock.frameCount)
-        } finally {
-            gate.countDown()
-        }
-    }
-
-    @Test
-    fun `无动画目标分页失败不提交且不运行程序动画`() = withPendingPageTurn(failPage = true) { reader, turn, positions, gate, clock ->
+    fun `跨章目标分页失败时不移动纸面也不提交`() = withPendingPageTurn(failPage = true) { reader, turn, positions, gate, clock ->
         val initial = assertNotNull(reader.currentCfi)
         val initialPositions = positions.toList()
         val target = assertNotNull(reader.adjacent(1))
         assertNull(reader.pageAt(target))
-        turn.noAnimationPageTurn = true
         assertTrue(turn.navigate(1))
         assertTrue(turn.waiting)
         assertEquals(0f, turn.offset)
@@ -384,10 +293,9 @@ class PageTurnTest {
     }
 
     @Test
-    fun `无动画等待期间菜单导航使旧翻页失效`() = withPendingPageTurn { reader, turn, positions, gate, clock ->
+    fun `等待期间菜单导航使旧翻页失效`() = withPendingPageTurn { reader, turn, positions, gate, clock ->
         try {
             val initial = assertNotNull(reader.currentCfi)
-            turn.noAnimationPageTurn = true
             assertTrue(turn.navigate(1))
             assertTrue(turn.waiting)
             assertEquals(0f, turn.offset)

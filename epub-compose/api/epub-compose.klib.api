@@ -6,46 +6,6 @@
 // - Show declarations: true
 
 // Library unique name: <dev.composeepub:epub-compose>
-final enum class dev.composeepub.compose/EpubPageTurnMode : kotlin/Enum<dev.composeepub.compose/EpubPageTurnMode> { // dev.composeepub.compose/EpubPageTurnMode|null[0]
-    enum entry Continuation // dev.composeepub.compose/EpubPageTurnMode.Continuation|null[0]
-    enum entry Cover // dev.composeepub.compose/EpubPageTurnMode.Cover|null[0]
-    enum entry CoverStack // dev.composeepub.compose/EpubPageTurnMode.CoverStack|null[0]
-    enum entry None // dev.composeepub.compose/EpubPageTurnMode.None|null[0]
-    enum entry Simulation3d // dev.composeepub.compose/EpubPageTurnMode.Simulation3d|null[0]
-    enum entry SimulationBessel // dev.composeepub.compose/EpubPageTurnMode.SimulationBessel|null[0]
-    enum entry SlideHorizontal // dev.composeepub.compose/EpubPageTurnMode.SlideHorizontal|null[0]
-
-    final val entries // dev.composeepub.compose/EpubPageTurnMode.entries|#static{}entries[0]
-        final fun <get-entries>(): kotlin.enums/EnumEntries<dev.composeepub.compose/EpubPageTurnMode> // dev.composeepub.compose/EpubPageTurnMode.entries.<get-entries>|<get-entries>#static(){}[0]
-
-    final fun valueOf(kotlin/String): dev.composeepub.compose/EpubPageTurnMode // dev.composeepub.compose/EpubPageTurnMode.valueOf|valueOf#static(kotlin.String){}[0]
-    final fun values(): kotlin/Array<dev.composeepub.compose/EpubPageTurnMode> // dev.composeepub.compose/EpubPageTurnMode.values|values#static(){}[0]
-}
-
-final enum class dev.composeepub.demo.ui/PageTurnMode : kotlin/Enum<dev.composeepub.demo.ui/PageTurnMode> { // dev.composeepub.demo.ui/PageTurnMode|null[0]
-    enum entry Continuation // dev.composeepub.demo.ui/PageTurnMode.Continuation|null[0]
-    enum entry Cover // dev.composeepub.demo.ui/PageTurnMode.Cover|null[0]
-    enum entry CoverStack // dev.composeepub.demo.ui/PageTurnMode.CoverStack|null[0]
-    enum entry None // dev.composeepub.demo.ui/PageTurnMode.None|null[0]
-    enum entry Simulation3d // dev.composeepub.demo.ui/PageTurnMode.Simulation3d|null[0]
-    enum entry SimulationBessel // dev.composeepub.demo.ui/PageTurnMode.SimulationBessel|null[0]
-    enum entry SlideHorizontal // dev.composeepub.demo.ui/PageTurnMode.SlideHorizontal|null[0]
-
-    final val entries // dev.composeepub.demo.ui/PageTurnMode.entries|#static{}entries[0]
-        final fun <get-entries>(): kotlin.enums/EnumEntries<dev.composeepub.demo.ui/PageTurnMode> // dev.composeepub.demo.ui/PageTurnMode.entries.<get-entries>|<get-entries>#static(){}[0]
-    final val id // dev.composeepub.demo.ui/PageTurnMode.id|{}id[0]
-        final fun <get-id>(): kotlin/String // dev.composeepub.demo.ui/PageTurnMode.id.<get-id>|<get-id>(){}[0]
-    final val label // dev.composeepub.demo.ui/PageTurnMode.label|{}label[0]
-        final fun <get-label>(): kotlin/String // dev.composeepub.demo.ui/PageTurnMode.label.<get-label>|<get-label>(){}[0]
-
-    final fun valueOf(kotlin/String): dev.composeepub.demo.ui/PageTurnMode // dev.composeepub.demo.ui/PageTurnMode.valueOf|valueOf#static(kotlin.String){}[0]
-    final fun values(): kotlin/Array<dev.composeepub.demo.ui/PageTurnMode> // dev.composeepub.demo.ui/PageTurnMode.values|values#static(){}[0]
-
-    final object Companion { // dev.composeepub.demo.ui/PageTurnMode.Companion|null[0]
-        final fun fromId(kotlin/String): dev.composeepub.demo.ui/PageTurnMode? // dev.composeepub.demo.ui/PageTurnMode.Companion.fromId|fromId(kotlin.String){}[0]
-    }
-}
-
 final enum class dev.composeepub.demo.ui/ReaderColorMode : kotlin/Enum<dev.composeepub.demo.ui/ReaderColorMode> { // dev.composeepub.demo.ui/ReaderColorMode|null[0]
     enum entry Dark // dev.composeepub.demo.ui/ReaderColorMode.Dark|null[0]
     enum entry Light // dev.composeepub.demo.ui/ReaderColorMode.Light|null[0]
@@ -117,19 +77,17 @@ final class dev.composeepub.compose/EpubPageTurnController { // dev.composeepub.
         final fun <get-enabled>(): kotlin/Boolean // dev.composeepub.compose/EpubPageTurnController.enabled.<get-enabled>|<get-enabled>(){}[0]
     final val error // dev.composeepub.compose/EpubPageTurnController.error|{}error[0]
         final fun <get-error>(): kotlin/Boolean // dev.composeepub.compose/EpubPageTurnController.error.<get-error>|<get-error>(){}[0]
-    final val mode // dev.composeepub.compose/EpubPageTurnController.mode|{}mode[0]
-        final fun <get-mode>(): dev.composeepub.compose/EpubPageTurnMode // dev.composeepub.compose/EpubPageTurnController.mode.<get-mode>|<get-mode>(){}[0]
     final val offset // dev.composeepub.compose/EpubPageTurnController.offset|{}offset[0]
         final fun <get-offset>(): kotlin/Float // dev.composeepub.compose/EpubPageTurnController.offset.<get-offset>|<get-offset>(){}[0]
     final val waiting // dev.composeepub.compose/EpubPageTurnController.waiting|{}waiting[0]
         final fun <get-waiting>(): kotlin/Boolean // dev.composeepub.compose/EpubPageTurnController.waiting.<get-waiting>|<get-waiting>(){}[0]
 
-    final fun dragBy(kotlin/Float, androidx.compose.ui.geometry/Offset? = ...) // dev.composeepub.compose/EpubPageTurnController.dragBy|dragBy(kotlin.Float;androidx.compose.ui.geometry.Offset?){}[0]
+    final fun dragBy(kotlin/Float) // dev.composeepub.compose/EpubPageTurnController.dragBy|dragBy(kotlin.Float){}[0]
     final fun endDrag(kotlin/Boolean) // dev.composeepub.compose/EpubPageTurnController.endDrag|endDrag(kotlin.Boolean){}[0]
     final fun next(): kotlin/Boolean // dev.composeepub.compose/EpubPageTurnController.next|next(){}[0]
     final fun previous(): kotlin/Boolean // dev.composeepub.compose/EpubPageTurnController.previous|previous(){}[0]
     final fun reset() // dev.composeepub.compose/EpubPageTurnController.reset|reset(){}[0]
-    final fun startDrag(androidx.compose.ui.geometry/Offset? = ..., androidx.compose.ui.geometry/Size? = ...) // dev.composeepub.compose/EpubPageTurnController.startDrag|startDrag(androidx.compose.ui.geometry.Offset?;androidx.compose.ui.geometry.Size?){}[0]
+    final fun startDrag() // dev.composeepub.compose/EpubPageTurnController.startDrag|startDrag(){}[0]
 }
 
 final class dev.composeepub.compose/EpubReaderOptions { // dev.composeepub.compose/EpubReaderOptions|null[0]
@@ -153,10 +111,6 @@ final class dev.composeepub.compose/EpubReaderState { // dev.composeepub.compose
 final class dev.composeepub.demo.ui/PageTurn { // dev.composeepub.demo.ui/PageTurn|null[0]
     constructor <init>(dev.composeepub.demo.ui/ReaderSession, kotlinx.coroutines/CoroutineScope) // dev.composeepub.demo.ui/PageTurn.<init>|<init>(dev.composeepub.demo.ui.ReaderSession;kotlinx.coroutines.CoroutineScope){}[0]
 
-    final val besselMirrored // dev.composeepub.demo.ui/PageTurn.besselMirrored|{}besselMirrored[0]
-        final fun <get-besselMirrored>(): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.besselMirrored.<get-besselMirrored>|<get-besselMirrored>(){}[0]
-    final val curlMirrored // dev.composeepub.demo.ui/PageTurn.curlMirrored|{}curlMirrored[0]
-        final fun <get-curlMirrored>(): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.curlMirrored.<get-curlMirrored>|<get-curlMirrored>(){}[0]
     final val error // dev.composeepub.demo.ui/PageTurn.error|{}error[0]
         final fun <get-error>(): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.error.<get-error>|<get-error>(){}[0]
     final val offset // dev.composeepub.demo.ui/PageTurn.offset|{}offset[0]
@@ -166,19 +120,11 @@ final class dev.composeepub.demo.ui/PageTurn { // dev.composeepub.demo.ui/PageTu
     final val waiting // dev.composeepub.demo.ui/PageTurn.waiting|{}waiting[0]
         final fun <get-waiting>(): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.waiting.<get-waiting>|<get-waiting>(){}[0]
 
-    final var mode // dev.composeepub.demo.ui/PageTurn.mode|{}mode[0]
-        final fun <get-mode>(): dev.composeepub.demo.ui/PageTurnMode // dev.composeepub.demo.ui/PageTurn.mode.<get-mode>|<get-mode>(){}[0]
-        final fun <set-mode>(dev.composeepub.demo.ui/PageTurnMode) // dev.composeepub.demo.ui/PageTurn.mode.<set-mode>|<set-mode>(dev.composeepub.demo.ui.PageTurnMode){}[0]
-    final var noAnimationPageTurn // dev.composeepub.demo.ui/PageTurn.noAnimationPageTurn|{}noAnimationPageTurn[0]
-        final fun <get-noAnimationPageTurn>(): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.noAnimationPageTurn.<get-noAnimationPageTurn>|<get-noAnimationPageTurn>(){}[0]
-        final fun <set-noAnimationPageTurn>(kotlin/Boolean) // dev.composeepub.demo.ui/PageTurn.noAnimationPageTurn.<set-noAnimationPageTurn>|<set-noAnimationPageTurn>(kotlin.Boolean){}[0]
-
-    final fun dragBy(kotlin/Float, androidx.compose.ui.geometry/Offset? = ...) // dev.composeepub.demo.ui/PageTurn.dragBy|dragBy(kotlin.Float;androidx.compose.ui.geometry.Offset?){}[0]
+    final fun dragBy(kotlin/Float) // dev.composeepub.demo.ui/PageTurn.dragBy|dragBy(kotlin.Float){}[0]
     final fun endDrag(kotlin/Boolean) // dev.composeepub.demo.ui/PageTurn.endDrag|endDrag(kotlin.Boolean){}[0]
     final fun navigate(kotlin/Int): kotlin/Boolean // dev.composeepub.demo.ui/PageTurn.navigate|navigate(kotlin.Int){}[0]
     final fun reset() // dev.composeepub.demo.ui/PageTurn.reset|reset(){}[0]
-    final fun startDrag(androidx.compose.ui.geometry/Offset? = ..., androidx.compose.ui.geometry/Size? = ...) // dev.composeepub.demo.ui/PageTurn.startDrag|startDrag(androidx.compose.ui.geometry.Offset?;androidx.compose.ui.geometry.Size?){}[0]
-    final fun updatePaperSize(androidx.compose.ui.geometry/Size) // dev.composeepub.demo.ui/PageTurn.updatePaperSize|updatePaperSize(androidx.compose.ui.geometry.Size){}[0]
+    final fun startDrag() // dev.composeepub.demo.ui/PageTurn.startDrag|startDrag(){}[0]
 }
 
 final class dev.composeepub.demo.ui/ReaderAppearance { // dev.composeepub.demo.ui/ReaderAppearance|null[0]
@@ -296,14 +242,12 @@ final class dev.composeepub.demo.ui/ReaderCornerInfo { // dev.composeepub.demo.u
 }
 
 final class dev.composeepub.demo.ui/ReaderPreferences { // dev.composeepub.demo.ui/ReaderPreferences|null[0]
-    constructor <init>(kotlin/Float = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderContentMargins = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderAppearance = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderTapZones? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderCornerInfo = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/PageTurnMode = ..., dev.composeepub.demo.ui/ReadingLayoutMode = ..., kotlin/Boolean = ...) // dev.composeepub.demo.ui/ReaderPreferences.<init>|<init>(kotlin.Float;kotlin.Float;dev.composeepub.demo.ui.ReaderContentMargins;kotlin.Float;dev.composeepub.demo.ui.ReaderAppearance;kotlin.Boolean;dev.composeepub.demo.ui.ReaderTapZones?;kotlin.Boolean;kotlin.Boolean;dev.composeepub.demo.ui.ReaderCornerInfo;kotlin.Boolean;dev.composeepub.demo.ui.PageTurnMode;dev.composeepub.demo.ui.ReadingLayoutMode;kotlin.Boolean){}[0]
+    constructor <init>(kotlin/Float = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderContentMargins = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderAppearance = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderTapZones? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderCornerInfo = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReadingLayoutMode = ..., kotlin/Boolean = ...) // dev.composeepub.demo.ui/ReaderPreferences.<init>|<init>(kotlin.Float;kotlin.Float;dev.composeepub.demo.ui.ReaderContentMargins;kotlin.Float;dev.composeepub.demo.ui.ReaderAppearance;kotlin.Boolean;dev.composeepub.demo.ui.ReaderTapZones?;kotlin.Boolean;kotlin.Boolean;dev.composeepub.demo.ui.ReaderCornerInfo;kotlin.Boolean;dev.composeepub.demo.ui.ReadingLayoutMode;kotlin.Boolean){}[0]
 
     final val appearance // dev.composeepub.demo.ui/ReaderPreferences.appearance|{}appearance[0]
         final fun <get-appearance>(): dev.composeepub.demo.ui/ReaderAppearance // dev.composeepub.demo.ui/ReaderPreferences.appearance.<get-appearance>|<get-appearance>(){}[0]
     final val cornerInfo // dev.composeepub.demo.ui/ReaderPreferences.cornerInfo|{}cornerInfo[0]
         final fun <get-cornerInfo>(): dev.composeepub.demo.ui/ReaderCornerInfo // dev.composeepub.demo.ui/ReaderPreferences.cornerInfo.<get-cornerInfo>|<get-cornerInfo>(){}[0]
-    final val effectivePageTurnMode // dev.composeepub.demo.ui/ReaderPreferences.effectivePageTurnMode|{}effectivePageTurnMode[0]
-        final fun <get-effectivePageTurnMode>(): dev.composeepub.demo.ui/PageTurnMode // dev.composeepub.demo.ui/ReaderPreferences.effectivePageTurnMode.<get-effectivePageTurnMode>|<get-effectivePageTurnMode>(){}[0]
     final val fontSizePx // dev.composeepub.demo.ui/ReaderPreferences.fontSizePx|{}fontSizePx[0]
         final fun <get-fontSizePx>(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.fontSizePx.<get-fontSizePx>|<get-fontSizePx>(){}[0]
     final val fullScreenTapNext // dev.composeepub.demo.ui/ReaderPreferences.fullScreenTapNext|{}fullScreenTapNext[0]
@@ -318,10 +262,6 @@ final class dev.composeepub.demo.ui/ReaderPreferences { // dev.composeepub.demo.
         final fun <get-lineHeightMultiplier>(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.lineHeightMultiplier.<get-lineHeightMultiplier>|<get-lineHeightMultiplier>(){}[0]
     final val margins // dev.composeepub.demo.ui/ReaderPreferences.margins|{}margins[0]
         final fun <get-margins>(): dev.composeepub.demo.ui/ReaderContentMargins // dev.composeepub.demo.ui/ReaderPreferences.margins.<get-margins>|<get-margins>(){}[0]
-    final val noAnimationPageTurn // dev.composeepub.demo.ui/ReaderPreferences.noAnimationPageTurn|{}noAnimationPageTurn[0]
-        final fun <get-noAnimationPageTurn>(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.noAnimationPageTurn.<get-noAnimationPageTurn>|<get-noAnimationPageTurn>(){}[0]
-    final val pageTurnMode // dev.composeepub.demo.ui/ReaderPreferences.pageTurnMode|{}pageTurnMode[0]
-        final fun <get-pageTurnMode>(): dev.composeepub.demo.ui/PageTurnMode // dev.composeepub.demo.ui/ReaderPreferences.pageTurnMode.<get-pageTurnMode>|<get-pageTurnMode>(){}[0]
     final val paragraphSpacingPx // dev.composeepub.demo.ui/ReaderPreferences.paragraphSpacingPx|{}paragraphSpacingPx[0]
         final fun <get-paragraphSpacingPx>(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.paragraphSpacingPx.<get-paragraphSpacingPx>|<get-paragraphSpacingPx>(){}[0]
     final val readingLayoutMode // dev.composeepub.demo.ui/ReaderPreferences.readingLayoutMode|{}readingLayoutMode[0]
@@ -336,9 +276,8 @@ final class dev.composeepub.demo.ui/ReaderPreferences { // dev.composeepub.demo.
     final fun component1(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.component1|component1(){}[0]
     final fun component10(): dev.composeepub.demo.ui/ReaderCornerInfo // dev.composeepub.demo.ui/ReaderPreferences.component10|component10(){}[0]
     final fun component11(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.component11|component11(){}[0]
-    final fun component12(): dev.composeepub.demo.ui/PageTurnMode // dev.composeepub.demo.ui/ReaderPreferences.component12|component12(){}[0]
-    final fun component13(): dev.composeepub.demo.ui/ReadingLayoutMode // dev.composeepub.demo.ui/ReaderPreferences.component13|component13(){}[0]
-    final fun component14(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.component14|component14(){}[0]
+    final fun component12(): dev.composeepub.demo.ui/ReadingLayoutMode // dev.composeepub.demo.ui/ReaderPreferences.component12|component12(){}[0]
+    final fun component13(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.component13|component13(){}[0]
     final fun component2(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.component2|component2(){}[0]
     final fun component3(): dev.composeepub.demo.ui/ReaderContentMargins // dev.composeepub.demo.ui/ReaderPreferences.component3|component3(){}[0]
     final fun component4(): kotlin/Float // dev.composeepub.demo.ui/ReaderPreferences.component4|component4(){}[0]
@@ -347,7 +286,7 @@ final class dev.composeepub.demo.ui/ReaderPreferences { // dev.composeepub.demo.
     final fun component7(): dev.composeepub.demo.ui/ReaderTapZones? // dev.composeepub.demo.ui/ReaderPreferences.component7|component7(){}[0]
     final fun component8(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.component8|component8(){}[0]
     final fun component9(): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.component9|component9(){}[0]
-    final fun copy(kotlin/Float = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderContentMargins = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderAppearance = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderTapZones? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderCornerInfo = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/PageTurnMode = ..., dev.composeepub.demo.ui/ReadingLayoutMode = ..., kotlin/Boolean = ...): dev.composeepub.demo.ui/ReaderPreferences // dev.composeepub.demo.ui/ReaderPreferences.copy|copy(kotlin.Float;kotlin.Float;dev.composeepub.demo.ui.ReaderContentMargins;kotlin.Float;dev.composeepub.demo.ui.ReaderAppearance;kotlin.Boolean;dev.composeepub.demo.ui.ReaderTapZones?;kotlin.Boolean;kotlin.Boolean;dev.composeepub.demo.ui.ReaderCornerInfo;kotlin.Boolean;dev.composeepub.demo.ui.PageTurnMode;dev.composeepub.demo.ui.ReadingLayoutMode;kotlin.Boolean){}[0]
+    final fun copy(kotlin/Float = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderContentMargins = ..., kotlin/Float = ..., dev.composeepub.demo.ui/ReaderAppearance = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderTapZones? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReaderCornerInfo = ..., kotlin/Boolean = ..., dev.composeepub.demo.ui/ReadingLayoutMode = ..., kotlin/Boolean = ...): dev.composeepub.demo.ui/ReaderPreferences // dev.composeepub.demo.ui/ReaderPreferences.copy|copy(kotlin.Float;kotlin.Float;dev.composeepub.demo.ui.ReaderContentMargins;kotlin.Float;dev.composeepub.demo.ui.ReaderAppearance;kotlin.Boolean;dev.composeepub.demo.ui.ReaderTapZones?;kotlin.Boolean;kotlin.Boolean;dev.composeepub.demo.ui.ReaderCornerInfo;kotlin.Boolean;dev.composeepub.demo.ui.ReadingLayoutMode;kotlin.Boolean){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.demo.ui/ReaderPreferences.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // dev.composeepub.demo.ui/ReaderPreferences.hashCode|hashCode(){}[0]
     final fun resetAllSettings(): dev.composeepub.demo.ui/ReaderPreferences // dev.composeepub.demo.ui/ReaderPreferences.resetAllSettings|resetAllSettings(){}[0]
@@ -462,11 +401,11 @@ final fun dev.composeepub.compose/EpubReader(dev.composeepub.engine/EpubEngine, 
 final fun dev.composeepub.compose/dev_composeepub_compose_EpubPageTurnController$stableprop_getter(): kotlin/Int // dev.composeepub.compose/dev_composeepub_compose_EpubPageTurnController$stableprop_getter|dev_composeepub_compose_EpubPageTurnController$stableprop_getter(){}[0]
 final fun dev.composeepub.compose/dev_composeepub_compose_EpubReaderOptions$stableprop_getter(): kotlin/Int // dev.composeepub.compose/dev_composeepub_compose_EpubReaderOptions$stableprop_getter|dev_composeepub_compose_EpubReaderOptions$stableprop_getter(){}[0]
 final fun dev.composeepub.compose/dev_composeepub_compose_EpubReaderState$stableprop_getter(): kotlin/Int // dev.composeepub.compose/dev_composeepub_compose_EpubReaderState$stableprop_getter|dev_composeepub_compose_EpubReaderState$stableprop_getter(){}[0]
-final fun dev.composeepub.compose/rememberEpubPageTurn(dev.composeepub.compose/EpubReaderState, dev.composeepub.compose/EpubPageTurnMode?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): dev.composeepub.compose/EpubPageTurnController // dev.composeepub.compose/rememberEpubPageTurn|rememberEpubPageTurn(dev.composeepub.compose.EpubReaderState;dev.composeepub.compose.EpubPageTurnMode?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
+final fun dev.composeepub.compose/rememberEpubPageTurn(dev.composeepub.compose/EpubReaderState, androidx.compose.runtime/Composer?, kotlin/Int): dev.composeepub.compose/EpubPageTurnController // dev.composeepub.compose/rememberEpubPageTurn|rememberEpubPageTurn(dev.composeepub.compose.EpubReaderState;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun dev.composeepub.compose/rememberEpubReaderState(dev.composeepub.engine/EpubEngine, dev.composeepub.engine/EpubReadingRequest, kotlin/Function1<kotlin/String, kotlin/Unit>?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): kotlin/Result<dev.composeepub.compose/EpubReaderState>? // dev.composeepub.compose/rememberEpubReaderState|rememberEpubReaderState(dev.composeepub.engine.EpubEngine;dev.composeepub.engine.EpubReadingRequest;kotlin.Function1<kotlin.String,kotlin.Unit>?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
 final fun dev.composeepub.compose/rememberEpubReaderStateWithLocation(dev.composeepub.engine/EpubEngine, dev.composeepub.engine/EpubResumeRequest, kotlin/Function1<dev.composeepub.engine/EpubLocation, kotlin/Unit>?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): kotlin/Result<dev.composeepub.compose/EpubReaderState>? // dev.composeepub.compose/rememberEpubReaderStateWithLocation|rememberEpubReaderStateWithLocation(dev.composeepub.engine.EpubEngine;dev.composeepub.engine.EpubResumeRequest;kotlin.Function1<dev.composeepub.engine.EpubLocation,kotlin.Unit>?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
 final fun dev.composeepub.compose/rememberEpubSession(dev.composeepub.engine/EpubEngine, okio/Path, dev.composeepub.demo.position/ReaderPosition?, kotlin/String?, kotlin/Function1<dev.composeepub.demo.position/ReaderPosition, kotlin/Unit>?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): kotlin/Result<dev.composeepub.demo.ui/ReaderSession>? // dev.composeepub.compose/rememberEpubSession|rememberEpubSession(dev.composeepub.engine.EpubEngine;okio.Path;dev.composeepub.demo.position.ReaderPosition?;kotlin.String?;kotlin.Function1<dev.composeepub.demo.position.ReaderPosition,kotlin.Unit>?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
-final fun dev.composeepub.compose/rememberReaderPageTurn(dev.composeepub.demo.ui/ReaderSession, dev.composeepub.demo.ui/PageTurnMode, androidx.compose.runtime/Composer?, kotlin/Int): dev.composeepub.demo.ui/PageTurn // dev.composeepub.compose/rememberReaderPageTurn|rememberReaderPageTurn(dev.composeepub.demo.ui.ReaderSession;dev.composeepub.demo.ui.PageTurnMode;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+final fun dev.composeepub.compose/rememberReaderPageTurn(dev.composeepub.demo.ui/ReaderSession, androidx.compose.runtime/Composer?, kotlin/Int): dev.composeepub.demo.ui/PageTurn // dev.composeepub.compose/rememberReaderPageTurn|rememberReaderPageTurn(dev.composeepub.demo.ui.ReaderSession;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun dev.composeepub.demo.ui/ReaderNotice(kotlin/String, androidx.compose.ui/Modifier?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int) // dev.composeepub.demo.ui/ReaderNotice|ReaderNotice(kotlin.String;androidx.compose.ui.Modifier?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
 final fun dev.composeepub.demo.ui/ReaderSystemBars(kotlin/Boolean, kotlin/Boolean, androidx.compose.runtime/Composer?, kotlin/Int) // dev.composeepub.demo.ui/ReaderSystemBars|ReaderSystemBars(kotlin.Boolean;kotlin.Boolean;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun dev.composeepub.demo.ui/dev_composeepub_demo_ui_PageTurn$stableprop_getter(): kotlin/Int // dev.composeepub.demo.ui/dev_composeepub_demo_ui_PageTurn$stableprop_getter|dev_composeepub_demo_ui_PageTurn$stableprop_getter(){}[0]
@@ -479,6 +418,5 @@ final fun dev.composeepub.demo.ui/dev_composeepub_demo_ui_ReaderMenuIcons$stable
 final fun dev.composeepub.demo.ui/dev_composeepub_demo_ui_ReaderPreferences$stableprop_getter(): kotlin/Int // dev.composeepub.demo.ui/dev_composeepub_demo_ui_ReaderPreferences$stableprop_getter|dev_composeepub_demo_ui_ReaderPreferences$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.ui/dev_composeepub_demo_ui_ReaderTapZones$stableprop_getter(): kotlin/Int // dev.composeepub.demo.ui/dev_composeepub_demo_ui_ReaderTapZones$stableprop_getter|dev_composeepub_demo_ui_ReaderTapZones$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.ui/newReaderThemeId(): kotlin/String // dev.composeepub.demo.ui/newReaderThemeId|newReaderThemeId(){}[0]
-final fun dev.composeepub.demo.ui/pageTurnMeshAvailable(): kotlin/Boolean // dev.composeepub.demo.ui/pageTurnMeshAvailable|pageTurnMeshAvailable(){}[0]
 final fun dev.composeepub.demo.ui/readerProgressLabel(kotlin/Double?): kotlin/String? // dev.composeepub.demo.ui/readerProgressLabel|readerProgressLabel(kotlin.Double?){}[0]
 final fun dev.composeepub.demo.ui/readerStableInsets(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.foundation.layout/WindowInsets // dev.composeepub.demo.ui/readerStableInsets|readerStableInsets(androidx.compose.runtime.Composer?;kotlin.Int){}[0]

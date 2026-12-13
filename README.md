@@ -5,7 +5,7 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 | 模块 | 用途 |
 | --- | --- |
 | [epub-engine](epub-engine) | 解析 EPUB、处理 CSS 和字体、分页、绘制页面、搜索、命中测试、导航与原文位置恢复。排版后端使用 Compose UI。 |
-| [epub-compose](epub-compose) | 可选阅读组件。提供分页、连续滚动、翻页动画和脚注交互，传递依赖引擎。 |
+| [epub-compose](epub-compose) | 可选阅读组件。提供左右覆盖翻页、连续滚动和脚注交互，传递依赖引擎。 |
 | [composeApp](composeApp) | 示例宿主。管理文件导入、书架、偏好、菜单、书签和进度存储。 |
 
 ## 安装 0.1.0
@@ -98,7 +98,7 @@ kotlin {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
+第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
 针对解压包，在上述两条测试命令中追加 `-PepubSdk=/解压目录的绝对路径`。此时只从该目录的 `repository/` 解析 `dev.composeepub` 的正式版本。
 
@@ -110,7 +110,7 @@ kotlin {
 
 ## 运行阅读器 Demo
 
-示例应用支持书架导入、左右拖动和点击翻页。桌面端支持方向键、Page Up、Page Down 和 Esc。
+示例应用支持书架导入。阅读布局可选左右覆盖和连续滚动，左右覆盖支持拖动和点击翻页。桌面端支持方向键、Page Up、Page Down 和 Esc。
 
 使用 JDK 17 和 Gradle Wrapper。Android 构建还需要 Android SDK 36，并在 `ANDROID_HOME` 或 `local.properties` 中配置 SDK 路径。先尝试 `--offline`。若命令报告缓存缺少依赖，移除 `--offline` 补齐缓存后重试。
 

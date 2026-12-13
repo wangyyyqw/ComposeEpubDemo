@@ -32,7 +32,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** 用真实字体加载闸门固定首批只有一页；测试可直接注入未修复的生产基线。 */
+/** 用真实字体加载闸门固定首批只有一页。 */
 class PageTurnPendingPagesTest {
     @Test
     fun `未发布邻页时保留一次前进且重复请求只提交一页`() = withPendingTurn { f ->
@@ -42,12 +42,12 @@ class PageTurnPendingPagesTest {
         assertTrue(f.turn.waiting, "已接受的前进必须立即进入等待，不能静默丢失")
         assertNull(f.turn.target, "未发布的页不能伪造成目标")
         assertTrue(f.turn.navigate(1))
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         assertTrue(f.turn.waiting)
         assertTrue(f.turn.navigate(1))
         assertEquals(listOf(initial), f.positions)
-        f.clock.resume()
-        awaitPendingCondition { f.turn.offset == -0.28f }
+        f.finishFrames()
+        assertEquals(0f, f.turn.offset)
         assertTrue(f.turn.waiting)
         assertNull(f.reader.adjacent(1))
         assertTrue(f.turn.navigate(1))
@@ -64,14 +64,16 @@ class PageTurnPendingPagesTest {
     }
 
     @Test
-    fun `堆叠覆盖等待目标页时保持当前纸面不动`() = withPendingTurn { f ->
+    fun `拖动释放后等待邻页时保留原页且重复点击只提交一次`() = withPendingTurn { f ->
         f.start()
-        f.turn.mode = PageTurnMode.CoverStack
         val origin = assertNotNull(f.reader.currentPage)
         val initial = assertNotNull(f.reader.currentCfi)
 
+        f.turn.startDrag()
+        f.turn.dragBy(-0.65f)
+        f.turn.endDrag(commit = true)
+        assertTrue(f.turn.waiting)
         assertTrue(f.turn.navigate(1))
-        awaitPendingCondition { f.turn.waiting }
         assertSame(origin, f.reader.currentPage)
         assertEquals(0f, f.turn.offset)
         assertNull(f.reader.pageAt(PageTarget(0, 1)))
@@ -89,11 +91,11 @@ class PageTurnPendingPagesTest {
     }
 
     @Test
-    fun `相同视口改变样式立即隐藏等待位移且旧请求不迟到`() =
+    fun `相同视口改变样式立即取消等待且旧请求不迟到`() =
         assertReflowDiscardsPending(IntSize(100, 40), CssReaderStyle(fontSize = 24f))
 
     @Test
-    fun `改变视口立即隐藏等待位移且旧请求不迟到`() =
+    fun `改变视口立即取消等待且旧请求不迟到`() =
         assertReflowDiscardsPending(IntSize(140, 60))
 
     @Test
@@ -103,7 +105,7 @@ class PageTurnPendingPagesTest {
         val positions = f.positions.toList()
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         assertTrue(f.turn.navigate(-1))
         assertFalse(f.turn.waiting)
 
@@ -122,7 +124,7 @@ class PageTurnPendingPagesTest {
         val initial = assertNotNull(f.reader.currentCfi)
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         f.reader.jumpToChapter(1)
         assertEquals(0f, f.turn.offset)
         assertNull(f.turn.target)
@@ -144,13 +146,13 @@ class PageTurnPendingPagesTest {
     }
 
     @Test
-    fun `关书取消作用域立即隐藏旧位移且不迟到保存位置`() = withPendingTurn { f ->
+    fun `关书取消作用域立即结束等待且不迟到保存位置`() = withPendingTurn { f ->
         f.start()
         val positions = f.positions.toList()
         val visible = assertNotNull(f.reader.currentPage)
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         f.job.cancel()
         assertSame(visible, f.reader.currentPage, "已交付页保留只读，旧翻页交互仍须立即失效")
         assertEquals(0f, f.turn.offset)
@@ -196,7 +198,7 @@ class PageTurnPendingPagesTest {
         val positions = f.positions.toList()
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         f.gate.fail = true
         f.gate.release.countDown()
         awaitPendingCondition { f.reader.currentChapterFailed }
@@ -213,7 +215,7 @@ class PageTurnPendingPagesTest {
         val initial = assertNotNull(f.reader.currentCfi)
         assertTrue(f.turn.navigate(1))
         assertTrue(f.turn.waiting)
-        awaitPendingCondition { f.turn.offset < 0f }
+        assertEquals(0f, f.turn.offset)
         f.reader.setViewport(viewport, f.measurer, style)
         assertEquals(0f, f.turn.offset)
         assertNull(f.turn.target)
@@ -284,7 +286,7 @@ private class PendingTurnFixture(book: EpubBook, scope: CoroutineScope, val cloc
     val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
     val reader = ReaderSession(book, { error("纯文字不解图") }, fonts, lazyOf(resolver), scope,
         onPositionChanged = { positions += it })
-    val turn = PageTurn(reader, scope).apply { mode = PageTurnMode.SlideHorizontal }
+    val turn = PageTurn(reader, scope)
 
     suspend fun start() {
         reader.setViewport(IntSize(100, 40), measurer)
@@ -308,7 +310,7 @@ private class PendingTurnFixture(book: EpubBook, scope: CoroutineScope, val cloc
     }
 }
 
-/** 只放行首两帧以停住非零位移，恢复后按真实单调帧时钟推进。 */
+/** 先放行两帧，恢复后按固定帧间隔推进。 */
 private class PendingTurnFrameClock : MonotonicFrameClock {
     private var time = 0L
     private var frame = 0

@@ -9,9 +9,9 @@ enum class ReaderCornerContent(val label: String, val xmlValue: String) {
     Progress("全书进度", "progress"),
 }
 
-/** 阅读内容的布局方式，与页面切换动画独立持久化。 */
+/** 保留分页和滚动的持久化标识，旧分页设置统一使用左右覆盖。 */
 enum class ReadingLayoutMode(val id: String, val label: String) {
-    Paged("paged", "分页"),
+    Paged("paged", "左右覆盖"),
     ContinuousScroll("scroll", "连续滚动");
 
     companion object {

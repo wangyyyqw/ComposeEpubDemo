@@ -7,7 +7,6 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.compose.EpubPageTurnController
-import dev.composeepub.compose.EpubPageTurnMode
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.EpubReaderOptions
 import dev.composeepub.compose.EpubReaderState
@@ -132,13 +131,13 @@ class ReaderTest {
                 val request = EpubResumeRequest(file, saved.value, "v1")
                 val state = rememberEpubReaderStateWithLocation(engine, request) { saved.value = it }?.getOrThrow()
                 if (state != null) {
-                    controller = rememberEpubPageTurn(state, EpubPageTurnMode.None)
+                    controller = rememberEpubPageTurn(state)
                     if (shown.value) EpubReader(assertNotNull(controller))
                 }
             }
             scene.renderUntil(surface) { saved.value?.pageHint?.pageIndex == 0 }
             val turn = assertNotNull(controller)
-            check(turn.mode == EpubPageTurnMode.None && turn.next())
+            check(turn.next())
             scene.renderUntil(surface) { saved.value?.pageHint?.pageIndex == 1 }
             check(turn === controller && saved.value?.pageHint?.contentRevision == "v1")
             check(turn.previous())
@@ -161,7 +160,7 @@ class ReaderTest {
             scene.setContent {
                 state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
                 state?.let {
-                    controller = rememberEpubPageTurn(it, EpubPageTurnMode.SlideHorizontal)
+                    controller = rememberEpubPageTurn(it)
                     EpubReader(assertNotNull(controller))
                 }
             }
@@ -188,7 +187,7 @@ class ReaderTest {
             scene.setContent {
                 state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
                 state?.let {
-                    controller = rememberEpubPageTurn(it, EpubPageTurnMode.SlideHorizontal)
+                    controller = rememberEpubPageTurn(it)
                     val options = EpubReaderOptions(continuousScroll = scrolling.value)
                     EpubReader(assertNotNull(controller), options = options, enabled = enabled.value)
                 }
@@ -217,25 +216,34 @@ class ReaderTest {
     }
 
     @Test
-    fun 桌面切换七种翻页模式时撤回旧控制器() = withFixture { file, cache ->
+    fun 覆盖拖动期间切换连续滚动会取消位移且切回后可继续翻页() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
             val engine = desktopEpubEngine(cache)
-            val mode = mutableStateOf(EpubPageTurnMode.None)
+            val scrolling = mutableStateOf(false)
             var controller: EpubPageTurnController? = null
+            var state: EpubReaderState? = null
             scene.setContent {
-                val state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
+                state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
                 state?.let {
-                    controller = rememberEpubPageTurn(it, mode.value)
-                    EpubReader(assertNotNull(controller))
+                    controller = rememberEpubPageTurn(it)
+                    EpubReader(assertNotNull(controller), options = EpubReaderOptions(continuousScroll = scrolling.value))
                 }
             }
-            scene.renderUntil(surface) { controller?.enabled == true }
-            for (effect in EpubPageTurnMode.entries) {
-                val old = assertNotNull(controller)
-                mode.value = effect
-                scene.renderUntil(surface) { controller?.mode == effect && controller?.enabled == true }
-                check(!old.next() && !old.enabled)
-            }
+            scene.renderUntil(surface) { state?.book?.pageIndex == 0 }
+            // 首页可读时第二页可能仍在排版，先确认能往返，再检查完整拖动位移。
+            val book = assertNotNull(state).book
+            check(book.turnPage(true) && book.turnPage(false))
+            val turn = assertNotNull(controller)
+            turn.startDrag()
+            turn.dragBy(-0.5f)
+            check(turn.offset == -0.5f)
+            scrolling.value = true
+            scene.renderUntil(surface) { state?.book?.scrolling?.enabled == true }
+            check(!turn.enabled && !turn.next())
+            scrolling.value = false
+            scene.renderUntil(surface) { turn.enabled && state?.book?.pageIndex == 0 }
+            check(turn.offset == 0f && turn.next())
+            scene.renderUntil(surface) { state?.book?.pageIndex == 1 }
         }
     }
 

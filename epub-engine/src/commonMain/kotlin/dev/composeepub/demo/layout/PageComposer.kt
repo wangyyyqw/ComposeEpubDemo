@@ -27,8 +27,6 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
 
-private const val CONTINUATION_EDGE_GUARD = 1f
-
 internal class PageBand(
     val color: Color?,
     val gradient: ReaderBackgroundGradient?,
@@ -497,14 +495,6 @@ internal class PageComposer(
             textTopTrim = topTrim,
             textBottomTrim = box.trimBottom,
             paintGroupId = groupId, paintOrder = order,
-            continuationBounds = if (line.continuationSafe && box.contentAscent > 0f && box.contentDescent >= 0f) {
-                Rect(
-                    rect.left,
-                    baseline - box.contentAscent - CONTINUATION_EDGE_GUARD,
-                    rect.right,
-                    baseline + box.contentDescent + CONTINUATION_EDGE_GUARD,
-                )
-            } else null,
         )
         for (ruby in measured.rubies) draft.rubies += ReaderRuby(
             ruby.layout, ruby.origin + delta, ruby.baseStart, ruby.baseEnd, draft.lines.lastIndex, ruby.style,

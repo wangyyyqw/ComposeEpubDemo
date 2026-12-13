@@ -24,7 +24,6 @@ class ReaderPreferencesTest {
     fun `未保存时使用参考图默认值且不创建文件`() = withDirectory { directory ->
         val snapshot = ReaderPreferencesStore(directory / "new").load()
         assertEquals(ReaderPreferences(20f, 1.6f, ReaderContentMargins(10f, 8f, 10f, 8f)), snapshot.preferences)
-        assertEquals(PageTurnMode.Cover, snapshot.preferences.pageTurnMode)
         assertEquals(ReadingLayoutMode.Paged, snapshot.preferences.readingLayoutMode)
         assertEquals(ReaderTapZones.Defaults, snapshot.preferences.tapZones)
         assertNull(snapshot.error)
@@ -172,20 +171,19 @@ class ReaderPreferencesTest {
     }
 
     @Test
-    fun `阅读布局模式往返且独立于翻页模式`() = withDirectory { directory ->
+    fun `只提供左右覆盖和连续滚动并独立保存墨水屏配色`() = withDirectory { directory ->
         val path = directory / "reader-preferences.xml"
         val store = ReaderPreferencesStore(directory)
+        assertEquals(listOf("左右覆盖", "连续滚动"), ReadingLayoutMode.entries.map { it.label })
         assertEquals(listOf("paged", "scroll"), ReadingLayoutMode.entries.map { it.id })
-        for (pageTurnMode in PageTurnMode.entries) {
-            for (layoutMode in ReadingLayoutMode.entries) {
-                val selected = ReaderPreferences(pageTurnMode = pageTurnMode, readingLayoutMode = layoutMode)
-                store.save(selected)
-                val restored = ReaderPreferencesStore(directory).load().preferences
-                assertEquals(selected, restored)
-                assertEquals(pageTurnMode, restored.pageTurnMode)
-                assertEquals(layoutMode, restored.readingLayoutMode)
-                assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("reading-layout-mode=\"${layoutMode.id}\""))
-            }
+        for (layout in ReadingLayoutMode.entries) {
+            val selected = ReaderPreferences(readingLayoutMode = layout, inkMode = true)
+            store.save(selected)
+            assertEquals(ReaderPreferencesSnapshot(selected), ReaderPreferencesStore(directory).load())
+            val xml = FileSystem.SYSTEM.read(path) { readUtf8() }
+            assertTrue(xml.contains("reading-layout-mode=\"${layout.id}\""))
+            assertFalse(xml.contains("page-turn-mode"))
+            assertFalse(xml.contains("no-animation-page-turn"))
         }
     }
 
@@ -261,56 +259,39 @@ class ReaderPreferencesTest {
     }
 
     @Test
-    fun `无动画翻页兼容旧v1并保存后重建仍开启`() = withDirectory { directory ->
+    fun `旧版翻页属性只读兼容且下次保存时移除`() = withDirectory { directory ->
         val path = directory / "reader-preferences.xml"
-        val legacy = preferencesXml()
-        FileSystem.SYSTEM.write(path) { writeUtf8(legacy) }
-        val previous = ReaderPreferencesStore(directory).load()
-        assertNull(previous.error)
-        assertEquals(PageTurnMode.SlideHorizontal, previous.preferences.pageTurnMode)
-        assertFalse(previous.preferences.noAnimationPageTurn)
-        assertEquals(legacy, FileSystem.SYSTEM.read(path) { readUtf8() })
-
-        val selected = previous.preferences.copy(pageTurnMode = PageTurnMode.None)
-        val store = ReaderPreferencesStore(directory)
-        store.save(selected)
-        val snapshot = ReaderPreferencesSnapshot(selected)
-        assertEquals(snapshot, store.load())
-        assertEquals(snapshot, ReaderPreferencesStore(directory).load())
-        assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("no-animation-page-turn=\"true\""))
-        assertTrue(FileSystem.SYSTEM.read(path) { readUtf8() }.contains("page-turn-mode=\"none\""))
-    }
-
-    @Test
-    fun `旧v1无模式按旧布尔值迁移且新模式稳定往返`() = withDirectory { directory ->
-        val path = directory / "reader-preferences.xml"
-        for ((legacyValue, expected) in listOf("true" to PageTurnMode.None, "false" to PageTurnMode.SlideHorizontal)) {
-            val legacy = preferencesXml().replace("/>", " no-animation-page-turn=\"$legacyValue\"/>")
-            FileSystem.SYSTEM.write(path) { writeUtf8(legacy) }
-            val old = ReaderPreferencesStore(directory).load()
-            assertNull(old.error)
-            assertEquals(expected, old.preferences.pageTurnMode)
-            assertEquals(legacy, FileSystem.SYSTEM.read(path) { readUtf8() })
-        }
-
-        assertEquals(
-            listOf("cover", "coverStack", "simulationBessel", "simulation3d", "continuation", "slideHorizontal", "none"),
-            PageTurnMode.entries.map { it.id },
-        )
-        for (mode in PageTurnMode.entries) {
-            val selected = ReaderPreferences(pageTurnMode = mode)
-            assertEquals(mode, selected.effectivePageTurnMode)
+        val attributes = listOf("cover", "coverStack", "simulationBessel", "simulation3d", "continuation", "slideHorizontal", "none")
+            .map { "page-turn-mode=\"$it\" no-animation-page-turn=\"${it == "none"}\"" } +
+            listOf("no-animation-page-turn=\"false\"", "no-animation-page-turn=\"true\"")
+        for (legacy in attributes) {
+            val xml = preferencesXml().replace("/>", " $legacy ink-mode=\"true\"/>")
+            FileSystem.SYSTEM.write(path) { writeUtf8(xml) }
             val store = ReaderPreferencesStore(directory)
-            store.save(selected)
-            assertEquals(ReaderPreferencesSnapshot(selected), ReaderPreferencesStore(directory).load())
-            val xml = FileSystem.SYSTEM.read(path) { readUtf8() }
-            assertTrue(xml.contains("page-turn-mode=\"${mode.id}\""))
-            assertTrue(xml.contains("no-animation-page-turn=\"${mode == PageTurnMode.None}\""))
+            val snapshot = store.load()
+            assertNull(snapshot.error)
+            assertEquals(ReadingLayoutMode.Paged, snapshot.preferences.readingLayoutMode)
+            assertTrue(snapshot.preferences.inkMode)
+            assertEquals(xml, FileSystem.SYSTEM.read(path) { readUtf8() })
+            store.save(snapshot.preferences)
+            val saved = FileSystem.SYSTEM.read(path) { readUtf8() }
+            assertFalse(saved.contains("page-turn-mode"))
+            assertFalse(saved.contains("no-animation-page-turn"))
+            assertEquals(snapshot, ReaderPreferencesStore(directory).load())
         }
     }
 
     @Test
-    fun `非法翻页模式保留原文件且墨水屏有效模式不覆盖保存选择`() = withDirectory { directory ->
+    fun `旧版翻页效果不覆盖已保存的连续滚动`() = withDirectory { directory ->
+        val xml = preferencesXml().replace("/>", " page-turn-mode=\"none\" reading-layout-mode=\"scroll\"/>")
+        FileSystem.SYSTEM.write(directory / "reader-preferences.xml") { writeUtf8(xml) }
+        val snapshot = ReaderPreferencesStore(directory).load()
+        assertNull(snapshot.error)
+        assertEquals(ReadingLayoutMode.ContinuousScroll, snapshot.preferences.readingLayoutMode)
+    }
+
+    @Test
+    fun `非法旧版翻页属性保留原文件`() = withDirectory { directory ->
         val path = directory / "reader-preferences.xml"
         val invalid = preferencesXml().replace("/>", " page-turn-mode=\"unknown\"/>")
         FileSystem.SYSTEM.write(path) { writeUtf8(invalid) }
@@ -318,14 +299,6 @@ class ReaderPreferencesTest {
         assertEquals(ReaderPreferences(), snapshot.preferences)
         assertNotNull(snapshot.error)
         assertEquals(invalid, FileSystem.SYSTEM.read(path) { readUtf8() })
-
-        val selected = ReaderPreferences(pageTurnMode = PageTurnMode.Cover, inkMode = true)
-        assertEquals(PageTurnMode.None, selected.effectivePageTurnMode)
-        val store = ReaderPreferencesStore(directory)
-        store.save(selected)
-        val restored = ReaderPreferencesStore(directory).load().preferences
-        assertEquals(PageTurnMode.Cover, restored.pageTurnMode)
-        assertEquals(PageTurnMode.None, restored.effectivePageTurnMode)
     }
 
     @Test
@@ -451,7 +424,7 @@ class ReaderPreferencesTest {
     }
 
     @Test
-    fun `无动画翻页非法布尔值保留原文件并返回默认`() = withDirectory { directory ->
+    fun `旧版翻页布尔值非法时保留原文件并返回默认`() = withDirectory { directory ->
         val xml = preferencesXml().replace("/>", " no-animation-page-turn=\"yes\"/>")
         val path = directory / "reader-preferences.xml"
         FileSystem.SYSTEM.write(path) { writeUtf8(xml) }

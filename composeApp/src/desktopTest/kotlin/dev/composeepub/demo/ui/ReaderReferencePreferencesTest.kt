@@ -36,7 +36,7 @@ class ReaderReferencePreferencesTest {
                 ReaderCornerContent.Hidden,
             ),
             showDeviceStatus = false,
-            pageTurnMode = PageTurnMode.None,
+            readingLayoutMode = ReadingLayoutMode.ContinuousScroll,
             inkMode = true,
         )
         val defaults = ReaderPreferences(appearance = ReaderAppearance(customThemes = listOf(day, night)))
@@ -61,7 +61,7 @@ class ReaderReferencePreferencesTest {
             assertEquals("black", defaults.appearance.nightThemeId)
             assertEquals(listOf(day, night), defaults.appearance.customThemes)
             assertFalse(defaults.inkMode)
-            assertEquals(PageTurnMode.Cover, defaults.pageTurnMode)
+            assertEquals(ReadingLayoutMode.Paged, defaults.readingLayoutMode)
         } finally { FileSystem.SYSTEM.deleteRecursively(directory) }
     }
 

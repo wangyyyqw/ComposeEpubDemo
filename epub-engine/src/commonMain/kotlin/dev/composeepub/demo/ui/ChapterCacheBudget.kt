@@ -27,7 +27,7 @@ internal data class ChapterPayloadEstimate(
     val bitmapBytes: Map<ReaderBitmapIdentity, Long> = emptyMap(),
 )
 
-/** 当前章及最近显式目标不拒绝；邻章按距离、章序确定准入顺序，不引入 LRU。 */
+/** 当前章及最近显式目标不拒绝；等距邻章优先阅读方向，再按章序准入。 */
 internal class ChapterCacheBudget(val maxBytes: Long = 64L * 1024 * 1024) {
     init { require(maxBytes >= 0) { "章节预算不能为负数" } }
 
@@ -42,9 +42,10 @@ internal class ChapterCacheBudget(val maxBytes: Long = 64L * 1024 * 1024) {
         return ChapterCacheUsage(privateBytes + bitmaps.values.sum() + fonts.values.sum(), maxBytes, chapters.keys.toSet(), skipped)
     }
 
-    fun retained(chapters: Map<Int, ChapterPayloadEstimate>, fixed: Set<Int>, current: Int): Set<Int> {
+    fun retained(chapters: Map<Int, ChapterPayloadEstimate>, fixed: Set<Int>, current: Int, preferred: Int? = null): Set<Int> {
         val admitted = chapters.filterKeys { it in fixed }.toMutableMap()
-        for (index in (chapters.keys - fixed).sortedWith(compareBy<Int> { abs(it - current) }.thenBy { it })) {
+        val order = compareBy<Int> { abs(it - current) }.thenBy { it != preferred }.thenBy { it }
+        for (index in (chapters.keys - fixed).sortedWith(order)) {
             val candidate = admitted + (index to chapters.getValue(index))
             if (!usage(candidate).overBudget) admitted[index] = chapters.getValue(index)
         }

@@ -34,7 +34,7 @@ class PageTurnSessionLifecycleTest {
             val positions = mutableListOf<String>()
             val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + readerJob),
                 onPositionChanged = { positions += it })
-            val turn = PageTurn(reader, CoroutineScope(coroutineContext + turnJob)).apply { mode = PageTurnMode.SlideHorizontal }
+            val turn = PageTurn(reader, CoroutineScope(coroutineContext + turnJob))
             try {
                 reader.setViewport(IntSize(200, 100), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
                 withTimeout(5_000) {

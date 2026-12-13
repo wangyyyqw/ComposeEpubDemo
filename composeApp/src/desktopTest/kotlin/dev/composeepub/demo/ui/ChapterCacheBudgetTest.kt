@@ -34,6 +34,8 @@ class ChapterCacheBudgetTest {
         val budget = ChapterCacheBudget(100)
         val chapters = (0..3).associateWith { ChapterPayloadEstimate(40) }
         assertEquals(setOf(1, 0), budget.retained(chapters, setOf(1), 1))
+        assertEquals(setOf(1, 2), budget.retained(chapters, setOf(1), 1, preferred = 2))
+        assertEquals(setOf(1, 0), budget.retained(chapters, setOf(1), 1, preferred = 0))
         val expensive = chapters + (2 to ChapterPayloadEstimate(70))
         val fixed = setOf(1, 2)
         val retained = budget.retained(expensive, fixed, 1)

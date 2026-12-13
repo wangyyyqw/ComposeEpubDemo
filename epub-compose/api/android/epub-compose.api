@@ -1,42 +1,26 @@
 public final class dev/composeepub/compose/EpubPageTurnController {
 	public static final field $stable I
-	public final fun dragBy-MZcJ67o (FLandroidx/compose/ui/geometry/Offset;)V
-	public static synthetic fun dragBy-MZcJ67o$default (Ldev/composeepub/compose/EpubPageTurnController;FLandroidx/compose/ui/geometry/Offset;ILjava/lang/Object;)V
+	public final fun dragBy (F)V
 	public final fun endDrag (Z)V
 	public final fun getEnabled ()Z
 	public final fun getError ()Z
-	public final fun getMode ()Ldev/composeepub/compose/EpubPageTurnMode;
 	public final fun getOffset ()F
 	public final fun getWaiting ()Z
 	public final fun next ()Z
 	public final fun previous ()Z
 	public final fun reset ()V
-	public final fun startDrag-PY32E2E (Landroidx/compose/ui/geometry/Offset;Landroidx/compose/ui/geometry/Size;)V
-	public static synthetic fun startDrag-PY32E2E$default (Ldev/composeepub/compose/EpubPageTurnController;Landroidx/compose/ui/geometry/Offset;Landroidx/compose/ui/geometry/Size;ILjava/lang/Object;)V
+	public final fun startDrag ()V
 }
 
 public final class dev/composeepub/compose/EpubPageTurnControllerKt {
 	public static final fun EpubReader (Ldev/composeepub/compose/EpubPageTurnController;Landroidx/compose/ui/Modifier;Ldev/composeepub/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberEpubPageTurn (Ldev/composeepub/compose/EpubReaderState;Ldev/composeepub/compose/EpubPageTurnMode;Landroidx/compose/runtime/Composer;II)Ldev/composeepub/compose/EpubPageTurnController;
-}
-
-public final class dev/composeepub/compose/EpubPageTurnMode : java/lang/Enum {
-	public static final field Continuation Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field Cover Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field CoverStack Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field None Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field Simulation3d Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field SimulationBessel Ldev/composeepub/compose/EpubPageTurnMode;
-	public static final field SlideHorizontal Ldev/composeepub/compose/EpubPageTurnMode;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/compose/EpubPageTurnMode;
-	public static fun values ()[Ldev/composeepub/compose/EpubPageTurnMode;
+	public static final fun rememberEpubPageTurn (Ldev/composeepub/compose/EpubReaderState;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/compose/EpubPageTurnController;
 }
 
 public final class dev/composeepub/compose/EpubReaderKt {
 	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/foundation/layout/WindowInsets;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
 	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/ui/PageTurnMode;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
+	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
 }
 
 public final class dev/composeepub/compose/EpubReaderOptions {
@@ -78,48 +62,15 @@ public final class dev/composeepub/demo/ui/ComposableSingletons$ReaderFootnotePo
 public final class dev/composeepub/demo/ui/PageTurn {
 	public static final field $stable I
 	public fun <init> (Ldev/composeepub/demo/ui/ReaderSession;Lkotlinx/coroutines/CoroutineScope;)V
-	public final fun dragBy-MZcJ67o (FLandroidx/compose/ui/geometry/Offset;)V
-	public static synthetic fun dragBy-MZcJ67o$default (Ldev/composeepub/demo/ui/PageTurn;FLandroidx/compose/ui/geometry/Offset;ILjava/lang/Object;)V
+	public final fun dragBy (F)V
 	public final fun endDrag (Z)V
-	public final fun getBesselMirrored ()Z
-	public final fun getCurlMirrored ()Z
 	public final fun getError ()Z
-	public final fun getMode ()Ldev/composeepub/demo/ui/PageTurnMode;
-	public final fun getNoAnimationPageTurn ()Z
 	public final fun getOffset ()F
 	public final fun getTarget ()Ldev/composeepub/demo/ui/PageTarget;
 	public final fun getWaiting ()Z
 	public final fun navigate (I)Z
 	public final fun reset ()V
-	public final fun setMode (Ldev/composeepub/demo/ui/PageTurnMode;)V
-	public final fun setNoAnimationPageTurn (Z)V
-	public final fun startDrag-PY32E2E (Landroidx/compose/ui/geometry/Offset;Landroidx/compose/ui/geometry/Size;)V
-	public static synthetic fun startDrag-PY32E2E$default (Ldev/composeepub/demo/ui/PageTurn;Landroidx/compose/ui/geometry/Offset;Landroidx/compose/ui/geometry/Size;ILjava/lang/Object;)V
-	public final fun updatePaperSize-uvyYCjk (J)V
-}
-
-public final class dev/composeepub/demo/ui/PageTurnMesh_androidKt {
-	public static final fun pageTurnMeshAvailable ()Z
-}
-
-public final class dev/composeepub/demo/ui/PageTurnMode : java/lang/Enum {
-	public static final field Companion Ldev/composeepub/demo/ui/PageTurnMode$Companion;
-	public static final field Continuation Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field Cover Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field CoverStack Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field None Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field Simulation3d Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field SimulationBessel Ldev/composeepub/demo/ui/PageTurnMode;
-	public static final field SlideHorizontal Ldev/composeepub/demo/ui/PageTurnMode;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getId ()Ljava/lang/String;
-	public final fun getLabel ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/demo/ui/PageTurnMode;
-	public static fun values ()[Ldev/composeepub/demo/ui/PageTurnMode;
-}
-
-public final class dev/composeepub/demo/ui/PageTurnMode$Companion {
-	public final fun fromId (Ljava/lang/String;)Ldev/composeepub/demo/ui/PageTurnMode;
+	public final fun startDrag ()V
 }
 
 public final class dev/composeepub/demo/ui/ReaderAppearance {
@@ -296,14 +247,13 @@ public final class dev/composeepub/demo/ui/ReaderPreferences {
 	public static final field Companion Ldev/composeepub/demo/ui/ReaderPreferences$Companion;
 	public static final field DefaultParagraphSpacing F
 	public fun <init> ()V
-	public fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/PageTurnMode;Ldev/composeepub/demo/ui/ReadingLayoutMode;Z)V
-	public synthetic fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/PageTurnMode;Ldev/composeepub/demo/ui/ReadingLayoutMode;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;Z)V
+	public synthetic fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()F
 	public final fun component10 ()Ldev/composeepub/demo/ui/ReaderCornerInfo;
 	public final fun component11 ()Z
-	public final fun component12 ()Ldev/composeepub/demo/ui/PageTurnMode;
-	public final fun component13 ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
-	public final fun component14 ()Z
+	public final fun component12 ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
+	public final fun component13 ()Z
 	public final fun component2 ()F
 	public final fun component3 ()Ldev/composeepub/demo/ui/ReaderContentMargins;
 	public final fun component4 ()F
@@ -312,20 +262,17 @@ public final class dev/composeepub/demo/ui/ReaderPreferences {
 	public final fun component7 ()Ldev/composeepub/demo/ui/ReaderTapZones;
 	public final fun component8 ()Z
 	public final fun component9 ()Z
-	public final fun copy (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/PageTurnMode;Ldev/composeepub/demo/ui/ReadingLayoutMode;Z)Ldev/composeepub/demo/ui/ReaderPreferences;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderPreferences;FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/PageTurnMode;Ldev/composeepub/demo/ui/ReadingLayoutMode;ZILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderPreferences;
+	public final fun copy (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;Z)Ldev/composeepub/demo/ui/ReaderPreferences;
+	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderPreferences;FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;ZILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderPreferences;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAppearance ()Ldev/composeepub/demo/ui/ReaderAppearance;
 	public final fun getCornerInfo ()Ldev/composeepub/demo/ui/ReaderCornerInfo;
-	public final fun getEffectivePageTurnMode ()Ldev/composeepub/demo/ui/PageTurnMode;
 	public final fun getFontSizePx ()F
 	public final fun getFullScreenTapNext ()Z
 	public final fun getInkMode ()Z
 	public final fun getKeepScreenOn ()Z
 	public final fun getLineHeightMultiplier ()F
 	public final fun getMargins ()Ldev/composeepub/demo/ui/ReaderContentMargins;
-	public final fun getNoAnimationPageTurn ()Z
-	public final fun getPageTurnMode ()Ldev/composeepub/demo/ui/PageTurnMode;
 	public final fun getParagraphSpacingPx ()F
 	public final fun getReadingLayoutMode ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
 	public final fun getShowDeviceStatus ()Z

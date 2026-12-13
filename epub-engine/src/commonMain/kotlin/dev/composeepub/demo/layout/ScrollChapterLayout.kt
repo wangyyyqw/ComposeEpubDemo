@@ -204,7 +204,6 @@ private fun ReaderLine.translatedForScroll(
         rect = if (bottomRestore > 0f) rect.copy(bottom = rect.bottom + bottomRestore) else rect,
         baseline = baseline + shift.y,
         layoutOrigin = layoutOrigin + shift,
-        continuationBounds = continuationBounds?.translate(shift),
         verticalGlyphs = verticalGlyphs.map { it.translated(shift) },
         verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(shift) }) },
     ).withVerticalFragment(verticalFragment?.let { it.copy(clip = it.clip.translate(shift)) })

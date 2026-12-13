@@ -314,6 +314,72 @@ class ReaderSessionTest {
     }
 
     @Test
+    fun `从中间章恢复先交付下一章再预排前章且反向翻页重排后次序反转`() {
+        val firstNeighbor = AtomicInteger(-1)
+        val center = AtomicInteger(2)
+        withSession(
+            (0..3).map { "<p>章节$it</p><img src='marker$it.png'/>" },
+            "img { display: block; width: 8px; height: 8px; }",
+            initialCfi = "epubcfi(/6/6[chapter2]!/4/2/1:0)",
+            decodeImage = { bytes ->
+                val index = bytes.single().toInt()
+                if (index != center.get()) firstNeighbor.compareAndSet(-1, index)
+                null
+            },
+        ) { reader, _, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            awaitPage(reader, PageTarget(1, null))
+            assertNotNull(reader.pageAt(PageTarget(3, 0)))
+            assertEquals(3, firstNeighbor.get())
+            assertTrue(reader.turnPage(false))
+            awaitPage(reader, PageTarget(0, null))
+
+            center.set(1)
+            firstNeighbor.set(-1)
+            reader.setViewport(IntSize(210, 80), measurer)
+            awaitPage(reader, PageTarget(2, null))
+            assertNotNull(reader.pageAt(PageTarget(0, 0)))
+            assertEquals(0, firstNeighbor.get())
+        }
+    }
+
+    @Test
+    fun `显式后退取消尚未交付的正向预排且只提交上一章末页`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val reachedTail = AtomicBoolean()
+        withSession(
+            listOf("<p>前章首页</p><p style='page-break-before:always'>前章末页</p>",
+                "<p>当前章</p>", "<img src='marker2.png'/><p>下一章</p><img src='marker1.png'/>"),
+            initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
+            decodeImage = {
+                if (it.single().toInt() == 2) {
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                } else reachedTail.set(true)
+                null
+            },
+        ) { reader, _, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                withTimeout(5_000) { started.await() }
+                val origin = awaitPage(reader)
+                val target = assertNotNull(reader.adjacent(-1))
+                assertEquals(PageTarget(0, null), target)
+                reader.prepareTarget(target)
+                release.countDown()
+                val last = awaitPage(reader, target)
+                assertSame(origin, reader.currentPage)
+                assertFalse(reachedTail.get(), "取消后不能继续解码反方向的章尾图片")
+                assertTrue(last.sourceText.contains("前章末页"))
+                reader.commit(target)
+                assertSame(last, reader.currentPage)
+                assertNull(reader.pageAt(PageTarget(2, 0)))
+            } finally { release.countDown() }
+        }
+    }
+
+    @Test
     fun `跨章翻页只保留当前前后章且返回淘汰章节会重新加载`() {
         val loads = AtomicIntegerArray(6)
         withSession(

@@ -188,6 +188,7 @@ class ReaderSession internal constructor(
     private var anchorInitialized = false
     private var positionReady by mutableStateOf(false)
     private var explicitChapter: Int? = null
+    private var readingDirection = 1
     private var navigation: NavigationRequest? = null
     private var pendingSearchHighlight: SearchHighlightRequest? = null
     private var activeSearchHighlight: SearchHighlightRequest? = null
@@ -774,6 +775,7 @@ class ReaderSession internal constructor(
         if (changedChapter || this.pageIndex != pageIndex) links.dismissFootnote()
         val changedCfi = anchorCfi != cfi
         val previousPosition = confirmedPosition
+        if (changedChapter) readingDirection = chapterIndex.compareTo(this.chapterIndex)
         this.chapterIndex = chapterIndex
         this.pageIndex = pageIndex
         anchorCfi = cfi
@@ -957,6 +959,7 @@ class ReaderSession internal constructor(
         advanceNavigation()
         scrollRestore = null
         chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
+        readingDirection = 1
         pageIndex = 0
         pendingCfi = cfi
         pendingPageHint = null
@@ -1001,6 +1004,7 @@ class ReaderSession internal constructor(
             return
         }
         val state = chapters[request.chapterIndex]
+        if (state !is ChapterPages.Ready || !state.complete) yieldPrefetchTo(request.chapterIndex)
         if (state is ChapterPages.Ready && !state.failed) finishNavigation(request.chapterIndex, state)
         else {
             if (state.hasFailed() || state == ChapterPages.BudgetSkipped) {
@@ -1066,14 +1070,33 @@ class ReaderSession internal constructor(
         if (navigation != null) return
         if (target.chapterIndex !in (chapterIndex - 1)..(chapterIndex + 1)) return
         if (target.chapterIndex !in book.chapters.indices) return
-        explicitChapter = target.chapterIndex
-        if (failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped) {
+        val requested = target.chapterIndex.takeUnless { it == chapterIndex }
+        val retry = failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped
+        if (!retry && explicitChapter == requested && target.chapterIndex in chapters) return
+        explicitChapter = requested
+        if (requested != null && pageAt(target) == null) yieldPrefetchTo(requested)
+        if (retry) {
             jobs.remove(target.chapterIndex)?.cancel()
             chapters = chapters - target.chapterIndex
             scrollLayouts.remove(target.chapterIndex)
         }
         applyBudget()
         prepareChapter(target.chapterIndex)
+        if (requested == null) preloadNeighbors()
+    }
+
+    /** 显式目标仍在等待时，让相反方向未完成的预排在下一个取消点释放 worker。 */
+    private fun yieldPrefetchTo(target: Int) {
+        if (readingLayoutMode != ReadingLayoutMode.Paged) return
+        for (index in nearbyChapterIndices()) {
+            if (index == chapterIndex || index == target) continue
+            val state = chapters[index]
+            if (state == ChapterPages.Loading || state is ChapterPages.Ready && !state.complete && !state.failed) {
+                jobs.remove(index)?.cancel()
+                chapters = chapters - index
+                scrollLayouts.remove(index)
+            }
+        }
     }
 
     fun commit(target: PageTarget) {
@@ -1085,6 +1108,8 @@ class ReaderSession internal constructor(
         links.dismissFootnote()
         clearSearchHighlight()
         val changedChapter = chapterIndex != target.chapterIndex
+        val direction = if (changedChapter) target.chapterIndex.compareTo(chapterIndex) else nextPage.compareTo(pageIndex)
+        if (direction != 0) readingDirection = direction
         chapterIndex = target.chapterIndex
         pageIndex = nextPage
         confirmedScroll = null
@@ -1094,7 +1119,7 @@ class ReaderSession internal constructor(
         anchorInitialized = true
         positionReady = true
         updateProgress(ready)
-        retainNearbyChapters(retrySkipped = changedChapter)
+        if (changedChapter) retainNearbyChapters(retrySkipped = true)
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
@@ -1198,6 +1223,7 @@ class ReaderSession internal constructor(
     }
 
     private fun acceptPages(index: Int, result: ChapterPages) {
+        val firstBatch = chapters[index] == ChapterPages.Loading
         val notifyPosition = publish(index, result)
         applyBudget()
         if (navigation?.chapterIndex == index) finishNavigation(index, result)
@@ -1207,7 +1233,7 @@ class ReaderSession internal constructor(
         if (index == chapterIndex && result is ChapterPages.Ready) {
             activeSearchHighlight?.let { publishSearchHighlight(it, startTimer = false) }
         }
-        if (index == chapterIndex && result is ChapterPages.Ready) retainNearbyChapters()
+        if (firstBatch) preloadNeighbors()
         if (index == chapterIndex && result is ChapterPages.Ready && positionReady && navigation == null) {
             confirmPosition(notifyLegacy = notifyPosition)
         }
@@ -1258,10 +1284,22 @@ class ReaderSession internal constructor(
         val retained = nearby.toSet() + listOfNotNull(navigation?.chapterIndex)
         jobs.keys.filter { it !in retained }.forEach { jobs.remove(it)?.cancel() }
         chapters = chapters.filter { (index, state) -> index in retained && (!retrySkipped || state != ChapterPages.BudgetSkipped) }
-        if (explicitChapter !in nearby) explicitChapter = null
+        if (explicitChapter == chapterIndex || explicitChapter !in nearby) explicitChapter = null
         applyBudget()
-        nearby.forEach(::prepareChapter)
+        preloadNeighbors()
         scrollLayouts.keys.filter { it !in retained }.forEach(scrollLayouts::remove)
+    }
+
+    /** 首选邻章交付首批稳定页、失败或被预算拒绝后，再启动另一侧，避免抢占串行分页。 */
+    private fun preloadNeighbors() {
+        if (navigation != null || chapters[chapterIndex] !is ChapterPages.Ready) return
+        val direction = explicitChapter?.compareTo(chapterIndex) ?: readingDirection
+        val preferred = chapterIndex + direction
+        prepareChapter(preferred)
+        val state = chapters[preferred]
+        if (state == ChapterPages.Loading) return
+        if (explicitChapter != null && readingLayoutMode == ReadingLayoutMode.Paged && state is ChapterPages.Ready) return
+        prepareChapter(chapterIndex - direction)
     }
 
     private fun fixedChapters(): Set<Int> = setOfNotNull(chapterIndex, explicitChapter, navigation?.chapterIndex)
@@ -1285,6 +1323,7 @@ class ReaderSession internal constructor(
             if (result.complete) failNavigation(request)
             return
         }
+        readingDirection = 1
         chapterIndex = index
         pageIndex = page
         confirmedScroll = null
@@ -1365,11 +1404,13 @@ class ReaderSession internal constructor(
 
     private fun applyBudget() {
         val estimates = readyEstimates()
-        val retained = cacheBudget.retained(estimates, fixedChapters(), chapterIndex)
+        val fixed = fixedChapters()
+        val retained = cacheBudget.retained(estimates, fixed, chapterIndex, chapterIndex + readingDirection)
         val rejected = (estimates.keys - retained).toMutableSet()
         if (cacheBudget.usage(estimates.filterKeys { it in retained }).overBudget) {
-            rejected += chapters.filter { (index, state) -> state == ChapterPages.Loading && index !in fixedChapters() }.keys
+            rejected += chapters.filter { (index, state) -> state == ChapterPages.Loading && index !in fixed }.keys
         }
+        if (rejected.isEmpty()) return
         for (index in rejected) jobs.remove(index)?.cancel()
         chapters = chapters.mapValues { (index, state) -> if (index in rejected) ChapterPages.BudgetSkipped else state }
         scrollLayouts.keys.filter { chapters[it] !is ChapterPages.Ready }.forEach(scrollLayouts::remove)

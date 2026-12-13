@@ -2057,7 +2057,7 @@ public final class dev/composeepub/demo/layout/ReaderInlineBox {
 
 public final class dev/composeepub/demo/layout/ReaderLine {
 	public static final field $stable I
-	public synthetic fun <init> (IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZLandroidx/compose/ui/geometry/Rect;FFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZFFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component10 ()I
 	public final fun component11 ()I
@@ -2075,8 +2075,8 @@ public final class dev/composeepub/demo/layout/ReaderLine {
 	public final fun component7 ()Z
 	public final fun component8 ()Ljava/lang/String;
 	public final fun component9 ()Ljava/lang/String;
-	public final fun copy-l-9V7L4 (IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZLandroidx/compose/ui/geometry/Rect;FFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;)Ldev/composeepub/demo/layout/ReaderLine;
-	public static synthetic fun copy-l-9V7L4$default (Ldev/composeepub/demo/layout/ReaderLine;IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZLandroidx/compose/ui/geometry/Rect;FFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;ILjava/lang/Object;)Ldev/composeepub/demo/layout/ReaderLine;
+	public final fun copy-WmEmpQQ (IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZFFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;)Ldev/composeepub/demo/layout/ReaderLine;
+	public static synthetic fun copy-WmEmpQQ$default (Ldev/composeepub/demo/layout/ReaderLine;IILandroidx/compose/ui/geometry/Rect;FLjava/util/List;Ljava/util/List;ZLjava/lang/String;Ljava/lang/String;IILandroidx/compose/ui/text/TextLayoutResult;JLdev/composeepub/demo/css/CssWritingMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;ILjava/util/List;ZFFLdev/composeepub/demo/layout/ReaderListMarker;Ldev/composeepub/demo/layout/ReaderLineTail;ZLandroidx/compose/ui/text/AnnotatedString;ILdev/composeepub/demo/layout/LineSpacing;ILjava/lang/Object;)Ldev/composeepub/demo/layout/ReaderLine;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBaseFontFamilies ()Ljava/util/List;
 	public final fun getBaseline ()F
@@ -2677,42 +2677,6 @@ public final class dev/composeepub/demo/ui/PageTarget {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getChapterIndex ()I
 	public final fun getPageIndex ()Ljava/lang/Integer;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/composeepub/demo/ui/PageTurnContinuationGeometry {
-	public static final field $stable I
-	public static final field Companion Ldev/composeepub/demo/ui/PageTurnContinuationGeometry$Companion;
-	public fun <init> (Landroidx/compose/ui/geometry/Rect;Ljava/util/List;Z)V
-	public final fun component1 ()Landroidx/compose/ui/geometry/Rect;
-	public final fun component2 ()Ljava/util/List;
-	public final fun component3 ()Z
-	public final fun copy (Landroidx/compose/ui/geometry/Rect;Ljava/util/List;Z)Ldev/composeepub/demo/ui/PageTurnContinuationGeometry;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/PageTurnContinuationGeometry;Landroidx/compose/ui/geometry/Rect;Ljava/util/List;ZILjava/lang/Object;)Ldev/composeepub/demo/ui/PageTurnContinuationGeometry;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBody ()Landroidx/compose/ui/geometry/Rect;
-	public final fun getParts ()Ljava/util/List;
-	public final fun getVertical ()Z
-	public fun hashCode ()I
-	public final fun progressFor (Ldev/composeepub/demo/ui/PageTurnContinuationPart;FZF)F
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/composeepub/demo/ui/PageTurnContinuationGeometry$Companion {
-	public final fun resolve-Ok71vkk (Ldev/composeepub/demo/layout/ReaderPage;JJF)Ldev/composeepub/demo/ui/PageTurnContinuationGeometry;
-}
-
-public final class dev/composeepub/demo/ui/PageTurnContinuationPart {
-	public static final field $stable I
-	public fun <init> (Landroidx/compose/ui/geometry/Rect;Landroidx/compose/ui/geometry/Rect;)V
-	public final fun component1 ()Landroidx/compose/ui/geometry/Rect;
-	public final fun component2 ()Landroidx/compose/ui/geometry/Rect;
-	public final fun copy (Landroidx/compose/ui/geometry/Rect;Landroidx/compose/ui/geometry/Rect;)Ldev/composeepub/demo/ui/PageTurnContinuationPart;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/PageTurnContinuationPart;Landroidx/compose/ui/geometry/Rect;Landroidx/compose/ui/geometry/Rect;ILjava/lang/Object;)Ldev/composeepub/demo/ui/PageTurnContinuationPart;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBounds ()Landroidx/compose/ui/geometry/Rect;
-	public final fun getClip ()Landroidx/compose/ui/geometry/Rect;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

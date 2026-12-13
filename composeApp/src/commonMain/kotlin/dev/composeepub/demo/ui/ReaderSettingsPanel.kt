@@ -99,9 +99,8 @@ private fun ReaderControlSettings(draft: ReaderPreferences, change: (ReaderPrefe
     ReaderReadingLayoutModeChoice(draft.readingLayoutMode, enabled) {
         change(draft.copy(readingLayoutMode = it))
     }
-    ReaderPageTurnModeChoice(draft.pageTurnMode, enabled) { change(draft.copy(pageTurnMode = it)) }
     ReaderPreferenceToggle("墨水屏模式", draft.inkMode, enabled,
-        { change(draft.copy(inkMode = it)) }, "正文文字采用黑白高对比，书籍背景与图像保留原色，并强制无动画（保留所选翻页模式）")
+        { change(draft.copy(inkMode = it)) }, "正文采用黑白高对比配色，书籍背景与图像保留原色")
     ReaderPreferenceToggle("屏幕常亮", draft.keepScreenOn, enabled && supportsReaderDeviceControls,
         { change(draft.copy(keepScreenOn = it)) }, if (supportsReaderDeviceControls) null else "仅 Android 设备支持")
     ReaderPreferenceToggle("音量键翻页", draft.volumeKeyPaging, enabled && supportsReaderDeviceControls,
@@ -144,43 +143,6 @@ private fun ReaderReadingLayoutModeChoice(
             ) { Text(mode.label) }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 ReadingLayoutMode.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.label) },
-                        onClick = { expanded = false; onSelect(option) },
-                        enabled = enabled,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReaderPageTurnModeChoice(
-    mode: PageTurnMode,
-    enabled: Boolean,
-    onSelect: (PageTurnMode) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val available = pageTurnMeshAvailable()
-    val visibleMode = if (mode == PageTurnMode.Simulation3d && !available) PageTurnMode.SlideHorizontal else mode
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("翻页模式")
-        Box {
-            TextButton(
-                onClick = { expanded = true },
-                enabled = enabled,
-                modifier = Modifier.semantics {
-                    contentDescription = "翻页模式"
-                    stateDescription = "当前：${visibleMode.label}"
-                },
-            ) { Text(visibleMode.label) }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                PageTurnMode.entries.filter { available || it != PageTurnMode.Simulation3d }.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.label) },
                         onClick = { expanded = false; onSelect(option) },
