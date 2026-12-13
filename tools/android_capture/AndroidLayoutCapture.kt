@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -21,7 +22,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
+import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.drawReaderPage
@@ -152,9 +155,11 @@ private fun android.content.Context.captureChapters(
         var sessionTarget: VerticalSessionTarget? = null
         val records = book.chapters.indices.map { index ->
             val chapter = book.loadChapter(index)
-            val styled = prepareChapterStyles(chapter, BASE_SIZE, null, viewport.readerStyle, book::readResource)
             val context = currentCoroutineContext()
-            val images = resources.prepareWithMetadata(chapter, styled, IntSize(viewport.width, viewport.height),
+            val size = IntSize(viewport.width, viewport.height)
+            val styled = prepareStyledChapter(chapter, BASE_SIZE, null, viewport.readerStyle, book::readResource,
+                null, { context.ensureActive() }, CssViewport(size))
+            val images = resources.prepareWithMetadata(chapter, styled, size,
                 probeArchive = { path -> book.probeImageResource(path) { context.ensureActive() } }) { path ->
                 context.ensureActive()
                 book.readResource(path)
@@ -165,6 +170,9 @@ private fun android.content.Context.captureChapters(
                     fontFamilyFor = resolve, trimTextEdges = TRIM_EDGES,
                     checkCancellation = { context.ensureActive() }, imageMetadataFor = images.metadata::get,
                     fullscreenVariant = images.fullscreenVariant, imageFor = images.bitmaps::get,
+                    layoutContract = ChapterLayoutContract.FrozenPublication,
+                    paperBounds = Rect(-INSET.toFloat(), -INSET.toFloat(),
+                        viewport.width + INSET.toFloat(), viewport.height + INSET.toFloat()),
                 )
                 val candidate = verticalSessionTarget(chapter, pages, styled.fontFaces.size)
                 if (candidate != null && candidate.sourceLength > (sessionTarget?.sourceLength ?: -1)) sessionTarget = candidate

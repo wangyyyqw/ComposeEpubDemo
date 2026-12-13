@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledChapter
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
@@ -104,6 +106,8 @@ internal fun EpubBook.paginateCaptureChapter(
                     checkCancellation = {}, imageMetadataFor = images.metadata::get,
                     fullscreenVariant = images.fullscreenVariant,
                     layoutContract = ChapterLayoutContract.FrozenPublication,
+                    paperBounds = Rect(-INSET.toFloat(), -INSET.toFloat(),
+                        size.width + INSET.toFloat(), size.height + INSET.toFloat()),
                 ) { path -> images.bitmaps[path] }
             } finally {
                 resources.close()
@@ -239,9 +243,10 @@ private fun captureChapters(
     viewport: CaptureViewport,
 ): List<CaptureJson> = book.chapters.indices.map { index ->
     val chapter = book.loadChapter(index)
-    val styled = prepareChapterStyles(
+    val styled = prepareStyledChapter(
         chapter, readerStyle = viewport.readerStyle, baseFontSize = BASE_FONT_SIZE,
-        baseLineHeight = null, loadResource = book::readResource,
+        baseLineHeight = null, loadResource = book::readResource, popupContext = null,
+        checkCancellation = {}, viewport = CssViewport(IntSize(viewport.width, viewport.height)),
     )
     val projected = captureProjectedChapter(styled)
     fonts.withChapter(styled, book::readFont) { resolve ->
