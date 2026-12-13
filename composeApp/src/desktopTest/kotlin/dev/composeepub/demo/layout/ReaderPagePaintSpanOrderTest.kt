@@ -510,23 +510,42 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
-    fun `白纸混排的彩色前缀与行内图交界匹配冻结像素`() = withFonts { _, fonts ->
-        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")))
-        val book = EpubBook.open(input.absolutePath.toPath())
-        try {
-            withPages(book, fonts, IntSize(358, 812), CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)) { _, pages ->
-                val page = pages.single { it.images.any { image -> image.isInline } }
-                val paint = prepareReaderPagePaint(page, white)
-                val pixels = raster(page, paint) { drawPaperPage(page, 0f, Offset(16f, 16f), paint) }
-                // 冻结三倍纸面，以 ARGB 顺序覆盖生成的导读、相邻正文和图片左右边缘。
-                val block = pixels.getRGB(60, 2271, 430, 89, null, 0, 430)
-                val bytes = ByteBuffer.allocate(block.size * 4)
-                for (pixel in block) bytes.putInt(pixel)
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes.array())
-                assertEquals("01d40c3c2e2a79a85b134574280f8ce3f7877f28d4a25715871fb7466d81eda7",
-                    digest.joinToString("") { "%02x".format(it.toInt() and 255) })
-            }
-        } finally { book.close() }
+    fun `白纸连写字形上下边缘同时匹配冻结覆盖率`() {
+        val pixels = mixedPaper { "مرحبا" in it.sourceText }
+        // 三倍纸面截取连写笔画的上下两侧，覆盖两次合成的灰阶取整。
+        assertEquals("e46efa9f87af963f020c2ea85c2a1ce7d3676c8b82c31ee14f3add61e7fa0c84",
+            argbDigest(pixels.getRGB(184, 2322, 76, 20, null, 0, 76)))
+    }
+
+    @Test
+    fun `白纸混排的彩色前缀与行内图交界匹配冻结像素`() {
+        val pixels = mixedPaper { it.images.any { image -> image.isInline } }
+        // 冻结三倍纸面，以 ARGB 顺序覆盖生成的导读、相邻正文和图片左右边缘。
+        assertEquals("01d40c3c2e2a79a85b134574280f8ce3f7877f28d4a25715871fb7466d81eda7",
+            argbDigest(pixels.getRGB(60, 2271, 430, 89, null, 0, 430)))
+    }
+
+    private fun argbDigest(block: IntArray): String {
+        val bytes = ByteBuffer.allocate(block.size * 4)
+        for (pixel in block) bytes.putInt(pixel)
+        return MessageDigest.getInstance("SHA-256").digest(bytes.array()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    private fun mixedPaper(select: (ReaderPage) -> Boolean): BufferedImage {
+        lateinit var pixels: BufferedImage
+        withFonts { _, fonts ->
+            val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")))
+            val book = EpubBook.open(input.absolutePath.toPath())
+            try {
+                val style = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)
+                withPages(book, fonts, IntSize(358, 812), style) { _, pages ->
+                    val page = pages.single(select)
+                    val paint = prepareReaderPagePaint(page, white)
+                    pixels = raster(page, paint) { drawPaperPage(page, 0f, Offset(16f, 16f), paint) }
+                }
+            } finally { book.close() }
+        }
+        return pixels
     }
 
     @Test

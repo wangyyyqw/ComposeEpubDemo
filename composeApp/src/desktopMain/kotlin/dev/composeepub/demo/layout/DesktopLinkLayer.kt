@@ -19,8 +19,14 @@ import kotlin.math.floor
 
 internal class WhiteLinkScope(scope: DrawScope, val layer: Surface) : DrawScope by scope
 
-// 先在透明半精度图层绘制字形、下划线和行内图片。平移保留设备像素的小数部分。
-internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope.() -> Unit): Boolean {
+// 连写字形在白纸上逐个叠加，避免先合并透明度再反算亮度。链接和图片仍保留透明底。
+internal actual fun DrawScope.drawWhiteLinkLayer(
+    paper: Rect, plainText: String?, content: DrawScope.() -> Unit,
+): Boolean {
+    val opaque = plainText != null
+    if (plainText != null && plainText.none { Character.getDirectionality(it) == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC }) {
+        return false
+    }
     val canvas = drawContext.canvas
     val m = canvas.nativeCanvas.localToDeviceAsMatrix33.mat
     if (m[1] != 0f || m[3] != 0f || m[6] != 0f || m[7] != 0f || m[0] <= 0f || m[4] <= 0f) return false
@@ -31,6 +37,7 @@ internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope
     if (width <= 0 || height <= 0) return false
     val info = ImageInfo(width, height, ColorType.RGBA_F16, ColorAlphaType.PREMUL)
     Surface.makeRaster(info).use { layer ->
+        if (opaque) layer.canvas.clear(org.jetbrains.skia.Color.WHITE)
         layer.canvas.translate(m[2] - left, m[5] - top)
         layer.canvas.scale(m[0], m[4])
         CanvasDrawScope().draw(this, layoutDirection, layer.canvas.asComposeCanvas(), size) {
@@ -40,17 +47,18 @@ internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, content: DrawScope
             canvas.withSave {
                 canvas.nativeCanvas.resetMatrix()
                 canvas.nativeCanvas.translate(left, top)
-                ink.drawOnWhite(canvas.nativeCanvas)
+                ink.drawOnWhite(canvas.nativeCanvas, opaque)
             }
         }
     }
     return true
 }
 
-private fun Image.drawOnWhite(canvas: org.jetbrains.skia.Canvas) {
+private fun Image.drawOnWhite(canvas: org.jetbrains.skia.Canvas, opaque: Boolean) {
     RuntimeShaderBuilder(whitePaper).use { builder ->
         makeShader(null).use { source ->
             builder.child("ink", source)
+            builder.uniform("opaqueInk", if (opaque) 1f else 0f)
             builder.makeShader().use { shader ->
                 Paint().use { paint ->
                     paint.shader = shader
@@ -77,6 +85,7 @@ internal const val halfPrecision = """
 private val whitePaper by lazy {
     RuntimeEffect.makeForShader("""
         uniform shader ink;
+        uniform float opaqueInk;
         $halfPrecision
         float channel8(float xr) {
             float channel = nearest((xr * (1.0 / 510.0)) * 65535.0);
@@ -87,7 +96,11 @@ private val whitePaper by lazy {
         }
         half4 main(float2 p) {
             float4 s = ink.eval(p);
-            if (s.r == s.g && s.g == s.b) return half4(float3(s.r + (1.0-s.a)), 1.0);
+            if (s.r == s.g && s.g == s.b) {
+                // 连写笔画交叠后在半精度下量化 XR 通道，再转换成八位灰阶。
+                float gray = opaqueInk > 0.0 ? channel8(nearest(fp16(s.r * 510.0))) : s.r + (1.0-s.a);
+                return half4(float3(gray), 1.0);
+            }
             // 四点采样的图片边缘先还原不透明纹素，再对四个采样点求平均。
             if (s.a == 0.25 || s.a == 0.5 || s.a == 0.75) {
                 float3 texel = floor(s.rgb * (255.0 / s.a) + 0.5);

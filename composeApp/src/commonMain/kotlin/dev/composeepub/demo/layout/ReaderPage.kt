@@ -421,7 +421,8 @@ internal fun DrawScope.drawReaderPage(
         if (fullPageBounds != null && paint != null && page.canLayerWhiteInk(paint)) {
             // 保留纸面原点到正文的设备坐标，图层只分配到视口右下角。
             val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
-            if (drawWhiteLinkLayer(bounds) {
+            val plainText = if (paint.underlines.isEmpty() && page.images.isEmpty()) page.sourceText else null
+            if (drawWhiteLinkLayer(bounds, plainText) {
                     drawReaderGroupContent(page, paint, null, imagesFirst = paint.underlines.isEmpty())
                 }) return@clipRect
         }
@@ -446,7 +447,7 @@ private fun ReaderPage.canLayerWhiteInk(paint: ReaderPagePaint): Boolean {
         authorPageBackgroundImage != null || paintGroups.isNotEmpty()) return false
     if (paint.underlines.isNotEmpty()) return backgrounds.all { it.mixBlendMode == CssMixBlendMode.Normal }
     return backgrounds.isEmpty() && borders.isEmpty() && galleries.isEmpty() &&
-        images.any { it.bitmap != null } && images.all { it.isInline }
+        (images.isEmpty() || images.any { it.bitmap != null } && images.all { it.isInline })
 }
 
 private sealed class ReaderPaintStep {
