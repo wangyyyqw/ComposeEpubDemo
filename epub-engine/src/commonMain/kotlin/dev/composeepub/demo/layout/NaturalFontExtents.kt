@@ -9,7 +9,7 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 
 /** 实际塑形字体的自然范围，单位为布局像素；两侧向外为正，不含行距和整数取整。 */
-internal data class NaturalFontExtents(val ascent: Float, val descent: Float)
+internal data class NaturalFontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false)
 
 /** 无法等价复现输入的字体、跨度或平台塑形时返回 null，继续使用原排版结果。 */
 internal expect fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents?

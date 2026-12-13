@@ -59,6 +59,7 @@ internal class ParagraphLayout(
 
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
+    private val metricsCache = ChapterTextMetrics()
     private val justification = CjkJustification(measurer, checkCancellation)
 
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
@@ -96,8 +97,11 @@ internal class ParagraphLayout(
     private fun SpanStyle.withBaselineOffset(offset: Float): SpanStyle {
         val style = TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontStyle = fontStyle,
             fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
-        val ascent = measurer.measure(AnnotatedString("x"), style, softWrap = false,
-            layoutDirection = LayoutDirection.Ltr, density = cssDensity).naturalFontExtents().ascent
+        val text = AnnotatedString("x")
+        val ascent = metricsCache.natural(text, style, LayoutDirection.Ltr) {
+            measurer.measure(text, style, softWrap = false,
+                layoutDirection = LayoutDirection.Ltr, density = cssDensity).naturalFontExtents()
+        }.ascent
         return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
     }
 
@@ -697,7 +701,7 @@ internal class ParagraphLayout(
         val changed = plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
         val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
-            if (changed) plan.map else null)
+            if (changed) plan.map else null, metricsCache)
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         val spaced = punctuation?.let {
             SpacedParagraph(SpacedParagraphInput(resolved, result.layoutInput, box.width, firstLine,

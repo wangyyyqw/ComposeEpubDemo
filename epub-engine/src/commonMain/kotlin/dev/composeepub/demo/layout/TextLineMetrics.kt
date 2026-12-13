@@ -4,6 +4,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextIndent
@@ -34,6 +36,23 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
         padding.top.value == 0f && padding.bottom.value == 0f &&
         display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex
 
+/** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
+internal class ChapterTextMetrics {
+    private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection)
+    private val cache = linkedMapOf<Key, NaturalFontExtents>()
+
+    fun natural(text: AnnotatedString, style: TextStyle, direction: LayoutDirection,
+                measure: () -> NaturalFontExtents): NaturalFontExtents {
+        if (text.length > 128 || text.spanStyles.size > 8) return measure()
+        val key = Key(text, style, direction)
+        cache[key]?.let { return it }
+        val result = measure()
+        if (cache.size == 256) cache.remove(cache.keys.first())
+        cache[key] = result
+        return result
+    }
+}
+
 internal class TextLineMetrics(
     private val measurer: TextMeasurer,
     layout: TextLayoutResult,
@@ -41,6 +60,7 @@ internal class TextLineMetrics(
     private val trimTextEdges: Boolean,
     private val checkCancellation: () -> Unit = {},
     private val measuredMap: Utf16TextMap? = null,
+    private val metrics: ChapterTextMetrics = ChapterTextMetrics(),
 ) {
     private val input = layout.layoutInput
     private val text = (if (css.float == CssFloat.None) input.text else input.text.floatMetricText()).unshifted()
@@ -196,14 +216,16 @@ internal class TextLineMetrics(
 
     private fun natural(text: AnnotatedString): FontExtents {
         checkCancellation()
-        val layout = measurer.measure(
-            text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
-            layoutDirection = input.layoutDirection, density = cssDensity,
-        )
+        val raw = metrics.natural(text, naturalStyle, input.layoutDirection) {
+            val layout = measurer.measure(
+                text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
+                layoutDirection = input.layoutDirection, density = cssDensity,
+            )
+            checkCancellation()
+            layout.naturalFontExtents()
+        }
         checkCancellation()
-        val raw = layout.naturalFontExtents()
-        checkCancellation()
-        return FontExtents(raw.ascent, raw.descent)
+        return FontExtents(raw.ascent, raw.descent, raw.shaped)
     }
 
     private fun leading(
@@ -212,6 +234,8 @@ internal class TextLineMetrics(
         raw: FontExtents = natural(text),
     ): FontExtents {
         if (lineHeight == null) return raw
+        // 平台已按同一字串完成自然塑形，行距不影响字体选择，直接在原始范围上分配。
+        if (raw.shaped) return raw.withLeading(lineHeight)
         checkCancellation()
         val layout = measurer.measure(
             text = text, style = naturalStyle.copy(lineHeight = lineHeight.sp),
@@ -219,8 +243,6 @@ internal class TextLineMetrics(
             layoutDirection = input.layoutDirection, density = cssDensity,
         )
         checkCancellation()
-        // Android 的公开塑形扩展只返回自然范围，沿用其既有 leading 规则。
-        if (platformNaturalFontExtents(layout.layoutInput) != null) return raw.withLeading(lineHeight)
         // 同一完整 run 的公开光标保留原生逐字体 leading 合并，不能先合并自然上下沿。
         val bounds = layout.getCursorRect(0)
         checkCancellation()
@@ -239,13 +261,13 @@ private fun AnnotatedString.unshifted(): AnnotatedString {
 }
 
 internal fun TextLayoutResult.naturalFontExtents(): NaturalFontExtents {
-    platformNaturalFontExtents(layoutInput)?.let { return it }
+    platformNaturalFontExtents(layoutInput)?.let { return it.copy(shaped = true) }
     // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
     val bounds = getCursorRect(0)
     return NaturalFontExtents(firstBaseline - bounds.top, bounds.bottom - firstBaseline)
 }
 
-private data class FontExtents(val ascent: Float, val descent: Float) {
+private data class FontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false) {
     fun shifted(offset: Float) = if (offset == 0f) this else FontExtents(ascent - offset, descent + offset)
 
     fun merge(other: FontExtents): FontExtents = FontExtents(maxOf(ascent, other.ascent), maxOf(descent, other.descent))

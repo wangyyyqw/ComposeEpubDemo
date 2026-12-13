@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
@@ -24,6 +25,22 @@ import kotlin.test.assertTrue
 /** 通过正式分页验证自然范围、CSS 行高与实际绘制 baseline 的共同消费者。 */
 class NaturalTextMetricsTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 仅同一章节的相同样式字串和方向复用度量() {
+        val cache = ChapterTextMetrics()
+        var calls = 0
+        fun measure(value: String, direction: LayoutDirection = LayoutDirection.Ltr) =
+            cache.natural(AnnotatedString(value), TextStyle.Default, direction) {
+                NaturalFontExtents((++calls).toFloat(), 2f)
+            }
+        assertEquals(measure("汉字"), measure("汉字"))
+        measure("汉字", LayoutDirection.Rtl)
+        measure("汉文")
+        assertEquals(3, calls)
+        repeat(256) { measure(it.toString()) }
+        assertEquals(260f, measure("汉字").ascent)
+    }
 
     @Test
     fun `显式小数行高保持自然基线比例和连续分页`() {
