@@ -196,12 +196,7 @@ internal fun measureTableColumns(
             natural[column] = max(natural[column], row[column])
         }
     }
-    val naturalSum = natural.sum()
-    var tableWidth = when {
-        tableWidthPercent != null -> max(0f, containerWidth) * tableWidthPercent.coerceIn(0f, 1f)
-        tableWidthPx != null -> tableWidthPx
-        else -> naturalSum + spacingTotal
-    }.coerceIn(0f, max(0f, containerWidth))
+    val tableWidth = resolvedTableWidth(tableWidthPx, tableWidthPercent, containerWidth, natural.sum() + spacingTotal)
     val available = max(0f, tableWidth - spacingTotal)
 
     val widths = List(columnCount) { 0f }.toMutableList()
@@ -300,13 +295,22 @@ internal fun measureTableColumns(
     return TableMeasureResult(widths, widths.sum() + spacingTotal)
 }
 
+private fun resolvedTableWidth(px: Float?, percent: Float?, container: Float, natural: Float): Float {
+    val limit = max(0f, container)
+    return (percent?.let { limit * it } ?: px ?: natural).coerceIn(0f, limit)
+}
+
 internal data class TableCellInput(
     val naturalWidth: Float,
     val minWidth: Float? = null,
     val colspan: Int = 1,
     val rowspan: Int = 1,
+    val preferredWidth: CssLength? = null,
     val measureHeight: (Float) -> Float,
-)
+) {
+    // 绝对宽度参与自然表宽，百分比须待实际表宽确定后再解算。
+    val maximum get() = max(naturalWidth, preferredWidth?.resolve(0f) ?: 0f)
+}
 
 internal data class TableGridResult(
     val columnWidths: List<Float>,
@@ -344,7 +348,7 @@ internal fun measureTableGrid(
             checkCancellation()
             if (slot.colspan == 1 && slot.startColumn < columnCount) {
                 val cell = rows[slot.row][slot.cellIndex]
-                columnMax[slot.startColumn] = max(columnMax[slot.startColumn], cell.naturalWidth)
+                columnMax[slot.startColumn] = max(columnMax[slot.startColumn], cell.maximum)
                 columnMin[slot.startColumn] = max(
                     columnMin[slot.startColumn],
                     cell.minWidth ?: cell.naturalWidth,
@@ -357,7 +361,7 @@ internal fun measureTableGrid(
             checkCancellation()
             if (slot.colspan > 1) {
                 val cell = rows[slot.row][slot.cellIndex]
-                spreadDeficit(columnMax, slot, cell.naturalWidth, checkCancellation)
+                spreadDeficit(columnMax, slot, cell.maximum, checkCancellation)
                 spreadDeficit(columnMin, slot, cell.minWidth ?: cell.naturalWidth, checkCancellation)
             }
         }
@@ -366,7 +370,11 @@ internal fun measureTableGrid(
     val spacingY = max(0f, borderSpacingY)
     val columns = fixedColumns ?: measureTableColumns(
         naturalWidths = listOf(columnMax),
-        specifiedWidths = columnSpecified,
+        specifiedWidths = preferredWidths(
+            rows, placements, columnSpecified,
+            resolvedTableWidth(tableWidthPx, tableWidthPercent, containerWidth, columnMax.sum() + spacingX * (columnCount + 1)),
+            checkCancellation,
+        ),
         tableWidthPx = tableWidthPx,
         tableWidthPercent = tableWidthPercent,
         containerWidth = containerWidth,
@@ -442,6 +450,25 @@ internal fun measureTableGrid(
         }
     }
     return TableGridResult(columns.columnWidths, rowHeights, columns.tableWidth, measured, columnXs, rowYs)
+}
+
+/** 跳过跨列格和显式列声明。rowspan 留下的空位已反映在 startColumn 中。 */
+private fun preferredWidths(
+    rows: List<List<TableCellInput>>,
+    placements: List<List<TableColumnSlot>>,
+    declared: List<Float?>,
+    width: Float,
+    checkCancellation: () -> Unit,
+): List<Float?> {
+    val preferred = declared.toMutableList()
+    for (row in placements) for (slot in row) {
+        checkCancellation()
+        val column = slot.startColumn
+        if (slot.colspan != 1 || column >= declared.size || declared[column] != null) continue
+        val wanted = rows[slot.row][slot.cellIndex].preferredWidth?.resolve(width) ?: continue
+        if (wanted > 0f) preferred[column] = max(wanted, preferred[column] ?: 0f)
+    }
+    return preferred
 }
 
 private fun spreadDeficit(

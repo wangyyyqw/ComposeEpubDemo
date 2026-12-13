@@ -111,6 +111,7 @@ internal class TableLayout(
                 TableCellInput(
                     naturalWidth = prepared.naturalWidth,
                     minWidth = prepared.minWidth,
+                    preferredWidth = cell.node.style.width,
                     colspan = cell.colspan,
                     rowspan = cell.rowspan,
                 ) { width -> prepared.cellHeight(width, paragraphs, checkCancellation) }
@@ -359,7 +360,10 @@ private fun columnWidthDeclarations(
     }
     column = 0
     for (cell in firstRow) {
-        if (column < columnCount && widths[column] == null) widths[column] = cell.node.fixedWidth(reference)
+        // 固定布局沿用首行列声明。自动布局保留已发布的首行 calc 起始列契约，其余宽度按实际网格汇总。
+        if (column < columnCount && widths[column] == null &&
+            (table.style.tableLayout == CssTableLayout.Fixed || cell.node.style.width?.calculation != null)
+        ) widths[column] = cell.node.fixedWidth(reference)
         column += cell.colspan
     }
     return widths
