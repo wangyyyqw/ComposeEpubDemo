@@ -300,6 +300,12 @@ private fun expandPlainDeclaration(
             CssDeclaration(ColumnWidth, width ?: CssKeyword.Auto, important),
         )
     }
+    if (name == "outline") {
+        val properties = listOf(OutlineWidth, OutlineStyle, OutlineColor)
+        if (keyword != null) return properties.map { CssDeclaration(it, keyword, important) }
+        val values = cssColumnRule(lower)?.toList() ?: return emptyList()
+        return properties.zip(values) { property, parsed -> CssDeclaration(property, parsed, important) }
+    }
     if (name == "column-rule") {
         if (keyword != null) {
             return listOf(
@@ -354,9 +360,9 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
-    Overflow -> when (lower) {
-        "hidden", "clip" -> true
-        "visible", "auto", "scroll" -> false
+    Overflow, OverflowX, OverflowY -> when (if (property == Overflow) lower.cssWords().firstOrNull() else lower) {
+        "hidden", "clip", "auto", "scroll" -> true
+        "visible" -> false
         else -> null
     }
     ZIndex -> if (lower == "auto") 0 else lower.toIntOrNull()
@@ -415,9 +421,11 @@ private fun parseLonghand(
     ColumnGap -> cssColumnGap(lower)
     ColumnCount -> cssColumnCount(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     ColumnWidth -> cssColumnWidth(lower) ?: if (lower == "auto") CssKeyword.Auto else null
-    ColumnRuleWidth -> parseColumnRuleWidth(lower)
-    ColumnRuleStyle -> cssBorderStyle(lower)
-    ColumnRuleColor -> cssColor(lower)
+    BoxShadow -> cssBoxShadow(lower)
+    OutlineOffset -> cssDecorationLength(lower)
+    ColumnRuleWidth, OutlineWidth -> parseColumnRuleWidth(lower)
+    ColumnRuleStyle, OutlineStyle -> cssBorderStyle(lower)
+    ColumnRuleColor, OutlineColor -> cssColor(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
     WhiteSpace -> cssWhiteSpace(lower)

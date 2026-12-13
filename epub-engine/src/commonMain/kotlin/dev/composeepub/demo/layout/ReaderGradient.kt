@@ -21,6 +21,7 @@ import dev.composeepub.demo.css.CssBackgroundOrigin
 import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBackgroundRepeatMode
 import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssBoxDecoration
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssBackgroundRepeat
@@ -81,13 +82,14 @@ internal fun CssStyle.readerBackgroundGradient(): ReaderBackgroundGradient? {
 internal data class ReaderBackgroundBox(
     val border: CssBorders, val padding: CssInsets, val colorClip: CssBackgroundClip, val radius: CssClipPath?,
     val starts: Boolean = true, val ends: Boolean = true,
+    val decoration: CssBoxDecoration? = null,
 ) {
     fun slice(first: Boolean, last: Boolean): ReaderBackgroundBox =
-        if (radius == null || first && last) this else copy(starts = first, ends = last)
+        if (radius == null && decoration == null || first && last) this else copy(starts = first, ends = last)
 
     fun outline(rect: Rect) = radius?.let { clipPathFor(it, rect, starts, ends) }
 
-    private fun paddingBox(rect: Rect) = Rect(
+    fun paddingBox(rect: Rect) = Rect(
         rect.left + border.left.effectiveWidth, rect.top + border.top.effectiveWidth,
         rect.right - border.right.effectiveWidth, rect.bottom - border.bottom.effectiveWidth,
     )
@@ -116,8 +118,9 @@ internal data class ReaderBackgroundBox(
 internal fun CssStyle.readerBackgroundBox(): ReaderBackgroundBox? {
     val layers = backgroundLayers
     val colorClip = layers.lastOrNull()?.clip ?: backgroundClip
-    if (!hasBorderRadius && colorClip == CssBackgroundClip.BorderBox && layers.isEmpty()) return null
-    return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip)
+    val decoration = backgroundPosition.area.decoration?.takeIf { it.visible }
+    if (decoration == null && !hasBorderRadius && colorClip == CssBackgroundClip.BorderBox && layers.isEmpty()) return null
+    return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip, decoration = decoration)
 }
 
 internal const val DEFAULT_BACKGROUND_TILE_LIMIT = 4096

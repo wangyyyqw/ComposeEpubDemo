@@ -12,7 +12,8 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
-    FloatFlow, Clear, Position, Top, Right, Bottom, Left, ZIndex, Overflow, InitialLetter,
+    FloatFlow, Clear, Position, Top, Right, Bottom, Left, ZIndex, Overflow, OverflowX, OverflowY, InitialLetter,
+    BoxShadow, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
@@ -1495,6 +1496,7 @@ internal data class CssBackgroundArea(
     val hangEnd: Boolean = false,
     val ellipsis: Boolean = false,
     val firstLine: ComputedCss? = null,
+    val decoration: CssBoxDecoration? = null,
 )
 
 internal data class CssPositionOffsets(

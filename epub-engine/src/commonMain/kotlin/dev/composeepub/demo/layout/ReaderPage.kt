@@ -484,6 +484,10 @@ internal sealed class ReaderPaintStep {
         override val order get() = item.paintOrder
     }
 
+    internal class Outline(val item: ReaderBackground) : ReaderPaintStep() {
+        override val order get() = item.paintOrder
+    }
+
     internal class Border(val item: ReaderBorder) : ReaderPaintStep() {
         override val order get() = item.paintOrder
     }
@@ -534,14 +538,20 @@ private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
     }
     val clip = background.decorationClip.takeUnless { background.tableRow }
     val outline = background.backgroundBox?.outline(background.rect)
-    val draw: DrawScope.() -> Unit = if (outline == null) content else ({ clipPath(outline, block = content) })
+    val shadow = background.backgroundBox?.decoration?.shadow
+    val draw: DrawScope.() -> Unit = {
+        if (shadow != null && !shadow.inset) drawBoxShadow(background, shadow)
+        if (outline == null) content() else clipPath(outline, block = content)
+        if (shadow != null && shadow.inset) drawBoxShadow(background, shadow)
+    }
     if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
 }
 
 /** 组自身的底和框先于负层级子组。普通块按文档序逐盒画底和框，文字、替换图及定位组在前景叠放。 */
-private enum class PaintPhase { OwnBox, Negative, Decoration, Foreground, Positive }
+private enum class PaintPhase { OwnBox, Negative, Decoration, Foreground, Outline, Positive }
 
 private fun ReaderPaintStep.phase(owner: Int?): PaintPhase = when (this) {
+    is ReaderPaintStep.Outline -> PaintPhase.Outline
     is ReaderPaintStep.Background, is ReaderPaintStep.Border ->
         if (order == owner) PaintPhase.OwnBox else PaintPhase.Decoration
     is ReaderPaintStep.Group -> when {
@@ -559,7 +569,12 @@ internal class ReaderPaintPlan(page: ReaderPage) {
     private val steps = mutableMapOf<Int?, MutableList<ReaderPaintStep>>()
 
     init {
-        for (item in page.backgrounds) add(item.paintGroupId, ReaderPaintStep.Background(item))
+        for (item in page.backgrounds) {
+            add(item.paintGroupId, ReaderPaintStep.Background(item))
+            if ((item.backgroundBox?.decoration?.outline?.effectiveWidth ?: 0f) > 0f) {
+                add(item.paintGroupId, ReaderPaintStep.Outline(item))
+            }
+        }
         for (item in page.borders) add(item.paintGroupId, ReaderPaintStep.Border(item))
         for (slice in page.textSlices) add(slice.paintGroupId, ReaderPaintStep.Text(slice))
         for (line in page.lines + page.tableLines) {
@@ -619,6 +634,7 @@ private fun DrawScope.drawReaderGroupContent(
         if (imagesFirst && step is ReaderPaintStep.Image) continue
         val edges = when (step) {
             is ReaderPaintStep.Background -> step.item.bleed.withMargins(step.item.marginEdges)
+            is ReaderPaintStep.Outline -> step.item.bleed.withMargins(step.item.marginEdges)
             is ReaderPaintStep.Border -> step.item.bleed.withMargins(step.item.marginEdges)
             is ReaderPaintStep.Ruby -> step.ruby.marginEdges
             is ReaderPaintStep.Group -> allEdges
@@ -626,7 +642,8 @@ private fun DrawScope.drawReaderGroupContent(
             else -> null
         }
         page.clipContent(this, paint?.bleedBounds, edges ?: noBleed) {
-            if (clip != null && step.phase(group.order) != PaintPhase.OwnBox) {
+            if (clip != null && step.phase(group.order) != PaintPhase.OwnBox &&
+                !(step is ReaderPaintStep.Outline && step.order == group.order)) {
                 clipRect(clip.left, clip.top, clip.right, clip.bottom) {
                     drawReaderStep(page, step, paint, inkBlend, plan.transformed)
                 }
@@ -643,6 +660,10 @@ private fun DrawScope.drawReaderStep(
         is ReaderPaintStep.Background -> {
             val item = step.item
             drawReaderBackground(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+        }
+        is ReaderPaintStep.Outline -> {
+            val item = step.item
+            drawBoxOutline(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
         }
         is ReaderPaintStep.Border -> {
             val item = step.item

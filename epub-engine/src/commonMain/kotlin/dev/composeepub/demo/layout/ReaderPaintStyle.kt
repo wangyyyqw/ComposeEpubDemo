@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
+import kotlin.math.abs
 
 data class ReaderPaintPalette(val background: Color, val text: Color, val inkMode: Boolean = false)
 
@@ -41,16 +42,26 @@ internal fun ReaderPaintPalette.textColorOverride(source: ReaderPaintStyle, pres
     if (original.alpha == 0f) return null
     val backdrop = source.background?.let { Color(it.toInt()).compositeOver(background) } ?: background
     if (inkMode) return inkForegroundColor(backdrop)
-    val fallback = if (backdrop.luminance() < .35f && text.luminance() >= .35f) Color(0xFFE6E6E6) else text
-    if (source.explicit) {
-        if (preserveExplicit || original.compositeOver(backdrop).toArgb() != backdrop.toArgb()) return null
-        return fallback
+    if (source.explicit && preserveExplicit) return null
+    val light = backdrop.luminance()
+    val dark = light < .35f
+    val theme = text.luminance()
+    fun contrast(value: Float) = (maxOf(value, light) + .05f) / (minOf(value, light) + .05f)
+    val fallback = when {
+        contrast(theme) < 2f -> inkForegroundColor(backdrop)
+        dark && theme >= .35f -> Color(0xFFE6E6E6)
+        else -> text
     }
-    if (original.luminance() <= .179f) return fallback
-    val foreground = original.compositeOver(backdrop).luminance()
-    val backgroundLight = backdrop.luminance()
-    val contrast = (maxOf(foreground, backgroundLight) + .05f) / (minOf(foreground, backgroundLight) + .05f)
-    return if (contrast < 2f) fallback else null
+    val darkText = original.luminance() <= .179f
+    if (!source.explicit && darkText) return fallback
+    val foreground = original.compositeOver(backdrop)
+    if (source.explicit) {
+        if (foreground.toArgb() == backdrop.toArgb()) return fallback
+        // 只纠正深色中性字，保留作者彩色强调。透明及整页作者色已在上面排除。
+        val neutral = abs(original.red - original.green) < .02f && abs(original.green - original.blue) < .02f
+        if (!dark || !darkText || !neutral) return null
+    }
+    return if (contrast(foreground.luminance()) < 2f) fallback else null
 }
 
 internal fun AnnotatedString.Builder.addReaderPaint(style: ReaderPaintStyle, start: Int, end: Int) {

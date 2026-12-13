@@ -15,9 +15,11 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
@@ -89,7 +91,30 @@ class ReaderPagePaintTest {
         assertTrue(pixels(paint(block, prepareReaderPagePaint(block, palette)), Color(0xFFE6E6E6)) > 0)
         val plain = pages(chapter("", paragraph(EpubText("A")))).single()
         assertNull(plain.authorPageBackground)
-        assertTrue(pixels(paint(plain, prepareReaderPagePaint(plain, palette)), palette.text) > 0)
+        // 主题浅灰与白纸不足 2:1 时，默认正文用黑色。
+        assertTrue(pixels(paint(plain, prepareReaderPagePaint(plain, palette)), Color.Black) > 0)
+    }
+
+    @Test
+    fun 深色卡片深灰正文恢复可读且透明字强调色和后续正文互不影响() {
+        val card = EpubElement("div", mapOf("style" to "background:#101010"), listOf(paragraph(
+            span("color:#222", "ABC"), span("color:#300", "DEF"), span("color:transparent", "G"),
+        )))
+        val page = pages(chapter("", card, paragraph(EpubText("HIJ")))).single()
+        val day = ReaderPaintPalette(Color.White, Color.Black)
+        val prepared = prepareReaderPagePaint(page, day)
+        val image = paint(page, prepared)
+        assertTrue(pixels(image, Color(0xFF330000)) > 0)
+        for ((i, line) in page.lines.withIndex()) {
+            val color = if (i == 0) Color.White else Color.Black
+            val area = image.getSubimage(0, line.rect.top.toInt(), 40, line.rect.height.toInt())
+            assertTrue(pixels(area, color) > 0)
+        }
+        for (slice in page.textSlices) assertGeometry(slice.layout, prepared.layoutFor(slice.layout))
+        val style = ReaderPaintStyle(0xFF222222u, 0xFF101010u, explicit = true)
+        assertEquals(Color(0xFFE6E6E6), night.textColor(style, false))
+        assertEquals(Color(0xFF222222), night.textColor(style, true))
+        assertEquals(0f, night.textColor(style.copy(color = 0u), false).alpha)
     }
 
     @Test
@@ -223,6 +248,85 @@ class ReaderPagePaintTest {
 
         assertEquals(0xFF000000u, source.background)
         assertEquals(Color.White, actualColor)
+    }
+
+    @Test
+    fun 透明盒外阴影与轮廓按原边框盒绘制且不改变段落几何() {
+        val original = decoratedPage("")
+        val page = decoratedPage("box-shadow: 10px 0 0 1px rgb(255, 0, 0), 0 0 4px blue; " +
+            "outline: solid currentColor; outline-width:.2em; outline-offset:2px; overflow:hidden")
+        val image = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
+        val box = page.backgrounds.single().rect
+        val y = box.center.y.toInt()
+        val right = box.right.toInt()
+        assertEquals(Color.White.toArgb(), image.getRGB(right - 1, y))
+        assertEquals(Color.Red.toArgb(), image.getRGB(right + 1, y))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(right + 3, y))
+        assertEquals(Color.Red.toArgb(), image.getRGB(right + 10, y))
+        assertEquals(Color.White.toArgb(), image.getRGB(right + 11, y))
+        assertEquals(original.lines.map { it.rect }, page.lines.map { it.rect })
+        assertEquals(original.sourceText, page.sourceText)
+        assertEquals(original.firstCfi, page.firstCfi)
+    }
+
+    @Test
+    fun 内阴影不进入透明边框且外阴影支持模糊() {
+        val page = decoratedPage("background:white;border:5px solid transparent;box-shadow:inset 6px 0 red")
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val box = page.backgrounds.single().rect
+        val y = box.bottom.toInt() - 10
+        val left = box.left.toInt()
+        assertEquals(Color.White.toArgb(), image.getRGB(left + 3, y))
+        assertEquals(Color.Red.toArgb(), image.getRGB(left + 7, y))
+        assertEquals(Color.White.toArgb(), image.getRGB(left + 13, y))
+        val blurred = decoratedPage("box-shadow: 5px 0 6px red; border-radius:8px")
+        val painted = paint(blurred, prepareReaderPagePaint(blurred, night))
+        val rect = blurred.backgrounds.single().rect
+        val pixel = painted.getRGB(rect.right.toInt() + 5, rect.center.y.toInt())
+        assertTrue((pixel shr 16 and 255) in 1..254)
+    }
+
+    @Test
+    fun 单轴与静态滚动裁剪保留父盒自身轮廓() {
+        for (rule in listOf("overflow:auto", "overflow:scroll", "overflow-x:hidden", "overflow-y:clip", "overflow:hidden auto")) {
+            val page = decoratedPage("$rule;outline:2px solid blue", "p {width:120px;background:red}")
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            val box = page.paintGroups.single { it.clipOverflow }.borderBox
+            val y = box.center.y.toInt()
+            val right = box.right.toInt()
+            assertEquals(Color.Red.toArgb(), image.getRGB(right - 1, y), rule)
+            assertEquals(Color.Blue.toArgb(), image.getRGB(right + 1, y), rule)
+            assertEquals(Color.Black.toArgb(), image.getRGB(right + 10, y), rule)
+        }
+    }
+
+    @Test
+    fun 跨页盒没有重复投影而负偏移轮廓覆盖盒内背景() {
+        val text = "AB CD ".repeat(18).trimEnd()
+        val pages = pages(chapter("p { margin-left:20px; width:110px; box-shadow:8px 0 red }",
+            paragraph(EpubText(text))), height = 90)
+        assertTrue(pages.size > 1)
+        for (page in pages) {
+            val box = assertNotNull(page.backgrounds.single().backgroundBox)
+            assertFalse(box.starts && box.ends)
+            assertEquals(0, pixels(paint(page, prepareReaderPagePaint(page, night)), Color.Red))
+        }
+        val rounded = decoratedPage("border-radius:12px; outline:2px solid red; outline-offset:-6px",
+            "p {background:white}")
+        val image = paint(rounded, prepareReaderPagePaint(rounded, night))
+        val box = rounded.backgrounds.first { it.backgroundBox?.decoration != null }.rect
+        val x = box.right.toInt() - 5
+        assertEquals(Color.Red.toArgb(), image.getRGB(x, box.center.y.toInt()))
+        assertEquals(Color.White.toArgb(), image.getRGB(x, box.top.toInt() + 5))
+    }
+
+    private fun decoratedPage(style: String, extra: String = ""): ReaderPage {
+        val css = "body,p{margin:0} p{line-height:32px} div{margin:20px;width:80px;font:10px serif;color:blue;$style} $extra"
+        lateinit var page: ReaderPage
+        withEpubBook(progressBookEntries(listOf("<div><p>A</p></div><p>尾</p>"), css)) {
+            page = pages(it.loadChapter(0)).single()
+        }
+        return page
     }
 
     private fun assertGeometry(original: TextLayoutResult, painted: TextLayoutResult) {

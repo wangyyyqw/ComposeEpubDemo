@@ -1661,10 +1661,11 @@ internal class PageComposer(
         if (visibility != CssVisibility.Visible) return null
         val image = backgroundImageFor(this)
         val gradient = readerBackgroundGradient()
-        if (backgroundColor == null && gradient == null && image == null) return null
+        val box = readerBackgroundBox()
+        if (backgroundColor == null && gradient == null && image == null && box?.decoration == null) return null
         return ReaderBackground(
             backgroundColor?.let { Color(it.toInt()) }, rect, gradient, image, mixBlendMode = mixBlendMode,
-            backgroundBox = readerBackgroundBox(),
+            backgroundBox = box,
         )
     }
 
@@ -1815,7 +1816,8 @@ internal class PageComposer(
         }
         placePositioned()
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
-            if (band.color == null && band.gradient == null && band.backgroundImage == null) null
+            if (band.color == null && band.gradient == null && band.backgroundImage == null &&
+                (band.border == null || band.backgroundBox?.decoration == null)) null
             else ReaderBackground(
                 band.color, band.rect(range), band.gradient, band.backgroundImage,
                 band.ownerGroupId, range.order, band.mixBlendMode,

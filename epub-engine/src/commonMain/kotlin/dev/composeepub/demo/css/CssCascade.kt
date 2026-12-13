@@ -195,7 +195,7 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
-        val background = computeBackground()
+        val background = computeBackground(color)
         val letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize)
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
@@ -598,7 +598,7 @@ internal class CssStyleComputer(
         else -> value as? UInt
     }
 
-    private fun computeBackground(): CssBackgroundLayer {
+    private fun computeBackground(color: UInt?): CssBackgroundLayer {
         val bleed = when (val value = cascade.winner(DuokanBleed)?.value) {
             null -> null
             CssKeyword.Inherit -> inherited.bleed
@@ -613,14 +613,16 @@ internal class CssStyleComputer(
         val first = backgroundLayer(0)
         val radius = borderRadiusClip()
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
-        val clipOverflow = computed(Overflow, inherited.clipOverflow, false)
+        val clipOverflow = if (cascade.winner(Overflow) != null) computed(Overflow, inherited.clipOverflow, false)
+            else computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
+        val decoration = cascade.boxDecoration(inherited.backgroundPosition.area.decoration, color, fontSize, rootFont)
         val offsets = positionOffsets()
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
-        if (!hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        if (decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
-            hangEnd = hangEnd, ellipsis = ellipsis)
+            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 
