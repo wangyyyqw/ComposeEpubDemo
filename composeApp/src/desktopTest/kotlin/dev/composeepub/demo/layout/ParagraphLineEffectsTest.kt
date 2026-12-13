@@ -5,6 +5,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.boundsForRange
@@ -82,6 +83,30 @@ class ParagraphLineEffectsTest {
         assertEquals(text, page(text, css, 600).lines.single().textLayout.layoutInput.text.text)
     }
 
+    @Test
+    fun `竖排按实际列长截断且省略字形没有原文占位`() {
+        val source = "天地玄黄宇宙洪荒日月盈昃"
+        val style = "p{writing-mode:vertical-rl;height:100px;text-orientation:upright;white-space:nowrap;text-overflow:ellipsis}"
+        val page = page(source, style, 150)
+        val line = page.lines.single()
+        assertEquals(source, page.sourceText)
+        assertEquals("天地玄黄宇…", line.verticalGlyphs.joinToString("") { it.layout.layoutInput.text.text })
+        assertEquals(96f, line.rect.height, .01f)
+        assertEquals(5, line.sourceRuns.maxOf { it.layoutEnd })
+        assertEquals(source.length, line.endOffset)
+    }
+
+    @Test
+    fun `阅读字号覆盖后首行相对字号与首字再逐层解算`() {
+        val style = "p::first-line{font-size:1.5em}p::first-letter{font-size:1.2em}"
+        val page = page("天地<span>玄黄宇宙洪荒日月盈昃</span>", style, 130, CssReaderStyle(fontSize = 20f))
+        val first = page.lines.first()
+        assertEquals(36f, first.fontSizeAt(0), .01f)
+        assertEquals(30f, first.fontSizeAt(2), .01f)
+        assertEquals(20f, page.lines[1].fontSizeAt(0), .01f)
+        assertEquals(4, first.endOffset)
+    }
+
     private fun ReaderLine.spanAt(offset: Int): SpanStyle {
         val input = textLayout.layoutInput
         return input.text.spanStyles.filter { layoutStart + offset in it.start until it.end }
@@ -93,12 +118,12 @@ class ParagraphLineEffectsTest {
         return if (size.isEm) size.value * textLayout.layoutInput.style.fontSize.value else size.value
     }
 
-    private fun page(body: String, css: String, width: Int): ReaderPage {
+    private fun page(body: String, css: String, width: Int, reader: CssReaderStyle? = null): ReaderPage {
         val sheet = "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:1.5;text-align:left;text-indent:0}" + css
         lateinit var page: ReaderPage
         withEpubBook(progressBookEntries(listOf("<p>$body</p>"), sheet)) { book ->
             val chapter = book.loadChapter(0)
-            val styled = prepareChapterStyles(chapter, baseLineHeight = null, loadResource = book::readResource)
+            val styled = prepareChapterStyles(chapter, baseLineHeight = null, readerStyle = reader, loadResource = book::readResource)
             page = paginateChapter(chapter, styled.root, width, 800, measurer, trimTextEdges = false).single()
         }
         return page

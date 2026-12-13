@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.superscriptShift
 import kotlin.jvm.JvmOverloads
 
@@ -422,7 +423,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
 
     private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         authoredStyle?.let { paragraphAutospace?.include(it) }
-        val layoutStyle = if (ch.isWordSeparator() && style.wordSpacing != 0f) style.withWordSpacing() else style
+        val layoutStyle = style.withWordSpacing(ch)
         val index = text.length
         val previous = text.lastOrNull()
         val previousStyle = previousLayoutStyle
@@ -510,7 +511,7 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean):
 
 private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical: Boolean): Boolean = when {
     first == null || second == null -> first == second
-    else -> first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
+    else -> first.firstLine === second.firstLine && first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
         first.writingMode == second.writingMode && first.verticalAlign == second.verticalAlign &&
         first.verticalAlignOffset == second.verticalAlignOffset && first.fontSize == second.fontSize &&
         first.lineHeight == second.lineHeight && first.fontFamilies == second.fontFamilies &&
@@ -540,7 +541,8 @@ private val WORD_SPACING_SEPARATORS = setOf(
     '\u2006', '\u2008', '\u2009', '\u200A', '\u205F', '\u3000',
 )
 
-private fun InlineStyle.withWordSpacing(): InlineStyle {
+internal fun InlineStyle.withWordSpacing(ch: Char): InlineStyle {
+    if (wordSpacing == 0f || !ch.isWordSeparator()) return this
     val current = span.letterSpacing.takeIf { it.isSp }?.value ?: 0f
     return copy(span = span.copy(letterSpacing = (current + wordSpacing).sp), wordSpacing = 0f)
 }

@@ -372,15 +372,22 @@ internal class ParagraphLayout(
     private fun projectFirstLine(paragraph: InlineParagraph, box: FlowBox): InlineParagraph {
         // Compose 的 em 按已叠加的父跨度计算。每个字符仅写一次最终字号，避免乘上正文与首行的两次比例。
         val builder = AnnotatedString.Builder(paragraph.text.text)
+        val spaces = autospaceOffsets(paragraph)
         val styles = paragraph.styles.map { range ->
             checkCancellation()
             val original = range.item
             val line = original.spacingCss?.firstLine?.style
-            val overlay = if (line == null || original.isImage) original else
+            val overlay = if (line == null || original.isImage || range.start == range.end) original else
                 span(line, line.backgroundColor, box.paintBackground).copy(
                     isAuthoredRun = original.isAuthoredRun, backgroundBoxStyle = original.backgroundBoxStyle,
-                )
+                ).withWordSpacing(paragraph.text[range.start])
             builder.addStyle(overlay.span, range.start, range.end)
+            if (spaces.isNotEmpty() && overlay.autospace) {
+                for (index in range.start until range.end) if (index in spaces) {
+                    val spacing = (overlay.spacingCss?.letterSpacing ?: 0f) + overlay.autospaceSpacing
+                    builder.addStyle(SpanStyle(letterSpacing = spacing.sp), index, index + 1)
+                }
+            }
             overlay.paint?.let { builder.addReaderPaint(it, range.start, range.end) }
             AnnotatedString.Range(overlay, range.start, range.end)
         }
@@ -455,7 +462,7 @@ internal class ParagraphLayout(
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
         if (css.ellipsis && css.writingMode == CssWritingMode.HorizontalTb && restored.size == 1 &&
             restored.single().line.rect.width > box.width && '\n' !in input.text.text
-        ) return listOf(ellipsize(input, css, box, restored.single()))
+        ) return listOf(ellipsize(input, css, box, restored.single()).second)
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
         val justified = justification.apply(restored, css, box.width, alignedParagraph)
         val filled = if (fillProse) justification.fillProseLines(justified, css, box.width, alignedParagraph) else justified
@@ -467,38 +474,53 @@ internal class ParagraphLayout(
             .apply(paragraph, original, aligned, css.writingMode, plan.map)
     }
 
-    private fun ellipsize(input: InlineParagraph, css: CssStyle, box: FlowBox, original: MeasuredLine): MeasuredLine {
+    private fun ellipsize(
+        input: InlineParagraph, css: CssStyle, box: FlowBox, original: MeasuredLine,
+        vertical: VerticalParagraphLayout? = null,
+    ): Pair<InlineParagraph, MeasuredLine> {
         val boundaries = justifyGraphemeBoundaries(input.text.text, checkCancellation)
         val single = css.copy(whiteSpace = CssWhiteSpace.NoWrap)
-        fun candidate(end: Int): MeasuredLine {
-            val prefix = input.slice(0, end)
-            val text = AnnotatedString.Builder(prefix.text).apply {
-                append('…')
-                addReaderPaint(span(single, null, box.paintBackground).paint!!, end, end + 1)
-            }.toAnnotatedString()
-            // 省略号是显示字符，不新增来源；原始 UTF-16 位置已保存在切片各 run 的映射里。
-            val shortened = prefix.copy(text = text, layoutMap = null)
-            val (lines, metrics) = measuredLines(shortened, single, box, null)
-            return HorizontalRubyLayout(measurer, metrics, checkCancellation)
-                .apply(shortened, lines, center(lines, single, box), single.writingMode, null).single()
-        }
         var low = 0
         var high = boundaries.lastIndex
-        var best = candidate(0)
+        var best = ellipsisCandidate(input, 0, single, box)
         while (low + 1 < high) {
             checkCancellation()
             val mid = (low + high) ushr 1
-            val probe = candidate(boundaries[mid])
-            if (probe.line.rect.width <= box.width) {
+            val probe = ellipsisCandidate(input, boundaries[mid], single, box)
+            val extent = vertical?.apply(probe.first, single, listOf(probe.second))?.single()?.line?.rect?.height
+                ?: probe.second.line.rect.width
+            if (extent <= box.width) {
                 low = mid
                 best = probe
             } else high = mid
         }
         // 页面导航与搜索继续持有整行原文，字形命中只消费显示前缀的来源。
-        return best.copy(sourceText = original.sourceText, flowEnd = original.flowEnd, line = best.line.copy(
+        val visible = best.second
+        return best.first to visible.copy(sourceText = original.sourceText, flowEnd = original.flowEnd, line = visible.line.copy(
             firstCfi = original.line.firstCfi, endCfi = original.line.endCfi,
             firstOffset = original.line.firstOffset, endOffset = original.line.endOffset,
         ))
+    }
+
+    private fun ellipsisCandidate(
+        input: InlineParagraph, end: Int, css: CssStyle, box: FlowBox,
+    ): Pair<InlineParagraph, MeasuredLine> {
+        val prefix = input.slice(0, end)
+        val mark = span(css, null, box.paintBackground)
+        val text = AnnotatedString.Builder(prefix.text).apply {
+            append('…')
+            addStyle(mark.span, end, end + 1)
+            mark.paint?.let { addReaderPaint(it, end, end + 1) }
+        }.toAnnotatedString()
+        // 省略号是显示字符，不新增来源；原始 UTF-16 位置已保存在切片各 run 的映射里。
+        val shortened = prefix.copy(text = text, layoutMap = null,
+            styles = prefix.styles + AnnotatedString.Range(mark, end, end + 1))
+        val (lines, metrics) = measuredLines(shortened, css, box, null, SoftHyphenPlan(text.text))
+        if (css.writingMode != CssWritingMode.HorizontalTb) {
+            return shortened.copy(text = projectedText(text, css, shortened.styles)) to lines.single()
+        }
+        return shortened to HorizontalRubyLayout(measurer, metrics, checkCancellation)
+            .apply(shortened, lines, center(lines, css, box), css.writingMode, null).single()
     }
 
     /** 整段塑形时行尾空格可能悬在行框左侧，独立 RTL 行从该空格的左沿开始绘制。 */
@@ -734,8 +756,9 @@ internal class ParagraphLayout(
             css.color ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
         ))
         val projected = if (runFonts == null && subsets == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css, paragraph.styles))
+        val vertical = VerticalParagraphLayout(measurer, checkCancellation)
         return MeasuredVerticalParagraph(
-            projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
+            projected, css, box, vertical,
         ) { height ->
             val plan = softBreakPlan(paragraph, css, height)
             // 插入软点保留计划坐标并跳过零来源；原 SHY 仍按原字形逐字绘制。
@@ -744,7 +767,14 @@ internal class ParagraphLayout(
             }
             val prepared = paragraph.mappedDisplay(display, plan.map)
             val content = if (runFonts == null && subsets == null) prepared else prepared.copy(text = projectedText(prepared.text, css, prepared.styles))
-            content to measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false), plan = plan).first
+            val column = box.copy(width = height, trimTextEdges = false)
+            val lines = measuredLines(paragraph, css, column, plan = plan).first
+            if (css.ellipsis && lines.size == 1 && '\n' !in paragraph.text.text &&
+                vertical.apply(content, css, lines).single().line.rect.height > height
+            ) {
+                val (shortened, visible) = ellipsize(paragraph, css, column, lines.single(), vertical)
+                shortened to listOf(visible)
+            } else content to lines
         }
     }
 

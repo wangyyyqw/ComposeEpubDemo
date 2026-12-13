@@ -381,6 +381,9 @@ private class ChapterStyler(
         }
         val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
         rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
+        if (line != null && readerStyle != null) {
+            readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = matched[null] ?: cascade
+        }
         return styled to matched
     }
 
@@ -441,6 +444,7 @@ private class ChapterStyler(
         authoredParent: CssLineHeight?,
         usedParent: CssLineHeight?,
         ownerPath: List<Int>,
+        parentLine: ComputedCss? = null,
     ): StyledElement {
         checkCancellation()
         val path = node.sourcePath ?: ownerPath
@@ -453,19 +457,23 @@ private class ChapterStyler(
             else -> authored
         }
         val pixels = used?.resolve(node.style.fontSize)
+        val factor = used?.multiplier
+        val normal = if (pixels == node.style.lineHeight && factor == node.style.unitlessLineHeight) node.style
+            else node.style.copy(lineHeight = pixels, unitlessLineHeight = factor)
+        val line = if (normal.firstLine == null) null else readerFirstLine(path, normal, used, parentLine)
+        val style = if (line == null) normal else normal.withFirstLine(line)
         var childrenChanged = false
         val children = node.children.map { child ->
             checkCancellation()
-            val resolved = if (child is StyledElement) resolveReaderLineHeight(child, authored, used, path) else child
+            val resolved = if (child is StyledElement) resolveReaderLineHeight(child, authored, used, path, line) else child
             if (resolved !== child) childrenChanged = true
             resolved
         }
         checkCancellation()
-        val factor = used?.multiplier
-        val style = if (pixels == node.style.lineHeight && factor == node.style.unitlessLineHeight) node.style
-            else node.style.copy(lineHeight = pixels, unitlessLineHeight = factor)
         val letter = node.firstLetterStyle?.let { current ->
             val cascade = readerStyles[path to StyledElementSource.FirstLetter]?.cascade
+            if (line != null && cascade != null) return@let readerLineChild(cascade, line).style
+                .copy(hasExplicitFontSize = current.hasExplicitFontSize)
             val declaration = cascade?.winner(CssProperty.LineHeight)
             if (declaration == null || declaration.inherits(CssProperty.LineHeight)) {
                 current.copy(lineHeight = used?.resolve(current.fontSize))
@@ -474,6 +482,22 @@ private class ChapterStyler(
         if (!childrenChanged && style === node.style && letter == node.firstLetterStyle) return node
         return node.copy(style = style, children = if (childrenChanged) children else node.children,
             firstLetterStyle = letter)
+    }
+
+    /** 读者字号及行高确定后才重算首行的相对值，显式行内声明继续逐层覆盖。 */
+    private fun readerFirstLine(
+        path: List<Int>, style: CssStyle, used: CssLineHeight?, parent: ComputedCss?,
+    ): ComputedCss? {
+        val entry = readerStyles[path to StyledElementSource.Document] ?: return null
+        val rules = entry.firstLineCascade ?: return null
+        val base = if (style.display == CssDisplay.Inline && parent != null) parent
+            else entry.computed.copy(style = style, lineHeight = used)
+        return readerLineChild(rules, base)
+    }
+
+    private fun readerLineChild(cascade: CssCascade, parent: ComputedCss): ComputedCss {
+        val rootFont = readerStyles[emptyList<Int>() to StyledElementSource.Document]?.computed?.style?.fontSize
+        return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
     private fun matchRules(context: CssElementContext): Map<StyledElementSource?, CssCascade> {
@@ -594,6 +618,7 @@ private class ChapterStyler(
     }
 
     private class ReaderStyleEntry(val computed: ComputedCss, val cascade: CssCascade) {
+        var firstLineCascade: CssCascade? = null
         var text: CssReaderTextStyle? = null
     }
 }
