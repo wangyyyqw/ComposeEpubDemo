@@ -1,6 +1,8 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
@@ -55,14 +57,15 @@ class ScrollChapterLayoutTest {
         }
         val side = CssBorderSide(1f, CssBorderStyle.Solid, 0xFF666666u)
         val border = ReaderBorder(CssBorders(side, side, side, side),
-            Rect(0f, 10f, 80f, 80.75f), true, true, tableCell = true, clipBottom = 80.75f)
+            Rect(0f, 10f, 80f, 80.75f), true, true, tableCell = true, clipBottom = 80.75f, decorationClip = Rect(0f, 10f, 105f, 80.75f))
         val pages = paginate(chapter, 105, 105).map { page -> ReaderPage(
             spineIndex = page.spineIndex, chapterPath = page.chapterPath,
             viewportWidth = page.viewportWidth, viewportHeight = page.viewportHeight,
             firstOffset = page.firstOffset, endOffset = page.endOffset, sourceText = page.sourceText,
             firstCfi = page.firstCfi, endCfi = page.endCfi,
             lines = page.lines.map { it.copy(textTopTrim = 3.25f) },
-            images = emptyList(), backgrounds = emptyList(), textSlices = emptyList(), borders = listOf(border),
+            images = emptyList(), backgrounds = listOf(ReaderBackground(Color.Red, border.rect,
+                decorationClip = border.decorationClip)), textSlices = emptyList(), borders = listOf(border),
         ) }
         assertTrue(pages.size > 1)
         val segments = ScrollChapterLayout.fromPages(chapter.spineIndex, pages).segments
@@ -71,6 +74,8 @@ class ScrollChapterLayoutTest {
             val actual = segment.content.borders.single()
             assertEquals(border.rect.bottom + shift, actual.rect.bottom)
             assertEquals(border.clipBottom!! + shift, actual.clipBottom)
+            assertEquals(border.decorationClip!!.translate(Offset(0f, shift)), actual.decorationClip)
+            assertEquals(actual.decorationClip, segment.content.backgrounds.single().decorationClip)
         }
     }
 

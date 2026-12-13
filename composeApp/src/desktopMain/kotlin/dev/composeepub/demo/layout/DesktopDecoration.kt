@@ -194,3 +194,34 @@ private val underlineEffect by lazy {
         }
     """.trimIndent())
 }
+
+// 恒色着色器走高精度栅格合成，保留每次裁剪、覆盖及透明图层写回时的八位舍入。
+private val solidRectEffect by lazy {
+    RuntimeEffect.makeForShader("""
+        layout(color) uniform float4 ink;
+        half4 main(float2 p) { return half4(ink.rgb * ink.a, ink.a); }
+    """.trimIndent())
+}
+
+internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean {
+    RuntimeShaderBuilder(solidRectEffect).use { builder ->
+        builder.uniform("ink", color.red, color.green, color.blue, color.alpha)
+        builder.makeShader().use { shader ->
+            val paint = androidx.compose.ui.graphics.Paint().apply {
+                isAntiAlias = true
+                blendMode = blend
+                if (strokeWidth > 0f) {
+                    style = androidx.compose.ui.graphics.PaintingStyle.Stroke
+                    this.strokeWidth = strokeWidth
+                    strokeJoin = androidx.compose.ui.graphics.StrokeJoin.Miter
+                }
+            }
+            paint.asFrameworkPaint().use { nativePaint ->
+                nativePaint.shader = shader
+                drawContext.canvas.nativeCanvas.drawRect(
+                    org.jetbrains.skia.Rect.makeLTRB(rect.left, rect.top, rect.right, rect.bottom), nativePaint)
+            }
+        }
+    }
+    return true
+}

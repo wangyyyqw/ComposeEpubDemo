@@ -847,7 +847,10 @@ internal class PageComposer(
         val borderTop = placement.top + marginTop
         val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
         val groupId = floatPaintGroup(style, borderRect)
-        addBackground(style.readerBackground(borderRect)?.copy(paintGroupId = groupId))
+        val decorationClip = if (style.transforms.isEmpty()) Rect(
+            minOf(0f, borderRect.left), borderRect.top, maxOf(width.toFloat(), borderRect.right), borderRect.bottom,
+        ) else null
+        addBackground(style.readerBackground(borderRect)?.copy(paintGroupId = groupId, decorationClip = decorationClip))
         var lineTop = borderTop + insetTop
         for (measured in float.paragraph?.lines.orEmpty()) {
             checkCancellation()
@@ -857,7 +860,7 @@ internal class PageComposer(
         float.blockPage?.let { page ->
             placeFloatPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
         }
-        addBorder(style.readerBorder(borderRect)?.copy(paintGroupId = groupId))
+        addBorder(style.readerBorder(borderRect)?.copy(paintGroupId = groupId, decorationClip = decorationClip))
         floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.hasFloats = true
         publishStable()
@@ -917,11 +920,12 @@ internal class PageComposer(
         }
         draft.tableBackgrounds += page.backgrounds.map {
             it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
+                decorationClip = it.decorationClip?.translate(origin),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
         draft.tableBorders += page.borders.map {
             it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
-                clipBottom = it.clipBottom?.plus(origin.y),
+                clipBottom = it.clipBottom?.plus(origin.y), decorationClip = it.decorationClip?.translate(origin),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
     }

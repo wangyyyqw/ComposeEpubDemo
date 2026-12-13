@@ -17,6 +17,7 @@ import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -24,16 +25,28 @@ import kotlin.test.assertTrue
 
 class UniformBorderPaintTest {
     @Test
-    fun `完整及克隆等边实线框只描边一次`() {
+    fun `完整及克隆等边实线框匹配冻结半透明覆盖`() {
         val box = Rect(4.2f, 5.7f, 53.6f, 40.1f)
         val side = CssBorderSide(2f, CssBorderStyle.Solid, 0xA6333333u)
         val sides = CssBorders(side, side, side, side)
-        val reference = raster { drawRect(Color(0xA6333333), box.deflate(1f).topLeft,
-            box.deflate(1f).size, style = Stroke(2f)) }
+        // 同款 flutter_tester 独立绘制的 BGRA 摘要，覆盖全部 192×150 像素。
+        val reference = "f19edf36ec73707ca690e2bb56f82e1ce042aeaea8f122231d3e13673a217e7b"
         for (border in listOf(ReaderBorder(sides, box, true, true),
             ReaderBorder(sides, box, false, false, clone = true))) {
-            assertContentEquals(reference, raster { drawReaderBorder(border, BlendMode.SrcOver) })
+            val pixels = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+            assertEquals(reference, MessageDigest.getInstance("SHA-256").digest(pixels)
+                .joinToString("") { "%02x".format(it.toInt() and 255) })
         }
+    }
+
+    @Test
+    fun `恒色描边保留原生黑色边框的完整几何覆盖`() {
+        val box = Rect(4.2f, 5.7f, 53.6f, 40.1f)
+        val side = CssBorderSide(2f, CssBorderStyle.Solid, 0xFF000000u)
+        val border = ReaderBorder(CssBorders(side, side, side, side), box, true, true)
+        val reference = raster { drawRect(Color.Black, box.deflate(1f).topLeft,
+            box.deflate(1f).size, style = Stroke(2f)) }
+        assertContentEquals(reference, raster { drawReaderBorder(border, BlendMode.SrcOver) })
     }
 
     @Test

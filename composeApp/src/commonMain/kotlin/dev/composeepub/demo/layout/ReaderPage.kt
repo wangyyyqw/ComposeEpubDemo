@@ -360,6 +360,8 @@ internal data class ReaderBackground(
     val mixBlendMode: CssMixBlendMode = CssMixBlendMode.Normal,
     /** 正式滚动的自然背景片；背景图尺寸和位置继续按该矩形解析。 */
     val scrollRect: Rect? = null,
+    /** 浮动盒自身装饰的切片范围，背景色另按自身绘制盒裁剪。 */
+    val decorationClip: Rect? = null,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -463,20 +465,27 @@ private sealed class ReaderPaintStep {
     }
 }
 
-private fun DrawScope.drawReaderGroupContent(
-    page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
-) {
-    for (background in page.backgrounds) {
-        if (background.paintGroupId != groupId) continue
+private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
+    val content: DrawScope.() -> Unit = {
         background.color?.let {
-            drawRect(
-                it, background.rect.topLeft, background.rect.size,
-                blendMode = background.mixBlendMode.toPaintBlendMode(),
-            )
+            clipRect(background.rect.left, background.rect.top, background.rect.right, background.rect.bottom) {
+                val blend = background.mixBlendMode.toPaintBlendMode()
+                if (!drawReaderSolidRect(background.rect, it, blend)) {
+                    drawRect(it, background.rect.topLeft, background.rect.size, blendMode = blend)
+                }
+            }
         }
         background.image?.let { drawReaderBackgroundImage(it, background.rect) }
         background.gradient?.let { drawReaderBackgroundGradient(it, background.rect) }
     }
+    val clip = background.decorationClip
+    if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = content)
+}
+
+private fun DrawScope.drawReaderGroupContent(
+    page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
+) {
+    for (background in page.backgrounds) if (background.paintGroupId == groupId) drawReaderBackground(background)
     for (border in page.borders) if (border.paintGroupId == groupId) drawReaderBorder(border, inkBlend)
     val lines = page.lines + page.tableLines
     val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }

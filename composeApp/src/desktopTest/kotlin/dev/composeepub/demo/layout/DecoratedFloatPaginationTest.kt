@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -118,6 +119,53 @@ class DecoratedFloatPaginationTest {
         assertPixel(pixels, 20, 35, Color(255, 127, 127))
         assertPixel(pixels, 270, 35, Color(127, 127, 255))
         assertPixel(pixels, 1, 30, Color(127, 127, 127))
+    }
+
+    @Test
+    fun `小数浮动边框的双重背景裁剪及合成匹配冻结像素`() {
+        val page = render("<div class='f'></div>",
+            ".f{float:left;margin-left:4px;margin-top:6.600006px;width:46px;height:20px;" +
+                "border:2px solid #333;background:#ef6a55;opacity:.65}").pages.single()
+        val image = paint(page, dpr = 3)
+        val frozen = mapOf(18 to 0xFFFFFFFF, 19 to 0xFFF8F7F7, 20 to 0xFF797979,
+            25 to 0xFF92817E, 26 to 0xFFF49D90, 91 to 0xFFAD9E9B, 92 to 0xFFFFFFFF)
+        for ((row, color) in frozen) assertEquals(color.toInt(), image.getRGB(60, row), "第 $row 行")
+    }
+
+    @Test
+    fun `浮动装饰裁剪不截断声明高度之外的可见文字`() {
+        val page = render("<div class='f'>first<br/>second</div>",
+            ".f{float:left;width:70px;height:4px;border:2px solid #333;background:red;opacity:.65}").pages.single()
+        val background = page.backgrounds.single()
+        val line = page.lines.last()
+        assertTrue(line.rect.top > background.rect.bottom)
+        assertTrue(page.paintGroups.all { it.contentClip == null })
+        val image = paint(page)
+        val top = line.rect.top.toInt()
+        assertTrue(image.getRGB(0, top, image.width, line.rect.height.toInt(), null, 0, image.width).any { it != -1 })
+    }
+
+    @Test
+    fun `浮动自身变换不增加装饰分片裁剪`() {
+        val page = render("<div class='f'></div>",
+            ".f{float:left;width:60px;height:30px;transform:translateY(2px);border:2px solid #333;background:red}").pages.single()
+        assertNull(page.backgrounds.single().decorationClip)
+        assertNull(page.borders.single().decorationClip)
+    }
+
+    @Test
+    fun `祖先负外边距中的浮动保留实际装饰裁剪范围`() {
+        val page = render("<div class='outer'><div class='inner'></div></div>",
+            ".outer{margin-top:20px;margin-left:-3px;padding:4px;width:140px;height:100px;border:2px solid #333;background:red}" +
+                ".inner{float:left;margin-top:6.6px;width:30px;height:20px;border:2px solid #666;background:blue}").pages.single()
+        assertEquals(2, page.backgrounds.size)
+        val nested = page.backgrounds.single { it.color == Color.Blue }
+        assertTrue(nested.rect.top > 30f)
+        val clip = assertNotNull(nested.decorationClip)
+        assertEquals(nested.rect.top, clip.top)
+        assertEquals(nested.rect.bottom, clip.bottom)
+        assertTrue(clip.left <= nested.rect.left && clip.right >= nested.rect.right)
+        assertEquals(clip, page.borders.single { it.rect == nested.rect }.decorationClip)
     }
 
     @Test
@@ -334,12 +382,12 @@ class DecoratedFloatPaginationTest {
         assertEquals(text.length, offset)
     }
 
-    private fun paint(page: ReaderPage): BufferedImage =
-        Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
+    private fun paint(page: ReaderPage, dpr: Int = 1): BufferedImage =
+        Surface.makeRasterN32Premul(page.viewportWidth * dpr, page.viewportHeight * dpr).use { surface ->
             CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
-                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
+                Size(page.viewportWidth * dpr.toFloat(), page.viewportHeight * dpr.toFloat())) {
                 drawRect(Color.White)
-                drawReaderPage(page)
+                scale(dpr.toFloat(), pivot = Offset.Zero) { drawReaderPage(page) }
             }
             surface.makeImageSnapshot().use { image ->
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { data ->

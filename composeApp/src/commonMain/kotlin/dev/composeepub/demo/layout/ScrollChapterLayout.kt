@@ -162,11 +162,12 @@ private fun ReaderPage.copyForScroll(
             rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
         ) },
         backgrounds = backgrounds.map { it.copy(
+            decorationClip = it.decorationClip?.translate(shift),
             rect = (it.scrollRect ?: it.rect).translate(shift), scrollRect = it.scrollRect?.translate(shift),
         ) },
         textSlices = textSlices.map { it.translatedForScroll(shift) },
         borders = borders.map { it.copy(
-            clipBottom = it.clipBottom?.plus(shift.y),
+            clipBottom = it.clipBottom?.plus(shift.y), decorationClip = it.decorationClip?.translate(shift),
             rect = (it.scrollRect ?: it.rect).translate(shift), scrollRect = it.scrollRect?.translate(shift),
         ) },
         authorPageBackground = authorPageBackground,

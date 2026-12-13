@@ -36,12 +36,20 @@ internal data class ReaderBorder(
     val tableCell: Boolean = false,
     /** 表格片的下沿，保留抗锯齿裁剪与边框覆盖的合成。 */
     val clipBottom: Float? = null,
+    /** 浮动盒自身装饰的切片范围，不限制越出声明高度的子内容。 */
+    val decorationClip: Rect? = null,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
 internal data class ReaderBorderImage(val spec: CssBorderImage, val bitmap: ImageBitmap?)
 
 internal fun DrawScope.drawReaderBorder(border: ReaderBorder, inkBlend: BlendMode) {
+    val clip = border.decorationClip
+    if (clip == null) drawReaderSliceBorder(border, inkBlend)
+    else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawReaderSliceBorder(border, inkBlend) }
+}
+
+private fun DrawScope.drawReaderSliceBorder(border: ReaderBorder, inkBlend: BlendMode) {
     val bottom = border.clipBottom
     if (bottom == null || border.rect.bottom < bottom) drawReaderBorderContent(border, inkBlend)
     else clipRect(bottom = bottom) { drawReaderBorderContent(border, inkBlend) }
@@ -92,8 +100,10 @@ private fun DrawScope.drawUniformSolidBorder(border: ReaderBorder, inkBlend: Ble
         side.style != CssBorderStyle.Solid || side.effectiveWidth <= 0f
     ) return false
     val strokeBox = border.rect.deflate(side.effectiveWidth / 2f)
-    drawRect(Color((side.color ?: 0xFF000000u).toInt()), strokeBox.topLeft, strokeBox.size,
-        style = Stroke(side.effectiveWidth), blendMode = inkBlend)
+    val color = Color((side.color ?: 0xFF000000u).toInt())
+    if (!drawReaderSolidRect(strokeBox, color, inkBlend, side.effectiveWidth)) {
+        drawRect(color, strokeBox.topLeft, strokeBox.size, style = Stroke(side.effectiveWidth), blendMode = inkBlend)
+    }
     return true
 }
 
@@ -370,3 +380,5 @@ private fun Color.luminance(): Float {
     fun linear(value: Float): Float = if (value <= 0.04045f) value / 12.92f else ((value + 0.055f) / 1.055f).pow(2.4f)
     return 0.2126f * linear(red) + 0.7152f * linear(green) + 0.0722f * linear(blue)
 }
+
+internal expect fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float = 0f): Boolean
