@@ -37,28 +37,45 @@ internal actual fun DrawScope.drawWhiteLinkLayer(
     if (width <= 0 || height <= 0) return false
     val info = ImageInfo(width, height, ColorType.RGBA_F16, ColorAlphaType.PREMUL)
     Surface.makeRaster(info).use { layer ->
-        if (opaque) layer.canvas.clear(org.jetbrains.skia.Color.WHITE)
         layer.canvas.translate(m[2] - left, m[5] - top)
         layer.canvas.scale(m[0], m[4])
-        CanvasDrawScope().draw(this, layoutDirection, layer.canvas.asComposeCanvas(), size) {
-            WhiteLinkScope(this, layer).content()
+        val masks = plainText != null && plainText.codePoints().noneMatch {
+            Character.getType(it) == Character.OTHER_SYMBOL.toInt() || it == 0xfe0f
+        } && layer.drawGlyphCoverage(this, content)
+        if (!masks) {
+            if (opaque) layer.canvas.clear(org.jetbrains.skia.Color.WHITE)
+            drawInk(layer, layer.canvas, content)
         }
         layer.makeImageSnapshot().use { ink ->
             canvas.withSave {
                 canvas.nativeCanvas.resetMatrix()
                 canvas.nativeCanvas.translate(left, top)
-                ink.drawOnWhite(canvas.nativeCanvas, opaque)
+                ink.drawOnWhite(canvas.nativeCanvas, opaque, masks)
             }
         }
     }
     return true
 }
 
-private fun Image.drawOnWhite(canvas: org.jetbrains.skia.Canvas, opaque: Boolean) {
-    RuntimeShaderBuilder(whitePaper).use { builder ->
+private fun Surface.drawGlyphCoverage(scope: DrawScope, content: DrawScope.() -> Unit): Boolean {
+    canvas.clearGlyphCoverage()
+    return GlyphCoverageCanvas(canvas).use { filter ->
+        scope.drawInk(this, filter, content)
+        filter.supported
+    }
+}
+
+private fun DrawScope.drawInk(layer: Surface, canvas: org.jetbrains.skia.Canvas, content: DrawScope.() -> Unit) {
+    CanvasDrawScope().draw(this, layoutDirection, canvas.asComposeCanvas(), size) {
+        WhiteLinkScope(this, layer).content()
+    }
+}
+
+private fun Image.drawOnWhite(canvas: org.jetbrains.skia.Canvas, opaque: Boolean, masks: Boolean) {
+    RuntimeShaderBuilder(if (masks) glyphCoverage else whitePaper).use { builder ->
         makeShader(null).use { source ->
             builder.child("ink", source)
-            builder.uniform("opaqueInk", if (opaque) 1f else 0f)
+            if (!masks) builder.uniform("opaqueInk", if (opaque) 1f else 0f)
             builder.makeShader().use { shader ->
                 Paint().use { paint ->
                     paint.shader = shader
@@ -82,15 +99,19 @@ internal const val halfPrecision = """
 """
 
 // 冻结白纸图的有效通道为 XR，黑白之间有 510 个间隔。按半精度合成后再转到 16 位和 8 位。
+internal const val xrChannel = """
+        float channel8(float xr) {
+            float channel = nearest((xr * (1.0 / 510.0)) * 65535.0);
+            return floor(channel/257.0+0.5) / 255.0;
+        }
+"""
+
 private val whitePaper by lazy {
     RuntimeEffect.makeForShader("""
         uniform shader ink;
         uniform float opaqueInk;
         $halfPrecision
-        float channel8(float xr) {
-            float channel = nearest((xr * (1.0 / 510.0)) * 65535.0);
-            return floor(channel/257.0+0.5) / 255.0;
-        }
+        $xrChannel
         float resolve(float src, float dst) {
             return channel8(nearest(fp16(src + dst) * 510.0));
         }
