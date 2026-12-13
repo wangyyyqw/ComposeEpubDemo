@@ -29,6 +29,8 @@ class RepeatedSourceScrollIndexTest {
         val header = assertNotNull(cfi.pointAt(path, 0))
         val scroll = ScrollChapterLayout.fromPages(0, pages)
         val index = ChapterScrollIndex(chapter, scroll)
+        assertNull(index.cfiAt(-1, 0f))
+        assertNull(index.cfiAt(pages.size, 0f))
         for (offset in 0..3) assertEquals(0,
             assertNotNull(index.positionForCfi(assertNotNull(cfi.pointAt(path, offset)), false)).pageIndex)
         assertEquals(0, assertNotNull(index.positionForCfi(assertNotNull(cfi.rangeAt(

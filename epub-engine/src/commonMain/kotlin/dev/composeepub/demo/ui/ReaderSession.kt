@@ -803,7 +803,8 @@ class ReaderSession internal constructor(
         anchorInitialized = true
         positionReady = true
         confirmedScroll = viewport
-        updateProgress(ready)
+        // 同一行滚动只更新像素偏移，避免反复解析相同原文位置。
+        if (changedChapter || changedCfi) updateProgress(ready)
         capturePosition()
         if (confirmedPosition != previousPosition) scrollPositionDirty = true
         if (changedCfi) {

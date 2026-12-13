@@ -28,6 +28,9 @@ internal class ChapterScrollIndex(
         if (source != 0) source else first.pageIndex.compareTo(last.pageIndex)
     }
 
+    // 先按原文稳定排序，再按页分组。同高度的重复表头与正文仍按原顺序消歧。
+    private val byPage = anchors.groupBy(ScrollSourceAnchor::pageIndex)
+
     fun positionForCfi(cfi: String, allowNearest: Boolean = true): ScrollPosition? {
         val point = cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start ?: return null
         val selected = anchorFor(point, allowNearest) ?: return null
@@ -55,8 +58,7 @@ internal class ChapterScrollIndex(
     /** 返回该页在 [offset] 处首个可见来源的 CFI；页内空隙继续寻找下一行，不跳回页首。 */
     fun cfiAt(pageIndex: Int, offset: Float): String? {
         if (!offset.isFinite()) return null
-        val page = anchors.filter { it.pageIndex == pageIndex }
-        if (page.isEmpty()) return null
+        val page = byPage[pageIndex] ?: return null
         val selected = page.asSequence().filter { it.offset + it.height > offset }
             .minByOrNull(ScrollSourceAnchor::offset) ?: page.maxByOrNull(ScrollSourceAnchor::offset) ?: return null
         val point = selected.start.normalizeSurrogate(chapterRoot = cfiIndexChapterRoot)
