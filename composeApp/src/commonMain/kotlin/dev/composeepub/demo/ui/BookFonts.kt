@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.epub.detectEpubFontMediaType
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.layout.FontRunFace
 import dev.composeepub.demo.layout.FontRunResolver
@@ -112,12 +113,20 @@ internal typealias BookSystemFontResolver = (String, FontWeight, FontStyle) -> R
 /** 冻结注册器保留首个非空来源的声明；原生解码失败不能改选同一 src 或同变体的早期声明。 */
 private class UnloadedBookFont(override val weight: FontWeight, override val style: FontStyle) : Font
 
-internal class BookFontRequest(val bytes: ByteArray, val weight: FontWeight, val style: FontStyle, val variable: Boolean) {
+/** 摘要只随本次读取的字节复用，释放后重读仍须重新校验。 */
+internal class FontResourceData(val bytes: ByteArray, val mediaType: String? = bytes.detectEpubFontMediaType()) {
+    val sha256 = bytes.toByteString().sha256().hex()
+}
+
+internal class BookFontRequest(
+    private val resource: FontResourceData, val weight: FontWeight, val style: FontStyle, val variable: Boolean,
+) {
+    val bytes get() = resource.bytes
     val variations = if (variable) FontVariation.Settings(FontVariation.weight(weight.weight)) else FontVariation.Settings()
 
     fun inMemory(create: (String, () -> ByteArray, FontWeight, FontStyle, FontVariation.Settings) -> Font): LoadedBookFont {
         // Compose 缓存会比较字体标识。同一路径的不同书籍可以带不同字体。
-        val identity = "epub:${bytes.toByteString().sha256().hex()}:$variable"
+        val identity = "epub:${resource.sha256}:$variable"
         var data: ByteArray? = bytes
         val font = create(identity, { checkNotNull(data) }, weight, style, variations)
         return LoadedBookFont(font) { data = null }
@@ -501,12 +510,15 @@ internal class BookFonts(
         if (owner.add(key)) {
             val source = loaded.getOrPut(key) {
                 val resource = try {
-                    if (key.domain == FontSourceDomain.Application) applicationFonts?.readFont(key.path) else readFont(key.path)
+                    when (key.domain) {
+                        FontSourceDomain.Application -> applicationFonts?.readFont(key.path)
+                        FontSourceDomain.Book -> readFont(key.path)?.let { FontResourceData(it.bytes, it.mediaType) }
+                    }
                 } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
-                val font = supported?.let { loadFont(BookFontRequest(it.bytes, key.weight, key.style, key.variable)) }
+                val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
                 FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
-                    resource?.bytes?.isNotEmpty() == true, resource?.bytes?.toByteString()?.sha256()?.hex(),
+                    resource?.bytes?.isNotEmpty() == true, resource?.sha256,
                     supported?.let { BookFontMetrics.xHeightRatio(it.bytes) },
                     supported?.let { PunctuationFontFace.parse(it.bytes) })
             }

@@ -22,6 +22,35 @@ import kotlin.test.assertTrue
 
 class ApplicationBookFontsTest {
     @Test
+    fun `同路径字体按本次内容登记缓存标识且归还后重验清单`() {
+        var bytes = applicationSfnt(1)
+        val asset = applicationAsset(bytes)
+        val supply = ApplicationFontSupply(listOf(asset)) { bytes }
+        val identities = mutableListOf<String>()
+        val fonts = BookFonts(supply) { request ->
+            request.inMemory { identity, data, weight, style, _ ->
+                identities += identity
+                ApplicationTestFont(data().last().toInt(), weight, style)
+            }
+        }
+        val first = fonts.chapterLease(applicationChapter()) { null }
+        assertNotNull(first.resolve(emptyList()))
+        first.close()
+        bytes = applicationSfnt(2)
+        assertEquals(asset.byteCount, bytes.size.toLong())
+        val second = fonts.chapterLease(applicationChapter()) { null }
+        assertNull(second.resolve(emptyList()))
+        second.close()
+        val book = fonts.chapterLease(applicationChapter("书内")) { EpubFont(it, "font/ttf", bytes) }
+        assertNotNull(book.resolve(listOf("书内")))
+        val digest = applicationAsset(bytes).sha256
+        assertEquals(digest, book.bookSourceDigest(book.sourceBytes.keys.single { it.domain == FontSourceDomain.Book }))
+        assertEquals(listOf("epub:${asset.sha256}:false", "epub:$digest:false"), identities)
+        book.close()
+        fonts.close()
+    }
+
+    @Test
     fun `local宋保留声明400和700及斜体身份并共享真实应用字节与最后lease`() {
         val regular = applicationSfnt(1)
         val bold = applicationSfnt(3)

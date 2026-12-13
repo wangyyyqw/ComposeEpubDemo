@@ -174,7 +174,7 @@ private class DesktopStretchFixture(application: ApplicationFontSupply? = null) 
     private val loaded = mutableListOf<LoadedBookFont>()
 
     fun load(file: File, weight: FontWeight = FontWeight.Normal, variable: Boolean = false): Font =
-        assertNotNull(platform.load(BookFontRequest(file.readBytes(), weight, FontStyle.Normal, variable), resolver))
+        assertNotNull(platform.load(BookFontRequest(FontResourceData(file.readBytes()), weight, FontStyle.Normal, variable), resolver))
             .also(loaded::add).font
 
     fun chain(families: List<List<Font>>, width: Float, tail: String? = null, weight: FontWeight = FontWeight.Normal): FontFamily =
