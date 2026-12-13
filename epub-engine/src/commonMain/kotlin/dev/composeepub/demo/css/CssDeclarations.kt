@@ -394,6 +394,12 @@ private fun parseLonghand(
     TextAlignLast -> CssTextAlignLastValue(cssTextAlign(lower))
     TextTransform -> cssTextTransform(lower)
     TextAutospace -> cssTextAutospace(lower)
+    HangingPunctuation -> when (lower) {
+        "allow-end" -> true
+        "none" -> false
+        else -> null
+    }
+    TextOverflow -> lower == "ellipsis"
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     Position -> cssPosition(lower)

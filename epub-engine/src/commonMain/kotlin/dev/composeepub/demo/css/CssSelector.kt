@@ -66,7 +66,8 @@ internal data class CssSelector(
     val compounds: List<List<CssSelectorTest>>,
     val combinators: List<Char>,
     val specificity: CssSpecificity,
-    val source: StyledElementSource,
+    /** ::first-line 只参与行内排版，不生成节点，故没有元素来源。 */
+    val source: StyledElementSource?,
 ) {
     // 仅当前目标 compound 的限定用于区分局部组件和容器内正文基准。
     val locallyScoped: Boolean get() = compounds.last().any { it.locallyScoped }
@@ -114,7 +115,7 @@ internal fun parseCssSelectors(source: String, checkCancellation: () -> Unit = {
 
 private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
     private val cursor = CssCursor(source, checkCancellation)
-    private var pseudoElement = StyledElementSource.Document
+    private var pseudoElement: StyledElementSource? = StyledElementSource.Document
 
     fun parse(): CssSelector? {
         val compounds = mutableListOf<List<CssSelectorTest>>()
@@ -176,6 +177,10 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
         val doubleColon = cursor.next == ':'
         if (doubleColon) cursor.take()
         val name = cursor.identifier()?.lowercase() ?: return null
+        if (name == "first-line") {
+            pseudoElement = null
+            return CssSelectorTest(CssSpecificity()) { true }
+        }
         val source = when (name) {
             "before" -> StyledElementSource.Before
             "after" -> StyledElementSource.After

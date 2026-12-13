@@ -313,7 +313,7 @@ private class ChapterStyler(
         val applyCounters = countersActive && computed.style.display != CssDisplay.None && (footnote || path !in hiddenNotes)
         if (applyCounters) applyCounterDeclarations(computed.counterReset, computed.counterIncrement)
         val firstLetterStyle = matched[StyledElementSource.FirstLetter]?.let { rules ->
-            val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
+            val result = CssStyleComputer(rules, computed.style.firstLine ?: computed, rootFont, baseFontSize, checkCancellation).compute()
             rememberReaderInput(path, StyledElementSource.FirstLetter, result, rules)
             result.style.copy(
                 hasExplicitFontSize = rules.hasExplicitAuthorWinner(CssProperty.FontSize),
@@ -351,7 +351,7 @@ private class ChapterStyler(
 
     private fun computeElement(
         context: CssElementContext, path: List<Int>, parent: ComputedCss, chapterRootFont: Float?,
-    ): Pair<ComputedCss, Map<StyledElementSource, CssCascade>> {
+    ): Pair<ComputedCss, Map<StyledElementSource?, CssCascade>> {
         checkCancellation()
         val matched = matchRules(context)
         val cascade = matched.getValue(StyledElementSource.Document)
@@ -370,8 +370,18 @@ private class ChapterStyler(
         checkCancellation()
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation).compute(hasParent = path.isNotEmpty())
         checkCancellation()
-        rememberReaderInput(path, StyledElementSource.Document, computed, cascade)
-        return computed to matched
+        val line = when {
+            matched[null] != null && computed.style.display != CssDisplay.Inline ->
+                CssStyleComputer(matched.getValue(null), computed, chapterRootFont, baseFontSize, checkCancellation).compute()
+            computed.style.display == CssDisplay.Inline -> parent.style.firstLine?.let {
+                // 行内作者声明仍以首行使用值为父级重算，不能用首行样式整体盖掉局部字号和颜色。
+                CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
+            }
+            else -> null
+        }
+        val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
+        rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
+        return styled to matched
     }
 
     private fun rememberReaderInput(
@@ -466,8 +476,8 @@ private class ChapterStyler(
             firstLetterStyle = letter)
     }
 
-    private fun matchRules(context: CssElementContext): Map<StyledElementSource, CssCascade> {
-        val matched = mutableMapOf(StyledElementSource.Document to CssCascade())
+    private fun matchRules(context: CssElementContext): Map<StyledElementSource?, CssCascade> {
+        val matched = mutableMapOf<StyledElementSource?, CssCascade>(StyledElementSource.Document to CssCascade())
         for (rule in rules) {
             checkCancellation()
             val matches = rule.selector.matches(context)

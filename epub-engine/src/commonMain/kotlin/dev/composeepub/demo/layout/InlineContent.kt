@@ -128,6 +128,8 @@ internal data class InlineParagraph(
     val proseLineFillOwner: ProseLineFillOwner? = null,
     /** 冻结竖排块的原背景来源；独立于已合成的文字绘制底色。 */
     val rootDecorationPaint: ReaderPaintStyle? = null,
+    /** 仅原始块首段携带，绕排续片不再套用。 */
+    val firstLineStyle: CssStyle? = null,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */

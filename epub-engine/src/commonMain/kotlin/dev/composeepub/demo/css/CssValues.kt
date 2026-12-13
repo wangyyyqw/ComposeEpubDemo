@@ -38,7 +38,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BreakBefore, BreakAfter, BreakInside, Content, CounterReset, CounterIncrement,
     BoxDecorationBreak, WebkitBoxDecorationBreak,
     AspectRatio,
-    TextJustify(true), TextAlignLast(true),
+    TextJustify(true), TextAlignLast(true), HangingPunctuation(true), TextOverflow,
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
@@ -1492,10 +1492,21 @@ internal data class CssBackgroundArea(
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
     val offsets: CssPositionOffsets? = null,
+    val hangEnd: Boolean = false,
+    val ellipsis: Boolean = false,
+    val firstLine: ComputedCss? = null,
 )
 
 internal data class CssPositionOffsets(
     val top: CssLength?, val right: CssLength?, val bottom: CssLength?, val left: CssLength?,
+)
+
+internal val CssStyle.hangEnd get() = backgroundPosition.area.hangEnd
+internal val CssStyle.ellipsis get() = backgroundPosition.area.ellipsis
+internal val CssStyle.firstLine get() = backgroundPosition.area.firstLine
+internal fun CssStyle.withFirstLine(value: ComputedCss): CssStyle = copy(
+    backgroundPosition = CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y,
+        backgroundPosition.area.copy(firstLine = value)),
 )
 
 internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets

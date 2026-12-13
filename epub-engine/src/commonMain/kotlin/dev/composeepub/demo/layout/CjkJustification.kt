@@ -16,6 +16,7 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextJustify
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.hangEnd
 
 /** 原断点及垂直行盒确定后，最终单行 TLR 共同驱动绘制、盒位置与原文命中。 */
 internal class CjkJustification(
@@ -114,7 +115,12 @@ internal class CjkJustification(
             val boundary = start + offset + if (text.text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             offset !in locked && paragraph.rubies.none { checkCancellation(); boundary in it.start..it.end }
         } else emptyList()
-        val layout = if (slack > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, slack, gaps, css.textJustify)
+        val extra = if (css.hangEnd && !measured.isParagraphLast && !line.hardBreak && tailWidth == 0f) {
+            // 用挤压之后的句读实际占宽作为悬挂量，保留原断点和普通对齐的自然余量。
+            val end = text.text.indexOfLast { !it.isWhitespace() }
+            if (end >= 0 && text[end] in "，。、；：？！…") slack + natural.getBoundingBox(end).width else slack
+        } else slack
+        val layout = if (extra > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, extra, gaps, css.textJustify)
             else natural
         val bounds = layout.justifyBounds(checkCancellation)
         // 冻结居中/靠右的起点由自然宽计算；justify-all 不会抹掉这个偏移。

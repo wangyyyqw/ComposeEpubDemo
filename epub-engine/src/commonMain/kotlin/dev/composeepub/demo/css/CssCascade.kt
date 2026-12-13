@@ -615,9 +615,12 @@ internal class CssStyleComputer(
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
         val clipOverflow = computed(Overflow, inherited.clipOverflow, false)
         val offsets = positionOffsets()
-        if (offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
+        val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
+        if (!hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets)
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
+            hangEnd = hangEnd, ellipsis = ellipsis)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 

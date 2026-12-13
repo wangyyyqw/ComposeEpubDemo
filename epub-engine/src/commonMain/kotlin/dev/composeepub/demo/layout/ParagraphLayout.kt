@@ -32,6 +32,8 @@ import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.firstLine
+import dev.composeepub.demo.css.ellipsis
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextAutospace
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -107,7 +109,8 @@ internal class ParagraphLayout(
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
-    fun withFirstLetter(input: InlineParagraph, owner: StyledElement, box: FlowBox): InlineParagraph {
+    fun withFirstLetter(paragraph: InlineParagraph, owner: StyledElement, box: FlowBox): InlineParagraph {
+        val input = owner.style.firstLine?.let { paragraph.copy(firstLineStyle = it.style) } ?: paragraph
         val css = owner.firstLetterStyle ?: return input
         if (input.text.isEmpty()) return input
         val boundaries = justifyGraphemeBoundaries(input.text.text, checkCancellation)
@@ -350,7 +353,39 @@ internal class ParagraphLayout(
 
     fun measure(
         paragraph: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int? = null,
-    ): List<MeasuredLine> = measureParagraph(measurementText(paragraph, css), css, box, nativeWidth)
+    ): List<MeasuredLine> {
+        val pseudo = paragraph.firstLineStyle
+        if (pseudo == null || css.writingMode != CssWritingMode.HorizontalTb) {
+            return measureParagraph(measurementText(paragraph, css), css, box, nativeWidth)
+        }
+        val head = projectFirstLine(paragraph, box)
+        val lineStyle = pseudo.copy(backgroundPosition = css.backgroundPosition)
+        val styled = measureParagraph(measurementText(head, lineStyle), lineStyle, box, nativeWidth)
+        val first = styled.firstOrNull() ?: return styled
+        val end = first.flowEnd
+        if (end !in 1 until paragraph.text.length) return styled
+        // 断点按首行真实塑形确定；续行从同一原文边界恢复正文、清除缩进，保留绕排的整段坐标。
+        val rest = measureFrom(paragraph, css, box, end)
+        return listOf(first) + rest.map { it.copy(flowStart = it.flowStart + end, flowEnd = it.flowEnd + end) }
+    }
+
+    private fun projectFirstLine(paragraph: InlineParagraph, box: FlowBox): InlineParagraph {
+        // Compose 的 em 按已叠加的父跨度计算。每个字符仅写一次最终字号，避免乘上正文与首行的两次比例。
+        val builder = AnnotatedString.Builder(paragraph.text.text)
+        val styles = paragraph.styles.map { range ->
+            checkCancellation()
+            val original = range.item
+            val line = original.spacingCss?.firstLine?.style
+            val overlay = if (line == null || original.isImage) original else
+                span(line, line.backgroundColor, box.paintBackground).copy(
+                    isAuthoredRun = original.isAuthoredRun, backgroundBoxStyle = original.backgroundBoxStyle,
+                )
+            builder.addStyle(overlay.span, range.start, range.end)
+            overlay.paint?.let { builder.addReaderPaint(it, range.start, range.end) }
+            AnnotatedString.Range(overlay, range.start, range.end)
+        }
+        return paragraph.copy(text = builder.toAnnotatedString(), styles = styles, firstLineStyle = null)
+    }
 
     /** 盒宽保留 CSS 小数；原生整数约束向上容纳已测得的完整 advance，避免再次拆词。 */
     fun measureInlineBox(paragraph: InlineParagraph, css: CssStyle, box: FlowBox): List<MeasuredLine> =
@@ -418,6 +453,9 @@ internal class ParagraphLayout(
         } else center(measured, css, box)
         checkCancellation()
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
+        if (css.ellipsis && css.writingMode == CssWritingMode.HorizontalTb && restored.size == 1 &&
+            restored.single().line.rect.width > box.width && '\n' !in input.text.text
+        ) return listOf(ellipsize(input, css, box, restored.single()))
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
         val justified = justification.apply(restored, css, box.width, alignedParagraph)
         val filled = if (fillProse) justification.fillProseLines(justified, css, box.width, alignedParagraph) else justified
@@ -427,6 +465,40 @@ internal class ParagraphLayout(
         checkCancellation()
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
             .apply(paragraph, original, aligned, css.writingMode, plan.map)
+    }
+
+    private fun ellipsize(input: InlineParagraph, css: CssStyle, box: FlowBox, original: MeasuredLine): MeasuredLine {
+        val boundaries = justifyGraphemeBoundaries(input.text.text, checkCancellation)
+        val single = css.copy(whiteSpace = CssWhiteSpace.NoWrap)
+        fun candidate(end: Int): MeasuredLine {
+            val prefix = input.slice(0, end)
+            val text = AnnotatedString.Builder(prefix.text).apply {
+                append('…')
+                addReaderPaint(span(single, null, box.paintBackground).paint!!, end, end + 1)
+            }.toAnnotatedString()
+            // 省略号是显示字符，不新增来源；原始 UTF-16 位置已保存在切片各 run 的映射里。
+            val shortened = prefix.copy(text = text, layoutMap = null)
+            val (lines, metrics) = measuredLines(shortened, single, box, null)
+            return HorizontalRubyLayout(measurer, metrics, checkCancellation)
+                .apply(shortened, lines, center(lines, single, box), single.writingMode, null).single()
+        }
+        var low = 0
+        var high = boundaries.lastIndex
+        var best = candidate(0)
+        while (low + 1 < high) {
+            checkCancellation()
+            val mid = (low + high) ushr 1
+            val probe = candidate(boundaries[mid])
+            if (probe.line.rect.width <= box.width) {
+                low = mid
+                best = probe
+            } else high = mid
+        }
+        // 页面导航与搜索继续持有整行原文，字形命中只消费显示前缀的来源。
+        return best.copy(sourceText = original.sourceText, flowEnd = original.flowEnd, line = best.line.copy(
+            firstCfi = original.line.firstCfi, endCfi = original.line.endCfi,
+            firstOffset = original.line.firstOffset, endOffset = original.line.endOffset,
+        ))
     }
 
     /** 整段塑形时行尾空格可能悬在行框左侧，独立 RTL 行从该空格的左沿开始绘制。 */
