@@ -510,6 +510,26 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `白纸混排的彩色前缀与行内图交界匹配冻结像素`() = withFonts { _, fonts ->
+        val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")))
+        val book = EpubBook.open(input.absolutePath.toPath())
+        try {
+            withPages(book, fonts, IntSize(358, 812), CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)) { _, pages ->
+                val page = pages.single { it.images.any { image -> image.isInline } }
+                val paint = prepareReaderPagePaint(page, white)
+                val pixels = raster(page, paint) { drawPaperPage(page, 0f, Offset(16f, 16f), paint) }
+                // 冻结三倍纸面，以 ARGB 顺序覆盖生成的导读、相邻正文和图片左右边缘。
+                val block = pixels.getRGB(60, 2271, 430, 89, null, 0, 430)
+                val bytes = ByteBuffer.allocate(block.size * 4)
+                for (pixel in block) bytes.putInt(pixel)
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes.array())
+                assertEquals("01d40c3c2e2a79a85b134574280f8ce3f7877f28d4a25715871fb7466d81eda7",
+                    digest.joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+        } finally { book.close() }
+    }
+
+    @Test
     fun `冻结原书snapshot的粗体Log大字号NorthPier及扩展汉字逐token字芯使用黑色`() = withFonts { _, fonts ->
         val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_MIXED_FONTS_INPUT")) { "需指定冻结 mixed-fonts.epub" })
         assertEquals("ff5730f33e08a4a811dec7e033bc0d89903941f1609859743a508b37bc985da2", sha256(input))

@@ -421,10 +421,12 @@ internal fun DrawScope.drawReaderPage(
         }
         // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
         val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
-        if (fullPageBounds != null && paint != null && page.canLayerLinks(paint)) {
+        if (fullPageBounds != null && paint != null && page.canLayerWhiteInk(paint)) {
             // 保留纸面原点到正文的设备坐标，图层只分配到视口右下角。
             val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
-            if (drawWhiteLinkLayer(bounds) { drawReaderGroupContent(page, paint, null) }) return@clipRect
+            if (drawWhiteLinkLayer(bounds) {
+                    drawReaderGroupContent(page, paint, null, imagesFirst = paint.underlines.isEmpty())
+                }) return@clipRect
         }
         drawReaderGroupContent(page, paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
     }
@@ -442,10 +444,13 @@ internal fun DrawScope.drawReaderPage(
 }
 
 // 透明预览、作者背景及依赖底图的混合仍直接画到原画布。
-private fun ReaderPage.canLayerLinks(paint: ReaderPagePaint): Boolean =
-    paint.underlines.isNotEmpty() && paint.palette.background == Color.White &&
-        authorPageBackground == null && authorPageGradient == null && authorPageBackgroundImage == null &&
-        paintGroups.isEmpty() && backgrounds.all { it.mixBlendMode == CssMixBlendMode.Normal }
+private fun ReaderPage.canLayerWhiteInk(paint: ReaderPagePaint): Boolean {
+    if (paint.palette.background != Color.White || authorPageBackground != null || authorPageGradient != null ||
+        authorPageBackgroundImage != null || paintGroups.isNotEmpty()) return false
+    if (paint.underlines.isNotEmpty()) return backgrounds.all { it.mixBlendMode == CssMixBlendMode.Normal }
+    return backgrounds.isEmpty() && borders.isEmpty() && galleries.isEmpty() &&
+        images.any { it.bitmap != null } && images.all { it.isInline }
+}
 
 private sealed class ReaderPaintStep {
     abstract val order: Int
@@ -511,6 +516,7 @@ private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?
 
 private fun DrawScope.drawReaderGroupContent(
     page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
+    imagesFirst: Boolean = false,
 ) {
     drawReaderGroupDecorations(page, groupId, inkBlend)
     val lines = page.lines + page.tableLines
@@ -529,7 +535,9 @@ private fun DrawScope.drawReaderGroupContent(
             val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
             if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
         }
-        for (image in page.images) if (image.paintGroupId == groupId && image.fullPagePaint == null) add(ReaderPaintStep.Image(image))
+        for (image in page.images) {
+            if (image.paintGroupId == groupId && image.fullPagePaint == null && !imagesFirst) add(ReaderPaintStep.Image(image))
+        }
         for (gallery in page.galleries) if (gallery.paintGroupId == groupId) add(ReaderPaintStep.Gallery(gallery))
         for (group in page.paintGroups) {
             val rootChild = group.parentId == null || group.parentId !in groupIds
@@ -547,6 +555,8 @@ private fun DrawScope.drawReaderGroupContent(
             is ReaderPaintStep.Group -> 4
         }
     }))
+    // 白纸行内图与字形共用半精度图层，字形外沿覆盖相邻图片的部分采样点。
+    if (imagesFirst) for (image in page.images) drawReaderImage(image, preview = false)
     for (step in steps) {
         when (step) {
             is ReaderPaintStep.Text -> drawReaderTextSlice(
