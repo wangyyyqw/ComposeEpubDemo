@@ -178,7 +178,14 @@ class BenchmarkActivity : ComponentActivity() {
     private suspend fun scrollAcrossChapters(reader: EpubSession) {
         ready { reader.currentChapterIndex == 0 && reader.adjacent(1)?.chapterIndex == 1 }
         options = options.copy(readingLayoutMode = ReadingLayoutMode.ContinuousScroll)
-        delay(700)
+        // 切换模式会重新分页。固定延时可能让慢设备在恢复完成前就消耗整组手势。
+        ready {
+            reader.readingLayoutMode == ReadingLayoutMode.ContinuousScroll &&
+                reader.currentPage != null && reader.pageAt(PageTarget(0, null)) != null &&
+                reader.pageAt(PageTarget(1, null)) != null && reader.scrollRestorePosition == null
+        }
+        reader.commit(PageTarget(0, null))
+        ready { reader.scrollRestorePosition == null && reader.currentChapterIndex == 0 }
         val started = start("scroll")
         // 从第一章末页向后滚入第二章再回滚，避免在中央来回刷同几行。
         val startChapter = reader.currentChapterIndex
