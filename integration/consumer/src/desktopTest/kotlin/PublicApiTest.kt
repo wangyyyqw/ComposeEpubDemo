@@ -33,11 +33,14 @@ class PublicApiTest {
                     assertNull(info.coverBytes)
                     assertEquals(EpubTocSource.Nav, info.tocSource)
                     assertEquals(listOf("灯塔", "港湾"), info.toc.map { it.title })
+                    val destination: EpubTocEntry = info.toc.last()
+                    val chapter: EpubChapterRef = info.chapters.last()
+                    assertEquals(chapter.path, destination.target?.path)
                     desktopEpubEngine(cache).withBook(file) { session ->
                         assertEquals(info.chapters, session.metadata.chapters)
                         assertNull(session.metadata.coverBytes)
                         session.layout(360, 480)
-                        session.jumpToTocEntry(info.toc.last())
+                        session.jumpToTocEntry(destination)
                         session.awaitPage()
                         assertEquals(1, session.currentChapterIndex)
                     }

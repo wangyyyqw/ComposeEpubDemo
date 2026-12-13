@@ -3,6 +3,10 @@ public final class dev/composeepub/compose/EpubReaderKt {
 	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/ui/PageTurnMode;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
 }
 
+public final class dev/composeepub/compose/EpubReadingKt {
+	public static final fun EpubReader (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
+}
+
 public final class dev/composeepub/compose/RememberEpubSessionKt {
 	public static final fun rememberEpubSession (Ldev/composeepub/engine/EpubEngine;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
 }

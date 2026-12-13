@@ -3,6 +3,7 @@ import dev.composeepub.engine.EpubLayoutMode
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubPage
+import dev.composeepub.engine.EpubScrollPage
 import dev.composeepub.engine.EpubSession
 import dev.composeepub.engine.desktopEpubEngine
 import java.awt.image.BufferedImage
@@ -79,7 +80,7 @@ class LinkTest {
     @Test
     fun 连续滚动按切片命中并沿用缺失锚点回章首的行为() = withLinkBook { session ->
         session.setReadingLayoutMode(EpubLayoutMode.ContinuousScroll)
-        val slice = session.scrollPages.first { it.chapterIndex == 0 }
+        val slice: EpubScrollPage = session.scrollPages.first { it.chapterIndex == 0 }
         val links = session.links
         assertEquals(EpubLinkResult.Footnote, links.openAt(slice.segment.content.point(1), slice))
         assertEquals("图注", links.footnote.value?.label)

@@ -56,6 +56,53 @@ kotlin {
 
 文件与目录均使用 Okio 的 `Path`。默认采用平台和书内字体。请在应用初始化或 Compose 的 `remember` 中创建引擎，避免随重组反复开书。
 
+### 新接入推荐入口
+
+自建分页界面和 Compose 组件共用 `EpubReadingRequest`，宿主按书籍保存原文 CFI 字符串即可。以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
+
+#### 自建分页界面
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.read
+import okio.Path
+
+suspend fun readPage(engine: EpubEngine, file: Path, saved: String?, save: (String) -> Unit) =
+    engine.read(EpubReadingRequest(file, saved), onCfiChanged = save) { book ->
+        val page = book.layout(360, 480, fontSize = 18f)
+        println(book.chapterTitle)
+        println(page.sourceText)
+        if (book.turnPage(forward = true)) println(book.currentPage?.sourceText)
+        book.currentCfi
+    }
+```
+
+实际界面应在页面可见期间保持 `read` 作用域存活。用 `page.draw(drawScope)` 绘制，用正文区坐标调用 `page.cfiAt(point)` 或 `page.openLinkAt(point)`。观察 `book.footnote` 并通过 `book.dismissFootnote()` 关闭。导航用 `goToChapter(index)` 或 `goToCfi(cfi)`，二者返回已就绪的页面。翻页后读取 `book.currentPage`。只保存原文位置，避免持有已关闭的会话或页面。
+
+#### 直接嵌入 Compose
+
+```kotlin
+import androidx.compose.runtime.Composable
+import dev.composeepub.compose.EpubReader
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubReadingRequest
+import okio.Path
+
+@Composable
+fun ReaderScreen(
+    engine: EpubEngine,
+    file: Path,
+    saved: String?,
+    save: (String) -> Unit,
+    showError: @Composable (Throwable) -> Unit,
+) {
+    EpubReader(engine, EpubReadingRequest(file, saved), onCfiChanged = save, showError = showError)
+}
+```
+
+初始位置仅在开书时读取。需要保留同版本页码提示、控制连续滚动、全文搜索或自定义组件偏好时，使用下文的完整会话接口。
+
 ### 只读取书架信息
 
 在创建引擎之前即可调用。函数会在后台解析归档并自动关闭，返回值可以独立保存。
@@ -71,7 +118,7 @@ suspend fun inspect(file: Path): EpubMetadata =
 
 批量扫描时可以省略 `includeCover`，避免为每本书保留封面原始字节。`coverBytes` 在未请求、无封面、不可读或超限时为 `null`。宿主负责按需解码。已开书时直接读取 `session.metadata`，它包含书名、作者、语言、章节、目录、封面路径和资源统计，不加载封面字节。
 
-### 嵌入阅读组件
+### 使用完整会话嵌入阅读组件
 
 以下函数可以放在宿主的 `commonMain` 中。菜单和进度由宿主接收，用户切换文件或离开组合时自动关闭会话。
 
@@ -101,7 +148,7 @@ fun BookScreen(
 
 `EpubReader` 接受 `modifier`、`preferences`、翻页控制器、交互开关及 `onOpenMenu` 回调。宿主可以用 `session.toc` 获取目录，调用 `jumpToTocEntry` 导航。Android 音量键翻页需要宿主实现可选的 `ReaderVolumeKeyHost`，可参考 [MainActivity](composeApp/src/androidMain/kotlin/dev/composeepub/demo/MainActivity.kt)。
 
-### 只用引擎，自行显示页面
+### 使用完整会话自行显示页面
 
 ```kotlin
 import dev.composeepub.engine.EpubEngine
@@ -186,6 +233,12 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ```
 
 第一条验证书架信息、封面、目录回退、分页、绘制、命中、书内往返、滚动切片、脚注图文与关闭、宿主取消、全文搜索、跳转失败恢复、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
+
+### 检查版本兼容性
+
+在已配置 Android SDK 与 Xcode 的 macOS 上运行 `./gradlew --offline checkPublicApi`。首次缺少 Kotlin 校验工具时去掉 `--offline`。检查覆盖两个库的桌面、Android 和 iOS 签名，只读取已审核的版本基线。普通模块 `check` 也会执行对应校验。源码示例和类型别名另用上面的独立工程验证。
+
+提交公开接口变更前，按[兼容性检查与基线更新说明](docs/引擎能力与公共API审计.md#版本兼容性检查)审核签名差异。发布到 Maven 本地仓库后请确认宿主解析到当前候选版本，避免同名快照干扰结果。
 
 ## 运行阅读器 Demo
 

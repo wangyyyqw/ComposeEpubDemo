@@ -6,12 +6,14 @@
 
 - **自建界面已可用。** 桌面独立工程仅应用 Kotlin Multiplatform 插件，在编译期只声明引擎和测试库，运行时提供本机 Skia 支持。已实际读取书籍、生成页面、绘制到位图并从文字命中取得 CFI。排版、绘制仍使用 Compose UI，宿主需要提供运行时。
 - **可选组件已可用。** 仅声明 `epub-compose` 即可取得引擎。组件处理视图与手势。文件授权、书架、内容版本、书签及持久化由宿主管理。
-- **公开接口仍处于快照阶段。** 部分类型使用 Kotlin 类型别名。宿主源码可直接导入主包，底层类名及二进制签名仍使用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
+- **公开接口仍处于快照阶段。** 新增分页入口使用主包实际类型，完整会话的部分签名仍通过 Kotlin 类型别名引用历史包。项目尚未确定开源许可证，尚未发布公共 Maven 版本。
 
 ## 能力与边界
 
 | 宿主任务 | 入口 | 确认结果与限制 |
 | --- | --- | --- |
+| 自建分页界面 | [EpubEngine.read](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt)、`EpubReadingRequest`、`EpubReadingSession`、`EpubPageView` | 新接入推荐。分页、原文定位、自绘、命中及图文脚注均可使用主包实际类型。进度只保存 CFI。 |
+| 嵌入阅读区域 | [EpubReader(engine, request)](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReading.kt) | 从本地文件打开，宿主接收 CFI 与开书错误，组件沿用原会话生命周期。 |
 | 书架扫描 | [readEpubMetadata](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
 | 会话与资源 | [EpubEngine.withBook](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubEngine.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
 | 字体、样式、分页 | `EpubReaderStyle`、`layout`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
@@ -32,18 +34,63 @@
 4. 书内链接和严格 CFI 跳转的回退策略不同。目录与普通链接指向可读章节但锚点不存在时回到目标章首。书签或搜索需要严格定位时使用 `jumpToCfi`。
 5. 自建弹窗只在当前快照有效时绘制。不要在宿主缓存中长期保存样式文字、图片或会话。取消时尚未返回的同步解码仍会占用任务预算，返回后释放。受管引用计数不能替代进程内存测量。使用现成 `EpubReader` 时保留组件自己的弹层与手势处理，避免重复消费同一次点击。
 
-## 本轮兼容性复核
+## 版本兼容性检查
 
-以 `adca62e` 为参照，检查桌面 JAR 和 Android AAR 的 `classes.jar`。引擎桌面类文件从 919 增至 930，Android 从 915 增至 926。对内容变化的同名类执行 `javap -protected -s`，两个平台均未删除已有类及公开或受保护的签名。会话新增 `getLinks()` 和一个 Kotlin 内部的滚动切片映射方法。组件两端的类文件均保持一致。这次 JVM 字节码比较不能推断所有 Kotlin 源码、内联函数或 Native 二进制均兼容。
+### 接口选择与迁移
+
+本次只迁移常用接入路径。把历史类型直接移动到新包会改变已编译宿主引用的类名。保留原类型和原函数，新入口委托同一个阅读会话。新增声明在六份 Kotlin ABI 差异中均未引用 `dev.composeepub.demo.*`。这项核对针对 Kotlin 公开声明，不涵盖 JVM 上可反射访问的内部构造器。
+
+| 原接口 | 新接入方式 | 取舍 |
+| --- | --- | --- |
+| `EpubPosition` | `EpubReadingRequest(file, saved?.cfi)`，用 `onCfiChanged` 保存字符串 | 旧位置可直接取 CFI。回到完整会话时用 `EpubPosition(cfi)`。依赖版本、页码、滚动偏移或布局指纹提示的宿主继续使用完整位置。 |
+| `withBook` | `read(request)` | 分页可调用 `layout`、`turnPage`、`goToCfi` 和 `goToChapter`。完整目录、搜索、连续滚动和高级排版继续使用原接口。 |
+| `drawEpubPage` 和会话命中 | `page.draw(scope)`、`page.cfiAt(point)`、`page.openLinkAt(point)` | 旧页不再把点击转发到新页。查看行框或原文区间仍需完整页面模型。 |
+| `rememberEpubSession` 和 `EpubReader(session)` | `EpubReader(engine, request, …)` | 新重载使用组件默认偏好。需要自定义菜单、样式或翻页控制器时保留原重载。使用无上下文类型的 `::EpubReader` 函数引用时需指定目标重载。 |
+
+### 日常校验
+
+在配置好 JDK 17、Android SDK 36 与 Xcode 的 macOS 上执行。项目使用 [Kotlin Gradle 插件的二进制兼容性校验](https://kotlinlang.org/docs/gradle-binary-compatibility-validation.html)。以下任务名已按项目锁定的 Kotlin 2.2.21 验证。首次缺少校验工具时去掉 `--offline`。
+
+```sh
+./gradlew --offline checkPublicApi
+```
+
+根任务汇总两个模块的 `checkLegacyAbi`。各模块的 `check` 也依赖对应检查。每个模块的 `api/` 目录保存桌面 JVM、Android 与合并的 iOS KLIB 文本签名。iOS 必须覆盖设备和模拟器 arm64。基线包含旧公开类型和新接口，保留旧宿主依赖的签名。检查比较签名是否一致，兼容性新增也会触发差异。检查通过不能保证 Kotlin 源码、默认值行为及运行时语义均未改变。
+
+### 基线更新
+
+1. 先运行检查并阅读失败差异。也可用下列命令只生成候选，分别比较每个库的 `build/kotlin/abi-legacy/` 和 `api/`。
+
+```sh
+./gradlew --offline :epub-engine:dumpLegacyAbi :epub-compose:dumpLegacyAbi
+git diff --no-index epub-engine/api epub-engine/build/kotlin/abi-legacy
+git diff --no-index epub-compose/api epub-compose/build/kotlin/abi-legacy
+```
+
+2. 发现删除、改名、参数或返回类型变化时，先保留旧入口或补齐迁移路径。核对新增签名是否引入历史实现包，重点检查泛型和回调。用独立宿主验证新旧源码。已有发布版本时，还要将旧库编译的宿主放到新运行库上复测，避免仅验证重新编译后的结果。
+3. 只在变更已确认后更新相关模块，审核签名文件与实现差异，并重新运行检查。不要手动修剪生成文件中的空行。
+
+```sh
+./gradlew --offline :epub-engine:updateLegacyAbi :epub-compose:updateLegacyAbi
+git diff -- epub-engine/api epub-compose/api
+./gradlew --offline checkPublicApi
+```
+
+### 本轮证据
+
+- 从 `e74b525` 建立基线。模拟签名改名后根检查失败，还原后通过。本轮新入口也触发了预期差异。核对六份候选签名只有新增，更新后重新校验通过。
+- 桌面 JAR 及 Android AAR 的 `classes.jar` 与上一版逐个类比较。两库原有类均未删除，所有同名类的字节完全一致。旧版独立宿主先用上一版库编译，随后仅替换两个运行库并跳过 Kotlin 编译，36 个宿主类的 SHA-256 保持不变，11 项桌面测试通过。
+- 新版解压后引擎独立测试 12 项、含组件 14 项通过。独立宿主源码显式使用引擎主包现有 14 个类型别名，便于发现别名删除造成的源码不兼容。README 七段示例在 Android 和两个 iOS arm64 目标编译通过。iOS 仅完成 KLIB 签名和外部源码编译验证。
 
 ## 发布前待办
 
 1. 明确哪些历史公开类型需长期支持，避免依赖缓存、租约与内部调度细节。
-2. 类型别名无法隔离底层二进制签名。发布稳定版前需确定兼容范围，建立公共 API 变更检查，复核桌面字体后端对内部接口的使用。
-3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能和跨版本二进制兼容性未由本轮验证。项目级许可证和公共仓库发布仍待确定。
+2. 继续迁移目录、搜索和样式等类型别名，复核桌面字体后端对内部接口的使用。
+3. 本轮验证包含 Android 和 iOS 双 arm64 目标的外部 Kotlin 编译。真机阅读、独立 Swift 接入、正式窗口性能以及 Android、iOS 旧宿主运行时兼容性仍待验证。项目级许可证和公共仓库发布仍待确定。
 
 ## 复验入口
 
+- [分页接口测试](../integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt) 验证新旧 CFI 双向恢复、绘制与事件。[组件测试](../integration/consumer/src/readerTest/kotlin/ReaderTest.kt) 同时覆盖两个入口。
 - [独立宿主工程](../integration/consumer) 仅从 Maven 取库。[书架与自绘测试](../integration/consumer/src/desktopTest/kotlin/PublicApiTest.kt) 在临时目录生成样书，文件删除后继续校验封面字节。[导航测试](../integration/consumer/src/desktopTest/kotlin/NavigationTest.kt) 验证越界失败后双向翻页与重排。
 - [第三方链接测试](../integration/consumer/src/desktopTest/kotlin/LinkTest.kt) 使用发布包完成正文点击、滚动切片、脚注内容和会话生命周期验证。[慢图专项](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteImageStateTest.kt) 额外检查图片持有、任务和解码结果。
 - 运行 README 的两条 `desktopTest` 命令。第一条只在运行期加入桌面平台支持，第二条额外测试可选组件。平台编译和冻结对照结果见[实施与验收台账](实施与验收台账.md)。
