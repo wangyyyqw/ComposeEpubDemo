@@ -39,6 +39,31 @@ import okio.ByteString.Companion.toByteString
 
 class ApplicationFontSessionTest {
     @Test
+    fun 同章字号重排复用章节与外链样式但视口变化重新解析媒体条件() {
+        val entries = progressBookEntries(listOf("<p>测试正文</p>"), "@import 'media.css';") +
+            ("OPS/media.css" to "p{color:blue}".encodeToByteArray())
+        withEpubBook(entries) { book -> runBlocking {
+            val document = countLocalUrlReads(book, "OPS/chapter0.xhtml")
+            val sheet = countLocalUrlReads(book, "OPS/media.css")
+            val fixture = ApplicationSessionFonts()
+            val job = Job(coroutineContext[Job])
+            val fonts = fixture.platform.bookFonts(lazyOf(fixture.resolver))
+            val reader = ReaderSession(book, { null }, fonts, lazyOf(fixture.resolver), CoroutineScope(coroutineContext + job))
+            try {
+                reader.layout(340, 530, dev.composeepub.demo.css.CssReaderStyle(fontSize = 18f))
+                val original = reader.readingCfi
+                reader.layout(340, 530, dev.composeepub.demo.css.CssReaderStyle(fontSize = 20f))
+                assertEquals(original, reader.readingCfi)
+                assertEquals(1, document.get())
+                assertEquals(1, sheet.get())
+                reader.layout(530, 340)
+                assertEquals(1, document.get())
+                assertEquals(2, sheet.get())
+            } finally { job.cancelAndJoin(); fonts.close() }
+        } }
+    }
+
+    @Test
     fun `真实EPUB经Session与TLR已知宋黑楷local不读URL而unknown读一次不同字体`() {
         val url = localUrlFont()
         val lineEnds = listOf("宋体", "黑体", "楷体", "UnknownLocalFace").associateWith { alias ->
@@ -187,13 +212,13 @@ private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
 }
 
 /** 只转发真实归档读取并计数，沿用现有会话测试的 FS 观测方式。 */
-private fun countLocalUrlReads(book: EpubBook): AtomicInteger {
+private fun countLocalUrlReads(book: EpubBook, path: String = "OPS/good.ttf"): AtomicInteger {
     val reads = AtomicInteger()
     val field = EpubBook::class.java.getDeclaredField("archive").apply { isAccessible = true }
     val archive = field.get(book) as FileSystem
     field.set(book, object : ForwardingFileSystem(archive) {
         override fun source(file: Path): Source {
-            if (file.toString().trimStart('/') == "OPS/good.ttf") reads.incrementAndGet()
+            if (file.toString().trimStart('/') == path) reads.incrementAndGet()
             return super.source(file)
         }
     })

@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssAuthorStyles
+import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.prepareStyledChapter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -93,6 +95,9 @@ private data class Pagination(
 )
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
+/** 只复用原始章节及按视口解析的规则，字号、来源坐标和字体租约随本轮重新计算。 */
+private class ReflowInput(val index: Int, val chapter: EpubChapter, val viewport: CssViewport, val author: CssAuthorStyles)
+
 private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
@@ -167,6 +172,7 @@ class ReaderSession internal constructor(
     val fontResolver by fontResolver
 
     private val worker = Mutex()
+    private var reflowInput: ReflowInput? = null
     private var fontResourcesClosed = false
     private val jobs = mutableMapOf<Int, Job>()
     private var pagination: Pagination? = null
@@ -376,6 +382,7 @@ class ReaderSession internal constructor(
     /** 与最后字体归还共用 worker；不等待仍持有不可变投影的组合。 */
     internal suspend fun closeFontResources() = withContext(NonCancellable + Dispatchers.IO) {
         worker.withLock {
+            reflowInput = null
             fontResourcesClosed = true
             fonts.close()
         }
@@ -1429,8 +1436,9 @@ class ReaderSession internal constructor(
         var producer: Job? = null
         try {
             val leaseContext = currentCoroutineContext()
+            val foreground = index == chapterIndex
             val preparation = withContext(Dispatchers.IO) {
-                prepareChapterResources(index, request, acquired, leaseContext)
+                prepareChapterResources(index, request, acquired, leaseContext, foreground)
             }
             // 在切回调用方前登记，覆盖 withContext 返回时的及时取消丢弃结果。
             val prepared = withContext(Dispatchers.IO) {
@@ -1532,17 +1540,22 @@ class ReaderSession internal constructor(
         request: Pagination,
         acquired: (BookFonts.ChapterLease) -> Unit,
         leaseContext: CoroutineContext,
+        foreground: Boolean,
     ): ChapterPreparation = worker.withLock {
         val context = currentCoroutineContext()
         context.ensureActive()
-        val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
+        val previous = reflowInput?.takeIf { foreground && it.index == index }
+        val chapter = previous?.chapter ?: book.loadChapterWithCancellation(index) { context.ensureActive() }
         context.ensureActive()
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
+        val viewport = CssViewport(request.viewport)
+        val author = previous?.takeIf { it.viewport.size == viewport.size && it.viewport.dark == viewport.dark }?.author
+            ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets) { context.ensureActive() }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。
         val style = request.readerStyle
         val styled = prepareStyledChapter(
             chapter, if (style == null) DEFAULT_FONT_SIZE else 16f, if (style == null) DEFAULT_LINE_HEIGHT else null,
-            style, loadResource, null, { context.ensureActive() }, CssViewport(request.viewport),
+            style, loadResource, null, { context.ensureActive() }, viewport, author,
         )
         context.ensureActive()
         val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
@@ -1550,6 +1563,7 @@ class ReaderSession internal constructor(
         // 字体按需读取发生在 IO 准备返回之后，检查仍存活的分页任务而非临时 IO Job。
         val lease = fonts.chapterLease(styled) { leaseContext.ensureActive(); book.readFont(it) }.also(acquired)
         context.ensureActive()
+        if (foreground) reflowInput = ReflowInput(index, chapter, viewport, author)
         ChapterPreparation(chapter, styled, coordinates, lease)
     }
 }

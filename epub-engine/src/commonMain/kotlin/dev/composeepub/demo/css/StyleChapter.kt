@@ -221,9 +221,11 @@ internal fun prepareStyledChapter(
     chapter: EpubChapter, baseFontSize: Float, baseLineHeight: Float?, readerStyle: CssReaderStyle?,
     loadResource: (String) -> ByteArray?, popupContext: CssElementContext?, checkCancellation: () -> Unit,
     viewport: CssViewport? = null,
+    parsedAuthor: CssAuthorStyles? = null,
 ): StyledChapter {
     checkCancellation()
-    val author = CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+    val author = parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource)
+        .readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
     // 阅读行高先参与作者继承，正文目标字号仍在作者盒模型完成后覆盖。
     val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: baseLineHeight
