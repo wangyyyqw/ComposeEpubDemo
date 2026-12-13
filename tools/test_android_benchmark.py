@@ -1,0 +1,61 @@
+"""合成样书及真机报告的离线回归。"""
+from pathlib import Path
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+from build_android_benchmark import create_books
+from compare_android_benchmark import ACTIONS, BOOKS, compare
+
+
+def report(duration):
+    samples = [[f"{book}-{i}", phase, duration if i else 200_000_000]
+               for book in BOOKS for phase in ("open", "reflow") for i in range(21)]
+    frames = [["mixed-20", phase, 12_000_000, 10_000_000, 0, 0] for phase in ACTIONS for _ in range(300)]
+    return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
+                density=480, probe="采集器", books={name: name for name in BOOKS}, peakPssKiB=1000,
+                frames=frames, samples=samples)
+
+
+class BenchmarkTest(unittest.TestCase):
+    def test_books(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            create_books(root)
+            for name in BOOKS:
+                with ZipFile(root / f"{name}.epub") as book:
+                    package = ET.fromstring(book.read("EPUB/book.opf"))
+                    entries = {item.get("id"): item.get("href") for item in package.findall(".//{*}item")}
+                    chapters = package.findall(".//{*}itemref")
+                    self.assertEqual(len(chapters), 2 if name == "mixed" else 5)
+                    for item in chapters:
+                        ET.fromstring(book.read("EPUB/" + entries[item.get("idref")]))
+
+    def test_warmup_and_deadlines(self):
+        result = compare(report(100_000_000), report(80_000_000))
+        self.assertEqual("达标", result["status"])
+        self.assertEqual(80, result["after"]["timed"]["mixed/open"]["p95Ms"])
+        self.assertEqual(300, result["after"]["frames"]["turn"]["overBudget"])
+
+    def test_incomplete_frames(self):
+        after = report(78)
+        after["frames"][0][-1] = 2
+        after["frames"][-1][-2] = 1
+        result = compare(report(100), after)
+        self.assertEqual("证据不足", result["status"])
+        self.assertEqual(["turn", "scroll"], result["insufficientFrames"])
+
+    def test_guardrails(self):
+        after = report(75)
+        after["peakPssKiB"] = 1101
+        after["samples"][-2][-1] = after["samples"][-4][-1] = 106
+        result = compare(report(100), after)
+        self.assertEqual("未达标", result["status"])
+        self.assertEqual(2, len(result["failed"]))
+        self.assertEqual("未达标", compare(report(100), report(81))["status"])
+
+    def test_invalid_inputs(self):
+        for change in (dict(probe="其他版本"), dict(hz=60), dict(error="超时"), dict(samples=[])):
+            with self.assertRaises(ValueError):
+                compare(report(100), dict(report(80), **change))
