@@ -6,6 +6,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssFontFeatureSetting
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.ui.FontResourceData
+import dev.composeepub.demo.ui.ReaderFontPlatform
+import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
 import java.security.MessageDigest
 import kotlin.test.Test
@@ -13,6 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** 静态字体指标入口回归；不把未知或 CFF 字体误当作可验证轮廓。 */
@@ -41,6 +46,23 @@ class PunctuationFontMetricsTest {
             ByteArray(128) { it.toByte() },
         )
         for (bytes in samples) assertNull(PunctuationFontFace.parse(bytes))
+    }
+
+    @Test
+    fun `同一平台跨会话按字节共享检查结果且内容变动时重新取得轮廓`() {
+        val platform = desktopReaderFontPlatform()
+        fun inspect(owner: ReaderFontPlatform, bytes: ByteArray): PunctuationFontFace {
+            val fonts = owner.bookFonts(lazy { error("纯指标检查不能实例化原生字体") })
+            try {
+                return assertNotNull(fonts.inspections.inspect(FontResourceData(bytes)).punctuation)
+            } finally { fonts.close() }
+        }
+        val first = inspect(platform, font())
+        assertSame(first, inspect(platform, font()))
+        assertNotSame(first, inspect(desktopReaderFontPlatform(), font()))
+        val changed = inspect(platform, font(FontSpec(left = 100)))
+        assertEquals(.1f, assertNotNull(changed.metrics('，'.code, 400, false)).leftBearingRatio)
+        assertEquals(.25f, assertNotNull(first.metrics('，'.code, 400, false)).leftBearingRatio)
     }
 
     @Test

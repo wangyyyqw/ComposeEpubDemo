@@ -12,12 +12,15 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import kotlinx.coroutines.CancellationException
 import dev.composeepub.demo.layout.FontRunResolver
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -396,6 +399,70 @@ class BookFontsTest {
         lease.close()
         fonts.close()
         assertEquals(5, tracker.released.size)
+    }
+
+    @Test
+    fun `书内同路径多变体共享读取与覆盖检查且最后归还后重验字节`() {
+        val loaded = mutableListOf<LoadedBookFont>()
+        var releases = 0
+        val fonts = BookFonts { request ->
+            LoadedBookFont(TestBookFont(1, request.weight, request.style)) { releases++ }.also(loaded::add)
+        }
+        var reads = 0
+        val bytes = syntheticTrueTypeFont()
+        fun lease(name: String, weight: Int) = fonts.chapterLease(chapter(face(name, 1, weight..weight))) {
+            reads++
+            EpubFont(it, "font/ttf", bytes.copyOf())
+        }.also { assertNotNull(it.resolve(listOf(name))) }
+        val first = lease("正文", 400)
+        val bold = lease("粗体", 700)
+        val digest = assertNotNull(first.bookSourceDigest(first.sourceBytes.keys.single()))
+        assertEquals(digest, bold.bookSourceDigest(bold.sourceBytes.keys.single()))
+        assertEquals(1, reads)
+        assertTrue(assertNotNull(loaded.first().covers)('甲'.code))
+        assertSame(loaded.first().covers, loaded.last().covers)
+        first.close()
+        assertEquals(1, releases)
+        val third = lease("细体", 300)
+        assertEquals(1, reads)
+        bold.close()
+        third.close()
+        assertEquals(3, releases)
+        bytes[bytes.lastIndex] = (bytes.last() + 1).toByte()
+        val next = lease("正文", 400)
+        assertEquals(2, reads)
+        assertNotEquals(digest, next.bookSourceDigest(next.sourceBytes.keys.single()))
+        next.close()
+        fonts.close()
+        assertEquals(4, releases)
+    }
+
+    @Test
+    fun `读取及平台加载取消不登记引用也不误释放其他章节来源`() {
+        for (cancelRead in listOf(true, false)) {
+            var reads = 0
+            var releases = 0
+            val fonts = BookFonts { request ->
+                if (!cancelRead && reads == 1) throw CancellationException("解码取消")
+                LoadedBookFont(TestBookFont(1, request.weight, request.style)) { releases++ }
+            }
+            fun lease() = fonts.chapterLease(chapter(face("正文", 1))) {
+                reads++
+                if (cancelRead && reads == 1) throw CancellationException("读取取消")
+                readFont(it)
+            }
+            val cancelled = lease()
+            assertFailsWith<CancellationException> { cancelled.resolve(listOf("正文")) }
+            val active = lease()
+            assertNotNull(active.resolve(listOf("正文")))
+            assertEquals(2, reads)
+            cancelled.close()
+            assertEquals(0, releases)
+            assertEquals(1, active.sourceBytes.size)
+            active.close()
+            fonts.close()
+            assertEquals(1, releases)
+        }
     }
 
     @Test

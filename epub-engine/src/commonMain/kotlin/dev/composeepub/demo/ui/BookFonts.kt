@@ -26,6 +26,7 @@ import dev.composeepub.demo.layout.FontRunFace
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.PunctuationFontFace
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import okio.ByteString.Companion.toByteString
 import okio.HashingSink
 import okio.blackholeSink
@@ -39,6 +40,7 @@ class ReaderFontPlatform internal constructor(
     internal val systemFont: BookSystemFontResolver? = null,
     private val createFont: (BookFontRequest) -> LoadedBookFont,
 ) {
+    private val inspections = FontInspections()
     internal var fontRunClusters: ((String) -> List<Int>)? = null
 
     internal fun withApplicationFonts(supply: ApplicationFontSupply?) =
@@ -47,7 +49,10 @@ class ReaderFontPlatform internal constructor(
         }
 
     internal fun bookFonts(resolver: Lazy<FontFamily.Resolver>) = BookFonts(applicationFonts, buildChain, systemFont) { load(it, resolver.value) }
-        .also { it.fontRunClusters = fontRunClusters }
+        .also {
+            it.fontRunClusters = fontRunClusters
+            it.inspections = inspections
+        }
 
     internal fun load(request: BookFontRequest, resolver: FontFamily.Resolver): LoadedBookFont? {
         var candidate: LoadedBookFont? = null
@@ -175,9 +180,37 @@ private data class RequestedFontFamily(
 
 private data class FontFamilyRequest(val names: List<String>, val stretch: Float)
 
-private class ParsedFontMetrics(resource: FontResourceData) {
+/** 同一平台的阅读会话按实际内容共享检查。惰性值只在首次计算期间持有输入，完成后仅保留数值与轮廓指标。 */
+internal class FontInspections {
+    private val entries = MutableStateFlow<Map<String, Lazy<ParsedFontMetrics>>>(emptyMap())
+
+    fun inspect(resource: FontResourceData): ParsedFontMetrics {
+        val digest = resource.sha256
+        entries.value[digest]?.let { return it.value }
+        val parsed = lazy { ParsedFontMetrics(resource) }
+        while (true) {
+            val current = entries.value
+            current[digest]?.let { return it.value }
+            val next = current.toMutableMap()
+            if (next.size >= 16) next.remove(next.keys.first())
+            next[digest] = parsed
+            if (entries.compareAndSet(current, next)) return parsed.value
+        }
+    }
+}
+
+internal class ParsedFontMetrics(resource: FontResourceData) {
     val xHeight = BookFontMetrics.xHeightRatio(resource.bytes)
     val punctuation = PunctuationFontFace.parse(resource.bytes)
+}
+
+/** 同一本书的不同字重、样式继续独立登记原生字体，仅合并读取及字形覆盖检查。 */
+private class ActiveFontResource(resource: FontResourceData?) {
+    val readable = resource?.bytes?.isNotEmpty() == true
+    val digest = resource?.sha256
+    val supported = resource?.takeIf { readable && it.mediaType in nativeBookFontTypes }
+    val coverage by lazy(LazyThreadSafetyMode.NONE) { supported?.let { fontCoverage(it.bytes) } }
+    var variants = 0
 }
 
 private class FontSource(
@@ -195,8 +228,8 @@ internal class BookFonts(
 
     private val hostFamilies = applicationFonts?.hostFamilies.orEmpty()
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
-    // 仅保留度量，不持有字体字节。重新读取后按实际内容区分来源变更。
-    private val metrics = linkedMapOf<String, ParsedFontMetrics>()
+    private val bookResources = mutableMapOf<String, ActiveFontResource>()
+    var inspections = FontInspections()
     private val legacySources = mutableSetOf<FontSourceKey>()
     private var closed = false
     var fontRunClusters: ((String) -> List<Int>)? = null
@@ -584,39 +617,43 @@ internal class BookFonts(
 
     private fun acquire(key: FontSourceKey, owner: MutableSet<FontSourceKey>, readFont: (String) -> EpubFont?): Font? {
         checkOpen()
-        if (owner.add(key)) {
-            val source = loaded.getOrPut(key) {
-                val resource = try {
-                    when (key.domain) {
-                        FontSourceDomain.Application -> applicationFonts?.readFont(key.path)
-                        FontSourceDomain.Book -> readFont(key.path)?.let { FontResourceData(it.bytes, it.mediaType) }
-                    }
-                } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
-                val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
-                val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
-                if (font != null && font.covers == null && key.domain == FontSourceDomain.Book) {
-                    font.covers = fontCoverage(checkNotNull(supported).bytes)
-                }
-                val parsed = supported?.let {
-                    metrics.getOrPut(it.sha256) {
-                        if (metrics.size >= 16) metrics.remove(metrics.keys.first())
-                        ParsedFontMetrics(it)
-                    }
-                }
-                FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
-                    resource?.bytes?.isNotEmpty() == true, resource?.sha256,
-                    parsed?.xHeight, parsed?.punctuation)
-            }
-            source.references++
+        if (key in owner) return loaded.getValue(key).loaded?.font
+        val source = loaded.getOrPut(key) { loadSource(key, readFont) }
+        // 读取或平台加载被取消时，不能留下未取得引用的 key。
+        owner.add(key)
+        source.references++
+        return source.loaded?.font
+    }
+
+    private fun loadSource(key: FontSourceKey, readFont: (String) -> EpubFont?): FontSource {
+        val book = key.domain == FontSourceDomain.Book
+        val resource = when (key.domain) {
+            FontSourceDomain.Application -> ActiveFontResource(applicationFonts?.readFont(key.path))
+            FontSourceDomain.Book -> bookResources[key.path] ?: readBookResource(key.path, readFont)
         }
-        return loaded[key]?.loaded?.font
+        val supported = resource.supported
+        val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
+        if (book && font != null && font.covers == null) font.covers = resource.coverage
+        val parsed = supported?.let(inspections::inspect)
+        if (book) {
+            bookResources[key.path] = resource
+            resource.variants++
+        }
+        return FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
+            resource.readable, resource.digest, parsed?.xHeight, parsed?.punctuation)
+    }
+
+    private fun readBookResource(path: String, readFont: (String) -> EpubFont?): ActiveFontResource {
+        val data = try {
+            readFont(path)?.let { FontResourceData(it.bytes, it.mediaType) }
+        } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+        return ActiveFontResource(data)
     }
 
     /** 终止新解析并归还兼容引用，正式 lease 最后归还时才释放来源。 */
     fun close() {
         if (closed) return
         closed = true
-        metrics.clear()
         releaseSources(legacySources)
     }
 
@@ -625,6 +662,9 @@ internal class BookFonts(
             val source = loaded[key] ?: continue
             if (--source.references == 0) {
                 loaded.remove(key)
+                if (key.domain == FontSourceDomain.Book && --bookResources.getValue(key.path).variants == 0) {
+                    bookResources.remove(key.path)
+                }
                 source.loaded?.release?.invoke()
             }
         }
