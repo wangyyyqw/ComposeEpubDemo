@@ -268,11 +268,10 @@ private fun ScrollPaperList(
             pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
         }
     }
+    val layers = rememberPaperLayers(reader, paints)
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
-            val content = page.segment.content
-            val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
-            ScrollPaperSegment(reader, page, extent, paints, originX)
+            ScrollPaperSegment(reader, page, layers, paints, originX)
         }
     }
 }
@@ -281,11 +280,12 @@ private fun ScrollPaperList(
 private fun ScrollPaperSegment(
     reader: ReaderSession,
     page: ReaderScrollPage,
-    extent: Float,
+    layers: PaperLayers,
     paints: PaperPaintCache,
     originX: Float,
 ) {
     val content = page.segment.content
+    val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, paints) { paints.paint(content) }
     val description = remember(content) {
@@ -305,7 +305,7 @@ private fun ScrollPaperSegment(
                     ?.let { scrollGeometryShift(content, it) } ?: 0f
                 rects.map { it.translate(Offset(0f, shift)) }
             }.orEmpty()
-        drawPaperPage(content, 0f, Offset(originX, 0f), paint, highlights)
+        layers.draw(this, content, Offset(originX, 0f), paint, highlights)
     }
 }
 

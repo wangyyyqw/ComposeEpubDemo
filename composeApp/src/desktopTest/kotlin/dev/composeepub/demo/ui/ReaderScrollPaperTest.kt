@@ -35,6 +35,27 @@ import kotlin.test.assertTrue
 
 class ReaderScrollPaperTest {
     @Test
+    fun 往返滚动命中与淘汰图层后原页像素保持一致() = withScrollSession(
+        listOf((1..14).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        withPaperScene(reader, cssSize = IntSize(240, 280), density = 2f) { paper ->
+            paper.settle()
+            fun pixels() = paper.surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData()).use { it.bytes }
+            }
+            val original = pixels()
+            for (index in listOf(2, 4, 6, 8, 10, 8, 6, 4, 2)) {
+                paper.list.requestScrollToItem(index)
+                paper.settle()
+                assertFalse(original.contentEquals(pixels()))
+            }
+            paper.list.requestScrollToItem(0)
+            paper.settle()
+            assertTrue(original.contentEquals(pixels()))
+        }
+    }
+
+    @Test
     fun `正式纸面在一倍二倍三倍密度下与会话视口等高`() = withScrollSession(
         listOf("<p>密度下的会话视口。</p>"),
     ) { reader, _, _, _ ->

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -35,6 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
@@ -295,6 +300,53 @@ internal class PaperPaintCache(private val palette: ReaderPaintPalette, private 
     }
 }
 
+/** 仅保留当前窗口最近绘制的纸面指令。搜索标记随命中改变，始终走实时绘制。 */
+internal class PaperLayers(private val graphics: GraphicsContext, private val reader: ReaderSession) {
+    private class Entry(
+        val layer: GraphicsLayer, val size: Size, val origin: Offset, val images: ReaderImageOwnership.Lease?,
+    )
+
+    private val recent = linkedMapOf<ReaderPage, Entry>()
+
+    fun draw(scope: DrawScope, page: ReaderPage, origin: Offset, paint: ReaderPagePaint, marks: List<Rect>) {
+        if (marks.isNotEmpty()) return scope.drawPaperPage(page, 0f, origin, paint, marks)
+        val cached = recent.remove(page)
+        val entry = if (cached != null && cached.size == scope.size && cached.origin == origin) cached else {
+            cached?.let(::release)
+            if (recent.size == 6) release(recent.remove(recent.keys.first())!!)
+            val layer = graphics.createGraphicsLayer()
+            // 录制时复制密度值，避免图层再次引用外层绘制上下文。
+            val density = Density(scope.density, scope.fontScale)
+            layer.record(density, scope.layoutDirection, IntSize(scope.size.width.toInt(), scope.size.height.toInt())) {
+                drawPaperPage(page, 0f, origin, paint)
+            }
+            Entry(layer, scope.size, origin, reader.retainPresentedPages(listOf(page)))
+        }
+        recent[page] = entry
+        scope.drawLayer(entry.layer)
+    }
+
+    private fun release(entry: Entry) {
+        graphics.releaseGraphicsLayer(entry.layer)
+        entry.images?.close()
+    }
+
+    fun close() {
+        recent.values.forEach(::release)
+        recent.clear()
+    }
+}
+
+@Composable
+internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache): PaperLayers {
+    val graphics = LocalGraphicsContext.current
+    val layers = remember(reader, paints, graphics, LocalDensity.current, LocalLayoutDirection.current) {
+        PaperLayers(graphics, reader)
+    }
+    DisposableEffect(layers) { onDispose(layers::close) }
+    return layers
+}
+
 @Composable
 private fun ReaderPageCanvas(
     reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
@@ -306,6 +358,7 @@ private fun ReaderPageCanvas(
     val paints = remember(reader, reader.navigationVersion, reader.currentChapterIndex, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
+    val layers = rememberPaperLayers(reader, paints)
     val description = remember(current) {
         AnnotatedString(current.lines.joinToString("\n") { line ->
             line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
@@ -326,8 +379,8 @@ private fun ReaderPageCanvas(
                 val paint = remember(paints) { paints.paint(page) }
                 val marks = if (side == 0) highlights else emptyList()
                 // 邻页切换为当前页只更新图层平移，纸面和标注未变时保留绘制回调。
-                val draw: DrawScope.() -> Unit = remember(paint, inset, marks) {
-                    { drawPaperPage(page, 0f, inset, paint, marks) }
+                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, marks) {
+                    { layers.draw(this, page, inset, paint, marks) }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
                     translationX = coverShift(side, turn.offset, next != null) * size.width
