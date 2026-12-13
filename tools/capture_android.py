@@ -25,9 +25,12 @@ RUNNER = APP + ".AndroidLayoutCapture"
 REMOTE = "cache/epub-capture"
 FONTS = tuple(f"SourceHan{family}SC-{weight}.otf" for family in ("Serif", "Sans") for weight in ("Regular", "Bold"))
 TEST_SOURCE = "kotlin/dev/composeepub/demo/capture"
+SHARED_SOURCES = ("CaptureJson.kt", "CaptureLayout.kt", "CaptureStyles.kt", "CaptureMargins.kt", "CaptureFontNames.kt")
 MODULE = "composeApp"
-BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", f"{MODULE}/build.gradle.kts", f"{MODULE}/reader-fonts.tsv")
-PRODUCTION = (f"{MODULE}/src/commonMain", f"{MODULE}/src/androidMain")
+MODULES = ("epub-engine", "epub-compose", MODULE)
+BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", "build.gradle.kts",
+                *(f"{module}/build.gradle.kts" for module in MODULES), f"{MODULE}/reader-fonts.tsv")
+PRODUCTION = tuple(f"{module}/src/{part}" for module in MODULES for part in ("commonMain", "androidMain"))
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -52,7 +55,7 @@ def copy_project(project):
 def add_probe(project):
     sources_dir = project / MODULE / "src/androidMain"
     shared = ROOT / MODULE / "src/desktopTest" / TEST_SOURCE
-    sources = [shared / "CaptureJson.kt", shared / "CaptureLayout.kt", *sorted((TOOLS / "android_capture").glob("*.kt"))]
+    sources = [*(shared / name for name in SHARED_SOURCES), *sorted((TOOLS / "android_capture").glob("*.kt"))]
     capture_sources = {path.relative_to(ROOT): path.read_bytes() for path in sources}
     target = sources_dir / TEST_SOURCE
     target.mkdir(parents=True, exist_ok=True)
@@ -71,6 +74,14 @@ def add_probe(project):
     manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
     with (project / MODULE / "build.gradle.kts").open("a", encoding="utf-8") as build:
         build.write('\nandroid { buildTypes.named("debug") { applicationIdSuffix = ".capture" } }\n')
+        build.write("""
+// 只允许隔离采集包的探针访问内部测量数据。
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name != "compileDebugKotlinAndroid") return@configureEach
+    val modules = listOf("epub-engine", "epub-compose").map { rootProject.file("$it/build") }
+    friendPaths.from(libraries.filter { file -> modules.any { file.startsWith(it) } })
+}
+""")
     result = sha256()
     for path, contents in sorted(capture_sources.items()):
         result.update(path.as_posix().encode() + b"\0" + sha256(contents).digest())

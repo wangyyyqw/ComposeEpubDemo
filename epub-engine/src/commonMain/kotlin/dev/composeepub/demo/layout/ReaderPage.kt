@@ -1,0 +1,917 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.style.TextDecoration
+import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssClipPath
+import dev.composeepub.demo.css.CssFilter
+import dev.composeepub.demo.css.CssFilterKind
+import dev.composeepub.demo.css.CssInsets
+import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTransform
+import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.css.CssWritingMode
+import kotlin.math.floor
+
+/** 章内坐标是可见原文的 UTF-16 半开区间。所有几何都是页内 CSS 像素。 */
+class ReaderPage internal constructor(
+    val spineIndex: Int,
+    val chapterPath: String,
+    val viewportWidth: Int,
+    val viewportHeight: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    /** 当前页面的章锚点片段，长度等于 [endOffset] 减 [firstOffset]。 */
+    val sourceText: String,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val lines: List<ReaderLine>,
+    val images: List<ReaderImage>,
+    internal val backgrounds: List<ReaderBackground>,
+    internal val textSlices: List<ReaderTextSlice>,
+    internal val borders: List<ReaderBorder> = emptyList(),
+    /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
+    internal val authorPageBackground: Color? = null,
+    /** 仅来自书籍真实 body 的渐变背景。 */
+    internal val authorPageGradient: ReaderBackgroundGradient? = null,
+    /** 仅来自书籍真实 body 的背景图。 */
+    internal val authorPageBackgroundImage: ReaderBackgroundImage? = null,
+    internal val rubies: List<ReaderRuby> = emptyList(),
+    /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
+    val tableLines: List<ReaderLine> = emptyList(),
+    /** 本页按元素分组的合成层；组按 [ReaderPaintGroup.order] 参与前景绘制。 */
+    internal val paintGroups: List<ReaderPaintGroup> = emptyList(),
+    /** 真实 body 的组不透明度；仅作者整页背景使用，正文由 body 的 PageBand 组处理。 */
+    internal val authorPageOpacity: Float = 1f,
+    /** 多帧画廊以单个原子占位参与本页绘制；帧正文仍保留独立普通页载荷。 */
+    internal val galleries: List<ReaderGallery> = emptyList(),
+    /** 分页器在本页真实流中消费的高度；未提供时由滚动布局从绘制几何回退推导。 */
+    internal val flowExtent: Float = Float.NaN,
+    /** writePage 实际裁掉的页尾普通文字行高留白。 */
+    internal val tailTextTrim: Float = 0f,
+    /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
+    internal val preserveScrollViewport: Boolean = false,
+    internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
+) {
+    private var boxGeometry: List<ReaderInlineBox> = emptyList()
+    val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
+    private var tableFlow: List<ReaderTableFlowLine> = emptyList()
+    internal val tableFlowLines: List<ReaderTableFlowLine> get() = tableFlow
+
+    /** 仅在封页／复制发布前附加几何，保留原有页面构造入口。 */
+    internal fun withInlineBoxes(boxes: List<ReaderInlineBox>): ReaderPage = apply { boxGeometry = boxes }
+
+    internal fun withTableFlowLines(lines: List<ReaderTableFlowLine>): ReaderPage = apply { tableFlow = lines }
+}
+
+/** 表格外层的空显示行保留流终点、顺序和当前页格框，不生成额外文字或绘制步骤。 */
+internal data class ReaderTableFlowLine(
+    val bottom: Float, val order: Int, val cells: List<ReaderTableCell> = emptyList(),
+)
+
+/** 当前页可见的真实单元格。跨页及重复表头仍指向原元素，不占用正文偏移。 */
+internal data class ReaderTableCell(val sourcePath: List<Int>, val rect: Rect, val order: Int)
+
+/** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
+internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(
+    spineIndex = spineIndex, chapterPath = chapterPath,
+    viewportWidth = viewportWidth, viewportHeight = viewportHeight,
+    firstOffset = firstOffset, endOffset = endOffset, sourceText = sourceText,
+    firstCfi = firstCfi, endCfi = endCfi, lines = lines, images = images,
+    backgrounds = backgrounds, textSlices = textSlices, borders = borders,
+    authorPageBackground = authorPageBackground, authorPageGradient = authorPageGradient,
+    authorPageBackgroundImage = authorPageBackgroundImage, rubies = rubies, tableLines = tableLines,
+    paintGroups = paintGroups, authorPageOpacity = authorPageOpacity, galleries = galleries,
+    flowExtent = flowExtent,
+    tailTextTrim = tailTextTrim,
+    preserveScrollViewport = preserveScrollViewport,
+    blockImageClips = blockImageClips,
+).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
+
+/** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
+internal data class ReaderGalleryFrame(
+    val sourcePath: List<Int>,
+    val pages: List<ReaderPage>,
+    val pageTops: List<Float>,
+    val usedHeight: Float,
+    val imageResourcePath: String?,
+)
+
+/** 画廊是一个正文流原子块；选择状态不进入分页结果，默认绘制帧零。 */
+internal data class ReaderGallery(
+    val sourcePath: List<Int>,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val sourceText: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val rect: Rect,
+    val scale: Float,
+    val indicatorExtent: Float,
+    val frames: List<ReaderGalleryFrame>,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
+) {
+    val contentHeight: Float get() = (rect.height - indicatorExtent).coerceAtLeast(0f)
+
+    /** CFI 先解析成真实 DOM 路径，再用路径段比较归属帧，不猜测字符串前缀。 */
+    fun frameIndexForSourcePath(path: List<Int>): Int? = frames.indexOfFirst { frame ->
+        path.size >= frame.sourcePath.size && frame.sourcePath.indices.all { path[it] == frame.sourcePath[it] }
+    }.takeIf { it >= 0 }
+}
+
+/** 同页同元素片段的合成组；子组嵌套在父组 saveLayer 内。 */
+internal data class ReaderPaintGroup(
+    val id: Int,
+    val parentId: Int?,
+    val opacity: Float,
+    val order: Int,
+    val clipPath: CssClipPath? = null,
+    val filters: List<CssFilter> = emptyList(),
+    val transforms: List<CssTransform> = emptyList(),
+    val transformOriginX: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val transformOriginY: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val borderBox: Rect = Rect.Zero,
+    val borders: CssBorders? = null,
+    val padding: CssInsets = CssInsets(),
+    val margin: CssInsets = CssInsets(),
+    val backdropFilters: List<CssFilter> = emptyList(),
+    /** 固定高度的行内原子内容裁剪；与命中和选区共享实际内容盒。 */
+    val contentClip: Rect? = null,
+    /** 正式滚动的自然效果参考盒；分页合成仍使用 [borderBox]。 */
+    val scrollRect: Rect? = null,
+)
+
+/** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
+data class ReaderLine internal constructor(
+    val firstOffset: Int,
+    val endOffset: Int,
+    val rect: Rect,
+    val baseline: Float,
+    val sourceRuns: List<ReaderSourceRun>,
+    val sourceMarkers: List<ReaderSourceMarker>,
+    val hardBreak: Boolean,
+    val firstCfi: String?,
+    val endCfi: String?,
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val textLayout: TextLayoutResult,
+    val layoutOrigin: Offset,
+    val writingMode: CssWritingMode = CssWritingMode.HorizontalTb,
+    val verticalGlyphs: List<ReaderVerticalGlyph> = emptyList(),
+    val verticalRubies: List<ReaderVerticalRuby> = emptyList(),
+    internal val emphasisRuns: List<androidx.compose.ui.text.AnnotatedString.Range<ReaderTextEmphasis>> = emptyList(),
+    internal val paintGroupId: Int? = null,
+    internal val paintOrder: Int = 0,
+    /** 行基础计算 CSS 的有序字族列表；null 表示未观测，不据此推断实际字形字体。 */
+    val baseFontFamilies: List<String>? = null,
+    /** 当前文字样式没有阴影、背景或装饰等超出字体度量的绘制效果。 */
+    internal val continuationSafe: Boolean = false,
+    /** 横排行接续裁切使用不含行高 leading 的内容字形度量；未观测时安全回退整页。 */
+    internal val continuationBounds: Rect? = null,
+    /** 分页器实际应用到本页首部的文字 trim；仅本页首行可能非零。 */
+    internal val textTopTrim: Float = 0f,
+    /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
+    internal val textBottomTrim: Float = 0f,
+    internal val listMarker: ReaderListMarker? = null,
+    /** 仅绘制载荷；尾字形没有新增原文、CFI 或可选择码元。 */
+    internal val hyphenTail: ReaderLineTail? = null,
+    internal val paintHyphenTail: Boolean = true,
+    /** 软点测量行的真实原显示片段，保留字体投影与绘制注解；不含附加尾字形。 */
+    internal val originalDisplayText: AnnotatedString? = null,
+    /** 原显示片段在准备输入中的起点；只供还原后的逐行对齐使用。 */
+    internal val originalDisplayStart: Int = 0,
+    /** 本行测量、绘制与命中共享的标点及字距调整。 */
+    internal val spacing: LineSpacing? = null,
+) {
+    /** 封页前绑定所属竖排片；列框和来源保留，裁剪只约束该片的绘制。 */
+    internal var verticalFragment: ReaderVerticalFragment? = null
+        private set
+
+    internal fun withVerticalFragment(fragment: ReaderVerticalFragment?): ReaderLine = apply {
+        verticalFragment = fragment
+    }
+}
+
+internal data class ReaderLineTail(val layout: TextLayoutResult, val advance: Float, val offsetX: Float = 0f)
+
+/** 同一竖排片共享不可变的来源范围和流占位裁剪框，不按相邻列坐标猜测归属。 */
+internal data class ReaderVerticalFragment(
+    val firstOffset: Int, val endOffset: Int, val clip: Rect,
+    /** 正式分页按剩余高度重新分列，区别于普通的整块裁剪。 */
+    val recolumned: Boolean,
+)
+
+/** 竖排手绘装饰保留原CSS三条线、作者色及块级主题覆盖来源。 */
+internal data class ReaderVerticalDecoration(
+    val lines: Set<CssTextDecorationLine>,
+    val color: UInt?,
+    val rootPaint: ReaderPaintStyle,
+    val runColor: UInt,
+)
+
+/** [rect] 是 advance 占位格；先平移 [origin]，再绕零点旋转、缩放后绘制 [layout]。 */
+data class ReaderVerticalGlyph internal constructor(
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val rect: Rect,
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val rotationDegrees: Float,
+    val scale: Float = 1f,
+    val combined: Boolean = false,
+    /** 保留既有Compose装饰投影供页面观测；竖排绘制只消费decorationSource。 */
+    val decoration: TextDecoration? = null,
+    internal val emphasis: ReaderTextEmphasis? = null,
+    /** 纵向装饰取原CSS字号；无装饰的注音和尾字不消费此值。 */
+    internal val decorationFontSize: Float = 0f,
+    internal val decorationSource: ReaderVerticalDecoration? = null,
+)
+
+/** 注音范围属于宿主段落；[glyphs] 的 UTF-16 位置只属于注音串，不构造正文来源。 */
+data class ReaderVerticalRuby internal constructor(
+    val baseStart: Int,
+    val baseEnd: Int,
+    val glyphs: List<ReaderVerticalGlyph>,
+    internal val style: CssStyle? = null,
+)
+
+/** 翻页和试排只复制几何，真实 TLR 及来源保持共享。 */
+internal fun ReaderLine.translated(delta: Offset): ReaderLine = copy(
+    rect = rect.translate(delta), baseline = baseline + delta.y, layoutOrigin = layoutOrigin + delta,
+    continuationBounds = continuationBounds?.translate(delta),
+    verticalGlyphs = verticalGlyphs.map { it.translated(delta) },
+    verticalRubies = verticalRubies.map { ruby -> ruby.copy(glyphs = ruby.glyphs.map { it.translated(delta) }) },
+).withVerticalFragment(verticalFragment?.let { it.copy(clip = it.clip.translate(delta)) })
+
+private fun ReaderVerticalGlyph.translated(delta: Offset) = copy(rect = rect.translate(delta), origin = origin + delta)
+
+/** [domPath] 以 EPUB 根元素为起点，使用原始子节点的零基下标。折叠空格可覆盖多个原始码元。 */
+data class ReaderSourceRun internal constructor(
+    val layoutStart: Int,
+    val layoutEnd: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    val domPath: List<Int>,
+    val domStart: Int,
+    val domEnd: Int,
+    /** 同一显示空格的其他原文片段，不增加显示或章内字符。 */
+    val aliases: List<ReaderSourceAlias> = emptyList(),
+    /** 实际测量码元到本段真实来源的映射；恒等段不分配。 */
+    internal val textMap: Utf16TextMap? = null,
+)
+
+internal fun ReaderSourceRun.sourceBoundary(layout: Int, ceiling: Boolean = false): Int =
+    textMap?.sourceAt(layout - layoutStart, ceiling) ?: (layout - layoutStart).coerceIn(0, endOffset - firstOffset)
+
+/** 覆盖映射保留跨行 tab 的同一 DOM 码元；章内消费边界另按单调 sourceBoundary 推进。 */
+internal fun ReaderSourceRun.intersectLayout(start: Int, end: Int, rebase: Int = 0): ReaderSourceRun? {
+    val from = maxOf(layoutStart, start)
+    val until = minOf(layoutEnd, end)
+    if (from >= until) return null
+    if (from == layoutStart && until == layoutEnd && rebase == 0) return this
+    val sourceStart = sourceBoundary(from)
+    val sourceEnd = sourceBoundary(until, ceiling = true)
+    if (sourceStart >= sourceEnd) return null
+    return copy(
+        layoutStart = from - rebase, layoutEnd = until - rebase,
+        firstOffset = firstOffset + sourceStart, endOffset = firstOffset + sourceEnd,
+        domStart = domStart + sourceStart,
+        domEnd = if (sourceEnd == endOffset - firstOffset) domEnd else domStart + sourceEnd,
+        aliases = aliases.filter { it.layoutOffset in from until until }
+            .map { it.copy(layoutOffset = it.layoutOffset - rebase) },
+        textMap = textMap?.window(from - layoutStart, until - layoutStart),
+    )
+}
+
+/** [layoutOffset] 指向所属段落内的一个折叠空格；原文区间仍按各节点独立保存。 */
+data class ReaderSourceAlias internal constructor(
+    val layoutOffset: Int,
+    val domPath: List<Int>,
+    val domStart: Int,
+    val domEnd: Int,
+)
+
+enum class ReaderSourceMarkerKind { Image, HardBreak, InlineBox }
+
+/** 图片占位和硬换行的章内范围。单独成块的图片及段首的 br 可以是零长度锚点。 */
+data class ReaderSourceMarker internal constructor(
+    val kind: ReaderSourceMarkerKind,
+    val layoutOffset: Int,
+    val firstOffset: Int,
+    val endOffset: Int,
+    val domPath: List<Int>?,
+    val domStart: Int? = null,
+    val domEnd: Int? = null,
+)
+
+/** 图片锚定在占位符之前或当前原文插入点。 */
+data class ReaderImage internal constructor(
+    val anchorOffset: Int,
+    val domPath: List<Int>?,
+    val cfi: String?,
+    val resourcePath: String?,
+    val rect: Rect,
+    internal val bitmap: ImageBitmap?,
+    internal val paintGroupId: Int? = null,
+    internal val paintOrder: Int = 0,
+    /** 内容视口内的实际绘制框；整页出血绘制另由 [fullPagePaint] 解析，不改变此几何。 */
+    internal val drawRect: Rect? = null,
+    /** 无配色的独立页面预览是否显示缺图占位色。正式纸面保留底色。 */
+    val drawMissingPlaceholder: Boolean = true,
+    /** 仅正式整页分支提供；普通块图与行内图始终使用内容视口裁剪。 */
+    internal val fullPagePaint: ReaderFullPageImagePaint? = null,
+    internal val isInline: Boolean = false,
+) {
+    val contentRect: Rect get() = drawRect ?: rect
+}
+
+/** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
+internal data class ReaderBlockImageClip(val leading: Float, val insetTop: Float, val insetBottom: Float)
+
+internal data class ReaderFullPageImagePaint(
+    val contain: Boolean,
+    val horizontalAlignment: FullPageImageAlignment,
+)
+
+internal data class ReaderBackground(
+    val color: Color?,
+    val rect: Rect,
+    val gradient: ReaderBackgroundGradient? = null,
+    val image: ReaderBackgroundImage? = null,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
+    val mixBlendMode: CssMixBlendMode = CssMixBlendMode.Normal,
+    /** 正式滚动的自然背景片；背景图尺寸和位置继续按该矩形解析。 */
+    val scrollRect: Rect? = null,
+    /** 浮动盒自身装饰的切片范围，背景色另按自身绘制盒裁剪。 */
+    val decorationClip: Rect? = null,
+    val tableCell: Boolean = false,
+)
+
+internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
+    CssMixBlendMode.Normal -> BlendMode.SrcOver
+    CssMixBlendMode.Multiply -> BlendMode.Multiply
+    CssMixBlendMode.Screen -> BlendMode.Screen
+    CssMixBlendMode.Overlay -> BlendMode.Overlay
+    CssMixBlendMode.Darken -> BlendMode.Darken
+    CssMixBlendMode.Lighten -> BlendMode.Lighten
+}
+
+internal data class ReaderTextSlice(
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val top: Float,
+    val bottom: Float,
+    val paintGroupId: Int? = null,
+    val paintOrder: Int = 0,
+    /** 表格生成该绘制带时的真实源行；续绘保留引用，坐标以各源行的 layoutOrigin 为基准。 */
+    val tableSources: List<ReaderLine> = emptyList(),
+    /** 仅校正栅格绘制，保持来源、裁剪、选区和分页的逻辑原点。 */
+    val paintShiftY: Float = 0f,
+    /** 独立塑形的末行保留原段落，来源区间与实际字形使用同一主题。 */
+    val sourceLayout: TextLayoutResult? = null,
+)
+
+/** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
+internal data class ReaderRuby(
+    val layout: TextLayoutResult,
+    val origin: Offset,
+    val baseStart: Int,
+    val baseEnd: Int,
+    val lineIndex: Int,
+    val style: CssStyle?,
+)
+
+/** 在已经转换为 CSS 像素的 Canvas 中绘制页面。 */
+fun DrawScope.drawReaderPage(page: ReaderPage) = drawReaderPage(page, null)
+
+fun DrawScope.drawReaderPage(
+    page: ReaderPage,
+    paint: ReaderPagePaint?,
+    paintAuthorBackground: Boolean = true,
+    fullPageBounds: Rect? = null,
+) {
+    clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+        if (paintAuthorBackground) {
+            drawAuthorPageBackground(
+                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
+            )
+        }
+        // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
+        val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
+        if (fullPageBounds != null && paint != null && page.canLayerWhiteInk(paint)) {
+            // 保留纸面原点到正文的设备坐标，图层只分配到视口右下角。
+            val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
+            val plainText = if (paint.underlines.isEmpty() && page.images.isEmpty()) page.sourceText else null
+            if (drawWhiteLinkLayer(bounds, plainText) {
+                    drawReaderGroupContent(page, paint, null, imagesFirst = paint.underlines.isEmpty())
+                }) return@clipRect
+        }
+        drawReaderGroupContent(page, paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
+    }
+    // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
+    for (image in page.images) {
+        if (image.fullPagePaint == null) continue
+        if (fullPageBounds != null) {
+            drawReaderFullPageImage(image, fullPageBounds)
+        } else {
+            clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+                drawReaderImage(image, preview = paint == null)
+            }
+        }
+    }
+}
+
+// 透明预览、作者背景及依赖底图的混合仍直接画到原画布。
+private fun ReaderPage.canLayerWhiteInk(paint: ReaderPagePaint): Boolean {
+    if (paint.palette.background != Color.White || authorPageBackground != null || authorPageGradient != null ||
+        authorPageBackgroundImage != null || paintGroups.isNotEmpty()) return false
+    if (paint.underlines.isNotEmpty()) return backgrounds.all { it.mixBlendMode == CssMixBlendMode.Normal }
+    return backgrounds.isEmpty() && borders.isEmpty() && galleries.isEmpty() &&
+        (images.isEmpty() || images.any { it.bitmap != null } && images.all { it.isInline })
+}
+
+private sealed class ReaderPaintStep {
+    abstract val order: Int
+
+    data class Text(val slice: ReaderTextSlice) : ReaderPaintStep() {
+        override val order get() = slice.paintOrder
+    }
+
+    data class Line(val line: ReaderLine) : ReaderPaintStep() {
+        override val order get() = line.paintOrder
+    }
+
+    data class Ruby(val ruby: ReaderRuby, override val order: Int) : ReaderPaintStep()
+
+    data class Image(val image: ReaderImage) : ReaderPaintStep() {
+        override val order get() = image.paintOrder
+    }
+
+    data class Gallery(val gallery: ReaderGallery) : ReaderPaintStep() {
+        override val order get() = gallery.paintOrder
+    }
+
+    data class Group(val group: ReaderPaintGroup) : ReaderPaintStep() {
+        override val order get() = group.order
+    }
+}
+
+private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
+    val content: DrawScope.() -> Unit = {
+        background.color?.let {
+            clipRect(background.rect.left, background.rect.top, background.rect.right, background.rect.bottom) {
+                val blend = background.mixBlendMode.toPaintBlendMode()
+                if (!drawReaderSolidRect(background.rect, it, blend)) {
+                    drawRect(it, background.rect.topLeft, background.rect.size, blendMode = blend)
+                }
+            }
+        }
+        background.image?.let { drawReaderBackgroundImage(it, background.rect) }
+        background.gradient?.let { drawReaderBackgroundGradient(it, background.rect) }
+    }
+    val clip = background.decorationClip
+    if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = content)
+}
+
+// 行底色先铺。单元格按排版时的顺序逐格画底色和边框，相邻格可以覆盖前一格的抗锯齿外沿。
+private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?, inkBlend: BlendMode) {
+    val cells = ArrayDeque<ReaderBackground>()
+    for (background in page.backgrounds) {
+        if (background.paintGroupId != groupId) continue
+        if (background.tableCell) cells.addLast(background) else drawReaderBackground(background)
+    }
+    for (border in page.borders) {
+        if (border.paintGroupId != groupId) continue
+        if (border.tableCell) {
+            while (cells.isNotEmpty() && cells.first().paintOrder <= border.paintOrder) {
+                drawReaderBackground(cells.removeFirst())
+            }
+        }
+        drawReaderBorder(border, inkBlend)
+    }
+    for (background in cells) drawReaderBackground(background)
+}
+
+private fun DrawScope.drawReaderGroupContent(
+    page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
+    imagesFirst: Boolean = false,
+) {
+    drawReaderGroupDecorations(page, groupId, inkBlend)
+    val lines = page.lines + page.tableLines
+    val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
+    val transformedGroups = page.paintGroups.asSequence()
+        .filter { it.transforms.isNotEmpty() }.mapTo(mutableSetOf()) { it.id }
+    val steps = buildList {
+        for (slice in page.textSlices) if (slice.paintGroupId == groupId) add(ReaderPaintStep.Text(slice))
+        for (line in lines) {
+            if (line.paintGroupId == groupId &&
+                (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
+                    line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail)
+            ) add(ReaderPaintStep.Line(line))
+        }
+        for (ruby in page.rubies) {
+            val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
+            if (line.paintGroupId == groupId) add(ReaderPaintStep.Ruby(ruby, line.paintOrder + 1))
+        }
+        for (image in page.images) {
+            if (image.paintGroupId == groupId && image.fullPagePaint == null && !imagesFirst) add(ReaderPaintStep.Image(image))
+        }
+        for (gallery in page.galleries) if (gallery.paintGroupId == groupId) add(ReaderPaintStep.Gallery(gallery))
+        for (group in page.paintGroups) {
+            val rootChild = group.parentId == null || group.parentId !in groupIds
+            if ((groupId == null && rootChild) || (groupId != null && group.parentId == groupId)) {
+                add(ReaderPaintStep.Group(group))
+            }
+        }
+    }.sortedWith(compareBy<ReaderPaintStep>({ it.order }, {
+        when (it) {
+            is ReaderPaintStep.Text -> 0
+            is ReaderPaintStep.Line -> 1
+            is ReaderPaintStep.Ruby -> 2
+            is ReaderPaintStep.Image -> 3
+            is ReaderPaintStep.Gallery -> 4
+            is ReaderPaintStep.Group -> 4
+        }
+    }))
+    // 白纸行内图与字形共用半精度图层，字形外沿覆盖相邻图片的部分采样点。
+    if (imagesFirst) for (image in page.images) drawReaderImage(image, preview = false)
+    for (step in steps) {
+        when (step) {
+            is ReaderPaintStep.Text -> drawReaderTextSlice(
+                step.slice, page, paint, inkBlend,
+                clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
+            )
+            is ReaderPaintStep.Line -> {
+                step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
+                drawReaderLineDecorations(step.line, paint, inkBlend, step.line.paintGroupId !in transformedGroups,
+                    page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
+            }
+            is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
+            is ReaderPaintStep.Image -> drawReaderImage(step.image, paint == null, page.blockImageClips[step.order])
+            is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
+            is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
+        }
+    }
+}
+
+private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPagePaint?) {
+    val frame = gallery.frames.firstOrNull() ?: return
+    if (gallery.scale <= 0f || gallery.contentHeight <= 0f) return
+    val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
+    clipRect(
+        left = gallery.rect.left,
+        top = gallery.rect.top,
+        right = gallery.rect.right,
+        bottom = gallery.rect.top + gallery.contentHeight,
+    ) {
+        for ((index, page) in frame.pages.withIndex()) {
+            val top = frame.pageTops.getOrElse(index) { 0f }
+            withTransform({
+                translate(left, gallery.rect.top)
+                scale(gallery.scale, gallery.scale, pivot = Offset.Zero)
+                translate(-gallery.rect.left, top)
+            }) {
+                drawReaderPage(page, paint, paintAuthorBackground = false)
+            }
+        }
+    }
+}
+
+// 不透明底色已在组内铺好时，保持目标 alpha，避免快速混合截断字形边缘的颜色。
+// 装饰裁剪不约束文字。溢出行及半透明底色仍需在透明图层上正常叠加。
+private fun ReaderPage.hasOpaqueFloatBase(slice: ReaderTextSlice): Boolean {
+    val group = slice.paintGroupId ?: return false
+    return backgrounds.any { background ->
+        val clip = background.decorationClip ?: return@any false
+        if (background.paintGroupId != group || background.color?.alpha != 1f) return@any false
+        val area = background.rect.intersect(clip)
+        slice.top > area.top && slice.bottom < area.bottom &&
+            slice.origin.x > area.left && slice.origin.x + slice.layout.size.width < area.right
+    }
+}
+
+private fun DrawScope.drawReaderTextSlice(
+    slice: ReaderTextSlice,
+    page: ReaderPage,
+    paint: ReaderPagePaint?,
+    inkBlend: BlendMode,
+    clipToSlice: Boolean,
+) {
+    val layout = paint?.layoutFor(slice.layout) ?: slice.layout
+    val origin = slice.origin + Offset(0f, slice.paintShiftY)
+    val transformed = !clipToSlice || generateSequence(
+        page.paintGroups.firstOrNull { it.id == slice.paintGroupId },
+    ) { group -> page.paintGroups.firstOrNull { it.id == group.parentId } }.any { it.transforms.isNotEmpty() }
+    val clipBandOnly = transformed && page.textSlices.any {
+        it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
+    }
+    fun drawSlice() {
+        val blend = if (clipToSlice && page.hasOpaqueFloatBase(slice)) BlendMode.SrcAtop else inkBlend
+        drawText(layout, topLeft = origin, blendMode = blend)
+        paint?.underlines?.get(slice.layout)?.forEach {
+            val rect = it.rect.translate(origin)
+            if ((!clipToSlice && !clipBandOnly) || (rect.top < slice.bottom && rect.bottom > slice.top)) {
+                drawReaderDecoration(rect, it.color, inkBlend)
+            }
+        }
+    }
+    if (clipToSlice || clipBandOnly) {
+        // 多原点分片只画自身行带；变换前不按视口裁横向溢出，裁剪随当前组及祖先一起变换。
+        clipRect(
+            left = if (clipBandOnly) -Float.MAX_VALUE else 0f,
+            top = slice.top,
+            right = if (clipBandOnly) Float.MAX_VALUE else page.viewportWidth.toFloat(),
+            bottom = slice.bottom,
+        ) {
+            drawSlice()
+        }
+    } else {
+        drawSlice()
+    }
+}
+
+private fun DrawScope.drawReaderLineDecorations(
+    line: ReaderLine, paint: ReaderPagePaint?, inkBlend: BlendMode, clipVertical: Boolean, preserveExplicit: Boolean,
+) {
+    val clip = line.verticalFragment?.clip.takeIf { clipVertical }
+    val content: DrawScope.() -> Unit = {
+        drawReaderTextEmphasis(listOf(line), paint)
+        if (line.writingMode == CssWritingMode.HorizontalTb && line.paintHyphenTail) line.hyphenTail?.let { tail ->
+            drawText(paint?.layoutFor(tail.layout) ?: tail.layout,
+                topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top))
+        }
+        for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
+        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit, inkBlend)
+    }
+    if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom) { content() }
+}
+
+private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    if (group.opacity <= 0f) return
+    val bounds = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+    if (group.opacity >= 1f) {
+        drawReaderTransformedGroup(page, group, paint)
+        return
+    }
+    drawIntoCanvas { canvas -> canvas.saveLayer(bounds, Paint().apply { alpha = group.opacity }) }
+    try {
+        drawReaderTransformedGroup(page, group, paint)
+    } finally {
+        drawIntoCanvas { it.restore() }
+    }
+}
+
+private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val matrix = readerTransformMatrix(group.transforms, group.borderBox, group.transformOriginX, group.transformOriginY)
+    if (matrix != null) {
+        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, group, paint) }
+    } else {
+        drawReaderClippedGroup(page, group, paint)
+    }
+}
+
+private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val bounds = group.contentClip
+    if (bounds != null) {
+        clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawReaderShapeClippedGroup(page, group, paint) }
+    } else drawReaderShapeClippedGroup(page, group, paint)
+}
+
+private fun DrawScope.drawReaderShapeClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val clip = group.clipPath
+    if (clip != null) {
+        val reference = clipReferenceBox(clip, group.borderBox, group.borders ?: CssBorders(), group.padding)
+        val path = clipPathFor(clip, reference) ?: return
+        drawIntoCanvas { it.save() }
+        try {
+            drawIntoCanvas { it.clipPath(path) }
+            drawReaderFilterGroup(page, group, paint)
+        } finally {
+            drawIntoCanvas { it.restore() }
+        }
+    } else {
+        drawReaderFilterGroup(page, group, paint)
+    }
+}
+
+private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    val filters = group.filters
+    if (filters.isEmpty()) {
+        drawReaderPaintGroupBody(page, group, paint)
+        return
+    }
+    val bounds = Rect(
+        -128f, -128f,
+        page.viewportWidth.toFloat() + 128f, page.viewportHeight.toFloat() + 128f,
+    )
+    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, group, paint) }
+    for (filter in filters) {
+        if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { drawBody(this) }
+    }
+    drawReaderFilterChain(filters, bounds) { drawBody(this) }
+}
+
+/** 按声明顺序从内到外包装滤镜；drop-shadow 由调用方单独垫在内容下方。 */
+private fun DrawScope.drawReaderFilterChain(
+    filters: List<CssFilter>,
+    bounds: Rect,
+    body: DrawScope.() -> Unit,
+) {
+    fun render(scope: DrawScope, index: Int) {
+        if (index < 0) {
+            body(scope)
+            return
+        }
+        val filter = filters[index]
+        when (filter.kind) {
+            CssFilterKind.DropShadow -> render(scope, index - 1)
+            CssFilterKind.Blur -> {
+                if (filter.amount > 0f) {
+                    drawBlurFilterLayer(scope, bounds, filter.amount) { render(this, index - 1) }
+                } else {
+                    render(scope, index - 1)
+                }
+            }
+            else -> {
+                val layerPaint = readerFilterLayerPaint(filter) ?: return
+                scope.drawIntoCanvas { it.saveLayer(bounds, layerPaint) }
+                try {
+                    render(scope, index - 1)
+                } finally {
+                    scope.drawIntoCanvas { it.restore() }
+                }
+            }
+        }
+    }
+    render(this, filters.lastIndex)
+}
+
+private fun readerFilterLayerPaint(filter: CssFilter): Paint? = when (filter.kind) {
+    CssFilterKind.Blur, CssFilterKind.DropShadow -> null
+    else -> Paint().apply {
+        colorFilter = ColorFilter.colorMatrix(ColorMatrix(cssFilterColorMatrix(filter)))
+    }
+}
+
+private fun DrawScope.drawReaderDropShadow(
+    filter: CssFilter,
+    bounds: Rect,
+    body: DrawScope.() -> Unit,
+) {
+    val shadow = filter.shadow ?: return
+    var layers = 0
+    drawIntoCanvas { it.saveLayer(bounds, Paint()) }
+    layers++
+    drawIntoCanvas {
+        it.saveLayer(bounds, Paint().apply {
+            colorFilter = ColorFilter.tint(Color(shadow.color.toInt()), BlendMode.SrcIn)
+        })
+    }
+    layers++
+    val sigma = (shadow.blur / 2f).coerceAtLeast(0f)
+    try {
+        val drawOffset = { withTransform({ translate(shadow.offsetX, shadow.offsetY) }) { body() } }
+        if (sigma > 0f) drawBlurFilterLayer(this, bounds, sigma) { drawOffset() } else drawOffset()
+    } finally {
+        repeat(layers) { drawIntoCanvas { it.restore() } }
+    }
+}
+
+private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    drawReaderBackdropFilter(page, group, paint)
+    drawReaderGroupContent(page, paint, group.id)
+}
+
+/**
+ * 冻结引擎的 backdrop 近似：用纸色与作者整页背景代替元素背后的已绘制内容，
+ * 再套用自身滤镜链；该结果位于组内容下方，并继续受组 filter/opacity 合成。
+ */
+private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+    if (group.backdropFilters.isEmpty()) return
+    val bounds = group.borderBox
+    if (bounds.width <= 0f || bounds.height <= 0f) return
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        drawReaderFilterChain(group.backdropFilters, bounds) {
+            val pageRect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+            paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
+            page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
+            page.authorPageBackgroundImage?.let { drawReaderBackgroundImage(it, pageRect) }
+            page.authorPageGradient?.let { drawReaderBackgroundGradient(it, pageRect) }
+        }
+    }
+}
+
+private fun DrawScope.drawReaderVerticalGlyph(
+    glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?, preserveExplicit: Boolean, inkBlend: BlendMode = BlendMode.SrcOver,
+) {
+    val layout = paint?.layoutFor(glyph.layout) ?: glyph.layout
+    drawReaderVerticalDecoration(glyph, paint?.palette, preserveExplicit)
+    withTransform({
+        translate(glyph.origin.x, glyph.origin.y)
+        rotate(glyph.rotationDegrees, pivot = Offset.Zero)
+        scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
+    }) { drawText(layout, topLeft = Offset.Zero, blendMode = inkBlend) }
+    if (glyph.emphasis != null) drawReaderVerticalEmphasis(glyph, paint)
+}
+
+private fun DrawScope.drawReaderVerticalDecoration(
+    glyph: ReaderVerticalGlyph, palette: ReaderPaintPalette?, preserveExplicit: Boolean,
+) {
+    val source = glyph.decorationSource ?: return
+    val lines = source.lines
+    val rect = glyph.rect
+    if (rect.height <= 0f) return
+    val color = source.color?.let { Color(it.toInt()) }
+        ?: palette?.textColorOverride(source.rootPaint, preserveExplicit) ?: Color(source.runColor.toInt())
+    val stroke = maxOf(1f, floor(glyph.decorationFontSize / 10f))
+    if (CssTextDecorationLine.Underline in lines) {
+        val x = rect.left + rect.width * .13f
+        drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
+    }
+    if (CssTextDecorationLine.LineThrough in lines) {
+        drawLine(color, Offset(rect.center.x, rect.top), Offset(rect.center.x, rect.bottom), strokeWidth = stroke)
+    }
+    if (CssTextDecorationLine.Overline in lines) {
+        val x = rect.left + rect.width * .87f
+        drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), strokeWidth = stroke)
+    }
+}
+
+// 保留双精度直到四条纸面边界分别落到画布，避免先舍入宽度再平分余量。
+private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Rect): Rect {
+    val sx = bounds.width.toDouble() / bitmap.width
+    val sy = bounds.height.toDouble() / bitmap.height
+    val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
+    val width = bitmap.width * scale
+    val height = bitmap.height * scale
+    val left = when (horizontalAlignment) {
+        FullPageImageAlignment.Left -> bounds.left.toDouble()
+        FullPageImageAlignment.Center -> bounds.left + (bounds.width - width) / 2
+        FullPageImageAlignment.Right -> bounds.right - width
+    }
+    val top = bounds.top + (bounds.height - height) / 2
+    return Rect(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat())
+}
+
+private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) {
+    val bitmap = image.bitmap ?: return
+    val fullPage = image.fullPagePaint ?: return
+    val destination = fullPage.destination(bitmap, bounds)
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        if (drawFilteredImage(bitmap, destination)) return@clipRect
+        withTransform({
+            translate(destination.left, destination.top)
+            scale(destination.width / bitmap.width, destination.height / bitmap.height, pivot = Offset.Zero)
+        }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
+    }
+}
+
+/** 平台未接管时沿用原有缩放、裁剪和过滤。 */
+internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
+
+private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip: ReaderBlockImageClip? = null) {
+    val rect = image.contentRect
+    val bitmap = image.bitmap
+    if (bitmap == null) {
+        // 正式纸面仅保留排版位置，缺失的位图不遮挡纸色和作者背景。
+        if (preview && image.drawMissingPlaceholder) drawRect(Color(0x18000000), rect.topLeft, rect.size)
+        return
+    }
+    if (image.isInline && drawSampledImage(bitmap, rect)) return
+    fun tile(quality: FilterQuality) {
+        withTransform({
+            translate(rect.left, rect.top)
+            scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
+        }) { drawImage(bitmap, filterQuality = quality) }
+    }
+    if (clip == null || preview) return tile(FilterQuality.Low)
+    // 普通块图按无重复背景绘制，分片、背景层和内容盒的边缘覆盖分别参与合成。
+    val bottom = rect.bottom + clip.insetBottom
+    clipRect(top = rect.top - clip.leading, bottom = bottom) {
+        clipRect(top = rect.top - clip.insetTop, bottom = bottom) {
+            clipRect(top = rect.top, bottom = rect.bottom) { tile(FilterQuality.Medium) }
+        }
+    }
+}
+
+internal expect fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect): Boolean

@@ -1,8 +1,124 @@
-# Compose EPUB Demo
+# Compose EPUB
 
-独立的 Kotlin Multiplatform 阅读器。打开本地 EPUB 后，可以左右拖动翻页或点按页面两侧。桌面端也可使用左右方向键、Page Up 和 Page Down，按 Esc 退出阅读。
+Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录、书签和阅读进度，也可以直接嵌入 Compose 阅读区域。仓库中的阅读器演示了如何把这些能力接入完整应用。
 
-## 构建与运行
+| 模块 | 用途 |
+| --- | --- |
+| [epub-engine](epub-engine) | 解析 EPUB、处理 CSS 和字体、分页、绘制页面、搜索、命中测试、导航与原文位置恢复。排版后端使用 Compose UI。 |
+| [epub-compose](epub-compose) | 可选阅读组件。提供分页、连续滚动、翻页动画和脚注交互，传递依赖引擎。 |
+| [composeApp](composeApp) | 示例宿主。管理文件导入、书架、偏好、菜单、书签和进度存储。 |
+
+当前提供本地 Maven 快照 `0.1.0-SNAPSHOT`，支持桌面 JVM、Android、iOS arm64 和 iOS 模拟器 arm64。iOS 通过 Kotlin Multiplatform 使用。尚未向公共 Maven 仓库发布。仓库根目录尚无项目级开源许可证，使用或分发前请先确认授权范围。
+
+## 接入已有工程
+
+使用 JDK 17。在配置好 Android SDK 36 和 Xcode 的 macOS 上，从仓库根目录执行以下命令。两个库都不需要设置 `EPUB_READER_FONTS_DIR`。首次构建缺少缓存时，移除 `--offline` 重试。
+
+```sh
+./gradlew --offline :epub-engine:publishToMavenLocal :epub-compose:publishToMavenLocal
+```
+
+在宿主的 `settings.gradle.kts` 中配置仓库。
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenLocal { content { includeGroup("dev.composeepub") } }
+        google()
+        mavenCentral()
+    }
+}
+```
+
+宿主的 `build.gradle.kts` 只需选择一个入口。示例使用 Kotlin 2.2.21、Compose Multiplatform 1.9.3，Android 最低 API 24，桌面 JVM 目标为 17。
+
+```kotlin
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation("dev.composeepub:epub-compose:0.1.0-SNAPSHOT")
+            // 自建界面时，将上一行替换为以下依赖
+            // implementation("dev.composeepub:epub-engine:0.1.0-SNAPSHOT")
+        }
+    }
+}
+```
+
+桌面宿主需要为当前系统提供 Skia 运行时，Compose Desktop 项目可在桌面源集中使用 `implementation(compose.desktop.currentOs)`。宿主负责把本地文件交给引擎，并选择专用图片缓存目录。对于系统选择器返回的 URI 或临时授权文件，应先取得会话期间可读的本地文件。书籍引用外部图片时，平台可能发起网络请求。
+
+| 平台源集 | 创建引擎的方式，函数均在 `dev.composeepub.engine` |
+| --- | --- |
+| `desktopMain` | `desktopEpubEngine(imageCache)` |
+| `androidMain` | `androidEpubEngine(context)`，也可以传入第二个参数指定缓存目录 |
+| `iosMain` | `iosEpubEngine(imageCache)` |
+
+文件与目录均使用 Okio 的 `Path`。默认采用平台和书内字体。请在应用初始化或 Compose 的 `remember` 中创建引擎，避免随重组反复开书。
+
+### 嵌入阅读组件
+
+以下函数可以放在宿主的 `commonMain` 中。菜单和进度由宿主接收，用户切换文件或离开组合时自动关闭会话。
+
+```kotlin
+import androidx.compose.runtime.Composable
+import dev.composeepub.compose.EpubReader
+import dev.composeepub.compose.rememberEpubSession
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubPosition
+import okio.Path
+
+@Composable
+fun BookScreen(
+    engine: EpubEngine,
+    file: Path,
+    progress: EpubPosition?,
+    save: (EpubPosition) -> Unit,
+    showError: @Composable (Throwable) -> Unit,
+) {
+    val result = rememberEpubSession(engine, file, progress, onPositionChanged = save)
+        ?: return // 这里可以显示宿主的加载界面
+    val session = result.getOrNull()
+    if (session != null) EpubReader(session)
+    else showError(checkNotNull(result.exceptionOrNull()))
+}
+```
+
+`EpubReader` 接受 `modifier`、`preferences`、翻页控制器、交互开关及 `onOpenMenu` 回调。宿主可以用 `session.toc` 获取目录，调用 `jumpToTocEntry` 导航。Android 音量键翻页需要宿主实现可选的 `ReaderVolumeKeyHost`，可参考 [MainActivity](composeApp/src/androidMain/kotlin/dev/composeepub/demo/MainActivity.kt)。
+
+### 只用引擎，自行显示页面
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubPosition
+import okio.Path
+
+suspend fun readNext(engine: EpubEngine, file: Path, saved: EpubPosition?): EpubPosition? =
+    engine.withBook(file, initialPosition = saved) { session ->
+        val page = session.layout(width = 360, height = 480)
+        println("本页有 ${page.lines.size} 行正文")
+        if (session.turnPage(forward = true)) println(session.currentChapterPageNumber)
+        session.currentPosition
+    }
+```
+
+- `layout` 接收扣除边距后的 CSS 像素尺寸并等待当前页。改变尺寸或样式后再次调用时，按原文锚点重排。可使用 `currentPage` 读取当前页，或在 Compose 的 `DrawScope` 中调用 `dev.composeepub.demo.layout.drawReaderPage` 绘制。
+- `turnPage` 按前后顺序调用，到达边界时返回 `false`。调用 `jumpToChapter`、`jumpToTocEntry`、`restoreCfi` 后，用 `awaitPage()` 等待结果。详情见[会话接口](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt)。
+- 在同一界面线程使用会话。保持 `withBook` 作用域存活，退出或取消时会停止分页并释放字体、图片和归档。宿主可保存 `EpubPosition.cfi`，或以 `EpubPosition(cfi)` 恢复。只有传入匹配的 `contentRevision` 时才使用已保存的页码提示。
+- 只需读取元数据、章节或资源时，可直接使用 [EpubBook.open](epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubBook.kt)，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.composeepub.demo.*` 包名，它们已经随库分发。
+
+### 验证第三方接入
+
+[integration/consumer](integration/consumer) 是独立 Gradle 工程，只通过 Maven 坐标消费发布包。完成本地发布后可运行以下命令。测试会自行生成两章 EPUB，无需另备样书。
+
+```sh
+./gradlew --offline -p integration/consumer desktopTest
+./gradlew --offline -p integration/consumer -PwithReader desktopTest
+```
+
+第一条验证分页、前后翻页、搜索、重排、跨章与进度恢复。第二条还验证文件打开失败后换书、正文像素和离开页面后释放会话。
+
+## 运行阅读器 Demo
+
+示例应用支持书架导入、左右拖动和点击翻页。桌面端支持方向键、Page Up、Page Down 和 Esc。
 
 使用 JDK 17 和 Gradle Wrapper。Android 构建还需要 Android SDK 36，并在 `ANDROID_HOME` 或 `local.properties` 中配置 SDK 路径。先尝试 `--offline`。若命令报告缓存缺少依赖，移除 `--offline` 补齐缓存后重试。
 
@@ -18,9 +134,9 @@
 
 macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`，验证后再打 DMG。本机使用 Homebrew OpenJDK 17 时，Compose 的 vendor 检查会拦截打包；可在命令中加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，生成后必须实际启动检查。验收期间可用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/ComposeEpubDemo`，让书库写入独立目录。
 
-### Android 与 macOS 离线字体输入
+### Android 与 macOS 示例应用的离线字体输入
 
-Android 和 macOS 构建需要预先准备 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`。固定来源为 Spectacular 提交 `9da4dc26870cc849df83b3e770aa829e7a96ba65` 的 `apps/reader_mobile/assets/fonts/`，三个文件的字节数和 SHA-256 以 `composeApp/reader-fonts.tsv` 为准；不要使用当前工作树或其他同名字体替代。
+构建 Android 和 macOS 示例应用时需要预先准备 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`。固定来源为 Spectacular 提交 `9da4dc26870cc849df83b3e770aa829e7a96ba65` 的 `apps/reader_mobile/assets/fonts/`，三个文件的字节数和 SHA-256 以 `composeApp/reader-fonts.tsv` 为准；不要使用当前工作树或其他同名字体替代。
 
 将三个文件放在仓外同一目录，通过 `EPUB_READER_FONTS_DIR` 或 Gradle 属性 `-PreaderFontsDir` 指定；同时设置时属性优先。本地验收目录的用法：
 

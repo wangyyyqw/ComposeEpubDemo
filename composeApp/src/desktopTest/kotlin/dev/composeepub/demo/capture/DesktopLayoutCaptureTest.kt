@@ -29,7 +29,6 @@ import dev.composeepub.demo.epub.EpubTocSource
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderPage
-import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.analyzeFullPageImageTree
@@ -74,7 +73,6 @@ private const val BASE_FONT_SIZE = 16f
 private const val LINE_HEIGHT = 1.6f
 private const val TRIM_TEXT_EDGES = true
 private val cssDensity = Density(1f, 1f)
-internal val capturePalette = ReaderPaintPalette(Color.White, Color.Black)
 
 /** 采集与正式桌面会话共用的正文投影树；不在 CaptureStyles 中重新推导计算值。 */
 internal fun captureProjectedChapter(styled: StyledChapter): StyledChapter = styled.copy(

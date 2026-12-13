@@ -16,8 +16,10 @@ TEST = "dev.composeepub.demo.performance.MacosSessionBenchmarkTest"
 
 
 def source_identity():
-    paths = [p for p in (ROOT / "composeApp/src").rglob("*") if p.is_file()]
-    paths += [ROOT / name for name in ("composeApp/build.gradle.kts", "settings.gradle.kts", "gradle.properties", "composeApp/reader-fonts.tsv", "tools/run_macos_session_benchmark.py")]
+    modules = ("epub-engine", "epub-compose", "composeApp")
+    paths = [p for module in modules for p in (ROOT / module / "src").rglob("*") if p.is_file()]
+    paths += [ROOT / module / "build.gradle.kts" for module in modules]
+    paths += [ROOT / name for name in ("build.gradle.kts", "settings.gradle.kts", "gradle.properties", "composeApp/reader-fonts.tsv", "tools/run_macos_session_benchmark.py")]
     return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
 
 

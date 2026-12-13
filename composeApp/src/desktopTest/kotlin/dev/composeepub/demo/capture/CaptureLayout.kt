@@ -1,6 +1,8 @@
 package dev.composeepub.demo.capture
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import dev.composeepub.demo.layout.ReaderPaintPalette
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssWritingMode
@@ -18,6 +20,8 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.verticalPositionRect
 import java.util.Locale
 import okio.ByteString.Companion.encodeUtf8
+
+internal val capturePalette = ReaderPaintPalette(Color.White, Color.Black)
 
 internal fun captureChapter(chapter: EpubChapter, pages: List<ReaderPage>, paint: (ReaderPage, String) -> Unit): CaptureJson =
     captureChapter(chapter, pages, null, paint = paint)

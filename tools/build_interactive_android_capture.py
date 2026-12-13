@@ -211,7 +211,7 @@ def stage_project(capture, project, package):
     production = {p.relative_to(project).as_posix(): file_sha(p) for part in capture.PRODUCTION for p in (project / part).rglob("*") if p.is_file()}
     production_digest = capture.digest(project, [project / name for name in production])
     shared = source / capture.MODULE / "src/desktopTest" / capture.TEST_SOURCE
-    for name in ("CaptureJson.kt", "CaptureLayout.kt"):
+    for name in capture.SHARED_SOURCES:
         target = project / shared.relative_to(source) / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(shared / name, target)
@@ -257,7 +257,7 @@ def source_inputs(capture):
         else:
             paths.add(path)
     paths.update((capture.ROOT / capture.MODULE / "src/desktopTest" / capture.TEST_SOURCE / name)
-                 for name in ("CaptureJson.kt", "CaptureLayout.kt"))
+                 for name in capture.SHARED_SOURCES)
     paths.update(capture_sources(capture).values())
     return {str(path): file_sha(path) for path in sorted(paths)}
 

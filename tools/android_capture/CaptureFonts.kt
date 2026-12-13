@@ -29,7 +29,7 @@ internal class CaptureFonts(directory: File, context: Context, resolver: FontFam
     private val supply = ApplicationFontSupply(faces.map {
         ApplicationFontAsset(it.file.name, it.family, it.weight.weight, FontStyle.Normal, it.file.length(), it.file.sha256())
     }) { path -> faces.firstOrNull { it.file.name == path }?.file?.readBytes() }
-    private val production = androidReaderFontPlatform(context).let { platform ->
+    private val production = androidReaderFontPlatform(context, useBundledFonts = true).let { platform ->
         BookFonts(supply, platform.buildChain) { platform.load(it, resolver) }
     }
     private val native = if (Build.VERSION.SDK_INT >= 29) NativeCaptureFonts(faces) else null

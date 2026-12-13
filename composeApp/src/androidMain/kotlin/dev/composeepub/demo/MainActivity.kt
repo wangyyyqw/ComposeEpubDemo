@@ -32,8 +32,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
-class MainActivity : ComponentActivity() {
-    internal var readerVolumePageHandler: ((Int) -> Unit)? = null
+class MainActivity : ComponentActivity(), dev.composeepub.demo.ui.ReaderVolumeKeyHost {
+    override var readerVolumePageHandler: ((Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

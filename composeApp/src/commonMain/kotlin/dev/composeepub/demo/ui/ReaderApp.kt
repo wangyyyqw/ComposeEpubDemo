@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -22,10 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.library.BookEntry
 import dev.composeepub.demo.library.BookMetadataException
@@ -51,6 +46,7 @@ import dev.composeepub.demo.library.previewTxtChapters
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import dev.composeepub.demo.position.ReaderPosition
+import dev.composeepub.engine.EpubEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +57,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,7 +117,7 @@ fun ReaderApp(
             lifecycleCallback?.invoke(null, null)
         }
     }
-    val fontPlatform = rememberReaderFontPlatform()
+    val fontPlatform = rememberReaderFontPlatform(useBundledFonts = true)
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
     MaterialTheme(colorScheme = ReaderColors) {
@@ -879,42 +874,26 @@ internal class ReaderPicker(
     }
 
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
-        val fontResolver = lazy(fontPlatform.createResolver)
-        val fonts = fontPlatform.bookFonts(fontResolver)
-        val images = ReaderImageResources(imageCacheDirectory, decodeImage, sampleFullPage = sampleFullPage,
-            sampleImage = sampleImage, planImageDecode = planImageDecode)
-        var opened: EpubBook? = null
-        var reader: ReaderSession? = null
+        val engine = EpubEngine(fontPlatform, imageCacheDirectory, decodeImage, sampleImage, planImageDecode, sampleFullPage)
         var firstPosition = true
+        var reader: ReaderSession? = null
         try {
-            val book = withContext(Dispatchers.IO) { EpubBook.open(library.bookPath(entry)).also { opened = it } }
-            check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
-            coroutineScope {
-                reader = ReaderSession(book, decodeImage, fonts, fontResolver, this,
-                    initialCfi = entry.cfi, initialPageHint = entry.pageHint, contentRevision = entry.id,
-                    onReadingPositionChanged = {
-                        val markRead = firstPosition
-                        firstPosition = false
-                        savePosition(entry, it, markRead)
-                    }, imageResources = images)
-                bookmarks = ReaderBookmarkController(library, entry.id, checkNotNull(reader), this).also { it.load() }
-                readerSearch = ReaderSearchController(checkNotNull(reader), this)
-                session = reader
+            engine.withBook(library.bookPath(entry), entry.cfi?.let { ReaderPosition(it, entry.pageHint) }, entry.id,
+                onPositionChanged = {
+                    val markRead = firstPosition
+                    firstPosition = false
+                    savePosition(entry, it, markRead)
+                }) { opened ->
+                reader = opened
+                bookmarks = ReaderBookmarkController(library, entry.id, opened, this).also { it.load() }
+                readerSearch = ReaderSearchController(opened, this)
+                session = opened
                 awaitCancellation()
             }
         } finally {
-            images.close()
             withContext(NonCancellable) {
                 progressSave?.join()
                 reader?.currentPosition?.let { persistPosition(entry.id, it, markRead = true) }
-            }
-            withContext(NonCancellable + Dispatchers.IO) {
-                try {
-                    // 外层章节coroutineScope已经结束；此处不持worker，等同步图片回调真实退出。
-                    try { images.awaitClosed() } finally { reader?.closeFontResources() ?: fonts.close() }
-                } finally {
-                    opened?.close()
-                }
             }
         }
     }
@@ -929,15 +908,4 @@ private fun previewEpubChapter(
     val chapter = book.loadChapterWithCancellation(index, checkCancellation)
     val text = extractEpubPreviewText(chapter, checkCancellation)
     return chapter.spineIndex to previewTxtChapters(listOf(text), rule).headings
-}
-
-@Composable
-internal fun ReaderNotice(message: String, modifier: Modifier = Modifier) {
-    Text(
-        message,
-        modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
-        textAlign = TextAlign.Center,
-    )
 }

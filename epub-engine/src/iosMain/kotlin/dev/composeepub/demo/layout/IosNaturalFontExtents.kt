@@ -1,0 +1,25 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutInput
+import androidx.compose.ui.text.TextLayoutResult
+
+// iOS 继续使用同一 TextLayoutResult 的原生自然范围。
+internal actual fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents? = null
+
+internal actual fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline> = emptyList()
+
+actual fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode) {
+    drawRect(color, rect.topLeft, rect.size, blendMode = blend)
+}
+
+internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, plainText: String?, content: DrawScope.() -> Unit): Boolean = false
+
+internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean = false
+
+internal actual fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean = false

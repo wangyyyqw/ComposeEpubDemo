@@ -3,10 +3,10 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.security.MessageDigest
 
 plugins {
-    kotlin("multiplatform") version "2.2.21"
-    id("com.android.application") version "8.11.1"
-    id("org.jetbrains.compose") version "1.9.3"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
+    kotlin("multiplatform")
+    id("com.android.application")
+    id("org.jetbrains.compose")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 kotlin {
@@ -25,6 +25,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            implementation(project(":epub-compose"))
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)
@@ -136,5 +137,13 @@ compose.desktop {
             packageVersion = "0.1.0"
             macOS { packageVersion = "1.0.0" }
         }
+    }
+}
+
+// 历史白盒回归跨越两个库。仅测试编译可访问内部实现，应用和库均按公开接口编译。
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name == "compileTestKotlinDesktop" || name.endsWith("UnitTestKotlinAndroid")) {
+        val modules = listOf("epub-engine", "epub-compose").map { rootProject.file("$it/build") }
+        friendPaths.from(libraries.filter { file -> modules.any { file.startsWith(it) } })
     }
 }

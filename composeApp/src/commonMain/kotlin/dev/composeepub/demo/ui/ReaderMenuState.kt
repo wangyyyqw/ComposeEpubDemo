@@ -105,5 +105,3 @@ internal class ReaderMenuState(entries: List<EpubTocEntry>) {
         if (state == ReaderNavigationState.Idle) layer = ReaderMenuLayer.Reading
     }
 }
-
-internal fun Double?.isValidReadingPercent(): Boolean = this != null && isFinite() && this in 0.0..1.0

@@ -4,7 +4,7 @@ import dev.composeepub.demo.position.ReaderPageHint
 
 /** 原书 SHA-256 是本地身份；书库拥有原书和封面，阅读会话只借用它们。 */
 internal data class BookEntry(
-    val id: String,
+    override val id: String,
     val title: String,
     val author: String,
     val hasCover: Boolean,
@@ -17,6 +17,6 @@ internal data class BookEntry(
     val removedAt: Long? = null,
     val tagIds: Set<String> = emptySet(),
     val pageHint: ReaderPageHint? = null,
-)
+) : dev.composeepub.demo.ui.CoverSource
 
 internal data class BookRemovalResult(val removedIds: Set<String>, val cleanupPendingIds: Set<String>)

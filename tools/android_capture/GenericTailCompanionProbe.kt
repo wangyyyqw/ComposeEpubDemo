@@ -35,7 +35,7 @@ internal fun genericTailCompanionProbe(context: Context, faces: List<CaptureFace
 
 @TargetApi(31)
 private class GenericTailCompanionProbe(private val context: Context, private val faces: List<CaptureFace>) {
-    private val platform = androidReaderFontPlatform(context)
+    private val platform = androidReaderFontPlatform(context, useBundledFonts = true)
     private val resolver = platform.createResolver()
     private val fonts = BookFonts(platform.buildChain) { platform.load(it, resolver) }
     private val digests = mutableMapOf<File, String>()

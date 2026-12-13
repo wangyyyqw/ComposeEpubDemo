@@ -83,7 +83,7 @@ private class ParagraphGenericProbe(private val context: Context, private val ro
 
     fun record(): CaptureJson {
         val before = cachedFiles()
-        val platform = androidReaderFontPlatform(context)
+        val platform = androidReaderFontPlatform(context, useBundledFonts = true)
         val resolver = platform.createResolver()
         val fonts = BookFonts(platform.buildChain) { platform.load(it, resolver) }
         val fixture = File.createTempFile("paragraph-generic-", ".epub", root)

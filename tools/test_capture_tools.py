@@ -147,8 +147,8 @@ class DesktopCaptureSourcesTest(unittest.TestCase):
     def test_desktop_backend_changes_are_part_of_production_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            desktop = root / "composeApp/src/desktopMain/kotlin/DesktopBookFonts.kt"
-            common = root / "composeApp/src/commonMain/kotlin/BookFonts.kt"
+            desktop = root / "epub-engine/src/desktopMain/kotlin/DesktopBookFonts.kt"
+            common = root / "epub-compose/src/commonMain/kotlin/ReaderPaper.kt"
             capture = root / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture/Capture.kt"
             script = root / "tools/capture_compose.py"
             for path in (desktop, common, capture, script,
@@ -161,9 +161,13 @@ class DesktopCaptureSourcesTest(unittest.TestCase):
                 changed_production, same_tool = capture_compose.source_digests()
                 self.assertNotEqual(production, changed_production)
                 self.assertEqual(tool, same_tool)
+                common.write_text("组件已变更\n", encoding="utf-8")
+                component_production, same_tool = capture_compose.source_digests()
+                self.assertNotEqual(changed_production, component_production)
+                self.assertEqual(tool, same_tool)
                 capture.write_text("采集入口已变更\n", encoding="utf-8")
                 same_production, changed_tool = capture_compose.source_digests()
-                self.assertEqual(changed_production, same_production)
+                self.assertEqual(component_production, same_production)
                 self.assertNotEqual(tool, changed_tool)
 
 
@@ -237,8 +241,8 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         self.tools = self.root / "tools"
         shared = self.root / capture_android.MODULE / "src/desktopTest" / capture_android.TEST_SOURCE
         shared.mkdir(parents=True)
-        (shared / "CaptureJson.kt").write_text("// 共享 JSON\n", encoding="utf-8")
-        (shared / "CaptureLayout.kt").write_text("// 共享布局\n", encoding="utf-8")
+        for name in capture_android.SHARED_SOURCES:
+            (shared / name).write_text(f"// 共享 {name}\n", encoding="utf-8")
         native = self.tools / "android_capture"
         native.mkdir(parents=True)
         for name in ("AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt", "NaturalMetricsProbe.kt"):
@@ -261,7 +265,8 @@ class AndroidProbeSourcesTest(unittest.TestCase):
         project = self.project("first")
         capture_android.add_probe(project)
         target = project / capture_android.MODULE / "src/androidMain" / capture_android.TEST_SOURCE
-        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt", "NaturalMetricsProbe.kt"},
+        self.assertEqual({"CaptureJson.kt", "CaptureLayout.kt", "CaptureStyles.kt", "CaptureMargins.kt", "CaptureFontNames.kt",
+                          "AndroidLayoutCapture.kt", "CaptureFonts.kt", "NativeCaptureFonts.kt", "ProductionBookFontsProbe.kt", "NaturalMetricsProbe.kt"},
                          {path.name for path in target.iterdir()})
         for source in (self.tools / "android_capture").glob("*.kt"):
             self.assertEqual(source.read_bytes(), (target / source.name).read_bytes())

@@ -31,7 +31,7 @@ internal fun productionBookFontsProbe(context: Context, faces: List<CaptureFace>
 
 @TargetApi(31)
 private class ProductionBookFontsProbe(private val context: Context, private val faces: List<CaptureFace>) {
-    private val platform = androidReaderFontPlatform(context)
+    private val platform = androidReaderFontPlatform(context, useBundledFonts = true)
     private val resolver = platform.createResolver()
     private val fonts = BookFonts(platform.buildChain) { platform.load(it, resolver) }
     private val adjustment = context.resources.configuration.fontWeightAdjustment.takeUnless {
@@ -114,7 +114,7 @@ private fun singleFamilyGenericProbe(context: Context, faces: List<CaptureFace>)
 
 @TargetApi(31)
 private class SingleFamilyGenericProbe(private val context: Context, private val faces: List<CaptureFace>) {
-    private val platform = androidReaderFontPlatform(context)
+    private val platform = androidReaderFontPlatform(context, useBundledFonts = true)
     private val resolver = platform.createResolver()
     private val fonts = BookFonts(platform.buildChain) { platform.load(it, resolver) }
     private val digests = mutableMapOf<File, String>()

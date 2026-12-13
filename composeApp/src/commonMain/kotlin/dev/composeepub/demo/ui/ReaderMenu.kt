@@ -35,11 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.shape.CircleShape
+import dev.composeepub.compose.EpubReader
+import dev.composeepub.compose.rememberReaderPageTurn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -106,10 +106,6 @@ internal fun ReadingScreenWithMenu(
     val appearance = settings.preferences.appearance.resolve(isSystemInDarkTheme())
     ReaderSystemBars(menu.layer != ReaderMenuLayer.Reading, darkIcons = settings.preferences.inkMode || !appearance.isDark)
     onBack?.invoke(true, actions.back)
-    LaunchedEffect(reader.navigationVersion) { turn.reset() }
-    LaunchedEffect(reader, settings.preferences.readingLayoutMode) {
-        reader.setReadingLayoutMode(settings.preferences.readingLayoutMode)
-    }
     LaunchedEffect(reader.navigationState, menu.navigationPending) { menu.settleNavigation(reader.navigationState) }
     LaunchedEffect(menu.layer) {
         if (menu.layer == ReaderMenuLayer.Reading) focus.requestFocus()
@@ -130,26 +126,10 @@ internal fun ReadingScreenWithMenu(
                 }
             }.focusRequester(focus).focusable(),
     ) {
-        val interaction = ReaderPaperInteraction(
-            menu::open,
-            menu.layer == ReaderMenuLayer.Reading && reader.navigationState !is ReaderNavigationState.Loading,
-        )
-        when (settings.preferences.readingLayoutMode) {
-            ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, Modifier.fillMaxSize(), settings.preferences, interaction)
-            ReadingLayoutMode.ContinuousScroll -> ReaderScrollPaper(
-                reader, Modifier.fillMaxSize(), settings.preferences, interaction,
-            )
-        }
+        EpubReader(reader, Modifier.fillMaxSize(), settings.preferences, turn,
+            enabled = menu.layer == ReaderMenuLayer.Reading, onOpenMenu = menu::open)
         ReaderMenu(reader, menu, actions, settings, bookmarks, search)
     }
-}
-
-@Composable
-internal fun rememberReaderPageTurn(reader: ReaderSession, mode: PageTurnMode): PageTurn {
-    val scope = rememberCoroutineScope()
-    val turn = remember(reader, scope) { PageTurn(reader, scope) }
-    SideEffect { turn.mode = mode }
-    return turn
 }
 
 /** 保留旧 Compose 调用的兼容映射；新偏好路径传递完整模式。 */

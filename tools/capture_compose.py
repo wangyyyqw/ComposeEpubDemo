@@ -28,7 +28,8 @@ def source_digest(sources):
 def source_digests():
     desktop_tests = ROOT / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture"
     production = [source for target in ("commonMain", "desktopMain")
-                  for source in (ROOT / f"composeApp/src/{target}").rglob("*.kt")]
+                  for module in ("epub-engine", "epub-compose", "composeApp")
+                  for source in (ROOT / module / "src" / target).rglob("*.kt")]
     capture_sources = [*desktop_tests.rglob("*.kt"), Path(__file__).resolve(),
                        *(ROOT / "tools" / name for name in ("capture_presets.py", "capture_validation.py", "compare_layout.py"))]
     return source_digest(production), source_digest(capture_sources)
