@@ -46,7 +46,7 @@ internal fun parseFontFace(path: String, block: String, checkCancellation: () ->
     var family: String? = null
     var sources = emptyList<CssFontSource>()
     var declared: List<CssFontSource>? = null
-    var hasRange = false
+    var ranges: List<IntRange>? = null
     var weight = 400..400
     var style = CssFontFaceStyle.Normal
     for ((name, value, important) in rawCssDeclarations(block, checkCancellation)) {
@@ -58,7 +58,7 @@ internal fun parseFontFace(path: String, block: String, checkCancellation: () ->
                 sources = it.first
                 declared = it.second
             }
-            "unicode-range" -> hasRange = true
+            "unicode-range" -> unicodeRanges(value, checkCancellation)?.let { ranges = it }
             "font-weight" -> fontFaceWeight(value.lowercase(), checkCancellation)?.let { weight = it }
             "font-style" -> when (value.lowercase()) {
                 "normal" -> style = CssFontFaceStyle.Normal
@@ -70,7 +70,41 @@ internal fun parseFontFace(path: String, block: String, checkCancellation: () ->
     }
     checkCancellation()
     val name = family ?: return null
-    return sources.takeIf { it.isNotEmpty() }?.let { CssFontFace(name, it, weight, style, declared.takeUnless { hasRange }, path) }
+    if (sources.isEmpty()) return null
+    val resolved = ranges?.let { SubsetSources(sources, it) } ?: sources
+    return CssFontFace(name, resolved, weight, style, declared.takeIf { ranges == null }, path)
+}
+
+// 分片跟随解析后的来源列表，保留既有构造器、copy 及原始来源的注册约定。
+private class SubsetSources(
+    private val sources: List<CssFontSource>, val ranges: List<IntRange>,
+) : AbstractList<CssFontSource>() {
+    override val size get() = sources.size
+    override fun get(index: Int) = sources[index]
+}
+
+internal val CssFontFace.unicodeRanges: List<IntRange>? get() = (sources as? SubsetSources)?.ranges
+
+private val unicodeRangeToken = Regex("""[uU]\+([a-fA-F0-9]{0,6})(?:([?]{1,6})|-([a-fA-F0-9]{1,6}))?""")
+
+private fun unicodeRanges(value: String, checkCancellation: () -> Unit): List<IntRange>? {
+    val ranges = value.cssSplit(",", checkCancellation).map { part ->
+        checkCancellation()
+        val match = unicodeRangeToken.matchEntire(part.cssTrim()) ?: return null
+        val (start, wildcard, end) = match.destructured
+        if (start.length + wildcard.length !in 1..6) return null
+        val low = (start + "0".repeat(wildcard.length)).toInt(16)
+        val high = end.ifEmpty { start + "f".repeat(wildcard.length) }.toInt(16)
+        if (high !in low..0x10ffff) return null
+        low..high
+    }
+    val merged = mutableListOf<IntRange>()
+    for (range in ranges.sortedBy { it.first }) {
+        val last = merged.lastOrNull()
+        if (last == null || range.first > last.last + 1) merged += range
+        else merged[merged.lastIndex] = last.first..maxOf(last.last, range.last)
+    }
+    return merged.takeIf { it.isNotEmpty() }
 }
 
 private fun fontFaceWeight(value: String, checkCancellation: () -> Unit): IntRange? {

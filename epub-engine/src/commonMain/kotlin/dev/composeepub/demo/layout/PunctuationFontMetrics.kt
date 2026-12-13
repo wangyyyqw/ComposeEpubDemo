@@ -126,9 +126,9 @@ private data class SfntTable(val offset: Int, val length: Int) {
 
 private val excludedSfntTables = setOf("GSUB", "GPOS", "kern", "fvar", "gvar", "avar", "HVAR", "MVAR", "cvar", "CFF ", "CFF2")
 
-private fun readTables(bytes: ByteArray): Map<String, SfntTable> {
+private fun readTables(bytes: ByteArray, metrics: Boolean = true): Map<String, SfntTable> {
     val version = u32(bytes, 0)
-    require(version == 0x00010000 || version == 0x74727565)
+    require(version == 0x00010000 || version == 0x74727565 || (!metrics && version == 0x4f54544f))
     val count = u16(bytes, 4)
     val directoryEnd = 12 + count * 16
     require(count > 0 && directoryEnd <= bytes.size)
@@ -147,7 +147,7 @@ private fun readTables(bytes: ByteArray): Map<String, SfntTable> {
     }
     ranges.sortBy { it.first }
     for (index in 1 until ranges.size) require(ranges[index - 1].last < ranges[index].first)
-    require(tables.keys.none { it in excludedSfntTables })
+    if (metrics) require(tables.keys.none { it in excludedSfntTables })
     return tables
 }
 
@@ -183,30 +183,57 @@ private fun validateSimpleGlyph(glyph: ByteArray, contours: Int) {
     require(cursor + coordinateBytes <= glyph.size)
 }
 
+/** 平台未提供原生字形查询时，仅随字体租约保留 cmap 子表。 */
+internal fun fontCoverage(bytes: ByteArray): ((Int) -> Boolean)? = runCatching {
+    val tables = readTables(bytes, metrics = false)
+    val maps = unicodeMaps(tables.getValue("cmap").read(bytes))
+    val count = u16(tables.getValue("maxp").read(bytes), 4)
+    val covers: (Int) -> Boolean = { point -> maps.any { it(point) in 1 until count } }
+    covers
+}.getOrNull()
+
 private fun parseCmap(data: ByteArray, wanted: Set<Int>): Map<Int, Int> {
+    val maps = unicodeMaps(data)
+    return wanted.associateWith { point ->
+        val glyph = maps.first()(point)
+        require(maps.all { it(point) == glyph })
+        glyph
+    }
+}
+
+private fun unicodeMaps(data: ByteArray): List<(Int) -> Int> {
     require(data.size >= 4)
     val count = u16(data, 2)
     require(data.size >= 4 + count * 8)
-    val maps = mutableListOf<Map<Int, Int>>()
+    val maps = mutableMapOf<Int, (Int) -> Int>()
     repeat(count) { index ->
         val at = 4 + index * 8
         val platform = u16(data, at)
         val encoding = u16(data, at + 2)
         if (platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10))) return@repeat
         val offset = u32(data, at + 4)
-        require(offset >= 4 + count * 8 && offset + 2 <= data.size)
+        require(offset in (4 + count * 8)..(data.size - 2))
+        if (offset in maps) return@repeat
         when (u16(data, offset)) {
-            4 -> maps += format4(data, offset, wanted)
-            12 -> maps += format12(data, offset, wanted)
+            4 -> maps[offset] = format4(data, offset)
+            12 -> maps[offset] = format12(data, offset)
         }
     }
     require(maps.isNotEmpty())
-    val result = maps.first().toMutableMap()
-    for (map in maps.drop(1)) for (codePoint in wanted) require(result[codePoint] == map[codePoint])
-    return result
+    return maps.values.toList()
 }
 
-private fun format4(data: ByteArray, offset: Int, wanted: Set<Int>): Map<Int, Int> {
+private inline fun segmentAt(code: Int, count: Int, end: (Int) -> Int): Int {
+    var lower = 0
+    var upper = count
+    while (lower < upper) {
+        val middle = (lower + upper) ushr 1
+        if (end(middle) < code) lower = middle + 1 else upper = middle
+    }
+    return lower
+}
+
+private fun format4(data: ByteArray, offset: Int): (Int) -> Int {
     val length = u16(data, offset + 2)
     require(length >= 16 && offset + length <= data.size)
     val doubled = u16(data, offset + 6)
@@ -227,9 +254,9 @@ private fun format4(data: ByteArray, offset: Int, wanted: Set<Int>): Map<Int, In
         previous = end
     }
     require(previous == 0xffff)
-    return wanted.associateWith { code ->
-        val segment = (0 until count).firstOrNull { code <= u16(data, ends + it * 2) }
-        if (segment == null || code < u16(data, starts + segment * 2)) 0 else {
+    return { code ->
+        val segment = segmentAt(code, count) { u16(data, ends + it * 2) }
+        if (segment == count || code < u16(data, starts + segment * 2)) 0 else {
             val delta = i16(data, deltas + segment * 2)
             val range = u16(data, ranges + segment * 2)
             if (range == 0) (code + delta) and 0xffff else {
@@ -241,20 +268,22 @@ private fun format4(data: ByteArray, offset: Int, wanted: Set<Int>): Map<Int, In
     }
 }
 
-private fun format12(data: ByteArray, offset: Int, wanted: Set<Int>): Map<Int, Int> {
+private fun format12(data: ByteArray, offset: Int): (Int) -> Int {
     val length = u32(data, offset + 4)
     val count = u32(data, offset + 12)
     require(length >= 16 && offset.toLong() + length <= data.size && count > 0 && count <= (length - 16) / 12)
     var previous = -1
-    val result = mutableMapOf<Int, Int>()
     repeat(count) { index ->
         val at = offset + 16 + index * 12
-        val start = u32(data, at); val end = u32(data, at + 4); val firstGlyph = u32(data, at + 8)
+        val start = u32(data, at); val end = u32(data, at + 4)
         require(start <= end && start > previous && end <= 0x10ffff)
         previous = end
-        for (code in wanted) if (code in start..end) result[code] = firstGlyph + code - start
     }
-    return wanted.associateWith { result[it] ?: 0 }
+    return { code ->
+        val index = segmentAt(code, count) { u32(data, offset + 20 + it * 12) }
+        val at = offset + 16 + index * 12
+        if (index == count || code < u32(data, at)) 0 else u32(data, at + 8) + code - u32(data, at)
+    }
 }
 
 private fun u16(bytes: ByteArray, offset: Int): Int {

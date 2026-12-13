@@ -23,6 +23,7 @@ import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
 import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.FontSubsetResolver
 import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.layout.toSpanStyle
 import dev.composeepub.demo.layout.usedFontSize
@@ -76,7 +77,8 @@ fun projectReaderFootnoteText(
             paragraph.runs.forEachIndexed { runIndex, run ->
                 checkCancellation()
                 val start = length
-                withStyle(spans[runIndex]) { append(run.text) }
+                val projected = (resolver as? FontSubsetResolver)?.project(run.text, run.style, checkCancellation)
+                withStyle(spans[runIndex]) { if (projected == null) append(run.text) else append(projected) }
                 if (run.text.isNotEmpty() && run.style.textDecorationLines == setOf(CssTextDecorationLine.Overline) &&
                     run.style.textDecorationStyle == CssTextDecorationStyle.Solid) {
                     addStringAnnotation(ReaderFootnoteOverlineTag,

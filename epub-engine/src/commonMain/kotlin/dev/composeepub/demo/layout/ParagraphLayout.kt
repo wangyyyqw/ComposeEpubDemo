@@ -55,6 +55,7 @@ internal class ParagraphLayout(
     private val projectRuns: Boolean = false,
 ) {
     private val fontResolver = fontFamilyFor as? FontRunResolver
+    private val subsets = fontResolver as? FontSubsetResolver
     private val runFonts = fontResolver?.takeIf { projectRuns && it.supportsFontRuns }
 
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
@@ -228,44 +229,35 @@ internal class ParagraphLayout(
             if (css.italic) FontStyle.Italic else FontStyle.Normal))
     }
 
-    private fun projectedText(text: AnnotatedString, css: CssStyle): AnnotatedString {
-        val projected = projectFonts(text, css)
+    private fun projectedText(
+        text: AnnotatedString, css: CssStyle, styles: List<AnnotatedString.Range<InlineStyle>> = emptyList(),
+    ): AnnotatedString {
+        val projected = projectFonts(text, css, styles)
         if (!projectRuns || css.float == CssFloat.None || css.writingMode != CssWritingMode.HorizontalTb) return projected
         val style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None)
         return projected.withFloatEmojiSpacing(style, measurer, checkCancellation)
     }
 
     /** 按每个行内 owner 的完整族表选覆盖，只在最终文本上投影单族。 */
-    private fun projectFonts(text: AnnotatedString, css: CssStyle): AnnotatedString {
-        val resolver = runFonts ?: return text
-        val base = family(css)
+    private fun projectFonts(
+        text: AnnotatedString, css: CssStyle, styles: List<AnnotatedString.Range<InlineStyle>>,
+    ): AnnotatedString {
+        if (runFonts == null && subsets == null) return text
         val builder = AnnotatedString.Builder(text)
         val cuts = (listOf(0, text.length) + text.spanStyles.flatMap { listOf(it.start, it.end) }).distinct().sorted()
         for ((start, end) in cuts.zipWithNext()) {
             checkCancellation()
-            val owner = text.spanStyles.lastOrNull { it.start <= start && it.end >= end }?.item
-            val faces = resolver.facesFor(owner?.fontFamily ?: base, owner?.fontWeight ?: FontWeight(css.fontWeight),
-                owner?.fontStyle ?: if (css.italic) FontStyle.Italic else FontStyle.Normal)
-            val local = text.text.substring(start, end)
-            var offset = 0
-            var runStart = 0
-            var previous: FontRunFace? = null
-            fun add(until: Int, face: FontRunFace?) {
-                if (face !== previous) {
-                    previous?.let { builder.addStyle(SpanStyle(fontFamily = it.family()), start + runStart, start + offset) }
-                    runStart = offset
-                    previous = face
-                }
-                offset = until
+            val split = subsets?.let { resolver ->
+                resolver.faces(styles.lastOrNull { start in it.start until it.end }?.item?.spacingCss ?: css)
             }
-            for (clusterEnd in resolver.clusterEnds(local)) {
-                val points = local.fontCodePoints(offset, clusterEnd)
-                val face = faces.firstOrNull { candidate -> points.all(candidate.covers) }
-                if (face != null || points.size == 1) add(clusterEnd, face) else {
-                    for (point in points) add(offset + if (point > 0xFFFF) 2 else 1, faces.firstOrNull { it.covers(point) })
-                }
+            val faces = split ?: runFonts?.let { resolver ->
+                val owner = text.spanStyles.lastOrNull { it.start <= start && it.end >= end }?.item
+                resolver.facesFor(owner?.fontFamily ?: family(css), owner?.fontWeight ?: FontWeight(css.fontWeight),
+                    owner?.fontStyle ?: if (css.italic) FontStyle.Italic else FontStyle.Normal)
             }
-            previous?.let { builder.addStyle(SpanStyle(fontFamily = it.family()), start + runStart, end) }
+            if (!faces.isNullOrEmpty()) builder.projectFontRange(
+                text.text.substring(start, end), start, faces, runFonts, checkCancellation,
+            )
         }
         return builder.toAnnotatedString()
     }
@@ -300,7 +292,7 @@ internal class ParagraphLayout(
             metricsOf = { char, spacingStyle ->
                 val currentCss = spacingStyle.css
                 val currentSpan = spacingStyle.text
-                val face = fontResolver?.primaryFace(
+                val face = subsets?.punctuation(currentSpan.fontFamily) ?: fontResolver?.primaryFace(
                     currentCss.fontFamilies,
                     currentSpan.fontWeight ?: FontWeight(currentCss.fontWeight),
                     currentSpan.fontStyle ?: if (currentCss.italic) FontStyle.Italic else FontStyle.Normal,
@@ -539,7 +531,7 @@ internal class ParagraphLayout(
         capBuilder.addStyle(style.span.copy(fontSize = capFontSize.sp, baselineShift = null), 0, capText.length)
         style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
         val capLayout = measurer.measure(
-            text = projectedText(capBuilder.toAnnotatedString(), css),
+            text = projectedText(capBuilder.toAnnotatedString(), letterCss),
             style = css.toTextStyle(box.width, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None),
             overflow = TextOverflow.Visible,
             softWrap = false,
@@ -600,7 +592,7 @@ internal class ParagraphLayout(
         val paragraph = measurementText(input, css)
         val family = family(css)
         fun spaced(source: InlineParagraph): AnnotatedString {
-            val text = projectedText(source.text, css).relativeFontSizes(usedFontSize(css))
+            val text = projectedText(source.text, css, source.styles).relativeFontSizes(usedFontSize(css))
             val spacing = punctuationPlan(source, css, text) ?: return text
             return applyTextSpacing(text, css.toSpanStyle(null, family, usedFontSize(css)),
                 spacing.range(0, text.length, trimTrailing = false))
@@ -669,7 +661,7 @@ internal class ParagraphLayout(
         val paragraph = measurementText(input, css).copy(rootDecorationPaint = ReaderPaintStyle(
             css.color ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
         ))
-        val projected = if (runFonts == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css))
+        val projected = if (runFonts == null && subsets == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css, paragraph.styles))
         return MeasuredVerticalParagraph(
             projected, css, box, VerticalParagraphLayout(measurer, checkCancellation),
         ) { height ->
@@ -679,7 +671,7 @@ internal class ParagraphLayout(
                 plan.text.forEachIndexed { index, char -> append(if (index in plan.replaced) '\u00AD' else char) }
             }
             val prepared = paragraph.mappedDisplay(display, plan.map)
-            val content = if (runFonts == null) prepared else prepared.copy(text = projectedText(prepared.text, css))
+            val content = if (runFonts == null && subsets == null) prepared else prepared.copy(text = projectedText(prepared.text, css, prepared.styles))
             content to measuredLines(paragraph, css, box.copy(width = height, trimTextEdges = false), plan = plan).first
         }
     }
@@ -690,7 +682,7 @@ internal class ParagraphLayout(
         firstLine: Boolean = true,
     ): Pair<List<MeasuredLine>, TextLineMetrics> {
         val prepared = input.mappedDisplay(plan.text, plan.map)
-        val resolved = projectedText(prepared.text, css).relativeFontSizes(usedFontSize(css))
+        val resolved = projectedText(prepared.text, css, prepared.styles).relativeFontSizes(usedFontSize(css))
         val punctuation = punctuationPlan(prepared, css, resolved)
         val base = css.toSpanStyle(null, family(css), usedFontSize(css))
         val inner = punctuation?.let { applyTextSpacing(resolved, base, it.range(0, resolved.length, trimTrailing = false)) } ?: resolved
@@ -908,7 +900,7 @@ internal class ParagraphLayout(
 
     private fun layout(
         paragraph: InlineParagraph, css: CssStyle, width: Float, nativeWidth: Int?,
-        text: AnnotatedString = projectedText(paragraph.text, css).relativeFontSizes(usedFontSize(css)),
+        text: AnnotatedString = projectedText(paragraph.text, css, paragraph.styles).relativeFontSizes(usedFontSize(css)),
     ): TextLayoutResult {
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
@@ -936,16 +928,6 @@ internal class ParagraphLayout(
 }
 
 internal data class IntrinsicWidths(val minimum: Float, val maximum: Float)
-
-private fun String.fontCodePoints(start: Int, end: Int): List<Int> = buildList {
-    var offset = start
-    while (offset < end) {
-        val first = this@fontCodePoints[offset++]
-        add(if (first.isHighSurrogate() && offset < end && this@fontCodePoints[offset].isLowSurrogate()) {
-            0x10000 + ((first.code - 0xD800) shl 10) + (this@fontCodePoints[offset++].code - 0xDC00)
-        } else first.code)
-    }
-}
 
 internal data class DropCapLayout(
     val cap: MeasuredLine,

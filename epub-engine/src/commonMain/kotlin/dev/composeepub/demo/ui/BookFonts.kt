@@ -11,11 +11,17 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFontFace
 import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
+import dev.composeepub.demo.css.unicodeRanges
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.detectEpubFontMediaType
 import dev.composeepub.demo.layout.composeFamily
+import dev.composeepub.demo.layout.FontSubsetResolver
+import dev.composeepub.demo.layout.FontVariant
+import dev.composeepub.demo.layout.SubsetFont
+import dev.composeepub.demo.layout.fontCoverage
+import dev.composeepub.demo.layout.fontWeightOrder
 import dev.composeepub.demo.layout.FontRunFace
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.PunctuationFontFace
@@ -198,7 +204,8 @@ internal class BookFonts(
     /** 兼容独立探针；此入口的字体保持到 close，正式会话使用可释放的章节 lease。 */
     fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? {
         checkOpen()
-        return guardedFontResolver(resolver(chapter) { acquire(it, legacySources, readFont) }, ::checkOpen)
+        val resolve = { key: FontSourceKey -> acquire(key, legacySources, readFont) }
+        return withSubsets(chapter, resolver(chapter, resolve = resolve), ::checkOpen, resolve)
     }
 
     fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease {
@@ -214,16 +221,17 @@ internal class BookFonts(
         private var closed = false
         private val records = linkedMapOf<FontFamilyRequest, BookFontResolution>()
         val resolutions: List<BookFontResolution> get() = records.values.toList()
+        private val acquireFont = { key: FontSourceKey ->
+            check(!closed) { "章节字体已释放" }
+            acquire(key, sources, readFont)
+        }
         private val resolveFamily = resolver(chapter, { result, stretch ->
             records[FontFamilyRequest(result.declared, stretch)] = result
-        }) {
-            check(!closed) { "章节字体已释放" }
-            acquire(it, sources, readFont)
-        }
-        val resolve: (List<String>) -> FontFamily? = guardedFontResolver(resolveFamily) {
+        }, acquireFont)
+        val resolve: (List<String>) -> FontFamily? = withSubsets(chapter, resolveFamily, {
             check(!closed) { "章节字体已释放" }
             checkOpen()
-        }
+        }, acquireFont)
         /** 只读回查已交给排版的族及宽度对应的请求，不触发新的字体解析。 */
         fun resolutionFor(family: FontFamily): BookFontResolution? {
             check(!closed) { "章节字体已释放" }
@@ -280,6 +288,41 @@ internal class BookFonts(
             closed = true
             releaseSources(sources)
         }
+    }
+
+    private fun withSubsets(
+        chapter: StyledChapter, base: (List<String>) -> FontFamily?, checkLease: () -> Unit,
+        acquire: (FontSourceKey) -> Font?,
+    ): (List<String>) -> FontFamily? {
+        val guarded = guardedFontResolver(base, checkLease)
+        if (chapter.fontFaces.isEmpty()) return guarded
+        val book = chapter.fontFaces.groupBy { it.family.lowercase() }
+        val split = book.filterValues { family ->
+            family.any { it.unicodeRanges != null } ||
+                family.distinctBy { it.style to it.weight }.size < family.size ||
+                family.any { it.style == CssFontFaceStyle.Oblique } && family.size > 1
+        }.keys
+        if (split.isEmpty()) return guarded
+        val application = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
+        return FontSubsetResolver(guarded, book, split, checkLease) { face, variant ->
+            subsetFont(face, variant, application, acquire)
+        }
+    }
+
+    private fun subsetFont(
+        face: CssFontFace, variant: FontVariant,
+        application: Map<String, List<CssFontFace>>, acquire: (FontSourceKey) -> Font?,
+    ): SubsetFont? {
+        val style = if (face.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
+        val key = FontSourceKey("", FontWeight(variant.weight.weight.coerceIn(face.weight)), style, face.weight.first != face.weight.last)
+        val font = source(face, key, application, acquire) ?: return null
+        if (font is UnloadedBookFont || font is LocalBookFont && !font.available) return null
+        val actual = if (font is LocalBookFont) font.fonts.matching(variant.weight, variant.style) else font
+        val data = actual?.let { value -> loaded.values.firstOrNull { it.loaded?.font === value } }
+        val fonts = listOf(font)
+        val family = if (systemFont != null) buildChain?.invoke(BookFontChain(listOf(fonts), null,
+            setOf(variant.weight to variant.style), stretch = variant.stretch)) else fonts.asFamily {}
+        return SubsetFont(family ?: return null, data?.loaded?.covers, data?.punctuationFace, data?.xHeightRatio)
     }
 
     private fun resolver(
@@ -551,6 +594,9 @@ internal class BookFonts(
                 } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
                 val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
+                if (font != null && font.covers == null && key.domain == FontSourceDomain.Book) {
+                    font.covers = fontCoverage(checkNotNull(supported).bytes)
+                }
                 val parsed = supported?.let {
                     metrics.getOrPut(it.sha256) {
                         if (metrics.size >= 16) metrics.remove(metrics.keys.first())
@@ -628,14 +674,6 @@ private fun List<Font>.asFamily(limitation: (String) -> Unit): FontFamily? {
     }
     limitation("当前平台需要按请求样式组装混合 local/文件 face，不能直接展开为文件族")
     return null
-}
-
-private fun fontWeightOrder(candidate: Int, requested: Int): Int = when {
-    requested in 400..500 && candidate in requested..500 -> candidate - requested
-    requested in 400..500 && candidate < requested -> 1000 + requested - candidate
-    requested in 400..500 -> 2000 + candidate - requested
-    requested < 400 && candidate <= requested || requested > 500 && candidate >= requested -> kotlin.math.abs(candidate - requested)
-    else -> 1000 + kotlin.math.abs(candidate - requested)
 }
 
 private fun List<Font>.matching(weight: FontWeight, style: FontStyle): Font? =

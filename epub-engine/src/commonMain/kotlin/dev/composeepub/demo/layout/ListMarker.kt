@@ -74,7 +74,7 @@ internal class ListMarkerLayout(
         val usedSize = if (style.fontSizeAdjust == null) style.fontSize else style.usedFontSize(
             resolver?.xHeightRatio(style.fontFamilies, weight, fontStyle))
         val layout = measurer.measure(
-            AnnotatedString(text), TextStyle(
+            (resolver as? FontSubsetResolver)?.project(text, style) ?: AnnotatedString(text), TextStyle(
                 fontFamily = family ?: style.fontFamilies.composeFamily(),
                 fontSize = usedSize.sp, fontWeight = weight, fontStyle = fontStyle,
                 fontFeatureSettings = style.fontFeatureSettings(),
