@@ -112,6 +112,7 @@ private val GLOBAL_KEYWORDS = mapOf(
 
 private val BOXES = mapOf(
     "margin" to listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
+    "inset" to listOf(Top, Right, Bottom, Left),
     "margin-block" to listOf(MarginBlockStart, MarginBlockEnd),
     "margin-inline" to listOf(MarginInlineStart, MarginInlineEnd),
     "padding" to listOf(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
@@ -551,12 +552,12 @@ internal enum class CssBreakAfter { Auto, Force, Avoid }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
     if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal
-    val margin = property in MarginTop..MarginInlineEnd
+    val signed = property in MarginTop..MarginInlineEnd || property in Top..Left
     val size = property in Width..BlockSize || property in MinWidth..MaxBlockSize
     val maximum = property in setOf(MaxWidth, MaxHeight, MaxInlineSize, MaxBlockSize)
-    if ((margin || size && !maximum) && value == "auto") return CssKeyword.Auto
+    if ((signed || size && !maximum) && value == "auto") return CssKeyword.Auto
     if (maximum && value == "none") return CssKeyword.None
-    return cssMeasure(value)?.takeIf { margin || it.value >= 0f }
+    return cssMeasure(value)?.takeIf { signed || it.value >= 0f }
 }
 
 private fun parseBox(properties: List<CssProperty>, value: String): List<Any>? {

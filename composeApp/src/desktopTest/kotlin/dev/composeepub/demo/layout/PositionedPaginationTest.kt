@@ -1,0 +1,170 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class PositionedPaginationTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val picture = ImageBitmap(40, 20)
+
+    @Test
+    fun 最近定位祖先按内边距盒定位且不撑高正文() {
+        val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
+        val css = """
+            .box{position:relative;width:120px;margin-left:20px;border:2px solid blue;padding:8px 10px}
+            .title{position:absolute;left:50%;top:50%;width:50%;height:10px;background:red}
+        """
+        val page = render(body, css).single()
+        // 前文 10 + 上边框 2 + (上内边距 8 + 流内文字 10 + 下内边距 8) / 2。
+        assertEquals(Rect(92f, 25f, 162f, 35f), page.backgrounds.single().rect)
+        assertEquals(40f, page.line("尾").rect.top, .01f)
+        assertEquals(50f, page.flowExtent, .01f)
+        assertEquals("前题图尾", page.sourceText)
+    }
+
+    @Test
+    fun 固定多段面板按纸面定位且绘制与命中位置一致() {
+        val body = "<div class='box'><span class='panel'><p>FIRST</p><p>LAST</p></span><p>FLOW</p></div>"
+        val css = """
+            .box{position:relative;margin-left:60px;width:80px}
+            .panel{position:fixed;left:20px;right:20px;bottom:15px;padding:4px;border:1px solid blue;background:red}
+        """
+        val page = render(body, css, paper = Rect(-10f, -5f, 250f, 105f)).single()
+        assertEquals(Rect(10f, 60f, 230f, 90f), page.backgrounds.single().rect)
+        assertEquals(page.backgrounds.single().rect, page.borders.single().rect)
+        assertEquals(10f, page.flowExtent, .01f)
+        assertEquals("FIRSTLASTFLOW", page.sourceText)
+        val first = page.line("FIRST")
+        assertEquals(15f, first.rect.left, .01f)
+        assertEquals(65f, first.rect.top, .01f)
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val index = ChapterCfiIndex(book.loadChapter(0))
+            val hit = assertNotNull(page.hitTest(first.rect.center, index))
+            assertEquals(index.resolve(assertNotNull(first.firstCfi))?.sourcePath, hit.point.sourcePath)
+        }
+    }
+
+    @Test
+    fun 章尾固定面板每页重放一次且不重复计入原文() {
+        val panel = "<div class='panel'><p>标签</p></div>"
+        val css = ".panel{position:fixed;top:15px;left:20px;width:80px;background:red}"
+        val body = "<p>A</p><p style='break-before:page'>B</p>" + panel
+        val pages = render(body, css)
+        assertEquals(listOf("A", "B标签"), pages.map { it.sourceText })
+        assertEquals(listOf(1, 4), pages.map { it.endOffset })
+        for (page in pages) {
+            assertEquals(Rect(20f, 15f, 100f, 25f), page.backgrounds.single().rect)
+            assertEquals(15f, page.line("标签").rect.top, .01f)
+            assertEquals(10f, page.flowExtent, .01f)
+        }
+        assertEquals(0f, render(panel, css).single().flowExtent, .01f)
+    }
+
+    @Test
+    fun 画廊作为独立定位盒保留各帧和原文且不挤占正文() {
+        val body = "<div class='duokan-image-gallery'><div class='duokan-image-gallery-cell'><p>A</p></div>" +
+            "<div class='duokan-image-gallery-cell'><p>B</p></div></div><p>C</p>"
+        val css = ".duokan-image-gallery{position:absolute;top:25px;left:10px;width:120px;height:40px}"
+        val page = render(body, css).single()
+        val gallery = page.galleries.single()
+        assertEquals("ABC", page.sourceText)
+        assertEquals(listOf("A", "B"), gallery.frames.map { it.pages.single().sourceText })
+        assertEquals(Rect(10f, 25f, 130f, 65f), gallery.rect)
+        assertEquals(10f, page.flowExtent, .01f)
+    }
+
+    @Test
+    fun 页尾定位标签随首段跨页且不挤占卡片间距() {
+        val body = "<div class='spacer'></div><div class='card'><div class='label'>A</div>" +
+            "<div class='eng'>B</div><p>C</p></div><div class='card'><p>D</p></div>"
+        val css = """
+            .spacer{height:95px}.card{position:relative;padding:8px;border:3px double blue}
+            .card+.card{margin-top:20px}
+            .label{position:absolute;left:8%;top:-10px}
+            .eng{position:absolute;left:60%;top:-9px}
+        """
+        val pages = render(body, css)
+        assertEquals(listOf("", "ABCD"), pages.map { it.sourceText })
+        val second = pages.last()
+        assertEquals(-7f, second.line("A").rect.top, .01f)
+        assertEquals(3f + 234f * .6f, second.line("B").rect.left, .01f)
+        assertEquals(20f, second.borders[1].rect.top - second.borders[0].rect.bottom, .01f)
+    }
+
+    @Test
+    fun 绝对图优先于浮动且双边偏移服从层叠() {
+        val body = "<img src='a.png'/><p>正文</p>"
+        val css = "img{position:absolute;float:left;inset:0 20px auto auto;top:2em!important;top:1px;width:40px}"
+        val page = render(body, css).single()
+        assertEquals(Rect(180f, 20f, 220f, 40f), page.images.single().rect)
+        assertEquals(0f, page.line("正文").rect.left, .01f)
+        assertEquals(10f, page.flowExtent, .01f)
+    }
+
+    @Test
+    fun 浮动消息整体清除前一条气泡() {
+        val bubble = "<div class='msg'><img src='a.png'/><p>昵称</p><div class='bubble'><p>内容</p></div></div>"
+        val css = ".msg{clear:both}img{float:left;width:40px}.bubble{float:left;width:80px;padding:4px;background:red}"
+        val page = render(bubble + bubble, css).single()
+        assertEquals(2, page.images.size)
+        assertEquals(2, page.backgrounds.size)
+        assertTrue(page.images.last().rect.top >= page.backgrounds.first().rect.bottom)
+        assertEquals(40f, page.lines.first().rect.left, .01f)
+    }
+
+    @Test
+    fun 仅声明最大宽度的消息气泡沿头像侧浮动且不被消息框裁掉() {
+        val bubble = "<div class='msg'><img src='a.png'/><p>昵称</p><div class='bubble'><p>短消息</p></div></div>"
+        val css = """
+            .msg{clear:both;overflow:hidden}
+            img{float:right;width:40px;margin-left:8px}
+            .bubble{float:right;max-width:65%;padding:4px 8px;background:red}
+        """
+        val page = render(bubble + bubble, css).single()
+        assertEquals(2, page.backgrounds.size)
+        val first = page.backgrounds.first()
+        assertEquals(192f, first.rect.right, .01f)
+        assertTrue(first.rect.width < 100f)
+        assertTrue(page.images.last().rect.top >= first.rect.bottom)
+        val panel = page.paintGroups.single { it.id == first.paintGroupId }
+        val parent = page.paintGroups.single { it.id == panel.parentId }
+        assertTrue(parent.borderBox.bottom >= first.rect.bottom)
+    }
+
+    @Test
+    fun 双层提示框收口和负外边距不追加空白() {
+        val body = "<div class='frame'><div class='panel'><p>A</p><p>B</p></div></div><p class='after'>C</p>"
+        val css = ".frame{padding:2px;border:2px solid blue}.panel{padding:4px;border:1px solid red}.after{margin-top:-4px}"
+        val page = render(body, css).single()
+        assertEquals(38f, page.borders.first().rect.bottom, .01f)
+        assertEquals(34f, page.line("C").rect.top, .01f)
+        assertEquals(44f, page.flowExtent, .01f)
+    }
+
+    private fun ReaderPage.line(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }
+
+    private fun render(body: String, css: String, paper: Rect? = null): List<ReaderPage> {
+        val base = "*{margin:0;padding:0;font-size:10px;line-height:10px;text-align:left;text-indent:0}"
+        lateinit var result: List<ReaderPage>
+        withEpubBook(progressBookEntries(listOf(body), base + css)) { book ->
+            val chapter = book.loadChapter(0)
+            val root = styleChapter(chapter, book::readResource)
+            result = paginateChapterWithImageMetadata(chapter, root, 240, 100, measurer, trimTextEdges = false,
+                checkCancellation = {}, paperBounds = paper, layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageFor = { picture })
+        }
+        return result
+    }
+}

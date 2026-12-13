@@ -397,6 +397,18 @@ internal class PreparedChapterFlow(
         if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box, layoutWidth))
     }
 
+    fun positioningOwner(): PreparedBox? = boxes.lastOrNull { it.node.style.position != CssPosition.Static }
+
+    fun positioned(event: PreparedPositioned) {
+        if (event.style.position == CssPosition.Fixed) {
+            pages.registerFixed(event)
+            preflight.pendingFixed--
+        }
+        offset = event.page.endOffset
+        // 原文占用 DOM 偏移，但不能成为父框的流内末项或决定末行保留高度。
+        emit(event)
+    }
+
     fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
         val side = if (node.style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
@@ -490,10 +502,12 @@ internal class PreparedChapterFlow(
         if (capture != null) {
             capture += event
             meter.add(event)
-        } else if (policy == ChapterFitPolicy.Pending || pending.isNotEmpty() || event is PreparedGroup && event.keepAfter) {
+        } else if (policy == ChapterFitPolicy.Pending || preflight.pendingFixed > 0 || pending.isNotEmpty() ||
+            event is PreparedGroup && event.keepAfter
+        ) {
             pending += event
             meter.add(event)
-            if (policy != ChapterFitPolicy.Pending) drain()
+            if (policy != ChapterFitPolicy.Pending && preflight.pendingFixed <= 0) drain()
         } else {
             event.consume(pages)
             meter.remove(event)
@@ -558,7 +572,13 @@ private fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: w
 private fun CssStyle.hasSpecialAxis(): Boolean = writingMode != CssWritingMode.HorizontalTb ||
     (columnCount ?: 1) > 1 || columnWidth != null
 
-private data class FlowPreflight(var mayClone: Boolean = false, var horizontal: Boolean = true, var maySpecialAxis: Boolean = false)
+private class FlowPreflight {
+    var mayClone = false
+    var horizontal = true
+    var maySpecialAxis = false
+    // 固定层可能在正文之后声明，全部完成测量前不能发布缺失固定层的前页。
+    var pendingFixed = 0
+}
 
 private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): FlowPreflight {
     val result = FlowPreflight()
@@ -566,6 +586,7 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         checkCancellation()
         if (node.style.display == CssDisplay.None || node.tag == "br" ||
             node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
+        if (node !== root && node.style.position == CssPosition.Fixed) result.pendingFixed++
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)
@@ -618,6 +639,7 @@ private class PreparedReferenceMeter {
     }
 
     private fun resources(event: PreparedEvent, delta: Int) {
+        if (event is PreparedPositioned) event.page.resources(delta, ::layout, ::bitmap)
         if (event is PreparedFloatBox) event.blockPage?.resources(delta, ::layout, ::bitmap)
         if (event is PreparedGallery) {
             event.gallery.frames.forEach { frame ->
@@ -685,6 +707,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedParagraph -> 128L + lines.sumOf { it.preparedBytes() }
     is PreparedVertical -> 96L + measured.initialColumns.sumOf { it.preparedBytes() }
     is PreparedImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
+    is PreparedPositioned -> 128L + page.estimatedPreparedBytes()
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() } +
         (blockPage?.estimatedPreparedBytes() ?: 0L)

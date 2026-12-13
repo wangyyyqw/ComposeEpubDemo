@@ -12,7 +12,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
-    FloatFlow, Clear, Position, ZIndex, Overflow, InitialLetter,
+    FloatFlow, Clear, Position, Top, Right, Bottom, Left, ZIndex, Overflow, InitialLetter,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
@@ -1491,7 +1491,14 @@ internal data class CssBackgroundArea(
     val borderRadiusClip: CssClipPath? = null,
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
+    val offsets: CssPositionOffsets? = null,
 )
+
+internal data class CssPositionOffsets(
+    val top: CssLength?, val right: CssLength?, val bottom: CssLength?, val left: CssLength?,
+)
+
+internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets
 
 internal val CssStyle.clipOverflow get() = backgroundPosition.area.clipOverflow
 internal val CssStyle.zIndex get() = backgroundPosition.area.zIndex

@@ -411,6 +411,44 @@ private class ChapterFlow(
         flow.flush()
     }
 
+    private fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
+        val style = node.style
+        val owner = if (style.position == CssPosition.Fixed) null else prepared.positioningOwner()
+        val viewport = if (style.position == CssPosition.Fixed) paper else
+            Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+        val bounds = owner?.band?.paddingBounds(0f, owner.insetTop + owner.insetBottom + owner.resolveHeight(0f))
+        val height = bounds?.height?.takeIf { owner.node.style.height != null } ?: viewport.height
+        val parent = FlowBox(0f, bounds?.width ?: viewport.width, height, false, containing.paintBackground,
+            definiteHeight = height)
+        val intrinsic = if (style.width == null && !node.isImage() && node.hasOnlyTextFloatInlines(checkCancellation)) {
+            val content = BlockContent(node, parent)
+            node.children.forEach { content.visit(it, node, null) }
+            content.takeParagraph()?.let { paragraphs.intrinsicWidths(it, style).maximum }
+        } else null
+        val local = node.copy(style = style.positionedRoot(parent, intrinsic, node.isImage()))
+        val page = measurePositioned(local, parent) ?: return false
+        prepared.positioned(PreparedPositioned(page, style, owner, viewport))
+        return true
+    }
+
+    private fun measurePositioned(node: StyledElement, parent: FlowBox): ReaderPage? {
+        val pages = PageComposer(
+            chapter, viewportWidth, GALLERY_FRAME_PAGE_HEIGHT, cfi, false,
+            checkCancellation = checkCancellation, initialOffset = prepared.offset,
+            backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
+            preservePageStartMargin = true, layoutContract = layoutContract,
+        )
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
+        try {
+            ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
+                viewportWidth, viewportHeight, false, textDecorationLines, layoutContract, paper).block(node, parent)
+            flow.finish()
+            return pages.finish().singleOrNull()?.takeIf { it.tableFlowLines.isEmpty() }
+        } finally {
+            flow.clear()
+        }
+    }
+
     private fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
         val cells = node.children.filterNot { child ->
             child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document
@@ -551,12 +589,13 @@ private class ChapterFlow(
         if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
             style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
             node.children.none { it is StyledElement && it.style.display == CssDisplay.Block } ||
-            style.width?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
+            (style.width ?: style.maxWidth)?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
         ) return false
         val margins = listOf(style.margin.top, style.margin.right, style.margin.bottom, style.margin.left)
             .map { it.resolve(parent.width) }
         if (margins.any { it < 0f }) return false
-        val contentWidth = style.resolveBoxWidth(parent.width)
+        val contentWidth = if (style.width != null) style.resolveBoxWidth(parent.width)
+            else boundedFloatWidth(node, parent) ?: return false
         val box = BlockBox(node, parent.copy(left = 0f), null, false, contentWidth)
         if (contentWidth <= 0f || margins[1] + margins[3] + box.borderWidth > parent.width + .01f ||
             !node.hasOrdinaryFloatBlocks(contentWidth, checkCancellation)
@@ -569,6 +608,28 @@ private class ChapterFlow(
         prepared.floatBox(node, null, parent, Size(contentWidth, contentHeight), page)
         return true
     }
+
+    /** 仅声明 max-width 的聊天气泡按最长正文段收窄，复杂子树继续回退普通块流。 */
+    private fun boundedFloatWidth(node: StyledElement, parent: FlowBox): Float? {
+        var maximum = 0f
+        for (child in node.children) {
+            checkCancellation()
+            if (child is StyledText && child.text.isBlank()) continue
+            if (child !is StyledElement || child.style.display != CssDisplay.Block ||
+                child.style.width != null || !child.hasOnlyTextFloatInlines(checkCancellation)) return null
+            val content = BlockContent(child, parent)
+            child.children.forEach { content.visit(it, child, null) }
+            val paragraph = content.takeParagraph() ?: continue
+            val width = paragraphs.intrinsicWidths(paragraph, child.style).maximum
+            maximum = maxOf(maximum, width + child.style.horizontalExtras(parent.width))
+        }
+        val available = minOf(parent.width, maximum + node.style.horizontalExtras(parent.width))
+        return node.style.resolveBoxWidth(parent.width, available)
+    }
+
+    private fun CssStyle.horizontalExtras(width: Float): Float =
+        margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
+            padding.right.resolve(width) + border.horizontal
 
     private fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
         val pages = PageComposer(
@@ -681,6 +742,10 @@ private class ChapterFlow(
         private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
+            if (style.outOfFlowPosition && atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
+                flush()
+                if (preparePositioned(node, box)) return
+            }
             if (style.float != CssFloat.None) {
                 flush()
                 block(

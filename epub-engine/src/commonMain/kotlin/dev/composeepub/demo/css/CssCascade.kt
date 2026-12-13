@@ -614,10 +614,21 @@ internal class CssStyleComputer(
         val radius = borderRadiusClip()
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
         val clipOverflow = computed(Overflow, inherited.clipOverflow, false)
-        if (!clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        val offsets = positionOffsets()
+        if (offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow)
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
+    }
+
+    private fun positionOffsets(): CssPositionOffsets? {
+        if (cascade.winner(Top) == null && cascade.winner(Right) == null &&
+            cascade.winner(Bottom) == null && cascade.winner(Left) == null) return null
+        val parent = inherited.positionOffsets
+        return CssPositionOffsets(
+            length(Top) { parent?.top }, length(Right) { parent?.right },
+            length(Bottom) { parent?.bottom }, length(Left) { parent?.left },
+        )
     }
 
     private fun borderRadiusClip(): CssClipPath? {

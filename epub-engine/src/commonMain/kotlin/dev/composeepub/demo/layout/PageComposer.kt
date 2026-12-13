@@ -67,9 +67,11 @@ internal class PageBand(
 }
 
 private data class ActiveBand(val box: PreparedBox, val start: Double, var startLeading: Float, var continued: Boolean = false,
-    var pendingTop: Boolean = false, var sliceEnded: Boolean = false, var hasFlowContent: Boolean = false) {
+    var pendingTop: Boolean = false, var sliceEnded: Boolean = false, var hasFlowContent: Boolean = false,
+    var pendingPositioned: List<PreparedPositioned> = emptyList(), var floatBottom: Float = 0f) {
     val band get() = box.band
 }
+private class PositionedPlacement(val event: PreparedPositioned, val staticTop: Float, val order: Int)
 private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false,
     val order: Int = 0, val publication: Boolean = false)
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
@@ -114,6 +116,7 @@ internal class PageComposer(
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
+    private val fixed = mutableListOf<PreparedPositioned>()
     private val floats = FloatOccupancy()
     private var draft = PageDraft(initialOffset)
     private var used = 0f
@@ -195,6 +198,8 @@ internal class PageComposer(
         }
         consumePublicationTop()
         val band = box.band
+        // 建立独立格式上下文的自动高度盒要包住自己的浮动，避免昵称行下方的消息气泡被裁掉。
+        if (active.floatBottom > flowTop(false)) space(active.floatBottom - flowTop(false))
         val beforeRange = draft.bands[band]
         if (box.insetBottom > 0f && box in acceptedEnds) limitPageEndMargin()
         val measured = (position - active.start).toFloat().coerceAtLeast(0f)
@@ -219,6 +224,7 @@ internal class PageComposer(
             val bottom = if (range.publication) beforeRange?.let { it.bottom + difference } ?: range.bottom else used
             draft.bands[band] = range.copy(bottom = maxOf(range.top, bottom), ends = true)
         }
+        releasePositioned(active)
         activeBands.removeLast()
         acceptedEnds = acceptedEnds - box
         publishStable()
@@ -751,6 +757,7 @@ internal class PageComposer(
             draft.bands[active.band] = if (range == null) {
                 BandRange(top, maxOf(top, bottom), first, last, draft.nextOrder(), publication = true)
             } else range.copy(bottom = maxOf(range.top, bottom), ends = last)
+            if (active.pendingPositioned.isNotEmpty()) releasePositioned(active)
             active.hasFlowContent = true
         }
     }
@@ -843,7 +850,7 @@ internal class PageComposer(
             offset, path, anchor, image.path, rect, image.bitmap, owner.id, draft.nextOrder(),
         )
         addGroupDecoration(style, owner)
-        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.recordAnchors(anchor, anchor)
         publishStable()
     }
@@ -896,23 +903,89 @@ internal class PageComposer(
             lineTop += measured.box.height
         }
         float.blockPage?.let { page ->
-            placeFloatPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
+            placeSubPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId, reserveSubPage(page))
         }
-        floats.add(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.hasFloats = true
         publishStable()
     }
 
-    /** 单页子块复用正式分页产物；只平移几何和绘制身份，不重建文字或来源。 */
-    private fun placeFloatPage(page: ReaderPage, origin: Offset, parentGroup: Int?) {
-        val groupIds = page.paintGroups.associate { it.id to nextPaintGroupId++ }
+    private fun addFloat(float: FloatBand) {
+        floats.add(float)
+        val owner = activeBands.lastOrNull { it.band.clipOverflow } ?: return
+        if (owner.box.node.style.height == null) owner.floatBottom = maxOf(owner.floatBottom, float.bottom)
+    }
+
+    fun registerFixed(event: PreparedPositioned) {
+        fixed += event
+    }
+
+    /** 父框首片尚未落页时暂存标签，避免在页尾先提交位置、再把父框移到下一页。 */
+    fun positioned(event: PreparedPositioned) {
+        checkCancellation()
+        val owner = event.owner?.let { box -> activeBands.lastOrNull { it.box === box } }
+        if (owner != null && owner.band !in draft.bands) {
+            owner.pendingPositioned = owner.pendingPositioned + event
+            return
+        }
+        reservePositioned(event, flowTop(false))
+    }
+
+    private fun releasePositioned(active: ActiveBand) {
+        if (active.pendingPositioned.isEmpty()) return
+        val top = draft.bands[active.band]?.top?.plus(active.box.insetTop) ?: flowTop(false)
+        for (event in active.pendingPositioned) reservePositioned(event, top)
+        active.pendingPositioned = emptyList()
+    }
+
+    private fun reservePositioned(event: PreparedPositioned, top: Float) {
+        draft.positioned += PositionedPlacement(event, top, reserveSubPage(event.page))
+    }
+
+    /** 位置不影响流高和页边决策。封页时祖先片段高度已确定，再解算百分比与 bottom。 */
+    private fun placePositioned() {
+        for (event in fixed) {
+            if (draft.positioned.none { it.event === event }) {
+                draft.positioned += PositionedPlacement(event, 0f, reserveSubPage(event.page, repeat = true))
+            }
+        }
+        if (draft.positioned.isEmpty()) return
+        for (placed in draft.positioned) {
+            checkCancellation()
+            val event = placed.event
+            val band = event.owner?.band
+            val range = band?.let(draft.bands::get)
+            val bounds = when {
+                band == null -> event.viewport
+                range == null -> band.paddingBounds(placed.staticTop, placed.staticTop)
+                else -> band.paddingBounds(range.top, range.bottom)
+            }
+            val group = if (range == null) null else band?.ownerGroupId
+            placeSubPage(event.page, event.origin(bounds, placed.staticTop), group, placed.order)
+        }
+        draft.restoreLineOrder()
+    }
+
+    private fun reserveSubPage(page: ReaderPage, repeat: Boolean = false): Int {
         val lastOrder = (page.lines.map { it.paintOrder } + page.tableLines.map { it.paintOrder } +
             page.textSlices.map { it.paintOrder } + page.images.map { it.paintOrder } +
             page.backgrounds.map { it.paintOrder } + page.borders.map { it.paintOrder } +
+            page.inlineBoxes.map { it.paintOrder } + page.galleries.map { it.paintOrder } +
             page.paintGroups.map { it.order }).maxOrNull() ?: 0
         val firstOrder = draft.nextOrder()
         // 注音使用宿主行 order + 1；保留原整数间隔，不能把已用 order 压缩排序。
-        repeat(lastOrder + 1) { draft.nextOrder() }
+        draft.paintOrder += lastOrder + 1
+        // 固定层多页复绘只重用几何与来源，不反复消费原文、页首锚点或章节偏移。
+        if (repeat) return firstOrder
+        draft.sourceText.append(page.sourceText)
+        draft.recordAnchors(page.firstCfi, page.endCfi)
+        offset = page.endOffset
+        return firstOrder
+    }
+
+    /** 单页子块复用正式分页产物；只平移几何和绘制身份，不重建文字或来源。 */
+    private fun placeSubPage(page: ReaderPage, origin: Offset, parentGroup: Int?, firstOrder: Int) {
+        val groupIds = page.paintGroups.associate { it.id to nextPaintGroupId++ }
         val groupFor: (Int?) -> Int? = { id -> id?.let(groupIds::getValue) ?: parentGroup }
         val orderFor: (Int) -> Int = { firstOrder + it }
         for (group in page.paintGroups) {
@@ -925,9 +998,9 @@ internal class PageComposer(
         }
         placeFloatPageText(page, origin, groupFor, orderFor)
         placeFloatPageDecoration(page, origin, groupFor, orderFor)
-        draft.sourceText.append(page.sourceText)
-        draft.recordAnchors(page.firstCfi, page.endCfi)
-        offset = page.endOffset
+        draft.galleries += page.galleries.map {
+            it.copy(rect = it.rect.translate(origin), paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
+        }
     }
 
     private fun placeFloatPageText(page: ReaderPage, origin: Offset,
@@ -1438,14 +1511,14 @@ internal class PageComposer(
 
     fun breakPage() {
         checkCancellation()
-        if (draft.hasContent) writePage()
+        if (draft.hasContent || draft.positioned.isNotEmpty()) writePage()
         clearMargin()
         publishStable()
     }
 
     fun finish(): List<ReaderPage> {
         checkCancellation()
-        if (draft.hasContent || pages.isEmpty()) writePage()
+        if (draft.hasContent || draft.positioned.isNotEmpty() || pages.isEmpty()) writePage()
         checkCancellation()
         publishStable(complete = true)
         return pages
@@ -1534,6 +1607,7 @@ internal class PageComposer(
                 (top - leading - pendingMargin + active.startLeading).coerceAtLeast(minOf(0f, active.box.marginTop))
             if (range != null) draft.bands[band] = range.copy(bottom = maxOf(range.bottom, bottom))
             else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued, order = draft.nextOrder())
+            if (active.pendingPositioned.isNotEmpty() && band in draft.bands) releasePositioned(active)
             if (active.continued) outerTop += band.container?.takeIf { it.clone }?.top ?: 0f
         }
     }
@@ -1732,12 +1806,14 @@ internal class PageComposer(
         var outerBottom = 0f
         for (active in activeBands) {
             checkCancellation()
+            active.floatBottom = 0f
             draft.bands[active.band]?.let { range ->
                 if (!range.publication) draft.bands[active.band] = range.copy(bottom = maxOf(range.top, height - outerBottom))
                 active.continued = true
                 outerBottom += active.band.container?.takeIf { it.clone }?.bottom ?: 0f
             }
         }
+        placePositioned()
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null) null
             else ReaderBackground(
@@ -1821,6 +1897,7 @@ private class PageDraft(val firstOffset: Int) {
     val tableFlowLines = mutableListOf<ReaderTableFlowLine>()
     val galleries = mutableListOf<ReaderGallery>()
     val bands = linkedMapOf<PageBand, BandRange>()
+    val positioned = mutableListOf<PositionedPlacement>()
     val tableBackgrounds = mutableListOf<ReaderBackground>()
     val tableBorders = mutableListOf<ReaderBorder>()
     val floatPaintGroups = mutableListOf<ReaderPaintGroup>()
@@ -1836,7 +1913,21 @@ private class PageDraft(val firstOffset: Int) {
         endCfi = end ?: endCfi
     }
 
+    /** 延后定位的子页按绘制序号恢复来源顺序，注音同步重映射到原宿主行。 */
+    fun restoreLineOrder() {
+        val order = lines.indices.sortedBy { lines[it].paintOrder }
+        if (order.indices.all { order[it] == it }) return
+        val original = lines.toList()
+        val index = IntArray(lines.size)
+        order.forEachIndexed { new, old ->
+            lines[new] = original[old]
+            index[old] = new
+        }
+        for (i in rubies.indices) rubies[i] = rubies[i].copy(lineIndex = index[rubies[i].lineIndex])
+    }
+
     fun copy() = PageDraft(firstOffset).also { result ->
+        result.positioned.addAll(positioned)
         result.sourceText.append(sourceText)
         result.paintOrder = paintOrder
         result.firstCfi = firstCfi
