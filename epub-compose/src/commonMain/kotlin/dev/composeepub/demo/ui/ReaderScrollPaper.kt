@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -32,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
-import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,7 +89,7 @@ internal fun ReaderScrollPaper(
             androidx.compose.ui.unit.LayoutDirection.Ltr,
         )
     }
-    val pages = reader.scrollPages
+    val pages by remember(reader) { derivedStateOf { reader.scrollPages } }
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
@@ -256,11 +255,12 @@ private fun ScrollPaperList(
     originX: Float,
     modifier: Modifier,
 ) {
+    val paints = remember(reader, pages, palette) { PaperPaintCache(palette) }
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             val content = page.segment.content
             val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
-            ScrollPaperSegment(reader, page, extent, palette, originX)
+            ScrollPaperSegment(reader, page, extent, paints, originX)
         }
     }
 }
@@ -270,19 +270,19 @@ private fun ScrollPaperSegment(
     reader: ReaderSession,
     page: ReaderScrollPage,
     extent: Float,
-    palette: ReaderPaintPalette,
+    paints: PaperPaintCache,
     originX: Float,
 ) {
     val content = page.segment.content
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
-    val paint = remember(content, palette, reader.fontResolver) { prepareReaderPagePaint(content, palette) }
+    val paint = remember(content, paints) { paints.paint(content) }
     val description = remember(content) {
         AnnotatedString(content.lines.joinToString("\n") { line ->
             line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
         })
     }
     Canvas(
-        Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
+        Modifier.fillMaxWidth().height(extent.dp)
             .semantics { if (description.isNotEmpty()) text = description },
     ) {
         val highlights = reader.searchHighlight

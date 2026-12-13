@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 
@@ -268,6 +270,18 @@ private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, en
         }
     }
 
+/** 仅在当前阅读窗口内保留已着色的文字布局。图片仍由每个实际显示的纸面单独持有租约。 */
+internal class PaperPaintCache(private val palette: ReaderPaintPalette, private val safeBounds: Rect? = null) {
+    private val recent = linkedMapOf<ReaderPage, ReaderPagePaint>()
+
+    fun paint(page: ReaderPage): ReaderPagePaint {
+        val prepared = recent.remove(page) ?: prepareReaderPagePaint(page, palette, safeBounds)
+        if (recent.size == 6) recent.remove(recent.keys.first())
+        recent[page] = prepared
+        return prepared
+    }
+}
+
 @Composable
 private fun ReaderPageCanvas(
     reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
@@ -276,6 +290,9 @@ private fun ReaderPageCanvas(
     val next = reader.adjacent(1)?.let(reader::pageAt)
     val previous = reader.adjacent(-1)?.let(reader::pageAt)
     val highlights = reader.searchHighlightRects
+    val paints = remember(reader, reader.navigationVersion, reader.currentChapterIndex, palette, safeBounds) {
+        PaperPaintCache(palette, safeBounds)
+    }
     val description = remember(current) {
         AnnotatedString(current.lines.joinToString("\n") { line ->
             line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
@@ -293,9 +310,7 @@ private fun ReaderPageCanvas(
             } ?: continue
             key(page) {
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
-                val paint = remember(palette, reader.fontResolver, safeBounds) {
-                    prepareReaderPagePaint(page, palette, safeBounds)
-                }
+                val paint = remember(paints) { paints.paint(page) }
                 val marks = if (side == 0) highlights else emptyList()
                 // 邻页切换为当前页只更新图层平移，纸面和标注未变时保留绘制回调。
                 val draw: DrawScope.() -> Unit = remember(paint, inset, marks) {

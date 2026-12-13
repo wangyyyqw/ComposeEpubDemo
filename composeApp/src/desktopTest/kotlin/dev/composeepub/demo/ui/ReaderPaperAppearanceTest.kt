@@ -31,6 +31,18 @@ import kotlin.test.assertTrue
 
 class ReaderPaperAppearanceTest {
     @Test
+    fun 短距离往返复用纸面而重排及较远旧页重新准备() {
+        val paints = PaperPaintCache(ReaderColorThemes.day.first().palette)
+        val first = page()
+        val prepared = paints.paint(first)
+        val other = page()
+        assertTrue(paints.paint(other) !== prepared)
+        assertTrue(paints.paint(first) === prepared)
+        repeat(6) { paints.paint(page()) }
+        assertTrue(paints.paint(first) !== prepared)
+    }
+
+    @Test
     fun `搜索高亮与正文一起按逻辑视口裁剪且只做一次密度换算`() {
         val page = page()
         val palette = ReaderColorThemes.day.first().palette
