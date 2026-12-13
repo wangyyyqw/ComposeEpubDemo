@@ -169,6 +169,11 @@ private data class RequestedFontFamily(
 
 private data class FontFamilyRequest(val names: List<String>, val stretch: Float)
 
+private class ParsedFontMetrics(resource: FontResourceData) {
+    val xHeight = BookFontMetrics.xHeightRatio(resource.bytes)
+    val punctuation = PunctuationFontFace.parse(resource.bytes)
+}
+
 private class FontSource(
     val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
     val xHeightRatio: Float?, val punctuationFace: PunctuationFontFace?, var references: Int = 0,
@@ -184,6 +189,8 @@ internal class BookFonts(
 
     private val hostFamilies = applicationFonts?.hostFamilies.orEmpty()
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
+    // 仅保留度量，不持有字体字节。重新读取后按实际内容区分来源变更。
+    private val metrics = linkedMapOf<String, ParsedFontMetrics>()
     private val legacySources = mutableSetOf<FontSourceKey>()
     private var closed = false
     var fontRunClusters: ((String) -> List<Int>)? = null
@@ -544,10 +551,15 @@ internal class BookFonts(
                 } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
                 val supported = resource?.takeIf { it.bytes.isNotEmpty() && it.mediaType in nativeBookFontTypes }
                 val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable)) }
+                val parsed = supported?.let {
+                    metrics.getOrPut(it.sha256) {
+                        if (metrics.size >= 16) metrics.remove(metrics.keys.first())
+                        ParsedFontMetrics(it)
+                    }
+                }
                 FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
                     resource?.bytes?.isNotEmpty() == true, resource?.sha256,
-                    supported?.let { BookFontMetrics.xHeightRatio(it.bytes) },
-                    supported?.let { PunctuationFontFace.parse(it.bytes) })
+                    parsed?.xHeight, parsed?.punctuation)
             }
             source.references++
         }
@@ -558,6 +570,7 @@ internal class BookFonts(
     fun close() {
         if (closed) return
         closed = true
+        metrics.clear()
         releaseSources(legacySources)
     }
 

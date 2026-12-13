@@ -1381,7 +1381,7 @@ class ReaderSession internal constructor(
         if (!ready.complete || ready.failed) return null
         val request = pagination ?: return null
         return buildString {
-            append("compose-epub-layout-v22;").append(request.layoutContract.name)
+            append("compose-epub-layout-v23;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
@@ -1517,7 +1517,8 @@ class ReaderSession internal constructor(
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     if (!complete && (!firstSent || pending.size >= 8)) {
-                        val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, lease.layoutDependency)
+                        // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
+                        val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
                         if (updates.trySend(batch).isSuccess) {
                             pending = mutableListOf()
                             firstSent = true
