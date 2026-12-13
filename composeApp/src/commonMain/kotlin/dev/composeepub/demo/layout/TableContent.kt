@@ -53,6 +53,7 @@ internal class TableCellContentBuilder(
     private var current: InlineContent? = null
     private var offset = startOffset
     private var cellSource = false
+    private var cellBackground: UInt? = null
     private var authoredInlineStyle: CssStyle? = null
     private var contentWidth = 0f
 
@@ -60,8 +61,10 @@ internal class TableCellContentBuilder(
         contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
-        // 单元格底色已铺满盒子，只有格内作者声明的背景才应随文字再绘制。
-        val inlineBackground = cell.style.backgroundColor.takeUnless { cell.style.display == CssDisplay.TableCell }
+        // 单元格底色只参与主题对比度计算，格内另行声明的背景才随文字绘制。
+        val isCell = cell.style.display == CssDisplay.TableCell
+        cellBackground = cell.style.backgroundColor.takeIf { isCell }
+        val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
         visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
@@ -249,7 +252,7 @@ internal class TableCellContentBuilder(
     }
 
     private fun span(style: CssStyle, background: UInt?): InlineStyle =
-        layout.span(style, background).copy(trimTextEdges = false)
+        layout.span(style, background, blockBackground = cellBackground).copy(trimTextEdges = false)
 
     private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
         fun appendNode(node: StyledNode) {
