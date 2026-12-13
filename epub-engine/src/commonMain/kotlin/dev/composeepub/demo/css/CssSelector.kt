@@ -22,11 +22,44 @@ internal class CssElementContext(
     val siblingCount: Int = 1,
     val isHovered: Boolean = false,
     val isSiblingMember: Boolean = true,
+    val checkCancellation: () -> Unit = parent?.checkCancellation ?: {},
 ) {
     val siblingIndex: Int = (previous?.siblingIndex ?: 0) + 1
     val tag: String = element.tag.lowercase()
     val id: String? = element.attributes["id"]
     val classes: Set<String> = element.attributes["class"]?.cssSpaceTokens()?.toSet().orEmpty()
+    private var children: List<CssElementContext>? = null
+    private var positions: MutableMap<List<CssSelector>, IntArray>? = null
+
+    /** 前向查询按需建立元素兄弟链，不让文本与伪元素参与索引。 */
+    fun selectorChildren(): List<CssElementContext> {
+        children?.let { return it }
+        val count = element.children.count { checkCancellation(); it is EpubElement }
+        val result = ArrayList<CssElementContext>(count)
+        for (child in element.children) {
+            checkCancellation()
+            if (child is EpubElement) result.add(CssElementContext(child, this, result.lastOrNull(), count))
+        }
+        children = result
+        return result
+    }
+
+    /** 同一父元素只筛选一次。首项存匹配总数，其余项按原始元素序号保存筛选后的序号。 */
+    fun filteredIndex(filter: List<CssSelector>, reverse: Boolean): Int {
+        val owner = parent ?: return if (filter.any { it.matches(this) }) 1 else 0
+        val cache = owner.positions ?: mutableMapOf<List<CssSelector>, IntArray>().also { owner.positions = it }
+        val indices = cache.getOrPut(filter) {
+            val siblings = owner.selectorChildren()
+            val result = IntArray(siblings.size + 1)
+            for (candidate in siblings) {
+                checkCancellation()
+                if (filter.any { it.matches(candidate) }) result[candidate.siblingIndex] = ++result[0]
+            }
+            result
+        }
+        val index = indices.getOrNull(siblingIndex) ?: 0
+        return if (reverse && index != 0) indices[0] + 1 - index else index
+    }
 }
 
 internal data class CssSelector(
@@ -224,7 +257,10 @@ private fun functionalPseudo(name: String, arguments: String, checkCancellation:
     checkCancellation()
     val test = when (name) {
         "is", "not", "where" -> selectorListTest(name, arguments, checkCancellation)
-        "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type" -> nthChildTest(name, arguments)
+        "lang" -> languageTest(arguments, checkCancellation)
+        "has" -> relativeTest(arguments, checkCancellation)
+        "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type" ->
+            nthChildTest(name, arguments, checkCancellation)
         else -> null
     }
     checkCancellation()
@@ -247,20 +283,104 @@ private fun selectorListTest(name: String, arguments: String, checkCancellation:
     }
 }
 
+private fun languageTest(arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    val ranges = arguments.cssSplit(",", checkCancellation).map {
+        val cursor = CssCursor(it.cssTrim(), checkCancellation)
+        val range = cursor.string() ?: cursor.identifier() ?: return null
+        if (cursor.next != null) return null
+        range.asciiLowercase().split('-')
+    }
+    return CssSelectorTest(CLASS) { context ->
+        // 空语言声明明确结束继承，只有缺少声明才继续向上寻找。
+        val language = generateSequence(context) { it.parent }.firstNotNullOfOrNull {
+            it.element.attributes["xml:lang"] ?: it.element.attributes["lang"]
+        }
+        val tag = language.orEmpty().asciiLowercase().split('-')
+        ranges.any { languageMatches(tag, it) }
+    }
+}
+
+private fun languageMatches(tag: List<String>, range: List<String>): Boolean {
+    if (tag.first().isEmpty()) return range.singleOrNull() == ""
+    if (range.first() != "*" && range.first() != tag.first()) return false
+    var next = 1
+    for (i in 1 until range.size) {
+        if (range[i] == "*") continue
+        while (next < tag.size && tag[next] != range[i]) {
+            if (tag[next].length == 1) return false
+            next++
+        }
+        if (next == tag.size) return false
+        next++
+    }
+    return true
+}
+
+private fun relativeTest(arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    val relatives = arguments.cssSplit(",", checkCancellation).map { raw ->
+        val part = raw.cssTrim()
+        val relation = part.firstOrNull()?.takeIf { it in ">+~" } ?: ' '
+        val selector = CssSelectorParser(if (relation == ' ') part else part.drop(1), checkCancellation).parse()
+            ?: return null
+        if (selector.source != StyledElementSource.Document) return null
+        relation to selector
+    }
+    return CssSelectorTest(relatives.maxOf { it.second.specificity }, usesTreePosition = true) { anchor ->
+        relatives.any { (relation, selector) -> selector.matchFrom(anchor, relation, 0) }
+    }
+}
+
+/** 从锚点按组合符逐步向前，避免把锚点以外的祖先纳入相对选择器。 */
+private fun CssSelector.matchFrom(anchor: CssElementContext, relation: Char, index: Int): Boolean {
+    fun matchesStep(candidate: CssElementContext): Boolean {
+        anchor.checkCancellation()
+        return compounds[index].all { it.matches(candidate) } &&
+            (index == compounds.lastIndex || matchFrom(candidate, combinators[index], index + 1))
+    }
+    return when (relation) {
+        '>' -> anchor.selectorChildren().any(::matchesStep)
+        '+', '~' -> {
+            if (!anchor.isSiblingMember || anchor.siblingIndex == anchor.siblingCount) return false
+            val siblings = anchor.parent?.selectorChildren() ?: return false
+            val end = if (relation == '+') anchor.siblingIndex + 1 else siblings.size
+            (anchor.siblingIndex until end).any { matchesStep(siblings[it]) }
+        }
+        else -> anchor.selectorChildren().any { matchesStep(it) || matchFrom(it, ' ', index) }
+    }
+}
+
 private val NTH_EXPRESSION = Regex("([+-]?\\d*)n(?: *([+-]) *(\\d+))?")
 
-private fun nthChildTest(name: String, arguments: String): CssSelectorTest? {
-    val value = arguments.cssTrim().lowercase().map { if (it in CSS_SPACE) ' ' else it }.joinToString("")
+private val NTH_OF = Regex("[$CSS_SPACE][Oo][Ff][$CSS_SPACE]")
+
+private fun nthChildTest(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+    val typed = name.endsWith("of-type")
+    val reverse = name.startsWith("nth-last-")
+    val of = NTH_OF.find(arguments)
+    val filter = if (of == null) null else {
+        if (typed) return null
+        val list = parseCssSelectors(arguments.substring(of.range.last + 1), checkCancellation) ?: return null
+        if (list.any { it.source != StyledElementSource.Document }) return null
+        list
+    }
+    val pattern = if (of == null) arguments else arguments.substring(0, of.range.first)
+    val value = pattern.cssTrim().lowercase().map { if (it in CSS_SPACE) ' ' else it }.joinToString("")
     val (factor, offset) = when (value) {
         "odd" -> 2 to 1
         "even" -> 2 to 0
         else -> parseNthExpression(value) ?: return null
     }
-    return positionTest {
-        val typed = name.endsWith("of-type")
-        val forward = if (typed) it.typeSiblingIndex() else it.siblingIndex
-        val count = if (typed) it.typeSiblingCount() else it.siblingCount
-        val index = if (name.startsWith("nth-last-")) count + 1 - forward else forward
+    val specificity = CLASS + (filter?.maxOf { it.specificity } ?: CssSpecificity())
+    return CssSelectorTest(specificity, usesTreePosition = true) {
+        if (!it.isSiblingMember) return@CssSelectorTest false
+        val index = when {
+            filter != null -> it.filteredIndex(filter, reverse)
+            typed && reverse -> it.typeSiblingCount() + 1 - it.typeSiblingIndex()
+            typed -> it.typeSiblingIndex()
+            reverse -> it.siblingCount + 1 - it.siblingIndex
+            else -> it.siblingIndex
+        }
+        if (index == 0) return@CssSelectorTest false
         val distance = index.toLong() - offset
         if (factor == 0) distance == 0L else distance % factor == 0L && distance / factor >= 0L
     }

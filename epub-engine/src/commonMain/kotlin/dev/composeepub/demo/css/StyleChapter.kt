@@ -85,7 +85,7 @@ private fun elementContextAt(
     root: EpubElement, path: List<Int>, hovered: Boolean, checkCancellation: () -> Unit,
 ): CssElementContext? {
     checkCancellation()
-    var context = CssElementContext(root, isHovered = hovered)
+    var context = CssElementContext(root, isHovered = hovered, checkCancellation = checkCancellation)
     for (index in path) {
         checkCancellation()
         val children = context.element.children
@@ -139,7 +139,7 @@ private fun footnoteTreeContext(
     } ?: return null
     val body = chain.firstOrNull { it.tag == "body" } ?: return null
     val id = checkNotNull(chain[nearest].attributes["id"]).trim()
-    val original = firstFootnoteIdContext(CssElementContext(body), id, checkCancellation) ?: return null
+    val original = firstFootnoteIdContext(CssElementContext(body, checkCancellation = checkCancellation), id, checkCancellation) ?: return null
     val compact = compactFootnoteTree(chain[nearest], path.drop(nearest), checkCancellation)
     // 冻结链替换末节点，却不改原父的 children；替换根没有原兄弟身份，外层链仍保留。
     return CssElementContext(compact, original.parent, siblingCount = original.siblingCount,
@@ -262,7 +262,7 @@ private class ChapterStyler(
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
         checkCancellation()
         counters.clear()
-        val styled = style(CssElementContext(root), emptyList(), defaults)
+        val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         return finishReaderStyle(styled, defaults)
     }
 
