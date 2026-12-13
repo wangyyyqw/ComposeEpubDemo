@@ -131,9 +131,10 @@ internal fun ReaderScrollPaper(
     // 滚动切片纵向首尾相接，左右出血仍按整张纸测量和绘制。
     val paper = Rect(-geometry.contentOrigin.x / density.density, 0f,
         (paperSize.width - geometry.contentOrigin.x) / density.density, geometry.viewport.height.toFloat())
-    LaunchedEffect(reader, geometry.viewport, style, density.density, paper) {
+    val dark = !preferences.inkMode && preferences.appearance.resolve(isSystemInDarkTheme()).isDark
+    LaunchedEffect(reader, geometry.viewport, style, density.density, paper, dark) {
         if (geometry.viewport.width > 0 && geometry.viewport.height > 0) {
-            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density, paper)
+            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density, paper, dark)
         }
     }
     LaunchedEffect(reader.navigationVersion) { footnotes.dismiss() }

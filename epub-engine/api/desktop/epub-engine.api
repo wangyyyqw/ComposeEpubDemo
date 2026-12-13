@@ -2947,6 +2947,7 @@ public final class dev/composeepub/demo/ui/ReaderSession : dev/composeepub/demo/
 	public final fun setEpubContentSize-03bzQGs (JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;FLandroidx/compose/ui/geometry/Rect;)V
 	public final fun setEpubContentSize-CJJAR-o (JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;F)V
 	public static synthetic fun setEpubContentSize-CJJAR-o$default (Ldev/composeepub/demo/ui/ReaderSession;JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;FILjava/lang/Object;)V
+	public final fun setEpubContentSize-zTRF_AQ (JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;FLandroidx/compose/ui/geometry/Rect;Z)V
 	public final fun setReadingLayoutMode (Ldev/composeepub/demo/ui/ReadingLayoutMode;)V
 	public final fun setViewport-CJJAR-o (JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;F)V
 	public static synthetic fun setViewport-CJJAR-o$default (Ldev/composeepub/demo/ui/ReaderSession;JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;FILjava/lang/Object;)V

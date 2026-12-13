@@ -91,7 +91,7 @@ data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
-    val layoutContract: ChapterLayoutContract, val paper: Rect?,
+    val layoutContract: ChapterLayoutContract, val paper: Rect?, val dark: Boolean = false,
 )
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
@@ -927,11 +927,17 @@ class ReaderSession internal constructor(
     /** 纸面四边以正文左上角为原点，供出血图测量；普通正文仍按 contentSize 分页。 */
     fun setEpubContentSize(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?,
+    ) = setEpubContentSize(contentSize, measurer, readerStyle, devicePixelRatio, paper, dark = false)
+
+    /** 配色条件会改变作者样式和分页。原有无主题入口保持浅色。 */
+    fun setEpubContentSize(
+        contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
+        paper: Rect?, dark: Boolean,
     ) {
         val viewport = if (contentSize.width > 0 && contentSize.height > 0)
             IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
         setPagination(viewport, measurer, readerStyle, devicePixelRatio,
-            ChapterLayoutContract.FrozenPublication, paper)
+            ChapterLayoutContract.FrozenPublication, paper, dark)
     }
 
     fun setViewport(
@@ -941,11 +947,11 @@ class ReaderSession internal constructor(
 
     private fun setPagination(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
-        layoutContract: ChapterLayoutContract, paper: Rect? = null,
+        layoutContract: ChapterLayoutContract, paper: Rect? = null, dark: Boolean = false,
     ) {
         require(devicePixelRatio.isFinite() && devicePixelRatio > 0f)
         val request = if (viewport.width > 0 && viewport.height > 0)
-            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract, paper) else null
+            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract, paper, dark) else null
         if (pagination == request) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         // 首次取得实测尺寸仍可使用磁盘提示；同会话发生实变则按稳定 CFI 重排。
@@ -1385,6 +1391,7 @@ class ReaderSession internal constructor(
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
+            if (request.dark) append(";dark")
             val style = request.readerStyle
             append(';').append(style != null)
             if (style != null) {
@@ -1549,7 +1556,7 @@ class ReaderSession internal constructor(
         val chapter = previous?.chapter ?: book.loadChapterWithCancellation(index) { context.ensureActive() }
         context.ensureActive()
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
-        val viewport = CssViewport(request.viewport)
+        val viewport = CssViewport(request.viewport, request.dark)
         val author = previous?.takeIf { it.viewport.size == viewport.size && it.viewport.dark == viewport.dark }?.author
             ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets) { context.ensureActive() }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。

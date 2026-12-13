@@ -39,6 +39,32 @@ import okio.ByteString.Companion.toByteString
 
 class ApplicationFontSessionTest {
     @Test
+    fun 同一视口在日夜间切换时重新级联并保留原文位置() {
+        val css = "p{margin:0} @media(prefers-color-scheme:dark){p{break-before:page}}"
+        withEpubBook(progressBookEntries(listOf("<p>甲</p><p>乙</p>"), css)) { book -> runBlocking {
+            val fixture = ApplicationSessionFonts()
+            val job = Job(coroutineContext[Job])
+            val fonts = fixture.platform.bookFonts(lazyOf(fixture.resolver))
+            val reader = ReaderSession(book, { null }, fonts, lazyOf(fixture.resolver), CoroutineScope(coroutineContext + job))
+            try {
+                val measurer = fixture.measurer()
+                val size = IntSize(340, 530)
+                reader.setEpubContentSize(size, measurer)
+                awaitApplicationPage { reader.currentChapterPageCount != null }
+                val anchor = assertNotNull(reader.readingCfi)
+                assertEquals(1, reader.currentChapterPageCount)
+                reader.setEpubContentSize(size, measurer, null, 1f, null, dark = true)
+                awaitApplicationPage { reader.currentChapterPageCount != null }
+                assertEquals(2, reader.currentChapterPageCount)
+                assertEquals(anchor, reader.readingCfi)
+                reader.setEpubContentSize(size, measurer)
+                awaitApplicationPage { reader.currentChapterPageCount != null }
+                assertEquals(1, reader.currentChapterPageCount)
+            } finally { job.cancelAndJoin(); fonts.close() }
+        } }
+    }
+
+    @Test
     fun 同章字号重排复用章节与外链样式但视口变化重新解析媒体条件() {
         val entries = progressBookEntries(listOf("<p>测试正文</p>"), "@import 'media.css';") +
             ("OPS/media.css" to "p{color:blue}".encodeToByteArray())

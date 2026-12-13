@@ -169,9 +169,10 @@ private fun rememberPaperGeometry(
     val paper = window.translate(-geometry.contentOrigin).let {
         Rect(it.topLeft / density.density, it.bottomRight / density.density)
     }
-    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density, paper) {
+    val dark = !preferences.inkMode && preferences.appearance.resolve(isSystemInDarkTheme()).isDark
+    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density, paper, dark) {
         turn.reset()
-        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density, paper)
+        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density, paper, dark)
     }
     return geometry
 }
