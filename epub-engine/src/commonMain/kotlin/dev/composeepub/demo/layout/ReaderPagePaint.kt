@@ -18,7 +18,10 @@ class ReaderPagePaint internal constructor(
     private val layouts: Map<TextLayoutResult, TextLayoutResult>,
     internal val underlines: Map<TextLayoutResult, List<ReaderUnderline>> = emptyMap(),
     internal val paperBounds: Rect? = null,
+    internal val bleedBounds: Rect? = null,
 ) {
+    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds)
+
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
 
@@ -30,7 +33,8 @@ private data class ReaderTextMeasurerKey(
 
 private fun pageLayouts(page: ReaderPage) = buildList {
     fun collect(current: ReaderPage) {
-        val preserveExplicit = current.authorPageBackground != null
+        val preserveExplicit = current.authorPageBackground != null || current.authorPageBackgroundImage != null ||
+            current.authorPageGradient != null || current.hasBleed
         for (slice in current.textSlices) {
             add(slice.layout to preserveExplicit)
             slice.sourceLayout?.let { add(it to preserveExplicit) }
@@ -83,7 +87,8 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
             )
         }
     }
-    val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false
+    val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false ||
+        page.authorPageBackground != null || page.authorPageBackgroundImage != null || page.authorPageGradient != null || page.hasBleed
     return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds)
 }
 

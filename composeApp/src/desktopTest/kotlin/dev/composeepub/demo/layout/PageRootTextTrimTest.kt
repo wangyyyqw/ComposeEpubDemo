@@ -23,12 +23,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
-/** 真实 body 页底只改变整纸绘制，不得充当文字行盒的背景装饰。 */
+/** 真实 html 或 body 页底只改变整纸绘制，不得充当文字行盒的背景装饰。 */
 class PageRootTextTrimTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val colors = listOf("transparent" to null, "#123456" to Color(0xFF123456),
@@ -118,12 +117,20 @@ class PageRootTextTrimTest {
     }
 
     @Test
-    fun `未提升的html背景仍是普通装饰而非body页底`() {
-        val chapter = chapter("html { background:#123456 }", listOf(element("p", EpubText("Alpha"))))
-        val actual = pages(chapter)
-        assertNull(actual.single().authorPageBackground)
-        assertTrue(actual.single().backgrounds.isNotEmpty())
-        assertEquals(snapshot(pages(chapter, trim = false)), snapshot(actual))
+    fun `根元素背景传播到整纸且仅正文自身装饰限制行高裁边`() {
+        val content = listOf(element("p", EpubText("Alpha")))
+        val root = "html { background:#123456 }"
+        val actual = pages(chapter(root, content))
+        assertEquals(Color(0xFF123456), actual.single().authorPageBackground)
+        assertTrue(actual.single().backgrounds.isEmpty())
+        assertEquals(snapshot(pages(chapter("", content))), snapshot(actual))
+        assertEquals(0xFF123456.toInt(), paint(actual.single()).getRGB(319, 319))
+
+        val decorated = chapter("$root body { background:#abcdef }", content)
+        val page = pages(decorated).single()
+        assertEquals(Color(0xFF123456), page.authorPageBackground)
+        assertEquals(Color(0xFFABCDEF), page.backgrounds.single().color)
+        assertEquals(snapshot(pages(decorated, trim = false)), snapshot(listOf(page)))
     }
 
     private fun pages(chapter: EpubChapter, height: Int = 320, trim: Boolean = true) = paginateChapter(

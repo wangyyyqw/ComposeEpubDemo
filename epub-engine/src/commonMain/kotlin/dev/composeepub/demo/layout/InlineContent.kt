@@ -66,6 +66,7 @@ internal data class InlineStyle(
     val spacingCss: CssStyle? = null,
     /** 该 run 是否由真实作者行内元素发起；首字伪元素不能覆盖它。 */
     val isAuthoredRun: Boolean = false,
+    val backgroundBoxStyle: CssStyle? = null,
 )
 
 internal data class RubyStyle(
@@ -240,8 +241,10 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         // 水平装饰继续传播祖先；冻结竖排逐字消费当前run自己发起的原始装饰。
         val spacing = if (!verticalParagraph) style.spacingCss else
             style.spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
-        addText(raw, style.copy(isAuthoredRun = authoredRunStyle != null, spacingCss = spacing), css.whiteSpace, path,
-            authoredRun = authoredRunStyle != null)
+        val decoration = authoredRunStyle?.takeIf { !verticalParagraph && it.hasInlineBackgroundBox() }
+        val span = if (decoration == null) style.span else style.span.copy(background = androidx.compose.ui.graphics.Color.Unspecified)
+        addText(raw, style.copy(span = span, isAuthoredRun = authoredRunStyle != null, spacingCss = spacing,
+            backgroundBoxStyle = decoration), css.whiteSpace, path, authoredRun = authoredRunStyle != null)
         authoredStyle = previous
     }
 
@@ -444,13 +447,18 @@ internal class RubyTextBuffer {
 
 private class RubyCapture(val start: Int)
 
+/** 简单纯色仍交给原生文字，含图片或内边距的背景必须按最终字形位置单独绘制。 */
+private fun CssStyle.hasInlineBackgroundBox(): Boolean =
+    display == CssDisplay.Inline && (backgroundLayers.isNotEmpty() ||
+        backgroundColor != null && (hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets()))
+
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
     textOrientation == other.textOrientation && textCombineUpright == other.textCombineUpright &&
     emphasis == other.emphasis && wordSpacing == other.wordSpacing && autospace == other.autospace &&
     autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
     computedFontSize == other.computedFontSize &&
-    isAuthoredRun == other.isAuthoredRun &&
+    isAuthoredRun == other.isAuthoredRun && backgroundBoxStyle === other.backgroundBoxStyle &&
     sameSpacingLayoutStyle(spacingCss, other.spacingCss, vertical)
 
 private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical: Boolean): Boolean = when {

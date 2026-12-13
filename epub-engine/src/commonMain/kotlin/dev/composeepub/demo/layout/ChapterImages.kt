@@ -86,18 +86,24 @@ internal class ChapterImages(
         return load(path)
     }
 
-    fun backgroundImage(style: CssStyle): ReaderBackgroundImage? =
-        backgroundImage(style, style.backgroundImageUrl?.let(::resourcePath))
+    fun backgroundImage(style: CssStyle): ReaderBackgroundImage? = backgroundImage(style, ::resourcePath)
 
-    /** 冻结页级背景在 CSS 恢复后仍以章节路径再解析一次。 */
-    fun pageBackgroundImage(style: CssStyle): ReaderBackgroundImage? {
-        val url = style.backgroundImageUrl ?: return null
-        return backgroundImage(style, resolveEpubImageForDisplay(chapterPath, url, resourcePaths)?.key)
+    /** 页级图层按章节路径解析，普通装饰直接使用 CSS 资源路径。 */
+    fun pageBackgroundImage(style: CssStyle): ReaderBackgroundImage? = backgroundImage(style) {
+        resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key
     }
 
-    private fun backgroundImage(style: CssStyle, path: String?): ReaderBackgroundImage? {
-        val bitmap = path?.let(::load) ?: return null
-        return ReaderBackgroundImage(bitmap, style.backgroundRepeat, style.backgroundSize, style.backgroundPosition, path)
+    private inline fun backgroundImage(style: CssStyle, resolve: (String) -> String?): ReaderBackgroundImage? {
+        val specs = style.backgroundLayers
+        if (specs.none { it.url != null }) return null
+        val layers = specs.mapNotNull { spec ->
+            val url = spec.url ?: return@mapNotNull spec.readerGradient()
+            val path = resolve(url) ?: return@mapNotNull null
+            val bitmap = load(path) ?: return@mapNotNull null
+            ReaderBackgroundImage(bitmap, spec.repeat, spec.size, spec.position, path, spec)
+        }
+        val image = layers.firstNotNullOfOrNull { it as? ReaderBackgroundImage } ?: return null
+        return if (layers.size == 1) image else image.copy(layers = layers)
     }
 
     fun resourcePath(url: String): String? =

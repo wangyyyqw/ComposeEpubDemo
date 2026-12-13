@@ -1,6 +1,7 @@
 package dev.composeepub.demo.position
 
 import androidx.compose.ui.geometry.Offset
+import dev.composeepub.demo.layout.expandedTo
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.layout.ReaderLine
@@ -23,14 +24,16 @@ data class ReaderPageHit(
 
 /** [position] 以正文区左上角为原点，单位为 CSS px。 */
 fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit? {
-    if (!viewport.contains(position)) return null
     for (image in images.asReversed()) {
         val path = image.domPath ?: continue
         val bounds = inlineContentBounds(image.contentRect, image.paintGroupId)
-        if (bounds.contains(position)) {
-            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, bounds.intersect(viewport))
+        val clip = blockImageClips[image.paintOrder]
+        val area = if (clip?.bleed?.any == true) viewport.expandedTo(clip.paper, clip.bleed) else viewport
+        if (area.contains(position) && bounds.contains(position)) {
+            return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, bounds.intersect(area))
         }
     }
+    if (!viewport.contains(position)) return null
     for (box in inlineBoxes.asReversed()) {
         if (box.hasContent) continue
         val path = box.domPath ?: continue

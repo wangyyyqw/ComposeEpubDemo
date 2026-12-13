@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -86,7 +89,7 @@ data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
-    val layoutContract: ChapterLayoutContract,
+    val layoutContract: ChapterLayoutContract, val paper: Rect?,
 )
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
@@ -862,11 +865,15 @@ class ReaderSession internal constructor(
     /** 按正文区域的 CSS 像素尺寸排版并等待当前页。重排时保留原文锚点。 */
     suspend fun layout(
         width: Int, height: Int, style: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
+    ): ReaderPage = layoutPaper(width, height, style, devicePixelRatio, null)
+
+    internal suspend fun layoutPaper(
+        width: Int, height: Int, style: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?,
     ): ReaderPage {
         check(isActive) { "阅读会话已关闭" }
         require(width > 0 && height > 0) { "正文区域必须为正尺寸" }
         if (navigationState is ReaderNavigationState.Failed) cancelNavigation()
-        setEpubContentSize(IntSize(width, height), textMeasurer, style, devicePixelRatio)
+        setEpubContentSize(IntSize(width, height), textMeasurer, style, devicePixelRatio, paper)
         return awaitPage()
     }
 
@@ -906,11 +913,16 @@ class ReaderSession internal constructor(
     /** 已扣边距的实测正文沿用冻结来源的80/120下限；非正尺寸仍暂停分页。 */
     fun setEpubContentSize(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
+    ) = setEpubContentSize(contentSize, measurer, readerStyle, devicePixelRatio, null)
+
+    /** 纸面四边以正文左上角为原点，供出血图测量；普通正文仍按 contentSize 分页。 */
+    fun setEpubContentSize(
+        contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?,
     ) {
         val viewport = if (contentSize.width > 0 && contentSize.height > 0)
             IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
         setPagination(viewport, measurer, readerStyle, devicePixelRatio,
-            ChapterLayoutContract.FrozenPublication)
+            ChapterLayoutContract.FrozenPublication, paper)
     }
 
     fun setViewport(
@@ -920,11 +932,11 @@ class ReaderSession internal constructor(
 
     private fun setPagination(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
-        layoutContract: ChapterLayoutContract,
+        layoutContract: ChapterLayoutContract, paper: Rect? = null,
     ) {
         require(devicePixelRatio.isFinite() && devicePixelRatio > 0f)
         val request = if (viewport.width > 0 && viewport.height > 0)
-            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract) else null
+            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract, paper) else null
         if (pagination == request) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         // 首次取得实测尺寸仍可使用磁盘提示；同会话发生实变则按稳定 CFI 重排。
@@ -1323,7 +1335,8 @@ class ReaderSession internal constructor(
         if (!ready.complete || ready.failed) return null
         val request = pagination ?: return null
         return buildString {
-            append("compose-epub-layout-v21;").append(request.layoutContract.name)
+            append("compose-epub-layout-v22;").append(request.layoutContract.name)
+            request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
             val style = request.readerStyle
@@ -1376,7 +1389,7 @@ class ReaderSession internal constructor(
         try {
             val leaseContext = currentCoroutineContext()
             val preparation = withContext(Dispatchers.IO) {
-                prepareChapterResources(index, request.readerStyle, acquired, leaseContext)
+                prepareChapterResources(index, request, acquired, leaseContext)
             }
             // 在切回调用方前登记，覆盖 withContext 返回时的及时取消丢弃结果。
             val prepared = withContext(Dispatchers.IO) {
@@ -1451,7 +1464,7 @@ class ReaderSession internal constructor(
                 checkCancellation = { context.ensureActive() },
                 imageMetadataFor = { path -> images?.metadata?.get(path) },
                 fullscreenVariant = images?.fullscreenVariant,
-                layoutContract = request.layoutContract,
+                layoutContract = request.layoutContract, paperBounds = request.paper,
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     if (!complete && (!firstSent || pending.size >= 8)) {
@@ -1475,7 +1488,7 @@ class ReaderSession internal constructor(
 
     private suspend fun prepareChapterResources(
         index: Int,
-        readerStyle: CssReaderStyle?,
+        request: Pagination,
         acquired: (BookFonts.ChapterLease) -> Unit,
         leaseContext: CoroutineContext,
     ): ChapterPreparation = worker.withLock {
@@ -1485,9 +1498,11 @@ class ReaderSession internal constructor(
         context.ensureActive()
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         // 产品阅读覆盖与作者初始值分开；旧调用未传覆盖时仍保留通用 CSS 默认值。
-        val styled = readerStyle?.let {
-            prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
-        } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
+        val style = request.readerStyle
+        val styled = prepareStyledChapter(
+            chapter, if (style == null) DEFAULT_FONT_SIZE else 16f, if (style == null) DEFAULT_LINE_HEIGHT else null,
+            style, loadResource, null, { context.ensureActive() }, CssViewport(request.viewport),
+        )
         context.ensureActive()
         val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
         context.ensureActive()

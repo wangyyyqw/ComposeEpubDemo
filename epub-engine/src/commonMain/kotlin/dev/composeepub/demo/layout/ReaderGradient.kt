@@ -15,7 +15,14 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssGradient
+import dev.composeepub.demo.css.CssBackgroundClip
+import dev.composeepub.demo.css.CssBackgroundLayer
+import dev.composeepub.demo.css.CssBackgroundOrigin
 import dev.composeepub.demo.css.CssBackgroundPosition
+import dev.composeepub.demo.css.CssBackgroundRepeatMode
+import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssClipPath
+import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssBackgroundRepeat
 import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssConicGradient
@@ -27,9 +34,14 @@ import dev.composeepub.demo.css.CssStyle
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+internal sealed interface ReaderBackgroundLayer {
+    val spec: CssBackgroundLayer?
+}
 
 internal data class ReaderBackgroundImage(
     val bitmap: ImageBitmap,
@@ -37,17 +49,75 @@ internal data class ReaderBackgroundImage(
     val size: CssBackgroundSize,
     val position: CssBackgroundPosition,
     val resourcePath: String? = null,
-)
+    override val spec: CssBackgroundLayer? = null,
+    /** 混合背景按作者顺序存放所有可绘制层，单层沿用原记录。 */
+    val layers: List<ReaderBackgroundLayer> = emptyList(),
+) : ReaderBackgroundLayer {
+    inline fun forEachBitmap(visit: (ImageBitmap) -> Unit) {
+        if (layers.isEmpty()) visit(bitmap)
+        else for (layer in layers) if (layer is ReaderBackgroundImage) visit(layer.bitmap)
+    }
+}
 
 internal data class ReaderBackgroundGradient(
     val gradient: CssGradient,
     val repeat: CssBackgroundRepeat,
     val size: CssBackgroundSize,
     val position: CssBackgroundPosition,
-)
+    override val spec: CssBackgroundLayer? = null,
+    val layers: List<ReaderBackgroundGradient> = emptyList(),
+) : ReaderBackgroundLayer
 
-internal fun CssStyle.readerBackgroundGradient(): ReaderBackgroundGradient? = backgroundGradient?.let {
-    ReaderBackgroundGradient(it, backgroundRepeat, backgroundSize, backgroundPosition)
+internal fun CssBackgroundLayer.readerGradient(): ReaderBackgroundGradient? =
+    gradient?.let { ReaderBackgroundGradient(it, repeat, size, position, this) }
+
+internal fun CssStyle.readerBackgroundGradient(): ReaderBackgroundGradient? {
+    val layers = backgroundLayers
+    if (layers.size < 2) return layers.firstOrNull()?.readerGradient()
+    val gradients = layers.mapNotNull { it.readerGradient() }
+    return if (gradients.size > 1) gradients.first().copy(layers = gradients) else gradients.firstOrNull()
+}
+
+internal data class ReaderBackgroundBox(
+    val border: CssBorders, val padding: CssInsets, val colorClip: CssBackgroundClip, val radius: CssClipPath?,
+    val starts: Boolean = true, val ends: Boolean = true,
+) {
+    fun slice(first: Boolean, last: Boolean): ReaderBackgroundBox =
+        if (radius == null || first && last) this else copy(starts = first, ends = last)
+
+    fun outline(rect: Rect) = radius?.let { clipPathFor(it, rect, starts, ends) }
+
+    private fun paddingBox(rect: Rect) = Rect(
+        rect.left + border.left.effectiveWidth, rect.top + border.top.effectiveWidth,
+        rect.right - border.right.effectiveWidth, rect.bottom - border.bottom.effectiveWidth,
+    )
+
+    private fun contentBox(rect: Rect): Rect {
+        val inner = paddingBox(rect)
+        return Rect(
+            inner.left + padding.left.resolve(rect.width), inner.top + padding.top.resolve(rect.width),
+            inner.right - padding.right.resolve(rect.width), inner.bottom - padding.bottom.resolve(rect.width),
+        )
+    }
+
+    fun clip(rect: Rect, mode: CssBackgroundClip = colorClip): Rect = when (mode) {
+        CssBackgroundClip.BorderBox -> rect
+        CssBackgroundClip.ContentBox -> contentBox(rect)
+        CssBackgroundClip.Text, CssBackgroundClip.PaddingBox -> paddingBox(rect)
+    }
+
+    fun origin(rect: Rect, mode: CssBackgroundOrigin): Rect = when (mode) {
+        CssBackgroundOrigin.BorderBox -> rect
+        CssBackgroundOrigin.ContentBox -> contentBox(rect)
+        CssBackgroundOrigin.PaddingBox -> paddingBox(rect)
+    }
+}
+
+internal fun CssStyle.readerBackgroundBox(): ReaderBackgroundBox? {
+    val layers = backgroundLayers
+    val colorClip = layers.lastOrNull()?.clip ?: backgroundClip
+    if (!hasBorderRadius && colorClip == CssBackgroundClip.BorderBox && layers.isEmpty()) return null
+    return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip)
 }
 
 internal const val DEFAULT_BACKGROUND_TILE_LIMIT = 4096
@@ -100,58 +170,120 @@ private fun DrawScope.drawAuthorPageBackground(
     image: ReaderBackgroundImage?,
 ) {
     color?.let { drawRect(it, full.topLeft, full.size) }
-    image?.let { drawReaderBackgroundImage(it, full) }
-    gradient?.let { drawReaderBackgroundGradient(it, full) }
+    drawBackgroundLayers(full, image, gradient)
+}
+
+/** 首项在最上层。图片全部缺失时仍可绘制独立的渐变层。 */
+internal fun DrawScope.drawBackgroundLayers(
+    rect: Rect, image: ReaderBackgroundImage?, gradient: ReaderBackgroundGradient?, box: ReaderBackgroundBox? = null,
+    rowClip: Rect? = null,
+) {
+    val layers = image?.layers ?: gradient?.layers ?: return
+    if (layers.isEmpty()) {
+        image?.let { drawBackgroundLayer(it, rect, box, rowClip) }
+        gradient?.let { drawBackgroundLayer(it, rect, box, rowClip) }
+    } else {
+        for (i in layers.indices.reversed()) drawBackgroundLayer(layers[i], rect, box, rowClip)
+    }
+}
+
+private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, rect: Rect, box: ReaderBackgroundBox?, rowClip: Rect?) {
+    val spec = layer.spec.takeIf { rowClip == null }
+    val origin = if (box != null && spec != null) box.origin(rect, spec.origin) else rect
+    val clip = if (box != null && spec != null) box.clip(rect, spec.clip) else rect
+    if (origin.isEmpty || clip.isEmpty) return
+    val spaced = spec?.repeat?.let { it.x.hasSpacing || it.y.hasSpacing } == true
+    val painting = rowClip ?: if (spaced) clip else origin.intersect(clip)
+    if (painting.isEmpty) return
+    when (layer) {
+        is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
+        is ReaderBackgroundGradient -> drawReaderBackgroundGradient(layer, origin, painting)
+    }
 }
 
 /** 绘制 CSS 背景图：按 size 计算瓦片尺寸，repeat 横向／纵向平铺，position 为剩余空间偏移。 */
-internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, rect: Rect) {
-    val tiles = backgroundTileGrid(rect, backgroundTileSize(image, rect), image.repeat, image.position) ?: return
+internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, rect: Rect, painting: Rect = rect) {
+    val tile = roundTiles(backgroundTileSize(image, rect), rect.size, image.repeat, image.size)
+    val tiles = backgroundTileGrid(rect, painting, tile, image.repeat, image.position) ?: return
     // 单张图恰好铺满定位框时只计算一次边缘覆盖，避免与同范围裁剪叠乘。
-    if (tiles.count == IntSize(1, 1) && tiles.start == rect.topLeft && tiles.size == rect.size &&
-        drawSampledImage(image.bitmap, rect)
+    if (tiles.count == IntSize(1, 1) && tiles.start == painting.topLeft && tiles.size == painting.size &&
+        drawSampledImage(image.bitmap, painting)
     ) return
-    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        drawBackgroundTiles(image.bitmap, tiles.size, tiles.start, tiles.count)
+    clipRect(painting.left, painting.top, painting.right, painting.bottom) {
+        drawBackgroundTiles(image.bitmap, tiles)
     }
 }
 
-private data class BackgroundTileGrid(val size: Size, val start: Offset, val count: IntSize)
+private data class BackgroundTileGrid(val size: Size, val start: Offset, val count: IntSize, val step: Size)
+private data class TileAxis(val start: Float, val step: Float, val count: Float)
+private data class TileRegion(val start: Float, val length: Float, val clipStart: Float, val clipEnd: Float)
 
-/** 图片与渐变共用相位、可见计数和预算；超限时只返回覆盖定位区的一张瓦片。 */
-private fun backgroundTileGrid(
-    rect: Rect, tile: Size, repeat: CssBackgroundRepeat, position: CssBackgroundPosition,
-): BackgroundTileGrid? {
-    if (!rect.isFinite || !validBackgroundSize(rect.size)) return null
-    if (!validBackgroundSize(tile)) return null
-    val offsetX = position.x.resolve(rect.width - tile.width)
-    val offsetY = position.y.resolve(rect.height - tile.height)
-    if (!offsetX.isFinite() || !offsetY.isFinite()) return null
-    val repeatX = repeat != CssBackgroundRepeat.NoRepeat && repeat != CssBackgroundRepeat.RepeatY
-    val repeatY = repeat != CssBackgroundRepeat.NoRepeat && repeat != CssBackgroundRepeat.RepeatX
-    // 对齐冻结基线的 repeat 相位：起点减偏移余数，让首瓦片覆盖左／上边。
-    val startX = if (repeatX) rect.left - positiveModulo(offsetX, tile.width) else rect.left + offsetX
-    val startY = if (repeatY) rect.top - positiveModulo(offsetY, tile.height) else rect.top + offsetY
-    if (!startX.isFinite() || !startY.isFinite()) return null
-    if (!repeatX && (startX >= rect.right || startX + tile.width <= rect.left)) return null
-    if (!repeatY && (startY >= rect.bottom || startY + tile.height <= rect.top)) return null
-    val columns = if (repeatX) ceil((rect.right - startX) / tile.width) else 1f
-    val rows = if (repeatY) ceil((rect.bottom - startY) / tile.height) else 1f
-    if (columns == 0f || rows == 0f) return null
-    if (!BackgroundTileDiagnostics.withinBudget(columns, rows)) {
-        return BackgroundTileGrid(rect.size, rect.topLeft, IntSize(1, 1))
+private val CssBackgroundRepeatMode.hasSpacing
+    get() = this == CssBackgroundRepeatMode.Space || this == CssBackgroundRepeatMode.Round
+
+/** round 先适配定位区整份数，另一轴为 auto 时仅图片保持原比例。 */
+private fun roundTiles(tile: Size, area: Size, repeat: CssBackgroundRepeat, imageSize: CssBackgroundSize?): Size {
+    val x = repeat.x == CssBackgroundRepeatMode.Round
+    val y = repeat.y == CssBackgroundRepeatMode.Round
+    if ((!x && !y) || !validBackgroundSize(tile)) return tile
+    fun fit(length: Float, space: Float): Float {
+        val n = floor(space / length + .5f)
+        return if (n.isFinite()) space / max(1f, n) else length
     }
-    return BackgroundTileGrid(tile, Offset(startX, startY), IntSize(columns.toInt(), rows.toInt()))
+    var width = if (x) fit(tile.width, area.width) else tile.width
+    var height = if (y) fit(tile.height, area.height) else tile.height
+    val autoWidth = imageSize == CssBackgroundSize.Auto || imageSize is CssBackgroundSize.Explicit && imageSize.width == null
+    val autoHeight = imageSize == CssBackgroundSize.Auto || imageSize is CssBackgroundSize.Explicit && imageSize.height == null
+    if (x && !y && autoHeight) height *= width / tile.width
+    if (y && !x && autoWidth) width *= height / tile.height
+    return Size(width, height)
+}
+
+/** 图片与渐变共用相位、可见计数和预算；超限时只返回覆盖绘制区的一张瓦片。 */
+private fun backgroundTileGrid(
+    rect: Rect, painting: Rect, tile: Size, repeat: CssBackgroundRepeat, position: CssBackgroundPosition,
+): BackgroundTileGrid? {
+    if (!rect.isFinite || !validBackgroundSize(rect.size) || !validBackgroundSize(tile)) return null
+    val x = TileRegion(rect.left, rect.width, painting.left, painting.right)
+        .tiles(tile.width, repeat.x, position.x.resolve(rect.width - tile.width)) ?: return null
+    val y = TileRegion(rect.top, rect.height, painting.top, painting.bottom)
+        .tiles(tile.height, repeat.y, position.y.resolve(rect.height - tile.height)) ?: return null
+    if (!BackgroundTileDiagnostics.withinBudget(x.count, y.count)) {
+        return BackgroundTileGrid(painting.size, painting.topLeft, IntSize(1, 1), painting.size)
+    }
+    return BackgroundTileGrid(tile, Offset(x.start, y.start), IntSize(x.count.toInt(), y.count.toInt()), Size(x.step, y.step))
+}
+
+private fun TileRegion.tiles(tile: Float, mode: CssBackgroundRepeatMode, offset: Float): TileAxis? {
+    if (!offset.isFinite()) return null
+    val fit = length / tile
+    if (mode == CssBackgroundRepeatMode.NoRepeat || mode == CssBackgroundRepeatMode.Space && fit < 2f) {
+        val first = start + offset
+        return if (first >= clipEnd || first + tile <= clipStart) null else TileAxis(first, tile, 1f)
+    }
+    if (!fit.isFinite()) return TileAxis(start, tile, Float.POSITIVE_INFINITY)
+    val spaced = mode == CssBackgroundRepeatMode.Space
+    val step = if (spaced) (length - tile) / (floor(fit) - 1) else tile
+    val anchor = when (mode) {
+        CssBackgroundRepeatMode.Repeat -> start - positiveModulo(offset, tile)
+        CssBackgroundRepeatMode.Round -> start + positiveModulo(offset, tile)
+        else -> start
+    }
+    var first = anchor + floor((clipStart - anchor) / step) * step
+    if (first + tile <= clipStart) first += step
+    if (!first.isFinite() || first >= clipEnd) return null
+    return TileAxis(first, step, ceil((clipEnd - first) / step))
 }
 
 private fun validBackgroundSize(size: Size): Boolean =
     size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f
 
-private fun DrawScope.drawBackgroundTiles(bitmap: ImageBitmap, tile: Size, start: Offset, count: IntSize) {
+private fun DrawScope.drawBackgroundTiles(bitmap: ImageBitmap, tiles: BackgroundTileGrid) {
+    val (tile, start, count, step) = tiles
     for (row in 0 until count.height) {
         for (column in 0 until count.width) {
             withTransform({
-                translate(start.x + column * tile.width, start.y + row * tile.height)
+                translate(start.x + column * step.width, start.y + row * step.height)
                 scale(tile.width / bitmap.width, tile.height / bitmap.height, pivot = Offset.Zero)
             }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
         }
@@ -198,12 +330,13 @@ private fun gradientTileSize(size: CssBackgroundSize, rect: Rect): Size = when (
     else -> rect.size
 }
 
-internal fun DrawScope.drawReaderBackgroundGradient(background: ReaderBackgroundGradient, rect: Rect) {
-    val tiles = backgroundTileGrid(rect, gradientTileSize(background.size, rect), background.repeat, background.position) ?: return
-    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+internal fun DrawScope.drawReaderBackgroundGradient(background: ReaderBackgroundGradient, rect: Rect, painting: Rect = rect) {
+    val tile = roundTiles(gradientTileSize(background.size, rect), rect.size, background.repeat, null)
+    val tiles = backgroundTileGrid(rect, painting, tile, background.repeat, background.position) ?: return
+    clipRect(painting.left, painting.top, painting.right, painting.bottom) {
         for (row in 0 until tiles.count.height) {
             for (column in 0 until tiles.count.width) {
-                withTransform({ translate(tiles.start.x + column * tiles.size.width, tiles.start.y + row * tiles.size.height) }) {
+                withTransform({ translate(tiles.start.x + column * tiles.step.width, tiles.start.y + row * tiles.step.height) }) {
                     drawReaderGradient(background.gradient, Rect(Offset.Zero, tiles.size))
                 }
             }

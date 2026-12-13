@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
+import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssClipPath
@@ -48,6 +49,10 @@ internal class PageBand(
     val backdropFilters: List<CssFilter> = emptyList(),
     val mixBlendMode: dev.composeepub.demo.css.CssMixBlendMode =
         dev.composeepub.demo.css.CssMixBlendMode.Normal,
+    val backgroundBox: ReaderBackgroundBox? = null,
+    val bleed: CssBleed = noBleed,
+    val cover: Boolean = false,
+    val paper: Rect = Rect.Zero,
 ) {
     var container: RetainedContainer? = null
     /** 本元素是效果组时为组 id，否则为最近祖先效果组 id。 */
@@ -196,7 +201,11 @@ internal class PageComposer(
         }
         // 未走整片分支的跨页盒保持逐行结果，不能倒回已完成页面。
         val trailing = difference.coerceAtLeast(0f) + box.insetBottom
+        val chapterBanner = pages.isEmpty() && !draft.hasContent && !box.hasContent && trailing > 0f &&
+            band.bleed.top && !band.bleed.bottom && (band.backgroundImage != null || band.gradient != null)
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
+        // 纯背景头图的高度包含纸面上边距，作者流仍按声明高度计算。
+        if (chapterBanner && pages.isEmpty()) used += band.paper.top
         draft.bands[band]?.let { range ->
             val bottom = if (range.publication) beforeRange?.let { it.bottom + difference } ?: range.bottom else used
             draft.bands[band] = range.copy(bottom = maxOf(range.top, bottom), ends = true)
@@ -743,12 +752,28 @@ internal class PageComposer(
         }
     }
 
+    private fun placeImage(block: PreparedBox?, height: Float, endings: List<PreparedBox>): Float {
+        val first = pages.isEmpty() && !draft.hasContent
+        val (placed) = place(LineBox(0f, height), endings)
+        if (block == null) return placed
+        val edges = block.band.bleed
+        if (first && edges.top) {
+            // 章首图抵消祖先间距，仅保留图片自己的上边距。作者盒的自然高度仍由原始流计算。
+            val top = block.band.paper.top + block.marginTop + block.insetTop
+            if (!edges.bottom) used += top - placed
+            return top
+        }
+        return if (edges.bottom) block.band.paper.bottom - height else placed
+    }
+
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
         checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
         val previousDraft = draft
         val previousBottom = used
-        val (top) = place(LineBox(0f, image.size.height), endings)
+        val block = activeBands.lastOrNull()?.box
+        val edges = block?.band?.bleed ?: noBleed
+        val top = placeImage(block, image.size.height, endings)
         draft.bottomTrim = 0f
         val free = box.width - image.size.width
         val rtl = node.style.direction == CssDirection.Rtl
@@ -764,11 +789,11 @@ internal class PageComposer(
         val contentRect = Rect(Offset(x, top), image.size)
         val layoutRect = Rect(x, top, x + layoutWidth, top + image.size.height)
         val order = draft.nextOrder()
-        val block = activeBands.lastOrNull()?.box
-        if (block != null && node.style.transforms.isEmpty()) {
+        if (block != null && (node.style.transforms.isEmpty() || edges.any)) {
             val before = if (draft === previousDraft) previousBottom else 0f
             draft.blockImageClips[order] = ReaderBlockImageClip(
                 maxOf(top - before, block.insetTop), block.insetTop, block.insetBottom,
+                edges, block.band.paper,
             )
         }
         draft.images += ReaderImage(
@@ -1280,34 +1305,25 @@ internal class PageComposer(
         val flowOrder = draft.nextOrder()
         val cells = mutableListOf<ReaderTableCell>()
         if (repeatsHeader) {
-            for (row in 0 until headerRows) {
+            val headerOrigin = Offset(tableLeft, bodyOriginY)
+            addRowBackgrounds(table, headerOrigin, headerVisible, 0 until headerRows)
+            for (cell in table.cells) {
                 checkCancellation()
-                val rowTop = bodyOriginY + table.rows[row].top
-                addBackground(table.rows[row].style.readerBackground(
-                    Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-                ))
-                for (cell in table.cells.filter { it.row == row }) {
-                    addTableCell(
-                        table, cell, Offset(tableLeft, bodyOriginY), headerVisible,
-                        body = false, starts = true, ends = true, decorationBottom = pieceRect.bottom,
-                    )?.let(cells::add)
-                }
+                if (cell.row >= headerRows) break
+                addTableCell(
+                    table, cell, headerOrigin, headerVisible,
+                    body = false, starts = true, ends = true, decorationBottom = pieceRect.bottom,
+                )?.let(cells::add)
             }
         }
-        for (row in startRow until endRow) {
-            checkCancellation()
-            val style = table.rows[row].style
-            val rowTop = bodyOriginY + table.rows[row].top - bodyTop + headerOffset
-            addBackground(style.readerBackground(
-                Rect(tableLeft, rowTop, tableLeft + table.width, rowTop + table.rows[row].height),
-            ))
-        }
+        val bodyOrigin = Offset(tableLeft, bodyOriginY - bodyTop + headerOffset)
+        addRowBackgrounds(table, bodyOrigin, bodyVisible, startRow until endRow)
         for (cell in table.cells) {
             checkCancellation()
             if (cell.row >= endRow || cell.row + cell.rowspan <= startRow) continue
             val startsHere = cell.row >= startRow
             addTableCell(
-                table, cell, Offset(tableLeft, bodyOriginY - bodyTop + headerOffset), bodyVisible,
+                table, cell, bodyOrigin, bodyVisible,
                 body = startsHere,
                 starts = startsHere,
                 ends = cell.row + cell.rowspan <= endRow,
@@ -1358,6 +1374,46 @@ internal class PageComposer(
         }
     }
 
+    private val MeasuredTableCell.hidesDecoration: Boolean
+        get() = empty && style.emptyCells == CssEmptyCells.Hide && style.borderCollapse == CssBorderCollapse.Separate
+
+    private fun Rect.adjoins(next: Rect): Boolean =
+        right == next.left && top == next.top && bottom == next.bottom
+
+    /** 跨行格始终取起始行定位背景；只涂可见格，合并相邻同高区域以免重复采样。 */
+    private fun addRowBackgrounds(table: MeasuredTable, origin: Offset, clip: Rect, rows: IntRange) {
+        if (table.element.style.display == CssDisplay.Flex) return
+        var rowIndex = -1
+        var background: ReaderBackground? = null
+        var pending: ReaderBackground? = null
+        for (cell in table.cells) {
+            checkCancellation()
+            if (cell.row > rows.last) break
+            if (cell.row + cell.rowspan <= rows.first || cell.hidesDecoration) continue
+            if (cell.row != rowIndex) {
+                addBackground(pending)
+                pending = null
+                rowIndex = cell.row
+                val row = table.rows[rowIndex]
+                val top = origin.y + row.top
+                val rect = Rect(origin.x + row.insetX, top, origin.x + table.width - row.insetX, top + row.height)
+                background = row.style.readerBackground(rect)
+            }
+            if (background == null) continue
+            val visible = cell.rect.translate(origin).intersect(clip)
+            if (visible.isEmpty) continue
+            val last = pending?.decorationClip
+            val area = if (last != null && last.adjoins(visible)) {
+                last.copy(right = visible.right)
+            } else {
+                addBackground(pending)
+                visible
+            }
+            pending = background.copy(tableRow = true, decorationClip = area)
+        }
+        addBackground(pending)
+    }
+
     private fun addTableCell(
         table: MeasuredTable,
         cell: MeasuredTableCell,
@@ -1372,9 +1428,7 @@ internal class PageComposer(
         if (visible.isEmpty) return null
         val order = draft.paintOrder
         val style = cell.style
-        val hidden = cell.empty && style.emptyCells == CssEmptyCells.Hide &&
-            style.borderCollapse == CssBorderCollapse.Separate
-        if (!hidden) {
+        if (!cell.hidesDecoration) {
             // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
             fun align(x: Float): Float {
                 val magnitude = abs(x)
@@ -1396,6 +1450,7 @@ internal class PageComposer(
                 paintHyphenTail = line.line.writingMode != CssWritingMode.HorizontalTb,
             )
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
+            addInlineBackgrounds(pageLine, pageLine.layoutOrigin, line.inlineBackgrounds, visible)
             line.images.forEach { image ->
                 val rect = image.rect.translate(origin)
                 val imageVisible = rect.intersect(visible)
@@ -1584,9 +1639,11 @@ internal class PageComposer(
     private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
         if (visibility != CssVisibility.Visible) return null
         val image = backgroundImageFor(this)
-        if (backgroundColor == null && backgroundGradient == null && image == null) return null
+        val gradient = readerBackgroundGradient()
+        if (backgroundColor == null && gradient == null && image == null) return null
         return ReaderBackground(
-            backgroundColor?.let { Color(it.toInt()) }, rect, readerBackgroundGradient(), image, mixBlendMode = mixBlendMode,
+            backgroundColor?.let { Color(it.toInt()) }, rect, gradient, image, mixBlendMode = mixBlendMode,
+            backgroundBox = readerBackgroundBox(),
         )
     }
 
@@ -1652,8 +1709,20 @@ internal class PageComposer(
         return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
     }
 
+    private fun addInlineBackgrounds(line: ReaderLine, origin: Offset, runs: List<InlineBackgroundRun>, clip: Rect? = null) {
+        for (run in runs) {
+            val rect = run.bounds(line, origin, width.toFloat()) ?: continue
+            addBackground(run.style.readerBackground(rect)?.copy(
+                paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
+            ))
+        }
+    }
+
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine) {
         val shift = textPaintShift(measured)
+        if (measured.inlineBackgrounds.isNotEmpty()) {
+            addInlineBackgrounds(line, origin + Offset(0f, shift), measured.inlineBackgrounds)
+        }
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy
         val bottom = line.rect.bottom + dy
@@ -1727,7 +1796,8 @@ internal class PageComposer(
             else ReaderBackground(
                 band.color, band.rect(range), band.gradient, band.backgroundImage,
                 band.ownerGroupId, range.order, band.mixBlendMode,
-                scrollRects[band],
+                scrollRects[band], backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
+                bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
             )
         } + draft.tableBackgrounds
         val borders = draft.bands.mapNotNull { (band, range) ->
@@ -1738,6 +1808,7 @@ internal class PageComposer(
                 sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
                 scrollRects[band],
+                bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
             )
         } + draft.tableBorders
         val paintGroups = draft.bands.mapNotNull { (band, range) ->

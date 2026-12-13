@@ -31,6 +31,7 @@ internal data class TableCellLine(
     val line: ReaderLine,
     val images: List<ReaderImage>,
     val sourceText: String,
+    val inlineBackgrounds: List<InlineBackgroundRun> = emptyList(),
 )
 
 internal data class TableCellContentLayout(
@@ -313,7 +314,7 @@ internal fun measureTableCellContent(
             )
             val imageDelta = Offset(0f, baseline - measuredLine.line.baseline)
             lines += TableCellLine(line, measuredLine.images.map { it.copy(rect = it.rect.translate(imageDelta)) },
-                measuredLine.sourceText)
+                measuredLine.sourceText, measuredLine.inlineBackgrounds)
             y += extent
         }
         previousBottomMargin = block.marginBottom.resolve(width)

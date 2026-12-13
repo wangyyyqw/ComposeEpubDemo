@@ -31,6 +31,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -127,9 +128,12 @@ internal fun ReaderScrollPaper(
         }
     }
 
-    LaunchedEffect(reader, geometry.viewport, style, density.density) {
+    // 滚动切片纵向首尾相接，左右出血仍按整张纸测量和绘制。
+    val paper = Rect(-geometry.contentOrigin.x / density.density, 0f,
+        (paperSize.width - geometry.contentOrigin.x) / density.density, geometry.viewport.height.toFloat())
+    LaunchedEffect(reader, geometry.viewport, style, density.density, paper) {
         if (geometry.viewport.width > 0 && geometry.viewport.height > 0) {
-            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density)
+            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density, paper)
         }
     }
     LaunchedEffect(reader.navigationVersion) { footnotes.dismiss() }
@@ -170,7 +174,7 @@ internal fun ReaderScrollPaper(
         val point = position - geometry.contentOrigin
         val viewport = list.layoutInfo.viewportSize
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull {
-            point.x >= 0f && point.x < viewport.width && point.y >= 0f && point.y < viewport.height &&
+            position.x >= 0f && position.x < viewport.width && point.y >= 0f && point.y < viewport.height &&
                 point.y >= it.offset && point.y < it.offset + it.size
         }
         val page = item?.let { pages.getOrNull(it.index) }
@@ -208,10 +212,10 @@ internal fun ReaderScrollPaper(
             pages = pages,
             list = list,
             palette = palette,
+            originX = geometry.contentOrigin.x,
             modifier = Modifier.fillMaxSize()
                 .nestedScroll(userScroll)
-                .padding(start = preferences.margins.left.dp, end = preferences.margins.right.dp,
-                    top = (geometry.contentOrigin.y / density.density).dp,
+                .padding(top = (geometry.contentOrigin.y / density.density).dp,
                     bottom = continuousContentBottomDp(paperSize, density.density, geometry).dp),
         )
         ReaderCornerOverlay(
@@ -247,13 +251,14 @@ private fun ScrollPaperList(
     pages: List<ReaderScrollPage>,
     list: LazyListState,
     palette: ReaderPaintPalette,
+    originX: Float,
     modifier: Modifier,
 ) {
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             val content = page.segment.content
             val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
-            ScrollPaperSegment(reader, page, content, extent, palette)
+            ScrollPaperSegment(reader, page, extent, palette, originX)
         }
     }
 }
@@ -262,10 +267,11 @@ private fun ScrollPaperList(
 private fun ScrollPaperSegment(
     reader: ReaderSession,
     page: ReaderScrollPage,
-    content: ReaderPage,
     extent: Float,
     palette: ReaderPaintPalette,
+    originX: Float,
 ) {
+    val content = page.segment.content
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, palette, reader.fontResolver) { prepareReaderPagePaint(content, palette) }
     val lines = content.lines
@@ -284,7 +290,7 @@ private fun ScrollPaperSegment(
             ?.rectsForPage(page.pageIndex)
             .orEmpty()
             .map { it.translate(Offset(0f, shift)) }
-        drawPaperPage(content, 0f, Offset.Zero, paint, highlights)
+        drawPaperPage(content, 0f, Offset(originX, 0f), paint, highlights)
     }
 }
 

@@ -12,6 +12,7 @@ import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.parseEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
+import dev.composeepub.demo.layout.authorPageBackgroundRoot
 import dev.composeepub.demo.epub.ValidatedEpubDataImage
 import dev.composeepub.demo.layout.FullPageImageDecision
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
@@ -803,6 +804,7 @@ private fun imageReferences(
         if (resolved != null) references[resolved.key] = resolved
         context.ensureActive()
     }
+    val pageRoot = chapter.root.authorPageBackgroundRoot { context.ensureActive() }
     fun visit(node: StyledElement) {
         context.ensureActive()
         if (node.style.display == CssDisplay.None) return
@@ -813,8 +815,9 @@ private fun imageReferences(
                 ?: if (node.tag == "object") node.attributes["data"] else null
             add(href)
         }
-        add(node.style.backgroundImageUrl, decoration = true,
-            pageBackground = node.tag == "body" && node.source == dev.composeepub.demo.css.StyledElementSource.Document)
+        for (layer in node.style.backgroundLayers) {
+            if (layer.url != null) add(layer.url, decoration = true, pageBackground = node === pageRoot)
+        }
         add(node.style.borderImage?.url, decoration = true)
         if (!objectImage) {
             // 文本与隐藏节点也逐个检查，避免先过滤完整个巨大子列表。

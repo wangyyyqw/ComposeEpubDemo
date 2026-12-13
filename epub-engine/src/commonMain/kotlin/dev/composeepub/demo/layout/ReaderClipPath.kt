@@ -38,7 +38,7 @@ internal fun clipReferenceBox(
 }
 
 /** 按冻结语义构造 clip-path；返回 null 表示形状退化，整组不绘制。 */
-internal fun clipPathFor(clip: CssClipPath, box: Rect): Path? {
+internal fun clipPathFor(clip: CssClipPath, box: Rect, starts: Boolean = true, ends: Boolean = true): Path? {
     if (box.width <= 0f || box.height <= 0f) return null
     fun resolve(length: CssLength, base: Float): Float = length.resolve(base)
     val path = Path()
@@ -62,6 +62,7 @@ internal fun clipPathFor(clip: CssClipPath, box: Rect): Path? {
                 else -> values[index]
             }
             fun corner(index: Int): androidx.compose.ui.geometry.CornerRadius {
+                if (if (index < 2) !starts else !ends) return androidx.compose.ui.geometry.CornerRadius.Zero
                 val rx = resolve(radiusAt(clip.insetRadiiX, index), box.width)
                 val ry = resolve(
                     if (clip.insetRadiiY.isEmpty()) radiusAt(clip.insetRadiiX, index) else radiusAt(clip.insetRadiiY, index),

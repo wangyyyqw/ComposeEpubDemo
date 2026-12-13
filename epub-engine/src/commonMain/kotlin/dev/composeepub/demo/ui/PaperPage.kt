@@ -13,11 +13,11 @@ import dev.composeepub.demo.layout.drawAuthorPageBackground
 import dev.composeepub.demo.layout.drawReaderPage
 
 fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset, paint: ReaderPagePaint, highlights: List<Rect> = emptyList()) {
-    // 整纸底色先合成一次；真实 body 背景也覆盖正文边距，用户配色不伪装成作者背景。
+    // 整纸底色先合成一次；作者根背景也覆盖正文边距，用户配色不伪装成作者背景。
     translate(shift) {
         drawRect(paint.palette.background)
         val bounds = paint.paperBounds ?: Rect(Offset.Zero, size)
-        // 普通页沿用安全区内的作者背景和整页图尺寸，翻页位移作用于整张纸。
+        // 作者页底与出血页使用整张纸；窗口适配图仍可限制在安全区内。
         val authorBounds = Rect(0f, 0f, bounds.width / density, bounds.height / density)
         translate(bounds.left, bounds.top) {
             scale(density, pivot = Offset.Zero) {
@@ -32,7 +32,7 @@ fun DrawScope.drawPaperPage(page: ReaderPage, shift: Float, inset: Offset, paint
             (bounds.right - inset.x) / density, (bounds.bottom - inset.y) / density,
         )
         translate(inset.x, inset.y) {
-            // 分页使用密度 1 的逻辑像素；仅整页图可出血至整纸，普通内容和高亮保留视口裁剪。
+            // 分页使用密度 1 的逻辑像素；出血按方向放开，普通内容和高亮保留视口裁剪。
             scale(density, pivot = Offset.Zero) {
                 drawReaderPage(page, paint, paintAuthorBackground = false, fullPageBounds = fullPageBounds)
                 clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {

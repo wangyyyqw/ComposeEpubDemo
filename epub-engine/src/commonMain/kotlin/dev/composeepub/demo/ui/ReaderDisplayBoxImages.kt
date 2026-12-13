@@ -8,6 +8,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
+import dev.composeepub.demo.layout.authorPageBackgroundRoot
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.withImages
 import kotlin.coroutines.CoroutineContext
@@ -53,6 +54,7 @@ internal fun displayBoxImageUsages(
         usages[reference.key] = ReaderImageUsage(reference,
             body || previous?.body == true, !body || previous?.decoration == true)
     }
+    val pageRoot = root.authorPageBackgroundRoot { context.ensureActive() }
     fun visit(node: StyledElement): Boolean {
         context.ensureActive()
         if (node.style.display == CssDisplay.None) return true
@@ -63,8 +65,9 @@ internal fun displayBoxImageUsages(
             add(node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
                 ?: if (objectImage) node.attributes["data"] else null, body = true)
         }
-        add(node.style.backgroundImageUrl, body = false,
-            pageBackground = node.tag == "body" && node.source == dev.composeepub.demo.css.StyledElementSource.Document)
+        for (layer in node.style.backgroundLayers) {
+            if (layer.url != null) add(layer.url, body = false, pageBackground = node === pageRoot)
+        }
         add(node.style.borderImage?.url, body = false)
         if (!objectImage) for (child in node.children) {
             context.ensureActive()

@@ -188,6 +188,25 @@ data class CssStyle(
     /** 仅本地 CSS 指定的方向。HTML dir 提示仍参与正式排版的 direction 计算。 */
     internal val declaredDirection: CssDirection? = null,
 ) {
+    val borderRadiusClip: CssClipPath? get() = backgroundPosition.area.borderRadiusClip
+    val hasBorderRadius: Boolean get() = borderRadiusClip != null
+    /** 未声明可借用静态祖先的出血，显式 none 或 auto 则截止投影。 */
+    internal val hasDeclaredBleed: Boolean get() = backgroundPosition.area.bleed != null
+    val bleed: CssBleed get() = backgroundPosition.area.bleed ?: defaultBleed
+    val backgroundOrigin: CssBackgroundOrigin get() = backgroundPosition.area.origin
+    val backgroundClip: CssBackgroundClip get() = backgroundPosition.area.clip
+
+    /** 首层兼容单图字段，后续层保留原声明顺序；更新样式时不会读到旧的首图。 */
+    val backgroundLayers: List<CssBackgroundLayer> get() {
+        val following = backgroundPosition.area.following
+        if (backgroundImageUrl == null && backgroundGradient == null && following.isEmpty()) return emptyList()
+        val first = CssBackgroundLayer(
+            backgroundImageUrl, backgroundGradient, backgroundRepeat, backgroundSize,
+            CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y), backgroundOrigin, backgroundClip,
+        )
+        return if (following.isEmpty()) listOf(first) else listOf(first) + following
+    }
+
     /** 基线偏移以 CSS px 表示，正值向下。lineHeight 传入本元素的实际行高。 */
     fun verticalAlignShift(parentFontSize: Float, lineHeight: Float): Float =
         verticalAlignOffset?.let { -it.resolve(lineHeight) } ?: when (verticalAlign) {

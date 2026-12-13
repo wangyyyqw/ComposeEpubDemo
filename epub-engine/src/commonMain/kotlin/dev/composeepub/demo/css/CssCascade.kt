@@ -158,6 +158,8 @@ internal data class ComputedCss(
     val counterIncrement: String? = null,
     /** 仅保存本元素赢家的原始值，隐式类型继承不复制；显式 inherit 只读取直接父值。 */
     val fontFeatureSettingsRaw: String? = null,
+    /** 背景长属性的计算列表可能比本元素图层多，供子元素显式继承时按自身层数循环。 */
+    val backgroundLists: Map<CssProperty, List<*>> = emptyMap(),
 )
 
 internal class CssStyleComputer(
@@ -169,6 +171,7 @@ internal class CssStyleComputer(
 ) {
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
     private val inherited = parent.style
+    private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
     private val fontSize = fontSize(chapterRootFont ?: baseFontSize)
     private val rootFont = chapterRootFont ?: fontSize
     private val direction = computed(Direction, inherited.direction, CssDirection.Ltr)
@@ -192,6 +195,7 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
+        val background = computeBackground()
         val style = CssStyle(
             display = computed(Display, inherited.display, CssDisplay.Inline),
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
@@ -205,15 +209,12 @@ internal class CssStyleComputer(
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
             backgroundColor = backgroundColor(color),
-            backgroundGradient = backgroundGradient(),
-            backgroundImageUrl = backgroundImageUrl(),
+            backgroundGradient = background.gradient,
+            backgroundImageUrl = background.url,
             borderImage = borderImage(),
-            backgroundRepeat = backgroundRepeat(),
-            backgroundSize = backgroundSize(),
-            backgroundPosition = CssBackgroundPosition(
-                backgroundPositionAxis(BackgroundPositionX, inherited.backgroundPosition.x),
-                backgroundPositionAxis(BackgroundPositionY, inherited.backgroundPosition.y),
-            ),
+            backgroundRepeat = background.repeat,
+            backgroundSize = background.size,
+            backgroundPosition = background.position,
             fontSize = fontSize,
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
@@ -357,6 +358,7 @@ internal class CssStyleComputer(
             counterReset,
             counterIncrement,
             fontFeatureSettingsRaw = fontFeatureSettings?.raw,
+            backgroundLists = backgroundLists.orEmpty(),
         )
     }
 
@@ -593,16 +595,79 @@ internal class CssStyleComputer(
         else -> value as? UInt
     }
 
-    private fun backgroundGradient(): CssGradient? = when (val value = cascade.winner(BackgroundImage)?.value) {
-        CssKeyword.Inherit -> inherited.backgroundGradient
-        is CssBackgroundImage -> value.gradient
-        else -> null
+    private fun computeBackground(): CssBackgroundLayer {
+        val bleed = when (val value = cascade.winner(DuokanBleed)?.value) {
+            null -> null
+            CssKeyword.Inherit -> inherited.bleed
+            else -> value as? CssBleed ?: defaultBleed
+        }
+        val images = cascade.winner(BackgroundImage)?.value
+        val count = when (images) {
+            is List<*> -> images.size
+            CssKeyword.Inherit -> 1 + inherited.backgroundPosition.area.following.size
+            else -> 1
+        }
+        val first = backgroundLayer(0)
+        val radius = borderRadiusClip()
+        if (radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+            first.clip == defaultBackgroundArea.clip) return first
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius)
+        return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 
-    private fun backgroundImageUrl(): String? = when (val value = cascade.winner(BackgroundImage)?.value) {
-        CssKeyword.Inherit -> inherited.backgroundImageUrl
-        is CssBackgroundImage -> value.url
-        else -> null
+    private fun borderRadiusClip(): CssClipPath? {
+        if (radiusProperties.none { cascade.winner(it) != null }) return null
+        val zero = CssLength(0f)
+        val x = mutableListOf<CssLength>()
+        val y = mutableListOf<CssLength>()
+        for ((index, property) in radiusProperties.withIndex()) {
+            val raw = cascade.winner(property)?.value
+            val parent = inherited.borderRadiusClip.takeIf { raw == CssKeyword.Inherit }
+            val radius = raw as? CssCornerRadius
+            x += radius?.x?.length(fontSize, rootFont) ?: parent?.insetRadiiX?.get(index) ?: zero
+            y += radius?.y?.length(fontSize, rootFont) ?: parent?.insetRadiiY?.get(index) ?: zero
+        }
+        if ((x + y).all { it.value == 0f && it.calculation == null }) return null
+        return CssClipPath(CssClipPathKind.Inset, insetRadiiX = x, insetRadiiY = y)
+    }
+
+    /** 每个长属性独立级联，按最终图像数量循环使用较短的声明。 */
+    private fun backgroundLayer(index: Int): CssBackgroundLayer {
+        fun value(property: CssProperty): Any? {
+            val raw = cascade.winner(property)?.value
+            val resolved = if (raw == CssKeyword.Inherit) {
+                parent.backgroundLists[property] ?: inheritedBackground(property)
+            } else raw
+            if (resolved !is List<*>) return resolved
+            if (index == 0) {
+                val lists = backgroundLists ?: mutableMapOf<CssProperty, List<*>>().also { backgroundLists = it }
+                lists[property] = resolved
+            }
+            return resolved[index % resolved.size]
+        }
+        val image = value(BackgroundImage) as? CssBackgroundImage
+        return CssBackgroundLayer(
+            image?.url, image?.gradient,
+            value(BackgroundRepeat) as? CssBackgroundRepeat ?: CssBackgroundRepeat.Repeat,
+            value(BackgroundSize) as? CssBackgroundSize ?: CssBackgroundSize.Auto,
+            CssBackgroundPosition(
+                value(BackgroundPositionX) as? CssLength ?: CssLength(0f, CssLengthUnit.Percent),
+                value(BackgroundPositionY) as? CssLength ?: CssLength(0f, CssLengthUnit.Percent),
+            ),
+            value(BackgroundOrigin) as? CssBackgroundOrigin ?: CssBackgroundOrigin.PaddingBox,
+            value(BackgroundClip) as? CssBackgroundClip ?: CssBackgroundClip.BorderBox,
+        )
+    }
+
+    private fun inheritedBackground(property: CssProperty): Any = when (property) {
+        BackgroundImage -> CssBackgroundImage(inherited.backgroundImageUrl, inherited.backgroundGradient)
+        BackgroundRepeat -> inherited.backgroundRepeat
+        BackgroundSize -> inherited.backgroundSize
+        BackgroundPositionX -> inherited.backgroundPosition.x
+        BackgroundPositionY -> inherited.backgroundPosition.y
+        BackgroundOrigin -> inherited.backgroundOrigin
+        BackgroundClip -> inherited.backgroundClip
+        else -> error("非背景属性 $property")
     }
 
     private fun borderImage(): CssBorderImage? = when (val value = cascade.winner(BorderImage)?.value) {
@@ -610,25 +675,6 @@ internal class CssStyleComputer(
         is CssBorderImage -> value
         else -> null
     }
-
-    private fun backgroundRepeat(): CssBackgroundRepeat = when (val value = cascade.winner(BackgroundRepeat)?.value) {
-        CssKeyword.Inherit -> inherited.backgroundRepeat
-        is CssBackgroundRepeat -> value
-        else -> CssBackgroundRepeat.Repeat
-    }
-
-    private fun backgroundSize(): CssBackgroundSize = when (val value = cascade.winner(BackgroundSize)?.value) {
-        CssKeyword.Inherit -> inherited.backgroundSize
-        is CssBackgroundSize -> value
-        else -> CssBackgroundSize.Auto
-    }
-
-    private fun backgroundPositionAxis(property: CssProperty, inheritedValue: CssLength): CssLength =
-        when (val value = cascade.winner(property)?.value) {
-            CssKeyword.Inherit -> inheritedValue
-            is CssLength -> value
-            else -> CssLength(0f, CssLengthUnit.Percent)
-        }
 
     private fun textEmphasis(): Pair<CssTextEmphasisStyle, String?> {
         val declaration = cascade.winner(TextEmphasisStyle)

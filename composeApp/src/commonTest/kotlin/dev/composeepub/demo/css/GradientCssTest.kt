@@ -63,7 +63,6 @@ class GradientCssTest {
             "conic-gradient(from 45deg, red, blue)",
             "conic-gradient(red 20%, blue)",
             "conic-gradient(red, blue, linear-gradient(white, black))",
-            "conic-gradient(red, blue), conic-gradient(blue, red)",
         )
         unsupported.forEach { value ->
             val style = styled(
@@ -90,13 +89,14 @@ class GradientCssTest {
     }
 
     @Test
-    fun `非法或多层渐变不覆盖已有背景`() {
+    fun `合法多层渐变逐层保存且非法声明不覆盖已有背景`() {
         val multi = styled(
             ".box { background-image: linear-gradient(red, blue); " +
                 "background-image: linear-gradient(red, blue), linear-gradient(blue, red) }",
         ).find("div").style
         val kept = assertNotNull(multi.backgroundGradient as? CssLinearGradient)
         assertEquals(2, kept.stops.size)
+        assertEquals(listOf(0xFFFF0000u, 0xFF0000FFu), multi.backgroundLayers.map { it.gradient?.stops?.first()?.color })
         val invalid = styled(".box { background-image: linear-gradient(red, blue); background-image: linear-gradient(red) }")
             .find("div").style
         assertNotNull(invalid.backgroundGradient)

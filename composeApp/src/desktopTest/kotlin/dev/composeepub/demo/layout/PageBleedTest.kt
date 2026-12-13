@@ -1,0 +1,222 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
+import dev.composeepub.demo.epub.withEpubArchiveFile
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.displayBoxCacheDirectory
+import dev.composeepub.demo.ui.displayBoxPng
+import dev.composeepub.demo.ui.drawPaperPage
+import dev.composeepub.demo.ui.removeDisplayBoxCache
+import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.read
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Surface
+
+class PageBleedTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val paper = Rect(-12f, -32f, 228f, 368f)
+    private val tile = Surface.makeRasterN32Premul(480, 240).use {
+        it.canvas.clear(Color.Green.toArgb())
+        it.makeImageSnapshot().toComposeImageBitmap()
+    }
+    private val banner = "<div><img src='banner.png'/></div>"
+    private val css = "div{text-align:center;duokan-bleed:lefttopright}img{width:100%}"
+    private lateinit var index: ChapterCfiIndex
+
+    @Test
+    fun 自绘会话只改纸面也会重排图片并更新负坐标命中() {
+        val entries = progressBookEntries(listOf("$banner<p>A</p>"), css) +
+            ("OPS/banner.png" to displayBoxPng(480, 240))
+        withEpubArchiveFile(entries) { file ->
+            val cache = displayBoxCacheDirectory()
+            try {
+                runBlocking {
+                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { reader ->
+                        val plain = reader.layout(216, 344)
+                        assertEquals(216f, plain.data.images.single().contentRect.width)
+                        val page = reader.layoutPaper(216, 344, paper)
+                        val image = page.data.images.single()
+                        assertEquals(Rect(-12f, -32f, 228f, 88f), image.contentRect)
+                        assertEquals(assertNotNull(image.cfi), page.cfiAt(Offset(-10f, -20f)))
+                    }
+                }
+            } finally {
+                removeDisplayBoxCache(cache)
+            }
+        }
+    }
+
+    @Test
+    fun 章首头图抵消祖先外边距且文字和命中共用实际位置() {
+        for (margin in listOf("-30%", "40px", "0")) {
+            val page = pages("$banner<p>TEXT</p>", "$css div{margin:$margin -30% 0}img{margin-top:6px}").single()
+            val image = page.images.single()
+            assertEquals(Rect(-12f, -26f, 228f, 94f), image.contentRect)
+            assertEquals(94f, page.lines.first().rect.top, .1f)
+            assertEquals(image.cfi, assertNotNull(page.hitTest(Offset(226f, -25f), index)).cfi)
+            assertTrue(page.hasBleed)
+            assertFalse(page.fullPageArtwork)
+            pixels(page) { color ->
+                assertEquals(Color.White, color(0, 4))
+                assertEquals(Color.Green, color(1, 7))
+                assertEquals(Color.Green, color(238, 124))
+                assertEquals(Color.White, color(238, 127))
+            }
+        }
+    }
+
+    @Test
+    fun 出血限宽按整纸居中并且分隔图不回到章首() {
+        val first = pages("$banner<p>A</p>", "$css img{max-width:80%}").single()
+        assertEquals(Rect(12f, -32f, 204f, 64f), first.images.single().contentRect)
+        val page = pages("<p>A</p>$banner<p>B</p>", css).single()
+        assertTrue(page.images.single().contentRect.top >= page.lines.first().rect.bottom - .01f)
+        val second = pages("<p>A</p>$banner<p>B</p>", "$css div{page-break-before:always}").last()
+        assertEquals(0f, second.images.single().contentRect.top)
+    }
+
+    @Test
+    fun 纯背景头图的高度包含顶部纸面留白() {
+        val page = pages("<div></div><p>A</p>",
+            "div{duokan-bleed:lefttopright;height:100px;background:url(banner.png) center/cover}").single()
+        assertEquals(68f, page.lines.first().rect.top, .1f)
+        pixels(page) { color ->
+            assertEquals(Color.Green, color(2, 0))
+            assertEquals(Color.Green, color(238, 99))
+            assertEquals(Color.White, color(238, 100))
+        }
+    }
+
+    @Test
+    fun 右侧单向出血且定位祖先隔断投影() {
+        val right = pages("$banner<p>A</p>", "$css div{-duokan-bleed:right;duokan-bleed:right}").single()
+        assertEquals(Rect(0f, 0f, 228f, 114f), right.images.single().contentRect)
+        val nested = pages("<section>$banner</section><p>A</p>",
+            "section{duokan-bleed:all}div{position:relative;width:100px}img{width:100%}").single()
+        assertEquals(100f, nested.images.single().contentRect.width)
+        val disabled = pages("$banner<p>A</p>", "$css img{duokan-bleed:none}").single()
+        assertEquals(Rect(0f, 0f, 216f, 108f), disabled.images.single().contentRect)
+    }
+
+    @Test
+    fun 整页背景保留内部标题且卡片和多页不扩展() {
+        val content = "<div><h1>TEXT</h1></div>"
+        val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;" +
+            "background:url(banner.png) center/cover no-repeat}"
+        val page = pages(content, cover).single()
+        assertTrue(page.hasBleed)
+        assertFalse(page.fullPageArtwork)
+        val line = page.tableLines.single()
+        assertNotNull(page.hitTest(line.rect.center, index))
+        pixels(page) { color ->
+            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(Color.Green, color(x, y))
+        }
+        for (extra in listOf("width:80%", "height:120px", "border-radius:12px", "height:200vh")) {
+            val cards = pages(content, "$cover div{$extra}")
+            assertTrue(cards.none { it.hasBleed }, extra)
+        }
+    }
+
+    @Test
+    fun 出血容器的子标题不继承且普通图保持正文裁剪() {
+        val page = pages("<div><h1>X</h1></div><p>A</p>",
+            "div{background:blue;duokan-bleed:lefttopright}h1{width:50px;background:red}").single()
+        pixels(page) { color ->
+            assertEquals(Color.Blue, color(1, 1))
+            assertEquals(Color.Blue, color(238, 33))
+            assertEquals(Color.Red, color(52, 34))
+        }
+        val plain = pages("$banner<p>A</p>", "img{width:100%}").single()
+        assertFalse(plain.hasBleed)
+        pixels(plain) { assertEquals(Color.White, it(1, 36)) }
+    }
+
+    @Test
+    fun 连续滚动按整纸宽度出血且切片首行不被裁去() {
+        val bounds = Rect(-12f, 0f, 228f, 344f)
+        val pages = pages("$banner<p>TEXT</p>", css, bounds)
+        val segment = ScrollChapterLayout.fromPages(0, pages).segments.single()
+        assertEquals(Rect(-12f, 0f, 228f, 120f), segment.content.images.single().contentRect)
+        assertEquals(120f, segment.content.lines.first().rect.top, .1f)
+        assertNotNull(segment.content.hitTest(Offset(-10f, 1f), index))
+    }
+
+    @Test
+    fun 全向出血占满四角且单侧背景不会侵入另一侧() {
+        val content = "<div>TEXT</div>"
+        val style = "div{margin:10px;height:50px;background:green;"
+        val green = Color(0xff008000)
+        pixels(pages(content, style + "duokan-bleed:all}").single()) { color ->
+            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(green, color(x, y))
+        }
+        pixels(pages(content, style + "duokan-bleed:right}").single()) { color ->
+            assertEquals(green, color(238, 45))
+            assertEquals(Color.White, color(238, 36))
+            assertEquals(Color.White, color(1, 45))
+        }
+    }
+
+    @Test
+    fun 视口单位仅换算长度并保留图片路径及字符串() {
+        val viewport = CssViewport(IntSize(216, 344))
+        val data = "url(data:image/png;base64," + "A".repeat(32_768) + ") /* 10vw */"
+        assertEquals("$data 344.0px", viewport.resolve("$data 100vh"))
+        val raw = "url('a/10vh.png') 50vw 25vh / 100vmin 100vmax '10vw'"
+        assertEquals("url('a/10vh.png') 108.0px 86.0px / 216.0px 344.0px '10vw'", viewport.resolve(raw))
+        val page = pages("<div style='height:100vh;background:url(banner.png) center/cover'></div>", "").single()
+        assertTrue(page.fullPageArtwork)
+        pixels(page) { assertEquals(Color.Green, it(238, 398)) }
+    }
+
+    private fun pages(body: String, styles: String, bounds: Rect = paper): List<ReaderPage> {
+        val css = "html,body,div,h1,p,section,img{margin:0;padding:0} $styles"
+        lateinit var result: List<ReaderPage>
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            index = ChapterCfiIndex(chapter)
+            val styled = prepareStyledChapter(chapter, 16f, null, null, book::readResource, null, {},
+                CssViewport(IntSize(216, 344)))
+            result = paginateChapterWithImageMetadata(chapter, styled.root, 216, 344, measurer,
+                checkCancellation = {}, paperBounds = bounds, layoutContract = ChapterLayoutContract.FrozenPublication) { tile }
+        }
+        return result
+    }
+
+    private fun pixels(page: ReaderPage, verify: ((Int, Int) -> Color) -> Unit) {
+        Surface.makeRasterN32Premul(240, 400).use { surface ->
+            val palette = ReaderPaintPalette(Color.White, Color.Black)
+            val paint = prepareReaderPagePaint(page, palette, Rect(4f, 10f, 236f, 390f))
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(240f, 400f)) {
+                drawPaperPage(page, 0f, -paper.topLeft, paint)
+            }
+            Bitmap().use { pixels ->
+                check(pixels.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                verify { x, y -> Color(pixels.getColor(x, y)) }
+            }
+        }
+    }
+}

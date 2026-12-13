@@ -526,7 +526,7 @@ private fun CssStyle.isPlainHeightTextFlow(): Boolean =
         position == CssPosition.Static && initialLetterLines == null && !breakInsideAvoid &&
         opacity == 1f && mixBlendMode == CssMixBlendMode.Normal && clipPath == null &&
         transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
-        backgroundImageUrl == null && borderImage == null && (columnCount ?: 1) == 1 && columnWidth == null &&
+        backgroundLayers.none { it.url != null } && borderImage == null && (columnCount ?: 1) == 1 && columnWidth == null &&
         textEmphasisStyle == CssTextEmphasisStyle.None && textDecorationLines.isEmpty() &&
         verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null
 
@@ -732,9 +732,9 @@ private fun ReaderPage.resources(
     textSlices.forEach { layout(it.layout, delta) }
     rubies.forEach { layout(it.layout, delta) }
     images.forEach { it.bitmap?.let { image -> bitmap(image, delta) } }
-    backgrounds.forEach { it.image?.bitmap?.let { image -> bitmap(image, delta) } }
+    backgrounds.forEach { it.image?.forEachBitmap { image -> bitmap(image, delta) } }
     borders.forEach { it.borderImage?.bitmap?.let { image -> bitmap(image, delta) } }
-    authorPageBackgroundImage?.bitmap?.let { bitmap(it, delta) }
+    authorPageBackgroundImage?.forEachBitmap { bitmap(it, delta) }
     galleries.forEach { gallery ->
         gallery.frames.forEach { frame -> frame.pages.forEach { it.resources(delta, layout, bitmap) } }
     }

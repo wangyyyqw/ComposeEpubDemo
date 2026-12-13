@@ -119,6 +119,20 @@ fun DrawScope.drawNightPage(paint: EpubPagePaint, marks: List<Rect>) {
 
 在页面或配色改变时准备一次，绘制时复用结果。整纸接口会铺纸色、绘制作者背景、正文和高亮，整页图片按纸面边界处理。`inset` 为正文原点相对画布左上角的物理像素偏移，正文及高亮由绘制器按画布密度缩放。自建透明预览仍可调用原来的 `page.draw(scope)` 或 `slice.draw(scope)`。
 
+### 需要出血的自建纸面
+
+使用 `EpubReader` 时，组件自动传入整纸边界。自建界面需要在排版前提供同一块纸面，头图的宽度、正文起点和点击范围才会一起调整。例如纸面为 392 × 688，正文为 360 × 640，左右各留 16，上下各留 24，均按 CSS 像素计算。
+
+```kotlin
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.engine.EpubReadingSession
+
+suspend fun layoutWithMargins(book: EpubReadingSession, density: Float) =
+    book.layoutPaper(360, 640, Rect(-16f, -24f, 376f, 664f), devicePixelRatio = density)
+```
+
+绘制时使用上例的 `inset`。命中测试先减去正文原点再除以密度，保留负坐标，以便命中左侧和顶部的出血图片。视口或边距变化时重新排版。原有 `layout` 和 `layoutWithStyle` 默认纸面与正文等大。
+
 ### 注册宿主字体
 
 ```kotlin

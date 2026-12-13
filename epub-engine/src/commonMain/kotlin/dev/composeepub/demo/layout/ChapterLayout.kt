@@ -102,6 +102,7 @@ internal fun paginateChapterWithImageMetadata(
     onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
     imageMetadataFor: (String) -> EpubImageMetadata? = { null },
     fullscreenVariant: FullscreenImageVariant? = null,
+    paperBounds: Rect? = null,
     layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
@@ -216,7 +217,8 @@ internal fun paginateChapterWithImageMetadata(
                 projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
-            layoutContract = layoutContract,
+            layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
+            cover = flowRoot.coverSurface(),
         )
             .block(flowRoot, rootBox)
         prepared.finish()
@@ -265,7 +267,8 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     /** 直接包含块的确定内容高；auto 中间盒切断祖先高度链。 */
     val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true,
     /** 原最近扁平祖先背景；透明值仍有效，不与其它作者背景合成。 */
-    val rootDecorationBackground: UInt? = null)
+    val rootDecorationBackground: UInt? = null,
+    val imageBleed: dev.composeepub.demo.css.CssBleed = noBleed)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -281,6 +284,8 @@ private class ChapterFlow(
     private val trimTextEdges: Boolean,
     inheritedTextDecorations: Set<CssTextDecorationLine> = emptySet(),
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
+    private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
+    private val cover: StyledElement? = null,
 ) {
     private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
@@ -313,8 +318,14 @@ private class ChapterFlow(
         if (list != null) lists.removeAt(lists.lastIndex)
     }
 
-    private fun placeBlock(node: StyledElement, parent: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
+    private fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
+        val bleed = if (node.isImage()) node.imageBleed(containing.imageBleed) else style.bleed
+        val parent = if (node.isImage() && (bleed.left || bleed.right)) {
+            val left = if (bleed.left) paper.left else 0f
+            val right = if (bleed.right) paper.right else viewportWidth.toFloat()
+            containing.copy(left = left, width = right - left)
+        } else containing
         // 冻结竖排从 body 构流；html 只提供继承样式，不再叠加一层页面内缩。
         if (node.tag == "html" && node.sourcePath?.isEmpty() == true && style.writingMode != CssWritingMode.HorizontalTb) {
             val flow = BlockContent(node, parent)
@@ -353,7 +364,7 @@ private class ChapterFlow(
         val band = PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
             style.readerBackgroundGradient()?.takeIf { visible && node !== backgroundRoot },
-            images.backgroundImage(style)?.takeIf { visible && node !== backgroundRoot },
+            if (visible && node !== backgroundRoot) images.backgroundImage(style) else null,
             activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
             images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY,
@@ -361,6 +372,8 @@ private class ChapterFlow(
             style.padding, style.margin,
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
+            backgroundBox = style.readerBackgroundBox(),
+            bleed = bleed, cover = node === cover, paper = paper,
         )
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
@@ -901,7 +914,7 @@ private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit)
                 css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
                 css.opacity == 1f && css.mixBlendMode == CssMixBlendMode.Normal && css.clipPath == null &&
                 css.transforms.isEmpty() && css.filters.isEmpty() && css.backdropFilters.isEmpty() &&
-                css.backgroundImageUrl == null && css.backgroundGradient == null && css.borderImage == null &&
+                css.backgroundLayers.isEmpty() && css.borderImage == null &&
                 css.border.horizontal + css.border.vertical == 0f &&
                 listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
                 !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&
@@ -944,15 +957,15 @@ private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buil
     appendNode(this@rubyText)
 }
 
-private fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {
+internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {
     checkCancellation()
     if (style.display == CssDisplay.None) return null
-    if (tag == "body" && source == dev.composeepub.demo.css.StyledElementSource.Document) {
-        return takeIf {
-            style.visibility == CssVisibility.Visible &&
-                ((style.backgroundColor?.shr(24) ?: 0u) != 0u || style.backgroundGradient != null ||
-                    style.backgroundImageUrl != null)
-        }
+    // 根元素有非透明底色或图层时优先传播，body 样式仍按普通内容盒绘制。
+    if (source == dev.composeepub.demo.css.StyledElementSource.Document && (tag == "html" || tag == "body")) {
+        val paints = (style.backgroundColor?.shr(24) ?: 0u) != 0u ||
+            style.backgroundLayers.any { it.url != null || it.gradient != null }
+        if (style.visibility == CssVisibility.Visible && paints) return this
+        if (tag == "body") return null
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
 }
@@ -1017,6 +1030,7 @@ private class BlockBox(
         definiteHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
+        imageBleed = node.imageBleed(parent.imageBleed),
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {
@@ -1097,7 +1111,7 @@ private fun StyledElement.firstEmptyBackgroundImageUrl(checkCancellation: () -> 
     fun find(node: StyledElement): String? {
         checkCancellation()
         if (node.source != dev.composeepub.demo.css.StyledElementSource.Document) return null
-        node.style.backgroundImageUrl?.takeIf { !hasText(node) }?.let { return it }
+        node.style.backgroundLayers.firstNotNullOfOrNull { it.url }?.takeIf { !hasText(node) }?.let { return it }
         for (child in node.children) {
             checkCancellation()
             if (child is StyledElement) find(child)?.let { return it }

@@ -980,6 +980,7 @@ internal data class MeasuredLine(
     val indent: Float = 0f,
     val isParagraphLast: Boolean = false,
     val isolatedPaint: TextLayoutResult? = null,
+    val inlineBackgrounds: List<InlineBackgroundRun> = emptyList(),
 )
 
 private class LineSources(
@@ -1119,6 +1120,7 @@ private class LineSources(
             paragraphEnd = paragraphEnd,
             flowStart = paragraph.layoutMap?.sourceAt(paragraphStart) ?: paragraphStart,
             flowEnd = paragraph.layoutMap?.sourceAt(paragraphEnd) ?: paragraphEnd,
+            inlineBackgrounds = inlineBackgroundRuns(sourceStyles, paragraphStart, paragraphEnd),
             offsetX = offsetX, indent = indent, isParagraphLast = last)
     }
 

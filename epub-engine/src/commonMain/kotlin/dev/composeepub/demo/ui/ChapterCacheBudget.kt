@@ -82,10 +82,14 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
         bytes += page.inlineBoxes.sumOf { 80L + (it.domPath?.size ?: 0) * 4L + it.cfi.orEmpty().length * 2L }
         bytes += page.paintGroups.count { it.contentClip != null || it.opacity < 1f } * 96L
         // 背景和边框对象已有固定元数据估算；补计其位图，作者整页背景单独计一条固定记录。
-        page.backgrounds.forEach { it.image?.bitmap?.let(::addBitmap) }
+        page.backgrounds.forEach { background ->
+            val image = background.image
+            bytes += 40L * ((image?.layers ?: background.gradient?.layers).orEmpty().size - 1).coerceAtLeast(0)
+            image?.forEachBitmap(::addBitmap)
+        }
         page.authorPageBackgroundImage?.let { image ->
-            bytes += 40L
-            addBitmap(image.bitmap)
+            bytes += 40L * image.layers.size.coerceAtLeast(1)
+            image.forEachBitmap(::addBitmap)
         }
         page.borders.forEach { border -> border.borderImage?.bitmap?.let(::addBitmap) }
         page.textSlices.forEach { addLayout(it.layout) }

@@ -93,11 +93,12 @@ class BackgroundImageCssTest {
     }
 
     @Test
-    fun `多层背景与非法尺寸不覆盖已有值`() {
+    fun `多层图片保持前后顺序且非法尺寸不覆盖已有值`() {
         val multi = styled(
             ".box { background-image: url(a.png); background-image: url(a.png), url(b.png) }",
         ).find("div").style
         assertEquals("/OPS/a.png", multi.backgroundImageUrl)
+        assertEquals(listOf("/OPS/a.png", "/OPS/b.png"), multi.backgroundLayers.map { it.url })
         val invalid = styled(
             ".box { background-image: url(a.png); background-size: 10px 20px 30px }",
         ).find("div").style
@@ -215,7 +216,7 @@ class BackgroundImageCssTest {
 
     @Test
     fun `非法双轴与分隔重复字段不覆盖已有背景`() {
-        for (value in listOf("repeat repeat repeat", "repeat-x no-repeat", "repeat-y repeat", "repeat round")) {
+        for (value in listOf("repeat repeat repeat", "repeat-x no-repeat", "repeat-y repeat", "repeat invalid")) {
             val style = styled(".box { background-repeat: no-repeat; background-repeat: $value }").find("div").style
             assertEquals(CssBackgroundRepeat.NoRepeat, style.backgroundRepeat, value)
         }
@@ -228,6 +229,122 @@ class BackgroundImageCssTest {
             assertEquals(0xFF0000FFu, style.backgroundColor, value)
             assertEquals(CssBackgroundRepeat.NoRepeat, style.backgroundRepeat, value)
         }
+    }
+
+    @Test
+    fun `多层简写独立解析渐变图像盒子与颜色且保留资源路径`() {
+        val style = styled("""
+            .box { background: linear-gradient(red, rgba(0,0,0,.4)) left top / 40px auto no-repeat content-box,
+                url('../Images/Rose,1.PNG') right 20px center / cover round space border-box padding-box #123456; }
+        """.trimIndent()).find("div").style
+        val (top, bottom) = style.backgroundLayers
+        assertNotNull(top.gradient)
+        assertEquals(CssBackgroundClip.ContentBox, top.clip)
+        assertEquals(CssBackgroundOrigin.ContentBox, top.origin)
+        assertEquals(CssBackgroundRepeat.NoRepeat, top.repeat)
+        assertEquals(CssBackgroundSize.Explicit(CssLength(40f), null), top.size)
+        assertEquals("/Images/Rose,1.PNG", bottom.url)
+        assertEquals(CssBackgroundSize.Cover, bottom.size)
+        assertEquals(CssBackgroundRepeat.RoundSpace, bottom.repeat)
+        assertEquals(180f, bottom.position.x.resolve(200f))
+        assertEquals(CssBackgroundClip.PaddingBox, bottom.clip)
+        assertEquals(CssBackgroundOrigin.BorderBox, bottom.origin)
+        assertEquals(0xFF123456u, style.backgroundColor)
+    }
+
+    @Test
+    fun `长属性分轴覆盖并按图层数循环且可显式继承`() {
+        val root = styled("""
+            body {
+                background-image: url(one.png), none, url(three.png);
+                background-repeat: round, space no-repeat;
+                background-position: left top, right bottom;
+                background-position-x: 25%;
+                background-origin: content-box, padding-box;
+                background-clip: border-box, text;
+            }
+            .box { background: inherit; background-size: contain; }
+        """.trimIndent())
+        val layers = root.find("div").style.backgroundLayers
+        assertEquals(listOf("/OPS/one.png", null, "/OPS/three.png"), layers.map { it.url })
+        assertEquals(listOf(CssBackgroundRepeat.Round, CssBackgroundRepeat.SpaceNoRepeat, CssBackgroundRepeat.Round),
+            layers.map { it.repeat })
+        assertEquals(CssBackgroundClip.Text, layers[1].clip)
+        assertEquals(CssBackgroundOrigin.ContentBox, layers[2].origin)
+        assertEquals(listOf(25f, 25f, 25f), layers.map { it.position.x.resolve(100f) })
+        assertEquals(listOf(0f, 100f, 0f), layers.map { it.position.y.resolve(100f) })
+        assertEquals(List(3) { CssBackgroundSize.Contain }, layers.map { it.size })
+    }
+
+    @Test
+    fun `背景函数紧接注释后保留双轴平铺词边界`() {
+        val style = styled(".box {background:url(a.png)/* 相邻 */space round}").find("div").style
+        assertEquals("/OPS/a.png", style.backgroundImageUrl)
+        assertEquals(CssBackgroundRepeat.SpaceRound, style.backgroundRepeat)
+    }
+
+    @Test
+    fun `无图父元素保留各轴的计算长度与独立列表周期`() {
+        val node = styled("""
+            body {font-size:20px; background-position-x:1em,30%,70%; background-position-y:2em,4px}
+            .box {font-size:10px; background-image:url(a),url(b),url(c); background-position:inherit}
+        """.trimIndent())
+        val layers = node.find("div").style.backgroundLayers
+        assertEquals(listOf(20f, 30f, 70f), layers.map { it.position.x.value })
+        assertEquals(listOf(40f, 4f, 40f), layers.map { it.position.y.value })
+    }
+
+    @Test
+    fun `错误的分轴值与边缘组合不会覆盖先前定位`() {
+        val style = styled(".box {background-position:20% 30%; background-position:right 2px left;" +
+            "background-position-x:right 10px; background-position-y:bottom 1em}").find("div").style
+        assertEquals(20f, style.backgroundPosition.x.value)
+        assertEquals(30f, style.backgroundPosition.y.value)
+    }
+
+    @Test
+    fun `三四值边缘定位按实际剩余空间计算并保留负偏移`() {
+        for (position in listOf("right 20px center", "center right 20px", "calc(100% - 20px) center")) {
+            val style = styled(".box {background-position:$position}").find("div").style
+            assertEquals(-20f, style.backgroundPosition.x.resolve(0f), position)
+            assertEquals(300f, style.backgroundPosition.x.resolve(320f), position)
+            assertEquals(100f, style.backgroundPosition.y.resolve(200f), position)
+        }
+        val style = styled(".box {font-size:20px; background-position:bottom 2em right 10%}").find("div").style
+        assertEquals(180f, style.backgroundPosition.x.resolve(200f))
+        assertEquals(60f, style.backgroundPosition.y.resolve(100f))
+    }
+
+    @Test
+    fun `任一背景层非法时整条简写失效`() {
+        for (bad in listOf("red, url(b)", "url(a), url(b) / cover", "url(a), bogus", "url(a), url(b) left right 2px")) {
+            val style = styled(".box {background:blue url(old); background:$bad}").find("div").style
+            assertEquals("/OPS/old", style.backgroundImageUrl, bad)
+            assertEquals(0xFF0000FFu, style.backgroundColor, bad)
+        }
+    }
+
+    @Test
+    fun `多看出血识别连写方向与别名并保留级联和非继承语义`() {
+        val root = styled("body {duokan-bleed:LeFtTopRight} .box {background:url(tile.png)}")
+        assertEquals(CssBleed(left = true, right = true, top = true), root.find("body").style.bleed)
+        assertEquals(CssBleed(), root.find("div").style.bleed)
+        assertEquals(false, root.find("div").style.hasDeclaredBleed)
+        val alias = styled(".box {-duokan-bleed:both!important;duokan-bleed:none}").find("div").style
+        assertEquals(CssBleed(true, true, true, true), alias.bleed)
+        val reset = styled(".box {duokan-bleed:all; -duokan-bleed:auto}").find("div").style
+        assertEquals(CssBleed(), reset.bleed)
+        assertEquals(true, reset.hasDeclaredBleed)
+    }
+
+    @Test
+    fun `圆角保留独立双轴半径与单角覆盖`() {
+        val style = styled(".box {font-size:20px; border-radius:1em 20% 3px/5% 8px; border-top-right-radius:0}")
+            .find("div").style
+        val clip = assertNotNull(style.borderRadiusClip)
+        assertEquals(listOf(20f, 0f, 3f, 40f), clip.insetRadiiX.map { it.resolve(200f) })
+        assertEquals(listOf(5f, 0f, 5f, 8f), clip.insetRadiiY.map { it.resolve(100f) })
+        assertEquals(false, styled(".box {border-radius:0}").find("div").style.hasBorderRadius)
     }
 
     private fun styled(css: String): StyledElement =

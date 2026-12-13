@@ -134,7 +134,7 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
-    fun `全屏图跨过安全区且平移翻页时相邻正文仍在原安全区内`() {
+    fun `全屏图和相邻作者底色跨过安全区且正文仍在原位置`() {
         val size = IntSize(180, 300)
         val safe = Rect(6f, 25f, 174f, 288f)
         val origin = safe.topLeft + Offset(10f, 30f)
@@ -153,10 +153,11 @@ class FullPageImagePaperPaintTest {
             }
             for (y in listOf(0, 24, 288, 299)) {
                 assertTrue(frame.getRGB(89, y) != white)
-                assertEquals(white, frame.getRGB(90, y))
-                assertEquals(white, frame.getRGB(120, y))
+                assertEquals(0xff287b4a.toInt(), frame.getRGB(90, y))
+                assertEquals(0xff287b4a.toInt(), frame.getRGB(120, y))
             }
-            assertEquals(white, frame.getRGB(95, 25))
+            assertTrue((106..176).any { x -> (55..110).any { y -> frame.getRGB(x, y) != 0xff287b4a.toInt() } })
+            assertEquals(0xff287b4a.toInt(), frame.getRGB(95, 25))
             assertEquals(0xff287b4a.toInt(), frame.getRGB(96, 25))
             assertEquals(0xff287b4a.toInt(), frame.getRGB(120, 287))
         }

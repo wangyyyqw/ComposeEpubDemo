@@ -62,6 +62,16 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
         width: Int, height: Int, style: EpubTextStyle, devicePixelRatio: Float = 1f,
     ): EpubPageView = EpubPageView(session, session.layout(width, height, style.style, devicePixelRatio))
 
+    /** 纸面边界以正文左上角为原点，单位为 CSS 像素。绘制时使用同一正文偏移。 */
+    suspend fun layoutPaper(
+        width: Int, height: Int, paper: Rect, style: EpubTextStyle? = null, devicePixelRatio: Float = 1f,
+    ): EpubPageView {
+        require(paper.isFinite && paper.left <= 0f && paper.top <= 0f && paper.right >= width && paper.bottom >= height) {
+            "纸面必须包含正文区域"
+        }
+        return EpubPageView(session, session.layoutPaper(width, height, style?.style, devicePixelRatio, paper))
+    }
+
     /** 按目录中的真实锚点跳转。纯分组没有目标，返回空值且不移动阅读位置。 */
     suspend fun goToContents(item: EpubContentsEntry): EpubPageView? {
         if (item.chapterIndex == null) return null

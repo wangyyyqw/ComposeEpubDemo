@@ -17,6 +17,7 @@ internal data class MeasuredTableRow(
     val style: CssStyle,
     val top: Float,
     val height: Float,
+    val insetX: Float = 0f,
 )
 
 internal data class MeasuredTableCell(
@@ -136,13 +137,15 @@ internal class TableLayout(
         } else {
             null
         }
+        val spacingX = table.spacingX(box.width)
+        val spacingY = table.spacingY(box.width)
         val grid = measureTableGrid(
             rows = gridRows,
             columnSpecified = columnSpecified,
             tableWidthPx = tableWidthPx,
             containerWidth = box.width,
-            borderSpacingX = table.spacingX(box.width),
-            borderSpacingY = table.spacingY(box.width),
+            borderSpacingX = spacingX,
+            borderSpacingY = spacingY,
             fixedColumns = fixedColumns,
             checkCancellation = checkCancellation,
         )
@@ -206,7 +209,7 @@ internal class TableLayout(
             table, grid.tableWidth, (grid.rowYs.lastOrNull() ?: 0f) + (caption?.flowHeight ?: 0f),
             grid.columnXs, grid.rowYs, grid.rowHeights,
             rowByIndex.mapIndexed { index, row ->
-                MeasuredTableRow(row.node.style, grid.rowYs[index], grid.rowHeights[index])
+                MeasuredTableRow(row.node.style, grid.rowYs[index] + spacingY, grid.rowHeights[index], spacingX)
             },
             measuredCells, caption, headerRows, headerHeight, startOffset, offset,
         )

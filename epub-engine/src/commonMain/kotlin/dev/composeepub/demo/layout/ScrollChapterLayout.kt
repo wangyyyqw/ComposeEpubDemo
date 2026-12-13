@@ -78,6 +78,7 @@ internal class ScrollChapterLayout(
 }
 
 private fun ReaderPage.hasScrollContent(): Boolean =
+    authorPageBackgroundImage != null || authorPageGradient != null || authorPageBackground != null ||
     (flowExtent.isFinite() && flowExtent > 0f) || lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
         backgrounds.isNotEmpty() || borders.isNotEmpty() || rubies.isNotEmpty() ||
         paintGroups.isNotEmpty() || galleries.isNotEmpty() || sourceText.isNotEmpty() ||
@@ -85,6 +86,9 @@ private fun ReaderPage.hasScrollContent(): Boolean =
 
 private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
     if (preserveScrollViewport || galleries.isNotEmpty()) return true
+    // 只有书页背景的空章没有文字流高，压缩到一像素会使整张背景消失。
+    if (sourceText.isBlank() && images.isEmpty() &&
+        (authorPageBackgroundImage != null || authorPageGradient != null || authorPageBackground != null)) return true
     if ((lines + tableLines).any {
             !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
                 it.verticalRubies.isNotEmpty()

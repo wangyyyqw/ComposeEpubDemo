@@ -20,6 +20,7 @@ private const val MAX_IMPORTED_TOTAL_BYTES = 8 * 1024 * 1024
 
 internal class CssStyleSheets(
     private val resourcePaths: EpubResourcePaths? = null,
+    private val viewport: CssViewport? = null,
     private val loadResource: (String) -> ByteArray?,
 ) {
     private val rules = mutableListOf<CssRule>()
@@ -42,7 +43,7 @@ internal class CssStyleSheets(
     private fun collect(path: String, text: String, checkCancellation: () -> Unit) {
         checkCancellation()
         activePaths.add(path)
-        readSheet(CssCursor(text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) },
+        readSheet(CssCursor(viewport?.resolve(text, checkCancellation) ?: text, checkCancellation), CssOrigin.Author, { importSheet(path, it, checkCancellation) },
             rules, path, resourcePaths) { block ->
             parseFontFace(path, block, checkCancellation)?.let(fontFaces::add)
         }

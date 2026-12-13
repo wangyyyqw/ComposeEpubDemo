@@ -103,6 +103,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "border-image-source" to BorderImage, "-webkit-filter" to Filter,
     "-webkit-backdrop-filter" to WebkitBackdropFilter,
     "-webkit-line-break" to LineBreak, "duokan-line-break" to LineBreak,
+    "-duokan-bleed" to DuokanBleed, "-webkit-background-clip" to BackgroundClip,
     "-epub-hyphens" to Hyphens, "-webkit-hyphens" to Hyphens,
     "font-variant" to FontVariantCaps,
 )
@@ -150,7 +151,8 @@ private val CONTEXTUAL_UNIT = Regex("[0-9.](?:em|rem|ex)\\b", RegexOption.IGNORE
 internal fun CssDeclaration.resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit): CssDeclaration {
     val context = value as? CssContextualValue ?: return this
     val contextualRootFont = if (property in FILTER_CONTEXTUAL_LENGTHS) rootFont else 16f
-    val text = resolveCssLengthTokens(context.text, font, contextualRootFont, checkCancellation)
+    val position = context.name == "background" || context.name.startsWith("background-position")
+    val text = resolveCssLengthTokens(context.text, font, contextualRootFont, checkCancellation, position)
     val resolved = expandPlainDeclaration(context.name, text, important, context.basePath, context.resourcePaths)
         .firstOrNull { it.property == property }
     return copy(value = resolved?.value ?: CssKeyword.Initial)
@@ -233,8 +235,18 @@ private fun expandPlainDeclaration(
             }
             return listOf(CssDeclaration(longhand, parsed, important))
         }
-        val parsed = keyword ?: parseLonghand(longhand, value, lower, basePath, resourcePaths) ?: return emptyList()
+        val parsed = keyword ?: if (longhand in BACKGROUND_FIELDS && ',' in value) {
+            val layers = value.cssSplit(",").map {
+                val text = it.cssTrim()
+                parseLonghand(longhand, text, text.lowercase(), basePath, resourcePaths) ?: return emptyList()
+            }
+            layers.singleOrNull() ?: layers
+        } else parseLonghand(longhand, value, lower, basePath, resourcePaths) ?: return emptyList()
         return listOf(CssDeclaration(longhand, parsed, important))
+    }
+    if (name == "border-radius") {
+        val values = if (keyword != null) List(4) { keyword } else parseBorderRadii(lower) ?: return emptyList()
+        return radiusProperties.zip(values) { property, radius -> CssDeclaration(property, radius, important) }
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
     if (name == "flex") {
@@ -309,24 +321,22 @@ private fun expandPlainDeclaration(
                 CssDeclaration(BackgroundPositionY, keyword, important),
             )
         }
-        val position = parseBackgroundPosition(lower) ?: return emptyList()
+        val positions = lower.cssSplit(",").map { parseBackgroundPosition(it) ?: return emptyList() }
         return listOf(
-            CssDeclaration(BackgroundPositionX, position.x, important),
-            CssDeclaration(BackgroundPositionY, position.y, important),
+            CssDeclaration(BackgroundPositionX, positions.layerValues { it.x }, important),
+            CssDeclaration(BackgroundPositionY, positions.layerValues { it.y }, important),
         )
     }
     val properties = BOXES[name] ?: when (name) {
         "font" -> FONT
-        "background" -> listOf(BackgroundImage, BackgroundColor, BackgroundRepeat, BackgroundSize, BackgroundPositionX, BackgroundPositionY)
+        "background" -> BACKGROUND_FIELDS + BackgroundColor
         "text-decoration" -> DECORATION
         "text-emphasis" -> EMPHASIS
         else -> return emptyList()
     }
     val values = if (keyword != null) List(properties.size) { keyword } else when (name) {
         "font" -> parseFont(value) ?: return emptyList()
-        "background" -> parseBackground(value, basePath, resourcePaths)?.let {
-            listOf(it.image, it.color, it.repeat, it.size, it.positionX, it.positionY)
-        } ?: return emptyList()
+        "background" -> parseBackground(value, basePath, resourcePaths) ?: return emptyList()
         "text-decoration" -> parseTextDecoration(lower) ?: return emptyList()
         "text-emphasis" -> parseTextEmphasis(value) ?: return emptyList()
         else -> parseBox(properties, lower) ?: return emptyList()
@@ -353,10 +363,15 @@ private fun parseLonghand(
     WebkitBackdropFilter -> cssFilters(value)
     Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
+    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius ->
+        parseCornerRadius(lower)
+    BackgroundOrigin -> backgroundOrigin(lower)
+    BackgroundClip -> backgroundClip(lower)
+    DuokanBleed -> parseBleed(lower)
     BackgroundRepeat -> parseBackgroundRepeat(lower)
     BackgroundSize -> parseBackgroundSize(lower)
-    BackgroundPositionX -> parseBackgroundPositionAxis(lower, horizontal = true)
-    BackgroundPositionY -> parseBackgroundPositionAxis(lower, horizontal = false)
+    BackgroundPositionX -> backgroundAxis(lower, horizontal = true)
+    BackgroundPositionY -> backgroundAxis(lower, horizontal = false)
     FontSize -> cssFontSize(lower)
     FontWeight -> cssFontWeight(lower)
     FontStyle -> cssItalic(lower)
@@ -594,87 +609,160 @@ private fun readFontPrefix(cursor: CssCursor): FontPrefix? {
     return null
 }
 
-private val BACKGROUND_KEYWORDS = setOf(
-    "none", "repeat", "repeat-x", "repeat-y", "no-repeat", "round", "space", "scroll", "fixed", "local",
-    "left", "right", "top", "bottom", "center", "cover", "contain", "auto", "padding-box", "border-box", "content-box",
+internal val radiusProperties = listOf(
+    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
 )
 
-private data class ParsedBackground(
-    val image: Any,
-    val color: Any,
-    val repeat: Any,
-    val size: Any,
-    val positionX: Any,
-    val positionY: Any,
+internal data class CssCornerRadius(val x: CssMeasure, val y: CssMeasure)
+
+private fun parseCornerRadius(value: String): CssCornerRadius? {
+    val words = value.cssWords()
+    if (words.size !in 1..2) return null
+    val x = cssMeasure(words.first())?.takeIf { it.value >= 0f } ?: return null
+    val y = cssMeasure(words.last())?.takeIf { it.value >= 0f } ?: return null
+    return CssCornerRadius(x, y)
+}
+
+private fun parseBorderRadii(value: String): List<CssCornerRadius>? {
+    val axes = value.cssSplit("/")
+    if (axes.size > 2) return null
+    val radii = axes.map { axis ->
+        val words = axis.cssWords()
+        if (words.size !in 1..4) return null
+        val values = words.map { word -> cssMeasure(word)?.takeIf { it.value >= 0f } ?: return null }
+        val first = values.first()
+        val second = values.getOrElse(1) { first }
+        listOf(first, second, values.getOrElse(2) { first }, values.getOrElse(3) { second })
+    }
+    return radii.first().zip(radii.last(), ::CssCornerRadius)
+}
+
+private val BACKGROUND_FIELDS = listOf(
+    BackgroundImage, BackgroundRepeat, BackgroundSize, BackgroundPositionX, BackgroundPositionY,
+    BackgroundOrigin, BackgroundClip,
 )
 
-private fun parseBackground(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): ParsedBackground? {
-    val layers = value.cssSplit(",")
-    if (layers.size != 1) return null
-    val slash = layers[0].cssSplit("/")
-    if (slash.size > 2) return null
-    val words = mergeBackgroundRepeatAxes(slash[0].cssWords())
-    if (words.isEmpty()) return null
-    var color: Any? = null
-    var url: String? = null
-    var gradient: CssGradient? = null
-    var repeat: CssBackgroundRepeat? = null
-    val positionWords = mutableListOf<String>()
-    for (word in words) {
-        val lowerWord = word.lowercase()
-        val parsed = cssColor(word)
-        when {
-            parsed != null -> {
-                if (color != null) return null
-                color = parsed
-            }
-            lowerWord.startsWith("url(") -> {
-                if (url != null || gradient != null) return null
-                url = parseBackgroundUrl(word, basePath, resourcePaths) ?: return null
-            }
-            "gradient(" in lowerWord -> {
-                if (url != null || gradient != null) return null
-                gradient = parseGradient(word) ?: return null
-            }
-            parseBackgroundRepeat(lowerWord) != null -> {
-                if (repeat != null) return null
-                repeat = parseBackgroundRepeat(lowerWord)
-            }
-            lowerWord in setOf("left", "right", "top", "bottom", "center") || cssMeasure(lowerWord) != null ->
-                positionWords += lowerWord
-            lowerWord in BACKGROUND_KEYWORDS -> Unit
-            else -> return null
-        }
+private fun parseBleed(value: String): CssBleed {
+    val all = "all" in value || "both" in value
+    return CssBleed(all || "left" in value, all || "right" in value, all || "top" in value, all || "bottom" in value)
+}
+
+private fun backgroundOrigin(value: String): CssBackgroundOrigin? = when (value) {
+    "padding-box", "padding" -> CssBackgroundOrigin.PaddingBox
+    "content-box", "content" -> CssBackgroundOrigin.ContentBox
+    "border-box", "border" -> CssBackgroundOrigin.BorderBox
+    else -> null
+}
+
+private fun backgroundClip(value: String): CssBackgroundClip? = when (value) {
+    "padding-box", "padding" -> CssBackgroundClip.PaddingBox
+    "content-box", "content" -> CssBackgroundClip.ContentBox
+    "border-box", "border" -> CssBackgroundClip.BorderBox
+    "text" -> CssBackgroundClip.Text
+    else -> null
+}
+
+private inline fun <T> List<T>.layerValues(select: (T) -> Any): Any =
+    if (size == 1) select(first()) else map(select)
+
+private fun parseBackground(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): List<Any>? {
+    val parts = value.cssSplit(",")
+    val layers = parts.mapIndexed { index, part ->
+        val layer = BackgroundShorthand(basePath, resourcePaths)
+        if (!layer.parse(part) || index != parts.lastIndex && layer.color != null) return null
+        layer
     }
-    val sizeWords = mutableListOf<String>()
-    for (token in mergeBackgroundRepeatAxes(slash.getOrNull(1)?.cssWords().orEmpty())) {
-        val lowerToken = token.lowercase()
-        val parsedRepeat = parseBackgroundRepeat(lowerToken)
-        if (parsedRepeat != null) {
-            if (repeat != null) return null
-            repeat = parsedRepeat
-        } else {
-            sizeWords += lowerToken
-        }
-    }
-    val size = if (sizeWords.isEmpty()) CssBackgroundSize.Auto
-    else parseBackgroundSizeWords(sizeWords) ?: return null
-    val position = parseBackgroundPositionWords(positionWords) ?: CssBackgroundPosition()
-    val image: Any = when {
-        url != null && gradient != null -> return null
-        url != null -> CssBackgroundImage(url = url)
-        gradient != null -> CssBackgroundImage(gradient = gradient)
-        else -> CssKeyword.Initial
-    }
-    return ParsedBackground(
-        image,
-        color ?: CssKeyword.Initial,
-        repeat ?: CssBackgroundRepeat.Repeat,
-        size,
-        position.x,
-        position.y,
+    return listOf(
+        layers.layerValues { it.image ?: CssBackgroundImage() },
+        layers.layerValues { it.repeat ?: CssBackgroundRepeat.Repeat },
+        layers.layerValues { it.size },
+        layers.layerValues { it.position.x },
+        layers.layerValues { it.position.y },
+        layers.layerValues { it.origin ?: CssBackgroundOrigin.PaddingBox },
+        layers.layerValues { it.clip ?: CssBackgroundClip.BorderBox },
+        layers.last().color ?: CssKeyword.Initial,
     )
 }
+
+/** 函数的右括号也是词边界，例如移除注释后可能出现 url(a)space。 */
+private fun String.backgroundWords(): List<String> = buildList {
+    val cursor = CssCursor(this@backgroundWords)
+    while (true) {
+        cursor.skipSpace()
+        if (cursor.next == null) break
+        val start = cursor.position
+        cursor.readTo(CSS_SPACE + "(")
+        if (cursor.next == '(' && cursor.group('(', ')') == null) return emptyList()
+        add(this@backgroundWords.substring(start, cursor.position))
+    }
+}
+
+/** 单层简写在级联前完整校验；背景色只可出现在最底层。 */
+private class BackgroundShorthand(private val basePath: String?, private val paths: EpubResourcePaths?) {
+    var color: Any? = null
+    var image: CssBackgroundImage? = null
+    var repeat: CssBackgroundRepeat? = null
+    var size: CssBackgroundSize = CssBackgroundSize.Auto
+    var position = CssBackgroundPosition()
+    var origin: CssBackgroundOrigin? = null
+    var clip: CssBackgroundClip? = null
+    private var boxes = 0
+    private var attached = false
+
+    fun parse(text: String): Boolean {
+        val groups = text.cssSplit("/")
+        if (groups.size > 2) return false
+        val words = mergeBackgroundRepeatAxes(groups.first().backgroundWords())
+        if (words.isEmpty()) return false
+        val start = words.indexOfFirst { positionWord(it.lowercase()) }
+        val end = if (start < 0) 0 else words.drop(start).takeWhile { positionWord(it.lowercase()) }.size + start
+        if (start >= 0) {
+            position = parseBackgroundPositionWords(words.subList(start, end).map { it.lowercase() }) ?: return false
+        }
+        for (i in words.indices) if (i !in start until end && !consume(words[i])) return false
+        if (groups.size == 1) return true
+        if (end != words.size) return false
+        val tail = mergeBackgroundRepeatAxes(groups.last().backgroundWords())
+        val dimensions = tail.takeWhile {
+            it.lowercase() in setOf("cover", "contain", "auto") || cssMeasure(it) != null
+        }
+        size = parseBackgroundSizeWords(dimensions.map { it.lowercase() }) ?: return false
+        return tail.drop(dimensions.size).all(::consume)
+    }
+
+    private fun consume(word: String): Boolean {
+        val lower = word.lowercase()
+        val parsedImage = parseBackgroundImage(word, basePath, paths)
+        if (parsedImage != null) {
+            if (image != null) return false
+            image = parsedImage
+            return true
+        }
+        val parsedRepeat = parseBackgroundRepeat(lower)
+        if (parsedRepeat != null) {
+            if (repeat != null) return false
+            repeat = parsedRepeat
+            return true
+        }
+        if (backgroundOrigin(lower) != null) {
+            if (++boxes > 2) return false
+            if (boxes == 1) origin = backgroundOrigin(lower)
+            clip = backgroundClip(lower)
+            return true
+        }
+        if (lower in setOf("scroll", "fixed", "local")) {
+            if (attached) return false
+            attached = true
+            return true
+        }
+        if (color != null) return false
+        color = cssColor(lower) ?: return false
+        return true
+    }
+}
+
+private fun positionWord(word: String): Boolean = word in BACKGROUND_EDGES || cssMeasure(word) != null
+private val BACKGROUND_EDGES = setOf("left", "right", "center", "top", "bottom")
 
 private val GRADIENT_PATTERN = Regex(
     """^(repeating-)?(linear|radial|conic)-gradient\(([\s\S]*)\)$""",
@@ -684,17 +772,16 @@ private val GRADIENT_PATTERN = Regex(
 /** 渐变位置在声明解析期用 CSS 初始字号换算 em/rem，元素字号差异留作已知缺口。 */
 private const val GRADIENT_ROOT_FONT = 16f
 
-private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): Any? {
-    val parts = value.cssSplit(",")
-    if (parts.size != 1) return null
-    val text = parts[0].cssTrim()
-    if (text.lowercase() == "none") return CssKeyword.None
+private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): CssBackgroundImage? {
+    val text = value.cssTrim()
+    if (text.lowercase() == "none") return CssBackgroundImage()
     parseGradient(text)?.let { return CssBackgroundImage(gradient = it) }
     parseBackgroundUrl(text, basePath, resourcePaths)?.let { return CssBackgroundImage(url = it) }
     return null
 }
 
 private fun parseBackgroundUrl(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): String? {
+    if (!value.startsWith("url(", ignoreCase = true)) return null
     val match = Regex(
         """^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)$""",
         RegexOption.IGNORE_CASE,
@@ -705,7 +792,7 @@ private fun parseBackgroundUrl(value: String, basePath: String?, resourcePaths: 
 
 /** 简写只合并相邻的双轴词，保留跨颜色、资源或斜线的重复字段校验。 */
 private fun mergeBackgroundRepeatAxes(words: List<String>): List<String> = buildList {
-    val axes = setOf("repeat", "no-repeat")
+    val axes = setOf("repeat", "no-repeat", "space", "round")
     var index = 0
     while (index < words.size) {
         val first = words[index++]
@@ -717,11 +804,21 @@ private fun mergeBackgroundRepeatAxes(words: List<String>): List<String> = build
     }
 }
 
-private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? = when (value.cssWords().joinToString(" ")) {
-    "repeat", "repeat repeat" -> CssBackgroundRepeat.Repeat
-    "repeat-x", "repeat no-repeat" -> CssBackgroundRepeat.RepeatX
-    "repeat-y", "no-repeat repeat" -> CssBackgroundRepeat.RepeatY
-    "no-repeat", "no-repeat no-repeat" -> CssBackgroundRepeat.NoRepeat
+private fun parseBackgroundRepeat(value: String): CssBackgroundRepeat? {
+    if (value == "repeat-x") return CssBackgroundRepeat.RepeatX
+    if (value == "repeat-y") return CssBackgroundRepeat.RepeatY
+    val axes = value.cssWords()
+    if (axes.size !in 1..2) return null
+    val x = repeatMode(axes.first()) ?: return null
+    val y = repeatMode(axes.last()) ?: return null
+    return CssBackgroundRepeat.entries.first { it.x == x && it.y == y }
+}
+
+private fun repeatMode(value: String): CssBackgroundRepeatMode? = when (value) {
+    "repeat" -> CssBackgroundRepeatMode.Repeat
+    "no-repeat" -> CssBackgroundRepeatMode.NoRepeat
+    "round" -> CssBackgroundRepeatMode.Round
+    "space" -> CssBackgroundRepeatMode.Space
     else -> null
 }
 
@@ -733,7 +830,9 @@ private fun parseBackgroundSizeWords(words: List<String>): CssBackgroundSize? {
     if (words.size == 1 && words[0] in setOf("cover", "contain")) {
         return if (words[0] == "cover") CssBackgroundSize.Cover else CssBackgroundSize.Contain
     }
-    val sizes = words.map { word -> if (word == "auto") null else backgroundLength(word) ?: return null }
+    val sizes = words.map { word ->
+        if (word == "auto") null else backgroundLength(word)?.takeIf { it.value >= 0f } ?: return null
+    }
     return when (sizes.size) {
         1 -> CssBackgroundSize.Explicit(sizes[0], null)
         else -> CssBackgroundSize.Explicit(sizes[0], sizes[1])
@@ -742,20 +841,61 @@ private fun parseBackgroundSizeWords(words: List<String>): CssBackgroundSize? {
 
 private fun backgroundLength(value: String): CssLength? {
     val measure = cssMeasure(value) ?: return null
-    return when (measure.unit) {
-        CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
-        else -> CssLength(measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value)
-    }
+    return measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
 }
 
 private fun parseBackgroundPosition(value: String): CssBackgroundPosition? =
     parseBackgroundPositionWords(value.cssWords())
 
-private fun parseBackgroundPositionAxis(value: String, horizontal: Boolean): CssLength? =
-    backgroundAxis(value.trim(), horizontal)
+private fun parseBackgroundPositionAxis(value: String, horizontal: Boolean): CssLength? {
+    val words = value.cssWords()
+    if (words.size == 1) return backgroundAxis(words.first(), horizontal)
+    if (words.size != 2 || words.first() == "center" || words.first() !in BACKGROUND_EDGES) return null
+    val edge = backgroundAxis(words.first(), horizontal) ?: return null
+    return positionLength(words.last(), farEdge = edge.value != 0f)
+}
+
+/** 图片恰好等宽或等高时，剩余空间为零也要保留固定的边缘偏移。 */
+private data class BackgroundOffset(val fraction: Float, val pixels: Float) : CssCalcExpression {
+    override val hasPercent: Boolean get() = true
+    override fun evaluate(font: Float, root: Float, percent: Float): Float = percent * fraction + pixels
+}
+
+private fun fromFarEdge(offset: CssLength): CssLength =
+    if (offset.unit == CssLengthUnit.Percent) CssLength(100f - offset.value, CssLengthUnit.Percent)
+    else positionOffset(100f, -offset.value)
+
+private fun positionOffset(percent: Float, pixels: Float): CssLength {
+    if (pixels == 0f) return CssLength(percent, CssLengthUnit.Percent)
+    if (percent == 0f) return CssLength(pixels)
+    val calculation = CssCalculation(BackgroundOffset(percent / 100f, pixels), GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
+    return CssLength(percent, CssLengthUnit.Percent, calculation)
+}
+
+private fun positionLength(token: String, farEdge: Boolean = false): CssLength? {
+    val length = backgroundLength(token) ?: return null
+    if (length.calculation == null) return if (farEdge) fromFarEdge(length) else length
+    // calc 在通用长度语义中将零基准视为未知，定位时按线性区间拆出像素常量。
+    val start = length.resolveOrNull(100f) ?: return null
+    val slope = (length.resolveOrNull(200f) ?: return null) - start
+    return if (farEdge) positionOffset(100f - slope, slope - start) else positionOffset(slope, start - slope)
+}
+
+private fun edgePosition(words: List<String>): CssBackgroundPosition? {
+    val split = if (words[1] in BACKGROUND_EDGES) 1 else 2
+    if (words[0] !in BACKGROUND_EDGES || words[split] !in BACKGROUND_EDGES) return null
+    val first = words.take(split).joinToString(" ")
+    val second = words.drop(split).joinToString(" ")
+    val yFirst = words[0] in setOf("top", "bottom") ||
+        (words[0] == "center" && words[split] in setOf("left", "right"))
+    val x = parseBackgroundPositionAxis(if (yFirst) second else first, true) ?: return null
+    val y = parseBackgroundPositionAxis(if (yFirst) first else second, false) ?: return null
+    return CssBackgroundPosition(x, y)
+}
 
 private fun parseBackgroundPositionWords(words: List<String>): CssBackgroundPosition? {
-    if (words.isEmpty() || words.size > 2) return null
+    if (words.isEmpty() || words.size > 4) return null
+    if (words.size >= 3) return edgePosition(words)
     if (words.size == 1) {
         val center = CssLength(50f, CssLengthUnit.Percent)
         return when (words[0]) {
@@ -783,7 +923,7 @@ private fun backgroundAxis(value: String, horizontal: Boolean): CssLength? = whe
     "top" -> if (!horizontal) CssLength(0f, CssLengthUnit.Percent) else null
     "bottom" -> if (!horizontal) CssLength(100f, CssLengthUnit.Percent) else null
     "center" -> CssLength(50f, CssLengthUnit.Percent)
-    else -> backgroundLength(value)
+    else -> positionLength(value)
 }
 
 private fun parseGradient(value: String): CssGradient? {
@@ -797,7 +937,7 @@ private fun parseGradient(value: String): CssGradient? {
         return CssConicGradient(colors.map(::CssGradientStop))
     }
     if (parts.size < 2) return null
-    // 多背景层暂不支持；任一层仍含 gradient( 时放弃整条声明。
+    // 已按顶层逗号分离背景，单个渐变的色标不能再嵌套渐变。
     if (parts.any { "gradient(" in it.lowercase() }) return null
     var prelude = ""
     val stops = mutableListOf<CssGradientStop>()

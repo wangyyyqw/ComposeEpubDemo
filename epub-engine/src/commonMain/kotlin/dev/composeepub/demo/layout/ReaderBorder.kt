@@ -38,6 +38,7 @@ internal data class ReaderBorder(
     val clipBottom: Float? = null,
     /** 浮动盒自身装饰的切片范围，不限制越出声明高度的子内容。 */
     val decorationClip: Rect? = null,
+    val bleed: dev.composeepub.demo.css.CssBleed = noBleed,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */

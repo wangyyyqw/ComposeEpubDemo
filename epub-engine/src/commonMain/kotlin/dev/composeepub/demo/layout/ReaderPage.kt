@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import dev.composeepub.demo.css.CssBleed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.AnnotatedString
@@ -48,18 +50,18 @@ class ReaderPage internal constructor(
     internal val backgrounds: List<ReaderBackground>,
     internal val textSlices: List<ReaderTextSlice>,
     internal val borders: List<ReaderBorder> = emptyList(),
-    /** 仅来自书籍真实 body 的非透明背景，用户主题或用户背景不设置此值。 */
+    /** 仅来自书籍真实 html 或 body 的非透明背景，用户主题或用户背景不设置此值。 */
     internal val authorPageBackground: Color? = null,
-    /** 仅来自书籍真实 body 的渐变背景。 */
+    /** 仅来自书籍真实 html 或 body 的渐变背景。 */
     internal val authorPageGradient: ReaderBackgroundGradient? = null,
-    /** 仅来自书籍真实 body 的背景图。 */
+    /** 仅来自书籍真实 html 或 body 的背景图。 */
     internal val authorPageBackgroundImage: ReaderBackgroundImage? = null,
     internal val rubies: List<ReaderRuby> = emptyList(),
     /** 表格格内正文；只参与定位和命中，绘制由已裁切的 textSlices 完成。 */
     val tableLines: List<ReaderLine> = emptyList(),
     /** 本页按元素分组的合成层；组按 [ReaderPaintGroup.order] 参与前景绘制。 */
     internal val paintGroups: List<ReaderPaintGroup> = emptyList(),
-    /** 真实 body 的组不透明度；仅作者整页背景使用，正文由 body 的 PageBand 组处理。 */
+    /** 真实 html 或 body 的组不透明度；仅作者整页背景使用，正文由 body 的 PageBand 组处理。 */
     internal val authorPageOpacity: Float = 1f,
     /** 多帧画廊以单个原子占位参与本页绘制；帧正文仍保留独立普通页载荷。 */
     internal val galleries: List<ReaderGallery> = emptyList(),
@@ -71,6 +73,17 @@ class ReaderPage internal constructor(
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
 ) {
+    private fun extendsTo(edge: (CssBleed) -> Boolean) =
+        backgrounds.any { edge(it.bleed) } || borders.any { edge(it.bleed) } ||
+            blockImageClips.values.any { edge(it.bleed) }
+
+    internal val hasBleed = extendsTo { it.any }
+    /** 封面和没有正文的横向出血单图为图片让出页脚。 */
+    val fullPageArtwork = images.any { it.fullPagePaint != null } ||
+        sourceText.isEmpty() && lines.isEmpty() && tableLines.isEmpty() &&
+        (images.singleOrNull()?.let { blockImageClips[it.paintOrder]?.bleed }?.let { it.left && it.right } == true ||
+            backgrounds.singleOrNull()?.let { it.image != null && it.bleed.left && it.bleed.right } == true)
+
     private var boxGeometry: List<ReaderInlineBox> = emptyList()
     val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
     private var tableFlow: List<ReaderTableFlowLine> = emptyList()
@@ -345,7 +358,10 @@ data class ReaderImage internal constructor(
 }
 
 /** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
-internal data class ReaderBlockImageClip(val leading: Float, val insetTop: Float, val insetBottom: Float)
+internal data class ReaderBlockImageClip(
+    val leading: Float, val insetTop: Float, val insetBottom: Float,
+    val bleed: CssBleed = noBleed, val paper: Rect = Rect.Zero,
+)
 
 internal data class ReaderFullPageImagePaint(
     val contain: Boolean,
@@ -365,6 +381,9 @@ internal data class ReaderBackground(
     /** 浮动盒自身装饰的切片范围，背景色另按自身绘制盒裁剪。 */
     val decorationClip: Rect? = null,
     val tableCell: Boolean = false,
+    val backgroundBox: ReaderBackgroundBox? = null,
+    val bleed: CssBleed = noBleed,
+    val tableRow: Boolean = false,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -410,7 +429,9 @@ fun DrawScope.drawReaderPage(
     paintAuthorBackground: Boolean = true,
     fullPageBounds: Rect? = null,
 ) {
-    clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+    val paper = fullPageBounds?.takeIf { page.hasBleed && paint != null }
+    val bounds = paper ?: page.contentBounds
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (paintAuthorBackground) {
             drawAuthorPageBackground(
                 page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
@@ -418,7 +439,7 @@ fun DrawScope.drawReaderPage(
         }
         // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
         val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
-        if (fullPageBounds != null && paint != null && page.canLayerWhiteInk(paint)) {
+        if (paper == null && fullPageBounds != null && paint != null && page.canLayerWhiteInk(paint)) {
             // 保留纸面原点到正文的设备坐标，图层只分配到视口右下角。
             val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
             val plainText = if (paint.underlines.isEmpty() && page.images.isEmpty()) page.sourceText else null
@@ -426,7 +447,7 @@ fun DrawScope.drawReaderPage(
                     drawReaderGroupContent(page, paint, null, imagesFirst = paint.underlines.isEmpty())
                 }) return@clipRect
         }
-        drawReaderGroupContent(page, paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
+        drawReaderGroupContent(page, if (paper != null) paint?.onPaper(paper) else paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
     }
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
@@ -478,45 +499,61 @@ private sealed class ReaderPaintStep {
 
 private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
     val content: DrawScope.() -> Unit = {
-        background.color?.let {
-            clipRect(background.rect.left, background.rect.top, background.rect.right, background.rect.bottom) {
-                val blend = background.mixBlendMode.toPaintBlendMode()
-                if (!drawReaderSolidRect(background.rect, it, blend)) {
-                    drawRect(it, background.rect.topLeft, background.rect.size, blendMode = blend)
+        val rowClip = background.decorationClip.takeIf { background.tableRow }
+        background.color?.let { fill ->
+            val blend = background.mixBlendMode.toPaintBlendMode()
+            if (rowClip != null) {
+                // 相邻表格行共用小数边界，硬边填充避免同一像素被两行分别混合。
+                drawContext.canvas.drawRect(rowClip, Paint().apply {
+                    isAntiAlias = false
+                    color = fill
+                    blendMode = blend
+                })
+            } else {
+                val area = background.backgroundBox?.clip(background.rect) ?: background.rect
+                if (!area.isEmpty) clipRect(area.left, area.top, area.right, area.bottom) {
+                    if (!drawReaderSolidRect(area, fill, blend)) drawRect(fill, area.topLeft, area.size, blendMode = blend)
                 }
             }
         }
-        background.image?.let { drawReaderBackgroundImage(it, background.rect) }
-        background.gradient?.let { drawReaderBackgroundGradient(it, background.rect) }
+        drawBackgroundLayers(background.rect, background.image, background.gradient, background.backgroundBox, rowClip)
     }
-    val clip = background.decorationClip
-    if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = content)
+    val clip = background.decorationClip.takeUnless { background.tableRow }
+    val outline = background.backgroundBox?.outline(background.rect)
+    val draw: DrawScope.() -> Unit = if (outline == null) content else ({ clipPath(outline, block = content) })
+    if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
 }
 
 // 行底色先铺。单元格按排版时的顺序逐格画底色和边框，相邻格可以覆盖前一格的抗锯齿外沿。
-private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?, inkBlend: BlendMode) {
+private fun DrawScope.drawReaderGroupDecorations(page: ReaderPage, groupId: Int?, inkBlend: BlendMode, paper: Rect?) {
+    fun DrawScope.paintBackground(item: ReaderBackground) = page.clipContent(this, paper, item.bleed) {
+        drawReaderBackground(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+    }
     val cells = ArrayDeque<ReaderBackground>()
     for (background in page.backgrounds) {
         if (background.paintGroupId != groupId) continue
-        if (background.tableCell) cells.addLast(background) else drawReaderBackground(background)
+        if (background.tableCell) cells.addLast(background) else paintBackground(background)
     }
     for (border in page.borders) {
         if (border.paintGroupId != groupId) continue
         if (border.tableCell) {
             while (cells.isNotEmpty() && cells.first().paintOrder <= border.paintOrder) {
-                drawReaderBackground(cells.removeFirst())
+                paintBackground(cells.removeFirst())
             }
         }
-        drawReaderBorder(border, inkBlend)
+        page.clipContent(this, paper, border.bleed) {
+            val item = if (paper == null || !border.bleed.any) border else border.copy(rect = border.rect.expandedTo(paper, border.bleed))
+            drawReaderBorder(item, inkBlend)
+        }
     }
-    for (background in cells) drawReaderBackground(background)
+    for (cell in cells) paintBackground(cell)
 }
 
 private fun DrawScope.drawReaderGroupContent(
     page: ReaderPage, paint: ReaderPagePaint?, groupId: Int?, inkBlend: BlendMode = BlendMode.SrcOver,
     imagesFirst: Boolean = false,
 ) {
-    drawReaderGroupDecorations(page, groupId, inkBlend)
+    drawReaderGroupDecorations(page, groupId, inkBlend, paint?.bleedBounds)
     val lines = page.lines + page.tableLines
     val groupIds = page.paintGroups.mapTo(mutableSetOf()) { it.id }
     val transformedGroups = page.paintGroups.asSequence()
@@ -556,21 +593,34 @@ private fun DrawScope.drawReaderGroupContent(
     // 白纸行内图与字形共用半精度图层，字形外沿覆盖相邻图片的部分采样点。
     if (imagesFirst) for (image in page.images) drawReaderImage(image, preview = false)
     for (step in steps) {
-        when (step) {
-            is ReaderPaintStep.Text -> drawReaderTextSlice(
-                step.slice, page, paint, inkBlend,
-                clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
-            )
-            is ReaderPaintStep.Line -> {
-                step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
-                drawReaderLineDecorations(step.line, paint, inkBlend, step.line.paintGroupId !in transformedGroups,
-                    page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
-            }
-            is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
-            is ReaderPaintStep.Image -> drawReaderImage(step.image, paint == null, page.blockImageClips[step.order])
-            is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
-            is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
+        val edges = when (step) {
+            is ReaderPaintStep.Group -> allEdges
+            is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.bleed
+            else -> null
         }
+        page.clipContent(this, paint?.bleedBounds, edges ?: noBleed) {
+            drawReaderStep(page, step, paint, inkBlend, transformedGroups)
+        }
+    }
+}
+
+private fun DrawScope.drawReaderStep(
+    page: ReaderPage, step: ReaderPaintStep, paint: ReaderPagePaint?, inkBlend: BlendMode, transformedGroups: Set<Int>,
+) {
+    when (step) {
+        is ReaderPaintStep.Text -> drawReaderTextSlice(
+            step.slice, page, paint, inkBlend,
+            clipToSlice = step.slice.paintGroupId == null || step.slice.paintGroupId !in transformedGroups,
+        )
+        is ReaderPaintStep.Line -> {
+            step.line.listMarker?.let { drawReaderListMarker(step.line, it, paint?.palette, page.authorPageBackground != null) }
+            drawReaderLineDecorations(step.line, paint, inkBlend, step.line.paintGroupId !in transformedGroups,
+                page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
+        }
+        is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
+        is ReaderPaintStep.Image -> drawReaderImage(step.image, paint == null, page.blockImageClips[step.order])
+        is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
+        is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step.group, paint)
     }
 }
 
@@ -668,7 +718,7 @@ private fun DrawScope.drawReaderLineDecorations(
 
 private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
     if (group.opacity <= 0f) return
-    val bounds = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+    val bounds = paint?.bleedBounds ?: page.contentBounds
     if (group.opacity >= 1f) {
         drawReaderTransformedGroup(page, group, paint)
         return
@@ -815,8 +865,7 @@ private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPa
             val pageRect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
             paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
             page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
-            page.authorPageBackgroundImage?.let { drawReaderBackgroundImage(it, pageRect) }
-            page.authorPageGradient?.let { drawReaderBackgroundGradient(it, pageRect) }
+            drawBackgroundLayers(pageRect, page.authorPageBackgroundImage, page.authorPageGradient)
         }
     }
 }
@@ -905,6 +954,7 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip
         }) { drawImage(bitmap, filterQuality = quality) }
     }
     if (clip == null || preview) return tile(FilterQuality.Low)
+    if (clip.bleed.any) return tile(FilterQuality.Medium)
     // 普通块图按无重复背景绘制，分片、背景层和内容盒的边缘覆盖分别参与合成。
     val bottom = rect.bottom + clip.insetBottom
     clipRect(top = rect.top - clip.leading, bottom = bottom) {

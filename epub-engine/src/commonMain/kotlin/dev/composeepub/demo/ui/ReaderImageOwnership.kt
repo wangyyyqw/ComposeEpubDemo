@@ -198,9 +198,9 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
 internal fun readerPageBitmaps(pages: List<ReaderPage>): Set<ReaderBitmapIdentity> = buildSet {
     fun visit(page: ReaderPage) {
         page.images.forEach { it.bitmap?.let { image -> add(ReaderBitmapIdentity(image)) } }
-        page.backgrounds.forEach { it.image?.bitmap?.let { image -> add(ReaderBitmapIdentity(image)) } }
+        page.backgrounds.forEach { it.image?.forEachBitmap { image -> add(ReaderBitmapIdentity(image)) } }
         page.borders.forEach { it.borderImage?.bitmap?.let { image -> add(ReaderBitmapIdentity(image)) } }
-        page.authorPageBackgroundImage?.bitmap?.let { add(ReaderBitmapIdentity(it)) }
+        page.authorPageBackgroundImage?.forEachBitmap { add(ReaderBitmapIdentity(it)) }
         page.galleries.forEach { gallery -> gallery.frames.forEach { frame -> frame.pages.forEach(::visit) } }
     }
     pages.forEach(::visit)

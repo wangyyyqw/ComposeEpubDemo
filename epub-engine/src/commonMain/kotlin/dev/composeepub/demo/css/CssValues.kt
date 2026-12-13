@@ -6,7 +6,7 @@ import kotlin.math.PI
 internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
     Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
-    BackgroundPositionX, BackgroundPositionY, FontSize(true), FontWeight(true), FontStyle(true),
+    BackgroundPositionX, BackgroundPositionY, BackgroundOrigin, BackgroundClip, DuokanBleed, FontSize(true), FontWeight(true), FontStyle(true),
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
@@ -27,6 +27,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd,
     Width, Height, InlineSize, BlockSize,
     MinWidth, MaxWidth, MinHeight, MaxHeight, MinInlineSize, MaxInlineSize, MinBlockSize, MaxBlockSize, BoxSizing,
+    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
     BorderBlockStartWidth, BorderBlockEndWidth, BorderInlineStartWidth, BorderInlineEndWidth,
     BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle,
@@ -1430,7 +1431,26 @@ data class CssConicGradient(
 /** `background-image` 的图片层；url 与渐变互斥，同一层最多一个。 */
 data class CssBackgroundImage(val url: String? = null, val gradient: CssGradient? = null)
 
-enum class CssBackgroundRepeat { Repeat, RepeatX, RepeatY, NoRepeat }
+enum class CssBackgroundRepeatMode { Repeat, NoRepeat, Space, Round }
+
+enum class CssBackgroundRepeat(val x: CssBackgroundRepeatMode, val y: CssBackgroundRepeatMode) {
+    Repeat(CssBackgroundRepeatMode.Repeat, CssBackgroundRepeatMode.Repeat),
+    RepeatX(CssBackgroundRepeatMode.Repeat, CssBackgroundRepeatMode.NoRepeat),
+    RepeatY(CssBackgroundRepeatMode.NoRepeat, CssBackgroundRepeatMode.Repeat),
+    NoRepeat(CssBackgroundRepeatMode.NoRepeat, CssBackgroundRepeatMode.NoRepeat),
+    Round(CssBackgroundRepeatMode.Round, CssBackgroundRepeatMode.Round),
+    Space(CssBackgroundRepeatMode.Space, CssBackgroundRepeatMode.Space),
+    RoundSpace(CssBackgroundRepeatMode.Round, CssBackgroundRepeatMode.Space),
+    SpaceRound(CssBackgroundRepeatMode.Space, CssBackgroundRepeatMode.Round),
+    RoundRepeat(CssBackgroundRepeatMode.Round, CssBackgroundRepeatMode.Repeat),
+    RepeatRound(CssBackgroundRepeatMode.Repeat, CssBackgroundRepeatMode.Round),
+    RoundNoRepeat(CssBackgroundRepeatMode.Round, CssBackgroundRepeatMode.NoRepeat),
+    NoRepeatRound(CssBackgroundRepeatMode.NoRepeat, CssBackgroundRepeatMode.Round),
+    SpaceRepeat(CssBackgroundRepeatMode.Space, CssBackgroundRepeatMode.Repeat),
+    RepeatSpace(CssBackgroundRepeatMode.Repeat, CssBackgroundRepeatMode.Space),
+    SpaceNoRepeat(CssBackgroundRepeatMode.Space, CssBackgroundRepeatMode.NoRepeat),
+    NoRepeatSpace(CssBackgroundRepeatMode.NoRepeat, CssBackgroundRepeatMode.Space),
+}
 
 sealed interface CssBackgroundSize {
     data object Auto : CssBackgroundSize
@@ -1439,5 +1459,56 @@ sealed interface CssBackgroundSize {
     data class Explicit(val width: CssLength?, val height: CssLength?) : CssBackgroundSize
 }
 
-/** 背景定位；百分比相对「盒子减图片」的剩余空间，像素为左上偏移。 */
-data class CssBackgroundPosition(val x: CssLength = CssLength(0f), val y: CssLength = CssLength(0f))
+enum class CssBackgroundOrigin { BorderBox, PaddingBox, ContentBox }
+
+enum class CssBackgroundClip { BorderBox, PaddingBox, ContentBox, Text }
+
+data class CssBleed(
+    val left: Boolean = false,
+    val right: Boolean = false,
+    val top: Boolean = false,
+    val bottom: Boolean = false,
+) {
+    val any: Boolean get() = left || right || top || bottom
+}
+
+data class CssBackgroundLayer(
+    val url: String? = null,
+    val gradient: CssGradient? = null,
+    val repeat: CssBackgroundRepeat = CssBackgroundRepeat.Repeat,
+    val size: CssBackgroundSize = CssBackgroundSize.Auto,
+    val position: CssBackgroundPosition = CssBackgroundPosition(),
+    val origin: CssBackgroundOrigin = CssBackgroundOrigin.PaddingBox,
+    val clip: CssBackgroundClip = CssBackgroundClip.BorderBox,
+)
+
+/** 保留旧版 CssStyle 构造及复制签名，以不可变定位对象携带绘制区域和后续图层。 */
+internal data class CssBackgroundArea(
+    val origin: CssBackgroundOrigin = CssBackgroundOrigin.PaddingBox,
+    val clip: CssBackgroundClip = CssBackgroundClip.BorderBox,
+    val bleed: CssBleed? = null,
+    val following: List<CssBackgroundLayer> = emptyList(),
+    val borderRadiusClip: CssClipPath? = null,
+)
+
+internal val defaultBackgroundArea = CssBackgroundArea()
+internal val defaultBleed = CssBleed()
+
+/** 背景定位的百分比以定位区域减去图像尺寸后的余量为基准。 */
+class CssBackgroundPosition internal constructor(
+    val x: CssLength,
+    val y: CssLength,
+    internal val area: CssBackgroundArea,
+) {
+    constructor(x: CssLength = CssLength(0f), y: CssLength = CssLength(0f)) : this(x, y, defaultBackgroundArea)
+    constructor() : this(CssLength(0f), CssLength(0f))
+
+    operator fun component1(): CssLength = x
+    operator fun component2(): CssLength = y
+    fun copy(x: CssLength = this.x, y: CssLength = this.y): CssBackgroundPosition = CssBackgroundPosition(x, y, area)
+
+    override fun equals(other: Any?): Boolean = other is CssBackgroundPosition &&
+        x == other.x && y == other.y && area == other.area
+    override fun hashCode(): Int = (31 * x.hashCode() + y.hashCode()) * 31 + area.hashCode()
+    override fun toString(): String = "CssBackgroundPosition(x=$x, y=$y)"
+}

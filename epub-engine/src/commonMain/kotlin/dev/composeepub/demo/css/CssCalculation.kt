@@ -61,9 +61,12 @@ internal fun parseCssCalculation(source: String, checkCancellation: () -> Unit =
 private val CALC_NUMBER = Regex("([0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(px|pt|pc|in|cm|mm|em|rem|ex|%)?")
 private val CONTEXT_LENGTH_NUMBER = Regex("-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
 
-/** 相对长度按调用者上下文求解；calc 百分比基准为零。 */
-internal fun resolveCssLengthTokens(source: String, font: Float, rootFont: Float, checkCancellation: () -> Unit): String = buildString {
+/** 背景的百分比在实际绘制框确定后求值；其余调用沿用零基准。 */
+internal fun resolveCssLengthTokens(
+    source: String, font: Float, rootFont: Float, checkCancellation: () -> Unit, deferPercentage: Boolean,
+): String = buildString {
     val cursor = CssCursor(source, checkCancellation)
+    val preserveCalc = deferPercentage && '%' in source
     while (cursor.next != null) {
         checkCancellation()
         val start = cursor.position
@@ -83,7 +86,7 @@ internal fun resolveCssLengthTokens(source: String, font: Float, rootFont: Float
         if (identifier != null) {
             when {
                 identifier.equals("url", true) && cursor.next == '(' -> cursor.group('(', ')')
-                identifier.equals("calc", true) && cursor.next == '(' -> {
+                !preserveCalc && identifier.equals("calc", true) && cursor.next == '(' -> {
                     val inner = cursor.group('(', ')')
                     val result = inner?.let { parseCssCalculation("calc(${it.lowercase()})", checkCancellation) }
                         ?.evaluate(font, rootFont, 0f)

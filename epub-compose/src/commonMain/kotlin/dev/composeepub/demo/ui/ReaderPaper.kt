@@ -123,7 +123,12 @@ internal fun ReaderPaper(
         contentInsets.getLeft(density, LocalLayoutDirection.current).toFloat(),
         contentInsets.getTop(density).toFloat(),
     )
-    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences)
+    val window = Rect(
+        -safeOrigin.x, -safeOrigin.y,
+        safeSize.width + contentInsets.getRight(density, LocalLayoutDirection.current).toFloat(),
+        safeSize.height + contentInsets.getBottom(density).toFloat(),
+    )
+    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences, window)
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
@@ -162,6 +167,7 @@ private fun rememberPaperGeometry(
     turn: PageTurn,
     safeSize: IntSize,
     preferences: ReaderPreferences,
+    window: Rect,
 ): ReaderPaperGeometry {
     val density = LocalDensity.current
     val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
@@ -170,9 +176,12 @@ private fun rememberPaperGeometry(
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
         preferences.readerStyle()
     }
-    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density) {
+    val paper = window.translate(-geometry.contentOrigin).let {
+        Rect(it.topLeft / density.density, it.bottomRight / density.density)
+    }
+    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density, paper) {
         turn.reset()
-        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density)
+        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density, paper)
     }
     return geometry
 }
@@ -201,7 +210,8 @@ internal fun BoxScope.ReaderCornerOverlay(
     margins: ReaderContentMargins,
     showDeviceStatus: Boolean,
 ) {
-    if (cornerInfo.hasHeader) {
+    val page = reader.currentPage
+    if (cornerInfo.hasHeader && reader.currentPageIndex != 0) {
         ReaderCornerRow(
             reader.paperCornerValue(cornerInfo.topLeft),
             reader.paperCornerValue(cornerInfo.topRight),
@@ -211,7 +221,7 @@ internal fun BoxScope.ReaderCornerOverlay(
                 .padding(top = margins.top.dp).height(ReaderHeaderHeightCssPx.dp),
         )
     }
-    if (cornerInfo.hasFooter || showDeviceStatus) {
+    if ((cornerInfo.hasFooter || showDeviceStatus) && page?.fullPageArtwork != true) {
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(start = margins.left.dp, end = margins.right.dp)
                 .padding(bottom = margins.bottom.dp).height(ReaderFooterHeightCssPx.dp),
