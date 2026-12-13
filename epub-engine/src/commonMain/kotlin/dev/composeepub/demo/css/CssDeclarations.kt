@@ -100,12 +100,8 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
         property.name.replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase()
 } + mapOf(
     "float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
-    "page-break-inside" to BreakInside, "duokan-text-indent" to TextIndent,
-    "border-image-source" to BorderImage, "-webkit-filter" to Filter,
-    "-webkit-backdrop-filter" to WebkitBackdropFilter,
-    "-webkit-line-break" to LineBreak, "duokan-line-break" to LineBreak,
-    "-duokan-bleed" to DuokanBleed, "-webkit-background-clip" to BackgroundClip,
-    "-epub-hyphens" to Hyphens, "-webkit-hyphens" to Hyphens,
+    "page-break-inside" to BreakInside, "border-image-source" to BorderImage,
+    "-webkit-backdrop-filter" to WebkitBackdropFilter, "-duokan-bleed" to DuokanBleed,
     "font-variant" to FontVariantCaps,
 )
 
@@ -160,9 +156,12 @@ internal fun CssDeclaration.resolveLengthContext(font: Float, rootFont: Float, c
 }
 
 private fun expandPlainDeclaration(
-    name: String, value: String, important: Boolean, basePath: String? = null,
+    rawName: String, rawValue: String, important: Boolean, basePath: String? = null,
     resourcePaths: EpubResourcePaths? = null,
 ): List<CssDeclaration> {
+    // 字面值、变量替换和相对长度重算都在此处映射，保持原始声明次序和重要性。
+    val name = CSS_PROPERTY_ALIASES[rawName] ?: rawName
+    val value = aliasValue(rawName, name, rawValue)
     val lower = value.lowercase()
     val keyword = GLOBAL_KEYWORDS[lower]
     val longhand = PROPERTIES[name]

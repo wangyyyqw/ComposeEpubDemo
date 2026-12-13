@@ -1,0 +1,86 @@
+package dev.composeepub.demo.css
+
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubStyleSheet
+import dev.composeepub.demo.epub.EpubText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class CssAliasParityTest {
+    @Test
+    fun 多看正文间距与对齐按标准盒模型解析() {
+        val style = paragraph("""
+            -duokan-text-indent:2em; duokan-paragraph-align:center; -duokan-margin-before:12px;
+            duokan-margin-after:6px; duokan-padding-before:3px; -duokan-padding-after:4px;
+            duokan-break-inside:avoid; duokan-line-height:1.5; duokan-letter-spacing:1px;
+            -duokan-font-weight:bold; vertical-align:duokan-middle-line
+        """)
+        assertEquals(32f, style.textIndent)
+        assertEquals(CssTextAlign.Center, style.textAlign)
+        assertEquals(12f, style.margin.top.value)
+        assertEquals(6f, style.margin.bottom.value)
+        assertEquals(3f, style.padding.top.value)
+        assertEquals(4f, style.padding.bottom.value)
+        assertTrue(style.breakInsideAvoid)
+        assertEquals(24f, style.lineHeight)
+        assertEquals(1f, style.letterSpacing)
+        assertEquals(700, style.fontWeight)
+        assertEquals(CssVerticalAlign.Middle, style.verticalAlign)
+    }
+
+    @Test
+    fun 同槽级联保留重要性与声明顺序() {
+        assertEquals(CssTextAlign.Right, paragraph("duokan-paragraph-align:center; text-align:right").textAlign)
+        assertEquals(CssTextAlign.Center, paragraph("text-align:right; -DUOKAN-PARAGRAPH-ALIGN:center").textAlign)
+        assertEquals(CssTextAlign.Left, paragraph("duokan-text-align:left!important; text-align:right").textAlign)
+        assertEquals(8f, paragraph("margin:8px!important;duokan-margin-before:1px").margin.top.value)
+        assertEquals(5f, paragraph("direction:rtl; -webkit-padding-start:5px").padding.right.value)
+        assertEquals(7f, paragraph("webkit-margin-end:7px").margin.right.value)
+    }
+
+    @Test
+    fun 多看填色取首色且兼容变量和标准颜色覆盖() {
+        assertEquals(0xffffd700u, paragraph("-duokan-text-fill:linear-gradient(#ffd700, #b0904d)").color)
+        assertEquals(0xff010203u, paragraph("duokan-text-fill:linear-gradient(30deg, rgb(1,2,3), #fff)").color)
+        val css = "--Color:#024;duokan-text-fill:linear-gradient(var(--Color), #eed)!important; color:red"
+        assertEquals(0xff002244u, paragraph(css).color)
+        assertEquals(0xff112233u, paragraph("duokan-text-color:#000; color:#123").color)
+    }
+
+    @Test
+    fun 旧方向与字向分别参与级联且保留标准属性语义() {
+        for ((value, expected) in listOf("rl" to CssWritingMode.VerticalRl,
+            "lr" to CssWritingMode.VerticalLr, "tb" to CssWritingMode.HorizontalTb)) {
+            val style = paragraph("-duokan-block-progression:$value; duokan-text-orientation:upright")
+            assertEquals(expected, style.writingMode)
+            assertEquals(CssTextOrientation.Upright, style.textOrientation)
+        }
+        assertEquals(CssWritingMode.HorizontalTb, paragraph("writing-mode:lr").writingMode)
+        assertEquals(CssWritingMode.VerticalRl, paragraph("writing-mode:tb").writingMode)
+        assertEquals(CssWritingMode.VerticalLr, paragraph("--Mode:lr;-epub-writing-mode:var(--Mode)").writingMode)
+        assertEquals(CssWritingMode.VerticalRl, paragraph("webkit-writing-mode:vertical").writingMode)
+        val vertical = paragraph("-epub-writing-mode:vertical-rl;-webkit-text-combine:all;-epub-text-orientation:sideways")
+        assertEquals(CssWritingMode.VerticalRl, vertical.writingMode)
+        assertEquals(CssTextCombineUpright.All, vertical.textCombineUpright)
+        assertEquals(CssTextOrientation.Sideways, vertical.textOrientation)
+    }
+
+    @Test
+    fun 多看与旧前缀的着重号及变换使用标准解析器() {
+        val standard = parseCssDeclarations("text-emphasis:open circle #135;text-emphasis-position:under")
+        for (prefix in listOf("-duokan-", "epub-", "-webkit-")) {
+            assertEquals(standard, parseCssDeclarations("${prefix}text-emphasis:open circle #135;${prefix}text-emphasis-position:under"))
+        }
+        val transform = "transform:translateX(10px);transform-origin:50% 20%;filter:grayscale(1)"
+        assertEquals(parseCssDeclarations(transform), parseCssDeclarations("-webkit-" + transform.replace(";", ";-webkit-")))
+    }
+
+    private fun paragraph(declarations: String): CssStyle {
+        val paragraph = EpubElement("p", emptyMap(), listOf(EpubText("正文")))
+        val root = EpubElement("body", emptyMap(), listOf(paragraph))
+        val chapter = EpubChapter(0, "c.xhtml", root, listOf(EpubStyleSheet("c.css", "p { $declarations }")))
+        return (styleChapter(chapter, baseFontSize = 16f).children.single() as StyledElement).style
+    }
+}

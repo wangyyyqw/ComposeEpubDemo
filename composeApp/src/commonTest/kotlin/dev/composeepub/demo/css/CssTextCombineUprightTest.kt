@@ -18,6 +18,7 @@ class CssTextCombineUprightTest {
             val element = styledCombineChild(parent = "writing-mode:vertical-rl;text-orientation:upright",
                 child = "TEXT-COMBINE-UPRIGHT:$value")
             assertEquals(expected, element.style.textCombineUpright, value)
+            assertEquals(expected, styledCombineChild(child = "-webkit-text-combine:$value").style.textCombineUpright)
             assertEquals(CssWritingMode.VerticalRl, element.style.writingMode)
             assertEquals(CssTextOrientation.Upright, element.style.textOrientation)
         }
@@ -49,7 +50,7 @@ class CssTextCombineUprightTest {
             assertEquals(CssTextCombineUpright.Digits, styledCombineChild(parent = "text-combine-upright:digits",
                 child = "text-combine-upright:$value").style.textCombineUpright, value)
         }
-        assertEquals(CssTextCombineUpright.None, styledCombineChild(child = "-webkit-text-combine:all").style.textCombineUpright)
+        assertEquals(CssTextCombineUpright.None, styledCombineChild(child = "-webkit-text-combine:all none").style.textCombineUpright)
     }
 
     @Test
