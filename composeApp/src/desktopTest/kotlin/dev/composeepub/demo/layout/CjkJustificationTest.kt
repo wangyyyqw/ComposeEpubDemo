@@ -10,6 +10,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +43,20 @@ class CjkJustificationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val prose = "清晨的雾还没有散，石阶从村口一直铺到半山，像一条被谁轻轻放下的灰带子。"
     private val diagnosticsRequested = System.getenv("COMPOSE_EPUB_CJK_DIAGNOSTICS") == "1"
+
+    @Test
+    fun 正文行框与逐字合并一致且复杂输入保留视觉边界() {
+        for (sample in listOf(prose, "甲乙丙丁“示例”123，测试。", "甲乙á👋🏽丙丁", "甲乙العربية丙丁")) {
+            for (spacing in listOf(0, 2, -2)) {
+                val style = TextStyle(fontSize = 20.sp, letterSpacing = spacing.sp)
+                val result = measurer.measure(AnnotatedString(sample), style, softWrap = false)
+                val boxes = sample.indices.map(result::getBoundingBox).filter { it.width > 0f }
+                val bounds = result.lineRect(0, 9f)
+                assertEquals(9f + boxes.minOf { it.left }, bounds.left, .001f)
+                assertEquals(9f + boxes.maxOf { it.right }, bounds.right, .001f)
+            }
+        }
+    }
 
     @Test
     fun `ASCII词尾跨度使用真实TLR核对词内宽度`() {

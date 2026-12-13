@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
@@ -80,13 +81,13 @@ internal class CjkJustification(
             offset !in locked && left.isProseHan() && text.text.justifyCodePointAt(next).isProseHan()
         }
         if (gaps.size < 8 || slack / gaps.size > css.fontSize * .1f) return measured
-        val singleInput = input.copyForJustification(emptyList())
+        val singleInput = input.copyForJustification(text, emptyList())
         val natural = measureLine(text, singleInput)
         val naturalWidth = natural.justifyBounds(checkCancellation).width
         val layout = stretch(text, singleInput, naturalWidth, slack, gaps, CssTextJustify.Auto)
         val bounds = layout.justifyBounds(checkCancellation)
         val origin = Offset(measured.offsetX - bounds.left, line.baseline - layout.firstBaseline)
-        return measured.copy(line = line.withLayout(layout, origin, checkCancellation).copy(
+        return measured.copy(line = line.withLayout(layout, origin, bounds, checkCancellation).copy(
             spacing = (line.spacing ?: LineSpacing.empty).withJustifyGaps(gaps),
         ))
     }
@@ -101,7 +102,7 @@ internal class CjkJustification(
         val text = line.originalDisplayText ?: input.text.subSequence(line.layoutStart, line.layoutEnd)
         val placeholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
             .map { AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart) }
-        val singleInput = input.copyForJustification(placeholders)
+        val singleInput = input.copyForJustification(text, placeholders)
         val natural = measureLine(text, singleInput, css.textJustify)
         val naturalWidth = natural.justifyBounds(checkCancellation).width
         val indent = if (measured.flowStart == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
@@ -133,7 +134,7 @@ internal class CjkJustification(
         }
         val origin = Offset(indent + slack * fraction - bounds.left, line.baseline - layout.firstBaseline)
         // 冻结显式 justify 拉正文，但尾字形仍画在自然 line.width 的末端。
-        val final = line.withLayout(layout, origin, checkCancellation).copy(
+        val final = line.withLayout(layout, origin, bounds, checkCancellation).copy(
             hyphenTail = line.hyphenTail?.copy(offsetX = naturalWidth),
             // 合法间隙独立于实际拉伸量；自然满行及无标点计划的行也保留同一决定。
             spacing = (line.spacing ?: LineSpacing.empty).withJustifyGaps(gaps),
@@ -223,15 +224,16 @@ internal class CjkJustification(
 private fun Int.isProseHan(): Boolean = this in 0x3400..0x4dbf || this in 0x4e00..0x9fff ||
     this in 0xf900..0xfaff || this in 0x20000..0x2fa1f
 
-private fun TextLayoutInput.copyForJustification(placeholders: List<AnnotatedString.Range<androidx.compose.ui.text.Placeholder>>) =
+private fun TextLayoutInput.copyForJustification(text: AnnotatedString, placeholders: List<AnnotatedString.Range<androidx.compose.ui.text.Placeholder>>) =
     TextLayoutInput(text, style, placeholders, maxLines, softWrap, overflow, density, layoutDirection, fontFamilyResolver, constraints)
 
 private fun TextLayoutResult.justifyBounds(checkCancellation: () -> Unit) =
     lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
 
-internal fun ReaderLine.withLayout(layout: TextLayoutResult, origin: Offset, checkCancellation: () -> Unit): ReaderLine {
+internal fun ReaderLine.withLayout(
+    layout: TextLayoutResult, origin: Offset, bounds: Rect, checkCancellation: () -> Unit,
+): ReaderLine {
     val start = layoutStart
-    val bounds = layout.justifyBounds(checkCancellation)
     return copy(
         rect = rect.copy(left = bounds.left + origin.x,
             right = bounds.right + origin.x + (hyphenTail?.advance ?: 0f)),

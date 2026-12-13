@@ -7,6 +7,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -910,7 +911,7 @@ internal class ParagraphLayout(
         val bounds = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
         val delta = line.rect.width - (line.hyphenTail?.advance ?: 0f) - bounds.width
         val origin = Offset(line.rect.left + delta * alignmentFraction - bounds.left, line.baseline - layout.firstBaseline)
-        val corrected = line.withLayout(layout, origin, checkCancellation).copy(
+        val corrected = line.withLayout(layout, origin, bounds, checkCancellation).copy(
             originalDisplayText = line.originalDisplayText?.let { adjusted },
             originalDisplayStart = if (line.originalDisplayText == null) line.originalDisplayStart else start,
             hyphenTail = line.hyphenTail?.copy(offsetX = bounds.width),
@@ -951,7 +952,7 @@ internal class ParagraphLayout(
         val layout = justification.measureLine(spaced, line.textLayout.layoutInput)
         val bounds = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
         val origin = Offset(line.rect.left - bounds.left, line.baseline - layout.firstBaseline)
-        val final = line.withLayout(layout, origin, checkCancellation).copy(
+        val final = line.withLayout(layout, origin, bounds, checkCancellation).copy(
             originalDisplayText = spaced,
             layoutEnd = text.length,
             sourceRuns = paragraph.sourceRuns.mapNotNull { it.intersectLayout(start, end, start) },
@@ -1381,6 +1382,16 @@ internal fun TextLayoutResult.lineRect(
         checkCancellation()
         end--
     }
+    val top = getLineTop(index)
+    val bottom = getLineBottom(index).coerceAtLeast(top + 1f)
+    // 普通横排汉字的字符框沿行单调前进。保留平台给出的缩进和实际字距，避免逐字重复塑形。
+    if (end - start >= 4 && layoutInput.hasSimpleAdvances(start, end, checkCancellation)) {
+        val first = getBoundingBox(start)
+        val last = getBoundingBox(end - 1)
+        if (first.width > 0f && last.width > 0f && first.right <= last.left) {
+            return Rect(x + first.left, top, x + last.right, bottom)
+        }
+    }
     var left = Float.POSITIVE_INFINITY
     var right = Float.NEGATIVE_INFINITY
     val placeholders = if (usePlaceholders) layoutInput.placeholders else emptyList()
@@ -1400,9 +1411,23 @@ internal fun TextLayoutResult.lineRect(
         left = getHorizontalPosition(start, usePrimaryDirection = true)
         right = left
     }
-    val top = getLineTop(index)
-    val bottom = getLineBottom(index).coerceAtLeast(top + 1f)
     return Rect(x + left, top, x + right, bottom)
+}
+
+private fun TextLayoutInput.hasSimpleAdvances(start: Int, end: Int, checkCancellation: () -> Unit): Boolean {
+    if (layoutDirection != LayoutDirection.Ltr || placeholders.isNotEmpty() ||
+        style.textDirection == TextDirection.Rtl || style.letterSpacing.value < 0f || style.textGeometricTransform != null
+    ) return false
+    for (i in start until end) {
+        checkCancellation()
+        when (text[i]) {
+            in '一'..'鿿', in '㐀'..'䶿', in '0'..'9', '，', '。', '、', '：', '；', '！', '？', '“', '”', '《', '》', '（', '）' -> Unit
+            else -> return false
+        }
+    }
+    return text.spanStyles.none {
+        it.start < end && it.end > start && (it.item.letterSpacing.value < 0f || it.item.textGeometricTransform != null)
+    }
 }
 
 private fun InlineImage.placeholder(vertical: Boolean) = AnnotatedString.Range(
