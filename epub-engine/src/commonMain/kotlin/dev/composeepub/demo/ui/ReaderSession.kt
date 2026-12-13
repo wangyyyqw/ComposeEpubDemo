@@ -838,6 +838,7 @@ class ReaderSession internal constructor(
     ): ReaderPage {
         check(isActive) { "阅读会话已关闭" }
         require(width > 0 && height > 0) { "正文区域必须为正尺寸" }
+        if (navigationState is ReaderNavigationState.Failed) cancelNavigation()
         setEpubContentSize(IntSize(width, height), textMeasurer, style, devicePixelRatio)
         return awaitPage()
     }
@@ -857,6 +858,8 @@ class ReaderSession internal constructor(
 
     /** 自建界面无动画翻页。按顺序调用，抵达书首或书尾返回 false。 */
     suspend fun turnPage(forward: Boolean): Boolean {
+        // 跳转错误只属于上一次请求。新翻页仍从已经提交的原页开始，不打断加载中的导航。
+        if (isActive && currentPage != null && navigationState is ReaderNavigationState.Failed) cancelNavigation()
         val origin = awaitPage()
         val version = navigationVersion
         val direction = if (forward) 1 else -1
