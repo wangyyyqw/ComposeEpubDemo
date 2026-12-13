@@ -26,6 +26,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubChapter
@@ -355,8 +356,8 @@ private class ChapterFlow(
             else -> null
         }
         val activeBox = if (table != null) {
-            BlockBox(node, parent, image, node === backgroundRoot,
-                table.width + style.padding.left.resolve(parent.width) + style.padding.right.resolve(parent.width), promoted)
+            // 表格和弹性布局的测量结果已是内容宽，内边距由 BlockBox 统一计入。
+            BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted)
         } else {
             box
         }
@@ -369,7 +370,7 @@ private class ChapterFlow(
             images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY,
             Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
-            style.padding, style.margin,
+            style.padding, activeBox.margin,
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(),
@@ -993,18 +994,19 @@ private class BlockBox(
     private val containingWidth = parent.width
     private val containingHeight = parent.height
     private val replaced = image != null
-    private val marginLeft = style.margin.left.resolve(parent.width)
     private val paddingLeft = style.padding.left.resolve(parent.width)
     private val paddingRight = style.padding.right.resolve(parent.width)
     private val contentWidth = forcedContentWidth ?: image?.size?.width ?: style.resolveBoxWidth(parent.width)
+    val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
+    val margin = style.resolveBlockMargins(parent.width, borderWidth, replaced)
+    private val marginLeft = margin.left.resolve(parent.width)
     private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
 
     val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth
     val insetBottom = style.padding.bottom.resolve(parent.width) + style.border.bottom.effectiveWidth
     // 纯图提升成块后，默认行内图片仍沿父内容盒执行作者对齐，边框与图片共用原点。
     private val imageOffset = if (image != null && style.display in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)) {
-        val slack = (parent.width - contentWidth - paddingLeft - paddingRight - style.border.horizontal -
-            marginLeft - style.margin.right.resolve(parent.width)).coerceAtLeast(0f)
+        val slack = (parent.width - borderWidth - marginLeft - margin.right.resolve(parent.width)).coerceAtLeast(0f)
         when (style.textAlign) {
             CssTextAlign.Center -> slack / 2f
             CssTextAlign.Right -> slack
@@ -1014,7 +1016,6 @@ private class BlockBox(
         }
     } else 0f
     val borderLeft = parent.left + marginLeft + imageOffset
-    val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val content = FlowBox(
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
         parent.trimTextEdges && style.listTextEdgeStyle().allowsTextEdgeTrim(ignoreBackground = pageBackground) &&

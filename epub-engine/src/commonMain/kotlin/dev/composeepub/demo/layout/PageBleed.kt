@@ -23,14 +23,16 @@ internal fun StyledElement.coverSurface(): StyledElement? {
     val child = body.children.filterIsInstance<StyledElement>().singleOrNull() ?: return null
     val style = child.style
     if (child.isImage() || style.height == null || style.backgroundImageUrl == null ||
-        style.backgroundSize != CssBackgroundSize.Cover || style.margin != CssInsets() ||
+        style.backgroundSize != CssBackgroundSize.Cover ||
         style.position in setOf(CssPosition.Fixed, CssPosition.Absolute) || style.float != CssFloat.None ||
         style.hasBorderRadius || style.transforms.isNotEmpty() || style.clipPath != null) return null
     return child
 }
 
 internal fun PageBand.decorationBleed(rect: Rect, width: Int, height: Int, whole: Boolean): CssBleed {
-    if (cover && whole && abs(rect.width - width) < .01f && abs(rect.height - height) < .01f) return allEdges
+    if (cover && whole && margin == CssInsets() &&
+        abs(rect.width - width) < .01f && abs(rect.height - height) < .01f
+    ) return allEdges
     return bleed
 }
 

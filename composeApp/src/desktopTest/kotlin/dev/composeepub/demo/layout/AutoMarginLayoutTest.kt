@@ -1,0 +1,155 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
+import dev.composeepub.demo.position.progressBookEntries
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class AutoMarginLayoutTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+    private val image = ImageBitmap(120, 160)
+
+    @Test
+    fun `咸的玩笑单图按正文宽度居中且点击范围与绘制一致`() {
+        val css = ".custom-image{width:80%;height:auto;display:block;margin:2em auto}"
+        for (width in listOf(240, 360)) {
+            val (page, index) = layout("<img class='custom-image' src='pic.jpg'/>", css, width)
+            val rect = page.images.single().contentRect
+            assertEquals(width * .1f, rect.left, .01f)
+            assertEquals(rect.left, width - rect.right, .01f)
+            assertEquals(rect.width * 4 / 3, rect.height, .01f)
+            assertEquals(rect, page.hitTest(rect.center, index)?.rect)
+            assertNull(page.hitTest(Offset(rect.left - 1f, rect.center.y), index))
+        }
+    }
+
+    @Test
+    fun `提升为独立块的自然宽图片优先分配自动边距而文中小图保留行内位置`() {
+        val css = "p{text-indent:0;text-align:left;margin:0}img{display:inline;margin:0 auto;max-width:100%}"
+        val body = "<p><img src='a.png'/></p><p><img src='b.png'/>文中</p>"
+        val images = layout(body, css).first.images
+        assertEquals(listOf(120f, 0f), images.map { it.contentRect.left })
+    }
+
+    @Test
+    fun `嵌套标题和图片按父内容盒居中且背景边框随文字一起移动`() {
+        val css = """
+            div{width:240px;box-sizing:border-box;padding:18px;border:2px solid red;margin:0 auto}
+            h2{width:calc(80% - 20px);margin-inline:auto;background:blue;text-align:left;text-indent:0}
+            img{display:block;margin:0 auto}
+        """.trimIndent()
+        val page = layout("<div><h2>标题</h2><img src='pic.jpg'/></div>", css).first
+        assertEquals(60f, page.borders.single().rect.left)
+        assertEquals(110f, page.backgrounds.single().rect.left)
+        assertEquals(110f, page.lines.single().rect.left, .01f)
+        assertEquals(120f, page.images.single().contentRect.left)
+    }
+
+    @Test
+    fun `单侧自动边距吸收剩余空间且逻辑方向和覆盖生效`() {
+        val css = """
+            div{width:100px;height:12px;margin:0 auto;background:blue}
+            .a{margin-right:10%}
+            .b{margin-left:12px}
+            .c{direction:rtl;margin-inline-start:20px}
+            .d{margin-left:0!important}
+        """.trimIndent()
+        val body = listOf("a", "b", "c", "d").joinToString("") { "<div class='$it'></div>" }
+        assertEquals(listOf(224f, 12f, 240f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
+    }
+
+    @Test
+    fun `按最终宽度和边框计算余量且不移动超宽或绝对定位块`() {
+        val css = """
+            div{height:12px;margin:0 auto;background:blue;position:relative}
+            .a{width:90%;max-width:200px;border:2px solid red;padding:0 8px}
+            .b{width:10%;min-width:100px}
+            .c{width:400px}
+            .d{width:200px;position:absolute}
+        """.trimIndent()
+        val body = listOf("a", "b", "c", "d").joinToString("") { "<div class='$it'></div>" }
+        assertEquals(listOf(70f, 130f, 0f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
+    }
+
+    @Test
+    fun `定宽表格和弹性容器只计算一次内外边距`() {
+        val css = """
+            table,div{width:180px;padding:0 10px;margin:0 auto;background:red;border-spacing:0}
+            td{padding:0}
+            table{margin-left:18px}
+            div{display:flex}
+        """.trimIndent()
+        val page = layout("<table><tr><td>A</td></tr></table><div><span>B</span></div>", css).first
+        assertEquals(listOf(28f, 90f), page.tableLines.map { it.rect.left })
+    }
+
+    @Test
+    fun `继承自动外边距时按自己的包含块重算且不影响浮动和行内图`() {
+        val css = """
+            div{width:240px;margin:0 auto}
+            h2{width:120px;margin:inherit;background:red}
+            img{width:60px;margin:0 auto}
+            .float{display:block;float:left}
+        """.trimIndent()
+        val body = "<div><h2>标题</h2></div><p><img src='a.png'/>A</p><img src='b.png' class='float'/>"
+        val page = layout(body, css + "p{margin:0;text-indent:0;text-align:left}").first
+        assertEquals(120f, page.backgrounds.single().rect.left)
+        assertEquals(listOf(0f, 0f), page.images.map { it.contentRect.left })
+    }
+
+    @Test
+    fun `横向弹性布局先分配自动外边距并保留独立图片`() {
+        val body = "<div><h2>标题</h2><img src='pic.jpg'/></div>"
+        val css = "div{display:flex;justify-content:flex-end}h2{width:80px;font-size:16px}" +
+            "img{display:block;width:120px;margin:0 auto}"
+        val (page, index) = layout(body, css)
+        assertEquals(0f, page.tableLines.first().rect.left)
+        val rect = page.images.single().contentRect
+        assertEquals(160f, rect.left)
+        assertEquals(rect, page.hitTest(rect.center, index)?.rect)
+    }
+
+    @Test
+    fun `纵向弹性容器内定宽标题和图片可分别居中和靠右`() {
+        val body = "<div><h2>标题</h2><img src='pic.jpg'/></div>"
+        val css = "div{display:flex;flex-direction:column}h2{width:120px;margin:0 auto}" +
+            "img{display:block;width:90px;margin-left:auto}"
+        val page = layout(body, css).first
+        assertEquals(120f, page.tableLines.first().rect.left)
+        assertEquals(270f, page.images.single().contentRect.left)
+    }
+
+    @Test
+    fun `标题和百分比图片同列时缩小图片并保留比例`() {
+        val body = "<div><h2>正文一</h2><img src='pic.jpg'/></div>"
+        val css = "div{display:flex;align-items:center;justify-content:center;text-align:center}" +
+            "h2{font-size:44px;width:120px}img{display:block;width:80%;margin:2em auto}"
+        val rect = layout(body, css).first.images.single().contentRect
+        assertEquals(360f, rect.right, .02f)
+        assertEquals(rect.width * 4 / 3, rect.height, .02f)
+    }
+
+    private fun layout(body: String, css: String, width: Int = 360): Pair<ReaderPage, ChapterCfiIndex> {
+        val reset = "html,body,div,h2,img{margin:0;padding:0}"
+        lateinit var result: Pair<ReaderPage, ChapterCfiIndex>
+        withEpubBook(progressBookEntries(listOf(body), reset + css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, readerStyle = CssReaderStyle(fontSize = 20f),
+                loadResource = book::readResource)
+            val pages = paginateChapterWithImageMetadata(chapter, styled.root, width, 760, measurer,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, imageFor = { image })
+            result = pages.single() to ChapterCfiIndex(chapter)
+        }
+        return result
+    }
+}

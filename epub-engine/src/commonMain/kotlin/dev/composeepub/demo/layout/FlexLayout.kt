@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.max
@@ -90,19 +91,7 @@ internal class FlexLayout(
         val cells = mutableListOf<MeasuredTableCell>()
         for ((rowIndex, row) in rows.withIndex()) {
             val widths = row.map { item -> finalWidth(item, box.width, row, gap) }
-            val total = row.indices.sumOf { index ->
-                outerWidth(row[index], widths[index]).toDouble()
-            }.toFloat() + gap * (row.size - 1).coerceAtLeast(0)
-            val distribution = mainDistribution(style.justifyContent, max(0f, box.width - total), row.size)
-            var cursor = distribution.first
-            val ordered = if (style.flexDirection == CssFlexDirection.RowReverse) row.indices.reversed().toList() else row.indices.toList()
-            val positions = mutableMapOf<Int, Float>()
-            for (index in ordered) {
-                checkCancellation()
-                positions[index] = cursor
-                cursor += outerWidth(item = row[index], width = widths[index]) +
-                    gap + distribution.second
-            }
+            val positions = rowPositions(row, widths, style, box.width)
             for ((cellIndex, item) in row.withIndex()) {
                 checkCancellation()
                 val width = widths[cellIndex]
@@ -121,7 +110,7 @@ internal class FlexLayout(
                     height
                 }
                 val cellTop = rowTops[rowIndex] + item.marginTop + align
-                val cellLeft = positions.getValue(cellIndex) + item.marginLeft
+                val cellLeft = positions[cellIndex]
                 val rect = Rect(
                     cellLeft,
                     cellTop,
@@ -242,9 +231,12 @@ internal class FlexLayout(
             val top = tops.getValue(index)
             rowTops += top
             val outerWidth = width + item.inset.left + item.inset.right + item.marginLeft + item.marginRight
-            val left = when (style.alignItems) {
-                CssAlignItems.FlexEnd -> (box.width - item.marginRight - outerWidth + item.marginLeft)
-                CssAlignItems.Center -> ((box.width - outerWidth) / 2f + item.marginLeft)
+            val free = (box.width - outerWidth).coerceAtLeast(0f)
+            val left = when {
+                item.autoLeft -> free / item.autoSides
+                item.autoSides > 0 -> item.marginLeft
+                style.alignItems == CssAlignItems.FlexEnd -> box.width - item.marginRight - outerWidth + item.marginLeft
+                style.alignItems == CssAlignItems.Center -> (box.width - outerWidth) / 2f + item.marginLeft
                 else -> item.marginLeft
             }.coerceAtLeast(0f)
             val cellHeight = outerHeights[index] - item.marginTop - item.marginBottom
@@ -285,12 +277,32 @@ internal class FlexLayout(
         )
     }
 
+    /** 每条弹性行先按伸缩后的宽度均分自动边距，剩余空间才交给主轴对齐。 */
+    private fun rowPositions(row: List<FlexItem>, widths: List<Float>, style: CssStyle, container: Float): FloatArray {
+        val gap = style.columnGap.coerceAtLeast(0f)
+        val outer = FloatArray(row.size) { outerWidth(row[it], widths[it]) }
+        val free = (container - outer.sum() - gap * (row.size - 1)).coerceAtLeast(0f)
+        val sides = row.sumOf { it.autoSides }
+        val share = if (sides == 0) 0f else free / sides
+        val (start, extraGap) = mainDistribution(style.justifyContent, if (sides == 0) free else 0f, row.size)
+        var cursor = start
+        val positions = FloatArray(row.size)
+        val indices = if (style.flexDirection == CssFlexDirection.RowReverse) row.indices.reversed() else row.indices
+        for (index in indices) {
+            checkCancellation()
+            val item = row[index]
+            positions[index] = cursor + if (item.autoLeft) share else item.marginLeft
+            cursor += outer[index] + share * item.autoSides + gap + extraGap
+        }
+        return positions
+    }
+
     private fun columnItemWidth(item: FlexItem, style: CssStyle, container: Float): Float {
         val css = item.element.style
         val available = (container - item.marginLeft - item.marginRight -
             item.inset.left - item.inset.right).coerceAtLeast(0f)
         val width = when {
-            style.alignItems == CssAlignItems.Stretch -> available
+            style.alignItems == CssAlignItems.Stretch && item.autoSides == 0 -> available
             css.width != null -> css.resolveBoxWidth(container)
             else -> item.maxWidth
         }
@@ -420,7 +432,21 @@ internal class FlexLayout(
         width: Float,
         paragraphs: ParagraphLayout,
         checkCancellation: () -> Unit,
-    ): TableCellContentLayout = measureTableCellContent(content, width, paragraphs, checkCancellation)
+    ): TableCellContentLayout {
+        val cell = if (content.cell.isImage()) content.fitImage(width) else content
+        return measureTableCellContent(cell, width, paragraphs, checkCancellation)
+    }
+
+    /** 直接作为弹性子项的图片按分配后的宽度缩小，避免行内占位超出格宽而消失。 */
+    private fun TableCellContent.fitImage(width: Float): TableCellContent {
+        val block = paragraphs.singleOrNull() ?: return this
+        val inline = block.paragraph.images.single()
+        val image = inline.image
+        if (image.size.width <= width) return this
+        val resized = image.copy(size = image.size * (width / image.size.width))
+        val paragraph = block.paragraph.copy(images = listOf(inline.copy(image = resized)))
+        return copy(paragraphs = listOf(block.copy(paragraph = paragraph)))
+    }
 
     private fun measureInsets(style: CssStyle, reference: Float): FlexInset = FlexInset(
         style.padding.left.resolve(reference) + style.border.left.effectiveWidth,
@@ -479,6 +505,8 @@ private data class FlexItem(
     val containerWidth: Float,
     val containerHeight: Float,
 ) {
+    val autoLeft = element.style.margin.left == autoMargin
+    val autoSides = (if (autoLeft) 1 else 0) + (if (element.style.margin.right == autoMargin) 1 else 0)
     val marginLeft: Float get() = element.style.margin.left.resolve(containerWidth)
     val marginRight: Float get() = element.style.margin.right.resolve(containerWidth)
     val marginTop: Float get() = element.style.margin.top.resolve(containerWidth)

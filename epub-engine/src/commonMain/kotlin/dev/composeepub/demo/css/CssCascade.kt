@@ -710,8 +710,11 @@ internal class CssStyleComputer(
         parentLength: (CssProperty) -> CssLength?,
     ): CssLength? {
         val declaration = cascade.winner(property, logical)
-        return if (declaration.inherits(property)) parentLength(declaration?.property ?: property)
-        else (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
+        if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
+        if (declaration?.value == CssKeyword.Auto && (property == MarginLeft || property == MarginRight)) {
+            return autoMargin
+        }
+        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
     }
 
     private fun parentDimension(property: CssProperty): CssLength? = when (property) {

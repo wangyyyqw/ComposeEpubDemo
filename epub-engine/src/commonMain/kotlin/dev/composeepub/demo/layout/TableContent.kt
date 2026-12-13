@@ -66,7 +66,8 @@ internal class TableCellContentBuilder(
         val isCell = cell.style.display == CssDisplay.TableCell
         cellBackground = cell.style.backgroundColor.takeIf { isCell }
         val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
-        visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
+        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box)
+        else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
         return TableCellContent(cell, paragraphs.toList(), startOffset, offset)
@@ -161,19 +162,20 @@ internal class TableCellContentBuilder(
                 flush()
                 visitBlock(node, style, background, box)
             }
-            node.isImage() -> {
-                val image = images.resolve(node, box)
-                if (image.size.width > 0f && image.size.height > 0f) {
-                    inline(paragraphStyle).addImage(
-                        image, span(style, background), node.sourcePath, style.tableImageAlignment(paragraphStyle),
-                    )
-                }
-            }
+            node.isImage() -> addImage(node, paragraphStyle, background, box)
             else -> if (!visitRuby(node, style, background, inlineDepth, box, paragraphStyle)) {
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
         }
         authoredInlineStyle = previousAuthoredStyle
+    }
+
+    private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox) {
+        val image = images.resolve(node, box)
+        if (image.size.width <= 0f || image.size.height <= 0f) return
+        inline(paragraphStyle).addImage(
+            image, span(node.style, background), node.sourcePath, node.style.tableImageAlignment(paragraphStyle),
+        )
     }
 
     /** 块级子元素各自成段；首段顶部和末段底部消费该块外边距。 */

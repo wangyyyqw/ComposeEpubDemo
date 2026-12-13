@@ -1270,8 +1270,7 @@ internal class PageComposer(
         headerOffset: Float,
         top: Float,
     ) {
-        val tableLeft = box.left +
-            table.element.style.margin.left.resolve(box.width)
+        val tableLeft = box.left
         val bodyTop = table.rowYs[startRow]
         val caption = table.caption
         val topCaptionHeight = if (startRow == 0 && caption != null && !caption.bottom) caption.flowHeight else 0f

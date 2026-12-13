@@ -128,6 +128,7 @@ class PageBleedTest {
             "background:url(banner.png) center/cover no-repeat}"
         val page = pages(content, cover).single()
         assertTrue(page.hasBleed)
+        assertTrue(pages(content, "$cover div{margin:0 auto}").single().hasBleed)
         assertFalse(page.fullPageArtwork)
         val line = page.tableLines.single()
         assertNotNull(page.hitTest(line.rect.center, index))

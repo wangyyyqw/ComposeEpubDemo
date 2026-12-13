@@ -44,6 +44,38 @@ data class CssBorders(
     val vertical: Float get() = top.effectiveWidth + bottom.effectiveWidth
 }
 
+/** 自动外边距需要最终边框盒宽度。仅知道百分比基准时尚无确定值，预测宽度时贡献为零。 */
+private object AutoMargin : CssCalcExpression {
+    override val hasPercent = false
+    override fun evaluate(font: Float, root: Float, percent: Float): Float? = null
+}
+
+internal val autoMargin = CssLength(0f, CssLengthUnit.Px, CssCalculation(AutoMargin, 0f, 0f))
+
+internal fun CssStyle.resolveBlockMargins(containingWidth: Float, borderWidth: Float, replaced: Boolean): CssInsets {
+    val leftAuto = margin.left == autoMargin
+    val rightAuto = margin.right == autoMargin
+    if (!leftAuto && !rightAuto) return margin
+    if (!allowsAutoMargins(replaced)) return margin
+    val remaining = (containingWidth - borderWidth).coerceAtLeast(0f)
+    val share = when {
+        leftAuto && rightAuto -> CssLength(remaining / 2f)
+        leftAuto -> CssLength((remaining - margin.right.resolve(containingWidth)).coerceAtLeast(0f))
+        else -> CssLength((remaining - margin.left.resolve(containingWidth)).coerceAtLeast(0f))
+    }
+    return margin.copy(left = if (leftAuto) share else margin.left, right = if (rightAuto) share else margin.right)
+}
+
+private fun CssStyle.allowsAutoMargins(replaced: Boolean): Boolean {
+    if (float != CssFloat.None || position == CssPosition.Absolute || position == CssPosition.Fixed) return false
+    return when (display) {
+        CssDisplay.Block, CssDisplay.ListItem, CssDisplay.Table, CssDisplay.Flex, CssDisplay.TableCaption -> true
+        // 只有独立成块的自然宽图片在此参与分配，普通行内图片由段落排版。
+        CssDisplay.Inline, CssDisplay.InlineBlock -> replaced && width == null
+        else -> false
+    }
+}
+
 /**
  * 以包含块宽度解算内容盒宽，availableWidth 为尚未扣除此盒外边距的可用宽。
  * 作者显式宽度可以溢出；min/max 先限上界、再限下界，与原引擎一致。
