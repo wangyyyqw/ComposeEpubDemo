@@ -304,6 +304,9 @@ class ReaderSession internal constructor(
     }
     val searchHighlightRects get() = searchHighlight?.rectsForPage(pageIndex).orEmpty()
 
+    internal fun sourceIndex(index: Int): ChapterCfiIndex? =
+        if (isActive) (chapters[index] as? ChapterPages.Ready)?.index?.cfiIndex else null
+
     /** 用当前正式页索引命中正文；调用者传入的坐标以页内 CSS px 为单位。 */
     fun hitTestCurrentPage(position: Offset): ReaderPageHit? =
         (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.hitTest(pageIndex, position)

@@ -5,13 +5,19 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.compose.EpubPageTurnController
+import dev.composeepub.compose.EpubPageTurnMode
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.EpubReaderOptions
 import dev.composeepub.compose.EpubReaderState
+import dev.composeepub.compose.rememberEpubPageTurn
 import dev.composeepub.compose.rememberEpubReaderState
+import dev.composeepub.compose.rememberEpubReaderStateWithLocation
 import dev.composeepub.compose.rememberEpubSession
+import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.EpubResumeRequest
 import dev.composeepub.engine.EpubSession
 import dev.composeepub.engine.desktopEpubEngine
 import javax.imageio.ImageIO
@@ -107,6 +113,110 @@ class ReaderTest {
                 scene.close()
                 surface.close()
             }
+        }
+    }
+
+    @Test
+    fun 完整位置回写与自定义翻页共用会话且离开组件后旧控制器失效() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val saved = mutableStateOf<EpubLocation?>(null)
+            val shown = mutableStateOf(true)
+            var controller: EpubPageTurnController? = null
+            scene.setContent {
+                val request = EpubResumeRequest(file, saved.value, "v1")
+                val state = rememberEpubReaderStateWithLocation(engine, request) { saved.value = it }?.getOrThrow()
+                if (state != null) {
+                    controller = rememberEpubPageTurn(state, EpubPageTurnMode.None)
+                    if (shown.value) EpubReader(assertNotNull(controller))
+                }
+            }
+            scene.renderUntil(surface) { saved.value?.pageHint?.pageIndex == 0 }
+            val turn = assertNotNull(controller)
+            check(turn.mode == EpubPageTurnMode.None && turn.next())
+            scene.renderUntil(surface) { saved.value?.pageHint?.pageIndex == 1 }
+            check(turn === controller && saved.value?.pageHint?.contentRevision == "v1")
+            check(turn.previous())
+            scene.renderUntil(surface) { saved.value?.pageHint?.pageIndex == 0 }
+            turn.startDrag()
+            turn.dragBy(-0.5f)
+            check(turn.offset == -0.5f)
+            shown.value = false
+            scene.renderUntil(surface) { !turn.enabled }
+            check(turn.offset == 0f && !turn.next())
+        }
+    }
+
+    @Test
+    fun 动画拖动支持回弹取消和切换滚动() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val scrolling = mutableStateOf(false)
+            val enabled = mutableStateOf(true)
+            var state: EpubReaderState? = null
+            var controller: EpubPageTurnController? = null
+            scene.setContent {
+                state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
+                state?.let {
+                    controller = rememberEpubPageTurn(it, EpubPageTurnMode.SlideHorizontal)
+                    val options = EpubReaderOptions(continuousScroll = scrolling.value)
+                    EpubReader(assertNotNull(controller), options = options, enabled = enabled.value)
+                }
+            }
+            scene.renderUntil(surface) { state?.book?.pageIndex == 0 }
+            val turn = assertNotNull(controller)
+            turn.startDrag()
+            turn.dragBy(-0.5f)
+            turn.endDrag(false)
+            scene.renderUntil(surface) { turn.offset == 0f }
+            check(state?.book?.pageIndex == 0)
+            turn.startDrag()
+            turn.dragBy(-0.5f)
+            turn.endDrag(true)
+            scene.renderUntil(surface) { state?.book?.pageIndex == 1 }
+            check(turn.previous())
+            turn.reset()
+            enabled.value = false
+            scene.renderUntil(surface) { !turn.enabled }
+            check(!turn.next() && state?.book?.pageIndex == 1)
+            enabled.value = true
+            scrolling.value = true
+            scene.renderUntil(surface) { state?.book?.scrolling?.enabled == true }
+            check(!turn.previous() && !turn.waiting && !turn.error)
+        }
+    }
+
+    @Test
+    fun 桌面切换七种翻页模式时撤回旧控制器() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val mode = mutableStateOf(EpubPageTurnMode.None)
+            var controller: EpubPageTurnController? = null
+            scene.setContent {
+                val state = rememberEpubReaderState(engine, EpubReadingRequest(file))?.getOrThrow()
+                state?.let {
+                    controller = rememberEpubPageTurn(it, mode.value)
+                    EpubReader(assertNotNull(controller))
+                }
+            }
+            scene.renderUntil(surface) { controller?.enabled == true }
+            for (effect in EpubPageTurnMode.entries) {
+                val old = assertNotNull(controller)
+                mode.value = effect
+                scene.renderUntil(surface) { controller?.mode == effect && controller?.enabled == true }
+                check(!old.next() && !old.enabled)
+            }
+        }
+    }
+
+    private fun withReaderScene(block: suspend (ComposeScene, Surface) -> Unit) = runBlocking {
+        val scene = CanvasLayersComposeScene(size = IntSize(360, 480), coroutineContext = coroutineContext)
+        val surface = Surface.makeRasterN32Premul(360, 480)
+        try {
+            block(scene, surface)
+        } finally {
+            scene.close()
+            surface.close()
         }
     }
 

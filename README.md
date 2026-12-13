@@ -155,7 +155,58 @@ fun CoroutineScope.showContinuous(
 
 - 用切片的 `extent` 设置高度，调用 `draw(scope)` 绘制。切片内的 `cfiAt(point)`、`openLinkAt(point)` 接收相对切片的 CSS 像素坐标。接近边缘时可用 `prepareChapter(index)` 预取邻章。
 - 若 `book.scrolling.pendingRestore` 非空，按它的 `chapterIndex`、`pageIndex` 和 `offset` 定位。滚动完成后用 `restore.acknowledge(firstVisible, actualOffset)` 确认实际视口，避免列表边界钳制改变锚点。失败时重新读取最新切片和回位目标。
-- 仅在用户主动滚动时调用 `firstVisible.stagePosition(offset)`，停止时调用 `book.scrolling.flush()`。离开 `read` 时会提交未通知的最后一次位置。若需持久化同版本页码提示、滚动偏移和布局指纹，可继续使用完整会话。
+- 仅在用户主动滚动时调用 `firstVisible.stagePosition(offset)`，停止时调用 `book.scrolling.flush()`。离开 `read` 时会提交未通知的最后一次位置。需要保存页号和滚动偏移时使用下方的 `readWithLocation`。
+
+#### 保存和恢复完整阅读位置
+
+按书保存 `EpubLocation`。它包含原文 `cfi` 和可选的 `pageHint`。旧记录只有字符串时可用 `EpubLocation(cfi)`。原先使用 `EpubPosition` 的宿主可按同名字段读取已有记录，保留原来的存储格式。
+
+```kotlin
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubLocation
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubResumeRequest
+import dev.composeepub.engine.readWithLocation
+
+suspend fun resumeBook(
+    engine: EpubEngine,
+    request: EpubResumeRequest,
+    save: (EpubLocation) -> Unit,
+    display: suspend (EpubReadingSession) -> Unit,
+) = engine.readWithLocation(request, save) { book ->
+    book.scrolling.enabled = true
+    book.layout(360, 480)
+    display(book)
+}
+```
+
+- 用 `EpubResumeRequest(file, saved, contentRevision)` 打开。版本由宿主从当前文件确定，例如文件摘要。版本缺失或不匹配时按 CFI 恢复。页号从零开始，只有目标页包含该 CFI 时才使用提示。
+- 连续阅读在首次排版前启用滚动。同版同布局时可恢复切片内的 `scrollOffset`，单位为 CSS 像素。请原样保存 `layoutFingerprint`。长章分页完成前指纹可能为空，后续回调会补齐。指纹缺失或因字号、窗口等变化而不符时，按原文重新定位。
+- `book.currentLocation`、`book.pageIndex` 和 `book.readingProgress` 分别提供位置、章内页号和全书进度（0 到 1）。尚未就绪时可为空。以保存回调为准，退出阅读作用域前会提交最后一次暂存的滚动位置。
+
+#### 从原文命中创建高亮
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import dev.composeepub.engine.EpubPageView
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubSourceRange
+
+fun selectUntil(
+    book: EpubReadingSession,
+    page: EpubPageView,
+    start: Offset,
+    endExclusive: Offset,
+): EpubSourceRange? {
+    val from = page.hitTest(start)?.cfi ?: return null
+    val until = page.hitTest(endExclusive)?.cfi ?: return null
+    return book.sourceRange(from, until)
+}
+```
+
+用 `page.boundsForRange(range)` 获取高亮矩形。区间包含起点，终点应取首个未选中的位置。可以跨页，跨章需分段。空区间、反向或无效端点返回 `null`。按书保存 `range.cfi`，重新打开时先定位并排版目标章，再用 `book.resolveRange(cfi)` 恢复。只对当前页或有效切片取框，重排后重新获取。
+
+滚动切片同样提供 `hitTest` 和 `boundsForRange`。处理邻章时将 `slice.chapterIndex` 传给 `sourceRange` 或 `resolveRange`。矩形与命中均相对正文页或切片左上角，以 CSS 像素计。`hit.offset` 是章内排版原文的 UTF-16 偏移，可用于同次排版的 `boundsForRange(start, end)`。`hit.nodeOffset` 是 DOM 节点内的 UTF-16 偏移，图片等元素没有此值。
 
 #### 在 Compose 组件中控制目录、搜索和滚动
 
@@ -187,6 +238,43 @@ fun ControlledReader(
 ```
 
 `state.book` 与组件共用会话，宿主用它访问目录和搜索。组件负责测量、排版和滚动位置，修改 `EpubReaderOptions` 即可切换模式和样式，不要同时手动排版或上报视口。组件沿用字号 12～32、行高倍率 1.2～3、段距 0～40 的范围。自建界面可以使用 `EpubTextStyle` 另外指定字体和对齐方式。
+
+#### 用宿主按键或手势控制翻页
+
+```kotlin
+import androidx.compose.runtime.Composable
+import dev.composeepub.compose.EpubPageTurnController
+import dev.composeepub.compose.EpubPageTurnMode
+import dev.composeepub.compose.EpubReader
+import dev.composeepub.compose.rememberEpubPageTurn
+import dev.composeepub.compose.rememberEpubReaderStateWithLocation
+import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubLocation
+import dev.composeepub.engine.EpubResumeRequest
+
+@Composable
+fun ReaderWithControls(
+    engine: EpubEngine,
+    request: EpubResumeRequest,
+    save: (EpubLocation) -> Unit,
+    controls: @Composable (EpubPageTurnController) -> Unit,
+    showError: @Composable (Throwable) -> Unit,
+) {
+    val result = rememberEpubReaderStateWithLocation(engine, request, save) ?: return
+    val state = result.getOrNull()
+    if (state == null) {
+        showError(checkNotNull(result.exceptionOrNull()))
+        return
+    }
+    val turn = rememberEpubPageTurn(state, EpubPageTurnMode.SlideHorizontal)
+    EpubReader(turn)
+    controls(turn)
+}
+```
+
+将按钮或键盘事件绑定到 `turn.previous()` 和 `turn.next()`。返回值表示组件是否接收输入，最终页号以会话为准。控制器与正文手势共享动画和队列。仅使用 CFI 时也可将 `rememberEpubReaderState` 返回的状态传给 `rememberEpubPageTurn`。
+
+自定义拖动依次调用 `startDrag`、`dragBy`、`endDrag`。位移增量除以组件宽度，向左为负。传 `endDrag(false)` 回弹，`reset()` 立即取消动画与队列。可读取 `offset`、`waiting`、`error` 和实际生效的 `mode`。每个控制器只绑定一个阅读组件。组件禁用、进入连续滚动或离开组合后不接收翻页输入。
 
 ### 只读取书架信息
 
@@ -317,7 +405,7 @@ suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
 ./gradlew --offline -p integration/consumer -PwithReader desktopTest
 ```
 
-第一条验证新旧接口的目录层级、隐藏搜索命中、文字重排、滚动回位、跨章恢复、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、搜索与目录共用会话、切换滚动和退出释放。
+第一条验证新旧接口的完整位置互通、跨页原文高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、翻页模式切换、按钮与拖动、切换滚动和退出释放。
 
 ### 检查版本兼容性
 

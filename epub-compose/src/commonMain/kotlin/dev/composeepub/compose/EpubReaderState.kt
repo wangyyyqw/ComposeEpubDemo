@@ -6,9 +6,13 @@ import androidx.compose.ui.Modifier
 import dev.composeepub.demo.ui.ReaderPreferences
 import dev.composeepub.engine.EpubEngine
 import dev.composeepub.engine.EpubLayoutMode
+import dev.composeepub.engine.EpubLocation
+import dev.composeepub.engine.EpubLocationHint
+import dev.composeepub.engine.EpubPageHint
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubResumeRequest
 import dev.composeepub.engine.EpubSession
 
 /** 宿主可通过 book 读取目录、执行搜索和导航。组件负责实测排版及滚动位置。 */
@@ -40,6 +44,26 @@ fun rememberEpubReaderState(
 ): Result<EpubReaderState>? {
     val result = rememberEpubSession(engine, request.file, request.initialCfi?.let { EpubPosition(it) }) {
         onCfiChanged(it.cfi)
+    }
+    return remember(result) { result?.map(::EpubReaderState) }
+}
+
+/** 仅在打开或文件版本改变时恢复完整位置。保存回调引起的重组不会重新打开文件。 */
+@Composable
+fun rememberEpubReaderStateWithLocation(
+    engine: EpubEngine,
+    request: EpubResumeRequest,
+    onLocationChanged: (EpubLocation) -> Unit = {},
+): Result<EpubReaderState>? {
+    val initial = request.initialLocation?.let { position ->
+        EpubPosition(position.cfi, position.pageHint?.let {
+            EpubPageHint(it.pageIndex, it.contentRevision, it.layoutFingerprint, it.scrollOffset)
+        })
+    }
+    val result = rememberEpubSession(engine, request.file, initial, request.contentRevision) { position ->
+        onLocationChanged(EpubLocation(position.cfi, position.pageHint?.let {
+            EpubLocationHint(it.pageIndex, it.contentRevision, it.layoutFingerprint, it.scrollOffset)
+        }))
     }
     return remember(result) { result?.map(::EpubReaderState) }
 }

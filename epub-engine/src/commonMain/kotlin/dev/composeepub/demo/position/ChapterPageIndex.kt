@@ -11,7 +11,7 @@ data class ChapterPageBounds(val pageIndex: Int, val rects: List<Rect>)
 
 /** 一次章节分页结果的原文定位桥；重排后应使用新页面重新建立。 */
 class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
-    private val cfiIndex = ChapterCfiIndex(chapter)
+    internal val cfiIndex = ChapterCfiIndex(chapter)
     private val spineIndex = chapter.spineIndex
     private val chapterPath = chapter.path
     private val pages = mutableListOf<ReaderPage>()

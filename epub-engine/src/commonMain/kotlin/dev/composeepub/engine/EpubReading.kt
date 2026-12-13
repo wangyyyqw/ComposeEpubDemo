@@ -1,6 +1,8 @@
 package dev.composeepub.engine
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.position.boundsForRange
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +42,10 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
     val chapterCount: Int get() = session.chapterCount
     val chapterIndex: Int get() = session.currentChapterIndex
     val chapterTitle: String get() = session.currentChapterTitle
+    val currentLocation: EpubLocation? get() = session.currentPosition?.location()
+    val pageIndex: Int? get() = session.currentPageIndex
+    /** 全书进度，取值 0 到 1，尚无可靠进度时为空。 */
+    val readingProgress: Double? get() = session.readingPercent
     val currentCfi: String? get() = session.currentPosition?.cfi
     val currentPage: EpubPageView? get() = session.currentPage?.let { EpubPageView(session, it) }
     val footnote: StateFlow<EpubFootnotePopup?> get() = session.links.footnote
@@ -76,11 +82,25 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
         return EpubPageView(session, session.awaitPage())
     }
 
+    /** 从同一已排版章节的两个点构造区间。反向、空区间及无效端点返回空值。 */
+    fun sourceRange(startCfi: String, endCfi: String, chapterIndex: Int = this.chapterIndex): EpubSourceRange? {
+        val index = session.sourceIndex(chapterIndex) ?: return null
+        val start = index.resolve(startCfi) ?: return null
+        val end = index.resolve(endCfi, preferPrevious = true) ?: return null
+        val cfi = index.rangeAt(start, end) ?: return null
+        return index.sourceRange(cfi)
+    }
+
+    /** 重新验证已保存的范围 CFI。滚动邻章请传入切片的章节下标。 */
+    fun resolveRange(cfi: String, chapterIndex: Int = this.chapterIndex): EpubSourceRange? =
+        session.sourceIndex(chapterIndex)?.sourceRange(cfi)
+
     fun dismissFootnote() = session.links.dismissFootnote()
 }
 
 /** 一次排版交付的正文页。绘制、点击和命中使用同一正文区的 CSS 像素坐标。 */
 class EpubPageView internal constructor(private val session: EpubSession, private val page: EpubPage) {
+    private val current: Boolean get() = session.isActive && session.currentPage === page
     val width: Int get() = page.viewportWidth
     val height: Int get() = page.viewportHeight
     val sourceText: String get() = page.sourceText
@@ -90,8 +110,18 @@ class EpubPageView internal constructor(private val session: EpubSession, privat
     fun draw(scope: DrawScope) = scope.drawEpubPage(page)
 
     /** 页面已被替换、会话关闭或未命中原文时返回 null。 */
-    fun cfiAt(point: Offset): String? =
-        if (session.isActive && session.currentPage === page) session.hitTestCurrentPage(point)?.cfi else null
+    fun cfiAt(point: Offset): String? = if (current) session.hitTestCurrentPage(point)?.cfi else null
+
+    fun hitTest(point: Offset): EpubSourceHit? =
+        if (current) session.hitTestCurrentPage(point)?.let(::EpubSourceHit) else null
+
+    /** 按原文节点取得当前可见的字形及对象框，使用与命中相同的局部坐标。 */
+    fun boundsForRange(range: EpubSourceRange): List<Rect> =
+        if (current) page.sourceBounds(session.sourceIndex(session.currentChapterIndex), range) else emptyList()
+
+    /** 同一排版内章级 UTF-16 偏移的半开区间，跨排版请使用范围 CFI。 */
+    fun boundsForRange(start: Int, end: Int): List<Rect> =
+        if (current) page.boundsForRange(start, end) else emptyList()
 
     suspend fun openLinkAt(point: Offset): EpubLinkResult = session.links.openAt(point, page)
 }

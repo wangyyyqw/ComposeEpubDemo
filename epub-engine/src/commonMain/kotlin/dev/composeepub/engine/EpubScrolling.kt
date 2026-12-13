@@ -1,6 +1,8 @@
 package dev.composeepub.engine
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.position.boundsForRange
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import dev.composeepub.demo.ui.ReaderScrollViewport
 import kotlinx.coroutines.flow.Flow
@@ -47,8 +49,18 @@ class EpubScrollSlice internal constructor(private val session: EpubSession, pri
 
     fun draw(scope: DrawScope) = scope.drawEpubPage(page.segment.content)
 
-    fun cfiAt(point: Offset): String? =
-        if (current) session.hitTestScrollPage(chapterIndex, pageIndex, point)?.cfi else null
+    fun cfiAt(point: Offset): String? = if (current) session.hitTestScrollPage(chapterIndex, pageIndex, point)?.cfi else null
+
+    fun hitTest(point: Offset): EpubSourceHit? =
+        if (current) session.hitTestScrollPage(chapterIndex, pageIndex, point)?.let(::EpubSourceHit) else null
+
+    /** 按原文节点取得当前可见的字形及对象框，使用与命中相同的局部坐标。 */
+    fun boundsForRange(range: EpubSourceRange): List<Rect> =
+        if (current) page.segment.content.sourceBounds(session.sourceIndex(chapterIndex), range) else emptyList()
+
+    /** 同一排版内章级 UTF-16 偏移的半开区间，跨排版请使用范围 CFI。 */
+    fun boundsForRange(start: Int, end: Int): List<Rect> =
+        if (current) page.segment.content.boundsForRange(start, end) else emptyList()
 
     suspend fun openLinkAt(point: Offset): EpubLinkResult =
         if (current) session.links.openAt(point, page) else EpubLinkResult.Unavailable
