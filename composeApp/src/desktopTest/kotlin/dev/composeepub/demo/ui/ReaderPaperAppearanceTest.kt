@@ -25,11 +25,26 @@ import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class ReaderPaperAppearanceTest {
+    @Test
+    fun 滚动预备邻片不会替换正在显示的纸面() = runBlocking {
+        val paints = PaperPaintCache(ReaderColorThemes.day.first().palette)
+        val current = page()
+        val visible = paints.paint(current)
+        val next = page()
+        paints.prefetch(next)
+        paints.prefetch(current)
+        assertTrue(paints.paint(current) === visible)
+        val prepared = paints.paint(next)
+        paints.prefetch(next)
+        assertTrue(paints.paint(next) === prepared)
+    }
+
     @Test
     fun 短距离往返复用纸面而重排及较远旧页重新准备() {
         val paints = PaperPaintCache(ReaderColorThemes.day.first().palette)

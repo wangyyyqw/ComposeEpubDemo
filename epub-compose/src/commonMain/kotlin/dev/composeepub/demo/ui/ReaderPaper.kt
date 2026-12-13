@@ -67,6 +67,8 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
 
@@ -276,6 +278,17 @@ internal class PaperPaintCache(private val palette: ReaderPaintPalette, private 
 
     fun paint(page: ReaderPage): ReaderPagePaint {
         val prepared = recent.remove(page) ?: prepareReaderPagePaint(page, palette, safeBounds)
+        return store(page, prepared)
+    }
+
+    // 缓存只在组合线程读写。后台仅处理不可变文字，期间若已展示该页则保留前台结果。
+    suspend fun prefetch(page: ReaderPage) {
+        if (page in recent) return
+        val prepared = withContext(Dispatchers.Default) { prepareReaderPagePaint(page, palette, safeBounds) }
+        if (page !in recent) store(page, prepared)
+    }
+
+    private fun store(page: ReaderPage, prepared: ReaderPagePaint): ReaderPagePaint {
         if (recent.size == 6) recent.remove(recent.keys.first())
         recent[page] = prepared
         return prepared

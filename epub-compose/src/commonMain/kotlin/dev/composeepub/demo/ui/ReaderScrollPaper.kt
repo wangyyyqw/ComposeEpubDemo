@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -255,7 +256,18 @@ private fun ScrollPaperList(
     originX: Float,
     modifier: Modifier,
 ) {
-    val paints = remember(reader, pages, palette) { PaperPaintCache(palette) }
+    val paints = remember(reader, reader.navigationVersion, palette) { PaperPaintCache(palette) }
+    // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
+    LaunchedEffect(list, paints, pages) {
+        snapshotFlow {
+            val visible = list.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) null else visible.first().index..visible.last().index
+        }.collectLatest { range ->
+            if (range == null) return@collectLatest
+            pages.getOrNull(range.last + 1)?.let { paints.prefetch(it.segment.content) }
+            pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
+        }
+    }
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             val content = page.segment.content
@@ -282,7 +294,7 @@ private fun ScrollPaperSegment(
         })
     }
     Canvas(
-        Modifier.fillMaxWidth().height(extent.dp)
+        Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
             .semantics { if (description.isNotEmpty()) text = description },
     ) {
         val highlights = reader.searchHighlight
