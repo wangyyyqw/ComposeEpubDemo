@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -112,6 +114,7 @@ internal fun ReaderPaper(
     preferences: ReaderPreferences,
     interaction: ReaderPaperInteraction,
     contentInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
+    measurer: TextMeasurer? = null,
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, preferences.volumeKeyPaging) { direction ->
         turn.navigate(direction)
@@ -128,7 +131,10 @@ internal fun ReaderPaper(
         safeSize.width + contentInsets.getRight(density, LocalLayoutDirection.current).toFloat(),
         safeSize.height + contentInsets.getBottom(density).toFloat(),
     )
-    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences, window)
+    val activeMeasurer = measurer ?: remember(reader) {
+        TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr)
+    }
+    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences, window, activeMeasurer)
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
@@ -168,9 +174,9 @@ private fun rememberPaperGeometry(
     safeSize: IntSize,
     preferences: ReaderPreferences,
     window: Rect,
+    measurer: TextMeasurer,
 ): ReaderPaperGeometry {
     val density = LocalDensity.current
-    val measurer = remember(reader) { TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr) }
     val geometry = readerPaperGeometry(safeSize, density.density, preferences.margins, preferences.cornerInfo,
         preferences.showDeviceStatus)
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
@@ -278,7 +284,11 @@ private fun Modifier.readerInteraction(reader: ReaderSession, turn: PageTurn, en
     }
 
 /** 仅在当前阅读窗口内保留已着色的文字布局。图片仍由每个实际显示的纸面单独持有租约。 */
-internal class PaperPaintCache(private val palette: ReaderPaintPalette, private val safeBounds: Rect? = null) {
+internal class PaperPaintCache(
+    private val palette: ReaderPaintPalette,
+    private val safeBounds: Rect? = null,
+    private val capacity: Int = 6,
+) {
     private val recent = linkedMapOf<ReaderPage, ReaderPagePaint>()
 
     fun paint(page: ReaderPage): ReaderPagePaint {
@@ -294,28 +304,44 @@ internal class PaperPaintCache(private val palette: ReaderPaintPalette, private 
     }
 
     private fun store(page: ReaderPage, prepared: ReaderPagePaint): ReaderPagePaint {
-        if (recent.size == 6) recent.remove(recent.keys.first())
+        val limit = capacity.coerceAtLeast(1)
+        while (recent.size >= limit) recent.remove(recent.keys.first())
         recent[page] = prepared
         return prepared
     }
 }
 
-/** 仅保留当前窗口最近绘制的纸面指令。搜索标记随命中改变，始终走实时绘制。 */
-internal class PaperLayers(private val graphics: GraphicsContext, private val reader: ReaderSession) {
+/** 仅保留当前窗口最近绘制的正文纸面指令；搜索标记独立绘制，不使正文层失效。 */
+internal class PaperLayers(
+    private val graphics: GraphicsContext,
+    private val reader: ReaderSession,
+    private val capacity: Int = 6,
+) {
+    internal data class Stats(val retained: Int, val hits: Long, val misses: Long, val releases: Long)
+
     private class Entry(
         val layer: GraphicsLayer, val size: Size, val origin: Offset, val images: ReaderImageOwnership.Lease?,
     )
 
     private val recent = linkedMapOf<ReaderPage, Entry>()
+    private var hits = 0L
+    private var misses = 0L
+    private var releases = 0L
 
-    fun draw(scope: DrawScope, page: ReaderPage, origin: Offset, paint: ReaderPagePaint, marks: List<Rect>) {
-        if (marks.isNotEmpty()) return scope.drawPaperPage(page, 0f, origin, paint, marks)
+    fun draw(
+        scope: DrawScope, page: ReaderPage, origin: Offset, paint: ReaderPagePaint, marks: List<Rect>,
+        protectedPages: Set<ReaderPage> = emptySet(),
+    ) {
         val cached = recent.remove(page)
-        val entry = if (cached != null && cached.size == scope.size && cached.origin == origin) cached else {
+        val entry = if (cached != null && cached.size == scope.size && cached.origin == origin) {
+            hits++
+            cached
+        } else {
+            misses++
             cached?.let(::release)
-            if (recent.size == 6) release(recent.remove(recent.keys.first())!!)
+            evictFor(protectedPages + page)
             val layer = graphics.createGraphicsLayer()
-            // 录制时复制密度值，避免图层再次引用外层绘制上下文。
+            // 录制时复制密度值，避免图层再次引用外层绘制上下文。搜索标记不进入正文录制。
             val density = Density(scope.density, scope.fontScale)
             layer.record(density, scope.layoutDirection, IntSize(scope.size.width.toInt(), scope.size.height.toInt())) {
                 drawPaperPage(page, 0f, origin, paint)
@@ -324,24 +350,36 @@ internal class PaperLayers(private val graphics: GraphicsContext, private val re
         }
         recent[page] = entry
         scope.drawLayer(entry.layer)
+        if (marks.isNotEmpty()) scope.drawPaperHighlights(page, 0f, origin, marks)
+    }
+
+    private fun evictFor(protectedPages: Set<ReaderPage>) {
+        val limit = capacity.coerceAtLeast(1)
+        while (recent.size >= limit) {
+            val key = recent.keys.firstOrNull { it !in protectedPages } ?: recent.keys.firstOrNull() ?: break
+            release(recent.remove(key)!!)
+        }
     }
 
     private fun release(entry: Entry) {
         graphics.releaseGraphicsLayer(entry.layer)
         entry.images?.close()
+        releases++
     }
 
     fun close() {
         recent.values.forEach(::release)
         recent.clear()
     }
+
+    internal val stats: Stats get() = Stats(recent.size, hits, misses, releases)
 }
 
 @Composable
-internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache): PaperLayers {
+internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache, capacity: Int = 6): PaperLayers {
     val graphics = LocalGraphicsContext.current
-    val layers = remember(reader, paints, graphics, LocalDensity.current, LocalLayoutDirection.current) {
-        PaperLayers(graphics, reader)
+    val layers = remember(reader, paints, graphics, LocalDensity.current, LocalLayoutDirection.current, capacity) {
+        PaperLayers(graphics, reader, capacity)
     }
     DisposableEffect(layers) { onDispose(layers::close) }
     return layers
@@ -354,7 +392,9 @@ private fun ReaderPageCanvas(
     val current = reader.currentPage ?: return
     val next = reader.adjacent(1)?.let(reader::pageAt)
     val previous = reader.adjacent(-1)?.let(reader::pageAt)
-    val highlights = reader.searchHighlightRects
+    val protectedPages = remember(current, next, previous) {
+        buildSet { previous?.let(::add); add(current); next?.let(::add) }
+    }
     val paints = remember(reader, reader.navigationVersion, reader.currentChapterIndex, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
@@ -377,10 +417,12 @@ private fun ReaderPageCanvas(
             key(page) {
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
                 val paint = remember(paints) { paints.paint(page) }
-                val marks = if (side == 0) highlights else emptyList()
-                // 邻页切换为当前页只更新图层平移，纸面和标注未变时保留绘制回调。
-                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, marks) {
-                    { layers.draw(this, page, inset, paint, marks) }
+                // 邻页切换为当前页只更新图层平移；高亮在绘制阶段读取，不触发组合重组。
+                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, protectedPages, side) {
+                    {
+                        val marks = if (side == 0) reader.searchHighlightRects else emptyList()
+                        layers.draw(this, page, inset, paint, marks, protectedPages)
+                    }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
                     translationX = coverShift(side, turn.offset, next != null) * size.width
@@ -498,3 +540,17 @@ internal fun ReaderPreferences.readerStyle(): CssReaderStyle = CssReaderStyle(
     lineHeightMultiplier = lineHeightMultiplier,
     paragraphSpacing = paragraphSpacingPx,
 )
+
+/** 正文层之外的搜索标记层；平移、密度和裁剪与 drawPaperPage 保持一致。 */
+internal fun DrawScope.drawPaperHighlights(page: ReaderPage, shift: Float, inset: Offset, highlights: List<Rect>) {
+    if (highlights.isEmpty()) return
+    translate(shift) {
+        translate(inset.x, inset.y) {
+            scale(density, pivot = Offset.Zero) {
+                clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
+                    for (rect in highlights) drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), rect.topLeft, rect.size)
+                }
+            }
+        }
+    }
+}

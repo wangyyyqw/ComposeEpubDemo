@@ -68,6 +68,7 @@ internal fun ReaderScrollPaper(
     preferences: ReaderPreferences,
     interaction: ReaderPaperInteraction,
     list: LazyListState = rememberLazyListState(),
+    measurer: androidx.compose.ui.text.TextMeasurer? = null,
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, volumeKeyPaging = false) { }
     val density = LocalDensity.current
@@ -83,7 +84,7 @@ internal fun ReaderScrollPaper(
     }
     // 读取组合中的恢复状态作为 effect key；导航已就绪但 pages 未变化时也必须滚到新锚点。
     val restorePosition = reader.scrollRestorePosition
-    val measurer = remember(reader) {
+    val activeMeasurer = measurer ?: remember(reader) {
         androidx.compose.ui.text.TextMeasurer(
             reader.fontResolver,
             androidx.compose.ui.unit.Density(1f, 1f),
@@ -91,6 +92,7 @@ internal fun ReaderScrollPaper(
         )
     }
     val pages by remember(reader) { derivedStateOf { reader.scrollPages } }
+    val latestPages = rememberUpdatedState(pages)
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
@@ -135,7 +137,7 @@ internal fun ReaderScrollPaper(
     val dark = !preferences.inkMode && preferences.appearance.resolve(isSystemInDarkTheme()).isDark
     LaunchedEffect(reader, geometry.viewport, style, density.density, paper, dark) {
         if (geometry.viewport.width > 0 && geometry.viewport.height > 0) {
-            reader.setEpubContentSize(geometry.viewport, measurer, style, density.density, paper, dark)
+            reader.setEpubContentSize(geometry.viewport, activeMeasurer, style, density.density, paper, dark)
         }
     }
     LaunchedEffect(reader.navigationVersion) { footnotes.dismiss() }
@@ -157,7 +159,7 @@ internal fun ReaderScrollPaper(
             restoreInFlight = null
         }
     }
-    LaunchedEffect(reader, pages, windowVersion, density.density) {
+    LaunchedEffect(reader, windowVersion, density.density) {
         snapshotFlow { latestViewport.value() }.collectLatest { actual ->
             if (actual == null) return@collectLatest
             if (restoreInFlight != null || reader.scrollRestorePosition != null) return@collectLatest
@@ -167,9 +169,11 @@ internal fun ReaderScrollPaper(
             if (reader.navigationVersion == actual.navigationVersion) reader.flushScrollPosition()
         }
     }
-    LaunchedEffect(reader, list, pages) {
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { pages.getOrNull(it.index)?.chapterIndex }.distinct() }
-            .collectLatest { chapters -> chapters.forEach(reader::prepareScrollChapter) }
+    LaunchedEffect(reader, list) {
+        snapshotFlow {
+            val currentPages = latestPages.value
+            list.layoutInfo.visibleItemsInfo.mapNotNull { currentPages.getOrNull(it.index)?.chapterIndex }.distinct()
+        }.collectLatest { chapters -> chapters.forEach(reader::prepareScrollChapter) }
     }
 
     val tapHandler = rememberUpdatedState<(Offset) -> Unit> { position ->
@@ -268,7 +272,7 @@ private fun ScrollPaperList(
             pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
         }
     }
-    val layers = rememberPaperLayers(reader, paints)
+    val layers = rememberPaperLayers(reader, paints, capacity = 8)
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             ScrollPaperSegment(reader, page, layers, paints, originX)

@@ -7,6 +7,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.ui.PageTurn
 import dev.composeepub.demo.ui.ReaderPaper
@@ -49,10 +52,13 @@ fun EpubReader(
         reader.setReadingLayoutMode(preferences.readingLayoutMode)
     }
     val interaction = ReaderPaperInteraction(onOpenMenu, enabled && reader.navigationState !is ReaderNavigationState.Loading)
+    val measurer = remember(reader, reader.fontResolver) {
+        TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr)
+    }
     when (preferences.readingLayoutMode) {
-        ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, modifier, preferences, interaction, contentInsets)
+        ReadingLayoutMode.Paged -> ReaderPaper(reader, turn, modifier, preferences, interaction, contentInsets, measurer)
         ReadingLayoutMode.ContinuousScroll -> ReaderScrollPaper(
-            reader, modifier.windowInsetsPadding(contentInsets), preferences, interaction,
+            reader, modifier.windowInsetsPadding(contentInsets), preferences, interaction, measurer = measurer,
         )
     }
 }
