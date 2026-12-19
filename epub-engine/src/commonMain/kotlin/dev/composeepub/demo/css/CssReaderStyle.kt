@@ -282,7 +282,7 @@ private class InlineFlow {
                         pendingSpace = false
                         if (text.isNotEmpty()) text.append('\n')
                     }
-                    node.tag in setOf("rt", "rtc", "rp") -> Unit
+                    node.isRubyAnnotation -> Unit
                     node.style.display !in INLINE_DISPLAYS -> hasBlock = true
                     node.tag in REPLACED_TAGS ||
                         node.tag == "object" && node.attributes["data"]?.isNotBlank() == true -> hasImage = true

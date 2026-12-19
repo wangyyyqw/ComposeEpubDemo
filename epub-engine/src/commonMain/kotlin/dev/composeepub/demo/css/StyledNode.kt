@@ -19,6 +19,9 @@ data class StyledElement(
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
 }
 
+internal val StyledElement.isRubyAnnotation: Boolean
+    get() = tag == "rt" || tag == "rtc" || tag == "rp"
+
 data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
 
 /** Before/After 生成子树没有原文位置；FirstLetter 仅标识原文首字的样式规则。 */

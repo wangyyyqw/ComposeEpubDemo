@@ -27,6 +27,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
@@ -234,7 +235,7 @@ internal suspend fun paginateChapterCooperatively(
         }
     }
     val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
-        applyProseSpacingDefaults(applyProseLineFillEligibility(styledRoot, checkCancellation), checkCancellation)
+        applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
     val resumeOffset = if (resume == null) 0 else {
         (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
@@ -1054,20 +1055,21 @@ internal fun StyledElement.supportsInlineBoxContent(checkCancellation: () -> Uni
 /** 纯折叠空白沿用已验证的零来源空盒路径。 */
 internal fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { child ->
     when (child) {
-        is StyledText -> style.whiteSpace in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap) &&
+        is StyledText -> style.whiteSpace in collapsibleSpaces &&
             child.text.all { it in " \t\n\r\u000C" }
         is StyledElement -> child.style.display == CssDisplay.None
     }
 }
+
+private val flowImageContainers = setOf("p", "div", "figure", "a", "span", "b", "strong", "i", "em", "small")
+private val collapsibleSpaces = setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)
 
 /** 仅提升唯一实质图片；硬换行、不可折叠空白、生成内容和其他兄弟节点继续走行内流。 */
 private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledElement? {
     checkCancellation()
     if (source != StyledElementSource.Document || style.position != CssPosition.Static) return null
     if (isImage()) return takeUnless { isZhangyueNote() }
-    if (tag !in setOf("p", "div", "figure", "a", "span", "b", "strong", "i", "em", "small") ||
-        style.whiteSpace !in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)
-    ) return null
+    if (tag !in flowImageContainers || style.whiteSpace !in collapsibleSpaces) return null
     var image: StyledElement? = null
     for (child in children) {
         checkCancellation()
@@ -1088,7 +1090,7 @@ private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledEl
 private fun StyledElement.standaloneFlowImages(checkCancellation: () -> Unit): Set<StyledElement> {
     onlyFlowImage(checkCancellation)?.let { return setOf(it) }
     if (source != StyledElementSource.Document || style.position != CssPosition.Static ||
-        style.whiteSpace !in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap)) return emptySet()
+        style.whiteSpace !in collapsibleSpaces) return emptySet()
     val result = mutableSetOf<StyledElement>()
     for (child in children) {
         checkCancellation()
@@ -1274,8 +1276,8 @@ private fun StyledElement.decorationBackgroundForDescendants(inherited: UInt?, p
 private fun StyledElement.hasPromotedDecorationChild(inlineDepth: Int = 0): Boolean =
     children.filterIsInstance<StyledElement>().any { child ->
         if (child.style.display == CssDisplay.None || child.tag == "br" ||
-            child.tag in setOf("rt", "rtc", "rp") && child.style.display != CssDisplay.Block ||
-            child.tag in setOf("img", "image") || child.tag == "object" && !child.attributes["data"].isNullOrBlank()
+            child.isRubyAnnotation && child.style.display != CssDisplay.Block ||
+            child.isImage()
         ) false else when (child.flowRole(inlineDepth)) {
             FlowRole.PromotedBlock -> true
             FlowRole.Inline -> child.hasPromotedDecorationChild(inlineDepth + 1)

@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
     Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f),
@@ -548,14 +549,14 @@ internal enum class FlowRole { Inline, Block, PromotedBlock }
 
 /** 与正式 flush 分派相同；跨过行内祖先的是子块，行内前后文仍使用原段落。 */
 internal fun StyledElement.flowRole(inlineDepth: Int): FlowRole = when {
-    tag == "br" || tag in setOf("rt", "rtc", "rp") && style.display != CssDisplay.Block || style.display == CssDisplay.None ||
+    tag == "br" || isRubyAnnotation && style.display != CssDisplay.Block || style.display == CssDisplay.None ||
         style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock -> FlowRole.Inline
     inlineDepth > 0 || style.display == CssDisplay.Block && tag !in parsedBlockTags -> FlowRole.PromotedBlock
     else -> FlowRole.Block
 }
 
 internal fun StyledElement.retainsFlowRole(promoted: Boolean): Boolean =
-    style.writingMode == CssWritingMode.HorizontalTb && tag !in setOf("html", "body") &&
+    style.writingMode == CssWritingMode.HorizontalTb && tag != "html" && tag != "body" &&
         (tag in containerTags || promoted)
 
 private val containerTags = setOf("div", "section", "article", "aside", "main", "header", "footer", "blockquote", "figure", "h1", "h2", "h3", "h4", "h5", "h6")
@@ -585,7 +586,7 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
     fun visit(node: StyledElement, parent: StyledElement?, inlineDepth: Int) {
         checkCancellation()
         if (node.style.display == CssDisplay.None || node.tag == "br" ||
-            node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
+            node.isRubyAnnotation && node.style.display != CssDisplay.Block) return
         if (node !== root && node.style.position == CssPosition.Fixed) result.pendingFixed++
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
@@ -597,7 +598,7 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         }
         val block = if (role == FlowRole.Inline) parent else node
         val depth = if (role == FlowRole.Inline) inlineDepth + 1 else 0
-        node.children.filterIsInstance<StyledElement>().forEach { visit(it, block, depth) }
+        for (child in node.children) if (child is StyledElement) visit(child, block, depth)
     }
     visit(root, null, 0)
     return result

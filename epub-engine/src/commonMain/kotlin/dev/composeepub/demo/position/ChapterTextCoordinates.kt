@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLink
@@ -141,10 +142,10 @@ private class CoordinateCollector(chapter: EpubChapter, private val checkCancell
         checkCancellation()
         if (node.source != StyledElementSource.Document || node.style.display == CssDisplay.None ||
             node.sourcePath in hidden || node.tag in ignoredTags || node.tag in BLOCK_TREE_HIDDEN_TAGS ||
-            node.tag in setOf("rt", "rtc", "rp") && node.style.display != CssDisplay.Block) return
-        val blockLevel = node.style.display !in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)
+            node.isRubyAnnotation && node.style.display != CssDisplay.Block) return
+        val blockLevel = node.style.display != CssDisplay.Inline && node.style.display != CssDisplay.InlineBlock
         if (blockLevel) flush()
-        val cell = node.tag in setOf("td", "th", "caption")
+        val cell = node.tag == "td" || node.tag == "th" || node.tag == "caption"
         val previousCell = cellStart
         if (cell) cellStart = text.length
         val visible = node.style.visibility == CssVisibility.Visible

@@ -34,7 +34,6 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.analyzeFullPageImageTree
-import dev.composeepub.demo.layout.applyProseLineFillEligibility
 import dev.composeepub.demo.layout.applyProseSpacingDefaults
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
@@ -78,7 +77,7 @@ private val cssDensity = Density(1f, 1f)
 
 /** 采集与正式桌面会话共用的正文投影树；不在 CaptureStyles 中重新推导计算值。 */
 internal fun captureProjectedChapter(styled: StyledChapter): StyledChapter = styled.copy(
-    root = applyProseSpacingDefaults(applyProseLineFillEligibility(styled.root, {}), {}),
+    root = applyProseSpacingDefaults(styled.root),
 )
 
 /** 采集分页的唯一入口：正式 contract、图片元数据与真实 bitmap 解码均在此接线。 */

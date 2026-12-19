@@ -79,6 +79,26 @@ class ProseFragmentDefaultsTest {
         }
     }
 
+    @Test
+    fun 行内伪内容和浮动只取消行尾补齐且隐藏浮动保留资格() {
+        val span = EpubElement("span", emptyMap(), listOf(EpubText("侧注")))
+        val paragraph = EpubElement("p", emptyMap(), listOf(EpubText(text), span))
+        val cases = listOf(
+            "" to true,
+            "p::after{content:'。'}" to false,
+            "span{float:right}" to false,
+            "span{display:none;float:right}" to true,
+        )
+        for (reader in listOf(null, CssReaderStyle(fontSize = 24f))) {
+            for ((css, fill) in cases) {
+                val block = projectedParagraph(paragraph, css, reader)
+                assertEquals(fill, block.allowsProseLineFill, css)
+                assertEquals(CssTextAlign.Justify, block.style.textAlign, css)
+                assertEquals(CssTextSpacingTrim.TrimAll, block.style.textSpacingTrim, css)
+            }
+        }
+    }
+
     private fun projectedParagraph(content: EpubElement, css: String, reader: CssReaderStyle?): StyledElement {
         val path = "OPS/fragment.xhtml"
         val root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(content))))
