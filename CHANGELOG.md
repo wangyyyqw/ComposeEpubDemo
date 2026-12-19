@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 翻页绘制复用页面的文字裁剪范围和变换矩阵，同一次配色复用相同字色和底色的对比度结果。修复多看图集可见帧丢失波浪线和自定义下划线的问题。
+
 - 新增 `EpubPagePaint.withDecorations`，在整页绘制时按需替换背景、边框或轮廓，保留作者的分组和变换。重复背景沿用 CSS 指定的定位方向。
 
 - 宿主可用 `EpubBackground.draw`、`EpubBorder.draw` 和 `EpubBackground.drawOutline` 独立绘制盒子装饰。修复背景平铺及负偏移渐变在定位区外被过早裁剪的问题。

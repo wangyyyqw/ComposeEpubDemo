@@ -163,6 +163,29 @@ class GalleryPaginationTest {
     }
 
     @Test
+    fun `图集切帧后只为当前帧绘制多看波浪线和标准下划线`() = withGalleryBook(
+        """<div class="duokan-image-gallery">
+            <div class="duokan-image-gallery-cell"><p style="text-decoration:duokan-wavyline;
+                duokan-text-decoration-width:2px;duokan-text-decoration-color:red">第一帧</p></div>
+            <div class="duokan-image-gallery-cell"><p style="text-decoration:underline solid blue 2px">第二帧</p></div>
+        </div>""",
+    ) { chapter ->
+        val page = paginateChapter(chapter, styleChapter(chapter), 160, 160, measurer).single()
+        val gallery = page.galleries.single()
+        val colors = listOf(Color.Red, Color.Blue)
+        for (index in colors.indices) {
+            val selected = page.withImages(page.images, listOf(gallery.copy(selectedFrameIndex = index)))
+            val prepared = prepareReaderPagePaint(selected, ReaderPaintPalette(Color.White, Color.Black))
+            val image = paint(selected, prepared)
+            val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            assertTrue(colors[index].toArgb() in pixels)
+            assertFalse(colors[1 - index].toArgb() in pixels)
+            assertEquals(colors[index], prepared.underlines.values.single().single().color)
+            assertEquals(page.firstCfi, selected.firstCfi)
+        }
+    }
+
+    @Test
     fun `只有规范cell直接子节点才替换成gallery其余结构继续普通流`() = withGalleryBook(
         "<div class='duokan-image-gallery'>不是cell<div class='duokan-image-gallery-cell'><p>仍是正文</p></div></div>",
     ) { chapter ->
@@ -227,18 +250,19 @@ class GalleryPaginationTest {
         surface.makeImageSnapshot().toComposeImageBitmap()
     }
 
-    private fun paint(page: ReaderPage): BufferedImage = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
-        CanvasDrawScope().draw(
-            cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
-            Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat()),
-        ) {
-            drawRect(Color.White)
-            drawReaderPage(page)
-        }
-        surface.makeImageSnapshot().use { image ->
-            checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use {
-                ImageIO.read(ByteArrayInputStream(it.bytes))
+    private fun paint(page: ReaderPage, prepared: ReaderPagePaint? = null): BufferedImage =
+        Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
+            CanvasDrawScope().draw(
+                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat()),
+            ) {
+                drawRect(Color.White)
+                drawReaderPage(page, prepared)
+            }
+            surface.makeImageSnapshot().use { image ->
+                checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use {
+                    ImageIO.read(ByteArrayInputStream(it.bytes))
+                }
             }
         }
-    }
 }

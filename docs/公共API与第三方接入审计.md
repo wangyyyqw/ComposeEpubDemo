@@ -45,7 +45,7 @@
 ### 自建画布与翻页
 
 1. 在 `read` 或 `readWithLocation` 作用域中取得排版页。宿主决定何时绘制，目标可以是界面画布或位图上的 `CanvasDrawScope`。`page.draw(scope)` 和 `slice.draw(scope)` 走正文坐标，宿主自行处理变换。
-2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:62–95](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L62)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
+2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:74–110](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L74)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
 3. 基线的 `draw(scope, inset, highlights)` 使用固定琥珀色，透明度 35%。基线的 `turnPage` 在目标就绪后直接提交，见 [PaperPage.kt:39](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L39) 和 [ReaderSession.kt:971–997](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L971)。
 4. 本轮新增 `draw(scope, inset, highlights, highlightColor)` 和挂起函数 `turnPageWithPreview(forward) { target -> … }`。宿主在回调期间持有目标页的 `EpubPageData`，控制两页的位移、裁剪和透明度。返回真值提交一次，返回假值回弹，无目标时不执行回调。预览中断、导航或重排后不提交旧页。上述扩展不属于旧版 `0.1.0`。详见[画布与翻页示例](API使用指南.md#宿主自行绘制翻页过程)。
 
@@ -189,3 +189,21 @@
 - 公开签名仅新增 `EpubPagePaint.withDecorations` 及 JVM 默认参数入口。新对象沿用原有文字测量和配色结果。未设置回调的步骤直接使用默认绘制。回调替换整个步骤，包括该步骤自身的圆角、背景层和阴影。宿主应按需选择保留哪些步骤。
 - [独立宿主像素验证](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)覆盖平移、纸面边距、父级裁剪及半透明合成。宿主替换红底，保留蓝框并跳过轮廓，验证回调顺序、裁剪区外像素与原绘制对象互不影响。Android API 34 与 iOS 27 模拟器另验证整页替换渐变、跳过边框和轮廓、保留其他盒子的底色。未验证真机及全部滤镜组合。
 - 仓外包 SHA-256 为 `4c3f478241fc7748b3835b5c64117a1aa5902570ac2edd9fb9fe1141079acae7`。便携桌面测试通过 2,402 项，4 项跳过。独立引擎与组件宿主分别通过 57、65 项。首次组件验证暴露旧测试仅按页号选择回位切片，在相邻章预加载后出现重号，已按正式组件的章节与页号组合修订测试。两套示例通过四目标编译，AAR 扫描 1,215 和 118 个类，未命中已知不兼容集合调用。
+
+### 重绘分配与图集配色
+
+[页面绘制计划](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L599)随页保留文字裁剪、浮动底色判断和组变换矩阵。首次准备计划承担这部分计算。单次配色复用相同文字来源的对比度结果，保留作者显式字色与普通主题分别计算。可见图集帧也参与装饰处理，[切帧测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)检查多看红色波浪线和标准蓝色下划线的实际像素及隐藏帧不串色。
+
+在 macOS、JDK 17 上，以独立 JVM 按 `7e80161`、新版本、新版本、`7e80161` 顺序复测。同一宿主生成两章 EPUB，首章逐段编号，每段一行，字号 16、行高 1.5 倍、视口宽 360 CSS 像素。整页准备白底黑字配色后复用绘制对象和离屏位图。每个场景预热 10 组，测量 15 组取中位数，下表取两个进程中位数的平均值。分配量由 JVM 线程分配计数器测量，单位为字节。
+
+| 场景 | 单次准备配色耗时（微秒） | 配色分配量 | 单帧重绘耗时（微秒） | 重绘分配量 |
+| --- | ---: | ---: | ---: | ---: |
+| 18 段普通正文 | 1,556 → 1,531 | 492,404 → 416,490 | 134 → 133 | 1,904 → 1,904 |
+| 72 段分别平移 | 6,060 → 5,805 | 2,033,218 → 1,723,946 | 481 → 480 | 25,002 → 13,482 |
+| 72 段平移和波浪线 | 6,304 → 6,378 | 2,496,818 → 2,188,794 | 5,705 → 5,708 | 39,978 → 29,610 |
+| 72 段普通正文 | 5,850 → 5,835 | 2,000,338 → 1,727,938 | 525 → 535 | 6,626 → 6,626 |
+| 72 段保留作者字色 | 54.7 → 26.7 | 109,034 → 28,922 | 561 → 532 | 4,898 → 4,898 |
+
+五组输出逐像素计算的 CRC32 均与改动前一致。配色分配量下降 12% 至 73%，平移样本的单帧分配量下降 46%。重绘耗时有升有降，普通长页增加约 1.7%。该实验未测首次开书、首次绘制、原生图形内存或真机峰值，不能据此推断设备帧率。
+
+本轮仓外包 SHA-256 为 `763ef442cf2a73be1fad24ad72233062327c56f15fc11352c666fa7f30b41d2d`。公开签名检查通过。便携桌面测试通过 2,403 项，跳过 4 项。80 项绘制定向测试通过。另行运行的非便携绘制专项中，7 项因缺少 `footnote-formats.epub` 和 `mixed-fonts.epub` 无法验证。独立引擎和组件宿主分别通过 57、65 项，两套示例均通过四目标编译。AAR 检查覆盖 1,216 和 118 个类，未发现已知不兼容集合调用。Android API 34 和 iOS 27 模拟器均验证了切帧后的红色多看波浪线和绿色标准下划线，图集区域中只出现当前帧的装饰色。

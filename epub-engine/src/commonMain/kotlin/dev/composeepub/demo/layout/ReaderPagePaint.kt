@@ -42,53 +42,58 @@ private data class ReaderTextMeasurerKey(
     val layoutDirection: LayoutDirection,
 )
 
-private fun pageLayouts(page: ReaderPage) = buildList {
-    fun collect(current: ReaderPage) {
-        val preserveExplicit = current.authorPageBackground != null || current.authorPageBackgroundImage != null ||
-            current.authorPageGradient != null || current.hasBleed
-        for (slice in current.textSlices) {
-            add(slice.layout to preserveExplicit)
-            slice.sourceLayout?.let { add(it to preserveExplicit) }
+/** 先登记实际绘制带，再处理仅供来源映射或其他装饰使用的布局。图集只遍历当前帧。 */
+private fun ReaderPage.visitLayouts(visit: (TextLayoutResult, Boolean, Boolean) -> Unit) {
+    val preserve = authorPageBackground != null || authorPageBackgroundImage != null || authorPageGradient != null || hasBleed
+    fun auxiliary(layout: TextLayoutResult) = visit(layout, preserve, false)
+    fun collectLine(line: ReaderLine) {
+        if (line.paintHyphenTail) line.hyphenTail?.let { auxiliary(it.layout) }
+        for (glyph in line.verticalGlyphs) {
+            auxiliary(glyph.layout)
+            glyph.emphasis?.mark?.layout?.let(::auxiliary)
         }
-        addAll(current.rubies.map { it.layout to preserveExplicit })
-        for (line in current.lines + current.tableLines) {
-            if (line.paintHyphenTail) line.hyphenTail?.let { add(it.layout to preserveExplicit) }
-            addAll(line.verticalGlyphs.map { it.layout to preserveExplicit })
-            addAll(line.verticalRubies.flatMap { ruby -> ruby.glyphs.map { it.layout to preserveExplicit } })
-            addAll(line.emphasisRuns.mapNotNull { it.item.mark?.layout?.let { layout -> layout to preserveExplicit } })
-            addAll(line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout?.let { layout -> layout to preserveExplicit } })
-        }
-        for (gallery in current.galleries) {
-            // 只为选中帧准备配色，避免重测不可见内容。
-            gallery.visibleFrame?.pages?.forEach(::collect)
-        }
+        for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) auxiliary(glyph.layout)
+        for (run in line.emphasisRuns) run.item.mark?.layout?.let(::auxiliary)
     }
-    collect(page)
-}.distinctBy { it.first }
+    for (slice in textSlices) visit(slice.layout, preserve, true)
+    for (slice in textSlices) slice.sourceLayout?.let(::auxiliary)
+    for (ruby in rubies) auxiliary(ruby.layout)
+    for (line in lines) collectLine(line)
+    for (line in tableLines) collectLine(line)
+    for (gallery in galleries) gallery.visibleFrame?.pages?.forEach { it.visitLayouts(visit) }
+}
+
+private fun TextLayoutResult.decorations(text: AnnotatedString): List<ReaderUnderline> {
+    val custom = cssDecorations(text)
+    val platform = platformUnderlines(this, text)
+    if (custom.isEmpty()) return platform
+    if (platform.isEmpty()) return custom
+    return platform.filterNot { line -> custom.any { it.start < line.end && it.end > line.start } } + custom
+}
 
 fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint =
     prepareReaderPagePaint(page, palette, null)
 
 /** 安全区使用画布物理像素，随绘制结果进入快照键，不参与分页。 */
 fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBounds: Rect?): ReaderPagePaint {
-    val originals = pageLayouts(page)
+    val layouts = mutableMapOf<TextLayoutResult, TextLayoutResult>()
     val measurers = mutableMapOf<ReaderTextMeasurerKey, TextMeasurer>()
+    val normalColors = mutableMapOf<String, SpanStyle?>()
+    val authorColors = mutableMapOf<String, SpanStyle?>()
     val underlines = mutableMapOf<TextLayoutResult, List<ReaderUnderline>>()
-    val layouts = originals.associate { (original, preserveExplicit) ->
-        val input = original.layoutInput
-        val colored = input.text.paintText(palette, preserveExplicit)
-        val custom = original.cssDecorations(colored)
-        val strokes = platformUnderlines(original, colored).filterNot { line ->
-            custom.any { it.start < line.end && it.end > line.start }
-        } + custom
-        val text = if (strokes.isEmpty() || page.textSlices.none { it.layout === original }) colored else {
-            underlines[original] = strokes
-            AnnotatedString.Builder(colored).apply {
-                for (stroke in strokes) addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, stroke.end)
-            }.toAnnotatedString()
-        }
-        original to if (text == input.text) original else {
-            // 不复用只改 layoutInput 的假副本：让新 MultiParagraph 真实接收颜色。
+    page.visitLayouts { original, preserveExplicit, isSlice ->
+        layouts.getOrPut(original) {
+            val input = original.layoutInput
+            val colored = input.text.paintText(palette, preserveExplicit, if (preserveExplicit) authorColors else normalColors)
+            val strokes = if (isSlice) original.decorations(colored) else emptyList()
+            val text = if (strokes.isEmpty()) colored else {
+                underlines[original] = strokes
+                AnnotatedString.Builder(colored).apply {
+                    for (stroke in strokes) addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, stroke.end)
+                }.toAnnotatedString()
+            }
+            if (text == input.text) return@getOrPut original
+            // 由新的 MultiParagraph 应用颜色和装饰。
             val key = ReaderTextMeasurerKey(input.fontFamilyResolver, input.density, input.layoutDirection)
             val measurer = measurers.getOrPut(key) {
                 TextMeasurer(key.fontFamilyResolver, key.density, key.layoutDirection, cacheSize = 0)
@@ -106,28 +111,41 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds)
 }
 
-private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExplicit: Boolean): AnnotatedString {
+private fun AnnotatedString.paintText(
+    palette: ReaderPaintPalette, preserveExplicit: Boolean, overrides: MutableMap<String, SpanStyle?>,
+): AnnotatedString {
     val sources = getStringAnnotations(ReaderPaintAnnotation, 0, length)
     if (sources.isEmpty()) return this
-    // 一个原文字色区间会被两端对齐切成很多字距跨度，颜色解码和对比度只算一次。
-    val overrides = sources.distinctBy { it.item }.associate { range ->
+    // 同一页的相同字色与底色复用对比度结果，null 表示保留原色。
+    for (range in sources) {
+        if (range.item in overrides) continue
         val source = ReaderPaintStyle.decode(range.item)
         val color = palette.textColor(source, preserveExplicit)
-        range.item to color.takeIf { it != Color(source.color.toInt()) }
+        overrides[range.item] = if (color == Color(source.color.toInt())) null else SpanStyle(color = color)
     }
-    if (overrides.values.all { it == null }) return this
+    if (sources.none { overrides[it.item] != null }) return this
     val builder = AnnotatedString.Builder(this)
     val spans = spanStyles.sortedBy { it.start }
-    val boundaries = (listOf(0, length) + spanStyles.flatMap { listOf(it.start, it.end) } +
-        sources.flatMap { listOf(it.start, it.end) }).distinct().sorted()
-    for ((start, end) in boundaries.zipWithNext()) {
-        val color = sources.lastOrNull { it.start <= start && it.end >= end }
+    val boundaries = IntArray(2 * (spans.size + sources.size))
+    var index = 0
+    fun add(range: AnnotatedString.Range<*>) {
+        boundaries[index++] = range.start
+        boundaries[index++] = range.end
+    }
+    spans.forEach(::add)
+    sources.forEach(::add)
+    boundaries.sort()
+    for (i in 1 until boundaries.size) {
+        val start = boundaries[i - 1]
+        val end = boundaries[i]
+        if (start == end) continue
+        val style = sources.lastOrNull { it.start <= start && it.end >= end }
             ?.let { overrides[it.item] } ?: continue
         // Skiko 按起点加入活动跨度；保留间距处理等运行期追加的有效透明前景。
         val foreground = spans.lastOrNull { it.start <= start && it.end >= end && it.item.color.isSpecified }?.item?.color
         if (foreground?.alpha == 0f) continue
         // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
-        builder.addStyle(SpanStyle(color = color), start, end)
+        builder.addStyle(style, start, end)
     }
     return builder.toAnnotatedString()
 }
