@@ -460,7 +460,12 @@ internal data class ReaderTextSlice(
     val paintShiftY: Float = 0f,
     /** 独立塑形的末行保留原段落，来源区间与实际字形使用同一主题。 */
     val sourceLayout: TextLayoutResult? = null,
-)
+    val paintBaseline: LinePaintBaseline? = null,
+    val trimBaseline: LinePaintBaseline? = null,
+) {
+    fun paintShiftYAt(density: Float): Float =
+        if (paintBaseline == null) paintShiftY else paintShiftY + paintBaseline.shiftPx(density, trimBaseline) / density
+}
 
 /** 基文范围属于该页 [lineIndex] 行的最终 TLR；注音没有独立的原文/选区位置。 */
 internal data class ReaderRuby(
@@ -569,8 +574,8 @@ internal sealed class ReaderPaintStep {
     }
 }
 
-internal fun DrawScope.drawReaderBackground(background: ReaderBackground) {
-    val rect = background.paintRect(density)
+internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepared: Boolean = true) {
+    val rect = background.paintRect(density, prepared)
     if (background.inlineMetrics != null && background.backgroundBox == null && background.color != null &&
         background.decorationClip == null && background.gradient == null && background.image == null
     ) {
@@ -765,11 +770,11 @@ private fun DrawScope.drawReaderStep(
     when (step) {
         is ReaderPaintStep.Background -> {
             val item = step.item.onPaper(paper)
-            if (paint?.decorations?.background?.invoke(this, item) != true) drawReaderBackground(item)
+            if (paint?.decorations?.background?.invoke(this, item) != true) drawReaderBackground(item, paint != null)
         }
         is ReaderPaintStep.Outline -> {
             val item = step.item.onPaper(paper)
-            if (paint?.decorations?.outline?.invoke(this, item) != true) drawBoxOutline(item)
+            if (paint?.decorations?.outline?.invoke(this, item) != true) drawBoxOutline(item, paint != null)
         }
         is ReaderPaintStep.Border -> {
             val border = step.item
@@ -852,7 +857,9 @@ internal fun DrawScope.drawReaderTextInk(
     slice: ReaderTextSlice, paint: ReaderPagePaint?, inkBlend: BlendMode, clipped: Boolean, opaqueBase: Boolean = false,
 ) {
     val layout = paint?.layoutFor(slice.layout) ?: slice.layout
-    val origin = slice.origin + Offset(0f, slice.paintShiftY)
+    // 未准备配色的旧绘制入口使用原生布局坐标，保留与直接 drawText 相同的行带。
+    val shift = if (paint == null) slice.paintShiftY else slice.paintShiftYAt(density)
+    val origin = slice.origin + Offset(0f, shift)
     val blend = if (opaqueBase) BlendMode.SrcAtop else inkBlend
     val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
     val strokes = paint?.underlines?.get(slice.layout)

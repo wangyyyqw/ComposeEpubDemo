@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.SpanStyle
 import dev.composeepub.demo.css.CssStyle
@@ -13,38 +14,47 @@ internal class InlineBackgroundStyle(
 /** 横向从最终排版取范围，纵向按字体上下沿定位，不把行间留白涂上底色。 */
 internal data class InlineBackgroundRun(
     val style: CssStyle, val from: Int, val until: Int, val first: Boolean, val last: Boolean,
-    val offset: Float, val metrics: InlineBackgroundMetrics,
+    val offset: Float, val lineAscent: Float, val ascent: Float, val descent: Float,
 ) {
-    fun bounds(line: ReaderLine, x: Float, baseline: Float, width: Float): Rect? {
+    fun metrics(baseline: LinePaintBaseline?, firstLine: LinePaintBaseline?) =
+        InlineBackgroundMetrics(lineAscent, ascent, descent, baseline, firstLine)
+
+    fun bounds(line: ReaderLine, baseline: Offset, width: Float): Rect? {
         val layout = line.textLayout
         val start = line.layoutStart + from
         val end = minOf(line.layoutStart + until, line.layoutEnd)
         if (start >= end) return null
         val content = if (end == start + 1) layout.getBoundingBox(start) else layout.getPathForRange(start, end).getBounds()
         if (content.width <= 0f) return null
-        val y = baseline + offset + (metrics.lineAscent.roundToInt() - metrics.lineAscent)
+        val x = baseline.x
+        val y = baseline.y + offset + (lineAscent.roundToInt() - lineAscent)
         val padding = style.padding
         val border = style.border
         return Rect(
             x + content.left - if (first) padding.left.resolve(width) + border.left.effectiveWidth else 0f,
-            y - metrics.ascent.roundToInt() - padding.top.resolve(width) - border.top.effectiveWidth,
+            y - ascent.roundToInt() - padding.top.resolve(width) - border.top.effectiveWidth,
             x + content.right + if (last) padding.right.resolve(width) + border.right.effectiveWidth else 0f,
-            y + metrics.descent.roundToInt() + padding.bottom.resolve(width) + border.bottom.effectiveWidth,
+            y + descent.roundToInt() + padding.bottom.resolve(width) + border.bottom.effectiveWidth,
         )
     }
 }
 
 /** 保留未取整的上下沿，宿主切换画布密度时只重新对齐像素，不重新分页。 */
-internal class InlineBackgroundMetrics(val lineAscent: Float, val ascent: Float, val descent: Float) {
-    fun paintRect(rect: Rect, density: Float): Rect {
+internal class InlineBackgroundMetrics(
+    private val lineAscent: Float, private val ascent: Float, private val descent: Float,
+    private val baseline: LinePaintBaseline?, private val firstLine: LinePaintBaseline?,
+) {
+    fun paintRect(rect: Rect, density: Float, prepared: Boolean): Rect {
         fun snap(value: Float) = (value * density).roundToInt() / density
-        fun delta(value: Float) = snap(value) - value.roundToInt()
-        val shift = delta(lineAscent)
+        // 在设备像素里合并余量，避免长页小数坐标多次换算，把半像素边缘取到错误一侧。
+        fun deltaPx(value: Float) = (value * density).roundToInt() - value.roundToInt() * density
+        val dy = if (prepared && baseline != null) baseline.shiftPx(density, firstLine) else deltaPx(lineAscent)
         return Rect(
-            snap(rect.left), snap(rect.top + shift - delta(ascent)),
-            snap(rect.right), snap(rect.bottom + shift + delta(descent)),
+            snap(rect.left), (rect.top * density + dy - deltaPx(ascent)).roundToInt() / density,
+            snap(rect.right), (rect.bottom * density + dy + deltaPx(descent)).roundToInt() / density,
         )
     }
 }
 
-internal fun ReaderBackground.paintRect(density: Float): Rect = inlineMetrics?.paintRect(rect, density) ?: rect
+internal fun ReaderBackground.paintRect(density: Float, prepared: Boolean = true): Rect =
+    inlineMetrics?.paintRect(rect, density, prepared) ?: rect

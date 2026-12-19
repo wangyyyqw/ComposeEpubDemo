@@ -2985,6 +2985,7 @@ public final class dev/composeepub/engine/EpubBackground {
 	public final fun getPaintOrder ()I
 	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
 	public final fun getTableCell ()Z
+	public final fun paintRectAt (F)Landroidx/compose/ui/geometry/Rect;
 }
 
 public final class dev/composeepub/engine/EpubBorder {
@@ -3760,6 +3761,7 @@ public final class dev/composeepub/engine/EpubTextSlice {
 	public final fun getPaintOrder ()I
 	public final fun getPaintShiftY ()F
 	public final fun getTop ()F
+	public final fun paintShiftYAt (F)F
 }
 
 public final class dev/composeepub/engine/EpubTextStyle {

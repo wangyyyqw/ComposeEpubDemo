@@ -27,11 +27,11 @@
 | 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–59、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
 | 位置和修订 | `readWithLocation`、`EpubResumeRequest`、`relocateEpubPositions`，EpubLocation.kt:7–48、EpubRevision.kt:11–51 | CFI 按书持久化。宿主更新内容版本，同版本页码提示才可用于恢复。修订迁移需要原书和新版，`Pending` 保留旧记录，`Approximate` 仅适用于进度。 |
 | 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:61–81、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
-| 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:34–245、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。整页绘制保留分组、裁剪和叠放顺序。 |
+| 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:36–258、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。整页绘制保留分组、裁剪和叠放顺序。 |
 | 整页替换装饰 | [`EpubPagePaint.withDecorations`](API使用指南.md#在整页绘制中替换装饰) | 原排版、配色与命中可复用。回调在已有的组变换、裁剪和叠放顺序中执行。返回 `true` 接管当前步骤，返回 `false` 继续默认绘制。整纸和根背景独立处理。 |
 | 在原图层替换图片 | [`EpubPagePaint.withImageRenderer`](API使用指南.md#在原图层替换图片) | 按正文图片内容框或整页纸面裁剪，缺图也可接管。可与装饰回调组合。图集仅处理当前帧，CSS 背景图和列表标记图不进入此回调。 |
-| 单独绘制文字 | [文字带](API使用指南.md#在宿主画布上单独绘制文字)与 [EpubPagePaint.drawTextSlice](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L136) | 下标来自同一快照的 `textSlices`。使用正文局部 CSS 像素，保留画布底图。包含横排字形、阴影和装饰线。宿主负责密度、边距、祖先变换及其他独立图层。 |
-| 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L209)的 `EpubBackground.draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
+| 单独绘制文字 | [文字带](API使用指南.md#在宿主画布上单独绘制文字)与 [EpubPagePaint.drawTextSlice](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L137) | 下标来自同一快照的 `textSlices`。使用正文局部 CSS 像素，保留画布底图。包含横排字形、阴影和装饰线。自行定位字形可用 `EpubTextSlice.paintShiftYAt(density)`。宿主负责密度、边距、祖先变换及其他独立图层。 |
+| 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L217)的 `EpubBackground.paintRectAt`、`draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
 | 图集 | `data.galleries`、`withGalleryFrame`、[galleryPages](API使用指南.md#取得图集当前帧的排版)，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图，宿主管理手势与帧下标。 |
 | 媒体 | `mediaAt`、`readResource`，[媒体类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
 | 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:110–172、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。[排版框和点击坐标](API使用指南.md#区分排版框和可见坐标)在书内变换后可能不同。 |
@@ -50,7 +50,7 @@
 2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:74–110](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L74)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
 3. 基线的 `draw(scope, inset, highlights)` 使用固定琥珀色，透明度 35%。基线的 `turnPage` 在目标就绪后直接提交，见 [PaperPage.kt:39](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L39) 和 [ReaderSession.kt:971–997](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L971)。
 4. 本轮新增 `draw(scope, inset, highlights, highlightColor)` 和挂起函数 `turnPageWithPreview(forward) { target -> … }`。宿主在回调期间持有目标页的 `EpubPageData`，控制两页的位移、裁剪和透明度。返回真值提交一次，返回假值回弹，无目标时不执行回调。预览中断、导航或重排后不提交旧页。上述扩展不属于旧版 `0.1.0`。详见[画布与翻页示例](API使用指南.md#宿主自行绘制翻页过程)。
-5. 在预览回调内用 [EpubPageData.boundsForRange](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L73) 取得目标页的标注框。传入章内 UTF-16 偏移或同书的 `EpubSourceRange`。保存范围 CFI 时按书和章区分，使用 `book.resolveRange(cfi, target.chapterIndex)` 恢复。此时 `book.currentPage` 和默认章节仍属于原页。切换图集帧后对返回的新数据取框，再按这份数据准备配色。预览结束、重排或关书时释放旧快照，避免继续持有章节索引和图片。
+5. 在预览回调内用 [EpubPageData.boundsForRange](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L74) 取得目标页的标注框。传入章内 UTF-16 偏移或同书的 `EpubSourceRange`。保存范围 CFI 时按书和章区分，使用 `book.resolveRange(cfi, target.chapterIndex)` 恢复。此时 `book.currentPage` 和默认章节仍属于原页。切换图集帧后对返回的新数据取框，再按这份数据准备配色。预览结束、重排或关书时释放旧快照，避免继续持有章节索引和图片。
 
 ## 兼容风险
 
@@ -100,7 +100,7 @@ Compose Desktop 1.9.3 的 [文字实现源码](https://repo.maven.apache.org/mav
 | --- | --- | --- |
 | 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L12)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
 | 所有渠道，接口 | 历史签名仍外露，新版与首版的 ABI 不兼容。 | 明示受维护入口和旧入口迁移期，审查六份签名差异。验证新增重载不改变旧调用，并单独列出需要重编译的接口。 |
-| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L281)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
+| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L357)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
 | 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
 | 仅限 Maven Central | [发布任务](../build.gradle.kts#L28)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
 
@@ -124,7 +124,7 @@ Compose Desktop 1.9.3 的 [文字实现源码](https://repo.maven.apache.org/mav
 建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
 
 - 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `367d2184fddc220a3de838b2cb190cf7d1408ec99b9f3abc2bde484d0afaad8c`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
-- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L151)、[bitmapDestination](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L179)、[turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L96)、图集和媒体接口，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
+- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L152)、[bitmapDestination](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L180)、[turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L96)、图集和媒体接口，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
 - 独立桌面工程从解压仓库解析依赖，仅引擎 52 项通过，启用阅读组件 60 项通过，后者包含前者。[图集测试](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt)和[媒体测试](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt)覆盖切帧绘制与链接、原视图有效期、多图标题、封面、外链过滤及读取上限。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
 - 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。独立宿主运行结果见下文。
 
@@ -268,7 +268,7 @@ Chrome 159 用 `elementFromPoint` 对照了九种叠放场景。两个同级定�
 
 相对 `22278e7`，三个引擎 Kotlin 签名文件各新增两个 `EpubPageData.boundsForRange` 重载，组件无变化。快照复用已就绪的章节 CFI 索引。Kotlin 的 `internal` 构造器不在这些签名文件内。桌面产物用 `javap` 对比可见该构造器增加了索引参数，直接调用旧内部构造器的 Java 二进制会失效。宿主从 `page.data`、`slice.data` 或翻页回调取数据。
 
-[独立宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L276)在双倍密度、带边距的画布上对照两页的标注像素，验证回弹时不保存进度、确认只保存一次。同章下一页使用非零章内偏移，跨章时原章范围在目标页返回空列表。另测滚动切片和多看图集切帧。
+[独立宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)在双倍密度、带边距的画布上对照两页的标注像素，验证回弹时不保存进度、确认只保存一次。同章下一页使用非零章内偏移，跨章时原章范围在目标页返回空列表。另测滚动切片和多看图集切帧。
 
 [纯引擎示例](../sdk/examples/engine/src/commonMain/kotlin/Read.kt)从解压包运行。双章样书的半程帧左半与原页左半、右半与目标页左半逐点相同，360 × 480 个像素全部吻合且两种高亮均可见。单页书只生成首帧，省略输出目录时仍可在终端阅读。两份示例和指南的翻页代码均通过桌面、Android、iOS 设备和模拟器 arm64 编译。
 
@@ -330,9 +330,9 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 在原图层替换图片
 
-[图片回调](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L121)复用原页的排版、配色、装饰回调和命中。返回 `true` 跳过默认绘制，返回 `false` 保留已经画出的内容并继续默认绘制。隐藏不会阻止图片加载或取消命中。投影和本体分开绘制，同一张图在一帧内可能多次进入回调。宿主应在回调外加载资源，不保存画布引用。
+[图片回调](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L122)复用原页的排版、配色、装饰回调和命中。返回 `true` 跳过默认绘制，返回 `false` 保留已经画出的内容并继续默认绘制。隐藏不会阻止图片加载或取消命中。投影和本体分开绘制，同一张图在一帧内可能多次进入回调。宿主应在回调外加载资源，不保存画布引用。
 
-[五项独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L118)覆盖行内图替换与回退、缺图和装饰组合、滚动切片的投影、整页图预览回弹和多看图集切帧。解包后的引擎示例用一份首章含缺图的书输出三张 360 × 480 帧，当前页和翻页中间帧均有 1,881 个占位灰色像素，下一页为零。Android API 34 和 iOS 27 模拟器各自绘制两张图，保留第一张的默认绘制，接管第二张。平移后圆形裁剪区内的中心像素为替换色，外角没有染色。
+[五项独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L122)覆盖行内图替换与回退、缺图和装饰组合、滚动切片的投影、整页图预览回弹和多看图集切帧。解包后的引擎示例用一份首章含缺图的书输出三张 360 × 480 帧，当前页和翻页中间帧均有 1,881 个占位灰色像素，下一页为零。Android API 34 和 iOS 27 模拟器各自绘制两张图，保留第一张的默认绘制，接管第二张。平移后圆形裁剪区内的中心像素为替换色，外角没有染色。
 
 与 `a6624f3` 相比，Android、桌面和 iOS 合并的引擎签名各新增一个 `withImageRenderer`，组件三份签名不变。前一开发包的桌面宿主测试类未经重编译，在前后两个隔离包上各通过 73 项。此结果只覆盖相邻开发包已测试的桌面调用，首版 `0.1.0` 的翻页接口仍有二进制不兼容问题。
 
@@ -361,7 +361,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 | 平铺径向 | 464,739 → 265,213 | 381,344 → 1,112 |
 | 平铺圆锥 | 806,974 → 648,484 | 330,144 → 992 |
 
-隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L218) 或 `EpubPagePaint.draw` 后重新编译。
+隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L232) 或 `EpubPagePaint.draw` 后重新编译。
 
 桌面通过 2,438 项，缺少冻结的表格和脚注样书跳过 4 项。独立宿主仅引擎通过 71 项，启用组件通过 79 项。两个示例均通过四目标编译。两个 AAR 检查 1,224 和 118 个类，未发现脚本所列的不兼容调用。Android API 34 和 iOS 27 模拟器均在三种密度下验证正负起点、零周期和径向色带。未发布或替换旧包。
 
@@ -403,7 +403,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 读取当前帧的排版分片
 
-[galleryPages](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L64)按需包装选中帧已有的排版结果。绘制前即可读取图片、行、文字绘制带、表格、背景和边框。顶层列表的内容不变，图集通过 `EpubGallery.paintOrder` 参与所在组的排序。切帧或更换排版后，从新快照重新取分片。宿主可在同一快照上复用查询结果，避免逐帧创建包装对象。
+[galleryPages](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L65)按需包装选中帧已有的排版结果。绘制前即可读取图片、行、文字绘制带、表格、背景和边框。顶层列表的内容不变，图集通过 `EpubGallery.paintOrder` 参与所在组的排序。切帧或更换排版后，从新快照重新取分片。宿主可在同一快照上复用查询结果，避免逐帧创建包装对象。
 
 [分片映射](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt#L24)与页面选区使用同一套图集缩放、裁剪和祖先变换计算。`boundsInPage` 接收分片局部坐标，返回上级坐标中的轴对齐包围框。它不根据矩形推断子元素的 CSS 变换、遮挡关系或透明度。精确点击仍应使用页面或切片的 `hitTest`。图集内部有独立绘制组，单靠排序字段不能重建所有 CSS 合成效果。
 
@@ -479,7 +479,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 宿主按文字带绘制
 
-[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L58)用双倍密度和非零边距只画第一段，检查多看双层阴影、透明底图、相邻段落、越界处理及原文位置。[跨页预览测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L517)检查预览页只绘制当前片段的渐变色，正文视口外保持透明。独立绘制沿用桌面文字缓存保护，按源覆盖合成。若需要完整分组、竖排、注音及作者的叠放顺序，请用整页绘制。
+[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L62)用双倍密度和非零边距只画第一段，检查多看双层阴影、透明底图、相邻段落、越界处理及原文位置。[跨页预览测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L517)检查预览页只绘制当前片段的渐变色，正文视口外保持透明。独立绘制沿用桌面文字缓存保护，按源覆盖合成。若需要完整分组、竖排、注音及作者的叠放顺序，请用整页绘制。
 
 隔离包 SHA-256 为 `d491e08224d7f307b469fa1a85f334bccfc2722dc7d5c199ea064230ef422182`。主仓通过公开签名检查，桌面通过 2,453 项，缺少冻结样书跳过 4 项。解包后仅引擎通过 84 项，带阅读组件通过 92 项。三份引擎签名各增加一个方法，组件签名未变。对照 `d35f84d` 开发包，桌面引擎主包 115 个类与阅读组件 114 个类的公开 JVM 描述符仅新增上述方法，原有桌面宿主的 91 项测试无需重编译即可通过。首版翻页接口仍需迁移。
 
@@ -497,7 +497,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 桌面 JVM 17 复用配色绘制 12 段混合字重正文，每次预热 12 帧后采样 33 帧，新旧各三个进程，取进程中位数的中位数。实线重绘从 0.308 降至 0.114 毫秒，调用线程分配从 24,448 降到 3,808 字节。双线从 0.452 降至 0.127 毫秒，分配从 47,776 降到 4,960 字节。普通文字分配均为 736 字节。原生内存和 GPU 未计入。
 
-隔离包 SHA-256 为 `a3ad1e631f50f927464b6907702b0519b3fc18b567a4e17965794f11172408cf`。六份公开签名无变化，对照 `bf2c496` 桌面主包与组件的公开 JVM 描述符无变化。主仓桌面通过 2,455 项，跳过 4 项。独立引擎通过 85 项，带组件通过 93 项，上一开发包预编译的 92 项宿主测试通过。Android API 34 和 iOS 27 模拟器验证 [整页与文字带](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L376)在各自平台的红色像素行号一致。多看 0.5 像素双线的单线宽在三种密度下分别为 1、1、2 个设备像素。两平台的绝对基线仍随字体变化。
+隔离包 SHA-256 为 `a3ad1e631f50f927464b6907702b0519b3fc18b567a4e17965794f11172408cf`。六份公开签名无变化，对照 `bf2c496` 桌面主包与组件的公开 JVM 描述符无变化。主仓桌面通过 2,455 项，跳过 4 项。独立引擎通过 85 项，带组件通过 93 项，上一开发包预编译的 92 项宿主测试通过。Android API 34 和 iOS 27 模拟器验证 [整页与文字带](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L421)在各自平台的红色像素行号一致。多看 0.5 像素双线的单线宽在三种密度下分别为 1、1、2 个设备像素。两平台的绝对基线仍随字体变化。
 
 ### 标准与多看横排波浪线
 
@@ -505,7 +505,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 桌面独立宿主与 Chrome 159 使用 Menlo、36 像素字号、64 像素行高。每段连续九个 O，比较首行对齐后每段左上 210 × 52 CSS 像素。16 组波浪线含不同正负偏移和线宽，1、2、3 倍密度合计 2,446,080 个设备像素。与 `db9871c` 对照，差异由 206,784 降至 1,591 个。红、蓝通道的最大差值由 255 降到 49。前述 16 组实线和双线仍为零差异。另用 36 CSS 像素宽波浪线验证三种密度的矢量路径均可见，纯红像素未越过文字右边界。尚未验证跨不同字重片段的波形相位、竖排、非整数动画缩放和多看客户端。
 
-[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L406)验证私有红色和标准蓝色波浪线。Android API 34、iOS 27 模拟器额外对照整页和文字带，按 1、2、3、1 倍密度连续绘制。两端对各自样本检查红色像素是否按周期重复、是否超出文字右边界、对应位置是否出现蓝色，三项错误计数均为零。平台字体不同，未比较两端绝对像素数。
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L451)验证私有红色和标准蓝色波浪线。Android API 34、iOS 27 模拟器额外对照整页和文字带，按 1、2、3、1 倍密度连续绘制。两端对各自样本检查红色像素是否按周期重复、是否超出文字右边界、对应位置是否出现蓝色，三项错误计数均为零。平台字体不同，未比较两端绝对像素数。
 
 隔离包 SHA-256 为 `b7da2042aae79993620f87a17c2db49c03e1e759756bee21e15e5fa8021f6a78`。六份公开签名、桌面引擎主包和组件的公开 JVM 描述符均未变。独立引擎通过 86 项，带组件通过 94 项，上一开发版预编译宿主通过 93 项。内部 JVM 方法 `ReaderTextDecorationKt.cssDecorations` 增加了波形缓存参数，`ReaderUnderline` 的构造签名也有变化。直接使用这些内部类的 Java 调用方应迁移到 `EpubPagePaint.draw` 或 `drawTextSlice`。
 
@@ -593,3 +593,33 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 准备配色时先移除已由 CSS 接管的原生线，桌面无需再测量这些线。收益集中在带装饰的段落。普通文字和单层下划线的重排耗时略有上升。
 
 隔离包 SHA-256 为 `497071ffb9eed4ca42afa2837cf22a24f3c9f65356210aa7a0c019e8ff8c679f`。Android API 34 与 iOS 27 模拟器按实际行框检查红色波浪线、蓝色删除线、绿色上划线与红色下划线。1、2、3、1 倍密度下，整页与宿主分别绘制文字带的像素差异均为零。主仓 2,459 项通过，缺表格和脚注冻结样书跳过 4 项。独立引擎与带组件的宿主分别通过 89、97 项。上版 96 项预编译测试直接加载新包通过。六份公开签名与两个推荐包的 JVM 公开描述符未变。两套示例均通过四目标编译，两份 AAR 检查未发现不兼容调用。内部排版和装饰类的参数有变化，以上兼容结论限于推荐的公开入口，不适用于首个分发包。
+
+### 画布密度、文字基线与背景边缘
+
+- 在同一份排版上切换画布密度时，宿主用 [EpubTextSlice.paintShiftYAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L203) 取得原生文字的纵向偏移，用 [EpubBackground.paintRectAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L226) 取得对齐后的背景范围。两者都返回正文局部 CSS 像素。整页和分层绘制已自动应用。旧属性 `paintShiftY` 表示 1 倍密度的偏移，`rect` 仍表示排版框。直接调用原始 `drawEpubPage` 保持旧绘制原点。
+- 横排显式行高、单一字体的正文按 [Chromium 字体上下沿取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc#L105-L131)与[半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)确定基线。复用段落已有度量，页首裁掉行距后以首行作参照。微调只影响绘制。混合字号、注音、原子盒、竖排和表格仍使用各自的合成度量。画布密度变化不触发重新分页，无法消除混合字号每行高度取整累积的差异。
+- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L380)从实际字体测量上下沿，验证两行文字的基线和底色、下划线、原文选区及 CFI。在 Android API 34 和 iOS 27 模拟器上依次切换 1、1.5、2、3、1 倍，整页与宿主分别绘制背景和文字的像素差异均为零。Android 首次启动出现两次测试流程并发写入同名样书，一次打开时 ZIP 为零字节。停止后单实例冷启动完整通过。移动端未与浏览器逐像素比较。
+
+桌面 Chrome 159 与独立 SDK 宿主使用 Menlo、白色段落底色、灰色行内背景、黑色字母 OO 和偏移 1px 的红色 1px 下划线。18 种字号从 12px 到 64px，各配 3 种行高，另有 4 组各 3 行的显式换行，共 66 行。浏览器另在屏幕外的相同排版中用零高行内块读取基线。比较 200 × 3,386 CSS 像素的整段图像，不平移。下表从 `b5dc49f` 对照到当前隔离包。
+
+| 密度 | 字形顶端不符行数 | 下划线起点不符行数 | 背景上下边不符行数 | 差异像素 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 12 → 0 | 12 → 0 | 12 → 0 | 7,979 → 4,047 |
+| 1.5 | 35 → 0 | 35 → 0 | 24 → 0 | 23,928 → 5,595 |
+| 2 | 37 → 0 | 37 → 0 | 9 → 0 | 33,475 → 7,641 |
+| 3 | 46 → 0 | 46 → 0 | 19 → 0 | 61,242 → 11,544 |
+
+264 个样本的红线顶端减去指定偏移后均与浏览器基线一致。总计 11,004,500 个设备像素，差异由 126,624 减至 28,827。2 倍时剩余像素的最大通道差为 1，其他密度仍有边缘取整差异。前述 24 段嵌套装饰差异从 91,192 降至 12,948，16 段行内背景从 24,094 降至 22,109。沿用首行裁边对齐的 34 段混排样本从 64,662 降至 64,230，其中后 18 段混合字号差异未变。
+
+桌面 JVM 17 用 24 段 16px 等宽字、32px 行高、白色段底测试。每段 40 个 O 加段号。重排逐次换宽，预热 11 次。准备配色与复用配色在 2 倍密度下绘制 1,040 × 1,800 位图，各预热 10 次。每项测 25 次，每版取 6 个进程中位数的中位数。分配只计重绘调用线程的 Java 堆。
+
+| 内容 | 重排毫秒 | 准备配色毫秒 | 重绘毫秒 | 重绘分配字节，两版相同 |
+| --- | ---: | ---: | ---: | ---: |
+| 普通文字 | 8.79 → 8.94 | 0.554 → 0.546 | 3.459 → 3.465 | 12,832 |
+| 红色下划线 | 5.98 → 5.37 | 0.633 → 0.606 | 5.981 → 5.939 | 17,760 |
+| 红色下划线与绿底蓝字 | 13.79 → 14.38 | 1.526 → 1.539 | 9.106 → 9.122 | 20,992 |
+| 红色下划线与蓝色删除线 | 10.16 → 10.06 | 1.690 → 2.148 | 6.370 → 6.354 | 21,696 |
+
+短预热下多层装饰的配色耗时上升。只运行该样本并把配色预热延长到 99 次、采样 101 次，仍按每版 6 个进程统计，耗时为 1.379 → 1.372 毫秒。两组测试的执行顺序和预热次数不同，不能据此推断真机首屏开销。
+
+隔离包 SHA-256 为 `95360e6f9053b1578b210515eef2aaee7cd36a236168dd1e93588bc464da0d5a`。三份引擎签名只增加上述两个方法，三份组件签名不变。桌面推荐包的 JVM 描述符无移除项。内部绘制类的构造和方法签名有变。主仓 2,459 项通过，缺表格和脚注冻结样书跳过 4 项。两个独立宿主分别通过 90、98 项，上版预编译的 97 项测试直接加载此包通过。两套解包示例均通过四目标编译，两份 AAR 检查未发现不兼容调用。首版翻页接口的迁移要求仍然适用。

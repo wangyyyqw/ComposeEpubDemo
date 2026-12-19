@@ -576,6 +576,7 @@ internal class PageComposer(
         groupId: Int? = currentPaintGroupId()) {
         val line = measured.line
         val box = measured.box
+        if (topTrim > 0f) draft.trimBaseline = box.paintBaseline
         val baseline = top + box.ascent - topTrim
         val delta = Offset(left, baseline - line.baseline)
         val origin = line.layoutOrigin + delta
@@ -1844,19 +1845,24 @@ internal class PageComposer(
         return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
     }
 
-    private fun addInlineBackgrounds(line: ReaderLine, baseline: Offset, runs: List<InlineBackgroundRun>, clip: Rect? = null) {
+    private fun addInlineBackgrounds(
+        line: ReaderLine, baseline: Offset, runs: List<InlineBackgroundRun>, clip: Rect? = null,
+        paintBaseline: LinePaintBaseline? = null,
+    ) {
         for (run in runs) {
-            val rect = run.bounds(line, baseline.x, baseline.y, width.toFloat()) ?: continue
+            val rect = run.bounds(line, baseline, width.toFloat()) ?: continue
             addBackground(run.style.readerBackground(rect)?.copy(
-                paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null, inlineMetrics = run.metrics,
+                paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
+                inlineMetrics = run.metrics(paintBaseline, draft.trimBaseline),
             ))
         }
     }
 
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine) {
+        val baseline = measured.box.paintBaseline.takeIf { layoutContract == ChapterLayoutContract.FrozenPublication }
         val shift = textPaintShift(measured)
         if (measured.inlineBackgrounds.isNotEmpty()) {
-            addInlineBackgrounds(line, Offset(origin.x, line.baseline + dy), measured.inlineBackgrounds)
+            addInlineBackgrounds(line, Offset(origin.x, line.baseline + dy), measured.inlineBackgrounds, paintBaseline = baseline)
         }
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy
@@ -1864,17 +1870,19 @@ internal class PageComposer(
         measured.isolatedPaint?.let { local ->
             val point = origin + Offset(line.rect.left - line.layoutOrigin.x, line.baseline - local.firstBaseline)
             draft.slices += ReaderTextSlice(local, point, top, bottom, line.paintGroupId, line.paintOrder,
-                paintShiftY = shift, sourceLayout = line.textLayout)
+                paintShiftY = shift, sourceLayout = line.textLayout, paintBaseline = baseline, trimBaseline = draft.trimBaseline)
             return
         }
         val last = draft.slices.lastOrNull()
-        if (last?.layout === line.textLayout && last.origin.x == origin.x && abs(last.paintShiftY - shift) < 0.01f &&
+        if (last?.layout === line.textLayout && last.origin.x == origin.x && last.paintBaseline == baseline &&
+            abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
         ) {
             draft.slices[draft.slices.lastIndex] = last.copy(bottom = bottom)
         } else {
             draft.slices += ReaderTextSlice(
                 line.textLayout, origin, top, bottom, line.paintGroupId, line.paintOrder, paintShiftY = shift,
+                paintBaseline = baseline, trimBaseline = draft.trimBaseline,
             )
         }
     }
@@ -2043,6 +2051,7 @@ internal class PageComposer(
 }
 
 private class PageDraft(val firstOffset: Int) {
+    var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
     var paintOrder = 0
     var bottomTrim = 0f

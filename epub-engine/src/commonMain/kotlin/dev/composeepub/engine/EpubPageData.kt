@@ -24,6 +24,7 @@ import dev.composeepub.demo.layout.drawBoxOutline
 import dev.composeepub.demo.layout.drawReaderBackground
 import dev.composeepub.demo.layout.drawReaderBorder
 import dev.composeepub.demo.layout.drawReaderTextInk
+import dev.composeepub.demo.layout.paintRect
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
@@ -189,13 +190,20 @@ class EpubInlineBox internal constructor(box: ReaderInlineBox) {
 }
 
 /** 文字绘制带。栅格微调不改变命中原点。 */
-class EpubTextSlice internal constructor(slice: ReaderTextSlice) {
+class EpubTextSlice internal constructor(private val slice: ReaderTextSlice) {
     val layout: TextLayoutResult = slice.layout
     val origin: Offset = slice.origin
     val top: Float = slice.top
     val bottom: Float = slice.bottom
-    val paintShiftY: Float = slice.paintShiftY
+    /** 1 倍画布下的纵向微调，单位为 CSS 像素。 */
+    val paintShiftY: Float = slice.paintShiftYAt(1f)
     val paintOrder: Int = slice.paintOrder
+
+    /** 自绘原生文字时加到 origin.y。传入画布密度，返回 CSS 像素。drawTextSlice 已自动应用。 */
+    fun paintShiftYAt(density: Float): Float {
+        require(density.isFinite() && density > 0f) { "画布密度必须为正有限值" }
+        return slice.paintShiftYAt(density)
+    }
 }
 
 class EpubRuby internal constructor(ruby: ReaderRuby) {
@@ -213,6 +221,12 @@ class EpubBackground internal constructor(private val background: ReaderBackgrou
     val hasImage: Boolean = background.image != null
     val tableCell: Boolean = background.tableCell
     val paintOrder: Int = background.paintOrder
+
+    /** 自绘时按画布密度对齐后的背景范围。使用正文局部 CSS 像素，不含出血和祖先变换。 */
+    fun paintRectAt(density: Float): Rect {
+        require(density.isFinite() && density > 0f) { "画布密度必须为正有限值" }
+        return background.paintRect(density)
+    }
 
     /** 在正文局部坐标中单独绘制本盒的底色、背景层和阴影。祖先变换、组裁剪和合成由宿主管理。 */
     fun draw(scope: DrawScope) = scope.drawReaderBackground(background)

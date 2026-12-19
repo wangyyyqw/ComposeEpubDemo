@@ -30,7 +30,30 @@ internal data class LineBox(
     val trimMargin: Boolean = false,
     val contentAscent: Float = 0f,
     val contentDescent: Float = 0f,
+    val paintBaseline: LinePaintBaseline? = null,
 )
+
+/** 先在设备坐标中分别取整字体上下沿，再把行距的余数留到基线下方。 */
+internal data class LinePaintBaseline(
+    private val height: Float, private val ascent: Float, private val descent: Float,
+    private val logicalAscent: Int,
+) {
+    private val unit = offsetPx(1f)
+
+    /** 页首裁掉行距后以首行作参照，避免同字体相邻行的间距随密度改变。 */
+    fun shiftPx(density: Float, first: LinePaintBaseline?): Float = when {
+        first == this -> 0f
+        density == 1f -> unit - (first?.unit ?: 0f)
+        else -> offsetPx(density) - (first?.offsetPx(density) ?: 0f)
+    }
+
+    private fun offsetPx(density: Float): Float {
+        val above = (ascent * density).roundToInt()
+        val below = (descent * density).roundToInt()
+        val baseline = floor((height * density + above - below) / 2f)
+        return baseline - logicalAscent * density
+    }
+}
 
 /** 只有已提升为整纸背景的真实 body 可以忽略背景；其他装饰条件不变。 */
 internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boolean =
@@ -70,7 +93,15 @@ internal class TextLineMetrics(
     private val naturalStyle = input.style.copy(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )
-    private val strut by lazy { leading(AnnotatedString("x"), css.lineHeight) }
+    private class Strut(val extents: FontExtents, val baseline: LinePaintBaseline?)
+
+    private val strut by lazy {
+        val sample = AnnotatedString("x")
+        val font = natural(sample)
+        val extents = leading(sample, css.lineHeight, font)
+        val baseline = css.lineHeight?.let { LinePaintBaseline(it, font.ascent, font.descent, extents.ascent.roundToInt()) }
+        Strut(extents, baseline)
+    }
     private val mixedStrut by lazy { natural(AnnotatedString("x")).inlineHeight(checkNotNull(css.lineHeight)) }
 
     /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
@@ -100,7 +131,7 @@ internal class TextLineMetrics(
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
         val mixed = hasMixedSizes(runs, start, end)
-        val base = if (mixed) mixedStrut else strut
+        val base = if (mixed) mixedStrut else strut.extents
         var used = base
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
@@ -158,6 +189,10 @@ internal class TextLineMetrics(
             canTrim,
             content.ascent,
             content.descent,
+            // 混排、注音、行内盒和位移已经在上面合成了独立基线。
+            if (!mixed && used === base && !hasRuby && css.writingMode == CssWritingMode.HorizontalTb &&
+                height == css.lineHeight
+            ) strut.baseline else null,
         )
     }
 
@@ -187,7 +222,7 @@ internal class TextLineMetrics(
         fun run(owner: InlineBackgroundStyle, from: Int, until: Int): InlineBackgroundRun {
             val font = natural(AnnotatedString("x", owner.font))
             return InlineBackgroundRun(owner.css, maxOf(start, from) - start, minOf(end, until) - start,
-                from >= start, until <= end, owner.offset, InlineBackgroundMetrics(ascent, font.ascent, font.descent))
+                from >= start, until <= end, owner.offset, ascent, font.ascent, font.descent)
         }
         if (styles.size == 1) {
             val range = styles.first()

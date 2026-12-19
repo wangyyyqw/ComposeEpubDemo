@@ -58,19 +58,19 @@ internal fun DrawScope.drawBoxShadow(background: ReaderBackground, shadow: CssBo
     else clipPath(box.shape(rect), ClipOp.Difference, draw)
 }
 
-internal fun DrawScope.drawBoxOutline(background: ReaderBackground) {
+internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Boolean = true) {
     val clip = background.decorationClip
-    if (clip == null) drawOutlineStroke(background)
-    else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawOutlineStroke(background) }
+    if (clip == null) drawOutlineStroke(background, prepared)
+    else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawOutlineStroke(background, prepared) }
 }
 
-private fun DrawScope.drawOutlineStroke(background: ReaderBackground) {
+private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: Boolean) {
     val box = background.backgroundBox ?: return
     val decoration = box.decoration ?: return
     val line = decoration.outline
     val width = line.effectiveWidth
     val delta = decoration.offset + width / 2f
-    val rect = background.paintRect(density).inflate(delta)
+    val rect = background.paintRect(density, prepared).inflate(delta)
     if (width <= 0f || rect.isEmpty) return
     val dash = when (line.style) {
         CssBorderStyle.Solid -> null

@@ -10,9 +10,13 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import dev.composeepub.engine.*
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,8 +34,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class HostRenderingTest {
-    private fun frame(draw: DrawScope.() -> Unit) = ImageBitmap(352, 320).also { bitmap ->
-        CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, Canvas(bitmap), Size(352f, 320f), draw)
+    private fun frame(density: Float = 2f, draw: DrawScope.() -> Unit) = ImageBitmap((176 * density).toInt(), (160 * density).toInt()).also { bitmap ->
+        CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, Canvas(bitmap), Size(176 * density, 160 * density), draw)
     }.toPixelMap()
 
     private fun EpubPageData.visibleRange(book: EpubReadingSession) =
@@ -368,6 +372,47 @@ class HostRenderingTest {
                     book.layout(320, 360)
                     assertEquals(location.cfi, book.currentCfi)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun 换画布密度时自绘基线与整页装饰对齐且原文选区不动() = withFixture(
+        firstBody = """<style>p{margin:0;background:white;font:36px/72px monospace;
+            text-decoration:underline red 1px;text-underline-offset:1px}span{background:lime}</style>
+            <p><span>OO<br/>OO</span></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(120, 180).data
+                val selection = data.boundsForRange(data.firstOffset, data.firstOffset + 2)
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val slice = data.textSlices.first()
+                val background = data.backgrounds.first { it.color == Color.Green }
+                val input = slice.layout.layoutInput
+                val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                val natural = measurer.measure("x", input.style.copy(lineHeight = TextUnit.Unspecified))
+                val cursor = natural.getCursorRect(0)
+                assertEquals(slice.paintShiftY, slice.paintShiftYAt(1f))
+                assertFailsWith<IllegalArgumentException> { slice.paintShiftYAt(0f) }
+                assertFailsWith<IllegalArgumentException> { slice.paintShiftYAt(Float.NaN) }
+                for (d in listOf(1f, 1.5f, 2f, 3f, 1f)) {
+                    val above = ((natural.firstBaseline - cursor.top) * d).roundToInt()
+                    val below = ((cursor.bottom - natural.firstBaseline) * d).roundToInt()
+                    val y = floor((72 * d - above - below) / 2).toInt() + above
+                    val origin = slice.origin.y + slice.paintShiftYAt(d)
+                    assertEquals(y, ((origin + slice.layout.firstBaseline.roundToInt()) * d).roundToInt())
+                    val pixels = frame(d) { paint.draw(this) }
+                    val rect = background.paintRectAt(d)
+                    assertEquals(y - above, (rect.top * d).roundToInt())
+                    assertEquals(y + below, (rect.bottom * d).roundToInt())
+                    assertEquals(Color.Green, pixels[0, y - above])
+                    assertEquals(Color.White, pixels[0, y - above - 1])
+                    assertEquals(Color.Red, pixels[0, y + d.roundToInt()])
+                    assertEquals(Color.Red, pixels[0, y + (72 * d).toInt() + d.roundToInt()])
+                }
+                assertEquals(selection, data.boundsForRange(data.firstOffset, data.firstOffset + 2))
+                assertEquals(data.firstCfi, book.currentCfi)
             }
         }
     }
