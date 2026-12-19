@@ -22,8 +22,8 @@ private data class ShadowSpec(val lengths: List<CssMeasure>, val color: Any, val
 internal fun cssDecorationLength(word: String) =
     cssMeasure(word)?.takeUnless { it.unit == CssUnit.Percent || it.calculation?.hasPercent == true }
 
-/** 与对照引擎一致，只解析首层投影。颜色函数内部的逗号和空格由 CSS 分词保留。 */
-internal fun cssBoxShadow(value: String): Any? {
+/** 仅绘制首层投影。颜色函数内部的逗号和空格由 CSS 分词保留。 */
+internal fun cssBoxShadow(value: String, text: Boolean = false): Any? {
     if (value == "none") return CssKeyword.None
     val lengths = mutableListOf<CssMeasure>()
     var inset = false
@@ -31,14 +31,21 @@ internal fun cssBoxShadow(value: String): Any? {
     for (word in value.cssSplit(",").first().cssWords()) {
         val length = cssDecorationLength(word)
         when {
-            word == "inset" && !inset -> inset = true
+            word == "inset" && !inset && !text -> inset = true
             length != null -> lengths.add(length)
             color == null -> color = cssColor(word) ?: return null
             else -> return null
         }
     }
     if (lengths.size !in 2..4) return null
-    return ShadowSpec(lengths, color ?: 0xFF000000u, inset)
+    if (text && (lengths.size > 3 || (lengths.getOrNull(2)?.value ?: 0f) < 0f)) return null
+    return ShadowSpec(lengths, color ?: if (text) CssKeyword.CurrentColor else 0xFF000000u, inset)
+}
+
+internal fun CssCascade.textShadow(parent: CssBoxShadow?, color: UInt?, font: Float, root: Float): CssBoxShadow? {
+    val declaration = winner(TextShadow)
+    if (declaration.inherits(TextShadow)) return parent
+    return (declaration?.value as? ShadowSpec)?.resolve(font, root, color ?: 0xFF000000u)
 }
 
 internal fun CssCascade.boxDecoration(parent: CssBoxDecoration?, color: UInt?, font: Float, root: Float): CssBoxDecoration? {

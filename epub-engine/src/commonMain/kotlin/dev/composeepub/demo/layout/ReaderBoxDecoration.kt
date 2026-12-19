@@ -18,7 +18,7 @@ import dev.composeepub.demo.css.CssBoxShadow
 import dev.composeepub.demo.css.CssLength
 
 /** 圆角取自原边框盒，轮廓扩张时直角仍保持直角。 */
-private fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: Boolean = false): Path {
+internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: Boolean = false): Path {
     val rounded = radius ?: return Path().apply { addRect(rect) }
     fun grow(length: CssLength, extent: Float): CssLength {
         val value = length.resolve(extent - delta * 2f)

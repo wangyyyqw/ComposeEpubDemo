@@ -263,9 +263,33 @@ def compare_check(expected, actual, scope, fields, tolerance):
                     compare_page_cfis(left, right, context)
 
 
+def unique_lines(layout):
+    # 跨页片段可能共用行首，排除歧义项，避免把不同片段误配。
+    lines = {}
+    for chapter in layout["chapters"]:
+        for page in chapter["pages"]:
+            for line in page["lines"]:
+                if line["startCfi"] and line["endCfi"]:
+                    key = chapter["index"], chapter["path"], line["startCfi"]
+                    lines[key] = None if key in lines else line
+    return {key: line for key, line in lines.items() if line is not None}
+
+
+def print_matching_lines(expected, actual, tolerance):
+    old, new = unique_lines(expected), unique_lines(actual)
+    starts = old.keys() & new.keys()
+    pairs = [(old[k], new[k]) for k in starts if old[k]["endCfi"] == new[k]["endCfi"]]
+    heights = sum(abs(a["rect"][3] - b["rect"][3]) > tolerance for a, b in pairs)
+    print(f"  唯一行首 CFI 匹配 {len(starts)} 行，首尾均匹配 {len(pairs)} 行，其中高度超差 {heights} 行")
+    if pairs and all("displayText" in a and "displayText" in b for a, b in pairs):
+        changed = sum(a["displayText"] != b["displayText"] for a, b in pairs)
+        print(f"  首尾均匹配的行中显示文字不同 {changed} 行")
+
+
 def print_checks(expected, actual, tolerance, diagnostic):
     scope = "逐项诊断（配置不符）" if diagnostic else "逐项检查"
     print(f"{scope}，几何容差 {tolerance:g} CSS px")
+    print_matching_lines(expected, actual, tolerance)
     for title, level, fields in CHECKS:
         try:
             compare_check(expected, actual, level, fields, tolerance)

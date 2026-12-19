@@ -916,8 +916,15 @@ private class ChapterFlow(
         }
 
         // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
-        private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle =
-            paragraphs.span(style.listTextEdgeStyle().copy(textDecorationLines = textDecorationLines), background, box.paintBackground, pageBackground)
+        private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle {
+            val owner = scope?.decorationOwner ?: style
+            val decorated = style.listTextEdgeStyle().copy(
+                textDecorationLines = textDecorationLines,
+                textDecorationColor = owner.textDecorationColor,
+                textDecorationStyle = owner.textDecorationStyle,
+            )
+            return paragraphs.span(decorated, background, box.paintBackground, pageBackground)
+        }
 
         private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
             atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace, rubyText = rubyText).also {

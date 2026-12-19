@@ -1773,7 +1773,7 @@ internal class PageComposer(
         val image = borderImageFor(this)
         val hasSides = border.horizontal + border.vertical > 0f
         if (!hasSides && image == null) return null
-        return ReaderBorder(border, rect, starts, ends, borderImage = image)
+        return ReaderBorder(border, rect, starts, ends, borderImage = image, roundedBox = readerBackgroundBox()?.takeIf { it.radius != null })
     }
 
     private fun addBackground(background: ReaderBackground?) {
@@ -1932,6 +1932,7 @@ internal class PageComposer(
                 sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
                 scrollRects[band],
+                roundedBox = band.backgroundBox?.takeIf { it.radius != null },
                 bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
                 marginEdges = band.marginEdges(band.rect(range), width),
             )

@@ -13,6 +13,7 @@ internal data class SoftHyphenPlan(
     val map: Utf16TextMap? = null,
     val replaced: Set<Int> = emptySet(),
     val forcedAutomatic: Boolean = false,
+    val quoteBreaks: Boolean = false,
 ) {
     // 原生行末可能包含 ZWSP，也可能停在它之前；两种边界都属于同一断词点。
     fun hyphenated(end: Int): Boolean = end in points || end > 0 && end - 1 in points
@@ -26,7 +27,9 @@ internal fun softHyphenPlan(
     val anywhere = css.wordBreak == CssWordBreak.BreakAll || css.overflowWrap == CssOverflowWrap.Anywhere ||
         css.lineBreak == CssLineBreak.Anywhere
     val breakWord = css.overflowWrap == CssOverflowWrap.BreakWord
-    if (!automatic && !(manual && '\u00AD' in text) && !anywhere && !breakWord) return SoftHyphenPlan(text)
+    if (!automatic && !(manual && '\u00AD' in text) && !anywhere && !breakWord) {
+        return chineseQuotePlan(text, css, checkCancellation)
+    }
     val breaks = mutableMapOf<Int, Boolean>()
     val forced = mutableSetOf<Int>()
     var content = false
@@ -57,6 +60,23 @@ internal fun softHyphenPlan(
     }
     if (breaks.isEmpty()) return SoftHyphenPlan(text)
     return buildSoftHyphenPlan(text, breaks, forced, automatic, checkCancellation)
+}
+
+/** 部分平台把弯引号两侧一并禁断。只开放中文开引号之前和闭引号之后，测量后还原原文。 */
+private fun chineseQuotePlan(text: String, css: CssStyle, checkCancellation: () -> Unit): SoftHyphenPlan {
+    if (css.wordBreak != CssWordBreak.Normal || css.whiteSpace != dev.composeepub.demo.css.CssWhiteSpace.Normal ||
+        css.writingMode != dev.composeepub.demo.css.CssWritingMode.HorizontalTb ||
+        css.direction != dev.composeepub.demo.css.CssDirection.Ltr || text.none { it in "“”‘’" }) return SoftHyphenPlan(text)
+    val breaks = mutableMapOf<Int, Boolean>()
+    for (index in 1 until text.length) {
+        checkCancellation()
+        val left = text[index - 1]
+        val right = text[index]
+        if (right in "“‘" && (left in "：，。！？；" || left.isAutospaceCjk()) ||
+            left in "”’" && right.isAutospaceCjk()) breaks[index] = false
+    }
+    if (breaks.isEmpty()) return SoftHyphenPlan(text)
+    return buildSoftHyphenPlan(text, breaks, emptySet(), false, checkCancellation).copy(quoteBreaks = true)
 }
 
 private fun buildSoftHyphenPlan(

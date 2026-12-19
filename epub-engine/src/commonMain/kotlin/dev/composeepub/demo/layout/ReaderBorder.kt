@@ -40,6 +40,7 @@ internal data class ReaderBorder(
     val decorationClip: Rect? = null,
     val bleed: dev.composeepub.demo.css.CssBleed = noBleed,
     val marginEdges: dev.composeepub.demo.css.CssBleed = noBleed,
+    val roundedBox: ReaderBackgroundBox? = null,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */
@@ -74,6 +75,7 @@ private fun DrawScope.drawReaderBorderContent(border: ReaderBorder, inkBlend: Bl
         if (border.ends || border.clone) sides.bottom.effectiveWidth else 0f, sides.left.effectiveWidth,
     )
     if (border.tableCell) return drawCellBorder(box, sides, widths, inkBlend)
+    if (border.roundedBox != null && drawRoundedBorder(border, border.roundedBox, inkBlend)) return
     if (drawUniformSolidBorder(border, inkBlend)) return
     val outer = listOf(box.topLeft, box.topRight, box.bottomRight, box.bottomLeft)
     val inner = listOf(
@@ -92,6 +94,37 @@ private fun DrawScope.drawReaderBorderContent(border: ReaderBorder, inkBlend: Bl
         }
         clipPath(clip) { drawBorderSide(side, box, index) }
     }
+}
+
+/** 按外框解算百分比半径，内圈同步收缩。续页接缝向外延伸后裁掉横边。 */
+private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgroundBox, blend: BlendMode): Boolean {
+    val sides = border.sides
+    val side = sides.left
+    val width = side.effectiveWidth
+    if (width <= 0f || side != sides.right || side != sides.top || side != sides.bottom) return false
+    if (side.style != CssBorderStyle.Solid && side.style != CssBorderStyle.Double) return false
+    val start = border.starts || border.clone
+    val end = border.ends || border.clone
+    val shape = box.slice(start, end)
+    val rect = border.rect
+    val outer = rect.copy(top = if (start) rect.top else rect.top - width, bottom = if (end) rect.bottom else rect.bottom + width)
+    val color = Color((side.color ?: 0xFF000000u).toInt())
+    fun ring(inset: Float, stripe: Float) {
+        val bounds = outer.deflate(inset)
+        if (bounds.isEmpty) return
+        val path = shape.shape(bounds, -inset)
+        path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+        val inner = bounds.deflate(stripe)
+        if (!inner.isEmpty) path.addPath(shape.shape(inner, -inset - stripe))
+        drawPath(path, color, blendMode = blend)
+    }
+    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+        if (side.style == CssBorderStyle.Double) {
+            ring(0f, width / 3f)
+            ring(width * 2f / 3f, width / 3f)
+        } else ring(0f, width)
+    }
+    return true
 }
 
 // 冻结 Flutter 的完整等边实线框一次描边，四角与外沿只计算一次覆盖率。

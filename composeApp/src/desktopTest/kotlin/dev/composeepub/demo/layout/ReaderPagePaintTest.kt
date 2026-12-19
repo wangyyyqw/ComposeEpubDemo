@@ -251,6 +251,71 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun `圆角实线与双线使用背景外缘且内圈保留底色`() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        for (style in listOf("solid", "double")) {
+            val page = decoratedPage("border:6px $style red;border-radius:20% / 12px;background:lime")
+            val box = page.borders.single().rect
+            val image = paint(page, prepareReaderPagePaint(page, palette))
+            val x = box.left.toInt()
+            val y = box.top.toInt()
+            assertEquals(Color.White.toArgb(), image.getRGB(x, y))
+            assertEquals(Color.Red.toArgb(), image.getRGB(x + 1, box.center.y.toInt()))
+            val middle = if (style == "solid") Color.Red else Color.Green
+            assertEquals(middle.toArgb(), image.getRGB(x + 3, box.center.y.toInt()))
+            assertEquals(Color.Green.toArgb(), image.getRGB(box.center.x.toInt(), y + 7))
+        }
+    }
+
+    @Test
+    fun `文字阴影支持多看别名继承和取消且不改变原文与行框`() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        fun sample(css: String) = pages(chapter(css, paragraph(span("", "ABC"), span("text-shadow:none", "DEF")))).single()
+        val base = sample("")
+        for (name in listOf("text-shadow", "duokan-text-shadow", "-duokan-text-shadow")) {
+            val page = sample("p { $name: .3em 3px 0 red; text-shadow: 0 0 -2px green }")
+            val image = paint(page, prepareReaderPagePaint(page, palette))
+            assertTrue(pixels(image, Color.Red) > 0)
+            assertEquals(base.lines.map { it.rect }, page.lines.map { it.rect })
+            assertEquals(base.firstCfi, page.firstCfi)
+            assertEquals(base.sourceText, page.sourceText)
+            val spans = page.textSlices.first().layout.layoutInput.text.spanStyles
+            assertTrue(spans.any { it.start == 0 && it.item.shadow?.color == Color.Red })
+            assertTrue(spans.none { it.end > 3 && it.item.shadow != null })
+        }
+    }
+
+    @Test
+    fun `横排波浪下划线按作者颜色跨行绘制且保留原文坐标`() {
+        val content = paragraph(span("font-weight:bold", "abcdefghij".repeat(5)))
+        val base = pages(chapter("", content)).single()
+        val page = pages(chapter("p { text-decoration: underline wavy red }", content)).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val strokes = prepared.underlines.values.flatten()
+        assertTrue(strokes.size > 1)
+        assertTrue(strokes.all { it.color == Color.Red && it.style.name == "Wavy" })
+        assertTrue(pixels(paint(page, prepared), Color.Red) > 0)
+        assertEquals(base.lines.map { it.rect }, page.lines.map { it.rect })
+        assertEquals(base.firstCfi, page.firstCfi)
+        assertEquals(base.sourceText, page.sourceText)
+    }
+
+    @Test
+    fun `同一段相邻装饰保持各自颜色与线型`() {
+        val content = paragraph(span("text-decoration: underline double red", "AB"),
+            span("text-decoration: underline dashed blue", "CD"),
+            span("text-decoration: line-through dotted green", "EF"))
+        val page = pages(chapter("", content)).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val strokes = prepared.underlines.values.flatten()
+        assertEquals(listOf("Double", "Dashed", "Dotted"), strokes.map { it.style.name })
+        assertEquals(listOf(Color.Red, Color.Blue, Color(0xff008000)), strokes.map { it.color })
+        assertEquals(listOf(0, 2, 4), strokes.map { it.start })
+        val image = paint(page, prepared)
+        for (stroke in strokes) assertTrue(pixels(image, stroke.color) > 0)
+    }
+
+    @Test
     fun 透明盒外阴影与轮廓按原边框盒绘制且不改变段落几何() {
         val original = decoratedPage("")
         val page = decoratedPage("box-shadow: 10px 0 0 1px rgb(255, 0, 0), 0 0 4px blue; " +

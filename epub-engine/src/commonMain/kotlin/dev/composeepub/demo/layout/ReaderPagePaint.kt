@@ -66,7 +66,10 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     val layouts = originals.associate { (original, preserveExplicit) ->
         val input = original.layoutInput
         val colored = input.text.paintText(palette, preserveExplicit)
-        val strokes = platformUnderlines(original, colored)
+        val custom = original.cssDecorations(colored)
+        val strokes = platformUnderlines(original, colored).filterNot { line ->
+            custom.any { it.start < line.end && it.end > line.start }
+        } + custom
         val text = if (strokes.isEmpty() || page.textSlices.none { it.layout === original }) colored else {
             underlines[original] = strokes
             AnnotatedString.Builder(colored).apply {
@@ -118,4 +121,7 @@ private fun AnnotatedString.paintText(palette: ReaderPaintPalette, preserveExpli
     return builder.toAnnotatedString()
 }
 
-internal data class ReaderUnderline(val start: Int, val end: Int, val rect: Rect, val color: Color)
+internal data class ReaderUnderline(
+    val start: Int, val end: Int, val rect: Rect, val color: Color,
+    val style: dev.composeepub.demo.css.CssTextDecorationStyle = dev.composeepub.demo.css.CssTextDecorationStyle.Solid,
+)

@@ -45,6 +45,35 @@ class CjkJustificationTest {
     private val diagnosticsRequested = System.getenv("COMPOSE_EPUB_CJK_DIAGNOSTICS") == "1"
 
     @Test
+    fun 中文冒号后可在开引号前换行且测量断点不进入正文与命中() {
+        val source = "甲".repeat(12) + "：“后文。”下一句"
+        val chapter = chapter("width:235px", EpubText(source))
+        val page = pages(chapter).single()
+        assertEquals(source, page.sourceText)
+        assertEquals(13, page.lines.first().endOffset)
+        assertEquals(source, page.lines.joinToString("") {
+            it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd)
+        })
+        for (line in page.lines) assertHit(page, line, chapter, line.layoutStart)
+    }
+
+    @Test
+    fun 引号断点尊重禁止换行与英文撇号且不生成连字符() {
+        val css = dev.composeepub.demo.css.CssStyle()
+        fun plan(text: String, style: dev.composeepub.demo.css.CssStyle = css) =
+            softHyphenPlan(text, style, 100f, { error("中文引号无需测量英文单词") }, {})
+        val source = "答：“甲😀乙。”次日"
+        val measured = plan(source)
+        assertEquals("答：\u200B“甲😀乙。”\u200B次日", measured.text)
+        assertTrue(measured.points.isEmpty())
+        val map = assertNotNull(measured.map)
+        for (index in 0..source.length) assertEquals(index, map.sourceAt(map.displayAt(index)))
+        assertEquals(source, plan(source, css.copy(whiteSpace = dev.composeepub.demo.css.CssWhiteSpace.NoWrap)).text)
+        assertEquals(source, plan(source, css.copy(wordBreak = dev.composeepub.demo.css.CssWordBreak.KeepAll)).text)
+        assertEquals("don’t", plan("don’t").text)
+    }
+
+    @Test
     fun 正文行框与逐字合并一致且复杂输入保留视觉边界() {
         for (sample in listOf(prose, "甲乙丙丁“示例”123，测试。", "甲乙á👋🏽丙丁", "甲乙العربية丙丁")) {
             for (spacing in listOf(0, 2, -2)) {

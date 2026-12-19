@@ -811,7 +811,7 @@ internal class ParagraphLayout(
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         // 指标仍按计划行界读取，但片段必须映回原显示输入；原 TLR 的行数和断点不参与读取。
         // 原有独立 wrap 测量合同不在本段改写；真实 hyphens 计划才还原原显示行。
-        val changed = plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
+        val changed = plan.quoteBreaks || plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
         val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null, metricsCache)
@@ -1484,6 +1484,9 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFon
         BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / usedFontSize)
     },
     textDecoration = textDecorationLines.toComposeDecoration(),
+    shadow = backgroundPosition.area.textShadow?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
+        androidx.compose.ui.graphics.Shadow(Color(it.color.toInt()), Offset(it.x, it.y), it.blur)
+    },
 )
 
 private fun Set<dev.composeepub.demo.css.CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {

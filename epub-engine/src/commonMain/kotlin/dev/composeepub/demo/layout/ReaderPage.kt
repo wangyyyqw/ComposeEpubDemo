@@ -744,7 +744,7 @@ private fun DrawScope.drawReaderTextSlice(
         paint?.underlines?.get(slice.layout)?.forEach {
             val rect = it.rect.translate(origin)
             if ((!clipToSlice && !clipBandOnly) || (rect.top < slice.bottom && rect.bottom > slice.top)) {
-                drawReaderDecoration(rect, it.color, inkBlend)
+                drawCssDecoration(rect, it, inkBlend)
             }
         }
     }

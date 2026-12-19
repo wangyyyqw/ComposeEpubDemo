@@ -424,6 +424,7 @@ private fun parseLonghand(
     ColumnCount -> cssColumnCount(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     ColumnWidth -> cssColumnWidth(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     BoxShadow -> cssBoxShadow(lower)
+    TextShadow -> cssBoxShadow(lower, text = true)
     OutlineOffset -> cssDecorationLength(lower)
     ColumnRuleWidth, OutlineWidth -> parseColumnRuleWidth(lower)
     ColumnRuleStyle, OutlineStyle -> cssBorderStyle(lower)

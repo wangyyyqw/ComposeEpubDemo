@@ -8,7 +8,7 @@ internal val CSS_PROPERTY_ALIASES: Map<String, String> = buildMap {
     }
     for (property in listOf(
         "text-indent", "text-align", "line-height", "letter-spacing", "font-weight", "break-inside",
-        "page-break-before", "page-break-after", "page-break-inside", "text-decoration", "text-orientation",
+        "page-break-before", "page-break-after", "page-break-inside", "text-decoration", "text-shadow", "text-orientation",
     )) alias("duokan-$property", property)
     alias("duokan-paragraph-align", "text-align")
     alias("duokan-text-color", "color")

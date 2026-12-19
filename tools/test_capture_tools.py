@@ -73,6 +73,17 @@ class CaptureValidationTest(unittest.TestCase):
     def test_complete_capture_is_accepted(self):
         self.assertEqual(self.data, self.validate())
 
+    def test_matching_lines_ignore_page_shift_and_ambiguous_starts(self):
+        candidate = deepcopy(self.data)
+        pages = candidate["chapters"][0]["pages"]
+        pages.insert(0, {"lines": []})
+        pages[1]["lines"][0]["rect"][3] += 1
+        with redirect_stdout(io.StringIO()) as output:
+            compare_layout.print_matching_lines(self.data, candidate, 0.5)
+        self.assertIn("首尾均匹配 1 行，其中高度超差 1 行", output.getvalue())
+        pages[0]["lines"].extend(pages[1]["lines"])
+        self.assertEqual({}, compare_layout.unique_lines(candidate))
+
     def test_different_epub_is_rejected(self):
         self.data["input"]["sha256"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "SHA-256"):

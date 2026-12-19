@@ -29,6 +29,12 @@ internal class InlineScope(
     private val paragraph: CssStyle,
 ) {
     private val parentStyle get() = parent?.node?.style ?: paragraph
+    val decorationOwner: CssStyle? = when {
+        node.style.textDecorationLines.isNotEmpty() -> node.style
+        node.style.display == CssDisplay.InlineBlock -> null
+        parent != null -> parent.decorationOwner
+        else -> paragraph.takeIf { it.textDecorationLines.isNotEmpty() }
+    }
     val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
     val textStyle: CssStyle = node.style.let { css ->
         val owner = if (!css.hasLocalDeclarations && css.verticalAlign == CssVerticalAlign.Baseline &&
@@ -143,10 +149,10 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         val until = minOf(range.end, textEnd)
         if (from < until) builder.addStyle(range.item, from - start, until - start)
     }
-    for (range in text.getStringAnnotations(ReaderPaintAnnotation, 0, text.length)) {
+    for (range in text.getStringAnnotations(0, text.length)) {
         val from = maxOf(range.start, start)
         val until = minOf(range.end, textEnd)
-        if (from < until) builder.addReaderPaint(ReaderPaintStyle.decode(range.item), from - start, until - start)
+        if (from < until) builder.addStringAnnotation(range.tag, range.item, from - start, until - start)
     }
     builder.append(text.text.substring(start, textEnd))
     val sourceStart = sourceBoundaryAt(start) - firstOffset
@@ -370,6 +376,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, offset + 1)
         }
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
+        if (!verticalParagraph) for (range in finishedSpans) builder.addCssDecoration(range)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, finishedSpans, rubies.toList(), boxes.toList(), authoredInlineRuns,
@@ -520,8 +527,8 @@ private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical
         first.fontKerning == second.fontKerning && first.fontFeatureSettings == second.fontFeatureSettings &&
         first.fontStretch == second.fontStretch && first.fontSizeAdjust == second.fontSizeAdjust &&
         first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&
-        (!vertical ||
-            first.textDecorationLines == second.textDecorationLines && first.textDecorationColor == second.textDecorationColor)
+        (vertical || first.textDecorationStyle == second.textDecorationStyle) &&
+        first.textDecorationLines == second.textDecorationLines && first.textDecorationColor == second.textDecorationColor
 }
 
 internal fun autospaceBoundary(left: Char, right: Char): Boolean =
