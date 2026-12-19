@@ -101,6 +101,21 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
+    fun `定位区外的平铺图片和负偏移渐变延伸到裁剪边界`() {
+        val css = """div{width:60px;height:60px;padding:10px;
+            background-image:linear-gradient(blue,blue),url(red.png);
+            background-origin:content-box;background-clip:padding-box;
+            background-size:12px 12px,20px 20px;
+            background-position:-8px -8px,0 0;background-repeat:no-repeat,repeat;}"""
+        pixels(page(css, "<div/>")) { color ->
+            assertEquals(Color.Blue, color(24, 24))
+            assertEquals(Color.Red, color(21, 21))
+            assertEquals(Color.Red, color(98, 98))
+            assertEquals(Color.White, color(101, 98))
+        }
+    }
+
+    @Test
     fun `无位图渐变逆序叠加并沿两个方向独立平铺`() {
         val page = page("""body{
             background-image:linear-gradient(red,red),linear-gradient(blue,blue);

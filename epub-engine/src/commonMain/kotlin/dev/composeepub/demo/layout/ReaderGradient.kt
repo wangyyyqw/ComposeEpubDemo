@@ -193,11 +193,9 @@ internal fun DrawScope.drawBackgroundLayers(
 private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, rect: Rect, box: ReaderBackgroundBox?, rowClip: Rect?) {
     val spec = layer.spec.takeIf { rowClip == null }
     val origin = if (box != null && spec != null) box.origin(rect, spec.origin) else rect
-    val clip = if (box != null && spec != null) box.clip(rect, spec.clip) else rect
-    if (origin.isEmpty || clip.isEmpty) return
-    val spaced = spec?.repeat?.let { it.x.hasSpacing || it.y.hasSpacing } == true
-    val painting = rowClip ?: if (spaced) clip else origin.intersect(clip)
-    if (painting.isEmpty) return
+    // 定位盒决定瓦片尺寸和起点，平铺和负偏移都可以延伸到定位盒外。
+    val painting = rowClip ?: if (box != null && spec != null) box.clip(rect, spec.clip) else rect
+    if (origin.isEmpty || painting.isEmpty) return
     when (layer) {
         is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
         is ReaderBackgroundGradient -> drawReaderBackgroundGradient(layer, origin, painting)
@@ -220,9 +218,6 @@ internal fun DrawScope.drawReaderBackgroundImage(image: ReaderBackgroundImage, r
 private data class BackgroundTileGrid(val size: Size, val start: Offset, val count: IntSize, val step: Size)
 private data class TileAxis(val start: Float, val step: Float, val count: Float)
 private data class TileRegion(val start: Float, val length: Float, val clipStart: Float, val clipEnd: Float)
-
-private val CssBackgroundRepeatMode.hasSpacing
-    get() = this == CssBackgroundRepeatMode.Space || this == CssBackgroundRepeatMode.Round
 
 /** round 先适配定位区整份数，另一轴为 auto 时仅图片保持原比例。 */
 private fun roundTiles(tile: Size, area: Size, repeat: CssBackgroundRepeat, imageSize: CssBackgroundSize?): Size {
