@@ -143,15 +143,16 @@ private fun expandDeclaration(
 
 private val CONTEXTUAL_LENGTHS = setOf(
     Transform, TransformOrigin, BackgroundImage, BackgroundSize, BackgroundPositionX, BackgroundPositionY,
-    Filter, BackdropFilter, WebkitBackdropFilter,
+    ObjectPosition, Filter, BackdropFilter, WebkitBackdropFilter,
 )
 private val FILTER_CONTEXTUAL_LENGTHS = setOf(Filter, BackdropFilter, WebkitBackdropFilter)
 private val CONTEXTUAL_UNIT = Regex("[0-9.](?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
 
 internal fun CssDeclaration.resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit): CssDeclaration {
     val context = value as? CssContextualValue ?: return this
-    val contextualRootFont = if (property in FILTER_CONTEXTUAL_LENGTHS) rootFont else 16f
-    val position = context.name == "background" || context.name.startsWith("background-position")
+    val contextualRootFont = if (property in FILTER_CONTEXTUAL_LENGTHS || property == ObjectPosition) rootFont else 16f
+    val position = context.name == "background" || context.name.startsWith("background-position") ||
+        context.name == "object-position"
     val text = resolveCssLengthTokens(context.text, font, contextualRootFont, checkCancellation, position)
     val resolved = expandPlainDeclaration(context.name, text, important, context.basePath, context.resourcePaths)
         .firstOrNull { it.property == property }
@@ -411,6 +412,8 @@ private fun parseLonghand(
     FloatFlow -> cssFloat(lower)
     Clear -> cssClear(lower)
     Position -> cssPosition(lower)
+    ObjectFit -> cssObjectFit(lower)
+    ObjectPosition -> parseObjectPosition(lower)
     InitialLetter -> cssInitialLetter(lower)
     FlexDirection -> cssFlexDirection(lower)
     FlexWrap -> cssFlexWrap(lower)
@@ -879,6 +882,11 @@ private fun backgroundLength(value: String): CssLength? {
 
 private fun parseBackgroundPosition(value: String): CssBackgroundPosition? =
     parseBackgroundPositionWords(value.cssWords())
+
+private fun parseObjectPosition(value: String): CssObjectPosition? {
+    val position = parseBackgroundPositionWords(value.cssWords()) ?: return null
+    return CssObjectPosition(position.x, position.y)
+}
 
 private fun parseBackgroundPositionAxis(value: String, horizontal: Boolean): CssLength? {
     val words = value.cssWords()

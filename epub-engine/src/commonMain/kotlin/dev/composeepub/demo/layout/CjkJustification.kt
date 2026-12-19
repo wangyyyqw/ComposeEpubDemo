@@ -153,7 +153,7 @@ internal class CjkJustification(
         return measured.copy(line = final,
             images = measured.images.mapIndexed { index, image ->
                 val dx = placeholderShift(input, layout, line, imageOffsets[index])
-                image.copy(rect = image.rect.translate(dx, 0f), drawRect = image.drawRect?.translate(dx, 0f))
+                image.withGeometry(rect = image.rect.translate(dx, 0f), drawRect = image.drawRect?.translate(dx, 0f))
             },
             boxes = measured.boxes.map { box ->
                 val offset = line.layoutStart + box.box.layoutOffset - paragraphStart

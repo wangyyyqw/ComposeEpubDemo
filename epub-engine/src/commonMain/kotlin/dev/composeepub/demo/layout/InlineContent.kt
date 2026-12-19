@@ -6,6 +6,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.CssObjectFit
+import dev.composeepub.demo.css.CssObjectPosition
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssDirection
@@ -87,7 +89,14 @@ internal data class InlineImageAlignment(
     fun ascent(height: Float): Float = (if (align == CssVerticalAlign.Middle) height / 2f else height) - shift
 }
 
-internal data class ResolvedImage(val path: String?, val bitmap: ImageBitmap?, val size: Size)
+internal data class ResolvedImage(
+    val path: String?,
+    val bitmap: ImageBitmap?,
+    val size: Size,
+    val objectFit: CssObjectFit = CssObjectFit.Fill,
+    val objectPosition: CssObjectPosition = CssObjectPosition(),
+    val intrinsicSize: Size? = null,
+)
 
 internal data class InlineStyle(
     val span: SpanStyle,

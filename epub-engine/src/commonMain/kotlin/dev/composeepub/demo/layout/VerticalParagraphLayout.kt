@@ -136,7 +136,7 @@ internal class VerticalParagraphLayout(
             rect = line.rect.copy(bottom = line.rect.bottom + shiftBefore(line.layoutEnd)),
             verticalGlyphs = glyphs, verticalRubies = rubies,
         ), images = measured.images.mapIndexed { index, image ->
-            image.copy(rect = image.rect.translate(0f, shiftBefore(images[index].layoutOffset)))
+            image.withGeometry(rect = image.rect.translate(0f, shiftBefore(images[index].layoutOffset)))
         })
     }
 
@@ -190,7 +190,7 @@ private class VerticalColumnLayout(
             piece.glyph?.let { glyphs += it.inCell(cell) }
             piece.image?.let { image ->
                 val left = (width - image.rect.width) / 2f
-                images += image.copy(rect = Rect(left, y, left + image.rect.width, y + image.rect.height))
+                images += image.withGeometry(rect = Rect(left, y, left + image.rect.width, y + image.rect.height))
             }
             y += piece.advance
         }

@@ -7,6 +7,8 @@ import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.objectFit
+import dev.composeepub.demo.css.objectPosition
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
@@ -54,7 +56,9 @@ internal class ChapterImages(
         val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
         // 正文自然尺寸优先使用原始头信息；解码失败且无头信息时按冻结缺图尺寸补齐。
         val intrinsicSize = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
-        if (intrinsicSize == null && bitmap == null) return ResolvedImage(path, null, missingSize(style, containingBox))
+        if (intrinsicSize == null && bitmap == null) return ResolvedImage(
+            path, null, missingSize(style, containingBox), style.objectFit, style.objectPosition,
+        )
         val naturalSize = intrinsicSize ?: checkNotNull(bitmap).let { IntSize(it.width, it.height) }
         val ratio = style.aspectRatio ?: (naturalSize.width.toFloat() / naturalSize.height)
         val naturalWidth = naturalSize.width.toFloat()
@@ -69,7 +73,11 @@ internal class ChapterImages(
         val maxWidth = (containingBox.width - horizontalInset - margins).coerceAtLeast(0f)
         val verticalInset = style.padding.top.resolve(containingBox.width) +
             style.padding.bottom.resolve(containingBox.width) + style.border.vertical
-        return ResolvedImage(path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)))
+        return ResolvedImage(
+            path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)),
+            style.objectFit, style.objectPosition,
+            Size(naturalSize.width.toFloat(), naturalSize.height.toFloat()),
+        )
     }
 
     private fun missingSize(style: CssStyle, box: FlowBox): Size {

@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import dev.composeepub.demo.css.CssBleed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -27,6 +28,8 @@ import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssObjectFit
+import dev.composeepub.demo.css.CssObjectPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssTextDecorationLine
@@ -361,7 +364,29 @@ data class ReaderImage internal constructor(
     internal val isInline: Boolean = false,
 ) {
     val contentRect: Rect get() = drawRect ?: rect
+
+    /** 非 fill 的 object-fit 元数据；不进入主构造以保持已发布的数据类 ABI 与 copy 签名。 */
+    internal var imageFit: ReaderImageFit? = null
+
+    /** 仅替换几何与绘制归属，保留副本未进入主构造的 object-fit 元数据。 */
+    internal fun withGeometry(
+        rect: Rect = this.rect,
+        drawRect: Rect? = this.drawRect,
+        paintGroupId: Int? = this.paintGroupId,
+        paintOrder: Int = this.paintOrder,
+    ): ReaderImage = copy(
+        rect = rect, drawRect = drawRect, paintGroupId = paintGroupId, paintOrder = paintOrder,
+    ).also { it.imageFit = imageFit }
 }
+
+internal data class ReaderImageFit(
+    val objectFit: CssObjectFit,
+    val objectPosition: CssObjectPosition,
+    val intrinsicSize: Size?,
+)
+
+internal fun ResolvedImage.readerImageFit(): ReaderImageFit? =
+    if (objectFit == CssObjectFit.Fill) null else ReaderImageFit(objectFit, objectPosition, intrinsicSize)
 
 /** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
 internal data class ReaderBlockImageClip(
@@ -1009,12 +1034,22 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip
         if (preview && image.drawMissingPlaceholder) drawRect(Color(0x18000000), rect.topLeft, rect.size)
         return
     }
-    if (image.isInline && drawSampledImage(bitmap, rect)) return
+    if (image.isInline && image.imageFit == null && drawSampledImage(bitmap, rect)) return
+    val fit = image.imageFit
+    val target = if (fit == null) rect else objectFitRect(
+        rect, fit.intrinsicSize ?: Size(bitmap.width.toFloat(), bitmap.height.toFloat()),
+        fit.objectFit, fit.objectPosition,
+    )
+    val clipped = fit != null && (target.left < rect.left - .01f || target.top < rect.top - .01f ||
+        target.right > rect.right + .01f || target.bottom > rect.bottom + .01f)
     fun tile(quality: FilterQuality) {
-        withTransform({
-            translate(rect.left, rect.top)
-            scale(rect.width / bitmap.width, rect.height / bitmap.height, pivot = Offset.Zero)
-        }) { drawImage(bitmap, filterQuality = quality) }
+        val draw = {
+            withTransform({
+                translate(target.left, target.top)
+                scale(target.width / bitmap.width, target.height / bitmap.height, pivot = Offset.Zero)
+            }) { drawImage(bitmap, filterQuality = quality) }
+        }
+        if (clipped) clipRect(rect.left, rect.top, rect.right, rect.bottom) { draw() } else draw()
     }
     if (clip == null || preview) return tile(FilterQuality.Low)
     if (clip.bleed.any) return tile(FilterQuality.Medium)
@@ -1025,6 +1060,23 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip
             clipRect(top = rect.top, bottom = rect.bottom) { tile(FilterQuality.Medium) }
         }
     }
+}
+
+private fun objectFitRect(box: Rect, intrinsic: Size, fit: CssObjectFit, position: CssObjectPosition): Rect {
+    if (fit == CssObjectFit.Fill || box.width <= 0f || box.height <= 0f ||
+        intrinsic.width <= 0f || intrinsic.height <= 0f) return box
+    val scale = when (fit) {
+        CssObjectFit.Contain -> minOf(box.width / intrinsic.width, box.height / intrinsic.height)
+        CssObjectFit.Cover -> maxOf(box.width / intrinsic.width, box.height / intrinsic.height)
+        CssObjectFit.None -> 1f
+        CssObjectFit.ScaleDown -> minOf(1f, minOf(box.width / intrinsic.width, box.height / intrinsic.height))
+        CssObjectFit.Fill -> return box
+    }
+    val width = intrinsic.width * scale
+    val height = intrinsic.height * scale
+    val left = box.left + position.x.resolve(box.width - width)
+    val top = box.top + position.y.resolve(box.height - height)
+    return Rect(left, top, left + width, top + height)
 }
 
 internal expect fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect): Boolean

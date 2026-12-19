@@ -229,6 +229,14 @@ enum class CssTextJustify { Auto, InterWord, InterCharacter, Distribute, Justify
 
 enum class CssPosition { Static, Relative, Absolute, Fixed, Sticky }
 
+internal enum class CssObjectFit { Fill, Contain, Cover, None, ScaleDown }
+
+/** `object-position` 的百分比相对内容盒与对象尺寸之差，px 保持固定偏移。 */
+internal data class CssObjectPosition(
+    val x: CssLength = CssLength(50f, CssLengthUnit.Percent),
+    val y: CssLength = CssLength(50f, CssLengthUnit.Percent),
+)
+
 enum class CssDirection { Ltr, Rtl }
 
 enum class CssWhiteSpace { Normal, Pre, PreWrap, PreLine, NoWrap }

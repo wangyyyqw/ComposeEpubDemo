@@ -600,7 +600,7 @@ internal class PageComposer(
             )
         }
         val imageDelta = Offset(origin.x, delta.y)
-        for (image in measured.images) draft.images += image.copy(
+        for (image in measured.images) draft.images += image.withGeometry(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
@@ -657,7 +657,7 @@ internal class PageComposer(
                 groupId, draft.nextOrder())
         }
         val imageDelta = Offset(origin.x, delta.y)
-        for (image in measured.images) draft.images += image.copy(
+        for (image in measured.images) draft.images += image.withGeometry(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
@@ -753,7 +753,7 @@ internal class PageComposer(
             val groupId = currentPaintGroupId()
             val order = draft.nextOrder()
             draft.lines += line.translated(delta).copy(paintGroupId = groupId, paintOrder = order).withVerticalFragment(fragment)
-            for (image in measured.images) draft.images += image.copy(
+            for (image in measured.images) draft.images += image.withGeometry(
                 rect = image.rect.translate(delta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
             )
             draft.sourceText.append(measured.sourceText)
@@ -883,11 +883,13 @@ internal class PageComposer(
                 edges, block.band.paper,
             )
         }
-        draft.images += ReaderImage(
+        val created = ReaderImage(
             offset, path, anchor, image.path, layoutRect, image.bitmap,
             currentPaintGroupId(), order,
             drawRect = contentRect.takeUnless { it == layoutRect },
         )
+        created.imageFit = image.readerImageFit()
+        draft.images += created
         draft.recordAnchors(anchor, anchor)
         publishStable()
     }
@@ -923,9 +925,11 @@ internal class PageComposer(
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
         val owner = floatPaintGroup(style, rect)
-        draft.images += ReaderImage(
+        val created = ReaderImage(
             offset, path, anchor, image.path, rect, image.bitmap, owner.id, draft.nextOrder(),
         )
+        created.imageFit = image.readerImageFit()
+        draft.images += created
         addGroupDecoration(style, owner)
         addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
         draft.recordAnchors(anchor, anchor)
@@ -1103,7 +1107,7 @@ internal class PageComposer(
         groupFor: (Int?) -> Int?, orderFor: (Int) -> Int) {
         for ((order, clip) in page.blockImageClips) draft.blockImageClips[orderFor(order)] = clip
         draft.images += page.images.map {
-            it.copy(rect = it.rect.translate(origin), drawRect = it.drawRect?.translate(origin),
+            it.withGeometry(rect = it.rect.translate(origin), drawRect = it.drawRect?.translate(origin),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
         draft.tableBackgrounds += page.backgrounds.map {
@@ -1573,14 +1577,14 @@ internal class PageComposer(
         val rect = image.rect.translate(origin)
         val visible = rect.intersect(clip)
         if (visible.isEmpty) return
-        val owned = ownedImage(image.copy(rect = visible, drawRect = image.drawRect?.translate(origin)))
+        val owned = ownedImage(image.withGeometry(rect = visible, drawRect = image.drawRect?.translate(origin)))
         draft.images += if (visible == rect) owned else {
             // 裁剪保留原始像素坐标；剩余框只供布局与命中，不能重新缩放整图。
             val groupId = nextPaintGroupId++
             draft.floatPaintGroups += ReaderPaintGroup(
                 groupId, owned.paintGroupId, 1f, owned.paintOrder, contentClip = clip,
             )
-            owned.copy(paintGroupId = groupId, drawRect = image.contentRect.translate(origin))
+            owned.withGeometry(paintGroupId = groupId, drawRect = image.contentRect.translate(origin))
         }
     }
 
@@ -1794,7 +1798,7 @@ internal class PageComposer(
         line.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
 
     private fun ownedImage(image: ReaderImage): ReaderImage =
-        image.copy(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
+        image.withGeometry(paintGroupId = currentPaintGroupId(), paintOrder = draft.nextOrder())
 
     /** 纯占位行没有文字度量。RTL 硬换行后的首个码元可能仅是组合字形的一部分。 */
     private fun ReaderLine.paintCursorOffset(): Int? {

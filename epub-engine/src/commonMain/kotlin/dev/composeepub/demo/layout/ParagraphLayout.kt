@@ -946,7 +946,7 @@ internal class ParagraphLayout(
         return measured.copy(
             line = corrected,
             images = measured.images.mapIndexed { index, image ->
-                image.copy(rect = image.rect.translate(imageDeltas.getOrElse(index) { 0f }, 0f))
+                image.withGeometry(rect = image.rect.translate(imageDeltas.getOrElse(index) { 0f }, 0f))
             },
             boxes = measured.boxes.map { box ->
                 box.copy(rect = box.rect.translate(placeholderDelta(box.box.layoutOffset) ?: 0f, 0f))
@@ -1379,7 +1379,7 @@ internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, 
             item.anchorOffset, item.domPath, item.domPath?.let { cfi.pointAt(it) },
             item.image.path, Rect(Offset(left + item.margins.left, top + item.margins.top), item.image.size), item.image.bitmap,
             isInline = true,
-        )
+        ).also { it.imageFit = item.image.readerImageFit() }
     }
 }
 

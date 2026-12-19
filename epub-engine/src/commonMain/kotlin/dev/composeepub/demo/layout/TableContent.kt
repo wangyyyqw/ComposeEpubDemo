@@ -44,7 +44,7 @@ internal data class TableCellLine(
 ) {
     fun translated(delta: Offset) = copy(
         line = line.translated(delta),
-        images = images.map { it.copy(rect = it.rect.translate(delta), drawRect = it.drawRect?.translate(delta)) },
+        images = images.map { it.withGeometry(rect = it.rect.translate(delta), drawRect = it.drawRect?.translate(delta)) },
     )
 }
 
@@ -371,7 +371,7 @@ internal fun measureTableCellContent(
                 layoutOrigin = measuredLine.line.layoutOrigin + Offset(0f, baseline - measuredLine.line.baseline),
             )
             val imageDelta = Offset(0f, baseline - measuredLine.line.baseline)
-            val local = TableCellLine(line, measuredLine.images.map { it.copy(rect = it.rect.translate(imageDelta)) },
+            val local = TableCellLine(line, measuredLine.images.map { it.withGeometry(rect = it.rect.translate(imageDelta)) },
                 measuredLine.sourceText, measuredLine.inlineBackgrounds)
             lines += block.frame?.let { local.translated(Offset(it.left, 0f)) } ?: local
             y += extent

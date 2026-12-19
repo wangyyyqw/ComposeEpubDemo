@@ -618,12 +618,16 @@ internal class CssStyleComputer(
         val decoration = cascade.boxDecoration(inherited.backgroundPosition.area.decoration, color, fontSize, rootFont)
         val shadow = cascade.textShadow(inherited.backgroundPosition.area.textShadow, color, fontSize, rootFont)
         val offsets = positionOffsets()
+        val fit = computed(ObjectFit, inherited.objectFit, CssObjectFit.Fill)
+        val objectPosition = computed(ObjectPosition, inherited.objectPosition, defaultObjectPosition)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
         if (shadow == null && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
-            first.clip == defaultBackgroundArea.clip) return first
+            first.clip == defaultBackgroundArea.clip && fit == CssObjectFit.Fill && objectPosition == defaultObjectPosition) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
-            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadow = shadow)
+            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadow = shadow,
+            objectFit = fit.takeUnless { it == CssObjectFit.Fill },
+            objectPosition = objectPosition.takeUnless { it == defaultObjectPosition })
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 

@@ -189,7 +189,7 @@ private fun ReaderPage.copyForScroll(
         lines = lines.mapIndexed { index, line ->
             line.translatedForScroll(shift, bottomRestore.takeIf { index == lines.lastIndex } ?: 0f)
         },
-        images = images.map { image -> image.copy(
+        images = images.map { image -> image.withGeometry(
             rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
         ) },
         backgrounds = backgrounds.map { it.copy(

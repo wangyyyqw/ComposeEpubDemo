@@ -13,6 +13,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, Top, Right, Bottom, Left, ZIndex, Overflow, OverflowX, OverflowY, InitialLetter,
+    ObjectFit, ObjectPosition,
     BoxShadow, TextShadow(true), OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
@@ -927,6 +928,15 @@ internal fun cssPosition(value: String): CssPosition? = when (value.trim().lower
     else -> null
 }
 
+internal fun cssObjectFit(value: String): CssObjectFit? = when (value.trim().lowercase()) {
+    "fill" -> CssObjectFit.Fill
+    "contain" -> CssObjectFit.Contain
+    "cover" -> CssObjectFit.Cover
+    "none" -> CssObjectFit.None
+    "scale-down" -> CssObjectFit.ScaleDown
+    else -> null
+}
+
 internal fun cssClear(value: String): CssClear? = when (value.trim().lowercase()) {
     "none" -> CssClear.None
     "left", "inline-start" -> CssClear.Left
@@ -1502,6 +1512,8 @@ internal data class CssBackgroundArea(
     val firstLine: ComputedCss? = null,
     val decoration: CssBoxDecoration? = null,
     val textShadow: CssBoxShadow? = null,
+    val objectFit: CssObjectFit? = null,
+    val objectPosition: CssObjectPosition? = null,
 )
 
 internal data class CssPositionOffsets(
@@ -1517,6 +1529,12 @@ internal fun CssStyle.withFirstLine(value: ComputedCss): CssStyle = copy(
 )
 
 internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets
+
+internal val CssStyle.objectFit get() = backgroundPosition.area.objectFit ?: CssObjectFit.Fill
+
+internal val CssStyle.objectPosition get() = backgroundPosition.area.objectPosition ?: defaultObjectPosition
+
+internal val defaultObjectPosition = CssObjectPosition()
 
 internal val CssStyle.clipOverflow get() = backgroundPosition.area.clipOverflow
 internal val CssStyle.zIndex get() = backgroundPosition.area.zIndex
