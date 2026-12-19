@@ -55,6 +55,21 @@ class InitialLetterCssTest {
         assertEquals(0xff333333u, style.textDecorationColor)
     }
 
+    @Test
+    fun 多看波浪线简写允许颜色与线宽且拒绝重复的线型() {
+        for (name in listOf("text-decoration", "duokan-text-decoration", "-duokan-text-decoration")) {
+            val style = styled("""
+                p { --wave:DUOKAN-WAVYLINE; $name: #123456 var(--wave) 2px;
+                    $name: solid duokan-wavyline; $name: duokan-wavyline dashed;
+                    $name: underline duokan-wavyline; $name: duokan-wavyline-x }
+            """.trimIndent()).find("p").style
+            assertEquals(setOf(CssTextDecorationLine.Underline), style.textDecorationLines)
+            assertEquals(CssTextDecorationStyle.Wavy, style.textDecorationStyle)
+            assertEquals(0xff123456u, style.textDecorationColor)
+            assertEquals(2f, style.backgroundPosition.area.decorationThickness)
+        }
+    }
+
     private fun styled(css: String): StyledElement {
         val body = EpubElement(
             "body",

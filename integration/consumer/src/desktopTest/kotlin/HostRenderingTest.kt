@@ -401,4 +401,36 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 多看和标准波浪线在切换密度后仍按完整周期裁剪并保留颜色() = withFixture(
+        firstBody = """<style>p{font:24px/56px monospace;margin:0}</style>
+            <p style="text-decoration:duokan-wavyline red 2px">OOOOO</p>
+            <p style="text-decoration:underline wavy blue 2px">OOOOO</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(140, 140).data
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val right = data.textSlices.first().layout.getLineRight(0)
+                for (s in listOf(1, 2, 3, 1)) {
+                    val bitmap = ImageBitmap(140 * s, 140 * s)
+                    CanvasDrawScope().draw(Density(s.toFloat()), LayoutDirection.Ltr, Canvas(bitmap),
+                        Size(bitmap.width.toFloat(), bitmap.height.toFloat())) { paint.draw(this) }
+                    val pixels = bitmap.toPixelMap()
+                    val period = 3 + 8 * s
+                    val end = kotlin.math.ceil(right * s).toInt()
+                    var red = 0
+                    for (y in 0 until 56 * s) for (x in 0 until bitmap.width) {
+                        if (pixels[x, y] != Color.Red) continue
+                        red++
+                        assertTrue(x < end)
+                        assertEquals(Color.Blue, pixels[x, y + 56 * s])
+                        if (x + period < end - 1) assertEquals(Color.Red, pixels[x + period, y])
+                    }
+                    assertTrue(red > 20 * s * s)
+                }
+            }
+        }
+    }
 }

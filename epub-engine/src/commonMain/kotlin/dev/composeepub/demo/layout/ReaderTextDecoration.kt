@@ -2,12 +2,22 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBackgroundPosition
@@ -17,6 +27,7 @@ import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.textShadows
+import kotlin.concurrent.Volatile
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -57,7 +68,7 @@ internal fun AnnotatedString.Builder.addCssDecoration(range: AnnotatedString.Ran
     }
 }
 
-internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<ReaderUnderline> = buildList {
+internal fun TextLayoutResult.cssDecorations(text: AnnotatedString, waves: ReaderWaves): List<ReaderUnderline> = buildList {
     for (range in text.getStringAnnotations(DECORATION, 0, text.length)) {
         if (range.start >= range.end) continue
         val fields = range.item.split('|')
@@ -71,6 +82,7 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<Reader
             it.start <= range.start && it.end > range.start && it.item.color != Color.Unspecified
         }?.item?.color ?: Color.Black
         val style = CssTextDecorationStyle.valueOf(type)
+        val wave = if (style == CssTextDecorationStyle.Wavy) waves.pattern(width, specified == null) else null
         for (index in getLineForOffset(range.start)..getLineForOffset(range.end - 1)) {
             val start = maxOf(range.start, getLineStart(index))
             val end = minOf(range.end, getLineEnd(index, visibleEnd = true))
@@ -84,13 +96,14 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<Reader
                 CssTextDecorationLine.Overline -> -font * .85f
             }
             add(ReaderUnderline(start, end, Rect(bounds.left, top, bounds.right, top + width), color, style,
-                kind, specified == null, offset))
+                kind, specified == null, offset, wave))
         }
     }
 }
 
 private fun ReaderUnderline.deviceThickness(density: Float): Float {
-    val width = rect.height * density
+    // 同一波形在不同行的矩形相减可能损失小数精度，按原始线宽复用。
+    val width = (wave?.cssThickness ?: rect.height) * density
     return maxOf(1f, if (autoThickness) width else floor(width + .5f))
 }
 
@@ -129,19 +142,86 @@ internal fun DrawScope.drawCssDecoration(rect: Rect, line: ReaderUnderline, blen
             drawLine(line.color, Offset(rect.left, center), Offset(rect.right, center), width,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, width * 2)), blendMode = blend)
         }
-        CssTextDecorationStyle.Wavy -> {
-            val path = Path()
-            var x = rect.left
-            var amplitude = width * 2
-            path.moveTo(x, center)
-            while (x < rect.right) {
-                val end = minOf(rect.right, x + width * 3)
-                if (end <= x) break
-                path.quadraticTo((x + end) / 2, center + amplitude, end, center)
-                amplitude = -amplitude
-                x = end
+        CssTextDecorationStyle.Wavy -> drawWavyDecoration(rect, line, blend)
+    }
+}
+
+private fun DrawScope.drawWavyDecoration(rect: Rect, line: ReaderUnderline, blend: BlendMode) {
+    val width = line.deviceThickness(density)
+    val shift = when (line.cssLine) {
+        CssTextDecorationLine.Overline -> -width - 1f
+        CssTextDecorationLine.LineThrough -> 0f
+        else -> width + 1f
+    }
+    val center = rect.top + shift.roundToInt() / density
+    val length = rect.width * density
+    val pixel = 1f / density
+    // 超宽装饰直接绘制矢量曲线，避免按书内任意线宽分配大位图。
+    val tile = if (width <= 32f) line.wave?.tile(width) else null
+    withTransform({
+        translate(rect.left, center - (tile?.half ?: 0f) * pixel)
+        scale(pixel, pixel, Offset.Zero)
+    }) {
+        if (tile == null) {
+            clipRect(0f, -width * 2, length, width * 2) {
+                drawPath(wavePath(length, width), line.color, style = Stroke(width), blendMode = blend)
             }
-            drawPath(path, line.color, style = Stroke(width), blendMode = blend)
+        } else {
+            drawRect(tile.brush, Offset.Zero, Size(length, tile.half * 2),
+                colorFilter = line.tint, blendMode = blend)
         }
     }
+}
+
+/** 同一份页面配色中按线宽复用波形，颜色和阴影只改变着色。 */
+internal class ReaderWaves {
+    private var patterns: MutableMap<Pair<Float, Boolean>, ReaderWave>? = null
+
+    fun pattern(width: Float, auto: Boolean): ReaderWave {
+        val entries = patterns ?: mutableMapOf<Pair<Float, Boolean>, ReaderWave>().also { patterns = it }
+        return entries.getOrPut(width to auto) { ReaderWave(width) }
+    }
+}
+
+internal class ReaderWave(val cssThickness: Float) {
+    @Volatile private var cached: Tile? = null
+
+    fun tile(width: Float): Tile = cached?.takeIf { it.width == width } ?: Tile(width).also { cached = it }
+
+    internal class Tile(val width: Float) {
+        val half = ceil(width * 1.5f + 2f)
+        val brush: ShaderBrush
+
+        init {
+            val period = wavePeriod(width)
+            val image = ImageBitmap(period.toInt(), (half * 2).toInt())
+            val canvas = Canvas(image)
+            canvas.translate(0f, half)
+            canvas.drawPath(wavePath(period, width), Paint().apply {
+                style = PaintingStyle.Stroke
+                strokeWidth = width
+                isAntiAlias = true
+            })
+            brush = ShaderBrush(ImageShader(image, TileMode.Repeated, TileMode.Clamp))
+        }
+    }
+}
+
+private fun wavePeriod(width: Float): Float = 3f + 2f * floor(2f * width)
+
+// 以设备像素建立周期，两端各多画一段，裁剪处的切线与相邻周期连续。
+private fun wavePath(length: Float, width: Float): Path {
+    val period = wavePeriod(width)
+    val control = 1.5f + floor(3f * width)
+    var x = -period
+    val path = Path()
+    path.moveTo(x, .5f)
+    while (x < length + period) {
+        val next = x + period
+        if (next <= x) break
+        val mid = x + period / 2f
+        path.cubicTo(mid, .5f + control, mid, .5f - control, next, .5f)
+        x = next
+    }
+    return path
 }

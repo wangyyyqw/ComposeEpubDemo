@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
@@ -67,8 +68,8 @@ private fun ReaderPage.visitLayouts(visit: (TextLayoutResult, Boolean, Boolean) 
     for (gallery in galleries) gallery.visibleFrame?.pages?.forEach { it.visitLayouts(visit) }
 }
 
-private fun TextLayoutResult.decorations(text: AnnotatedString): List<ReaderUnderline> {
-    val custom = cssDecorations(text)
+private fun TextLayoutResult.decorations(text: AnnotatedString, waves: ReaderWaves): List<ReaderUnderline> {
+    val custom = cssDecorations(text, waves)
     val platform = platformUnderlines(this, text)
     if (custom.isEmpty()) return platform
     if (platform.isEmpty()) return custom
@@ -85,12 +86,13 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     val normalColors = mutableMapOf<String, SpanStyle?>()
     val authorColors = mutableMapOf<String, SpanStyle?>()
     val underlines = mutableMapOf<TextLayoutResult, List<ReaderUnderline>>()
+    val waves = ReaderWaves()
     var shadows: MutableMap<TextLayoutResult, ReaderTextShadowPaint>? = null
     page.visitLayouts { original, preserveExplicit, isSlice ->
         layouts.getOrPut(original) {
             val input = original.layoutInput
             val colored = input.text.paintText(palette, preserveExplicit, if (preserveExplicit) authorColors else normalColors)
-            val strokes = if (isSlice) original.decorations(colored) else emptyList()
+            val strokes = if (isSlice) original.decorations(colored, waves) else emptyList()
             val text = if (strokes.isEmpty()) colored else {
                 underlines[original] = strokes
                 AnnotatedString.Builder(colored).apply {
@@ -188,6 +190,8 @@ internal data class ReaderUnderline(
     val cssLine: CssTextDecorationLine? = null,
     val autoThickness: Boolean = false,
     val underlineOffset: Float? = null,
+    val wave: ReaderWave? = null,
 ) {
+    val tint = if (wave == null) null else ColorFilter.tint(color)
     val behindText: Boolean get() = cssLine == CssTextDecorationLine.Underline || cssLine == CssTextDecorationLine.Overline
 }

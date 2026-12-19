@@ -545,6 +545,12 @@ private fun parseTextDecoration(value: String): List<Any>? {
     var style: CssTextDecorationStyle? = null
     var color: Any? = null
     for (token in value.cssWords()) {
+        if (token == "duokan-wavyline") {
+            if (style != null) return null
+            style = CssTextDecorationStyle.Wavy
+            lineTokens.add("underline")
+            continue
+        }
         val candidateStyle = cssTextDecorationStyle(token)
         val candidateColor = cssColor(token)
         when {

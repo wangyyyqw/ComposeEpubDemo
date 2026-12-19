@@ -55,7 +55,6 @@ internal fun aliasValue(rawName: String, name: String, value: String): String = 
         "duokan-three-line-caps" -> "3"
         else -> value
     }
-    name == "text-decoration" && value.equals("duokan-wavyline", ignoreCase = true) -> "underline wavy"
     name == "vertical-align" && value.equals("duokan-middle-line", ignoreCase = true) -> "middle"
     else -> value
 }
