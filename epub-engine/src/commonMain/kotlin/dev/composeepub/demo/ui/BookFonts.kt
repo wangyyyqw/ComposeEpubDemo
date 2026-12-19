@@ -23,6 +23,7 @@ import dev.composeepub.demo.layout.FontVariant
 import dev.composeepub.demo.layout.SubsetFont
 import dev.composeepub.demo.layout.fontCoverage
 import dev.composeepub.demo.layout.fontWeightOrder
+import dev.composeepub.demo.layout.graphemeClusterEnds
 import dev.composeepub.demo.layout.FontRunFace
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.PunctuationFontFace
@@ -42,7 +43,8 @@ class ReaderFontPlatform internal constructor(
     private val createFont: (BookFontRequest) -> LoadedBookFont,
 ) {
     private val inspections = FontInspections()
-    internal var fontRunClusters: ((String) -> List<Int>)? = null
+    /** 所有平台共用同一字簇结束偏移语义，避免仅桌面启用逐簇字体投影。 */
+    internal var fontRunClusters: ((String) -> List<Int>)? = { text -> graphemeClusterEnds(text) }
 
     internal fun withApplicationFonts(supply: ApplicationFontSupply?) =
         ReaderFontPlatform(createResolver, buildChain, supply, systemFont, createFont).also {

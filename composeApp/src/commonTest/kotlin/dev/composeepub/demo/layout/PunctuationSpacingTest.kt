@@ -183,6 +183,14 @@ class PunctuationSpacingTest {
     }
 
     @Test
+    fun `默认平台字簇边界同样把组合标点视为完整字簇`() {
+        val css = CssStyle(textSpacingTrim = CssTextSpacingTrim.TrimAll)
+        val plan = PunctuationSpacing("，\u0301。", { style(css) }, metricsOf = { _, _ -> PunctuationMetrics(20f, 10f, true) })
+        assertEquals(setOf(2), plan.range(0, 3).glyphs.keys)
+        assertEquals(4f, plan.range(0, 3).glyphs.getValue(2).reduction)
+    }
+
+    @Test
     fun `尾空格和制表符不参与末边标点定位且可单独保留尾空白`() {
         val css = CssStyle(textSpacingTrim = CssTextSpacingTrim.TrimBoth)
         val plan = spacing("中。 \t", css)

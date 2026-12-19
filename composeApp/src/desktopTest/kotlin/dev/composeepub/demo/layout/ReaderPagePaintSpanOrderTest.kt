@@ -513,7 +513,8 @@ class ReaderPagePaintSpanOrderTest {
     fun `白纸连写字形上下边缘同时匹配冻结覆盖率`() {
         val pixels = mixedPaper { "مرحبا" in it.sourceText }
         // 三倍纸面截取连写笔画的上下两侧，覆盖两次合成的灰阶取整。
-        assertEquals("e46efa9f87af963f020c2ea85c2a1ce7d3676c8b82c31ee14f3add61e7fa0c84",
+        // 第29项不再为RTL软换行尾空格平移字形原点，按修正后连写位置刷新覆盖摘要。
+        assertEquals("a70b9c3e3b416baf6c58dc8649a05203bc0ac7b2d6fd0679b92d46033c8ad86f",
             argbDigest(pixels.getRGB(184, 2322, 76, 20, null, 0, 76)))
     }
 

@@ -5,6 +5,10 @@ import dev.composeepub.demo.css.CssTextJustify
 /** Unicode 字簇的 UTF-16 边界，包含首尾；平台复用已存在的 ICU。 */
 internal expect fun justifyGraphemeBoundaries(text: String, checkCancellation: () -> Unit): List<Int>
 
+/** 与字体逐簇投影、标点挤压共用的字簇结束偏移；不含开头的 0。 */
+internal fun graphemeClusterEnds(text: String, checkCancellation: () -> Unit = {}): List<Int> =
+    justifyGraphemeBoundaries(text, checkCancellation).drop(1)
+
 /** 冻结返回 gap 左字簇起点；复杂左字簇不施加可能累计多次的 letterSpacing。 */
 internal fun cjkJustifyGapOffsets(
     source: String, mode: CssTextJustify = CssTextJustify.Auto, checkCancellation: () -> Unit = {},

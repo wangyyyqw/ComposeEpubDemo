@@ -22,7 +22,6 @@ import androidx.compose.ui.text.platform.Typeface
 import dev.composeepub.demo.layout.composeFamily
 import java.io.ByteArrayOutputStream
 import org.jetbrains.skia.Data
-import org.jetbrains.skia.BreakIterator
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontVariation
@@ -31,14 +30,7 @@ import org.jetbrains.skia.FontWidth
 /** 组链与排版必须共用同一 Skia 字体集合，避免别名落回另一个 resolver 的系统字体。 */
 internal fun desktopReaderFontPlatform(applicationFonts: ApplicationFontSupply? = null): ReaderFontPlatform {
     val backend = DesktopBookFontBackend()
-    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont).also {
-        it.fontRunClusters = { text ->
-            BreakIterator.makeCharacterInstance().use { iterator ->
-                iterator.setText(text)
-                buildList { var end = iterator.next(); while (end != BreakIterator.DONE) { add(end); end = iterator.next() } }
-            }
-        }
-    }
+    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont)
 }
 
 @Composable

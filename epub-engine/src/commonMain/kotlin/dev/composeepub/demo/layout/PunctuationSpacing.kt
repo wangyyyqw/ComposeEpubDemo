@@ -26,7 +26,7 @@ internal class PunctuationSpacing(
     clusterEndsProvider: ((String) -> List<Int>)? = null,
 ) {
     private val punctuation = text.indices.filterTo(linkedSetOf()) { text[it] in uniformCompressionPunctuation }
-    private val clusterEnds: List<Int> = clusterEndsProvider?.invoke(text) ?: defaultClusterEnds(text)
+    private val clusterEnds: List<Int> = clusterEndsProvider?.invoke(text) ?: graphemeClusterEnds(text)
     private val singleClusters = singleCharacterClusterStarts(clusterEnds)
     private val metrics = mutableMapOf<Int, PunctuationMetrics>()
     private val metricsByStyle = mutableMapOf<MetricKey, PunctuationMetrics>()
@@ -290,13 +290,5 @@ internal class PunctuationSpacing(
             start = end
         }
         return single
-    }
-}
-
-private fun defaultClusterEnds(text: String): List<Int> = buildList {
-    var offset = 0
-    while (offset < text.length) {
-        offset += if (text[offset].isHighSurrogate() && offset + 1 < text.length && text[offset + 1].isLowSurrogate()) 2 else 1
-        add(offset)
     }
 }

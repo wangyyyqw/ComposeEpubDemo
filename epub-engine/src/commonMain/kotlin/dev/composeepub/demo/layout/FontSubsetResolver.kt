@@ -41,7 +41,7 @@ internal class FontSubsetResolver(
     override fun clusterEnds(text: String): List<Int> = locked {
         checkOpen()
         if (supportsFontRuns) checkNotNull(original).clusterEnds(text)
-        else justifyGraphemeBoundaries(text) {}.drop(1)
+        else graphemeClusterEnds(text)
     }
 
     override fun invoke(names: List<String>) = resolve(names, 100f)
@@ -176,7 +176,7 @@ internal fun AnnotatedString.Builder.projectFontRange(
         }
         offset = until
     }
-    val ends = runFonts?.clusterEnds(local) ?: justifyGraphemeBoundaries(local, checkCancellation)
+    val ends = runFonts?.clusterEnds(local) ?: graphemeClusterEnds(local, checkCancellation)
     for (end in ends) {
         if (end <= offset) continue
         checkCancellation()

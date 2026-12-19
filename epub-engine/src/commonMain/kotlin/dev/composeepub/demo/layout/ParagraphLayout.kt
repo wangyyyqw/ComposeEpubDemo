@@ -329,7 +329,7 @@ internal class ParagraphLayout(
                     punctuationWidth(char, probeStyle)
                 }, face = face)
             },
-            clusterEndsProvider = { value -> fontResolver?.clusterEnds(value) ?: justifyGraphemeBoundaries(value, checkCancellation) },
+            clusterEndsProvider = { value -> fontResolver?.clusterEnds(value) ?: graphemeClusterEnds(value, checkCancellation) },
         )
     }
 
@@ -537,7 +537,10 @@ internal class ParagraphLayout(
             .apply(shortened, lines, center(lines, css, box), css.writingMode, null).single()
     }
 
-    /** 整段塑形时行尾空格可能悬在行框左侧，独立 RTL 行从该空格的左沿开始绘制。 */
+    /**
+     * 整段塑形时 RTL 软换行的尾空格悬在行框左侧。只把行框左沿扩到该空格，
+     * 不移动字形原点，避免正文越过右边界被裁掉；绘制、命中和选区继续共用同一行框。
+     */
     private fun alignRtlWrap(measured: MeasuredLine): MeasuredLine {
         checkCancellation()
         val line = measured.line
@@ -547,8 +550,10 @@ internal class ParagraphLayout(
         ) return measured
         val space = line.textLayout.getBoundingBox(end - 1).translate(line.layoutOrigin)
         if (space.left >= line.rect.left || space.width <= 0f) return measured
-        // 保留断行宽度，绘制、命中和选区共同消费同一原点。
-        return measured.copy(line = line.copy(layoutOrigin = line.layoutOrigin + Offset(line.rect.left - space.left, 0f)))
+        // 悬出内容盒左侧的部分由视口裁切，行框不越出段内左沿。
+        val left = maxOf(0f, space.left)
+        if (left >= line.rect.left) return measured
+        return measured.copy(line = line.copy(rect = line.rect.copy(left = left)))
     }
 
     private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
