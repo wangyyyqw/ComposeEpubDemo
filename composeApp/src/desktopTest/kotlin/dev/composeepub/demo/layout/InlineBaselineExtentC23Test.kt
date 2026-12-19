@@ -37,7 +37,7 @@ import org.jetbrains.skia.Surface
 class InlineBaselineExtentC23Test {
     @Test
     fun `图片两种合同都以最终文字行高减ascent合成真实小数盒`() = withBook(image("baseline")) { book, page ->
-        assertLine(page, 58.06498336791992f, 50.25f)
+        assertLine(page, 50.25f + (18f * 1.6f - 22.185016632f), 50.25f)
         assertEquals(50.25f, page.images.single().rect.height, .001f)
         assertEquals(page.lines.single().rect.top, page.images.single().rect.top, .001f)
         assertConsumers(book, page)
@@ -45,7 +45,7 @@ class InlineBaselineExtentC23Test {
 
     @Test
     fun `原子盒两种合同共用最终文字下沿且消费者几何一致`() = withBook(atom("baseline")) { book, page ->
-        assertLine(page, 58.06498336791992f, 50.25f)
+        assertLine(page, 50.25f + (18f * 1.6f - 22.185016632f), 50.25f)
         assertEquals(50.25f, page.inlineBoxes.single().rect.height, .001f)
         assertEquals(page.lines.single().rect.top, page.inlineBoxes.single().rect.top, .001f)
         assertConsumers(book, page)
@@ -67,13 +67,33 @@ class InlineBaselineExtentC23Test {
     @Test fun `landscape真实lease保留脚注图的完整占位文字行框`() = assertFootnote("landscape")
 
     @Test
-    fun `top高盒提供基线且middle与bottom维持真实小数尺寸`() {
-        for ((align, ascent) in listOf("top" to 50.25f, "middle" to 29.625f, "bottom" to 22.185016632f)) {
+    fun `顶对齐保留文字上沿且底对齐保留文字下沿`() {
+        for ((align, ascent) in listOf("top" to 22.185016632f, "middle" to 29.625f, "bottom" to 50.25f - (18f * 1.6f - 22.185016632f))) {
             for (box in listOf(image(align), atom(align))) withBook(box) { book, page ->
                 assertLine(page, 50.25f, ascent)
                 assertConsumers(book, page)
             }
         }
+    }
+
+    @Test
+    fun 高盒与基线图片只扩展不足的那一侧() {
+        val small = image("baseline", 35f)
+        for ((align, baseline) in listOf("top" to 35f, "bottom" to 50.25f - (18f * 1.6f - 22.185016632f))) {
+            withBook(atom(align) + small) { _, page ->
+                assertLine(page, 50.25f, baseline)
+                assertEquals(page.lines.single().rect.top, page.inlineBoxes.single().rect.top, .001f)
+                assertEquals(page.lines.single().baseline, page.images.single().rect.bottom, .001f)
+            }
+        }
+    }
+
+    @Test
+    fun 同高顶底盒以原文中第一个盒确定额外行距方向() {
+        val top = atom("top")
+        val bottom = image("bottom")
+        withBook(top + bottom) { _, page -> assertLine(page, 50.25f, 22.185016632f) }
+        withBook(bottom + top) { _, page -> assertLine(page, 50.25f, 50.25f - (18f * 1.6f - 22.185016632f)) }
     }
 
     @Test

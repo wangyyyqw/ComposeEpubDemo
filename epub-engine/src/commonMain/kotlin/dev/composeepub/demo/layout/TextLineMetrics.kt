@@ -97,7 +97,7 @@ internal class TextLineMetrics(
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
-        val useStrut = !hasInlineBox && css.lineHeight != null
+        val useStrut = css.lineHeight != null
         var used = strut
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
@@ -125,50 +125,27 @@ internal class TextLineMetrics(
             }
             canTrim = canTrim && run.item.trimTextEdges
         }
-        // 固定引擎先以段落字体的 U+FFFC 合成文字行，再放入外部盒。
-        val baseHeight = if (hasInlineBox) {
-            maxOf(used.height(css.lineHeight), leading(inlineText(start, end), css.lineHeight).height(css.lineHeight))
+        // normal 需要合并回退字体的上下沿。显式行高已由段落和各个跨度提供。
+        val baseHeight = if (hasInlineBox && css.lineHeight == null) {
+            maxOf(used.height(null), natural(inlineText(start, end)).height(null))
         } else used.height(css.lineHeight)
-        // 真实盒合成使用最终文字行高减 ascent；光标 descent 不含整行取整与占位回退的额度。
         if (hasInlineBox || shifted != null) used = FontExtents(used.ascent, baseHeight - used.ascent)
         if (shifted != null) used = used.merge(shifted)
         val textHeight = if (shifted == null) baseHeight else used.ascent + used.descent
-        var edgeAlignedHeight = 0f
-        var edgeAlignedAscent = 0f
-        var includeTextStrut = false
-        for (image in images) {
-            val alignment = image.item.alignment
-            if (alignment.align == CssVerticalAlign.Top || alignment.align == CssVerticalAlign.Bottom) {
-                edgeAlignedHeight = maxOf(edgeAlignedHeight, image.height)
-                if (alignment.align == CssVerticalAlign.Top) edgeAlignedAscent = maxOf(edgeAlignedAscent, image.height)
-                canTrim = false
-            } else {
-                includeTextStrut = true
-                val ascent = alignment.ascent(image.height)
-                val imageExtents = FontExtents(ascent, image.height - ascent)
-                used = used.merge(imageExtents)
-                content = content.merge(imageExtents)
+        var height = textHeight.coerceAtLeast(1f)
+        var ascent = used.ascent
+        if (hasInlineBox) {
+            val objects = InlineExtents(used, content)
+            for (image in images) {
+                val alignment = image.item.alignment
+                objects.add(alignment.align, image.item.layoutOffset, image.height, alignment.ascent(image.height))
             }
+            for (box in boxes) objects.add(box.alignment.align, box.layoutOffset, box.outerHeight, box.ascent)
+            canTrim = canTrim && boxes.isEmpty() && !objects.hasEdge
+            height = maxOf(height, objects.height)
+            ascent = objects.ascent
+            content = objects.content
         }
-        for (box in boxes) {
-            if (box.alignment.align == CssVerticalAlign.Top || box.alignment.align == CssVerticalAlign.Bottom) {
-                edgeAlignedHeight = maxOf(edgeAlignedHeight, box.outerHeight)
-                if (box.alignment.align == CssVerticalAlign.Top) edgeAlignedAscent = maxOf(edgeAlignedAscent, box.outerHeight)
-            } else {
-                includeTextStrut = true
-                val extents = FontExtents(box.ascent, box.outerHeight - box.ascent)
-                used = used.merge(extents)
-                content = content.merge(extents)
-            }
-            canTrim = false
-        }
-        // 图片和原子盒继续保留实际小数尺寸；原生文字行高取整不作用于外部盒。
-        val measuredHeight = if (hasInlineBox) {
-            if (includeTextStrut) maxOf(textHeight, maxOf(used.ascent, edgeAlignedAscent) + used.descent) else textHeight
-        } else textHeight
-        val height = maxOf(measuredHeight, textHeight, edgeAlignedHeight, 1f)
-        // top 盒参与最终基线；真实外部盒尺寸仍保留小数。
-        val ascent = if (edgeAlignedAscent > 0f) minOf(height, maxOf(used.ascent, edgeAlignedAscent)) else used.ascent
         return LineBox(
             ascent, height,
             if (canTrim) (ascent - content.ascent).coerceAtLeast(0f) else 0f,
@@ -283,6 +260,31 @@ private fun TextLayoutResult.cursorFontExtents(): NaturalFontExtents {
     // 不支持的平台或跨度继续使用同一排版结果；Android 光标高度本身为整数。
     val bounds = getCursorRect(0)
     return NaturalFontExtents(firstBaseline - bounds.top, bounds.bottom - firstBaseline)
+}
+
+/** 先合并基线对齐的外边距盒。最高的贴边盒决定多出的空间放在哪一侧，同高时按原文顺序。 */
+private class InlineExtents(private var used: FontExtents, var content: FontExtents) {
+    private var edgeHeight = 0f
+    private var edgeOffset = Int.MAX_VALUE
+    private var bottom = false
+
+    val hasEdge: Boolean get() = edgeOffset != Int.MAX_VALUE
+    val height: Float get() = maxOf(used.ascent + used.descent, edgeHeight)
+    val ascent: Float get() = if (bottom) maxOf(used.ascent, edgeHeight - used.descent) else used.ascent
+
+    fun add(align: CssVerticalAlign, offset: Int, height: Float, ascent: Float) {
+        if (align == CssVerticalAlign.Top || align == CssVerticalAlign.Bottom) {
+            if (height > edgeHeight || height == edgeHeight && offset < edgeOffset) {
+                edgeHeight = height
+                edgeOffset = offset
+                bottom = align == CssVerticalAlign.Bottom
+            }
+        } else {
+            val extents = FontExtents(ascent, height - ascent)
+            used = used.merge(extents)
+            content = content.merge(extents)
+        }
+    }
 }
 
 private data class FontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false) {
