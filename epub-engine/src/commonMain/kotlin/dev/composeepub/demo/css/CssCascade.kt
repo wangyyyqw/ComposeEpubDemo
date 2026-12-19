@@ -185,6 +185,10 @@ internal class CssStyleComputer(
     private val writingMode = computed(WritingMode, inherited.writingMode, CssWritingMode.HorizontalTb)
     private val textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed)
     private val axes = CssAxes(direction, writingMode)
+    private val aspect = cascade.winner(AspectRatio)?.let { declaration ->
+        if (declaration.inherits(AspectRatio)) inherited.aspectRatio?.let { CssAspectRatio(it, inherited.preferIntrinsicRatio) }
+        else declaration.value as? CssAspectRatio
+    }
 
     init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
 
@@ -355,7 +359,7 @@ internal class CssStyleComputer(
             listStyleString = listType().text,
             listStylePosition = computed(ListStylePosition, inherited.listStylePosition, CssListStylePosition.Outside),
             listStyleImage = computed(ListStyleImage, inherited.listStyleImage, null),
-            aspectRatio = computed(AspectRatio, inherited.aspectRatio, null),
+            aspectRatio = aspect?.ratio,
         )
         val content = computed(Content, parent.content, null)
         val counterReset = (cascade.winner(CounterReset)?.value as? CssCounterDeclaration)?.raw
@@ -634,10 +638,11 @@ internal class CssStyleComputer(
         val objectPosition = computed(ObjectPosition, inherited.objectPosition, defaultObjectPosition)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
-        if (thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        if (aspect?.preferIntrinsic != true && thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip && fit == CssObjectFit.Fill && objectPosition == defaultObjectPosition) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
             hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
+            preferIntrinsicRatio = aspect?.preferIntrinsic == true,
             objectFit = fit.takeUnless { it == CssObjectFit.Fill },
             objectPosition = objectPosition.takeUnless { it == defaultObjectPosition })
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))

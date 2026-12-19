@@ -228,7 +228,6 @@ private fun expandPlainDeclaration(
             return listOf(CssDeclaration(longhand, parsed, important))
         }
         // 冻结宽高比只接受 inherit/initial/unset，revert 仍作为无效声明丢弃。
-        if (longhand == AspectRatio && keyword == CssKeyword.Revert) return emptyList()
         if (longhand == BoxDecorationBreak || longhand == WebkitBoxDecorationBreak) {
             // 固定引擎仅解析 inherit/initial/unset；revert 在这两个独立键中仍为普通值。
             val parsed = when (lower) {

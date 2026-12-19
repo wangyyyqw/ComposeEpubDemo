@@ -334,19 +334,35 @@ internal fun cssListPosition(value: String): CssListStylePosition? = when (value
     else -> null
 }
 
-/** 冻结宽高比接受前置 auto、单数或斜线两侧的有限正数；不接受单独 auto。 */
-internal fun cssAspectRatio(raw: String): Float? {
-    val value = raw.trim().lowercase().removePrefix("auto").trim()
-    val parts = value.split('/')
-    if (parts.size > 2) return null
-    fun positive(token: String): Double? {
-        val number = token.trim()
-        if (!CSS_NUMBER.matches(number)) return null
-        return number.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+internal data class CssAspectRatio(val ratio: Float, val preferIntrinsic: Boolean)
+
+internal fun cssAspectRatio(raw: String): Any? {
+    if (raw == "auto") return CssKeyword.Auto
+    val words = raw.cssWords()
+    val auto = words.firstOrNull() == "auto" || words.lastOrNull() == "auto"
+    val value = when {
+        words.firstOrNull() == "auto" -> raw.removePrefix("auto")
+        words.lastOrNull() == "auto" -> raw.removeSuffix("auto")
+        else -> raw
     }
-    val numerator = positive(parts[0]) ?: return null
-    val denominator = if (parts.size == 2) positive(parts[1]) ?: return null else 1.0
-    return (numerator / denominator).toFloat()
+    val parts = value.cssSplit("/")
+    if (parts.size > 2) return null
+    val numerator = ratioNumber(parts.first()) ?: return null
+    val denominator = if (parts.size == 2) ratioNumber(parts.last()) ?: return null else 1.0
+    // 退化比例仍参与级联，实际布局与 auto 相同。
+    if (numerator == 0.0 || denominator == 0.0) return CssKeyword.Auto
+    val ratio = (numerator / denominator).toFloat()
+    return if (ratio.isFinite() && ratio > 0f) CssAspectRatio(ratio, auto) else null
+}
+
+private fun ratioNumber(token: String): Double? {
+    val number = token.cssTrim()
+    if (number.startsWith("calc(")) {
+        if (number.drop(5).any { it.isLetter() || it == '%' }) return null
+        return parseCssCalculation(number)?.evaluate(0f, 0f, 0f)?.coerceAtLeast(0f)?.toDouble()
+    }
+    if (!CSS_NUMBER.matches(number) || number.endsWith('.') || ".e" in number) return null
+    return number.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
 }
 
 internal val CSS_NUMBER = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?")
@@ -1496,6 +1512,7 @@ internal data class CssBackgroundArea(
     val firstLine: ComputedCss? = null,
     val decoration: CssBoxDecoration? = null,
     val textShadows: List<CssBoxShadow> = emptyList(),
+    val preferIntrinsicRatio: Boolean = false,
     val objectFit: CssObjectFit? = null,
     val objectPosition: CssObjectPosition? = null,
     val decorationThickness: Float? = null,
@@ -1516,6 +1533,8 @@ internal fun CssStyle.withFirstLine(value: ComputedCss): CssStyle = copy(
 internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets
 
 internal val CssStyle.textShadows get() = backgroundPosition.area.textShadows
+
+internal val CssStyle.preferIntrinsicRatio get() = backgroundPosition.area.preferIntrinsicRatio
 
 internal val CssStyle.objectFit get() = backgroundPosition.area.objectFit ?: CssObjectFit.Fill
 

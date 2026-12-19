@@ -9,9 +9,9 @@ import kotlin.test.assertNull
 
 class CssAspectRatioTest {
     @Test
-    fun `真实作者声明经正式读取输出单数斜线及前置auto宽高比`() {
+    fun `真实作者声明经正式读取输出单数斜线及前后置auto宽高比`() {
         for ((raw, expected) in listOf("2" to 2f, "16 / 9" to 16f / 9f, "auto 4 / 3" to 4f / 3f,
-            "AUTO 1.5" to 1.5f, "+.5 / 2." to .25f, "1e100 / 2e100" to .5f, "auto2" to 2f)) {
+            "AUTO 1.5" to 1.5f, "+.5 / 2" to .25f, "1e100 / 2e100" to .5f, "2 auto" to 2f, "calc(4 / 2)" to 2f)) {
             withRatioBook("img{aspect-ratio:$raw}") { book ->
                 val style = image(book).style
                 assertEquals(expected, assertNotNull(style.aspectRatio), .000001f, raw)
@@ -20,15 +20,28 @@ class CssAspectRatioTest {
     }
 
     @Test
-    fun `非法非有限负零及单独auto不覆盖较早有效声明`() {
-        for (raw in listOf("auto", "normal", "0", "-2", "2/0", "0/2", "-2/-1", "2/-1", "1/2/3",
-            "2px", "50%", "2 auto", "calc(4 / 2)", "NaN", "Infinity", "1e999", "1/1e999",
-            "0x1.0p2", "2f", "revert")) {
+    fun `非法比例不覆盖较早有效声明`() {
+        for (raw in listOf("auto2", "normal", "-2", "2.", "auto 2 auto", "-2/-1", "2/-1", "1/2/3",
+            "2px", "50%", "calc(4px / 2)", "NaN", "Infinity", "1e999", "1/1e999",
+            "0x1.0p2", "2f")) {
             withRatioBook("img{aspect-ratio:3/2;aspect-ratio:$raw!important}") { book ->
                 assertEquals(1.5f, image(book).style.aspectRatio, raw)
             }
         }
-        withRatioBook("img{aspect-ratio:auto}") { book -> assertNull(image(book).style.aspectRatio) }
+    }
+
+    @Test
+    fun `自动与退化比例重置已有声明并保留继承的固有比例优先标记`() {
+        for (raw in listOf("auto", "revert", "0", "2/0", "0/2")) {
+            withRatioBook("img{aspect-ratio:2;aspect-ratio:$raw}") { book ->
+                assertNull(image(book).style.aspectRatio, raw)
+            }
+        }
+        withRatioBook(".parent{aspect-ratio:2 auto}img{aspect-ratio:inherit}") { book ->
+            val style = image(book).style
+            assertEquals(2f, style.aspectRatio)
+            assertEquals(true, style.preferIntrinsicRatio)
+        }
     }
 
     @Test

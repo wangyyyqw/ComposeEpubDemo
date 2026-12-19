@@ -3,10 +3,12 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.objectFit
 import dev.composeepub.demo.css.objectPosition
+import dev.composeepub.demo.css.preferIntrinsicRatio
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
@@ -47,33 +49,36 @@ internal class ChapterImages(
         val bitmap = path?.let(::load)
         // HTML 尺寸已作为表现提示参与级联，不能在作者指定 auto 后重新读取属性。
         val style = node.style
-        val horizontalInset = style.padding.left.resolve(containingBox.width) +
-            style.padding.right.resolve(containingBox.width) + style.border.horizontal
-        val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
-        // 正文自然尺寸优先使用原始头信息；解码失败且无头信息时按冻结缺图尺寸补齐。
-        val intrinsicSize = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
-        if (intrinsicSize == null && bitmap == null) return ResolvedImage(
-            path, null, missingSize(style, containingBox), style.objectFit, style.objectPosition,
-        )
-        val naturalSize = intrinsicSize ?: checkNotNull(bitmap).let { IntSize(it.width, it.height) }
-        val ratio = style.aspectRatio ?: (naturalSize.width.toFloat() / naturalSize.height)
-        val naturalWidth = naturalSize.width.toFloat()
-        val declaredHeight = style.height?.let { style.resolveBoxHeight(containingBox.width, 0f, containingBox.height) }
-        val autoWidth = declaredHeight?.times(ratio) ?: naturalWidth
-        var width = style.resolveBoxWidth(containingBox.width, autoWidth + horizontalInset + margins)
-        val height = style.resolveBoxHeight(containingBox.width, width / ratio, containingBox.height)
-        if (style.width == null && style.height == null && height != width / ratio) {
-            width = style.resolveBoxWidth(containingBox.width, height * ratio + horizontalInset + margins)
+        // 优先使用图片头的原始尺寸，采样位图的宽高不参与作者比例的判断。
+        val natural = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
+            ?: bitmap?.let { IntSize(it.width, it.height) }
+        val authored = style.aspectRatio?.takeUnless { natural != null && style.preferIntrinsicRatio }
+        val ratio = authored ?: natural?.let { it.width.toFloat() / it.height }
+        val size = if (ratio == null) missingSize(style, containingBox)
+            else ratioSize(style, containingBox, natural?.width, ratio, authored != null)
+        return ResolvedImage(path, bitmap, size, style.objectFit, style.objectPosition,
+            natural?.let { Size(it.width.toFloat(), it.height.toFloat()) })
+    }
+
+    private fun ratioSize(
+        style: CssStyle, box: FlowBox, naturalWidth: Int?, ratio: Float, authored: Boolean,
+    ): Size {
+        val horizontal = style.padding.left.resolve(box.width) + style.padding.right.resolve(box.width) + style.border.horizontal
+        val vertical = style.padding.top.resolve(box.width) + style.padding.bottom.resolve(box.width) + style.border.vertical
+        val margins = style.margin.left.resolve(box.width) + style.margin.right.resolve(box.width)
+        val available = (box.width - horizontal - margins).coerceAtLeast(0f)
+        // 固有比例始终基于内容盒。只有明确指定的比例才遵循 box-sizing。
+        val borderBox = authored && style.boxSizing == CssBoxSizing.BorderBox
+        fun widthFrom(height: Float) = if (borderBox) (height + vertical) * ratio - horizontal else height * ratio
+        val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, box.height) }
+        val autoWidth = declaredHeight?.let(::widthFrom) ?: naturalWidth?.toFloat() ?: available
+        var width = style.resolveBoxWidth(box.width, autoWidth + horizontal + margins)
+        val autoHeight = if (borderBox) (width + horizontal) / ratio - vertical else width / ratio
+        val height = declaredHeight ?: style.resolveBoxHeight(box.width, autoHeight, box.height)
+        if (style.width == null && style.height == null && height != autoHeight) {
+            width = style.resolveBoxWidth(box.width, widthFrom(height) + horizontal + margins)
         }
-        // 替换元素延续原阅读器的整页适配；边框盒使用适配后的实际内容尺寸。
-        val maxWidth = (containingBox.width - horizontalInset - margins).coerceAtLeast(0f)
-        val verticalInset = style.padding.top.resolve(containingBox.width) +
-            style.padding.bottom.resolve(containingBox.width) + style.border.vertical
-        return ResolvedImage(
-            path, bitmap, fit(width, height, maxWidth, (viewportHeight - verticalInset).coerceAtLeast(0f)),
-            style.objectFit, style.objectPosition,
-            Size(naturalSize.width.toFloat(), naturalSize.height.toFloat()),
-        )
+        return fit(width, height, available, (viewportHeight - vertical).coerceAtLeast(0f))
     }
 
     private fun missingSize(style: CssStyle, box: FlowBox): Size {
@@ -81,12 +86,9 @@ internal class ChapterImages(
         val heightLimit = minOf(viewportHeight, style.maxHeight?.resolve(viewportHeight) ?: viewportHeight).coerceAtLeast(0f)
         val declaredWidth = style.width?.let { style.resolveBoxWidth(box.width) }?.coerceAtMost(widthLimit)
         val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, viewportHeight) }?.coerceAtMost(heightLimit)
-        val ratio = style.aspectRatio
-        val width = (declaredWidth ?: if (declaredHeight != null && ratio != null) declaredHeight * ratio else widthLimit)
-            .coerceAtMost(widthLimit)
+        val width = declaredWidth ?: widthLimit
         // 冻结无声明时为页高的六成；只有一边声明时，缺边不假定正方形。
         val height = declaredHeight ?: when {
-            ratio != null -> minOf(width / ratio, heightLimit)
             declaredWidth == null -> heightLimit * .6f
             else -> minOf(width * .75f, heightLimit)
         }

@@ -96,6 +96,28 @@ class BlockImageGeometryTest {
     }
 
     @Test
+    fun `图片固有比例优先于自动回退且显式比例按边框盒换算`() {
+        val border = "box-sizing:border-box;padding:4px;border:2px solid"
+        val cases = listOf(
+            "width:80px;aspect-ratio:auto 2" to Size(80f, 80f),
+            "width:80px;aspect-ratio:2 auto" to Size(80f, 80f),
+            "width:80px;aspect-ratio:2;aspect-ratio:auto" to Size(80f, 80f),
+            "width:80px;aspect-ratio:2;$border" to Size(68f, 28f),
+            "height:36px;aspect-ratio:2;$border" to Size(60f, 24f),
+            "width:80px;$border" to Size(68f, 68f),
+            "aspect-ratio:2;max-height:30px" to Size(60f, 30f),
+        )
+        for ((css, expected) in cases) {
+            render("<p>前<img src='known.png' style='$css'/>后</p>") { _, pages, _ ->
+                assertEquals(expected, pages.single().images.single().contentRect.size, css)
+            }
+        }
+        render("<p>前<img src='missing.png' style='width:80px;aspect-ratio:auto 2'/>后</p>") { _, pages, _ ->
+            assertEquals(Size(80f, 40f), pages.single().images.single().contentRect.size)
+        }
+    }
+
+    @Test
     fun `缺图及有固有尺寸图片均按正式aspectRatio补齐缺边而显式双边保持`() {
         val cases = listOf(
             "style='width:80px;aspect-ratio:2'" to Size(80f, 40f),
