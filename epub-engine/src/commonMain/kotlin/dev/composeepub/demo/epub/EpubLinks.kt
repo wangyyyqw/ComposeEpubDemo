@@ -63,7 +63,8 @@ data class EpubResolvedLink(
 
 internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> = buildList {
     val ids = mutableMapOf<String, EpubElement>()
-    fun visit(element: EpubElement, path: List<Int>) {
+    val path = mutableListOf<Int>()
+    fun visit(element: EpubElement) {
         checkCancellation()
         element.attributes["id"]?.let { ids.getOrPut(it) { element } }
         element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
@@ -74,16 +75,20 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
         if (!href.isNullOrBlank() || direct != null) {
             val label = element.noteText(includeBacklinks = true, checkCancellation = checkCancellation)
                 .replace("\uFFFC", "").replace(whitespace, " ").trim()
-            add(EpubLink(path, href?.trim(), label, element.referenceKind(direct),
+            add(EpubLink(path.toList(), href?.trim(), label, element.referenceKind(direct),
                 direct?.let { it.text ?: it.imageSource }))
         }
         if (element.tag in ignoredNoteTags) return
         for ((index, child) in element.children.withIndex()) {
             checkCancellation()
-            if (child is EpubElement) visit(child, path + index)
+            if (child is EpubElement) {
+                path += index
+                visit(child)
+                path.removeAt(path.lastIndex)
+            }
         }
     }
-    visit(chapter.root, emptyList())
+    visit(chapter.root)
     for (index in indices) {
         checkCancellation()
         val link = this[index]

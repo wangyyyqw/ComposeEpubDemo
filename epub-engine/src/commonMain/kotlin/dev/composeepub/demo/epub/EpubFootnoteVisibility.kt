@@ -12,46 +12,64 @@ internal fun hiddenEpubNoteDefinitions(
         val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
         if (target?.path == chapter.path) target.fragment?.let(targets::add)
     }
-    val ancestors = mutableListOf<Pair<EpubElement, List<Int>>>()
-    fun visit(node: EpubElement, path: List<Int>): Boolean {
+    // 遍历时只保留当前路径。确认要隐藏后才复制对应定义容器的路径。
+    val path = mutableListOf<Int>()
+    fun visit(node: EpubElement, containerDepth: Int?): Boolean {
         checkCancellation()
-        if (node.isEpubNoteDefinition()) { hidden += path; return false }
-        ancestors += node to path
+        val mark = node.noteMark()
+        if (mark == NoteMark.Definition) {
+            hidden += path.toList()
+            return false
+        }
+        val container = node.tag in definitionContainers
+        val depth = if (container) path.size else containerDepth
         var backlink = false
         node.children.forEachIndexed { index, child ->
             checkCancellation()
-            if (child is EpubElement) backlink = visit(child, path + index) || backlink
+            if (child is EpubElement) {
+                path += index
+                if (visit(child, depth)) backlink = true
+                path.removeAt(path.lastIndex)
+            }
         }
-        ancestors.removeAt(ancestors.lastIndex)
-        val target = node.attributes["id"] in targets || node.attributes["xml:id"] in targets
-        if (target || backlink && node.tag in definitionContainers) {
-            hidden += if (node.tag in definitionContainers) path else
-                ancestors.lastOrNull { checkCancellation(); it.first.tag in definitionContainers }?.second ?: path
+        val target = targets.isNotEmpty() && (node.attributes["id"] in targets || node.attributes["xml:id"] in targets)
+        if (target || backlink && container) {
+            hidden += path.take(depth ?: path.size)
             return false
         }
-        val type = node.attributes["epub:type"].orEmpty().lowercase()
-        val role = node.attributes["role"].orEmpty().lowercase()
-        val classes = node.attributes["class"].orEmpty().lowercase().split(noteSpace)
-        return "backlink" in type || role == "doc-backlink" ||
-            classes.any { it == "duokan-footnote-back" || it == "footnote-backref" } || backlink
+        return backlink || mark == NoteMark.Backlink
     }
-    visit(chapter.root, emptyList())
+    visit(chapter.root, null)
     checkCancellation()
     return hidden
 }
 
-private fun EpubElement.isEpubNoteDefinition(): Boolean {
-    if (tag in setOf("a", "img", "image", "span", "sup", "sub")) return false
-    val type = attributes["epub:type"].orEmpty().lowercase()
-    val role = attributes["role"].orEmpty().lowercase()
-    val classes = attributes["class"].orEmpty().lowercase().split(noteSpace)
-    if (type.split(noteSpace).contains("footnotes") || type.contains("endnotes") || type in setOf("footnote", "endnote", "rearnote") ||
-        role in setOf("doc-footnote", "doc-endnote", "doc-endnotes") || classes.any { it in definitionClasses }) return true
-    val noteId = epubNoteLikeId.matches(attributes["id"].orEmpty().trim().lowercase())
-    return tag == "aside" && (noteId || classes.any { it == "footnote" || it == "endnote" }) ||
-        tag in setOf("li", "dd", "div", "section") && noteId && classes.any { "footnote" in it || "endnote" in it }
+private enum class NoteMark { Definition, Backlink, None }
+
+private fun EpubElement.noteMark(): NoteMark {
+    if (attributes.isEmpty()) return NoteMark.None
+    val type = attributes["epub:type"]?.lowercase()
+    val role = attributes["role"]?.lowercase()
+    val classes = attributes["class"]?.lowercase()?.split(noteSpace).orEmpty()
+    if (tag !in inlineReferenceTags && isNoteDefinition(type, role, classes)) return NoteMark.Definition
+    return if (type?.contains("backlink") == true || role == "doc-backlink" ||
+        classes.any { it == "duokan-footnote-back" || it == "footnote-backref" }
+    ) NoteMark.Backlink else NoteMark.None
 }
 
+private fun EpubElement.isNoteDefinition(type: String?, role: String?, classes: List<String>): Boolean {
+    if (type != null && (type in definitionTypes || type.contains("endnotes") || "footnotes" in type.split(noteSpace))) return true
+    if (role in definitionRoles || classes.any { it in definitionClasses }) return true
+    if (tag == "aside" && classes.any { it == "footnote" || it == "endnote" }) return true
+    val id = attributes["id"] ?: return false
+    if (tag != "aside" && (tag !in legacyContainers || classes.none { "footnote" in it || "endnote" in it })) return false
+    return epubNoteLikeId.matches(id.trim().lowercase())
+}
+
+private val inlineReferenceTags = setOf("a", "img", "image", "span", "sup", "sub")
+private val definitionTypes = setOf("footnote", "endnote", "rearnote")
+private val definitionRoles = setOf("doc-footnote", "doc-endnote", "doc-endnotes")
+private val legacyContainers = setOf("li", "dd", "div", "section")
 internal val epubNoteLikeId = Regex("^(?:fn|redfn|n|note|footnote|endnote|rearnote)[\\s._:-]*\\d+(?:[\\s._:-]*\\d+)*$")
 private val noteSpace = Regex("\\s+")
 private val definitionContainers = setOf("article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "figure",

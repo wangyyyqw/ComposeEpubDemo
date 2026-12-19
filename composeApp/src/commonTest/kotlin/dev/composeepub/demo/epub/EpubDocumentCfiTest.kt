@@ -148,6 +148,23 @@ class EpubDocumentCfiTest {
     }
 
     @Test
+    fun 多看回链与行内注释目标只隐藏最近的定义容器() {
+        val markup = """<html><body><section>
+            <p id="first">开头</p>
+            <p id="linked">注一<span><i xml:id="n1">目标</i></span></p>
+            <div id="second">正文<blockquote id="back">注二<span><a class="x DUOKAN-footnote-back">返回</a></span></blockquote></div>
+            <aside id="fn-8">注三</aside>
+            <p id="last">结尾<span class="duokan-footnote-item">引用</span></p>
+            </section></body></html>"""
+        withEpubBook(documentEntries(markup)) { book ->
+            val chapter = book.loadChapter(0)
+            val link = EpubLink(chapter.resolveFragment("first"), "#n1", "1", EpubLinkKind.Footnote)
+            val hidden = hiddenEpubNoteDefinitions(chapter, listOf(link)) {}
+            assertEquals(setOf("linked", "back", "fn-8").mapTo(mutableSetOf(), chapter::resolveFragment), hidden)
+        }
+    }
+
+    @Test
     fun `脚注定义对作者与阅读样式都隐藏而正式链接仍读取完整注文`() {
         val markup = """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
             <p id="p">正文😀<a href="#fn2">[2]</a><a href="#ordinary">〔23〕</a><a title="标题注文">[8]</a></p>
