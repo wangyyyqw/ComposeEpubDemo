@@ -161,6 +161,7 @@ internal class ParagraphLayout(
         val builder = AnnotatedString.Builder(input.text)
         builder.addStyle(merged.span, pseudoStart, end)
         merged.paint?.let { builder.addReaderPaint(it, pseudoStart, end) }
+        builder.addTextShadowLayers(merged.spacingCss, pseudoStart, end)
         return input.copy(text = builder.toAnnotatedString(), styles = ranges.sortedBy { it.start })
     }
 
@@ -403,6 +404,7 @@ internal class ParagraphLayout(
                 }
             }
             overlay.paint?.let { builder.addReaderPaint(it, range.start, range.end) }
+            builder.addTextShadowLayers(overlay.spacingCss, range.start, range.end)
             AnnotatedString.Range(overlay, range.start, range.end)
         }
         return paragraph.copy(text = builder.toAnnotatedString(), styles = styles, firstLineStyle = null)
@@ -525,6 +527,7 @@ internal class ParagraphLayout(
             append('…')
             addStyle(mark.span, end, end + 1)
             mark.paint?.let { addReaderPaint(it, end, end + 1) }
+            addTextShadowLayers(mark.spacingCss, end, end + 1)
         }.toAnnotatedString()
         // 省略号是显示字符，不新增来源；原始 UTF-16 位置已保存在切片各 run 的映射里。
         val shortened = prefix.copy(text = text, layoutMap = null,
@@ -1489,7 +1492,7 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFon
         BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / usedFontSize)
     },
     textDecoration = textDecorationLines.toComposeDecoration(),
-    shadow = backgroundPosition.area.textShadow?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
+    shadow = backgroundPosition.area.textShadows.firstOrNull()?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
         androidx.compose.ui.graphics.Shadow(Color(it.color.toInt()), Offset(it.x, it.y), it.blur)
     },
 )

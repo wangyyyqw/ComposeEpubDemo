@@ -386,6 +386,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         if (!verticalParagraph) for (range in finishedSpans) builder.addCssDecoration(range)
+        for (range in finishedSpans) builder.addTextShadowLayers(range.item.spacingCss, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, finishedSpans, rubies.toList(), boxes.toList(), authoredInlineRuns,

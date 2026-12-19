@@ -1511,7 +1511,7 @@ internal data class CssBackgroundArea(
     val ellipsis: Boolean = false,
     val firstLine: ComputedCss? = null,
     val decoration: CssBoxDecoration? = null,
-    val textShadow: CssBoxShadow? = null,
+    val textShadows: List<CssBoxShadow> = emptyList(),
     val objectFit: CssObjectFit? = null,
     val objectPosition: CssObjectPosition? = null,
 )
@@ -1529,6 +1529,8 @@ internal fun CssStyle.withFirstLine(value: ComputedCss): CssStyle = copy(
 )
 
 internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets
+
+internal val CssStyle.textShadows get() = backgroundPosition.area.textShadows
 
 internal val CssStyle.objectFit get() = backgroundPosition.area.objectFit ?: CssObjectFit.Fill
 

@@ -286,6 +286,21 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun `多层文字阴影按声明顺序全部绘制且不改变行框`() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        val content = paragraph(EpubText("ABC"))
+        val base = pages(chapter("", content)).single()
+        val page = pages(chapter("p { text-shadow: 6px 4px 0 red, -6px -4px 0 blue }", content)).single()
+        val image = paint(page, prepareReaderPagePaint(page, palette))
+        assertTrue(pixels(image, Color.Red) > 0)
+        assertTrue(pixels(image, Color.Blue) > 0)
+        assertEquals(base.lines.map { it.rect }, page.lines.map { it.rect })
+        assertEquals(base.sourceText, page.sourceText)
+        val span = page.textSlices.first().layout.layoutInput.text.spanStyles.first { it.end >= 3 }
+        assertEquals(Color.Red, span.item.shadow?.color)
+    }
+
+    @Test
     fun `横排波浪下划线按作者颜色跨行绘制且保留原文坐标`() {
         val content = paragraph(span("font-weight:bold", "abcdefghij".repeat(5)))
         val base = pages(chapter("", content)).single()

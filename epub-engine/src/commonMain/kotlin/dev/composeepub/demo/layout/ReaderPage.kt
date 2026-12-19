@@ -766,6 +766,7 @@ private fun DrawScope.drawReaderTextSlice(
     }
     fun drawSlice() {
         val blend = if (clipToSlice && page.hasOpaqueFloatBase(slice)) BlendMode.SrcAtop else inkBlend
+        drawReaderTextShadowLayers(layout, origin, blend)
         drawText(layout, topLeft = origin, blendMode = blend)
         paint?.underlines?.get(slice.layout)?.forEach {
             val rect = it.rect.translate(origin)
