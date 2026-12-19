@@ -7,7 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.AuthorRules
-import dev.composeepub.demo.css.CssAuthorStyles
 import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.prepareStyledChapter
@@ -42,6 +41,8 @@ import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ParagraphLayoutCache
+import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
@@ -100,12 +101,6 @@ private data class Pagination(
 )
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
-/** 坐标只依赖文档和可见原文。切换媒体条件时重新核对，不复用绘制几何和字体租约。 */
-private class ReflowInput(
-    val index: Int, val chapter: EpubChapter, val viewport: CssViewport, val author: CssAuthorStyles,
-    val coordinates: ChapterTextCoordinates,
-)
-
 private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
@@ -184,7 +179,8 @@ class ReaderSession internal constructor(
 
     private val worker = Mutex()
     private val rendering = PaginationScheduler()
-    private var reflowInput: ReflowInput? = null
+    private val contentCache = ReaderContentCache()
+    private val paragraphCache = ParagraphLayoutCache()
     private var fontResourcesClosed = false
     private val jobs = mutableMapOf<Int, Job>()
     private var pagination: Pagination? = null
@@ -396,10 +392,11 @@ class ReaderSession internal constructor(
     /** 与最后字体归还共用 worker；不等待仍持有不可变投影的组合。 */
     internal suspend fun closeFontResources() = withContext(NonCancellable + Dispatchers.IO) {
         worker.withLock {
-            reflowInput = null
             fontResourcesClosed = true
             fonts.close()
         }
+        contentCache.clear()
+        paragraphCache.clear()
     }
 
     private suspend fun <T : Any> withFootnoteDisplay(
@@ -871,7 +868,25 @@ class ReaderSession internal constructor(
     internal val cacheUsage: ChapterCacheUsage
         get() = cacheBudget.usage(readyEstimates(), chapters.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
+    /** 统一快照：阅读页、章节解析、样式/坐标和受管图片编码字节；图片位图另列避免重复计页内图。 */
+    internal val memoryUsage: SessionMemoryUsage
+        get() {
+            val chaptersBytes = cacheUsage.estimatedBytes
+            val content = contentCache.stats
+            val paragraphsBytes = paragraphCache.retainedBytes
+            val encoded = imageResources?.encodedImageBytes ?: 0L
+            val inline = imageResources?.inlineEncodedImageBytes ?: 0L
+            val bitmaps = imageResources?.imageUsage?.estimatedBitmapBytes ?: 0L
+            return SessionMemoryUsage(
+                chaptersBytes, content.parsedBytes, content.preparedBytes, paragraphsBytes,
+                encoded, inline, bitmaps, chaptersBytes + content.parsedBytes + content.preparedBytes + paragraphsBytes + encoded + inline,
+                cacheBudget.maxBytes,
+            )
+        }
+
     internal val imageOwnershipUsage: ReaderImageOwnershipUsage? get() = imageResources?.imageUsage
+    internal val contentCacheStats: ContentCacheStats get() = contentCache.stats
+    internal val paragraphCacheStats: ParagraphLayoutCacheStats get() = paragraphCache.stats
     internal val verifiedPageBreaks: Int
         get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.verifiedPageBreaks ?: 0
     internal val replayedPageCount: Int
@@ -1311,6 +1326,7 @@ class ReaderSession internal constructor(
         val firstBatch = chapters[index] == ChapterPages.Loading
         val notifyPosition = publish(index, result)
         applyBudget()
+        trimAuxiliaryCaches()
         if (navigation?.chapterIndex == index) finishNavigation(index, result)
         if (scrollRestorePending && index == chapterIndex && navigation == null) {
             anchorCfi?.let { setScrollRestoreForCfi(index, it) }
@@ -1502,6 +1518,19 @@ class ReaderSession internal constructor(
         scrollLayouts.keys.filter { chapters[it] !is ChapterPages.Ready }.forEach(scrollLayouts::remove)
     }
 
+    private fun trimAuxiliaryCaches() {
+        val encoded = (imageResources?.encodedImageBytes ?: 0L) + (imageResources?.inlineEncodedImageBytes ?: 0L)
+        val limit = (cacheBudget.maxBytes - cacheUsage.estimatedBytes - encoded).coerceAtLeast(0L)
+        while (contentCache.estimatedBytes + paragraphCache.retainedBytes > limit) {
+            val evicted = if (paragraphCache.retainedBytes > contentCache.estimatedBytes) {
+                paragraphCache.evictOne() || contentCache.evictOne()
+            } else {
+                contentCache.evictOne() || paragraphCache.evictOne()
+            }
+            if (!evicted) break
+        }
+    }
+
     /** 一槽交付桥只持有一个已发送批次与一个合并尾批次；完成事件经 send 保证送达。 */
     private suspend fun paginate(
         index: Int,
@@ -1516,9 +1545,8 @@ class ReaderSession internal constructor(
         var producer: Job? = null
         try {
             val leaseContext = currentCoroutineContext()
-            val foreground = index == chapterIndex
             val preparation = withContext(Dispatchers.IO) {
-                prepareChapterResources(index, request, acquired, leaseContext, foreground)
+                prepareChapterResources(index, request, acquired, leaseContext)
             }
             // 在切回调用方前登记，覆盖 withContext 返回时的及时取消丢弃结果。
             val prepared = withContext(Dispatchers.IO) {
@@ -1606,6 +1634,8 @@ class ReaderSession internal constructor(
             }
             val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
                 ChapterTocIndex(chapter, book.toc, index), pageBreaks)
+            val paragraphFontKey = styled.fontFaces.joinToString(";") { it.toString() } + "|" +
+                request.readerStyle?.defaultFontFamilies.orEmpty().joinToString(",")
             var pending = mutableListOf<ReaderPage>()
             var lastDelivery = TimeSource.Monotonic.markNow()
             var firstSent = false
@@ -1617,6 +1647,7 @@ class ReaderSession internal constructor(
                 imageMetadataFor = { path -> images?.metadata?.get(path) },
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
+                paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
@@ -1656,36 +1687,52 @@ class ReaderSession internal constructor(
         request: Pagination,
         acquired: (BookFonts.ChapterLease) -> Unit,
         leaseContext: CoroutineContext,
-        foreground: Boolean,
     ): ChapterPreparation {
         val context = currentCoroutineContext()
         context.ensureActive()
-        val viewport = CssViewport(request.viewport, request.dark)
-        val previous = if (foreground) worker.withLock { reflowInput?.takeIf { it.index == index } } else null
-        val reusable = previous?.takeIf { it.viewport.size == viewport.size && it.viewport.dark == viewport.dark }
-        val chapter = previous?.chapter ?: worker.withLock {
-            book.loadChapterWithCancellation(index) { context.ensureActive() }
+        val viewportSize = request.viewport
+        val dark = request.dark
+        val path = book.chapters[index].path
+        val chapter = worker.withLock {
+            contentCache.chapter(index, path) ?: book.loadChapterWithCancellation(index) {
+                context.ensureActive()
+            }.also(contentCache::putChapter)
         }
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
-        val author = reusable?.author ?: worker.withLock {
+        val viewport = CssViewport(viewportSize, dark)
+        val author = worker.withLock {
             authorRules.read(chapter.styleSheets, viewport) {
                 CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets) { context.ensureActive() }
             }
         }
-        // 规则和章节已脱离归档。级联和原文投影不持有 ZIP 及字体资源锁。
+        // 规则和章节已脱离归档。级联、原文投影和缓存查找不持有 ZIP 及字体资源锁。
         val style = request.readerStyle
-        val styled = prepareStyledChapter(
-            chapter, if (style == null) DEFAULT_FONT_SIZE else 16f, if (style == null) DEFAULT_LINE_HEIGHT else null,
-            style, loadResource, null, { context.ensureActive() }, viewport, author,
-        )
-        context.ensureActive()
-        val coordinates = reusable?.coordinates ?: ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) {
+        val baseFontSize = if (style == null) DEFAULT_FONT_SIZE else 16f
+        val baseLineHeight = if (style == null) DEFAULT_LINE_HEIGHT else null
+        val cached = if (author.cacheable) contentCache.prepared(
+            chapter, author, viewportSize.width, viewportSize.height, dark, baseFontSize, baseLineHeight, style,
+        ) else null
+        val prepared = cached ?: run {
+            val styled = prepareStyledChapter(
+                chapter, baseFontSize, baseLineHeight, style, loadResource, null, { context.ensureActive() }, viewport, author,
+            )
             context.ensureActive()
+            val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) {
+                context.ensureActive()
+            }
+            context.ensureActive()
+            PreparedChapter(styled, coordinates).also {
+                if (author.cacheable) contentCache.putPrepared(
+                    chapter, author, viewportSize.width, viewportSize.height, dark,
+                    baseFontSize, baseLineHeight, style, it,
+                )
+            }
         }
+        val styled = prepared.styled
+        val coordinates = prepared.coordinates
         return worker.withLock {
             context.ensureActive()
             val lease = fonts.chapterLease(styled) { leaseContext.ensureActive(); book.readFont(it) }.also(acquired)
-            if (foreground && author.cacheable) reflowInput = ReflowInput(index, chapter, viewport, author, coordinates)
             ChapterPreparation(chapter, styled, coordinates, lease)
         }
     }

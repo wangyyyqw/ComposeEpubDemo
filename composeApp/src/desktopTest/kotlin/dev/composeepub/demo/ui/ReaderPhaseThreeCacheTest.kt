@@ -1,0 +1,256 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ParagraphLayoutCache
+import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.position.progressBookEntries
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
+import okio.Source
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class ReaderPhaseThreeCacheTest {
+    @Test
+    fun `同会话往返章节复用解析结果且淘汰后重新进入不重复读章`() {
+        val entries = progressBookEntries((0..3).map { "<p>章节${it}正文</p>" }, baseCss())
+        withEpubBook(entries) { book ->
+            val reads = ChapterSourceReads(book)
+            runBlocking {
+                val job = Job(coroutineContext[Job])
+                val resolver = createFontFamilyResolver()
+                val fonts = BookFonts { null }
+                val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+                try {
+                    val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
+                    reader.setViewport(IntSize(200, 120), measurer)
+                    awaitChapter(reader, 0)
+                    assertEquals(1, reads.count("chapter0.xhtml"))
+                    for (index in listOf(2, 3, 0)) {
+                        reader.jumpToChapter(index)
+                        awaitNavigation(reader, index)
+                        awaitChapter(reader, index)
+                    }
+                    assertEquals(1, reads.count("chapter0.xhtml"), "离开缓存窗口后返回第一章不得重新解析")
+                    assertTrue(reader.contentCacheStats.chapterHits > 0)
+                } finally {
+                    job.cancelAndJoin()
+                    fonts.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `宽度往返复用样式与段落布局且页面几何和原文位置一致`() {
+        val body = "<p>${"样式缓存正文 ABCD ".repeat(220)}</p><p>${"样式缓存正文 ABCD ".repeat(220)}</p>"
+        withEpubBook(progressBookEntries(listOf(body), baseCss())) { book ->
+            runBlocking {
+                val job = Job(coroutineContext[Job])
+                val resolver = createFontFamilyResolver()
+                val fonts = BookFonts { null }
+                val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+                try {
+                    val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
+                    reader.setViewport(IntSize(180, 100), measurer)
+                    awaitChapter(reader, 0)
+                    val first = chapterPages(reader, 0)
+                    val firstPreparedHits = reader.contentCacheStats.preparedHits
+                    val firstParagraphHits = reader.paragraphCacheStats.hits
+                    reader.setViewport(IntSize(210, 100), measurer)
+                    awaitChapter(reader, 0)
+                    reader.setViewport(IntSize(180, 100), measurer)
+                    awaitChapter(reader, 0)
+                    val repeated = chapterPages(reader, 0)
+                    assertTrue(reader.contentCacheStats.preparedHits > firstPreparedHits, "回到原宽度应命中样式缓存")
+                    assertTrue(reader.paragraphCacheStats.hits > firstParagraphHits, "相同段落宽度应命中布局缓存 ${reader.paragraphCacheStats} before=$firstParagraphHits")
+                    assertEquals(first.map { it.sourceText }, repeated.map { it.sourceText })
+                    assertEquals(first.map { it.firstOffset to it.endOffset }, repeated.map { it.firstOffset to it.endOffset })
+                    assertEquals(first.map { it.firstCfi to it.endCfi }, repeated.map { it.firstCfi to it.endCfi })
+                    assertEquals(first.map { page -> page.lines.map { it.rect } }, repeated.map { page -> page.lines.map { it.rect } })
+                } finally {
+                    job.cancelAndJoin()
+                    fonts.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `重复段落共享布局对象但各自保留原文偏移与来源`() {
+        val body = "<p>相同段落文本</p><p>相同段落文本</p>"
+        withEpubBook(progressBookEntries(listOf(body), baseCss())) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter)
+            val cache = ParagraphLayoutCache()
+            val pages = paginateChapterWithImageMetadata(chapter, styled, 200, 120,
+                TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr),
+                checkCancellation = {}, paragraphCache = cache)
+            val lines = pages.flatMap { it.lines }
+            assertEquals(2, lines.size)
+            assertSame(lines[0].textLayout, lines[1].textLayout)
+            assertTrue(lines[0].firstOffset != lines[1].firstOffset)
+            assertTrue(cache.hitCount > 0)
+        }
+    }
+
+    @Test
+    fun `取消或失败的段落计算不进入缓存且清空后释放`() {
+        val cache = ParagraphLayoutCache()
+        val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+        val text = androidx.compose.ui.text.AnnotatedString("段落")
+        val style = androidx.compose.ui.text.TextStyle()
+        val constraints = androidx.compose.ui.unit.Constraints()
+        assertFails {
+            cache.measure(measurer, "", text, style, true, constraints, LayoutDirection.Ltr, cssDensity, emptyList()) {
+                error("取消或失败结果不进入缓存")
+            }
+        }
+        assertEquals(1, cache.missCount)
+        assertEquals(0, cache.size)
+        val computed = cache.measure(measurer, "", text, style, true, constraints, LayoutDirection.Ltr, cssDensity, emptyList()) {
+            measurer.measure(text, style)
+        }
+        assertEquals(1, cache.size)
+        cache.measure(measurer, "", text, style, true, constraints, LayoutDirection.Ltr, cssDensity, emptyList()) {
+            error("已缓存后不再测量")
+        }.let { assertSame(computed, it) }
+        assertEquals(1, cache.hitCount)
+        cache.clear()
+        assertEquals(0, cache.retainedBytes)
+        assertEquals(0, cache.size)
+    }
+
+    @Test
+    fun `同源字体覆盖查询跨租约复用且关闭后清空`() = withEpubBook(
+        progressBookEntries(listOf("<p style='font-family:CacheFont'>覆盖文字</p>"),
+            baseCss() + "@font-face{font-family:CacheFont;src:url(cache.ttf)}").toMutableMap().apply {
+            put("OPS/cache.ttf", syntheticTrueTypeFont())
+            put("OPS/book.opf", getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+                "<item id='cachefont' href='cache.ttf' media-type='font/ttf'/></manifest>").encodeToByteArray())
+        },
+    ) { book ->
+        val chapter = book.loadChapter(0)
+        val styled = prepareChapterStyles(chapter)
+        val fonts = BookFonts { request ->
+            val loaded = request.inMemory(::Font)
+            LoadedBookFont(loaded.font) { loaded.release() }
+        }
+        val first = fonts.chapterLease(styled) { book.readFont(it) }
+        try {
+            assertNotNull(first.resolve(listOf("CacheFont")))
+            val count = fonts.coverageCacheCount
+            assertTrue(count > 0)
+            first.close()
+            val second = fonts.chapterLease(styled) { book.readFont(it) }
+            try {
+                assertNotNull(second.resolve(listOf("CacheFont")))
+                assertEquals(count, fonts.coverageCacheCount, "同字节字体新租约复用覆盖查询")
+            } finally { second.close() }
+        } finally {
+            first.close()
+            fonts.close()
+        }
+        assertEquals(0, fonts.coverageCacheCount)
+    }
+
+    @Test
+    fun `统一内存快照列出各缓存字节并在小预算下清理非页面缓存`() {
+        val entries = progressBookEntries(listOf("<p>${"内存预算正文 ".repeat(120)}</p>"), baseCss())
+        withEpubBook(entries) { book ->
+            runBlocking {
+                for (budget in listOf(ChapterCacheBudget(), ChapterCacheBudget(0))) {
+                    val job = Job(coroutineContext[Job])
+                    val resolver = createFontFamilyResolver()
+                    val fonts = BookFonts { null }
+                    val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job),
+                        cacheBudget = budget)
+                    try {
+                        reader.setViewport(IntSize(200, 120), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
+                        awaitChapter(reader, 0)
+                        val usage = reader.memoryUsage
+                        assertTrue(usage.chapterBytes > 0)
+                        assertEquals(
+                            usage.chapterBytes + usage.parsedChapterBytes + usage.preparedStyleBytes +
+                                usage.paragraphLayoutBytes + usage.encodedImageBytes + usage.inlineImageBytes,
+                            usage.totalManagedBytes,
+                        )
+                        if (budget.maxBytes == 0L) {
+                            assertEquals(0L, usage.parsedChapterBytes)
+                            assertEquals(0L, usage.preparedStyleBytes)
+                            assertEquals(0L, usage.paragraphLayoutBytes)
+                        } else {
+                            assertTrue(usage.parsedChapterBytes > 0)
+                            assertTrue(usage.preparedStyleBytes > 0)
+                            assertTrue(usage.paragraphLayoutBytes > 0)
+                        }
+                    } finally {
+                        job.cancelAndJoin()
+                        fonts.close()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun baseCss() = "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:20px}"
+
+private suspend fun awaitNavigation(reader: ReaderSession, index: Int) {
+    withTimeout(5_000) {
+        while (reader.currentChapterIndex != index || reader.navigationState is ReaderNavigationState.Loading) delay(1)
+    }
+}
+
+private suspend fun awaitChapter(reader: ReaderSession, index: Int) {
+    withTimeout(5_000) {
+        while (reader.pageAt(PageTarget(index, null)) == null) {
+            check(!reader.currentChapterFailed) { "章节准备失败" }
+            delay(1)
+        }
+    }
+}
+
+private fun chapterPages(reader: ReaderSession, index: Int): List<dev.composeepub.demo.layout.ReaderPage> = buildList {
+    var page = 0
+    while (true) add(reader.pageAt(PageTarget(index, page++)) ?: break)
+}
+
+private class ChapterSourceReads(book: EpubBook) {
+    private val counts = ConcurrentHashMap<String, Int>()
+    init {
+        val field = EpubBook::class.java.getDeclaredField("archive").apply { isAccessible = true }
+        val archive = field.get(book) as FileSystem
+        field.set(book, object : ForwardingFileSystem(archive) {
+            override fun source(file: Path): Source {
+                counts.merge(file.name, 1, Int::plus)
+                return super.source(file)
+            }
+        })
+    }
+    fun count(name: String): Int = counts[name] ?: 0
+}

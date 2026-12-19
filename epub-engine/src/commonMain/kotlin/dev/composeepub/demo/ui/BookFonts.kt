@@ -252,6 +252,7 @@ internal class BookFonts(
     private val hostFamilies = applicationFonts?.hostFamilies.orEmpty()
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
     private val bookResources = mutableMapOf<String, ActiveFontResource>()
+    private val coverages = linkedMapOf<String, ((Int) -> Boolean)?>()
     var inspections = FontInspections()
     private val legacySources = mutableSetOf<FontSourceKey>()
     private var closed = false
@@ -684,7 +685,7 @@ internal class BookFonts(
         }
         val supported = resource.supported
         val font = supported?.let { loadFont(BookFontRequest(it, key.weight, key.style, key.variable, assetPath)) }
-        if (book && font != null && font.covers == null) font.covers = resource.coverage
+        if (book && font != null && font.covers == null) font.covers = coverageOf(resource)
         val parsed = supported?.let(inspections::inspect)
         if (book) {
             bookResources[key.path] = resource
@@ -693,6 +694,17 @@ internal class BookFonts(
         return FontSource(font, if (font == null) 0 else checkNotNull(supported).bytes.size.toLong(),
             resource.readable, resource.digest, parsed?.xHeight, parsed?.punctuation)
     }
+
+    private fun coverageOf(resource: ActiveFontResource): ((Int) -> Boolean)? {
+        val digest = resource.digest ?: return resource.coverage
+        if (coverages.containsKey(digest)) return coverages[digest]
+        val coverage = resource.coverage
+        if (coverages.size >= 16) coverages.remove(coverages.keys.first())
+        coverages[digest] = coverage
+        return coverage
+    }
+
+    internal val coverageCacheCount: Int get() = gate.withLock { coverages.size }
 
     private fun readBookResource(path: String, readFont: (String) -> EpubFont?): ActiveFontResource {
         val data = try {
@@ -706,6 +718,7 @@ internal class BookFonts(
         gate.withLock {
             if (closed) return@withLock
             closed = true
+            coverages.clear()
             releaseSources(legacySources)
         }
     }

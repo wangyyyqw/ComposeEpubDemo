@@ -56,6 +56,8 @@ internal class ParagraphLayout(
     private val fontFamilyFor: (List<String>) -> FontFamily?,
     private val checkCancellation: () -> Unit = {},
     private val projectRuns: Boolean = false,
+    private val layoutCache: ParagraphLayoutCache? = null,
+    private val cacheFontKey: String = "",
 ) {
     private val fontResolver = fontFamilyFor as? FontRunResolver
     private val subsets = fontResolver as? FontSubsetResolver
@@ -1021,23 +1023,32 @@ internal class ParagraphLayout(
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
-        checkCancellation()
-        val result = measurer.measure(
-            text = text,
-            style = css.toTextStyle(width, family(css), usedFontSize(css)),
-            overflow = TextOverflow.Visible,
-            softWrap = wrapping,
-            placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb),
-            constraints = Constraints.fitPrioritizingWidth(
-                minWidth = widthPixels,
-                maxWidth = if (wrapping) widthPixels else Constraints.Infinity,
-                minHeight = 0,
-                maxHeight = Constraints.Infinity,
-            ),
-            layoutDirection = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            density = cssDensity,
-            skipCache = true,
+        val style = css.toTextStyle(width, family(css), usedFontSize(css))
+        val constraints = Constraints.fitPrioritizingWidth(
+            minWidth = widthPixels,
+            maxWidth = if (wrapping) widthPixels else Constraints.Infinity,
+            minHeight = 0,
+            maxHeight = Constraints.Infinity,
         )
+        val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
+        val eligible = layoutCache != null && css.writingMode == CssWritingMode.HorizontalTb &&
+            paragraph.images.isEmpty() && paragraph.boxes.isEmpty() && paragraph.rubies.isEmpty() &&
+            paragraph.layoutMap == null && paragraph.sourceMarkers.isEmpty() &&
+            !paragraph.hasAuthoredInlineRuns && paragraph.text.text.length in 1..4096 &&
+            '­' !in paragraph.text.text
+        checkCancellation()
+        val compute = {
+            measurer.measure(
+                text = text, style = style, overflow = TextOverflow.Visible, softWrap = wrapping,
+                placeholders = placeholders, constraints = constraints, layoutDirection = direction,
+                density = cssDensity, skipCache = true,
+            )
+        }
+        val result = if (eligible) {
+            layoutCache!!.measure(measurer, "$cacheFontKey|${css.fontFamilies}|${css.fontStretch}",
+                text, style, wrapping, constraints, direction, cssDensity, placeholders, compute)
+        } else compute()
         checkCancellation()
         return result
     }

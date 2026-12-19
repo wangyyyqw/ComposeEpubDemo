@@ -1,0 +1,202 @@
+package dev.composeepub.demo.ui
+
+import dev.composeepub.demo.concurrent.ReaderLock
+import dev.composeepub.demo.css.CssAuthorStyles
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.StyledChapter
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledNode
+import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.position.ChapterTextCoordinates
+
+internal data class ContentCacheStats(
+    val chapterHits: Long,
+    val chapterMisses: Long,
+    val preparedHits: Long,
+    val preparedMisses: Long,
+    val evictions: Long,
+    val parsedBytes: Long,
+    val preparedBytes: Long,
+)
+
+internal data class PreparedChapter(val styled: StyledChapter, val coordinates: ChapterTextCoordinates)
+
+/** 只保留已完成且可复用的只读章节与样式树；取消或失败的结果不进入缓存。 */
+internal class ReaderContentCache(
+    private val maxChapters: Int = 4,
+    private val maxChapterBytes: Long = 4L * 1024 * 1024,
+    private val maxPrepared: Int = 4,
+    private val maxPreparedBytes: Long = 12L * 1024 * 1024,
+) {
+    private class IdentityKey<T : Any>(val value: T) {
+        override fun equals(other: Any?): Boolean = other is IdentityKey<*> && value === other.value
+        override fun hashCode(): Int = value.hashCode()
+    }
+
+    private data class ChapterKey(val spineIndex: Int, val path: String)
+    private data class ChapterEntry(val chapter: EpubChapter, val bytes: Long, val stamp: Long)
+
+    private data class PreparedKey(
+        val chapter: IdentityKey<EpubChapter>,
+        val author: IdentityKey<CssAuthorStyles>,
+        val width: Int,
+        val height: Int,
+        val dark: Boolean,
+        val baseFontSize: Float,
+        val baseLineHeight: Float?,
+        val readerStyle: CssReaderStyle?,
+    )
+    private data class PreparedEntry(val prepared: PreparedChapter, val bytes: Long, val stamp: Long)
+
+    private val monitor = ReaderLock()
+    private val chapters = linkedMapOf<ChapterKey, ChapterEntry>()
+    private val prepared = linkedMapOf<PreparedKey, PreparedEntry>()
+    private var chapterBytes = 0L
+    private var preparedBytes = 0L
+    private var stamp = 0L
+    private var chapterHits = 0L
+    private var chapterMisses = 0L
+    private var preparedHits = 0L
+    private var preparedMisses = 0L
+    private var evictions = 0L
+
+    fun chapter(spineIndex: Int, path: String): EpubChapter? = monitor.withLock {
+        val key = ChapterKey(spineIndex, path)
+        val found = chapters.remove(key)
+        if (found == null) {
+            chapterMisses++
+            null
+        } else {
+            chapters[key] = found.copy(stamp = ++stamp)
+            chapterHits++
+            found.chapter
+        }
+    }
+
+    fun putChapter(chapter: EpubChapter) {
+        val bytes = chapter.root.estimatedCacheBytes() + chapter.styleSheets.sumOf {
+            64L + (it.path.length + it.text.length) * 2L
+        }
+        if (maxChapters <= 0 || bytes > maxChapterBytes) return
+        monitor.withLock {
+            val key = ChapterKey(chapter.spineIndex, chapter.path)
+            chapters.remove(key)?.let { chapterBytes -= it.bytes }
+            chapters[key] = ChapterEntry(chapter, bytes, ++stamp)
+            chapterBytes += bytes
+            while (chapters.size > maxChapters || chapterBytes > maxChapterBytes) {
+                val oldest = chapters.entries.firstOrNull() ?: break
+                chapters.remove(oldest.key)
+                chapterBytes -= oldest.value.bytes
+                evictions++
+            }
+        }
+    }
+
+    fun prepared(
+        chapter: EpubChapter,
+        author: CssAuthorStyles,
+        width: Int,
+        height: Int,
+        dark: Boolean,
+        baseFontSize: Float,
+        baseLineHeight: Float?,
+        readerStyle: CssReaderStyle?,
+    ): PreparedChapter? = monitor.withLock {
+        val key = PreparedKey(IdentityKey(chapter), IdentityKey(author), width, height, dark,
+            baseFontSize, baseLineHeight, readerStyle)
+        val found = prepared.remove(key)
+        if (found == null) {
+            preparedMisses++
+            null
+        } else {
+            prepared[key] = found.copy(stamp = ++stamp)
+            preparedHits++
+            found.prepared
+        }
+    }
+
+    fun putPrepared(
+        chapter: EpubChapter,
+        author: CssAuthorStyles,
+        width: Int,
+        height: Int,
+        dark: Boolean,
+        baseFontSize: Float,
+        baseLineHeight: Float?,
+        readerStyle: CssReaderStyle?,
+        value: PreparedChapter,
+    ) {
+        val bytes = value.coordinates.estimatedBytes + estimateStyledBytes(value.styled.root)
+        if (maxPrepared <= 0 || bytes > maxPreparedBytes) return
+        val key = PreparedKey(IdentityKey(chapter), IdentityKey(author), width, height, dark,
+            baseFontSize, baseLineHeight, readerStyle)
+        monitor.withLock {
+            prepared.remove(key)?.let { preparedBytes -= it.bytes }
+            prepared[key] = PreparedEntry(value, bytes, ++stamp)
+            preparedBytes += bytes
+            while (prepared.size > maxPrepared || preparedBytes > maxPreparedBytes) {
+                val oldest = prepared.entries.firstOrNull() ?: break
+                prepared.remove(oldest.key)
+                preparedBytes -= oldest.value.bytes
+                evictions++
+            }
+        }
+    }
+
+    val estimatedBytes: Long get() = monitor.withLock { chapterBytes + preparedBytes }
+    val parsedBytes: Long get() = monitor.withLock { chapterBytes }
+    val styledBytes: Long get() = monitor.withLock { preparedBytes }
+
+    val stats: ContentCacheStats get() = monitor.withLock {
+        ContentCacheStats(chapterHits, chapterMisses, preparedHits, preparedMisses, evictions, chapterBytes, preparedBytes)
+    }
+
+    fun evictOne(): Boolean = monitor.withLock {
+        val chapterOldest = chapters.entries.firstOrNull()
+        val preparedOldest = prepared.entries.firstOrNull()
+        when {
+            chapterOldest == null && preparedOldest == null -> false
+            preparedOldest == null || chapterOldest != null && chapterOldest.value.stamp < preparedOldest.value.stamp -> {
+                chapters.remove(chapterOldest!!.key)
+                chapterBytes -= chapterOldest.value.bytes
+                evictions++
+                true
+            }
+            else -> {
+                prepared.remove(preparedOldest.key)
+                preparedBytes -= preparedOldest.value.bytes
+                evictions++
+                true
+            }
+        }
+    }
+
+    fun clear() = monitor.withLock {
+        chapters.clear()
+        prepared.clear()
+        chapterBytes = 0L
+        preparedBytes = 0L
+    }
+}
+
+private fun estimateStyledBytes(node: StyledNode): Long = when (node) {
+    is StyledText -> 40L + node.text.length * 2L
+    is StyledElement -> 256L + node.tag.length * 2L + node.children.size * 8L +
+        node.attributes.entries.sumOf { 32L + (it.key.length + it.value.length) * 2L } +
+        node.children.sumOf(::estimateStyledBytes)
+}
+
+internal data class SessionMemoryUsage(
+    val chapterBytes: Long,
+    val parsedChapterBytes: Long,
+    val preparedStyleBytes: Long,
+    val paragraphLayoutBytes: Long,
+    val encodedImageBytes: Long,
+    val inlineImageBytes: Long,
+    val imageBitmapBytes: Long,
+    val totalManagedBytes: Long,
+    val budgetBytes: Long,
+) {
+    val overBudget: Boolean get() = totalManagedBytes > budgetBytes
+}

@@ -108,6 +108,8 @@ internal fun paginateChapterWithImageMetadata(
     paperBounds: Rect? = null,
     layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     pageBreaks: TextPageBreaks? = null,
+    paragraphCache: ParagraphLayoutCache? = null,
+    paragraphFontKey: String = "",
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -218,7 +220,8 @@ internal fun paginateChapterWithImageMetadata(
     try {
         ChapterFlow(
             chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation,
-                projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication), images,
+                projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication, layoutCache = paragraphCache,
+                cacheFontKey = paragraphFontKey), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),

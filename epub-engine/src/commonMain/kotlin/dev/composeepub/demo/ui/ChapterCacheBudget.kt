@@ -71,7 +71,7 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
     private val verticalGlyphs = mutableSetOf<Identity<ReaderVerticalGlyph>>()
     private val verticalRubyLists = mutableSetOf<Identity<List<ReaderVerticalRuby>>>()
     private val verticalRubies = mutableSetOf<Identity<ReaderVerticalRuby>>()
-    private var bytes = chapter.root.estimatedBytes() + coordinateBytes
+    private var bytes = chapter.root.estimatedCacheBytes() + coordinateBytes
 
     fun append(pages: List<ReaderPage>) {
         pages.forEach(::appendPage)
@@ -160,10 +160,10 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
         ChapterPayloadEstimate(bytes, fontBytes.toMap(), bitmaps.toMap())
 }
 
-private fun EpubNode.estimatedBytes(): Long = when (this) {
+internal fun EpubNode.estimatedCacheBytes(): Long = when (this) {
     is EpubText -> 32L + text.length * 2L
     is EpubElement -> 64L + tag.length * 2L + children.size * 8L +
-        attributes.entries.sumOf { 32L + (it.key.length + it.value.length) * 2L } + children.sumOf { it.estimatedBytes() }
+        attributes.entries.sumOf { 32L + (it.key.length + it.value.length) * 2L } + children.sumOf { it.estimatedCacheBytes() }
 }
 
 /** 用引用而非值去重，避免相同内容的独立布局/位图被误算成一次分配。 */
