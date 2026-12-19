@@ -2,7 +2,7 @@
 
 **当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。本轮宿主绘制扩展单独列出。文中统计、行号和缺口均以基线为准。本文记录源码、签名和本地包检查，不代表跨平台运行验收已通过。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。推荐入口和隔离验收结果已更新到 `beea218`，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -24,14 +24,16 @@
 | --- | --- | --- |
 | 创建引擎 | `androidEpubEngine(context)`、`desktopEpubEngine(imageCache)`、`iosEpubEngine(imageCache)`，各平台源集的工厂文件 | 提供可读的本地 Okio `Path` 和独立缓存目录。文件授权、URI 复制和沙盒生命周期由宿主管理。 |
 | 书架、目录、诊断 | `readEpubMetadata`、`EpubMetadata.contents`、`inspectEpub`，EpubMetadata.kt:14–49、EpubContents.kt:9–28、EpubInspection.kt:13–51 | 封面按需返回原始字节，空值不能区分未请求和读取失败。默认检查包结构，深度检查逐章读取，避免在开书前无条件调用。目录分组可能没有目标。 |
-| 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–52、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
+| 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–59、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
 | 位置和修订 | `readWithLocation`、`EpubResumeRequest`、`relocateEpubPositions`，EpubLocation.kt:7–48、EpubRevision.kt:11–51 | CFI 按书持久化。宿主更新内容版本，同版本页码提示才可用于恢复。修订迁移需要原书和新版，`Pending` 保留旧记录，`Approximate` 仅适用于进度。 |
-| 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:54–73、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
+| 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:61–81、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
 | 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:24–142、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。背景仅暴露部分属性，完整复杂样式优先用引擎绘制。 |
-| 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:95–137、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。 |
-| 导航和翻页 | `goToContents`、`goToChapter`、`goToCfi`、`turnPage`，EpubReading.kt:76–93 | 顺序调用。目录纯分组返回空值，书首或书尾返回 `false`。严格跳转失败时保留已提交位置，导航被替换时处理取消，成功后重取 `currentPage`。 |
+| 图集 | `data.galleries`、`withGalleryFrame`，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图，宿主管理手势与帧下标。 |
+| 媒体 | `mediaAt`、`readResource`，[媒体类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
+| 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:110–172、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。 |
+| 导航和翻页 | `goToContents`、`goToChapter`、`goToCfi`、`turnPage`、`turnPageWithPreview`，EpubReading.kt:83–109 | 顺序调用。目录纯分组返回空值，书首或书尾返回 `false`。严格跳转失败时保留已提交位置，导航被替换时处理取消，成功后重取 `currentPage`。 |
 | 搜索 | `search.scan`、`goTo`、`highlightRects`、`clearHighlight`，EpubTextSearch.kt:19–48 | 宿主取消上次扫描。进度回调含累计结果，不宜保存每次快照。过期、隐藏或其他会话的结果可能无法跳转。 |
-| 滚动 | `scrolling.enabled`、`updates`、`prepareChapter`、`pendingRestore`、`acknowledge`、`stagePosition`、`flush`，EpubScrolling.kt:12–94 | 首次滚动恢复在排版前启用。使用章、页二元下标。切片坐标相对切片，程序化回位用实际首个可见项确认，用户停止滚动时提交位置。 |
+| 滚动 | `scrolling.enabled`、`updates`、`prepareChapter`、`pendingRestore`、`acknowledge`、`stagePosition`、`flush`，EpubScrolling.kt:12–113 | 首次滚动恢复在排版前启用。使用章、页二元下标。切片坐标相对切片，程序化回位用实际首个可见项确认，用户停止滚动时提交位置。 |
 | 链接与脚注 | `openLinkAt`、`footnote`、`dismissFootnote`，EpubLinks.kt:27–103 | 外链和普通点击可返回 `Unhandled`，引擎不自动打开外部应用。脚注图片异步更新，宿主只使用当前弹窗。 |
 | 字体与图片 | `withFonts`、`withImages`、`EpubImageDecoder`、`EpubImageDecodePlan`，EpubEngine.kt:36–65、EpubFont.kt:12–33、EpubImages.kt:10–96 | 配置返回新引擎。字体、图片回调允许后台并发读取。像素预算依赖解码计划，不能据此保证整个进程的内存上限。 |
 | 分页缓存 | `withPaginationCache`、`EpubPaginationCacheOptions`，EpubEngine.kt:39–43、EpubPaginationCacheOptions.kt:5–17 | 使用单独目录和稳定的非空 `contentRevision`，内容修改就换版本。默认配置对象预算为 64 MiB，零预算关闭读写。缓存不替代进度保存。 |
@@ -102,16 +104,16 @@
 
 建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
 
-- 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `d42d1af6aab2a9e9fe2d076590c380f1fcbdc2d428c22b9dc50226888b98d117`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
-- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L70)、[bitmapDestination](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L98) 和 [turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L89)，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
-- 独立桌面工程从解压仓库解析依赖，仅引擎 48 项通过，启用阅读组件 56 项通过，后者包含前者。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
+- 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `367d2184fddc220a3de838b2cb190cf7d1408ec99b9f3abc2bde484d0afaad8c`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
+- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L76)、[bitmapDestination](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L104)、[turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L96)、图集和媒体接口，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
+- 独立桌面工程从解压仓库解析依赖，仅引擎 52 项通过，启用阅读组件 60 项通过，后者包含前者。[图集测试](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt)和[媒体测试](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt)覆盖切帧绘制与链接、原视图有效期、多图标题、封面、外链过滤及读取上限。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
 - 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。独立宿主运行结果见下文。
 
 ### 移动端独立引擎实测
 
-从同一解压包的引擎示例创建仓外临时宿主，Android 14 API 34 ARM64 模拟器运行调试 APK，iOS 27 ARM64 模拟器运行 Kotlin/Native 调试可执行文件。使用两章中文 EPUB，验证首屏文字、200 × 100 比例块、80 × 80 图片目标矩形、背景像素、离屏位图非透明像素、预览回弹、确认跨章、320 × 480 与 480 × 320 重排、关闭后按 CFI 重开，两个平台均通过。未验证 API 24 真机、iOS 真机、系统旋转事件和阅读组件的移动端手势。
+从同一解压包的引擎示例创建仓外临时宿主，Android 14 API 34 ARM64 模拟器运行调试 APK，iOS 27 ARM64 模拟器运行 Kotlin/Native 调试可执行文件。使用两章中文 EPUB，验证首屏文字、200 × 100 比例块、80 × 80 图片目标矩形、背景像素、离屏位图非透明像素、预览回弹、确认跨章、320 × 480 与 480 × 320 重排、关闭后按 CFI 重开，两个平台均通过。图集和媒体交互只在独立桌面工程验证。未验证 API 24 真机、iOS 真机、系统旋转事件和阅读组件的移动端手势。
 
-首次 Android 14 开书在 `PageComposer.endBlock` 触发 `NoSuchMethodError`。编译 SDK 36 会将可变列表的 `removeLast()` 绑定到 [Android 15 新增的 Java 集合方法](https://developer.android.com/about/versions/15/behavior-changes-15#openjdk-api-changes)。改用 `removeAt(lastIndex)`，保留 Kotlin `ArrayDeque` 自身的出队操作。用 [AAR 检查工具](../tools/check_android_sdk.py) 和 JDK 17 的 `javap` 对比两个包，修复前引擎有 7 处直接调用，本次候选包引擎 1,199 个类与组件 118 个类均无命中。该检查只覆盖列出的集合方法，仍需执行 Android Lint 和低版本运行测试。
+首次 Android 14 开书在 `PageComposer.endBlock` 触发 `NoSuchMethodError`。编译 SDK 36 会将可变列表的 `removeLast()` 绑定到 [Android 15 新增的 Java 集合方法](https://developer.android.com/about/versions/15/behavior-changes-15#openjdk-api-changes)。改用 `removeAt(lastIndex)`，保留 Kotlin `ArrayDeque` 自身的出队操作。用 [AAR 检查工具](../tools/check_android_sdk.py) 和 JDK 17 的 `javap` 对比两个包，修复前引擎有 7 处直接调用，本次候选包引擎 1,210 个类与组件 118 个类均无命中。该检查只覆盖列出的集合方法，仍需执行 Android Lint 和低版本运行测试。
 
 ### 图片与比例布局
 

@@ -98,6 +98,32 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 切换多看图集与读取媒体
+
+分页视图和滚动切片默认显示第一帧。以下示例供宿主在滑动结束时选帧，并在点击时按需读取资源。
+
+```kotlin
+fun nextFrame(page: EpubPageView, index: Int): EpubPageView {
+    val gallery = page.data.galleries.getOrNull(index) ?: return page
+    val next = gallery.selectedFrameIndex + 1
+    if (next !in gallery.frames.indices) return page
+    return page.withGalleryFrame(index, next)
+}
+
+suspend fun mediaBytes(book: EpubReadingSession, page: EpubPageView, point: Offset): ByteArray? {
+    val path = when (val media = page.mediaAt(point)) {
+        is EpubMedia.Image -> media.resourcePath
+        is EpubMedia.Playback -> media.sources.firstOrNull()?.resourcePath
+        null -> null
+    } ?: return null
+    return book.readResource(path, maxBytes = 4L * 1024 * 1024)
+}
+```
+
+宿主保留返回的视图，用它绘制、准备配色、计算高亮、命中和打开链接。下标从零开始，越界抛出 `IllegalArgumentException`。切帧不重排、不写入阅读进度。翻页预览可用 `EpubPageData.withGalleryFrame`。图集的 `rect` 和底部指示器高度 `indicatorHeight` 使用正文局部 CSS 像素。切片使用相对切片的坐标。重排或导航后重新取视图，旧视图失效后 `mediaAt` 返回空值。
+
+`Image` 包含交互图标题和副标题。`Playback` 提供是否为视频、标题、控制栏提示、封面、音频活动图片及候选资源。示例读取首个来源，实际播放前由宿主按解码能力选择并检查内容。资源键只用于书内读取，不能当成本地文件名。读取上限必须为正，实际取调用方限额与 32 MiB 的较小值。缺失、超限或不可读返回空值。接口一次读取完整条目，未提供大视频流式播放。
+
 ### 在宿主画布上单独绘制图片
 
 当前开发版的 `image.bitmapDestination()` 返回应用 `object-fit` 和 `object-position` 后、裁剪前的位图矩形。单位为正文 CSS 像素，缺图返回 `null`。宿主把整张 `image.bitmap` 缩放到该矩形，按 `image.contentRect` 裁剪。比如宽高比 2 的原图以 `cover` 右对齐填入 40 × 40 的内容框，目标宽 80，左侧 40 会被裁掉。
