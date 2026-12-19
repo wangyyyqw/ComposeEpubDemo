@@ -25,6 +25,7 @@ internal class CssCascade {
     private val uaWinners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
     private val customWinners = mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
     private var hasVariableValues = false
+    private var hasContextualValues = false
     private var order = 0
 
     fun add(
@@ -40,6 +41,7 @@ internal class CssCascade {
                 }
                 is CssDeclaration -> {
                     if (declaration.value is CssPendingValue) hasVariableValues = true
+                    if (declaration.value is CssContextualValue) hasContextualValues = true
                     val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
                     val key = declaration.property.ordinal
                     winners[key] = best(winners[key], candidate)
@@ -50,9 +52,10 @@ internal class CssCascade {
     }
 
     fun resolveVariables(parent: Map<String, String>, checkCancellation: () -> Unit): Map<String, String> {
-        if (customWinners.isEmpty() && parent.isEmpty()) {
-            resolveVariableValues(emptyMap(), checkCancellation)
-            return emptyMap()
+        // 父级的变量已经计算完毕。没有本地定义时，后代只需展开自身声明中的引用。
+        if (customWinners.isEmpty()) {
+            resolveVariableValues(parent, checkCancellation)
+            return parent
         }
         val variables = parent.toMutableMap()
         for ((name, candidate) in customWinners) {
@@ -80,12 +83,16 @@ internal class CssCascade {
             for ((index, candidate) in candidates.withIndex()) {
                 checkCancellation()
                 if (candidate == null || candidate.declaration.value !is CssPendingValue) continue
-                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveVariables(variables, checkCancellation))
+                val resolved = candidate.declaration.resolveVariables(variables, checkCancellation)
+                if (resolved.value is CssContextualValue) hasContextualValues = true
+                candidates[index] = candidate.copy(declaration = resolved)
             }
         }
     }
 
     fun resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit) {
+        checkCancellation()
+        if (!hasContextualValues) return
         for (candidates in listOf(winners, uaWinners)) {
             for ((index, candidate) in candidates.withIndex()) {
                 checkCancellation()
