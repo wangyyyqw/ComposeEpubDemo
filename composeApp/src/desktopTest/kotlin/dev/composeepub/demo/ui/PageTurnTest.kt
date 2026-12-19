@@ -47,6 +47,29 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun `翻过多页后跨章不让旧纸面挤掉下一章和回翻末页`() {
+        val body = (1..7).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
+        // 预算能容纳两张正文纸面和三章文字，第三张纸面会挤掉邻章。
+        withTurnPaper(listOf(body, body, body), ChapterCacheBudget(1_300_000)) { reader, turn, _, draw ->
+            repeat(7) {
+                assertTrue(reader.turnPage(true))
+                draw()
+                yield()
+            }
+            assertEquals(1, reader.currentChapterIndex)
+            assertNotNull(reader.pageAt(PageTarget(0, null)), "回翻末页被淘汰，${reader.cacheUsage}")
+            await { reader.pageAt(PageTarget(2, 0)) != null }
+            repeat(6) { assertTrue(reader.turnPage(true)); draw() }
+            assertTrue(turn.navigate(1))
+            assertFalse(turn.waiting)
+            await { reader.currentChapterIndex == 2 }
+            assertTrue(turn.navigate(-1))
+            assertFalse(turn.waiting)
+            await { reader.currentChapterIndex == 1 && reader.currentChapterPageNumber == 7 }
+        }
+    }
+
+    @Test
     fun 快甩短拖可提交而反向松手撤销长拖且剩余距离越短耗时越少() {
         val positions = mutableListOf<String>()
         withTurn(listOf("<p>甲</p>", "<p>乙</p>"), positions) { reader, turn, clock ->
@@ -73,45 +96,34 @@ class PageTurnTest {
     }
 
     @Test
-    @OptIn(InternalComposeUiApi::class)
     fun 跨章覆盖前后方向复用同一纸面且翻到一半时两页都可见() {
-        val bodies = listOf("red", "blue").map { "<div style='background:$it;height:280px'>文字</div>" }
-        withTurn(bodies, mutableListOf()) { reader, turn, clock ->
-            val size = IntSize(360, 480)
-            val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
-            try {
-                Surface.makeRasterN32Premul(360, 480).use { surface ->
-                    scene.setContent {
-                        ReaderPaper(reader, turn, Modifier.fillMaxSize(), ReaderPreferences(showDeviceStatus = false),
-                            ReaderPaperInteraction({}, enabled = true))
-                    }
-                    await {
-                        scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
-                        reader.currentPage?.viewportWidth == 340 && reader.pageAt(PageTarget(1, 0)) != null
-                    }
-                    clock.resume()
-                    for (direction in listOf(1, -1)) {
-                        turn.startDrag()
-                        turn.dragBy(-direction * .5f)
-                        assertEquals(1 - reader.currentChapterIndex, turn.target?.chapterIndex)
-                        // 首帧提交重排后的图层，下一帧应用拖动位移。
-                        repeat(2) {
-                            Snapshot.sendApplyNotifications()
-                            scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
-                            yield()
-                        }
-                        Bitmap().use { pixels ->
-                            check(pixels.allocPixels(surface.imageInfo))
-                            surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
-                            assertEquals(0xffff0000.toInt(), pixels.getColor(80, 200))
-                            assertEquals(0xff0000ff.toInt(), pixels.getColor(280, 200), "方向 $direction，位移 ${turn.offset}")
-                        }
-                        turn.endDrag(true)
-                        await { turn.offset == 0f }
-                        assertEquals(if (direction == 1) 1 else 0, reader.currentChapterIndex)
-                    }
+        val bodies = listOf("red", "blue", "lime").map { "<div style='background:$it;height:280px'>文字</div>" }
+        withTurnPaper(bodies) { reader, turn, surface, draw ->
+            suspend fun assertColors(left: Long, right: Long) {
+                // 首帧提交重排后的图层，下一帧应用拖动位移。
+                repeat(2) { draw(); yield() }
+                Bitmap().use { pixels ->
+                    check(pixels.allocPixels(surface.imageInfo))
+                    surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                    assertEquals(left.toInt(), pixels.getColor(80, 200))
+                    assertEquals(right.toInt(), pixels.getColor(280, 200), "位移 ${turn.offset}")
                 }
-            } finally { scene.close() }
+            }
+            turn.startDrag()
+            turn.dragBy(-.5f)
+            assertEquals(1, turn.target?.chapterIndex)
+            assertColors(0xffff0000, 0xff0000ff)
+            turn.endDrag(true)
+            await { reader.currentChapterIndex == 1 && reader.pageAt(PageTarget(2, 0)) != null }
+            turn.startDrag()
+            turn.dragBy(-.5f)
+            assertColors(0xff0000ff, 0xff00ff00)
+            turn.dragBy(1f)
+            assertEquals(0, turn.target?.chapterIndex)
+            assertColors(0xffff0000, 0xff0000ff)
+            turn.endDrag(true)
+            await { turn.offset == 0f }
+            assertEquals(0, reader.currentChapterIndex)
         }
     }
 
@@ -420,12 +432,37 @@ class PageTurnTest {
         withTimeout(5_000) { while (!condition()) { Snapshot.sendApplyNotifications(); delay(1) } }
     }
 
+    @OptIn(InternalComposeUiApi::class)
+    private fun withTurnPaper(
+        bodies: List<String>, budget: ChapterCacheBudget = ChapterCacheBudget(),
+        test: suspend (ReaderSession, PageTurn, Surface, () -> Unit) -> Unit,
+    ) = withTurn(bodies, mutableListOf(), budget = budget) { reader, turn, clock ->
+        val scene = CanvasLayersComposeScene(size = IntSize(360, 480), density = Density(1f), coroutineContext = coroutineContext)
+        try {
+            Surface.makeRasterN32Premul(360, 480).use { surface ->
+                scene.setContent {
+                    ReaderPaper(reader, turn, Modifier.fillMaxSize(), ReaderPreferences(showDeviceStatus = false),
+                        ReaderPaperInteraction({}, enabled = true))
+                }
+                fun draw() {
+                    Snapshot.sendApplyNotifications()
+                    scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                }
+                await { draw(); reader.currentPage?.viewportWidth == 340 && reader.pageAt(PageTarget(1, null)) != null }
+                clock.resume()
+                test(reader, turn, surface, ::draw)
+            }
+        } finally { scene.close() }
+        assertEquals(0L, reader.memoryUsage.presentedLayerBytes)
+    }
+
     private fun withTurn(
         bodies: List<String>,
         positions: MutableList<String>,
         decode: (ByteArray) -> ImageBitmap? = { null },
         readerCss: String = "p { margin:0; font-size:16px; line-height:20px; }",
         fontLoader: ((BookFontRequest) -> LoadedBookFont?)? = null,
+        budget: ChapterCacheBudget? = null,
         test: suspend (ReaderSession, PageTurn, HoldingFrameClock) -> Unit,
     ) {
         val entries = progressBookEntries(bodies, readerCss).toMutableMap()
@@ -445,7 +482,10 @@ class PageTurnTest {
                 val scope = CoroutineScope(coroutineContext + job)
                 val fonts = BookFonts { request -> fontLoader?.invoke(request) }
                 val resolver = createFontFamilyResolver()
-                val reader = ReaderSession(book, decode, fonts, lazyOf(resolver), scope, onPositionChanged = { positions += it })
+                val directory = budget?.let { displayBoxCacheDirectory() }
+                val images = directory?.let { ReaderImageResources(it, decode) }
+                val reader = ReaderSession(book, decode, fonts, lazyOf(resolver), scope, onPositionChanged = { positions += it },
+                    cacheBudget = budget ?: ChapterCacheBudget(), imageResources = images)
                 try {
                     reader.setViewport(IntSize(80, 50), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
                     await { reader.currentPage != null }
@@ -453,6 +493,9 @@ class PageTurnTest {
                 } finally {
                     job.cancelAndJoin()
                     fonts.close()
+                    images?.close()
+                    images?.awaitClosed()
+                    directory?.let(::removeDisplayBoxCache)
                 }
             }
         }

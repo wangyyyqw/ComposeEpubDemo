@@ -51,6 +51,8 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
     private val queuedDirections = ArrayDeque<Int>()
     private var dragging = false
     private var dragOffset = 0f
+    internal var layerDirection by mutableIntStateOf(1)
+        private set
 
     private val currentNavigation: Boolean get() = reader.isActive && navigationVersion == reader.navigationVersion &&
         reader.navigationState !is ReaderNavigationState.Loading && reader.currentPage != null
@@ -73,7 +75,9 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         if (!dragging) return
         val previous = target
         dragOffset = (dragOffset + delta).coerceIn(-1f, 1f)
-        val adjacent = reader.adjacent(directionOf(dragOffset))
+        val direction = directionOf(dragOffset)
+        val adjacent = reader.adjacent(direction)
+        if (direction != 0) layerDirection = direction
         pageOffset = if (adjacent == null) dragOffset * EdgeResistance else dragOffset
         if (adjacent != null && adjacent != previous) reader.prepareTarget(adjacent)
     }
@@ -118,6 +122,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         interrupt()
         dragging = false
         pageOffset = 0f
+        layerDirection = 1
         navigationVersion = reader.navigationVersion
     }
 
@@ -147,6 +152,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
     private fun moveTo(adjacent: PageTarget?, direction: Int, velocity: Float? = null) {
         interrupt()
         val version = navigationVersion
+        layerDirection = direction
         pending = adjacent
         awaitingForward = adjacent == null
         motion = scope.launch {
@@ -159,6 +165,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
                 val next = reader.adjacent(step)
                 if (next == null && !(step > 0 && reader.currentChapterPending)) break
                 next?.let(reader::prepareTarget)
+                layerDirection = step
                 pending = next
                 awaitingForward = next == null
             }

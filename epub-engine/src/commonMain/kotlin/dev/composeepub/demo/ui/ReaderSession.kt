@@ -1063,7 +1063,7 @@ class ReaderSession internal constructor(
         } else if (state is ChapterPages.Ready && !state.failed && state.firstPageIndex > 0) {
             startPrefixBackfill(request.chapterIndex)
         } else {
-            if (state.hasFailed() || state == ChapterPages.BudgetSkipped) {
+            if (state.hasFailed() || state is ChapterPages.BudgetSkipped) {
                 tasks.cancelChapter(request.chapterIndex)
                 chapterCache.removeChapter(request.chapterIndex)
                 scrollLayouts.remove(request.chapterIndex)
@@ -1135,7 +1135,7 @@ class ReaderSession internal constructor(
             return
         }
         val requested = target.chapterIndex.takeUnless { it == chapterIndex }
-        val retry = failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped
+        val retry = failed(target) || chapters[target.chapterIndex] is ChapterPages.BudgetSkipped
         if (!retry && explicitChapter == requested && target.chapterIndex in chapters) return
         explicitChapter = requested
         if (requested != null && pageAt(target) == null) yieldPrefetchTo(requested)
@@ -1199,7 +1199,8 @@ class ReaderSession internal constructor(
         if (next !in book.chapters.indices) return
         val state = chapters[next]
         if (state is ChapterPages.Ready && (direction > 0 || state.complete || state.failed)) return
-        if (state != null && state != ChapterPages.Loading && state !is ChapterPages.Ready) return
+        if (state == ChapterPages.Failed) return
+        if (state is ChapterPages.BudgetSkipped && !chapterCache.retryIfBudgetRecovered(next)) return
         yieldPrefetchTo(next)
         prepareChapter(next)
     }
@@ -1252,10 +1253,7 @@ class ReaderSession internal constructor(
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
         if (index !in book.chapters.indices || index in chapters) return
-        if (index !in fixedChapters() && !chapterCache.canPrefetch()) {
-            chapterCache.putChapter(index, ChapterPages.BudgetSkipped)
-            return
-        }
+        if (index !in fixedChapters() && !chapterCache.admitPrefetch(index)) return
         chapterCache.putChapter(index, ChapterPages.Loading)
         val job = scope.launch {
             var lease: BookFonts.ChapterLease? = null
@@ -1511,7 +1509,7 @@ class ReaderSession internal constructor(
         val retained = nearby.toSet() + listOfNotNull(navigation?.chapterIndex)
         tasks.cancelOutside(retained)
         chapterCache.retainChapters { index, state ->
-            index in retained && (!retrySkipped || state != ChapterPages.BudgetSkipped)
+            index in retained && (!retrySkipped || state !is ChapterPages.BudgetSkipped)
         }
         if (explicitChapter == chapterIndex || explicitChapter !in nearby) explicitChapter = null
         applyBudget()

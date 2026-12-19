@@ -330,7 +330,6 @@ internal class PaperLayers(
 
     fun draw(
         scope: DrawScope, page: ReaderPage, origin: Offset, paint: ReaderPagePaint, marks: List<Rect>,
-        protectedPages: Set<ReaderPage> = emptySet(),
     ) {
         val cached = recent.remove(page)
         val entry = if (cached != null && cached.size == scope.size && cached.origin == origin) {
@@ -339,7 +338,7 @@ internal class PaperLayers(
         } else {
             misses++
             cached?.let(::release)
-            evictFor(protectedPages + page)
+            while (recent.size >= capacity.coerceAtLeast(1)) forget(recent.keys.first())
             val layer = graphics.createGraphicsLayer()
             // 录制时复制密度值，避免图层再次引用外层绘制上下文。搜索标记不进入正文录制。
             val density = Density(scope.density, scope.fontScale)
@@ -353,18 +352,14 @@ internal class PaperLayers(
         if (marks.isNotEmpty()) scope.drawPaperHighlights(page, 0f, origin, marks)
     }
 
-    private fun evictFor(protectedPages: Set<ReaderPage>) {
-        val limit = capacity.coerceAtLeast(1)
-        while (recent.size >= limit) {
-            val key = recent.keys.firstOrNull { it !in protectedPages } ?: recent.keys.firstOrNull() ?: break
-            release(recent.remove(key)!!)
-        }
-    }
-
     private fun release(entry: Entry) {
         graphics.releaseGraphicsLayer(entry.layer)
         entry.images?.close()
         releases++
+    }
+
+    fun forget(page: ReaderPage) {
+        recent.remove(page)?.let(::release)
     }
 
     fun close() {
@@ -392,13 +387,15 @@ private fun ReaderPageCanvas(
     val current = reader.currentPage ?: return
     val next = reader.adjacent(1)?.let(reader::pageAt)
     val previous = reader.adjacent(-1)?.let(reader::pageAt)
-    val protectedPages = remember(current, next, previous) {
-        buildSet { previous?.let(::add); add(current); next?.let(::add) }
+    val layerSide = when {
+        next == null -> -1
+        previous == null -> 1
+        else -> turn.layerDirection
     }
     val paints = remember(reader, reader.navigationVersion, reader.currentChapterIndex, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
-    val layers = rememberPaperLayers(reader, paints)
+    val layers = rememberPaperLayers(reader, paints, capacity = 2)
     val description = remember(current) {
         AnnotatedString(current.lines.joinToString("\n") { line ->
             line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
@@ -414,23 +411,29 @@ private fun ReaderPageCanvas(
                 -1 -> previous
                 else -> current
             } ?: continue
+            // 两侧都准备文字着色，仅当前页和翻页方向的邻页持有全屏图层。
+            if (side != 0 && side != layerSide) {
+                LaunchedEffect(paints, page) { paints.prefetch(page) }
+                continue
+            }
             key(page) {
-                remember(reader) { reader.retainPresentedPages(listOf(page)) }
                 val paint = remember(paints) { paints.paint(page) }
+                remember(reader) { reader.retainPresentedPages(listOf(page)) }
+                DisposableEffect(layers) { onDispose { layers.forget(page) } }
                 // 邻页切换为当前页只更新图层平移；高亮在绘制阶段读取，不触发组合重组。
-                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, protectedPages, side) {
+                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, side) {
                     {
                         val marks = if (side == 0) reader.searchHighlightRects else emptyList()
-                        layers.draw(this, page, inset, paint, marks, protectedPages)
+                        layers.draw(this, page, inset, paint, marks)
                     }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = coverShift(side, turn.offset, next != null) * size.width
+                    translationX = coverShift(side, turn.offset, layerSide == 1) * size.width
                     clip = true
                 }, onDraw = draw)
             }
         }
-        CoverShadow(turn, previous != null, next != null)
+        CoverShadow(turn, layerSide == -1 && previous != null, layerSide == 1)
     }
 }
 

@@ -20,7 +20,7 @@ internal class ScrollChapterState(ready: ChapterPages.Ready) {
 internal sealed interface ChapterPages {
     data object Loading : ChapterPages
     data object Failed : ChapterPages
-    data object BudgetSkipped : ChapterPages
+    data class BudgetSkipped(val limit: Long) : ChapterPages
     data class Ready(
         val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
@@ -71,19 +71,34 @@ internal class ReaderChapterCache(
 
     fun skipChapters(rejected: Set<Int>) {
         if (rejected.isEmpty()) return
+        val skipped = ChapterPages.BudgetSkipped(chapterLimit)
         states = states.mapValues { (index, state) ->
-            if (index in rejected) ChapterPages.BudgetSkipped else state
+            if (index in rejected) skipped else state
         }
     }
 
     val cacheUsage: ChapterCacheUsage
-        get() = budget.usage(readyEstimates(), states.filterValues { it == ChapterPages.BudgetSkipped }.keys)
+        get() = budget.usage(readyEstimates(), states.filterValues { it is ChapterPages.BudgetSkipped }.keys)
 
     /** 优先为仍在呈现的纸面和仍有所有者的编码资源留出预算。 */
     private val chapterLimit: Long get() = (budget.maxBytes - (imageResources?.presentedLayerBytes ?: 0L) -
         (imageResources?.encodedImageBytes ?: 0L) - (imageResources?.inlineEncodedImageBytes ?: 0L)).coerceAtLeast(0L)
 
-    fun canPrefetch(): Boolean = cacheUsage.estimatedBytes < chapterLimit
+    fun admitPrefetch(index: Int): Boolean {
+        val limit = chapterLimit
+        if (cacheUsage.estimatedBytes < limit) return true
+        putChapter(index, ChapterPages.BudgetSkipped(limit))
+        return false
+    }
+
+    /** 临时占用下降才重试，避免每次翻页都重新排版同一个放不下的大章。 */
+    fun retryIfBudgetRecovered(index: Int): Boolean {
+        val skipped = states[index] as? ChapterPages.BudgetSkipped ?: return false
+        val limit = chapterLimit
+        if (limit <= skipped.limit || cacheUsage.estimatedBytes >= limit) return false
+        removeChapter(index)
+        return true
+    }
 
     fun memoryUsage(): SessionMemoryUsage {
         val chaptersBytes = cacheUsage.estimatedBytes

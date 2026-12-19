@@ -28,6 +28,27 @@ import kotlin.test.assertTrue
 /** T1只使用a94ce67已有API，先在旧生产真实运行，不能用新API编译失败充当红测。 */
 class ReaderImageOwnershipSessionTest {
     @Test
+    fun `旧纸面释放后在抵达章末前恢复被跳过的同向预排`() {
+        val entries = ownershipBookEntries().toMutableMap().apply {
+            this["OPS/c0.xhtml"] = "<html><body><p>甲</p><p style='break-before:page'>乙</p><p style='break-before:page'>丙</p></body></html>".encodeToByteArray()
+        }
+        withOwnershipSession(entries, budget = ChapterCacheBudget(180_000)) { f ->
+            f.reader.setViewport(IntSize(200, 250), f.measurer)
+            val page = awaitDisplayBoxChapter(f.reader).first()
+            val lease = assertNotNull(f.reader.retainPresentedPages(listOf(page)))
+            try {
+                f.reader.setViewport(IntSize(198, 250), f.measurer)
+                assertEquals(3, awaitDisplayBoxChapter(f.reader).size)
+                assertTrue(1 in f.reader.cacheUsage.skippedChapters)
+            } finally { lease.close() }
+            assertTrue(f.reader.turnPage(true))
+            assertFalse(1 in f.reader.cacheUsage.skippedChapters)
+            withTimeout(5_000) { while (f.reader.pageAt(PageTarget(1, 0)) == null) delay(1) }
+            assertEquals(2, f.reader.currentChapterPageNumber)
+        }
+    }
+
+    @Test
     fun `呈现纸面占满预算时重排保护当前页并暂停邻章预取`() = withOwnershipSession(
         budget = ChapterCacheBudget(180_000),
     ) { f ->
