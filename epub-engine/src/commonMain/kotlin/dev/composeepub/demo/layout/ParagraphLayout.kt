@@ -109,8 +109,8 @@ internal class ParagraphLayout(
             fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
         val text = AnnotatedString("x")
         val ascent = metricsCache.natural(text, style, LayoutDirection.Ltr) {
-            measurer.measure(text, style, softWrap = false,
-                layoutDirection = LayoutDirection.Ltr, density = cssDensity).naturalFontExtents()
+            withTextStyleCache { measurer.measure(text, style, softWrap = false,
+                layoutDirection = LayoutDirection.Ltr, density = cssDensity) }.naturalFontExtents()
         }.ascent
         return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
     }
@@ -183,7 +183,7 @@ internal class ParagraphLayout(
                 fontFeatureSettings = features,
                 color = Color(markPaint.color.toInt()),
             )
-            val probe = measurer.measure(
+            val probe = withTextStyleCache { measurer.measure(
                 text = AnnotatedString("国Hg"),
                 style = baseStyle.copy(
                     lineHeight = css.lineHeight?.sp ?: TextUnit.Unspecified,
@@ -191,17 +191,17 @@ internal class ParagraphLayout(
                 ),
                 overflow = TextOverflow.Visible,
                 softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
-            )
+            ) }
             val baseBaseline = probe.getLineBaseline(0)
-            val natural = measurer.measure(
+            val natural = withTextStyleCache { measurer.measure(
                 text = AnnotatedString("国Hg"), style = baseStyle, overflow = TextOverflow.Visible,
                 softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
-            )
+            ) }
             val extents = natural.naturalFontExtents()
             val half = usedSize / 2f
             val builder = AnnotatedString.Builder(glyph)
             builder.addReaderPaint(markPaint, 0, glyph.length)
-            val layout = measurer.measure(
+            val layout = withTextStyleCache { measurer.measure(
                 text = builder.toAnnotatedString(),
                 style = baseStyle.copy(
                     fontSize = half.sp, lineHeight = half.sp,
@@ -210,7 +210,7 @@ internal class ParagraphLayout(
                 ),
                 overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity,
-            )
+            ) }
             ReaderEmphasisMark(layout, extents.ascent, extents.descent, usedSize, baseBaseline)
         }
         return source.copy(mark = mark)
@@ -340,10 +340,10 @@ internal class ParagraphLayout(
     private fun punctuationWidth(char: String, style: TextStyle): Float {
         val key = char to style
         punctuationWidths[key]?.let { return it }
-        val layout = measurer.measure(
+        val layout = withTextStyleCache { measurer.measure(
             AnnotatedString(char), style = style, overflow = TextOverflow.Visible, softWrap = false, maxLines = 1,
             layoutDirection = LayoutDirection.Ltr, density = cssDensity, skipCache = true,
-        )
+        ) }
         checkCancellation()
         val width = layout.lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = false).width
         if (punctuationWidths.size == 128) punctuationWidths.remove(punctuationWidths.keys.first())
@@ -440,11 +440,12 @@ internal class ParagraphLayout(
 
     private fun measureAdvance(text: String, css: CssStyle): Float {
         checkCancellation()
-        val result = measurer.measure(AnnotatedString(text),
-            style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None),
+        val style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None)
+        val result = withTextStyleCache { measurer.measure(AnnotatedString(text),
+            style = style,
             overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            skipCache = true)
+            skipCache = true) }
         checkCancellation()
         // 仅测 tab 的当前硬行前缀（LF 已清零）或冻结拉丁 token；CR 按原字形保留。
         // intrinsic 会向上取整，行沿会漏尾空格；完整字符框同时保留空白与双向视觉边缘。
@@ -682,15 +683,16 @@ internal class ParagraphLayout(
         val capBuilder = AnnotatedString.Builder(capText)
         capBuilder.addStyle(style.span.copy(fontSize = capFontSize.sp, baselineShift = null), 0, capText.length)
         style.paint?.let { capBuilder.addReaderPaint(it, 0, capText.length) }
-        val capLayout = measurer.measure(
-            text = projectedText(capBuilder.toAnnotatedString(), letterCss),
-            style = css.toTextStyle(box.width, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None),
+        val cap = projectedText(capBuilder.toAnnotatedString(), letterCss)
+        val capStyle = css.toTextStyle(box.width, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None)
+        val capLayout = withTextStyleCache { measurer.measure(
+            text = cap, style = capStyle,
             overflow = TextOverflow.Visible,
             softWrap = false,
             layoutDirection = LayoutDirection.Ltr,
             density = cssDensity,
             skipCache = true,
-        )
+        ) }
         checkCancellation()
         val capWidth = capLayout.size.width.toFloat().coerceAtLeast(1f)
         val gap = css.fontSize * 0.25f
@@ -750,9 +752,10 @@ internal class ParagraphLayout(
                 spacing.range(0, text.length, trimTrailing = false))
         }
         val placeholders = inlinePlaceholders(paragraph.images, paragraph.boxes, css.writingMode != CssWritingMode.HorizontalTb)
-        val natural = measurer.measure(
-            text = spaced(paragraph),
-            style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
+        val naturalText = spaced(paragraph)
+        val style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None)
+        val natural = withTextStyleCache { measurer.measure(
+            text = naturalText, style = style,
             overflow = TextOverflow.Visible,
             softWrap = false,
             placeholders = placeholders,
@@ -762,7 +765,7 @@ internal class ParagraphLayout(
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
             density = cssDensity,
             skipCache = true,
-        )
+        ) }
         checkCancellation()
         val maximum = natural.size.width.toFloat()
         if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
@@ -784,9 +787,9 @@ internal class ParagraphLayout(
             text = minimumText.text, images = minimumText.images, boxes = minimumText.boxes,
             styles = minimumText.styles, rubies = minimumText.rubies,
         )
-        val minimum = measurer.measure(
-            text = spaced(minimumParagraph),
-            style = css.toTextStyle(1f, family, usedFontSize(css)).copy(textIndent = TextIndent.None),
+        val spacedMinimum = spaced(minimumParagraph)
+        val minimum = withTextStyleCache { measurer.measure(
+            text = spacedMinimum, style = style,
             overflow = TextOverflow.Visible,
             softWrap = false,
             placeholders = inlinePlaceholders(minimumText.images, minimumText.boxes, css.writingMode != CssWritingMode.HorizontalTb),
@@ -796,7 +799,7 @@ internal class ParagraphLayout(
             layoutDirection = if (css.direction == CssDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
             density = cssDensity,
             skipCache = true,
-        )
+        ) }
         checkCancellation()
         var minimumWidth = 0f
         for (line in 0 until minimum.lineCount) {
@@ -913,11 +916,11 @@ internal class ParagraphLayout(
         if (!underline && !input.text[start].isDigit()) return null
         if (line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
         checkCancellation()
-        val local = measurer.measure(
+        val local = withTextStyleCache { measurer.measure(
             text = input.text.subSequence(start, end), softWrap = false,
             style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left),
             layoutDirection = input.layoutDirection, density = input.density,
-        )
+        ) }
         return local.takeIf { it.lineCount == 1 && kotlin.math.abs(it.getLineRight(0) - line.rect.width) < .01f }
     }
 
@@ -1029,13 +1032,14 @@ internal class ParagraphLayout(
             addStyle(SpanStyle(color = Color(paint.color.toInt())), 0, 1)
             addReaderPaint(paint, 0, 1)
         }.toAnnotatedString()
-        val layout = measurer.measure(
-            projectedText(text, css),
-            style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None,
-                textAlign = TextAlign.Left, textDirection = TextDirection.Ltr),
+        val projected = projectedText(text, css)
+        val style = css.toTextStyle(1f, family(css), usedFontSize(css)).copy(textIndent = TextIndent.None,
+            textAlign = TextAlign.Left, textDirection = TextDirection.Ltr)
+        val layout = withTextStyleCache { measurer.measure(
+            projected, style = style,
             overflow = TextOverflow.Visible, softWrap = false, density = cssDensity,
             layoutDirection = LayoutDirection.Ltr, skipCache = true,
-        )
+        ) }
         checkCancellation()
         return ReaderLineTail(layout, layout.lineRect(0, 0f, checkCancellation).width)
     }
@@ -1048,7 +1052,7 @@ internal class ParagraphLayout(
         val input = line.textLayout.layoutInput
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         checkCancellation()
-        val trimmed = measurer.measure(
+        val trimmed = withTextStyleCache { measurer.measure(
             text = line.originalDisplayText?.let { if (it.text.endsWith('\n')) it.subSequence(0, it.length - 1) else it }
                 ?: input.text.subSequence(line.layoutStart, end),
             style = input.style.copy(
@@ -1057,7 +1061,7 @@ internal class ParagraphLayout(
             ),
             overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
-        )
+        ) }
         checkCancellation()
         // 复用正式自然上沿；这里只读公开总高，不另取单行 baseline 或外推首行差值。
         val descent = trimmed.multiParagraph.height - box.contentAscent
@@ -1088,11 +1092,11 @@ internal class ParagraphLayout(
             '­' !in paragraph.text.text
         checkCancellation()
         val compute = {
-            measurer.measure(
+            withTextStyleCache { measurer.measure(
                 text = text, style = style, overflow = TextOverflow.Visible, softWrap = wrapping,
                 placeholders = placeholders, constraints = constraints, layoutDirection = direction,
                 density = cssDensity, skipCache = true,
-            )
+            ) }
         }
         val result = if (eligible) {
             layoutCache!!.measure(measurer, "$cacheFontKey|${css.fontFamilies}|${css.fontStretch}",

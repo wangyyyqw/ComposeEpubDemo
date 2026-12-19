@@ -196,14 +196,14 @@ internal class TextLineMetrics(
     private fun imageBottom(text: AnnotatedString, ascent: Float, height: Float, images: List<MeasuredInlineImage>): Float {
         val naturalAscent = natural(text).ascent
         checkCancellation()
-        val trimmed = measurer.measure(
+        val trimmed = withTextStyleCache { measurer.measure(
             text = text, style = input.style.copy(
                 textIndent = TextIndent.None, textAlign = TextAlign.Start,
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
             ),
             overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
-        )
+        ) }
         checkCancellation()
         // 只读取原生总高；正式基线不变，真实外部盒的小数 descent 不参与文字取整。
         var bottom = (height - ascent - (trimmed.multiParagraph.height - naturalAscent)).coerceAtLeast(0f)
@@ -222,10 +222,10 @@ internal class TextLineMetrics(
             val probe = TextLayoutInput(text, naturalStyle, emptyList(), Int.MAX_VALUE, false, TextOverflow.Visible,
                 cssDensity, input.layoutDirection, input.fontFamilyResolver, Constraints())
             platformNaturalFontExtents(probe)?.let { return@measure it.copy(shaped = true) }
-            val layout = measurer.measure(
+            val layout = withTextStyleCache { measurer.measure(
                 text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = input.layoutDirection, density = cssDensity,
-            )
+            ) }
             checkCancellation()
             layout.cursorFontExtents()
         }
@@ -242,11 +242,11 @@ internal class TextLineMetrics(
         // 平台已按同一字串完成自然塑形，行距不影响字体选择，直接在原始范围上分配。
         if (raw.shaped) return raw.withLeading(lineHeight)
         checkCancellation()
-        val layout = measurer.measure(
+        val layout = withTextStyleCache { measurer.measure(
             text = text, style = naturalStyle.copy(lineHeight = lineHeight.sp),
             overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = cssDensity,
-        )
+        ) }
         checkCancellation()
         // 同一完整 run 的公开光标保留原生逐字体 leading 合并，不能先合并自然上下沿。
         val bounds = layout.getCursorRect(0)

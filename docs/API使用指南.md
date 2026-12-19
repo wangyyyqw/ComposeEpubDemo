@@ -134,6 +134,8 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 ### 书内颜色与宿主画布
 
+桌面端使用 Compose 1.9.3 时，建议用 `data.preparePaint(palette)` 准备文字并在宿主画布调用 `paint.draw(this)`。引擎会协调后台分页和前台绘制对 Compose 文字样式缓存的访问。宿主直接对 `line.textLayout` 调用 Compose 的 `drawText`，或自行创建 `TextMeasurer`，都在这项保护之外。自绘翻页动画可以复用已绘制的页面位图，逐帧改变位置和裁剪。
+
 开发版将 `rgb()`、`hsl()`、`hwb()`、`color(srgb …)` 和 `color(srgb-linear …)` 转成八位 sRGB 通道。线性光 50% 对应约 188，普通 sRGB 50% 对应 128。现代语法里独立颜色的缺失通道 `none` 按零处理。超出画布范围的通道被截断，不保留广色域或渐变插值所需的缺失通道信息。
 
 渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变过渡提示、逐像素抖动与浏览器可能有差异。

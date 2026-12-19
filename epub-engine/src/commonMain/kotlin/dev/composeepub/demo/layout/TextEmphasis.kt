@@ -101,13 +101,13 @@ private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: Reader
                     it.item.baselineShift != null && it.start < line.layoutEnd && it.end > line.layoutStart
                 }
                 val baselineY = if (shifted) line.rect.top + mark.baseBaseline else line.baseline
-                drawText(
+                withTextStyleCache { drawText(
                     markLayout,
                     topLeft = Offset(
                         line.layoutOrigin.x + (bounds.left + bounds.right - letterSpacing) / 2f - markLayout.size.width / 2f,
                         baselineY + shift + baselineOffset - markBaseline,
                     ),
-                )
+                ) }
             }
         }
         offset = end
@@ -155,10 +155,10 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
     } else {
         glyph.rect.right - markLayout.size.width / 2f - 1f
     }
-    drawText(
+    withTextStyleCache { drawText(
         markLayout,
         topLeft = Offset(centerX - markLayout.size.width / 2f, glyph.rect.center.y - markLayout.size.height / 2f),
-    )
+    ) }
 }
 
 private fun glyphTextColor(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?): Color? {

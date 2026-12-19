@@ -99,14 +99,14 @@ internal class VerticalParagraphLayout(
         val input = columns.first().line.textLayout.layoutInput
         val advance = if (css.textOrientation == CssTextOrientation.Upright) css.fontSize else {
             // 正式TextPainter沿用系统逐字回退；不能把测试绑定的禁回退行为带入产品。
-            measurer.measure(
+            withTextStyleCache { measurer.measure(
                 AnnotatedString("\uFFFC"), style = input.style.copy(lineHeight = TextUnit.Unspecified,
                     textIndent = TextIndent.None, textAlign = TextAlign.Left,
                     letterSpacing = 0.sp, textDecoration = TextDecoration.None),
                 overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection,
                 density = input.density, fontFamilyResolver = input.fontFamilyResolver,
                 skipCache = true,
-            ).verticalTextBounds().width
+            ) }.verticalTextBounds().width
         }
         return columns.map { measured ->
             checkCancellation()
@@ -293,11 +293,11 @@ private class VerticalColumnLayout(
                 span.copy(letterSpacing = 0.sp, textDecoration = TextDecoration.None), range.start, range.end, range.tag,
             )
         }.relativeFontSizes(style.fontSize.value)
-        return measurer.measure(
+        return withTextStyleCache { measurer.measure(
             text = clean, style = style, overflow = TextOverflow.Visible, softWrap = false,
             layoutDirection = input.layoutDirection, density = input.density,
             fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-        ).also { checkCancellation() }
+        ) }.also { checkCancellation() }
     }
 
     private fun extraLetterSpacing(run: InlineStyle): Float {

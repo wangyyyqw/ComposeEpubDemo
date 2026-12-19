@@ -60,12 +60,12 @@ internal fun measureWritingModeProbe(
 internal fun DrawScope.drawWritingModeProbe(probe: WritingModeProbe) {
     for (run in probe.runs) {
         if (run.rotationDegrees == 0f) {
-            drawText(run.layout, topLeft = run.rect.topLeft)
+            withTextStyleCache { drawText(run.layout, topLeft = run.rect.topLeft) }
         } else {
             withTransform({
                 translate(run.rect.right, run.rect.top)
                 rotate(run.rotationDegrees, pivot = Offset.Zero)
-            }) { drawText(run.layout) }
+            }) { withTextStyleCache { drawText(run.layout) } }
         }
     }
 }
@@ -146,13 +146,13 @@ private data class ProbeSource(
     ): ProbeText {
         val family = fontFamilyFor(css.fontFamilies) ?: css.fontFamilies.composeFamily()
         val span = css.toSpanStyle(css.backgroundColor, family)
-        val result = measurer.measure(
+        val result = withTextStyleCache { measurer.measure(
             text = text,
             style = TextStyle.Default.merge(span),
             softWrap = false,
             overflow = TextOverflow.Visible,
             density = cssDensity,
-        )
+        ) }
         val raw = Size(result.multiParagraph.width, result.multiParagraph.height)
         val size = if (!vertical || rotate) raw else Size(raw.height, raw.width)
         return ProbeText(result, size, this)

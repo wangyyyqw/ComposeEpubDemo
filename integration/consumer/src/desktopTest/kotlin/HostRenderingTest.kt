@@ -54,6 +54,32 @@ class HostRenderingTest {
     }
 
     @Test
+    fun 后台分页时连续绘制多色正文能翻到书末并保留原文位置() {
+        val body = (1..96).joinToString("") { n ->
+            val color = (n * 15731).toString(16).padStart(6, '0')
+            "<p id='p$n' style='color:#$color;margin:2px 0'>第 $n 段 <b>青山</b>之外，云海与星辰。</p>"
+        }
+        withFixture(firstBody = body) { file, cache ->
+            runBlocking {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    book.layout(176, 160)
+                    val positions = mutableSetOf<String>()
+                    do {
+                        val data = assertNotNull(book.currentPage).data
+                        val position = assertNotNull(book.currentCfi)
+                        assertTrue(positions.add(position), "翻页后仍在同一原文位置")
+                        val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                        frame { paint.draw(this) }
+                        assertEquals(position, book.currentCfi)
+                    } while (book.turnPage(true))
+                    assertTrue(positions.size > 2)
+                    assertTrue(assertNotNull(book.currentPage).data.lines.any { "港湾" in it.text })
+                }
+            }
+        }
+    }
+
+    @Test
     fun 白纸行内图可接管和回退且不影响原页或命中() = withFixture(
         cover = pngBytes(), firstBody = """<p style="margin:0">前<img src="cover.png" width="24" height="16"/>后</p>""",
     ) { file, cache ->

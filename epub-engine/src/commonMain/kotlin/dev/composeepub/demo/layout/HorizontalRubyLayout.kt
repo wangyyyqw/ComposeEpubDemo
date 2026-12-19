@@ -86,7 +86,7 @@ internal class HorizontalRubyLayout(
         val builder = AnnotatedString.Builder(ruby.text)
         ruby.style.inline.paint?.let { builder.addReaderPaint(it, 0, ruby.text.length) }
         checkCancellation()
-        return measurer.measure(
+        return withTextStyleCache { measurer.measure(
             // 注音的有效字号直接成为根 Sp，不再添加会被 Android 取整的冗余字号跨度。
             text = builder.toAnnotatedString(),
             style = input.style.merge(ruby.style.inline.span).copy(
@@ -94,7 +94,7 @@ internal class HorizontalRubyLayout(
             ),
             overflow = TextOverflow.Visible, softWrap = false, layoutDirection = input.layoutDirection,
             density = input.density, fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-        ).also { checkCancellation() }
+        ) }.also { checkCancellation() }
     }
 }
 

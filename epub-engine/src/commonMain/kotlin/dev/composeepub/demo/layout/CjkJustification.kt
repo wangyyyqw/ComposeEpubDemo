@@ -188,12 +188,12 @@ internal class CjkJustification(
         checkCancellation()
         val key = MeasureKey(text, input, mode)
         layouts[key]?.let { return it }
-        val layout = measurer.measure(
+        val layout = withTextStyleCache { measurer.measure(
             text = text, style = input.style.copy(textAlign = TextAlign.Left, textIndent = TextIndent.None),
             placeholders = input.placeholders, overflow = TextOverflow.Visible, softWrap = false,
             maxLines = 1, layoutDirection = input.layoutDirection, density = input.density,
             fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-        )
+        ) }
         checkCancellation()
         if (layouts.size >= 32) layouts.remove(layouts.keys.first())
         layouts[key] = layout

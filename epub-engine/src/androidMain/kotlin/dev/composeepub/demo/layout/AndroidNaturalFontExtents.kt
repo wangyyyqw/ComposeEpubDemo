@@ -144,3 +144,5 @@ internal actual fun DrawScope.drawWhiteLinkLayer(paper: Rect, plainText: String?
 internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blend: BlendMode, strokeWidth: Float): Boolean = false
 
 internal actual fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean = false
+
+internal actual inline fun <T> withTextStyleCache(block: () -> T): T = block()

@@ -24,10 +24,10 @@ internal fun AnnotatedString.withFloatEmojiSpacing(
         val cluster = text.substring(start, end)
         val span = spanStyles.asSequence().filter { start in it.start until it.end }
             .fold(style.toSpanStyle()) { base, range -> base.merge(range.item) }
-        val native = measurer.measure(
+        val native = withTextStyleCache { measurer.measure(
             AnnotatedString(cluster, span.copy(letterSpacing = 0.sp)), style = style,
             softWrap = false, overflow = TextOverflow.Visible, density = cssDensity, layoutDirection = LayoutDirection.Ltr,
-        )
+        ) }
         val spacing = span.letterSpacing.value + span.fontSize.value - native.lineRect(0, 0f).width
         if (result == null) result = AnnotatedString.Builder(this)
         result.addStyle(SpanStyle(letterSpacing = spacing.sp), start, end)

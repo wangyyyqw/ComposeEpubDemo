@@ -81,3 +81,9 @@ private fun TextLayoutResult.underlineShift(relativeSize: Boolean): Float {
     if (native <= css) return 0f
     return (css.roundToInt() - css) - (native.roundToInt() - native)
 }
+
+// Compose Desktop 1.9.3 的 ParagraphBuilder 在所有段落间共享未同步的 WeakHashMap。
+// 改色绘制也会重建段落，必须与后台排版共用同一把可重入锁。
+private val textStyleMonitor = Any()
+
+internal actual inline fun <T> withTextStyleCache(block: () -> T): T = synchronized(textStyleMonitor, block)

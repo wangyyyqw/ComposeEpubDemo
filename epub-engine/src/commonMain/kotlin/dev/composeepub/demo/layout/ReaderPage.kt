@@ -775,7 +775,7 @@ private fun DrawScope.drawReaderStep(
             drawReaderLineDecorations(step.line, paint, inkBlend, step.clipVertical,
                 page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
         }
-        is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
+        is ReaderPaintStep.Ruby -> withTextStyleCache { drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin) }
         is ReaderPaintStep.Image -> drawReaderImage(step.image, paint, page.blockImageClips[step.order])
         is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
         is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step, paint)
@@ -828,7 +828,7 @@ private fun DrawScope.drawReaderTextSlice(
     fun drawSlice() {
         val blend = if (step.opaqueBase) BlendMode.SrcAtop else inkBlend
         drawReaderTextShadowLayers(layout, origin, blend)
-        drawText(layout, topLeft = origin, blendMode = blend)
+        withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
         paint?.underlines?.get(slice.layout)?.forEach {
             val rect = it.rect.translate(origin)
             if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
@@ -859,8 +859,8 @@ private fun DrawScope.drawReaderLineDecorations(
     val content: DrawScope.() -> Unit = {
         drawReaderTextEmphasis(listOf(line), paint)
         if (line.writingMode == CssWritingMode.HorizontalTb && line.paintHyphenTail) line.hyphenTail?.let { tail ->
-            drawText(paint?.layoutFor(tail.layout) ?: tail.layout,
-                topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top))
+            withTextStyleCache { drawText(paint?.layoutFor(tail.layout) ?: tail.layout,
+                topLeft = Offset(line.rect.left + tail.offsetX, line.rect.top)) }
         }
         for (glyph in line.verticalGlyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit)
         for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) drawReaderVerticalGlyph(glyph, paint, preserveExplicit, inkBlend)
@@ -1020,7 +1020,7 @@ private fun DrawScope.drawReaderVerticalGlyph(
         translate(glyph.origin.x, glyph.origin.y)
         rotate(glyph.rotationDegrees, pivot = Offset.Zero)
         scale(glyph.scale, glyph.scale, pivot = Offset.Zero)
-    }) { drawText(layout, topLeft = Offset.Zero, blendMode = inkBlend) }
+    }) { withTextStyleCache { drawText(layout, topLeft = Offset.Zero, blendMode = inkBlend) } }
     if (glyph.emphasis != null) drawReaderVerticalEmphasis(glyph, paint)
 }
 

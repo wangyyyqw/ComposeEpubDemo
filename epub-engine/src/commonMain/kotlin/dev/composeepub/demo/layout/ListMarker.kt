@@ -73,8 +73,9 @@ internal class ListMarkerLayout(
         val fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal
         val usedSize = if (style.fontSizeAdjust == null) style.fontSize else style.usedFontSize(
             resolver?.xHeightRatio(style.fontFamilies, weight, fontStyle))
-        val layout = measurer.measure(
-            (resolver as? FontSubsetResolver)?.project(text, style) ?: AnnotatedString(text), TextStyle(
+        val projected = (resolver as? FontSubsetResolver)?.project(text, style) ?: AnnotatedString(text)
+        val layout = withTextStyleCache { measurer.measure(
+            projected, TextStyle(
                 fontFamily = family ?: style.fontFamilies.composeFamily(),
                 fontSize = usedSize.sp, fontWeight = weight, fontStyle = fontStyle,
                 fontFeatureSettings = style.fontFeatureSettings(),
@@ -82,7 +83,7 @@ internal class ListMarkerLayout(
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
                 letterSpacing = style.letterSpacing.sp,
             ), softWrap = false, density = cssDensity, layoutDirection = LayoutDirection.Ltr,
-        )
+        ) }
         val shape = if (style.listStyleType == CssListStyleType.Custom) null else when (text) {
             "•" -> CssListStyleType.Disc
             "○" -> CssListStyleType.Circle
@@ -117,7 +118,7 @@ internal fun DrawScope.drawReaderListMarker(line: ReaderLine, marker: ReaderList
     val left = maxOf(1f, line.rect.left - 20f)
     val top = line.rect.top + (line.rect.height - marker.layout.size.height) / 2f
     if (marker.shape == null) {
-        drawText(marker.layout, color = color, topLeft = Offset(left, top))
+        withTextStyleCache { drawText(marker.layout, color = color, topLeft = Offset(left, top)) }
         return
     }
     val diameter = size * .4f

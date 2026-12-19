@@ -20,3 +20,6 @@ internal expect fun platformUnderlines(layout: TextLayoutResult, text: Annotated
 expect fun DrawScope.drawReaderDecoration(rect: Rect, color: Color, blend: BlendMode)
 
 internal expect fun DrawScope.drawWhiteLinkLayer(paper: Rect, plainText: String?, content: DrawScope.() -> Unit): Boolean
+
+/** 仅在 Compose 桌面端串行访问测量和绘制共享的文字样式缓存。 */
+internal expect inline fun <T> withTextStyleCache(block: () -> T): T

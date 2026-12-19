@@ -110,12 +110,12 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
 
 /** 仅替换文字样式，沿用排版时的宽度、断行规则和字体解析器。 */
 internal fun TextMeasurer.restyle(input: TextLayoutInput, text: AnnotatedString): TextLayoutResult =
-    measure(
+    withTextStyleCache { measure(
         text = text, style = input.style, overflow = input.overflow, softWrap = input.softWrap,
         maxLines = input.maxLines, placeholders = input.placeholders, constraints = input.constraints,
         layoutDirection = input.layoutDirection, density = input.density,
         fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-    )
+    ) }
 
 /** 追加纯色样式不能覆盖已有文字画刷，墨水屏在原跨度上换回纯色。 */
 private fun AnnotatedString.inkText(

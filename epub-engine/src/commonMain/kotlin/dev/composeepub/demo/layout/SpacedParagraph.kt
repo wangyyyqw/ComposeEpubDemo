@@ -195,7 +195,7 @@ internal class SpacedParagraph(
     ): TextLayoutResult {
         checkCancellation()
         val pixels = if (!width.isFinite()) Constraints.Infinity else ceil(width).toInt().coerceAtLeast(1)
-        return measurer.measure(
+        return withTextStyleCache { measurer.measure(
             text = source, style = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left),
             placeholders = slots, overflow = TextOverflow.Visible, softWrap = wrap, maxLines = 1,
             constraints = Constraints(maxWidth = pixels, maxHeight = Constraints.Infinity),
@@ -203,7 +203,7 @@ internal class SpacedParagraph(
             fontFamilyResolver = input.native.fontFamilyResolver,
             // 仅复用短行及断点探针。图片、过长行及多跨度输入仍按原路径独立测量。
             skipCache = slots.isNotEmpty() || source.length > 192 || source.spanStyles.size > 16,
-        ).also { checkCancellation() }
+        ) }.also { checkCancellation() }
     }
 
     private fun slots(start: Int, end: Int) = input.native.placeholders.mapNotNull {
