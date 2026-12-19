@@ -3374,6 +3374,8 @@ public final class dev/composeepub/engine/EpubPageData {
 
 public final class dev/composeepub/engine/EpubPageImage {
 	public static final field $stable I
+	public final fun bitmapDestination (Landroidx/compose/ui/geometry/Rect;)Landroidx/compose/ui/geometry/Rect;
+	public static synthetic fun bitmapDestination$default (Ldev/composeepub/engine/EpubPageImage;Landroidx/compose/ui/geometry/Rect;ILjava/lang/Object;)Landroidx/compose/ui/geometry/Rect;
 	public final fun getAnchorOffset ()I
 	public final fun getBitmap ()Landroidx/compose/ui/graphics/ImageBitmap;
 	public final fun getCfi ()Ljava/lang/String;

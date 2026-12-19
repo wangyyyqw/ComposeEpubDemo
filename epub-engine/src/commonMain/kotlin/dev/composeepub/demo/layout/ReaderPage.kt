@@ -1012,10 +1012,19 @@ private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Re
     return Rect(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat())
 }
 
+/** 预览与整纸绘制共用同一目标矩形，裁剪仍由各自的画布负责。 */
+internal fun ReaderImage.bitmapDestination(bitmap: ImageBitmap, paperBounds: Rect?): Rect {
+    if (paperBounds != null && fullPagePaint != null) return fullPagePaint.destination(bitmap, paperBounds)
+    val fit = imageFit ?: return contentRect
+    return objectFitRect(
+        contentRect, fit.intrinsicSize ?: Size(bitmap.width.toFloat(), bitmap.height.toFloat()),
+        fit.objectFit, fit.objectPosition,
+    )
+}
+
 private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) {
     val bitmap = image.bitmap ?: return
-    val fullPage = image.fullPagePaint ?: return
-    val destination = fullPage.destination(bitmap, bounds)
+    val destination = image.bitmapDestination(bitmap, bounds)
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (drawFilteredImage(bitmap, destination)) return@clipRect
         withTransform({
@@ -1037,12 +1046,8 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip
         return
     }
     if (image.isInline && image.imageFit == null && drawSampledImage(bitmap, rect)) return
-    val fit = image.imageFit
-    val target = if (fit == null) rect else objectFitRect(
-        rect, fit.intrinsicSize ?: Size(bitmap.width.toFloat(), bitmap.height.toFloat()),
-        fit.objectFit, fit.objectPosition,
-    )
-    val clipped = fit != null && (target.left < rect.left - .01f || target.top < rect.top - .01f ||
+    val target = image.bitmapDestination(bitmap, null)
+    val clipped = image.imageFit != null && (target.left < rect.left - .01f || target.top < rect.top - .01f ||
         target.right > rect.right + .01f || target.bottom > rect.bottom + .01f)
     fun tile(quality: FilterQuality) {
         val draw = {

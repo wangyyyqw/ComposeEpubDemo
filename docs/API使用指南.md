@@ -98,6 +98,12 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 在宿主画布上单独绘制图片
+
+当前开发版的 `image.bitmapDestination()` 返回应用 `object-fit` 和 `object-position` 后、裁剪前的位图矩形。单位为正文 CSS 像素，缺图返回 `null`。宿主把整张 `image.bitmap` 缩放到该矩形，按 `image.contentRect` 裁剪。比如宽高比 2 的原图以 `cover` 右对齐填入 40 × 40 的内容框，目标宽 80，左侧 40 会被裁掉。
+
+整页图片默认沿用正文预览布局。需要整纸效果时，将纸面相对正文的边界传给 `image.bitmapDestination(paperBounds)`，并按纸面裁剪。普通图片忽略该参数。目标矩形尚未应用祖先变换、圆角或滤镜，自绘整页可直接复用下方配色入口。
+
 ### 按正式阅读的配色绘制整纸
 
 ```kotlin

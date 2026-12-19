@@ -1,3 +1,4 @@
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.engine.*
@@ -80,6 +81,30 @@ class ImageApiTest {
                 EpubImageDecodePlan.forTarget(IntSize(80, 40), width) { _, _ -> ImageBitmap(1, 1) }
             })
             assertNull(engine.withImages(EpubImageOptions(mismatch)).firstImageSize(file))
+        }
+    }
+
+    @Test
+    fun 自绘图片目标矩形保留裁剪前的偏移并区分缺图和整纸模式() = withFixture(
+        cover = pngBytes(),
+        firstBody = """<p>前<img src="cover.png" style="width:40px;height:40px;object-fit:cover;object-position:right center"/>
+            <img src="missing.png" width="16" height="16"/>后</p>""",
+        secondBody = """<img src="cover.png"/>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val (cover, missing) = book.layout(320, 360).data.images
+                val box = cover.contentRect
+                val paper = Rect(-10f, -20f, 330f, 380f)
+                assertEquals(box.copy(left = box.right - 80f), cover.bitmapDestination())
+                assertEquals(cover.bitmapDestination(), cover.bitmapDestination(paper))
+                assertNull(missing.bitmapDestination())
+                assertTrue(book.turnPage(true))
+                val image = assertNotNull(book.currentPage).data.images.single()
+                assertTrue(image.fullPage)
+                assertEquals(image.contentRect, image.bitmapDestination())
+                assertEquals(Rect(-10f, 95f, 330f, 265f), image.bitmapDestination(paper))
+            }
         }
     }
 

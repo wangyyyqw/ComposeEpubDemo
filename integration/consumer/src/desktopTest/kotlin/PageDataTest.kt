@@ -91,6 +91,10 @@ class PageDataTest {
                 val poster = images[1].contentRect
                 val fill = images.last().contentRect
                 assertEquals(Size(120f, 80f), poster.size)
+                val target = assertNotNull(images[1].bitmapDestination())
+                assertEquals(Size(96f, 80f), target.size)
+                assertEquals(poster.center, target.center)
+                assertEquals(fill, images.last().bitmapDestination())
                 assertEquals(0f, pixels[poster.left.toInt() + 4, poster.center.y.toInt()].alpha)
                 assertEquals(Color.Black, pixels[poster.center.x.toInt(), poster.center.y.toInt()])
                 assertEquals(Color.Black, pixels[fill.left.toInt() + 4, fill.center.y.toInt()])

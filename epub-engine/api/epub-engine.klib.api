@@ -4092,6 +4092,8 @@ final class dev.composeepub.engine/EpubPageImage { // dev.composeepub.engine/Epu
         final fun <get-resourcePath>(): kotlin/String? // dev.composeepub.engine/EpubPageImage.resourcePath.<get-resourcePath>|<get-resourcePath>(){}[0]
     final val sourcePath // dev.composeepub.engine/EpubPageImage.sourcePath|{}sourcePath[0]
         final fun <get-sourcePath>(): kotlin.collections/List<kotlin/Int>? // dev.composeepub.engine/EpubPageImage.sourcePath.<get-sourcePath>|<get-sourcePath>(){}[0]
+
+    final fun bitmapDestination(androidx.compose.ui.geometry/Rect? = ...): androidx.compose.ui.geometry/Rect? // dev.composeepub.engine/EpubPageImage.bitmapDestination|bitmapDestination(androidx.compose.ui.geometry.Rect?){}[0]
 }
 
 final class dev.composeepub.engine/EpubPagePaint { // dev.composeepub.engine/EpubPagePaint|null[0]

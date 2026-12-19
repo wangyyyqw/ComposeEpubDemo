@@ -16,6 +16,7 @@ import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.ReaderRuby
 import dev.composeepub.demo.layout.ReaderTableCell
 import dev.composeepub.demo.layout.ReaderTextSlice
+import dev.composeepub.demo.layout.bitmapDestination
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.position.positionLines
 import dev.composeepub.demo.ui.drawPaperContent
@@ -77,7 +78,7 @@ class EpubTableCell internal constructor(cell: ReaderTableCell) {
 }
 
 /** 位图由引擎持有，缺图时为空。整页出血时最终绘制范围还取决于纸张尺寸。 */
-class EpubPageImage internal constructor(image: ReaderImage) {
+class EpubPageImage internal constructor(private val image: ReaderImage) {
     val anchorOffset: Int = image.anchorOffset
     val sourcePath: List<Int>? = image.domPath?.toList()
     val cfi: String? = image.cfi
@@ -89,6 +90,13 @@ class EpubPageImage internal constructor(image: ReaderImage) {
     val fullPage: Boolean = image.fullPagePaint != null
     val drawMissingPlaceholder: Boolean = image.drawMissingPlaceholder
     val paintOrder: Int = image.paintOrder
+
+    /**
+     * 裁剪前的位图目标矩形，使用正文 CSS 像素，缺图时返回 null。
+     * 普通图按 [contentRect] 裁剪。整页图传 [paperBounds] 时按该纸面适配并裁剪，省略时沿用预览布局。
+     */
+    fun bitmapDestination(paperBounds: Rect? = null): Rect? =
+        bitmap?.let { image.bitmapDestination(it, paperBounds) }
 }
 
 class EpubInlineBox internal constructor(box: ReaderInlineBox) {
