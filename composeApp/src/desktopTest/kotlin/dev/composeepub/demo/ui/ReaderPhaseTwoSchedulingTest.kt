@@ -34,6 +34,20 @@ import kotlin.test.assertTrue
 
 class ReaderPhaseTwoSchedulingTest {
     @Test
+    fun `两侧长章轮流取得排版权并完成末页`() {
+        val long = (1..200).joinToString("") { "<p style='break-after:page'>第${it}页</p>" }
+        withSchedulingReader(progressBookEntries(listOf(long, "<p>中间</p>", long), baseCss()),
+            BookFonts { null }, initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)") { reader, _ ->
+            reader.layout(200, 120)
+            for (index in listOf(0, 2)) {
+                awaitScheduling { reader.pageAt(PageTarget(index, null)) != null }
+                assertEquals("第200页", reader.pageAt(PageTarget(index, null))?.sourceText)
+            }
+            assertEquals(1, reader.currentChapterIndex)
+        }
+    }
+
+    @Test
     fun `整章排版等待字体时同会话搜索仍完成`() {
         val gate = FontGate()
         val fonts = gatedFonts(gate)

@@ -27,9 +27,9 @@ internal class FlexLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
-    private val nestedContent: (StyledElement, FlowBox, Int) -> ReaderPage?,
+    private val nestedContent: suspend (StyledElement, FlowBox, Int) -> ReaderPage?,
 ) {
-    fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    suspend fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
         return when (style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, startOffset)
@@ -67,7 +67,7 @@ internal class FlexLayout(
         }
     }
 
-    private fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    private suspend fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
         val items = measureItems(element, box, startOffset)
         if (items.isEmpty()) return null
@@ -152,7 +152,7 @@ internal class FlexLayout(
         )
     }
 
-    private fun measureColumn(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    private suspend fun measureColumn(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
         val items = measureItems(element, box, startOffset)
         if (items.isEmpty()) return null
@@ -371,14 +371,14 @@ internal class FlexLayout(
         return content.coerceIn(minimum, maximum)
     }
 
-    private fun measureOuterHeight(item: FlexItem, width: Float): Float {
+    private suspend fun measureOuterHeight(item: FlexItem, width: Float): Float {
         val measured = measureItem(item, width).height
         val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
         return resolved + item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
     }
 
     /** 行高与格位共用终宽测量；有嵌套排版时只构流一次，不能反复推进计数器或原文。 */
-    private fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
+    private suspend fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
         item.measured?.let { return it }
         val content = item.content
         if (width > 0 && item.element.needsNestedLayout()) {
@@ -401,7 +401,7 @@ internal class FlexLayout(
         return children.any { it is StyledElement && it.style.display != CssDisplay.None && it.needsNestedLayout() }
     }
 
-    private fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
+    private suspend fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
         val origin = rect.topLeft + Offset(item.inset.left, item.inset.top)
         val lines = measureItem(item, width).lines.map { it.translated(origin) }
         return MeasuredTableCell(

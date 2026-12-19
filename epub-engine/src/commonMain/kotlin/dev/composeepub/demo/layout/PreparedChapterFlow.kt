@@ -278,7 +278,7 @@ internal class PreparedChapterFlow(
         if (policy != ChapterFitPolicy.Pending) pages.setFitPolicy(policy)
     }
 
-    fun block(box: PreparedBox, content: () -> Unit) {
+    suspend fun block(box: PreparedBox, content: suspend () -> Unit) {
         val capture = box.needsCapture || box.node.style.breakAfterAvoid ||
             layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"
         if (capture) captures.add(mutableListOf())

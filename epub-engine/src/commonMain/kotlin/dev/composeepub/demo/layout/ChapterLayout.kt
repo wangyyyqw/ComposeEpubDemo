@@ -113,6 +113,36 @@ internal fun paginateChapterWithImageMetadata(
     resume: ChapterResumeRequest? = null,
     onResumePoints: ((List<ChapterResumePoint>) -> Unit)? = null,
     imageFor: (String) -> ImageBitmap? = { null },
+): List<ReaderPage> = kotlinx.coroutines.runBlocking {
+    // 同步入口不安装让出回调，所有测量在调用线程内完成。
+    paginateChapterCooperatively(chapter, styledRoot, viewportWidth, viewportHeight, textMeasurer,
+        fontFamilyFor, trimTextEdges, checkCancellation, onStablePages, onPreparedFlowUsage, imageMetadataFor,
+        fullscreenVariant, paperBounds, layoutContract, pageBreaks, paragraphCache, paragraphFontKey,
+        resume, onResumePoints, imageFor = imageFor)
+}
+
+internal suspend fun paginateChapterCooperatively(
+    chapter: EpubChapter,
+    styledRoot: StyledElement,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    textMeasurer: TextMeasurer,
+    fontFamilyFor: (List<String>) -> FontFamily?,
+    trimTextEdges: Boolean = true,
+    checkCancellation: () -> Unit,
+    onStablePages: ((List<ReaderPage>, Boolean) -> Unit)?,
+    onPreparedFlowUsage: ((PreparedFlowUsage) -> Unit)? = null,
+    imageMetadataFor: (String) -> EpubImageMetadata?,
+    fullscreenVariant: FullscreenImageVariant?,
+    paperBounds: Rect?,
+    layoutContract: ChapterLayoutContract,
+    pageBreaks: TextPageBreaks?,
+    paragraphCache: ParagraphLayoutCache?,
+    paragraphFontKey: String,
+    resume: ChapterResumeRequest?,
+    onResumePoints: ((List<ChapterResumePoint>) -> Unit)?,
+    checkpoint: (suspend () -> Unit)? = null,
+    imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
@@ -232,7 +262,7 @@ internal fun paginateChapterWithImageMetadata(
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
-            cover = flowRoot.coverSurface(), resumePath = resume?.path,
+            cover = flowRoot.coverSurface(), resumePath = resume?.path, checkpoint = checkpoint,
         )
             .block(flowRoot, rootBox)
         prepared.finish()
@@ -303,6 +333,7 @@ private class ChapterFlow(
     private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
     private val cover: StyledElement? = null,
     private val resumePath: List<Int>? = null,
+    private val checkpoint: (suspend () -> Unit)? = null,
 ) {
     private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
@@ -316,7 +347,7 @@ private class ChapterFlow(
     private var pendingMarker: PendingMarker? = null
     private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement, var consumed: Boolean = false)
 
-    fun block(
+    suspend fun block(
         node: StyledElement,
         parent: FlowBox,
         promoted: Boolean = false,
@@ -334,12 +365,13 @@ private class ChapterFlow(
         if (style.breakBefore) prepared.breakPage()
         placeBlock(node, parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
+        checkpoint?.invoke()
         textDecorationLines = previousDecorations
         pendingMarker = previousMarker
         if (list != null) lists.removeAt(lists.lastIndex)
     }
 
-    private fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
+    private suspend fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
         val bleed = if (node.isImage()) node.imageBleed(containing.imageBleed) else style.bleed
         val parent = if (node.isImage() && (bleed.left || bleed.right)) {
@@ -423,7 +455,7 @@ private class ChapterFlow(
         }
     }
 
-    private fun content(node: StyledElement, box: FlowBox) {
+    private suspend fun content(node: StyledElement, box: FlowBox) {
         val flow = BlockContent(node, box)
         val path = resumePath?.takeIf { it.isNotEmpty() && node.sourcePath == it.dropLast(1) }
         val start = if (path == null) 0 else node.children.indexOfFirst { (it as? StyledElement)?.sourcePath == path }
@@ -432,7 +464,7 @@ private class ChapterFlow(
         flow.flush()
     }
 
-    private fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
+    private suspend fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
         val style = node.style
         val owner = if (style.position == CssPosition.Fixed) null else prepared.positioningOwner()
         val viewport = if (style.position == CssPosition.Fixed) paper else
@@ -452,7 +484,7 @@ private class ChapterFlow(
         return true
     }
 
-    private fun measurePositioned(node: StyledElement, parent: FlowBox): ReaderPage? {
+    private suspend fun measurePositioned(node: StyledElement, parent: FlowBox): ReaderPage? {
         val pages = PageComposer(
             chapter, viewportWidth, GALLERY_FRAME_PAGE_HEIGHT, cfi, false,
             checkCancellation = checkCancellation, initialOffset = prepared.offset,
@@ -470,7 +502,7 @@ private class ChapterFlow(
         }
     }
 
-    private fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
+    private suspend fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
         val cells = node.children.filterNot { child ->
             child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document
         }.filterIsInstance<StyledElement>()
@@ -561,7 +593,7 @@ private class ChapterFlow(
     }
 
     /** 行内路径保持原测量；普通块子树独立构流成单页，复杂子树仍走块流回退。 */
-    private fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
+    private suspend fun prepareTextFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
         if (!parent.allowsTextFloat || !node.supportsBasicTextFloat()) return false
         if (style.columnCount != null || style.columnWidth != null || !node.hasOnlyTextFloatInlines(checkCancellation)) {
@@ -607,7 +639,7 @@ private class ChapterFlow(
         return true
     }
 
-    private fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
+    private suspend fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
         if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
             style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
@@ -634,7 +666,7 @@ private class ChapterFlow(
     }
 
     /** 仅声明 max-width 的聊天气泡按最长正文段收窄，复杂子树继续回退普通块流。 */
-    private fun boundedFloatWidth(node: StyledElement, parent: FlowBox): Float? {
+    private suspend fun boundedFloatWidth(node: StyledElement, parent: FlowBox): Float? {
         var maximum = 0f
         for (child in node.children) {
             checkCancellation()
@@ -655,7 +687,7 @@ private class ChapterFlow(
         margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
             padding.right.resolve(width) + border.horizontal
 
-    private fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
+    private suspend fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
         val page = nestedPages(node, box, prepared.offset, includeRoot = false).singleOrNull() ?: return null
         val extent = page.flowExtent
         if (extent > viewportHeight + .01f || page.galleries.isNotEmpty() || page.tableFlowLines.isNotEmpty()) return null
@@ -666,7 +698,7 @@ private class ChapterFlow(
     }
 
     /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
-    private fun nestedPages(node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean): List<ReaderPage> {
+    private suspend fun nestedPages(node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean): List<ReaderPage> {
         val pages = PageComposer(
             chapter, viewportWidth, viewportHeight, cfi, false,
             checkCancellation = checkCancellation, initialOffset = offset,
@@ -709,7 +741,7 @@ private class ChapterFlow(
             block.standaloneFlowImages(checkCancellation)
         } else emptySet()
 
-        fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
+        suspend fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int = 0) {
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
@@ -778,7 +810,7 @@ private class ChapterFlow(
             return markers.prepare(text, pending.owner.sourcePath, style, box.paintBackground, style.listStyleImage?.let(images::background))
         }
 
-        private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
+        private suspend fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
             if (style.outOfFlowPosition && atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
@@ -860,7 +892,7 @@ private class ChapterFlow(
             scope = previousScope
         }
 
-        private fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
+        private suspend fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
             val style = node.style
             when (node.tag) {
                 "rp" -> Unit
@@ -879,7 +911,7 @@ private class ChapterFlow(
             return true
         }
 
-        private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
+        private suspend fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
             node.children.forEach { child -> visit(child, node, background, inlineDepth + 1) }
         }
 
@@ -895,7 +927,7 @@ private class ChapterFlow(
         }
     }
 
-    private fun measureInlineContent(node: StyledElement, containing: FlowBox,
+    private suspend fun measureInlineContent(node: StyledElement, containing: FlowBox,
         alignment: InlineImageAlignment, outer: InlineContent): InlineBox {
         checkCancellation()
         val offset = outer.sourceOffset
@@ -906,7 +938,7 @@ private class ChapterFlow(
         val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
         val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
         val root = node.copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
-        fun content(width: Float): InlineParagraph {
+        suspend fun content(width: Float): InlineParagraph {
             val flow = BlockContent(root, containing.copy(left = 0f, width = width, trimTextEdges = false,
                 paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor)), offset,
                 outer.hasPrecedingSource, outer.allowsLeadingSourceSpace)

@@ -47,7 +47,7 @@ import dev.composeepub.demo.layout.ParagraphLayoutCache
 import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
-import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
+import dev.composeepub.demo.layout.paginateChapterCooperatively
 import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.layout.TextPageBreaks
 import dev.composeepub.demo.position.ChapterPageIndex
@@ -84,7 +84,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -1730,7 +1729,8 @@ class ReaderSession internal constructor(
             var lastDelivery = TimeSource.Monotonic.markNow()
             var firstSent = false
             var sent = 0
-            paginateChapterWithImageMetadata(
+            var published = false
+            paginateChapterCooperatively(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
                 fontFamilyFor = lease.resolve,
                 checkCancellation = { context.ensureActive() },
@@ -1739,7 +1739,16 @@ class ReaderSession internal constructor(
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
                 resume = resume, onResumePoints = { content.resumePoints = it },
+                checkpoint = {
+                    // 只在已交付稳定页后挂起构流，等待期间归还 IO 线程。
+                    if (published) {
+                        published = false
+                        rendering.checkpoint(owner, priority)
+                        context.ensureActive()
+                    }
+                },
                 onStablePages = { added, complete ->
+                    published = !complete
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
                     val urgent = isUrgentTarget(index)
@@ -1754,10 +1763,6 @@ class ReaderSession internal constructor(
                             firstSent = true
                             lastDelivery = TimeSource.Monotonic.markNow()
                         }
-                    }
-                    if (!complete && rendering.shouldYield(owner, priority)) {
-                        runBlocking { withContext(context) { rendering.checkpoint(owner, priority) } }
-                        context.ensureActive()
                     }
                 },
             ) { path ->

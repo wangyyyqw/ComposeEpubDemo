@@ -72,9 +72,9 @@ internal class MulticolLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
-    private val subPages: (StyledElement, FlowBox, Int) -> List<ReaderPage>,
+    private val subPages: suspend (StyledElement, FlowBox, Int) -> List<ReaderPage>,
 ) {
-    fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredMulticol? {
+    suspend fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredMulticol? {
         val geometry = MulticolGeometry.fromStyle(element.style, box.width) ?: return null
         if (element.style.writingMode != CssWritingMode.HorizontalTb) return null
         if (hasUnsupportedDescendant(element)) return nestedColumns(element, geometry, box, startOffset)
@@ -108,7 +108,7 @@ internal class MulticolLayout(
     }
 
     /** 每一片局部页只出现一次，列平衡探测只读已测量的高度和原文区间。 */
-    private fun nestedColumns(
+    private suspend fun nestedColumns(
         element: StyledElement, geometry: MulticolGeometry, box: FlowBox, startOffset: Int,
     ): MeasuredMulticol? {
         if (element.children.any { it is StyledText && it.text.isNotBlank() }) return null

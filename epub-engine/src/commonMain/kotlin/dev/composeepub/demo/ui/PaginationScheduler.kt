@@ -25,13 +25,6 @@ internal class PaginationScheduler {
         if (waiter != null) awaitGranted(waiter)
     }
 
-    fun shouldYield(owner: Any, priority: () -> Int): Boolean = monitor.withLock {
-        if (active !== owner) false else {
-            val level = priority()
-            waiters.any { it.priority() >= level }
-        }
-    }
-
     suspend fun checkpoint(owner: Any, priority: () -> Int) {
         var waiter: Waiter? = null
         monitor.withLock {
