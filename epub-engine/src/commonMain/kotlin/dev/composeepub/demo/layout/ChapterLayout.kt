@@ -611,9 +611,9 @@ private class ChapterFlow(
                     pages = pages,
                     pageTops = pageTops,
                     usedHeight = usedHeight,
-                    imageResourcePath = cell.firstEmptyBackgroundImageUrl(checkCancellation)
-                        ?.let(images::resourcePath)
-                        ?: pages.asSequence().flatMap { it.images.asSequence() }.mapNotNull { it.resourcePath }.firstOrNull(),
+                    imageResourcePath = pages.firstNotNullOfOrNull { page ->
+                        page.images.firstNotNullOfOrNull { it.resourcePath }
+                    } ?: cell.firstEmptyBackgroundImageUrl(checkCancellation)?.let(images::resourcePath),
                 )
             } finally {
                 framePrepared.clear()

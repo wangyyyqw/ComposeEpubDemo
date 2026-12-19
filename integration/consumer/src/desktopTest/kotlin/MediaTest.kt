@@ -106,4 +106,27 @@ class MediaTest {
             }
         }
     }
+
+    @Test
+    fun 图集帧预览优先使用正文图并保留纯背景帧() = withFixture(
+        cover = png, resources = mapOf("frame.png" to png),
+        firstBody = """<div class="custom duokan-image-gallery extra">
+            <div class="duokan-image-gallery-cell extra" style="background-image:url(frame.png)">
+                <img src="cover.png" style="display:block"/>
+            </div>
+            <div class="extra duokan-image-gallery-cell" style="height:24px;background-image:url(frame.png)"></div>
+            </div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val gallery = page.data.galleries.single()
+                val hit = assertIs<EpubMedia.Image>(page.mediaAt(gallery.rect.topLeft + Offset(8f, 8f)))
+                assertEquals("cover.png", hit.resourcePath)
+                assertEquals(listOf(hit.resourcePath, "frame.png"), gallery.frames.map { it.imageResourcePath })
+                val preview = page.data.withGalleryFrame(0, 1).galleries.single()
+                assertEquals("frame.png", preview.frames[preview.selectedFrameIndex].imageResourcePath)
+            }
+        }
+    }
 }

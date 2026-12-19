@@ -18,6 +18,7 @@ class EpubGallery internal constructor(gallery: ReaderGallery) {
 /** 帧按原文顺序排列，空帧已略过。主图路径为空时仍可展示文字帧。 */
 class EpubGalleryFrame internal constructor(frame: ReaderGalleryFrame) {
     val sourcePath: List<Int> = frame.sourcePath.toList()
+    /** 优先返回帧内第一张有资源路径的正文图，缺省时回退到无文字元素的背景图。 */
     val imageResourcePath: String? = frame.imageResourcePath
     val sourceText: String by lazy { frame.pages.joinToString("") { it.sourceText } }
 }

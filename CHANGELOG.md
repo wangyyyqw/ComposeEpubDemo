@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复多看图集同时含正文图和装饰背景时，宿主通过 `EpubGalleryFrame.imageResourcePath` 取得背景图的问题。纯背景帧仍可预览。
+
 - 修复 `background-clip: text` 丢失半透明文字下方底色或渐变的问题。支持 `-webkit-text-fill-color` 叠色，子元素改色时保留原始字形背景。
 
 - 修复非正方形背景、标准及多看横排渐变字的对角方向。历史类型 `CssLinearGradient` 保留构造、复制和解构调用。该类型改为普通类，依赖 Kotlin 数据类反射或主构造器的宿主需迁移。
