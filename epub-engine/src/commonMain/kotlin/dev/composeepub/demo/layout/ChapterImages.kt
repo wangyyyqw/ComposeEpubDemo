@@ -3,8 +3,6 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
-import dev.composeepub.demo.css.CssLength
-import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.objectFit
@@ -47,10 +45,8 @@ internal class ChapterImages(
             ?: (if (node.tag == "object") node.attributes["data"] else null)
         val path = resourcePath?.trim() ?: href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
         val bitmap = path?.let(::load)
-        val style = node.style.copy(
-            width = node.style.width ?: attributeLength(node.attributes["width"]),
-            height = node.style.height ?: attributeLength(node.attributes["height"]),
-        )
+        // HTML 尺寸已作为表现提示参与级联，不能在作者指定 auto 后重新读取属性。
+        val style = node.style
         val horizontalInset = style.padding.left.resolve(containingBox.width) +
             style.padding.right.resolve(containingBox.width) + style.border.horizontal
         val margins = style.margin.left.resolve(containingBox.width) + style.margin.right.resolve(containingBox.width)
@@ -144,11 +140,4 @@ internal class ChapterImages(
         val scale = minOf(1f, maxWidth / width, maxHeight / height)
         return Size(width * scale, height * scale)
     }
-}
-
-private fun attributeLength(value: String?): CssLength? {
-    val text = value?.trim() ?: return null
-    val unit = if (text.endsWith('%')) CssLengthUnit.Percent else CssLengthUnit.Px
-    return text.removeSuffix("%").removeSuffix("px").toFloatOrNull()
-        ?.takeIf { it.isFinite() && it >= 0f }?.let { CssLength(it, unit) }
 }

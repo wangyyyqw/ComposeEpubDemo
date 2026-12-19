@@ -640,7 +640,7 @@ private fun CssElementContext.mediaPoster(): String? = when (tag) {
     else -> null
 }?.cssTrim()?.takeIf { it.isNotEmpty() }
 
-private val SIZE_ATTRIBUTES = setOf("img", "svg", "video", "canvas", "object", "embed", "iframe", "input", "table", "td", "th")
+private val SIZE_ATTRIBUTES = setOf("img", "image", "svg", "video", "canvas", "object", "embed", "iframe", "input", "table", "td", "th")
 private val ALIGN_ATTRIBUTES = setOf("p", "div", "table", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6")
 
 private fun presentationalHints(context: CssElementContext): List<CssDeclaration> = buildList {

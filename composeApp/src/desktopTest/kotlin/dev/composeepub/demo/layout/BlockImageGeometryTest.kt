@@ -87,6 +87,15 @@ class BlockImageGeometryTest {
     }
 
     @Test
+    fun `作者自动尺寸覆盖图片属性并按固有比例补边`() {
+        for ((css, edge) in listOf("width:80px;height:auto" to 80f, "height:35px;width:auto" to 35f)) {
+            render("<p>前<img src='known.png' width='150' height='110' style='$css'/>后</p>") { _, pages, _ ->
+                assertEquals(Size(edge, edge), pages.single().images.single().contentRect.size, css)
+            }
+        }
+    }
+
+    @Test
     fun `缺图及有固有尺寸图片均按正式aspectRatio补齐缺边而显式双边保持`() {
         val cases = listOf(
             "style='width:80px;aspect-ratio:2'" to Size(80f, 40f),

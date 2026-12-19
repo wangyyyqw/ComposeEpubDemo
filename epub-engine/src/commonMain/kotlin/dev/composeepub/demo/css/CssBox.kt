@@ -89,12 +89,11 @@ fun CssStyle.resolveBoxWidth(containingWidth: Float, availableWidth: Float = con
 /** 百分比内边距基于包含块宽；未确定的包含块高度沿用原引擎的宽度基准。 */
 fun CssStyle.resolveBoxHeight(containingWidth: Float, measuredHeight: Float, containingHeight: Float? = null): Float {
     val inset = padding.top.resolve(containingWidth) + padding.bottom.resolve(containingWidth) + border.vertical
-    return CssBoxAxis(containingHeight ?: containingWidth, inset, boxSizing, containingWidth).resolve(height, measuredHeight, minHeight, maxHeight)
+    return CssBoxAxis(containingHeight ?: containingWidth, inset, boxSizing).resolve(height, measuredHeight, minHeight, maxHeight)
 }
 
 private class CssBoxAxis(
     private val reference: Float, private val inset: Float, private val sizing: CssBoxSizing,
-    private val calcReference: Float = reference,
 ) {
     fun resolve(declared: CssLength?, auto: Float, minimum: CssLength?, maximum: CssLength?): Float {
         var result = declared?.let(::bound) ?: auto.coerceAtLeast(0f)
@@ -103,7 +102,7 @@ private class CssBoxAxis(
         return result
     }
 
-    private fun bound(length: CssLength): Float? = length.resolveOrNull(if (length.calculation == null) reference else calcReference)?.let { value ->
+    private fun bound(length: CssLength): Float? = length.resolveOrNull(reference)?.let { value ->
         (value - if (sizing == CssBoxSizing.BorderBox) inset else 0f).coerceAtLeast(0f)
     }
 }
