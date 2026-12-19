@@ -29,11 +29,12 @@ class ReaderPagePaint internal constructor(
     internal val paperBounds: Rect? = null,
     internal val bleedBounds: Rect? = null,
     internal val decorations: ReaderDecorationOverrides? = null,
+    internal val shadows: Map<TextLayoutResult, ReaderTextShadowPaint> = emptyMap(),
 ) {
-    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds, decorations)
+    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds, decorations, shadows)
 
     internal fun withDecorations(overrides: ReaderDecorationOverrides) =
-        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides)
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows)
 
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
@@ -83,6 +84,7 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     val normalColors = mutableMapOf<String, SpanStyle?>()
     val authorColors = mutableMapOf<String, SpanStyle?>()
     val underlines = mutableMapOf<TextLayoutResult, List<ReaderUnderline>>()
+    var shadows: MutableMap<TextLayoutResult, ReaderTextShadowPaint>? = null
     page.visitLayouts { original, preserveExplicit, isSlice ->
         layouts.getOrPut(original) {
             val input = original.layoutInput
@@ -94,18 +96,23 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
                     for (stroke in strokes) addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, stroke.end)
                 }.toAnnotatedString()
             }
-            if (text == input.text) return@getOrPut original
-            // 由新的 MultiParagraph 应用颜色和装饰。
-            val key = ReaderTextMeasurerKey(input.fontFamilyResolver, input.density, input.layoutDirection)
-            val measurer = measurers.getOrPut(key) {
-                TextMeasurer(key.fontFamilyResolver, key.density, key.layoutDirection, cacheSize = 0)
+            val result = if (text == input.text) original else {
+                val key = ReaderTextMeasurerKey(input.fontFamilyResolver, input.density, input.layoutDirection)
+                val measurer = measurers.getOrPut(key) {
+                    TextMeasurer(key.fontFamilyResolver, key.density, key.layoutDirection, cacheSize = 0)
+                }
+                measurer.restyle(input, text)
             }
-            measurer.restyle(input, text)
+            if (isSlice) result.textShadowPaint(strokes)?.let { shadow ->
+                val entries = shadows ?: mutableMapOf<TextLayoutResult, ReaderTextShadowPaint>().also { shadows = it }
+                entries[original] = shadow
+            }
+            result
         }
     }
     val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false ||
         page.authorPageBackground != null || page.authorPageBackgroundImage != null || page.authorPageGradient != null || page.hasBleed
-    return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds)
+    return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds, shadows = shadows.orEmpty())
 }
 
 /** 仅替换文字样式，沿用排版时的宽度、断行规则和字体解析器。 */

@@ -87,3 +87,6 @@ private fun TextLayoutResult.underlineShift(relativeSize: Boolean): Float {
 private val textStyleMonitor = Any()
 
 internal actual inline fun <T> withTextStyleCache(block: () -> T): T = synchronized(textStyleMonitor, block)
+
+// Skia 段落接收设备像素的标准差，CSS 模糊半径是标准差的两倍。
+internal actual fun textShadowBlur(radius: Float, density: Float): Float = radius * density * .5f

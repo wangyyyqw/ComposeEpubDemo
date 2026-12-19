@@ -25,3 +25,6 @@ internal actual fun DrawScope.drawReaderSolidRect(rect: Rect, color: Color, blen
 internal actual fun DrawScope.drawReaderSolidLine(start: Offset, end: Offset, color: Color, width: Float): Boolean = false
 
 internal actual inline fun <T> withTextStyleCache(block: () -> T): T = block()
+
+// Skia 段落接收设备像素的标准差，CSS 模糊半径是标准差的两倍。
+internal actual fun textShadowBlur(radius: Float, density: Float): Float = radius * density * .5f

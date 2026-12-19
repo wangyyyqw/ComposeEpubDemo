@@ -827,8 +827,10 @@ private fun DrawScope.drawReaderTextSlice(
     val clipped = step.clip != ReaderPaintStep.TextClip.None
     fun drawSlice() {
         val blend = if (step.opaqueBase) BlendMode.SrcAtop else inkBlend
-        drawReaderTextShadowLayers(layout, origin, blend)
-        withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
+        val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
+        if (shadows == null) {
+            withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
+        } else shadows.draw(this, origin, blend)
         paint?.underlines?.get(slice.layout)?.forEach {
             val rect = it.rect.translate(origin)
             if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {

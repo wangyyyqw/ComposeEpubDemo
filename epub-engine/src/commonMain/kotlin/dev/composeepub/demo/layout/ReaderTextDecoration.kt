@@ -15,6 +15,8 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.textShadows
+import kotlin.math.ceil
 
 internal fun CssStyle.withTextDecoration(owner: CssStyle, lines: Set<CssTextDecorationLine>): CssStyle {
     val position = backgroundPosition
@@ -35,7 +37,7 @@ internal fun AnnotatedString.Builder.addCssDecoration(range: AnnotatedString.Ran
     val css = range.item.spacingCss ?: return
     if (range.item.isImage || css.visibility != CssVisibility.Visible || css.textDecorationLines.isEmpty()) return
     val thickness = css.backgroundPosition.area.decorationThickness
-    if (thickness == null && css.textDecorationStyle == CssTextDecorationStyle.Solid && css.textDecorationColor == null &&
+    if (thickness == null && css.textShadows.isEmpty() && css.textDecorationStyle == CssTextDecorationStyle.Solid && css.textDecorationColor == null &&
         CssTextDecorationLine.Overline !in css.textDecorationLines) return
     for (line in css.textDecorationLines) {
         val value = "$line|${css.textDecorationStyle}|${css.textDecorationColor}|${css.fontSize}|$thickness"
@@ -48,7 +50,7 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<Reader
         if (range.start >= range.end) continue
         val (line, type, ink, size, thickness) = range.item.split('|')
         val font = size.toFloat()
-        val width = thickness.toFloatOrNull()?.coerceAtLeast(1f) ?: maxOf(1f, font / 14f)
+        val width = thickness.toFloatOrNull()?.coerceAtLeast(1f) ?: maxOf(1f, font / 10f)
         val color = ink.toUIntOrNull()?.let { Color(it.toInt()) } ?: text.spanStyles.lastOrNull {
             it.start <= range.start && it.end > range.start && it.item.color != Color.Unspecified
         }?.item?.color ?: Color.Black
@@ -59,7 +61,7 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<Reader
             if (start >= end) continue
             val bounds = getPathForRange(start, end).getBounds()
             val top = getLineBaseline(index) + when (CssTextDecorationLine.valueOf(line)) {
-                CssTextDecorationLine.Underline -> width
+                CssTextDecorationLine.Underline -> ceil(width / 2f)
                 CssTextDecorationLine.LineThrough -> -font * .35f
                 CssTextDecorationLine.Overline -> -font * .85f
             }

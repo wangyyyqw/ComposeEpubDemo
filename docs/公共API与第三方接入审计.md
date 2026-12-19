@@ -458,3 +458,20 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 - 停止其他构建和模拟器后，保持原时限，解包产物 30 次全部完成。用时中位数 1.23 秒，范围 1.19 至 1.33 秒，包含 JVM 启动。所有完成的对照与原 36 页的行数据、CFI 及像素摘要一致。未验证多窗口吞吐和宿主绕过引擎直接绘字的安全性。
 - `checkPublicApi` 通过，六份公开签名以及两个推荐包的 JVM 公开描述符未变。主仓桌面通过 2,451 项，缺少冻结样书跳过 4 项。仅引擎和含组件的独立宿主分别通过 83、91 项。上一版已编译的 90 项直接加载新包通过。两套示例通过四目标编译，两份 AAR 未检出已知不兼容集合调用。Android API 34、iOS 27 模拟器通过开书、翻页、恢复、宿主画布及七组选择器背景色验证。
 - 仓外验证包 SHA-256 为 `9fb3b4f0f89b388611308332ecfcd1d7c67951b1d9ae2f69ef27e8ef63d83dc2`。未发布，原 `0.1.0` 分发包校验通过。
+
+### 文字阴影和装饰线
+
+`d35f84d` 在第一层之后填充选区路径，连空格和字孔都涂上了阴影。[新绘制路径](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextShadowLayers.kt)把同一段内相同层次的文字放在一起塑形，隐藏字形前景，按从后到前的顺序叠加阴影及相应的装饰线。隐藏文字不投影，透明前景仍可投影。标准与多看别名共用[字形与波浪线回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt)。参见 [CSS 文字阴影](https://www.w3.org/TR/css-text-decor-3/#text-shadow-property)、Chromium 的[自动线宽](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/style/text_decoration_thickness.cc)和[下划线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/text_decoration_offset.cc)。Android 依据 [Paint](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/jni/Paint.cpp#L1025-L1038) 和[模糊半径换算](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/utils/Blur.cpp)逆向换算参数，小半径受平台最小值限制。
+
+桌面和 Chrome 159 使用 Menlo、36 像素字号和 64 像素行高。因引擎首行裁边，按正文首个字形对齐，1、2、3 倍密度分别相差 11、23、34 个设备像素。逐像素比较横向偏移 120 和 240 CSS 像素的阴影区域。15 组含字孔、空格、粗体、透明和隐藏文字、局部取消、模糊、半透明、多层覆盖及背景的样本，共 3,225,600 个像素。与浏览器不同的像素由 373,578 个降到 1,491 个，剩余通道偏差至多 1。第 16 组带下划线，线宽及边缘仍有 1,062 个像素不同。对照只覆盖这些横排阴影区域，未证明整页基线或全部浏览器样式相同。
+
+桌面 JVM 17 独立宿主在 240 × 340 画布上绘制 12 段混合字重的文字。每组预热 12 次、测量 33 次，新旧交替各运行三个进程，表中取各进程中位数的中位数。分配由调用线程统计，不含原生字形和 GPU 内存。
+
+| 样式 | 准备配色并首次绘制，毫秒 | 复用配色重绘，毫秒 | 首次分配字节 | 重绘分配字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 普通 | 0.943 → 0.947 | 0.088 → 0.083 | 231,352 → 246,088 | 1,696 → 736 |
+| 单层 | 0.624 → 0.665 | 0.133 → 0.131 | 224,840 → 224,280 | 1,696 → 736 |
+| 双层 | 0.752 → 1.282 | 0.319 → 0.194 | 279,848 → 574,624 | 58,720 → 1,888 |
+| 三层模糊 | 16.814 → 1.936 | 16.351 → 0.335 | 332,840 → 1,099,648 | 115,360 → 2,272 |
+
+多层阴影增加首次塑形分配。仅在页面配色对象里保留最近一次绘制密度的结果，重复绘制应复用 `preparePaint` 返回的对象。未准备配色的直接绘制不会缓存这些附加层。公开签名一致，主仓桌面通过 2,453 项，缺少冻结样书跳过 4 项。

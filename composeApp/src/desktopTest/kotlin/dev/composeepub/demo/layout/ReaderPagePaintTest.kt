@@ -471,6 +471,42 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 多看和标准多层阴影只覆盖可见字形并保留字孔与空格() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        val body = paragraph(span("visibility:hidden", "X"), span("color:transparent", "O O"), span("text-shadow:none", "Y"))
+        for (name in listOf("text-shadow", "duokan-text-shadow", "-duokan-text-shadow")) {
+            val page = pages(chapter("p { $name: 80px 0 red, 160px 0 blue }", body)).single()
+            val prepared = prepareReaderPagePaint(page, palette)
+            val image = paint(page, prepared)
+            val repeated = paint(page, prepared)
+            assertTrue(pixels(image, Color.Red) > 0)
+            for (y in 0 until 32) for (x in 0 until 80) {
+                val first = image.getRGB(x + 80, y)
+                val second = image.getRGB(x + 160, y)
+                assertEquals(first and 0xff, (second shr 16) and 0xff, "$name ($x,$y)")
+                assertEquals(second, repeated.getRGB(x + 160, y))
+            }
+        }
+    }
+
+    @Test
+    fun 阴影按声明顺序覆盖并包含多看波浪线() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        val text = paragraph(EpubText("OO"))
+        val style = "text-shadow: 80px 0 red, 160px 0 blue, 160px 0 lime"
+        fun render(decoration: String): BufferedImage {
+            val page = pages(chapter("p { $style; $decoration }", text)).single()
+            return paint(page, prepareReaderPagePaint(page, palette))
+        }
+        val plain = render("")
+        val marked = render("text-decoration:duokan-wavyline;duokan-text-decoration-width:2px")
+        assertTrue(pixels(plain, Color.Blue) > 0)
+        assertEquals(0, pixels(plain, Color.Green))
+        assertTrue(pixels(marked, Color.Blue) > pixels(plain, Color.Blue))
+        assertTrue(pixels(marked, Color.Red) > pixels(plain, Color.Red))
+    }
+
+    @Test
     fun `横排波浪下划线按作者颜色跨行绘制且保留原文坐标`() {
         val content = paragraph(span("font-weight:bold", "abcdefghij".repeat(5)))
         val base = pages(chapter("", content)).single()
