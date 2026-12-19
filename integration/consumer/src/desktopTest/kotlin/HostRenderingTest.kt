@@ -17,6 +17,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -49,6 +51,164 @@ class HostRenderingTest {
         assertEquals(Color.Black, pixels[200, 0])
         assertEquals(Color.Red, pixels[point.x.toInt(), point.y.toInt()])
         assertEquals(Color.Blue, pixels[destination.x.toInt(), destination.y.toInt()])
+    }
+
+    @Test
+    fun 白纸行内图可接管和回退且不影响原页或命中() = withFixture(
+        cover = pngBytes(), firstBody = """<p style="margin:0">前<img src="cover.png" width="24" height="16"/>后</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val view = book.layout(160, 140)
+                val box = view.data.images.single().contentRect
+                val point = box.center * 2f + inset
+                val cfi = assertNotNull(view.cfiAt(box.center))
+                val paint = view.data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val calls = mutableListOf<EpubPageImage>()
+                val custom = paint.withImageRenderer { image, bounds ->
+                    calls += image
+                    assertTrue(image.inline)
+                    assertEquals(box, bounds)
+                    assertEquals("cover.png", image.resourcePath)
+                    drawRect(Color.Red)
+                    true
+                }
+                val fallback = custom.withImageRenderer { _, _ -> false }
+                repeat(2) {
+                    val pixels = frame { custom.draw(this, inset) }
+                    assertEquals(Color.Red, pixels[point.x.toInt(), point.y.toInt()])
+                    assertEquals(Color.White, pixels[point.x.toInt(), (box.bottom * 2 + inset.y + 6).toInt()])
+                }
+                for (original in listOf(paint, fallback)) {
+                    val pixels = frame { original.draw(this, inset) }
+                    assertEquals(Color.Black, pixels[point.x.toInt(), point.y.toInt()])
+                }
+                assertEquals(2, calls.size)
+                assertSame(calls.first(), calls.last())
+                assertEquals(cfi, view.cfiAt(box.center))
+            }
+        }
+    }
+
+    @Test
+    fun 缺图回调按变换和透明度合成且与装饰回调可叠加() = withFixture(
+        firstBody = """<div style="transform:translateX(30px);opacity:.5;background:lime;width:80px;height:50px">
+            <img src="missing.png" style="display:block;width:40px;height:32px"/></div><p>后文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(160, 140).data
+                val image = data.images.single()
+                val base = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val calls = mutableListOf<String>()
+                val custom = base.withImageRenderer { item, bounds ->
+                    assertNull(item.bitmap)
+                    assertEquals(image.contentRect, bounds)
+                    calls.add("图")
+                    drawRect(Color.Blue)
+                    true
+                }.withDecorations(background = { box ->
+                    calls.add("底")
+                    drawRect(Color.Red, box.rect.topLeft, box.rect.size)
+                    true
+                })
+                val pixels = frame { custom.draw(this, inset) }
+                assertEquals(listOf("底", "图"), calls)
+                val point = (image.contentRect.center + Offset(30f, 0f)) * 2f + inset
+                val color = pixels[point.x.toInt(), point.y.toInt()]
+                assertEquals(1f, color.blue, .01f)
+                assertEquals(.5f, color.red, .01f)
+                val outside = pixels[point.x.toInt() + 60, point.y.toInt()]
+                assertEquals(1f, outside.red, .01f)
+                assertEquals(.5f, outside.blue, .01f)
+            }
+        }
+    }
+
+    @Test
+    fun 滚动切片中的投影与图片本体都使用宿主绘制() = withFixture(
+        cover = pngBytes(),
+        firstBody = """<div style="filter:drop-shadow(48px 0px 0px red)">
+            <img src="cover.png" style="display:block;width:32px;height:24px"/></div><p>后文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                book.scrolling.enabled = true
+                book.layout(160, 140)
+                val data = book.scrolling.slices.first().data
+                val box = data.images.single().contentRect
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val custom = paint.withImageRenderer { _, bounds ->
+                    drawRect(Color.Blue, bounds.topLeft, Size(bounds.width / 2f, bounds.height))
+                    true
+                }
+                val pixels = frame { custom.draw(this, inset) }
+                val left = (box.left * 2 + inset.x).toInt()
+                val y = (box.center.y * 2 + inset.y).toInt()
+                assertEquals(Color.Blue, pixels[left + 16, y])
+                assertEquals(Color.White, pixels[left + 48, y])
+                assertEquals(Color.Red, pixels[left + 112, y])
+                assertEquals(Color.White, pixels[left + 144, y])
+            }
+        }
+    }
+
+    @Test
+    fun 翻页回弹期间整页图按纸面提供目标矩形() = withFixture(
+        cover = pngBytes(), firstBody = "<p>书首</p>", secondBody = """<img src="cover.png"/>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val paper = Rect(-8f, -10f, 168f, 150f)
+                book.layoutPaper(160, 140, paper, devicePixelRatio = 2f)
+                val before = book.currentCfi
+                var calls = 0
+                assertFalse(book.turnPageWithPreview(true) { target ->
+                    val base = target.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val custom = base.withImageRenderer { image, bounds ->
+                        calls++
+                        assertTrue(image.fullPage)
+                        assertEquals(paper, bounds)
+                        assertEquals(Rect(-8f, 26f, 168f, 114f), image.bitmapDestination(bounds))
+                        drawRect(Color.Blue, bounds.topLeft, bounds.size)
+                        true
+                    }
+                    val pixels = frame { custom.draw(this, inset) }
+                    assertEquals(Color.Blue, pixels[0, 0])
+                    assertEquals(Color.Blue, pixels[351, 319])
+                    false
+                })
+                assertEquals(1, calls)
+                assertEquals(before, book.currentCfi)
+            }
+        }
+    }
+
+    @Test
+    fun 多看图集图片回调只收到当前帧() = withFixture(
+        cover = pngBytes(), resources = mapOf("next.png" to pngBytes()),
+        firstBody = """<div class="duokan-image-gallery">
+            <div class="duokan-image-gallery-cell"><p>甲<img src="cover.png" width="24" height="12"/></p></div>
+            <div class="duokan-image-gallery-cell"><p>乙<img src="next.png" width="24" height="12"/></p></div>
+            </div><p>后文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(160, 140).data
+                val paths = mutableListOf<String>()
+                for (page in listOf(data, data.withGalleryFrame(0, 1), data)) {
+                    val base = page.preparePaint(EpubPalette(Color.Black, Color.White))
+                    val custom = base.withDecorations().withImageRenderer { image, _ ->
+                        paths += assertNotNull(image.resourcePath)
+                        drawRect(Color.Green)
+                        true
+                    }
+                    val pixels = frame { custom.draw(this, inset) }
+                    assertTrue((0 until 320).any { y -> (0 until 352).any { x -> pixels[x, y] == Color.Green } })
+                }
+                assertEquals(listOf("cover.png", "next.png", "cover.png"), paths)
+            }
+        }
     }
 
     @Test

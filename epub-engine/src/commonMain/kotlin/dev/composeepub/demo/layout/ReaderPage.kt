@@ -497,10 +497,10 @@ fun DrawScope.drawReaderPage(
     for (image in page.images) {
         if (image.fullPagePaint == null) continue
         if (fullPageBounds != null) {
-            drawReaderFullPageImage(image, fullPageBounds)
+            drawReaderFullPageImage(image, fullPageBounds, paint)
         } else {
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
-                drawReaderImage(image, preview = paint == null)
+                drawReaderImage(image, paint)
             }
         }
     }
@@ -716,7 +716,7 @@ private fun DrawScope.drawReaderGroupContent(
     val plan = page.paintPlan
     val clip = group?.takeIf { it.clipOverflow }?.descendantClip
     // 白纸行内图先于字形采样，仅在没有装饰和合成组时启用。
-    if (imagesFirst) for (image in page.images) drawReaderImage(image, preview = false)
+    if (imagesFirst) for (image in page.images) drawReaderImage(image, paint)
     for (step in plan.stepsFor(group?.id)) {
         if (imagesFirst && step is ReaderPaintStep.Image) continue
         val edges = when (step) {
@@ -768,7 +768,7 @@ private fun DrawScope.drawReaderStep(
                 page.authorPageBackground != null || page.authorPageGradient != null || page.authorPageBackgroundImage != null)
         }
         is ReaderPaintStep.Ruby -> drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin)
-        is ReaderPaintStep.Image -> drawReaderImage(step.image, paint == null, page.blockImageClips[step.order])
+        is ReaderPaintStep.Image -> drawReaderImage(step.image, paint, page.blockImageClips[step.order])
         is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
         is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step, paint)
     }
@@ -1065,10 +1065,11 @@ internal fun ReaderImage.bitmapDestination(bitmap: ImageBitmap, paperBounds: Rec
     )
 }
 
-private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) {
-    val bitmap = image.bitmap ?: return
-    val destination = image.bitmapDestination(bitmap, bounds)
+private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, paint: ReaderPagePaint?) {
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        if (paint?.decorations?.image?.invoke(this, image, bounds) == true) return@clipRect
+        val bitmap = image.bitmap ?: return@clipRect
+        val destination = image.bitmapDestination(bitmap, bounds)
         if (drawFilteredImage(bitmap, destination)) return@clipRect
         withTransform({
             translate(destination.left, destination.top)
@@ -1080,8 +1081,15 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect) 
 /** 平台未接管时沿用原有缩放、裁剪和过滤。 */
 internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
 
-private fun DrawScope.drawReaderImage(image: ReaderImage, preview: Boolean, clip: ReaderBlockImageClip? = null) {
+private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip? = null) {
     val rect = image.contentRect
+    val renderer = paint?.decorations?.image
+    if (renderer != null) {
+        var handled = false
+        clipRect(rect.left, rect.top, rect.right, rect.bottom) { handled = renderer(image, rect) }
+        if (handled) return
+    }
+    val preview = paint == null
     val bitmap = image.bitmap
     if (bitmap == null) {
         // 正式纸面仅保留排版位置，缺失的位图不遮挡纸色和作者背景。

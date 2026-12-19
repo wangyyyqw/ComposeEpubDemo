@@ -130,7 +130,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 `background`、`border` 和 `outline` 回调分别处理盒子背景、边框和轮廓。返回 `true` 表示接管当前步骤，什么也不画即可隐藏它。返回 `false` 会继续默认绘制。背景步骤包含盒子自身的圆角、背景层和阴影，直接画矩形会一并替换这些效果。回调收到的是已考虑纸面出血的局部坐标，使用当前 `DrawScope` 即可。请勿保留画布引用。整纸底色与根背景不进入回调。
 
-每次调用 `withDecorations` 都会替换整组回调，原绘制对象、排版、命中和阅读进度保持不变。图集仅绘制当前帧。
+每次调用 `withDecorations` 都会替换以上三个装饰回调，保留 `withImageRenderer` 设置的图片回调。两个方法均返回新对象，原绘制对象、排版、命中和阅读进度保持不变。图集仅绘制当前帧。
 
 ### 书内颜色与宿主画布
 
@@ -202,6 +202,28 @@ suspend fun mediaBytes(book: EpubReadingSession, page: EpubPageView, point: Offs
 宿主保留返回的视图，用它绘制、准备配色、计算高亮、命中和打开链接。下标从零开始，越界抛出 `IllegalArgumentException`。切帧不重排、不写入阅读进度。翻页预览可用 `EpubPageData.withGalleryFrame`。图集的 `rect` 和底部指示器高度 `indicatorHeight` 使用正文局部 CSS 像素。切片使用相对切片的坐标。重排或导航后重新取视图，旧视图失效后 `mediaAt` 返回空值。
 
 `Image` 包含交互图标题和副标题。`Playback` 提供是否为视频、标题、控制栏提示、封面、音频活动图片及候选资源。示例读取首个来源，实际播放前由宿主按解码能力选择并检查内容。资源键只用于书内读取，不能当成本地文件名。读取上限必须为正，实际取调用方限额与 32 MiB 的较小值。缺失、超限或不可读返回空值。接口一次读取完整条目，未提供大视频流式播放。
+
+### 在原图层替换图片
+
+下例只给允许显示占位的缺图绘制浅色块。其他图片继续由引擎绘制。
+
+```kotlin
+import dev.composeepub.engine.EpubPageData
+import dev.composeepub.engine.EpubPalette
+
+private fun EpubPageData.prepareFrame(palette: EpubPalette) =
+    preparePaint(palette).withImageRenderer { image, bounds ->
+        val replace = image.bitmap == null && image.drawMissingPlaceholder
+        if (replace) drawRect(palette.text.copy(alpha = .16f), bounds.topLeft, bounds.size)
+        replace
+    }
+```
+
+回调在原叠放位置执行，沿用祖先变换和裁剪。画布已裁到 `bounds`，单位为当前图层的 CSS 像素。普通图片取 `image.contentRect`，整页图取纸面边界，左上角可能是负值。需要按原比例和对齐方式绘制位图时，用 `image.bitmapDestination(bounds)` 取得裁剪前的目标。
+
+返回 `true` 跳过默认绘制，什么也不画即可隐藏图片。返回 `false` 继续默认绘制，已画的内容仍然保留。再次调用 `withImageRenderer` 只替换图片回调。该入口覆盖正文、整页图和图集当前帧中的图片，不处理 CSS 背景图或列表标记图，也不改变资源加载及点击命中。
+
+投影和本体会分别绘制，同一帧内可能多次调用同一张图的回调。请在回调外准备资源，回调内只绘制，不更新阅读状态或保存画布引用。
 
 ### 在宿主画布上单独绘制图片
 

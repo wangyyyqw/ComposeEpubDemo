@@ -96,7 +96,24 @@ class EpubPagePaint internal constructor(
             background?.let { draw -> { draw(EpubBackground(it)) } },
             border?.let { draw -> { draw(EpubBorder(it)) } },
             outline?.let { draw -> { draw(EpubBackground(it)) } },
+            paint.decorations?.image,
         )
+        return EpubPagePaint(page, palette, paint.withDecorations(overrides))
+    }
+
+    /**
+     * 在原叠放位置接管正文图片、当前图集帧的图片和整页图，保留配色与装饰回调。
+     * 画布已按图片内容框或整页纸面裁剪。[renderer] 的 bounds 为此范围，使用当前局部 CSS 像素。
+     * 缺图时也会调用。返回 true 跳过默认绘制，返回 false 接着绘制原图。
+     * 仅在回调期间使用画布。再次调用会在新对象上替换图片回调。
+     */
+    fun withImageRenderer(renderer: DrawScope.(image: EpubPageImage, bounds: Rect) -> Boolean): EpubPagePaint {
+        val current = paint.decorations
+        // 同一页的动画帧共用图片描述和原文路径副本。
+        val images = mutableMapOf<ReaderImage, EpubPageImage>()
+        val overrides = ReaderDecorationOverrides(current?.background, current?.border, current?.outline) { image, bounds ->
+            renderer(images.getOrPut(image) { EpubPageImage(image) }, bounds)
+        }
         return EpubPagePaint(page, palette, paint.withDecorations(overrides))
     }
 

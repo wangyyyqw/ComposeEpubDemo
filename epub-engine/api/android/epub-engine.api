@@ -3456,6 +3456,7 @@ public final class dev/composeepub/engine/EpubPagePaint {
 	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;
 	public final fun withDecorations (Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)Ldev/composeepub/engine/EpubPagePaint;
 	public static synthetic fun withDecorations$default (Ldev/composeepub/engine/EpubPagePaint;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ldev/composeepub/engine/EpubPagePaint;
+	public final fun withImageRenderer (Lkotlin/jvm/functions/Function3;)Ldev/composeepub/engine/EpubPagePaint;
 }
 
 public final class dev/composeepub/engine/EpubPageView {

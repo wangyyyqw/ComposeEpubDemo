@@ -19,7 +19,7 @@ import okio.Path
 
 private const val inlineBody = """<p>前<img src="cover.png" width="20" height="10"/>后</p>"""
 
-private fun pngBytes(): ByteArray = ByteArrayOutputStream().use { bytes ->
+internal fun pngBytes(): ByteArray = ByteArrayOutputStream().use { bytes ->
     ImageIO.write(BufferedImage(80, 40, BufferedImage.TYPE_INT_RGB), "png", bytes)
     bytes.toByteArray()
 }

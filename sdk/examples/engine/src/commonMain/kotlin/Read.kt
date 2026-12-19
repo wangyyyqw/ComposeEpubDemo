@@ -34,12 +34,19 @@ suspend fun readPages(engine: EpubEngine, path: Path, onFrame: ((String, ImageBi
 
 private fun EpubPageData.openingMarks() = boundsForRange(firstOffset, minOf(firstOffset + 6, endOffset))
 
+private fun EpubPageData.prepareFrame(palette: EpubPalette) =
+    preparePaint(palette).withImageRenderer { image, bounds ->
+        val replace = image.bitmap == null && image.drawMissingPlaceholder
+        if (replace) drawRect(palette.text.copy(alpha = .16f), bounds.topLeft, bounds.size)
+        replace
+    }
+
 private suspend fun drawTurn(
     book: EpubReadingSession,
     page: EpubPageData,
     onFrame: (String, ImageBitmap) -> Unit,
 ): Boolean {
-    val current = page.preparePaint(EpubPalette(Color.White, Color.Black))
+    val current = page.prepareFrame(EpubPalette(Color.White, Color.Black))
     val marks = page.openingMarks()
     val size = Size(page.width.toFloat(), page.height.toFloat())
     val scope = CanvasDrawScope()
@@ -50,7 +57,7 @@ private suspend fun drawTurn(
     }
     frame("01-current") { current.draw(this, Offset.Zero, marks, Color(0x66FFD54F)) }
     return book.turnPageWithPreview(forward = true) { target ->
-        val next = target.preparePaint(EpubPalette(Color(0xFF1A2333), Color.White))
+        val next = target.prepareFrame(EpubPalette(Color(0xFF1A2333), Color.White))
         val incoming = target.openingMarks()
         frame("02-half") {
             current.draw(this, Offset.Zero, marks, Color(0x66FFD54F))

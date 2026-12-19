@@ -18,6 +18,7 @@ internal class ReaderDecorationOverrides(
     val background: (DrawScope.(ReaderBackground) -> Boolean)?,
     val border: (DrawScope.(ReaderBorder) -> Boolean)?,
     val outline: (DrawScope.(ReaderBackground) -> Boolean)?,
+    val image: (DrawScope.(ReaderImage, Rect) -> Boolean)?,
 )
 
 /** 仅当前纸面和翻页相邻纸面持有，不改原页、命中用 TLR 或章节缓存。 */
