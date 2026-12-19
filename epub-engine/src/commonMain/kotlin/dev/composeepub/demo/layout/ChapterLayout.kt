@@ -18,7 +18,6 @@ import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
-import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
@@ -332,14 +331,14 @@ private class ChapterFlow(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
     private val trimTextEdges: Boolean,
-    inheritedTextDecorations: Set<CssTextDecorationLine> = emptySet(),
+    inheritedTextDecorations: InlineDecoration? = null,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
     private val cover: StyledElement? = null,
     private val resumePath: List<Int>? = null,
     private val checkpoint: (suspend () -> Unit)? = null,
 ) {
-    private var textDecorationLines = inheritedTextDecorations
+    private var decorations = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
     private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset ->
         nestedPages(node, box, offset, includeRoot = false).singleOrNull()
@@ -415,17 +414,17 @@ private class ChapterFlow(
         checkCancellation()
         val style = node.style
         if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
-        val previousDecorations = textDecorationLines
+        val previousDecorations = decorations
         val list = if (node.tag == "ul" || node.tag == "ol") ListMarkerContext(node.tag == "ol", lists.size).also { lists += it } else null
         val previousMarker = pendingMarker
         if (list != null) pendingMarker = null
         if (node.tag == "li") lists.lastOrNull()?.let { pendingMarker = PendingMarker(it, node) }
-        textDecorationLines = previousDecorations + style.textDecorationLines
+        decorations = paragraphs.decorations(style, previousDecorations)
         if (style.breakBefore) prepared.breakPage()
         placeBlock(node, parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         checkpoint?.invoke()
-        textDecorationLines = previousDecorations
+        decorations = previousDecorations
         pendingMarker = previousMarker
         if (list != null) lists.removeAt(lists.lastIndex)
     }
@@ -553,7 +552,7 @@ private class ChapterFlow(
         val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
         try {
             ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
-                viewportWidth, viewportHeight, false, textDecorationLines, layoutContract, paper).block(node, parent)
+                viewportWidth, viewportHeight, false, decorations, layoutContract, paper).block(node, parent)
             flow.finish()
             return pages.finish().singleOrNull()?.takeIf { it.tableFlowLines.isEmpty() }
         } finally {
@@ -579,7 +578,7 @@ private class ChapterFlow(
             try {
                 ChapterFlow(
                     chapter, framePrepared, paragraphs, images, markers, checkCancellation, null, cfi,
-                    viewportWidth, viewportHeight, trimTextEdges, textDecorationLines,
+                    viewportWidth, viewportHeight, trimTextEdges, decorations,
                 )
                     .block(cell, contentBox.copy(height = containingBox.height.coerceAtLeast(1f)))
                 framePrepared.finish()
@@ -763,7 +762,7 @@ private class ChapterFlow(
         val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract)
         try {
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
-                viewportWidth, viewportHeight, false, textDecorationLines, layoutContract)
+                viewportWidth, viewportHeight, false, decorations, layoutContract)
             when {
                 includeRoot -> child.block(node, box)
                 node.style.display == CssDisplay.Flex -> {
@@ -900,14 +899,13 @@ private class ChapterFlow(
                 )
                 return
             }
-            val previousDecorations = textDecorationLines
+            val previousDecorations = decorations
             val previousScope = scope
-            val current = InlineScope(node, previousScope, block.style, paragraphs)
+            val current = InlineScope(node, previousScope, block.style, paragraphs, decorations)
             scope = current
             val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
             if (inlineBox) inline().openInlineMark()
-            textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
-                else previousDecorations + style.textDecorationLines
+            decorations = current.decorations
             val background = style.backgroundColor ?: inheritedBackground
             when {
                 block.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() -> inline().addNoteImage(
@@ -956,7 +954,7 @@ private class ChapterFlow(
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
             if (inlineBox) inline().endInlineBox()
-            textDecorationLines = previousDecorations
+            decorations = previousDecorations
             scope = previousScope
         }
 
@@ -985,9 +983,7 @@ private class ChapterFlow(
 
         // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
         private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle {
-            val owner = scope?.decorationOwner ?: style
-            val decorated = style.listTextEdgeStyle().withTextDecoration(owner, textDecorationLines)
-            return paragraphs.span(decorated, background, box.paintBackground, pageBackground)
+            return paragraphs.span(style.listTextEdgeStyle(), background, box.paintBackground, pageBackground, decorations)
         }
 
         private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,

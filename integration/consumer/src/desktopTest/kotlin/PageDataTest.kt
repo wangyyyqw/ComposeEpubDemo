@@ -598,6 +598,31 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 宿主分片绘制时保留多看波浪线与子元素删除线() = withFixture(
+        firstBody = """<p style="margin:0;font:32px/64px monospace;text-decoration:duokan-wavyline 2px;
+            duokan-text-decoration-color:red">OO<span style="text-decoration:line-through blue 3px">OO</span>OO</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(240, 128).data
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val full = raster { paint.draw(this) }.toPixelMap()
+                val slices = raster {
+                    for (index in data.textSlices.indices) paint.drawTextSlice(this, index)
+                }.toPixelMap()
+                val middle = data.boundsForRange(data.firstOffset + 2, data.firstOffset + 4)
+                val xs = (middle.minOf { it.left }.toInt() + 1) until middle.maxOf { it.right }.toInt()
+                for (color in listOf(Color.Red, Color.Blue)) {
+                    assertTrue((0 until 64).any { y -> xs.any { x -> slices[x, y] == color } })
+                    for (y in 0 until 64) for (x in 0 until 240) {
+                        assertEquals(full[x, y] == color, slices[x, y] == color)
+                    }
+                }
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

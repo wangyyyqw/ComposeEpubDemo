@@ -35,6 +35,7 @@ import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.ellipsis
 import dev.composeepub.demo.css.CssTextAlign
@@ -77,7 +78,22 @@ internal class ParagraphLayout(
         fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
     )
 
-    fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
+    fun decorations(css: CssStyle, parent: InlineDecoration? = null, offset: Float = 0f): InlineDecoration? {
+        // 同一元素从行内遍历提升为块时已经登记过，不再叠画一次。
+        if (parent?.style === css) return parent
+        val outer = parent.takeUnless { css.display == CssDisplay.InlineBlock || css.outOfFlowPosition ||
+            css.float != CssFloat.None }
+        if (css.textDecorationLines.isEmpty()) return outer
+        val ascent = if (css.writingMode == CssWritingMode.HorizontalTb &&
+            css.textDecorationLines.any { it != CssTextDecorationLine.Underline }
+        ) backgroundFont(css).fontAscent() else 0f
+        return InlineDecoration(css, outer, ascent, offset)
+    }
+
+    fun span(
+        css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false,
+        decorations: InlineDecoration? = decorations(css),
+    ): InlineStyle {
         val usedSize = usedFontSize(css)
         val paint = ReaderPaintStyle(
             if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.glyphColor ?: 0xFF24211Eu else 0u,
@@ -88,7 +104,7 @@ internal class ParagraphLayout(
         val autospaceEnabled = css.textAutospace == CssTextAutospace.Normal &&
             css.writingMode == CssWritingMode.HorizontalTb && css.direction == CssDirection.Ltr
         val offset = css.verticalAlignShift(css.fontSize, css.lineHeight ?: css.fontSize)
-        val span = css.toSpanStyle(background, family(css), usedSize)
+        val span = css.toSpanStyle(background, family(css), usedSize, decorations?.lines ?: css.textDecorationLines)
         return InlineStyle(
             if (offset == 0f) span else span.withBaselineOffset(offset), css.lineHeight,
             css.allowsTextEdgeTrim(ignoreBackground = pageBackground) && (background?.shr(24) ?: 0u) == 0u &&
@@ -104,20 +120,25 @@ internal class ParagraphLayout(
             hasAuthoredProseSpacing = css.hasAuthoredProseSpacing,
             computedFontSize = css.fontSize,
             spacingCss = css,
+            decorations = decorations,
             baselineOffset = offset,
         )
     }
 
     /** Compose 的倍率相对字体 ascent，CSS 偏移则以像素计，不能用字号代替 ascent。 */
     private fun SpanStyle.withBaselineOffset(offset: Float): SpanStyle {
+        val ascent = fontAscent()
+        return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
+    }
+
+    private fun SpanStyle.fontAscent(): Float {
         val style = TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontStyle = fontStyle,
             fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
         val text = AnnotatedString("x")
-        val ascent = metricsCache.natural(text, style, LayoutDirection.Ltr) {
+        return metricsCache.natural(text, style, LayoutDirection.Ltr) {
             withTextStyleCache { measurer.measure(text, style, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity) }.naturalFontExtents()
         }.ascent
-        return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
@@ -1527,7 +1548,10 @@ internal fun CssStyle.usedFontSize(xHeightRatio: Float? = null): Float {
     return fontSize * adjust / ratio
 }
 
-internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFontSize: Float = fontSize) = SpanStyle(
+internal fun CssStyle.toSpanStyle(
+    background: UInt?, family: FontFamily, usedFontSize: Float = fontSize,
+    lines: Set<CssTextDecorationLine> = textDecorationLines,
+) = SpanStyle(
     color = (glyphColor?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {
         if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) it else it.copy(alpha = 0f)
     },
@@ -1543,7 +1567,7 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFon
     baselineShift = if (verticalAlign == CssVerticalAlign.Baseline && verticalAlignOffset == null) null else {
         BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / usedFontSize)
     },
-    textDecoration = textDecorationLines.toComposeDecoration(),
+    textDecoration = lines.toComposeDecoration(),
     shadow = backgroundPosition.area.textShadows.firstOrNull()?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
         androidx.compose.ui.graphics.Shadow(Color(it.color.toInt()), Offset(it.x, it.y), it.blur)
     },
@@ -1554,11 +1578,11 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFon
     else span.copy(brush = ReaderTextGradient(fill.gradient, fill.scope), alpha = 1f)
 }
 
-private fun Set<dev.composeepub.demo.css.CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {
+private fun Set<CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {
     val decorations = buildList<TextDecoration> {
-        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.Underline)) add(TextDecoration.Underline)
-        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.LineThrough)) add(TextDecoration.LineThrough)
-        if (this@toComposeDecoration.contains(dev.composeepub.demo.css.CssTextDecorationLine.Overline)) add(TextDecoration.Underline)
+        if (this@toComposeDecoration.contains(CssTextDecorationLine.Underline)) add(TextDecoration.Underline)
+        if (this@toComposeDecoration.contains(CssTextDecorationLine.LineThrough)) add(TextDecoration.LineThrough)
+        if (this@toComposeDecoration.contains(CssTextDecorationLine.Overline)) add(TextDecoration.Underline)
     }
     return decorations.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) }
 }

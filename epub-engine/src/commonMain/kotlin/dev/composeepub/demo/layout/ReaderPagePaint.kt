@@ -11,7 +11,6 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssTextDecorationLine
@@ -68,12 +67,38 @@ private fun ReaderPage.visitLayouts(visit: (TextLayoutResult, Boolean, Boolean) 
     for (gallery in galleries) gallery.visibleFrame?.pages?.forEach { it.visitLayouts(visit) }
 }
 
-private fun TextLayoutResult.decorations(text: AnnotatedString, waves: ReaderWaves): List<ReaderUnderline> {
-    val custom = cssDecorations(text, waves)
-    val platform = platformUnderlines(this, text)
-    if (custom.isEmpty()) return platform
-    if (platform.isEmpty()) return custom
-    return platform.filterNot { line -> custom.any { it.start < line.end && it.end > line.start } } + custom
+/** 先消除 CSS 接管的线，平台只需测量剩下的普通下划线。 */
+private fun TextLayoutResult.prepareDecorations(
+    text: AnnotatedString, waves: ReaderWaves, palette: ReaderPaintPalette, preserveExplicit: Boolean,
+    underlines: MutableMap<TextLayoutResult, List<ReaderUnderline>>,
+): AnnotatedString {
+    val custom = cssDecorations(text, waves, palette, preserveExplicit)
+    val native = text.withoutDecorations(custom)
+    val platform = platformUnderlines(this, native)
+    if (platform.isEmpty() && custom.isEmpty()) return text
+    underlines[this] = when {
+        platform.isEmpty() -> custom
+        custom.isEmpty() -> platform
+        else -> platform + custom
+    }
+    return native.withoutDecorations(platform)
+}
+
+/** 跨子样式覆盖可能仍露出原生线，直接清除原跨度。字间距等后追加的跨度可能回到段首。 */
+private fun AnnotatedString.withoutDecorations(strokes: List<ReaderUnderline>): AnnotatedString {
+    if (strokes.isEmpty()) return this
+    val sorted = strokes.sortedBy { it.start }
+    var index = 0
+    var lastStart = 0
+    return mapAnnotations { range ->
+        val span = range.item as? SpanStyle
+        if (span?.textDecoration == null) return@mapAnnotations range
+        if (range.start < lastStart) index = 0
+        lastStart = range.start
+        while (index < sorted.size && sorted[index].end <= range.start) index++
+        if (index == sorted.size || sorted[index].start >= range.end) range
+        else AnnotatedString.Range(span.copy(textDecoration = null), range.start, range.end, range.tag)
+    }
 }
 
 fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette): ReaderPagePaint =
@@ -92,13 +117,7 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
         layouts.getOrPut(original) {
             val input = original.layoutInput
             val colored = input.text.paintText(palette, preserveExplicit, if (preserveExplicit) authorColors else normalColors)
-            val strokes = if (isSlice) original.decorations(colored, waves) else emptyList()
-            val text = if (strokes.isEmpty()) colored else {
-                underlines[original] = strokes
-                AnnotatedString.Builder(colored).apply {
-                    for (stroke in strokes) addStyle(SpanStyle(textDecoration = TextDecoration.None), stroke.start, stroke.end)
-                }.toAnnotatedString()
-            }
+            val text = if (isSlice) original.prepareDecorations(colored, waves, palette, preserveExplicit, underlines) else colored
             val result = if (text == input.text) original else {
                 val key = ReaderTextMeasurerKey(input.fontFamilyResolver, input.density, input.layoutDirection)
                 val measurer = measurers.getOrPut(key) {
@@ -106,7 +125,7 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
                 }
                 measurer.restyle(input, text)
             }
-            if (isSlice) result.textShadowPaint(strokes)?.let { shadow ->
+            if (isSlice) result.textShadowPaint(underlines[original].orEmpty())?.let { shadow ->
                 val entries = shadows ?: mutableMapOf<TextLayoutResult, ReaderTextShadowPaint>().also { shadows = it }
                 entries[original] = shadow
             }
@@ -191,6 +210,7 @@ internal data class ReaderUnderline(
     val autoThickness: Boolean = false,
     val underlineOffset: Float? = null,
     val wave: ReaderWave? = null,
+    val fontAscent: Float = 0f,
 ) {
     val tint = if (wave == null) null else ColorFilter.tint(color)
     val behindText: Boolean get() = cssLine == CssTextDecorationLine.Underline || cssLine == CssTextDecorationLine.Overline

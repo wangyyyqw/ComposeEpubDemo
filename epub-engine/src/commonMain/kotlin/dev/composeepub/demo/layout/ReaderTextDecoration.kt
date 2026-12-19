@@ -20,8 +20,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
-import dev.composeepub.demo.css.CssBackgroundPosition
-import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
@@ -32,18 +30,11 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal fun CssStyle.withTextDecoration(owner: CssStyle, lines: Set<CssTextDecorationLine>): CssStyle {
-    val position = backgroundPosition
-    val source = owner.backgroundPosition.area
-    val thickness = source.decorationThickness
-    // 百分比按发起装饰的元素字号求值，后代改变字号或偏移不移动祖先的线。
-    val offset = source.underlineOffset?.let { if (owner.fontSize == fontSize) it else CssLength(it.resolve(owner.fontSize)) }
-    return copy(
-        textDecorationLines = lines, textDecorationColor = owner.textDecorationColor,
-        textDecorationStyle = owner.textDecorationStyle,
-        backgroundPosition = if (thickness == position.area.decorationThickness && offset == position.area.underlineOffset) position else
-            CssBackgroundPosition(position.x, position.y, position.area.copy(decorationThickness = thickness, underlineOffset = offset)),
-    )
+/** 每个发起装饰的元素独立保留绘制参数。合并线种只供原生排版和竖排使用。 */
+internal class InlineDecoration(
+    val style: CssStyle, val outer: InlineDecoration?, val ascent: Float, val baselineOffset: Float,
+) {
+    val lines: Set<CssTextDecorationLine> = outer?.let { it.lines + style.textDecorationLines } ?: style.textDecorationLines
 }
 
 private const val DECORATION = "reader-css-decoration"
@@ -55,20 +46,63 @@ internal fun CssStyle.needsCssDecoration(): Boolean =
             CssTextDecorationLine.Overline in textDecorationLines ||
             backgroundPosition.area.underlineOffset != null && CssTextDecorationLine.Underline in textDecorationLines)
 
-/** 普通下划线沿用平台字体度量。保留特殊装饰的来源区间，断行后再计算线段。 */
-internal fun AnnotatedString.Builder.addCssDecoration(range: AnnotatedString.Range<InlineStyle>) {
-    if (range.item.isImage || range.item.span.textDecoration == null) return
-    val css = range.item.spacingCss ?: return
-    if (!css.needsCssDecoration()) return
-    val thickness = css.backgroundPosition.area.decorationThickness
-    val offset = css.backgroundPosition.area.underlineOffset?.resolve(css.fontSize)
-    for (line in css.textDecorationLines) {
-        val value = "$line|${css.textDecorationStyle}|${css.textDecorationColor}|${css.fontSize}|$thickness|$offset"
-        addStringAnnotation(DECORATION, value, range.start, range.end)
+private class DecorationSpan(
+    val owner: InlineDecoration, val start: Int, var end: Int, val background: UInt?,
+) {
+    var custom = owner.style.needsCssDecoration()
+    var shadowed = false
+
+    fun addTo(builder: AnnotatedString.Builder) {
+        if (!custom) return
+        val css = owner.style
+        val area = css.backgroundPosition.area
+        val offset = area.underlineOffset?.resolve(css.fontSize)
+        val ink = css.textDecorationColor?.toString() ?: ReaderPaintStyle(
+            css.color ?: 0xFF24211Eu, css.backgroundColor ?: background, css.hasExplicitTextColor,
+        ).encode()
+        for (line in css.textDecorationLines) {
+            val value = "$line|${css.textDecorationStyle}|$ink|${css.fontSize}|${area.decorationThickness}|$offset|" +
+                "${owner.ascent}|${owner.baselineOffset}"
+            builder.addStringAnnotation(DECORATION, value, start, end)
+        }
     }
 }
 
-internal fun TextLayoutResult.cssDecorations(text: AnnotatedString, waves: ReaderWaves): List<ReaderUnderline> = buildList {
+/** 同一祖先跨子样式连续绘制。隐藏文字、替换盒和原子行内盒会中断范围。 */
+internal fun AnnotatedString.Builder.addCssDecorations(ranges: List<AnnotatedString.Range<InlineStyle>>) {
+    if (ranges.none { it.item.decorations != null }) return
+    val segments = mutableListOf<DecorationSpan>()
+    val latest = mutableMapOf<InlineDecoration, DecorationSpan>()
+    fun include(owner: InlineDecoration, range: AnnotatedString.Range<InlineStyle>) {
+        owner.outer?.let { include(it, range) }
+        val item = range.item
+        val previous = latest[owner]
+        // 阴影按文字跨度投射，不能把相邻无阴影的文字一起染色。
+        val shadowed = item.span.shadow != null
+        val segment = if (previous?.end == range.start && !previous.shadowed && !shadowed) previous else {
+            DecorationSpan(owner, range.start, range.end, item.paint?.background).also {
+                latest[owner] = it
+                segments += it
+            }
+        }
+        segment.end = range.end
+        segment.shadowed = shadowed
+        val css = item.spacingCss ?: return
+        if (item.decorations?.outer != null || css.color != owner.style.color ||
+            css.fontSize != owner.style.fontSize || shadowed || item.baselineOffset != owner.baselineOffset
+        ) segment.custom = true
+    }
+    for (range in ranges) {
+        val item = range.item
+        if (item.isImage || item.span.textDecoration == null || item.spacingCss?.visibility != CssVisibility.Visible) continue
+        item.decorations?.let { include(it, range) }
+    }
+    for (segment in segments) segment.addTo(this)
+}
+
+internal fun TextLayoutResult.cssDecorations(
+    text: AnnotatedString, waves: ReaderWaves, palette: ReaderPaintPalette, preserveExplicit: Boolean,
+): List<ReaderUnderline> = buildList {
     for (range in text.getStringAnnotations(DECORATION, 0, text.length)) {
         if (range.start >= range.end) continue
         val fields = range.item.split('|')
@@ -78,9 +112,10 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString, waves: Reade
         val font = size.toFloat()
         val specified = thickness.toFloatOrNull()
         val width = specified ?: font / 10f
-        val color = ink.toUIntOrNull()?.let { Color(it.toInt()) } ?: text.spanStyles.lastOrNull {
-            it.start <= range.start && it.end > range.start && it.item.color != Color.Unspecified
-        }?.item?.color ?: Color.Black
+        val color = ink.toUIntOrNull()?.let { Color(it.toInt()) }
+            ?: palette.textColor(ReaderPaintStyle.decode(ink), preserveExplicit)
+        val ascent = fields[6].toFloat()
+        val shift = fields[7].toFloat()
         val style = CssTextDecorationStyle.valueOf(type)
         val wave = if (style == CssTextDecorationStyle.Wavy) waves.pattern(width, specified == null) else null
         for (index in getLineForOffset(range.start)..getLineForOffset(range.end - 1)) {
@@ -90,13 +125,9 @@ internal fun TextLayoutResult.cssDecorations(text: AnnotatedString, waves: Reade
             val bounds = getPathForRange(start, end).getBounds()
             // 原生字形在线内取整基线，再叠加段落原点。下划线间距留到绘制时按设备密度计算。
             val lineTop = getLineTop(index)
-            val top = lineTop + (getLineBaseline(index) - lineTop).roundToInt() + when (kind) {
-                CssTextDecorationLine.Underline -> 0f
-                CssTextDecorationLine.LineThrough -> -font * .35f
-                CssTextDecorationLine.Overline -> -font * .85f
-            }
+            val top = lineTop + (getLineBaseline(index) - lineTop).roundToInt() + shift
             add(ReaderUnderline(start, end, Rect(bounds.left, top, bounds.right, top + width), color, style,
-                kind, specified == null, offset, wave))
+                kind, specified == null, offset, wave, ascent))
         }
     }
 }
@@ -113,7 +144,14 @@ internal fun ReaderUnderline.paintRect(origin: Offset, density: Float): Rect {
     val gap = if (cssLine != CssTextDecorationLine.Underline) 0f else
         underlineOffset?.let { if (it < 0f) -floor(-it * density + .5f) else floor(it * density + .5f) }
             ?: ceil(width / 2f)
-    val top = (floor((origin.y + rect.top) * density + .5f) + gap) / density
+    // 上划线贴在字体上沿外侧，删除线以字体上沿到基线的三分之二处为中心。
+    val ascent = (fontAscent * density).roundToInt()
+    val delta = when (cssLine) {
+        CssTextDecorationLine.LineThrough -> -ascent / 3f - width / 2f
+        CssTextDecorationLine.Overline -> -ascent - width
+        CssTextDecorationLine.Underline -> gap
+    }
+    val top = floor((origin.y + rect.top) * density + delta + .5f) / density
     val height = if (style == CssTextDecorationStyle.Solid || style == CssTextDecorationStyle.Double) floor(width) else width
     // Blink 把塑形区间的端点向上取到 1/64 设备像素。仅校正绘制，不改变命中范围。
     val grid = 64f * density

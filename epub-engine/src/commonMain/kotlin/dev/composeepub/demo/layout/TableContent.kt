@@ -77,6 +77,7 @@ internal class TableCellContentBuilder(
     private var cellSource = false
     private var cellBackground: UInt? = null
     private var scope: InlineScope? = null
+    private var decorations: InlineDecoration? = null
     private var contentWidth = 0f
 
     private var fitImageBlocks = false
@@ -92,7 +93,8 @@ internal class TableCellContentBuilder(
         val isCell = cell.style.display == CssDisplay.TableCell
         cellBackground = cell.style.backgroundColor.takeIf { isCell }
         val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
-        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style, layout))
+        decorations = layout.decorations(cell.style)
+        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style, layout, decorations))
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
@@ -183,8 +185,10 @@ internal class TableCellContentBuilder(
                     paragraphStyle.writingMode == CssWritingMode.HorizontalTb && !empty && node.supportsInlineBoxContent(checkCancellation)
             }
         val previousScope = scope
+        val previousDecorations = decorations
         val current = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
-            InlineScope(node, previousScope, paragraphStyle, layout) else null
+            InlineScope(node, previousScope, paragraphStyle, layout, decorations) else null
+        decorations = if (current == null) layout.decorations(style, decorations) else current.decorations
         scope = current
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
@@ -206,6 +210,7 @@ internal class TableCellContentBuilder(
             }
         }
         scope = previousScope
+        decorations = previousDecorations
     }
 
     /** 表格单元格内的行内盒走与正文一致的原子盒测量与来源边界。 */
@@ -346,7 +351,7 @@ internal class TableCellContentBuilder(
     }
 
     private fun span(style: CssStyle, background: UInt?): InlineStyle =
-        layout.span(style, background, blockBackground = cellBackground).copy(trimTextEdges = false)
+        layout.span(style, background, cellBackground, decorations = decorations).copy(trimTextEdges = false)
 }
 
 private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
@@ -426,7 +431,7 @@ private class TableInlineBoxContentBuilder(
         it.setParagraphStyle(root.style, box.width)
     }
     private var scope: InlineScope? = null
-    private var textDecorationLines = root.style.textDecorationLines
+    private val rootDecorations = paragraphs.decorations(root.style)
 
     fun build(): InlineParagraph {
         root.children.forEach { visit(it, root, null, 0) }
@@ -450,14 +455,11 @@ private class TableInlineBoxContentBuilder(
     private fun visitElement(node: StyledElement, inheritedBackground: UInt?, inlineDepth: Int) {
         val style = node.style
         if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
-        val previousDecorations = textDecorationLines
         val previousScope = scope
-        val current = InlineScope(node, previousScope, root.style, paragraphs)
+        val current = InlineScope(node, previousScope, root.style, paragraphs, decorations)
         scope = current
         val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
         if (inlineBox) content.openInlineMark()
-        textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
-        else previousDecorations + style.textDecorationLines
         val background = style.backgroundColor ?: inheritedBackground
         val atomicBox = style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
             run {
@@ -483,7 +485,6 @@ private class TableInlineBoxContentBuilder(
             else -> if (!visitRuby(node, style, background, inlineDepth)) visitChildren(node, background, inlineDepth)
         }
         if (inlineBox) content.endInlineBox()
-        textDecorationLines = previousDecorations
         scope = previousScope
     }
 
@@ -524,11 +525,10 @@ private class TableInlineBoxContentBuilder(
         return true
     }
 
-    private fun span(style: CssStyle, background: UInt?): InlineStyle {
-        val owner = scope?.decorationOwner ?: style
-        val decorated = style.listTextEdgeStyle().withTextDecoration(owner, textDecorationLines)
-        return paragraphs.span(decorated, background, box.paintBackground)
-    }
+    private val decorations get() = if (scope == null) rootDecorations else scope?.decorations
+
+    private fun span(style: CssStyle, background: UInt?): InlineStyle =
+        paragraphs.span(style.listTextEdgeStyle(), background, box.paintBackground, decorations = decorations)
 }
 
 private fun CssDisplay.inlineForTable(inlineDepth: Int, blockAtRoot: Boolean): Boolean = when (this) {

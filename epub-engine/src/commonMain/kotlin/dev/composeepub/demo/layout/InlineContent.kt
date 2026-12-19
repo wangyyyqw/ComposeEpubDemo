@@ -30,20 +30,16 @@ internal class InlineScope(
     private val parent: InlineScope?,
     private val paragraph: CssStyle,
     layout: ParagraphLayout,
+    inherited: InlineDecoration? = if (parent == null) layout.decorations(paragraph) else parent.decorations,
 ) {
     private val parentStyle get() = parent?.node?.style ?: paragraph
-    val decorationOwner: CssStyle? = when {
-        node.style.textDecorationLines.isNotEmpty() -> node.style
-        node.style.display == CssDisplay.InlineBlock -> null
-        parent != null -> parent.decorationOwner
-        else -> paragraph.takeIf { it.textDecorationLines.isNotEmpty() }
-    }
     val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
     private val localShift = node.style.run { verticalAlignShift(parentStyle.fontSize, lineHeight ?: fontSize) }
     private val baselineOffset: Float = (parent?.baselineOffset ?: 0f) + localShift
+    val decorations = layout.decorations(node.style, inherited, baselineOffset)
     val background: InlineBackgroundStyle? = when {
         paragraph.writingMode != CssWritingMode.HorizontalTb || node.style.display != CssDisplay.Inline -> null
-        node.style.hasInlineBackgroundBox(paragraph, decorationOwner, parent?.background) ->
+        node.style.hasInlineBackgroundBox(paragraph, decorations?.style, parent?.background) ->
             InlineBackgroundStyle(node.style, layout.backgroundFont(node.style), baselineOffset, parent?.background)
         else -> parent?.background
     }
@@ -138,6 +134,7 @@ internal data class InlineStyle(
     /** 该 run 是否由真实作者行内元素发起；首字伪元素不能覆盖它。 */
     val isAuthoredRun: Boolean = false,
     val backgroundBoxStyle: InlineBackgroundStyle? = null,
+    val decorations: InlineDecoration? = null,
     val baselineOffset: Float = 0f,
 )
 
@@ -410,7 +407,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, offset + 1)
         }
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
-        if (!verticalParagraph) for (range in finishedSpans) builder.addCssDecoration(range)
+        if (!verticalParagraph) builder.addCssDecorations(finishedSpans)
         for (range in finishedSpans) builder.addTextShadowLayers(range.item.spacingCss, range.start, range.end)
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
@@ -561,6 +558,7 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean):
     autospaceSpacing == other.autospaceSpacing && hasAuthoredProseSpacing == other.hasAuthoredProseSpacing &&
     computedFontSize == other.computedFontSize &&
     isAuthoredRun == other.isAuthoredRun && backgroundBoxStyle === other.backgroundBoxStyle &&
+    (vertical || decorations === other.decorations) &&
     sameSpacingLayoutStyle(spacingCss, other.spacingCss, vertical)
 
 internal fun CssStyle.sameLineFont(other: CssStyle): Boolean = this === other ||

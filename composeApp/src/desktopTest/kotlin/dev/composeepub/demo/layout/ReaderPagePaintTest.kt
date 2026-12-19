@@ -522,6 +522,49 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 祖先下划线贯穿子样式并独立保留颜色线宽和偏移() {
+        val content = paragraph(EpubText("A"), span("color:blue;text-decoration:none", "B"),
+            span("text-decoration:underline blue 3px;text-underline-offset:1px", "C"), EpubText("D"))
+        val page = pages(chapter("p{color:red;text-decoration:underline 2px;text-underline-offset:25%}", content)).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val lines = prepared.underlines.values.single()
+        assertEquals(listOf(0 to 4, 2 to 3), lines.map { it.start to it.end })
+        assertEquals(listOf(Color.Red, Color.Blue), lines.map { it.color })
+        assertEquals(listOf(2f, 3f), lines.map { it.rect.height })
+        assertEquals(listOf(6f, 1f), lines.map { it.underlineOffset })
+        val image = paint(page, prepared)
+        assertTrue((0 until 32).any { y -> (1..53).all { x -> image.getRGB(x, y) == Color.Red.toArgb() } })
+    }
+
+    @Test
+    fun 单元格波浪线穿过块级段落和行内删除线() {
+        val table = oneCellTable(
+            paragraph(EpubText("A"), span("text-decoration:line-through blue 2px", "B"), EpubText("C")),
+            "text-decoration:duokan-wavyline red 2px",
+        )
+        val page = pages(chapter("table{border-spacing:0}", table)).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val lines = prepared.underlines.values.flatten()
+        assertEquals(listOf(0 to 3, 1 to 2), lines.map { it.start to it.end })
+        assertEquals(listOf(Color.Red, Color.Blue), lines.map { it.color })
+        assertEquals(listOf("Wavy", "Solid"), lines.map { it.style.name })
+    }
+
+    @Test
+    fun 祖先装饰仅在有阴影的子跨度投影() {
+        val content = paragraph(EpubText("O"), span("text-shadow:80px 0 blue,160px 0 lime", "O"), EpubText("O"))
+        fun render(css: String): BufferedImage {
+            val page = pages(chapter(css, content)).single()
+            return paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
+        }
+        val plain = render("")
+        val marked = render("p{text-decoration:underline red 2px;text-underline-offset:3px}")
+        for (color in listOf(Color.Blue, Color.Green)) {
+            assertTrue(pixels(marked, color) - pixels(plain, color) in 20..32)
+        }
+    }
+
+    @Test
     fun 多看装饰宽度与标准线宽在相邻字间保持独立() {
         val content = paragraph(
             span("text-decoration:duokan-wavyline;duokan-text-decoration-width:3px;duokan-text-decoration-color:red", "AB"),
