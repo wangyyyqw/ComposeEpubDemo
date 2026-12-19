@@ -419,12 +419,13 @@ internal class BookFonts(
         val weights = styles.mapTo(hashSetOf()) { it.first.weight }
         val families = mutableMapOf<RequestedFontFamily, List<Font>?>()
         val resolved = mutableMapOf<List<String>, FontFamily?>()
+        val requests = mutableMapOf<Identity<FontFamily>, List<RequestedFontFamily>>()
         fun fonts(key: RequestedFontFamily): List<Font>? {
             if (key !in families) families[key] = (if (key.domain == FontSourceDomain.Book) faces else applicationFaces)[key.name]
                 ?.let { family(it, weights, key.domain, applicationFaces, resolve) }
             return families[key]
         }
-        return { names ->
+        val resolveNames: (List<String>) -> FontFamily? = { names ->
             val keys = names.map(String::lowercase)
             if (keys !in resolved) {
                 val primary = keys.firstOrNull()?.takeIf { it in faces }?.let { fonts(RequestedFontFamily(it, FontSourceDomain.Book, null)) }
@@ -436,6 +437,9 @@ internal class BookFonts(
                 resolved[keys] = resolveFamily(candidates, styles, { limitation = it }) { key ->
                     fonts(key).also { visited[key] = it?.any { font -> font !is LocalBookFont || font.available } == true }
                 } ?: if (plan?.primary == "builtin_hei") FontFamily.SansSerif else null
+                if (fontRunClusters != null && candidates.size > 1) resolved[keys]?.let { family ->
+                    requests[Identity(family)] = candidates
+                }
                 record(BookFontResolution(names.toList(), plan?.sequence ?: names.toList(),
                     candidates.filter { visited[it] == true }.map { it.name },
                     candidates.filter { it.generic == null && (it.name !in (if (it.domain == FontSourceDomain.Book) faces else applicationFaces) || visited[it] == false) }.map { it.name },
@@ -443,6 +447,40 @@ internal class BookFonts(
                     candidates.filter { it in visited }.flatMap { families[it].orEmpty().filterIsInstance<LocalBookFont>().map { it.selection } }.distinct(), limitation), 100f)
             }
             resolved[keys]
+        }
+        val clusters = fontRunClusters ?: return resolveNames
+        return object : FontRunResolver {
+            override val supportsFontRuns = true
+            override fun clusterEnds(text: String) = clusters(text)
+            override fun invoke(names: List<String>) = resolveNames(names)
+            override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace> {
+                val candidates = requests[Identity(family)] ?: return emptyList()
+                return portableFaces(candidates, weight, style, ::fonts)
+            }
+        }
+    }
+
+    /** 没有系统字体查询接口时只投影可确认覆盖的文件族，缺字继续使用平台原生回退。 */
+    private fun portableFaces(
+        candidates: List<RequestedFontFamily>, weight: FontWeight, style: FontStyle,
+        fonts: (RequestedFontFamily) -> List<Font>?,
+    ): List<FontRunFace> = buildList {
+        for (key in candidates) {
+            if (key.generic != null) {
+                add(FontRunFace({ key.generic }, { true }))
+                break
+            }
+            val selected by lazy(LazyThreadSafetyMode.NONE) {
+                fonts(key)?.matching(weight, style)?.let { font ->
+                    if (font is LocalBookFont) return@let listOf(font).asFamily {}?.let { family ->
+                        FontRunFace({ family }, { font.selection.defaultCovered })
+                    }
+                    val coverage = loaded.values.firstOrNull { it.loaded?.font === font }?.loaded?.covers
+                    val family = FontFamily(font)
+                    FontRunFace({ family }, coverage ?: { true })
+                }
+            }
+            add(FontRunFace({ checkNotNull(selected).family() }, { point -> selected?.covers(point) == true }))
         }
     }
 

@@ -15,6 +15,7 @@ import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import kotlinx.coroutines.CancellationException
 import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.projectFontRange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,6 +28,32 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BookFontsTest {
+    @Test
+    fun `无系统字体查询时按字簇覆盖选择书内回退且不跨通用族`() {
+        val tracker = FontTracker()
+        val fonts = BookFonts { request ->
+            tracker.load(request)?.also { loaded ->
+                loaded.covers = { point -> request.bytes.single().toInt() == 2 || point == 'A'.code }
+            }
+        }
+        fonts.fontRunClusters = { dev.composeepub.demo.layout.graphemeClusterEnds(it) }
+        val lease = fonts.chapterLease(chapter(face("首族", 1), face("次族", 2), face("隐藏", 3)), ::readFont)
+        try {
+            val resolver = assertIs<FontRunResolver>(lease.resolve)
+            val family = assertNotNull(resolver(listOf("首族", "次族", "serif", "隐藏")))
+            val faces = resolver.facesFor(family, FontWeight.Normal, FontStyle.Normal)
+            val text = "AA\u0301"
+            val builder = androidx.compose.ui.text.AnnotatedString.Builder(text)
+            builder.projectFontRange(text, 0, faces, resolver) {}
+            val spans = builder.toAnnotatedString().spanStyles
+            assertEquals(listOf(0 to 1, 1 to 3), spans.map { it.start to it.end })
+            assertEquals(listOf(1, 2), tracker.loaded.map { it.id })
+            assertEquals(tracker.loaded.map { FontFamily(it) }, spans.map { it.item.fontFamily })
+            lease.close()
+            assertFailsWith<IllegalStateException> { faces.first().covers(65) }
+        } finally { lease.close(); fonts.close() }
+    }
+
     @Test
     fun `known local终止src而unknown和读取阶段失败按序继续`() {
         val cases = listOf(
