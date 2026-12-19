@@ -153,9 +153,14 @@ class ChapterPaginationResumeTest {
         assertEquals(expected, reopened)
         val repaired = FileSystem.SYSTEM.read(cache) { readByteArray() }
         assertTrue(repaired.size >= raw.size)
-        val repairedResumeCount = repaired.copyOfRange(repaired.size - 32 - 4, repaired.size - 32)
-            .fold(0) { value, byte -> (value shl 8) or (byte.toInt() and 255) }
-        assertTrue(repairedResumeCount > 0)
+        assertTrue(total > 0)
+        assertEquals(total, resumeCount(repaired))
+        engine.withBook(file, initialPosition = saved, contentRevision = "resume-v2") { reader ->
+            reader.layout(180, 100)
+            reader.pagePublications.first { !reader.currentChapterPending }
+            assertTrue(assertNotNull(reader.resumedPageStart) in 1..5)
+            assertEquals(saved.cfi, reader.currentCfi)
+        }
     }
 
     @Test
@@ -170,11 +175,7 @@ class ChapterPaginationResumeTest {
         }
         val cache = FileSystem.SYSTEM.list(directory / "chapter-pagination-v1").single { it.name.endsWith(".pagination") }
         val raw = FileSystem.SYSTEM.read(cache) { readByteArray() }
-        val rowsStart = 8 + 68
-        val count = raw.copyOfRange(rowsStart - 4, rowsStart).fold(0) { value, byte -> (value shl 8) or (byte.toInt() and 255) }
-        val resumeCount = raw.copyOfRange(rowsStart + count * 48, rowsStart + count * 48 + 4)
-            .fold(0) { value, byte -> (value shl 8) or (byte.toInt() and 255) }
-        assertEquals(0, resumeCount)
+        assertEquals(0, resumeCount(raw))
         engine.withBook(file, initialPosition = saved, contentRevision = "resume-v2") { reader ->
             reader.layout(180, 100)
             reader.pagePublications.first { !reader.currentChapterPending }
@@ -282,7 +283,7 @@ class ChapterPaginationResumeTest {
         val upgraded = FileSystem.SYSTEM.read(cache) { readByteArray() }
         assertTrue(upgraded.size > v1Body.size)
         assertTrue(upgraded.copyOfRange(0, 8).decodeToString() == "EPUBPAG2")
-        assertTrue(readInt(upgraded, upgraded.size - 32 - 4) > 0)
+        assertTrue(resumeCount(upgraded) > 0)
     }
 
     @Test
@@ -322,7 +323,7 @@ class ChapterPaginationResumeTest {
         val repaired = FileSystem.SYSTEM.read(cache) { readByteArray() }
         assertTrue(repaired.size > truncated.size)
         assertTrue(repaired.copyOfRange(0, 8).decodeToString() == "EPUBPAG2")
-        assertTrue(readInt(repaired, repaired.size - 32 - 4) > 0)
+        assertTrue(resumeCount(repaired) > 0)
     }
 
     @Test
@@ -423,6 +424,11 @@ class ChapterPaginationResumeTest {
         assertEquals(0, usage.tasks)
     }
 
+    private fun resumeCount(bytes: ByteArray): Int {
+        val rowsStart = 8 + 68
+        return readInt(bytes, rowsStart + readInt(bytes, rowsStart - 4) * 48)
+    }
+
     private fun readInt(bytes: ByteArray, offset: Int): Int =
         bytes.copyOfRange(offset, offset + 4).fold(0) { value, byte -> (value shl 8) or (byte.toInt() and 255) }
 
@@ -434,4 +440,3 @@ class ChapterPaginationResumeTest {
         }
     }
 }
-

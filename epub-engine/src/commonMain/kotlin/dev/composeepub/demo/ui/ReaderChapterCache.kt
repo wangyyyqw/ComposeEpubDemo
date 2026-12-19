@@ -3,7 +3,6 @@ package dev.composeepub.demo.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dev.composeepub.demo.layout.ChapterResumePoint
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ParagraphLayoutCache
@@ -27,7 +26,6 @@ internal sealed interface ChapterPages {
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
         val complete: Boolean, val layoutFingerprint: String?, val failed: Boolean = false,
         val verifiedPageBreaks: Int = 0, val firstPageIndex: Int = 0, val totalPages: Int? = null,
-        val resumePoints: List<ChapterResumePoint> = emptyList(),
     ) : ChapterPages {
         val lastPageIndex: Int get() = firstPageIndex + pages.lastIndex
         val pageCount: Int get() = totalPages ?: (firstPageIndex + pages.size)

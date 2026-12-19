@@ -1387,13 +1387,12 @@ class ReaderSession internal constructor(
                 val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
                 val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
                     batch.content.tocIndex, estimate, batch.complete, fingerprint,
-                    verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0,
-                    resumePoints = if (batch.complete) batch.content.resumePoints else emptyList())
+                    verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0)
                 acceptPages(index, result)
                 if (lookup != null && layout != null) {
                     // 先发布，已确认的末批写入在关书时收拢；不持有资源锁或访问已关闭的字体。
                     withContext(NonCancellable + Dispatchers.IO) {
-                        lookup.remember(layout, delivered, result.index, result.resumePoints)
+                        lookup.remember(layout, delivered, result.index, batch.content.resumePoints)
                     }
                 }
             } else if (batch.complete) {
@@ -1424,12 +1423,11 @@ class ReaderSession internal constructor(
                 batch.content.tocIndex, estimate, true, fingerprint,
                 verifiedPageBreaks = if (resumePoint != null) delivered.size else batch.content.pageBreaks?.accepted ?: 0,
                 firstPageIndex = resumePoint?.pageIndex ?: 0,
-                totalPages = if (resumePoint != null) resumePoint.pageIndex + delivered.size else null,
-                resumePoints = if (resumePoint == null) batch.content.resumePoints else emptyList())
+                totalPages = if (resumePoint != null) resumePoint.pageIndex + delivered.size else null)
             acceptPages(index, result)
             if (lookup != null && layout != null && resumePoint == null) {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    lookup.remember(layout, delivered, result.index, result.resumePoints)
+                    lookup.remember(layout, delivered, result.index, batch.content.resumePoints)
                 }
             }
         }
@@ -1593,7 +1591,7 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v24;").append(request.layoutContract.name)
+            append("compose-epub-layout-v25;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
@@ -1738,7 +1736,7 @@ class ReaderSession internal constructor(
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
-                resume = resume, onResumePoints = { content.resumePoints = it },
+                resume = resume, onResumePoints = if (paginationCache == null) null else { points -> content.resumePoints = points },
                 checkpoint = {
                     // 只在已交付稳定页后挂起构流，等待期间归还 IO 线程。
                     if (published) {
