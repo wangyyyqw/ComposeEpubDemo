@@ -41,6 +41,9 @@ import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderLine
+import dev.composeepub.demo.layout.ChapterResumePoint
+import dev.composeepub.demo.layout.ChapterResumeRejected
+import dev.composeepub.demo.layout.ChapterResumeRequest
 import dev.composeepub.demo.layout.ParagraphLayoutCache
 import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
@@ -65,6 +68,7 @@ import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.navigation.ChapterTocIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -111,6 +115,7 @@ private data class ChapterPageContent(
     val chapter: EpubChapter, val index: ChapterPageIndex,
     val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex,
     val pageBreaks: TextPageBreaks?,
+    var resumePoints: List<ChapterResumePoint> = emptyList(),
 )
 private data class ChapterPageBatch(
     val content: ChapterPageContent, val pages: List<ReaderPage>,
@@ -134,8 +139,14 @@ private sealed interface ChapterPages {
         val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
         val complete: Boolean, val layoutFingerprint: String?, val failed: Boolean = false,
-        val verifiedPageBreaks: Int = 0,
-    ) : ChapterPages
+        val verifiedPageBreaks: Int = 0, val firstPageIndex: Int = 0, val totalPages: Int? = null,
+        val resumePoints: List<ChapterResumePoint> = emptyList(),
+    ) : ChapterPages {
+        val lastPageIndex: Int get() = firstPageIndex + pages.lastIndex
+        val pageCount: Int get() = totalPages ?: (firstPageIndex + pages.size)
+        fun containsPage(pageIndex: Int): Boolean = pageIndex >= firstPageIndex && pageIndex - firstPageIndex in pages.indices
+        fun localPage(pageIndex: Int): ReaderPage? = pages.getOrNull(pageIndex - firstPageIndex)
+    }
 }
 
 private fun ChapterPages?.hasFailed(): Boolean = this == ChapterPages.Failed || this is ChapterPages.Ready && failed
@@ -183,6 +194,7 @@ class ReaderSession internal constructor(
     private val paragraphCache = ParagraphLayoutCache()
     private var fontResourcesClosed = false
     private val jobs = mutableMapOf<Int, Job>()
+    private val prefixJobs = mutableMapOf<Int, Job>()
     private var pagination: Pagination? = null
     private var chapters by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
     private val scrollLayouts = mutableMapOf<Int, ScrollChapterState>()
@@ -232,6 +244,7 @@ class ReaderSession internal constructor(
         get() = buildList {
             for (index in nearbyChapterIndices()) {
                 val ready = chapters[index] as? ChapterPages.Ready ?: continue
+                if (ready.firstPageIndex > 0) continue
                 for (segment in scrollState(index, ready).layout.segments) {
                     add(ReaderScrollPage(index, segment.pageIndex, segment))
                 }
@@ -247,7 +260,7 @@ class ReaderSession internal constructor(
         ?.takeIf { readingLayoutMode != ReadingLayoutMode.ContinuousScroll }
     /** 只在整章封页成功后显示总页数，部分发布期间不把当前批次数当作总数。 */
     val currentChapterPageCount: Int? get() = if (currentPage == null) null else
-        (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete && !it.failed }?.pages?.size
+        (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete && !it.failed }?.pageCount
     val currentChapterTitle: String
         get() = book.chapters.getOrNull(chapterIndex)?.title?.takeIf(String::isNotBlank) ?: "第 ${chapterIndex + 1} 章"
     val toc: List<EpubTocEntry> get() = book.toc
@@ -273,7 +286,7 @@ class ReaderSession internal constructor(
     /** 已交付页面在取消后仍可读取；交互必须另行检查会话任务是否存活。 */
     val isActive: Boolean get() = scope.coroutineContext[Job]?.isActive != false
     val currentPage: ReaderPage? get() = if (positionReady) {
-        pages(chapterIndex)?.getOrNull(pageIndex)
+        (chapters[chapterIndex] as? ChapterPages.Ready)?.localPage(pageIndex)
     } else null
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
     /** 当前章仍有分页请求但尚未交付首批页时也算待完成，不能把 Loading 误报为空闲。 */
@@ -345,7 +358,7 @@ class ReaderSession internal constructor(
         if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || page.chapterIndex !in nearbyChapterIndices()) return null
         val ready = chapters[page.chapterIndex] as? ChapterPages.Ready ?: return null
         if (scrollState(page.chapterIndex, ready).layout.segmentAt(page.pageIndex) !== page.segment) return null
-        return ready.pages.getOrNull(page.pageIndex)
+        return ready.localPage(page.pageIndex)
     }
 
     /** 页面正文手势先同步筛选最近链接，只让真正的脚注/尾注进入异步资源路径。 */
@@ -766,9 +779,15 @@ class ReaderSession internal constructor(
         scrollRestore = null
         confirmedScroll = null
         scrollRestorePending = true
-        if (navigation == null) readingCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
-        stagedScroll = scrollRestore
-        if (positionReady) confirmPosition(notifyLegacy = false)
+        val hasResumedPages = chapters.values.any { it is ChapterPages.Ready && it.firstPageIndex > 0 } ||
+            prefixJobs.isNotEmpty()
+        if (mode == ReadingLayoutMode.ContinuousScroll && hasResumedPages) {
+            resetChapters()
+        } else {
+            if (navigation == null) readingCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
+            stagedScroll = scrollRestore
+            if (positionReady) confirmPosition(notifyLegacy = false)
+        }
     }
 
     /** 为列表边缘准备邻章，失败或预算拒绝时允许下次再次尝试。 */
@@ -891,6 +910,8 @@ class ReaderSession internal constructor(
         get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.verifiedPageBreaks ?: 0
     internal val replayedPageCount: Int
         get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.index?.replayedPageCount ?: 0
+    internal val resumedPageStart: Int?
+        get() = (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete && it.firstPageIndex > 0 }?.firstPageIndex
 
     /** 由正式Canvas的remember持有；新的保护先取得，旧值遗忘或组合废弃时归还。 */
     fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
@@ -940,16 +961,20 @@ class ReaderSession internal constructor(
         // 跳转错误只属于上一次请求。新翻页仍从已经提交的原页开始，不打断加载中的导航。
         if (isActive && currentPage != null && navigationState is ReaderNavigationState.Failed) cancelNavigation()
         val origin = awaitPage()
+        val originChapter = chapterIndex
+        val originPage = pageIndex
         val version = navigationVersion
         val direction = if (forward) 1 else -1
+        fun stillOnOrigin() = currentPage === origin ||
+            currentPage != null && chapterIndex == originChapter && pageIndex == originPage
         if (forward) publications.first {
             version != navigationVersion || adjacent(direction) != null || !currentChapterPending
         }
-        if (version != navigationVersion || currentPage !== origin) throw CancellationException("翻页起点已改变")
+        if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
         val target = adjacent(direction) ?: return false
         prepareTarget(target)
         publications.first { version != navigationVersion || pageAt(target) != null || failed(target) }
-        if (version != navigationVersion || currentPage !== origin) throw CancellationException("翻页起点已改变")
+        if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
         check(!failed(target)) { "目标章节读取失败" }
         commit(target)
         return true
@@ -1018,7 +1043,9 @@ class ReaderSession internal constructor(
 
     private fun resetChapters() {
         jobs.values.toList().forEach { it.cancel() }
+        prefixJobs.values.toList().forEach { it.cancel() }
         jobs.clear()
+        prefixJobs.clear()
         chapters = emptyMap()
         scrollLayouts.clear()
         scrollRestore = null
@@ -1054,8 +1081,11 @@ class ReaderSession internal constructor(
         }
         val state = chapters[request.chapterIndex]
         if (state !is ChapterPages.Ready || !state.complete) yieldPrefetchTo(request.chapterIndex)
-        if (state is ChapterPages.Ready && !state.failed) finishNavigation(request.chapterIndex, state)
-        else {
+        if (state is ChapterPages.Ready && !state.failed && state.firstPageIndex == 0) {
+            finishNavigation(request.chapterIndex, state)
+        } else if (state is ChapterPages.Ready && !state.failed && state.firstPageIndex > 0) {
+            startPrefixBackfill(request.chapterIndex)
+        } else {
             if (state.hasFailed() || state == ChapterPages.BudgetSkipped) {
                 jobs.remove(request.chapterIndex)?.cancel()
                 chapters = chapters - request.chapterIndex
@@ -1099,18 +1129,21 @@ class ReaderSession internal constructor(
 
     fun adjacent(direction: Int): PageTarget? {
         if (direction == 0 || currentPage == null) return null
-        val current = pages(chapterIndex) ?: return null
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
         val index = pageIndex + direction
-        if (index in current.indices) return PageTarget(chapterIndex, index)
-        if (direction > 0 && (chapters[chapterIndex] as? ChapterPages.Ready)?.complete != true) return null
+        if (ready.containsPage(index)) return PageTarget(chapterIndex, index)
+        if (index >= 0 && ready.firstPageIndex > 0 && index < ready.firstPageIndex) return PageTarget(chapterIndex, index)
+        if (direction > 0 && !ready.complete) return null
         val chapter = chapterIndex + direction
-        return if (chapter in book.chapters.indices) PageTarget(chapter, if (direction > 0) 0 else null) else null
+        if (chapter !in book.chapters.indices) return null
+        return PageTarget(chapter, if (direction > 0) 0 else null)
     }
 
     fun pageAt(target: PageTarget): ReaderPage? {
         val ready = chapters[target.chapterIndex] as? ChapterPages.Ready ?: return null
         if (target.pageIndex == null && !ready.complete) return null
-        return ready.pages.getOrNull(target.pageIndex ?: ready.pages.lastIndex)
+        val requested = target.pageIndex ?: ready.lastPageIndex
+        return ready.localPage(requested)
     }
 
     fun failed(target: PageTarget): Boolean = chapters[target.chapterIndex].hasFailed() && pageAt(target) == null
@@ -1119,6 +1152,11 @@ class ReaderSession internal constructor(
         if (navigation != null) return
         if (target.chapterIndex !in (chapterIndex - 1)..(chapterIndex + 1)) return
         if (target.chapterIndex !in book.chapters.indices) return
+        val ready = chapters[target.chapterIndex] as? ChapterPages.Ready
+        if (ready != null && target.pageIndex != null && target.pageIndex in 0 until ready.firstPageIndex) {
+            startPrefixBackfill(target.chapterIndex)
+            return
+        }
         val requested = target.chapterIndex.takeUnless { it == chapterIndex }
         val retry = failed(target) || chapters[target.chapterIndex] == ChapterPages.BudgetSkipped
         if (!retry && explicitChapter == requested && target.chapterIndex in chapters) return
@@ -1152,8 +1190,8 @@ class ReaderSession internal constructor(
         if (navigation != null) return
         val ready = chapters[target.chapterIndex] as? ChapterPages.Ready ?: return
         if (target.pageIndex == null && !ready.complete) return
-        val nextPage = target.pageIndex ?: ready.pages.lastIndex
-        if (nextPage !in ready.pages.indices) return
+        val nextPage = target.pageIndex ?: ready.lastPageIndex
+        if (!ready.containsPage(nextPage)) return
         links.dismissFootnote()
         clearSearchHighlight()
         val changedChapter = chapterIndex != target.chapterIndex
@@ -1169,7 +1207,7 @@ class ReaderSession internal constructor(
         positionReady = true
         updateProgress(ready)
         if (changedChapter) retainNearbyChapters(retrySkipped = true)
-        else if (direction != 0 && ready.complete) prioritizeEdge(ready.pages.lastIndex, direction)
+        else if (direction != 0 && ready.complete) prioritizeEdge(ready.lastPageIndex, direction)
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
@@ -1188,8 +1226,6 @@ class ReaderSession internal constructor(
         yieldPrefetchTo(next)
         prepareChapter(next)
     }
-
-    private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
 
     private fun scrollState(index: Int, ready: ChapterPages.Ready): ScrollChapterState {
         val state = scrollLayouts.getOrPut(index) { ScrollChapterState(ready) }
@@ -1246,11 +1282,27 @@ class ReaderSession internal constructor(
         chapters = chapters + (index to ChapterPages.Loading)
         jobs[index] = scope.launch {
             var lease: BookFonts.ChapterLease? = null
-            val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
+            var imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
             val owner = coroutineContext[Job]
             try {
                 try {
-                    deliverChapter(index, request, imageLease) { lease = it }
+                    var allowResume = true
+                    while (true) {
+                        try {
+                            deliverChapter(index, request, imageLease, allowResume = allowResume) { lease = it }
+                            break
+                        } catch (rejected: ChapterResumeRejected) {
+                            ensureActive()
+                            if (!allowResume) throw rejected
+                            val failed = lease
+                            lease = null
+                            closeLease(failed)
+                            imageLease?.close()
+                            imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
+                            allowResume = false
+                            ensureActive()
+                        }
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -1265,17 +1317,67 @@ class ReaderSession internal constructor(
                 if (pagination === request && jobs[index] === owner && chapters[index] is ChapterPages.Ready) awaitCancellation()
             } finally {
                 if (jobs[index] === coroutineContext[Job]) jobs.remove(index)
-                try {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        worker.withLock { lease?.close() }
-                    }
-                } finally { imageLease?.close() }
+                try { closeLease(lease) } finally { imageLease?.close() }
             }
         }
     }
 
+    private suspend fun closeLease(lease: BookFonts.ChapterLease?) {
+        if (lease == null) return
+        withContext(NonCancellable + Dispatchers.IO) { worker.withLock { lease.close() } }
+    }
+
+    private fun ownsJob(index: Int, owner: Job?): Boolean =
+        owner != null && (jobs[index] === owner || prefixJobs[index] === owner)
+
+    /** 回翻到恢复页前缀时在后台补齐整章；旧片段保持显示直到完整结果交接。 */
+    private fun startPrefixBackfill(index: Int) {
+        val request = pagination ?: return
+        val ready = chapters[index] as? ChapterPages.Ready ?: return
+        if (ready.firstPageIndex <= 0 || prefixJobs[index]?.isActive == true) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var lease: BookFonts.ChapterLease? = null
+            val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Chapter)
+            val owner = checkNotNull(coroutineContext[Job])
+            try {
+                var delivered = false
+                try {
+                    deliverChapter(index, request, imageLease, allowResume = false, replaceExisting = true) { lease = it }
+                    delivered = true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    ensureActive()
+                    if (pagination === request && prefixJobs[index] === owner) {
+                        val previous = chapters[index] as? ChapterPages.Ready
+                        if (previous != null && previous.firstPageIndex > 0) {
+                            acceptPages(index, previous.copy(failed = true, layoutFingerprint = null))
+                        }
+                    }
+                }
+                if (!delivered) return@launch
+                ensureActive()
+                if (pagination === request && prefixJobs[index] === owner && chapters[index] is ChapterPages.Ready) {
+                    val previous = jobs[index]
+                    jobs[index] = owner
+                    prefixJobs.remove(index)
+                    previous?.cancel()
+                    awaitCancellation()
+                }
+            } finally {
+                if (prefixJobs[index] === coroutineContext[Job]) prefixJobs.remove(index)
+                if (jobs[index] === coroutineContext[Job]) jobs.remove(index)
+                try { closeLease(lease) } finally { imageLease?.close() }
+            }
+        }
+        prefixJobs[index] = job
+        job.start()
+    }
+
     private suspend fun deliverChapter(
-        index: Int, request: Pagination, images: ReaderImageOwnership.Lease?, acquired: (BookFonts.ChapterLease) -> Unit,
+        index: Int, request: Pagination, images: ReaderImageOwnership.Lease?,
+        allowResume: Boolean = true, replaceExisting: Boolean = false,
+        acquired: (BookFonts.ChapterLease) -> Unit,
     ) {
         val context = currentCoroutineContext()
         val lookup = paginationCache?.let { cache ->
@@ -1283,31 +1385,83 @@ class ReaderSession internal constructor(
                 cache.lookup(index, book.chapters[index].path, layoutFingerprint(request, ""))
             }
         }
-        val delivered = lookup?.cached?.let { ArrayList<ReaderPage>(it.count) } ?: mutableListOf()
         val hints = lookup?.cached?.let { PaginationHints(priorityPage(index, it), it) }
-        paginate(index, request, hints, acquired) { batch ->
+        val resumeEligible = allowResume && !replaceExisting && readingLayoutMode == ReadingLayoutMode.Paged &&
+            navigation == null && !anchorInitialized && pendingCfi != null && lookup?.cached != null
+        val resumeCfi = if (resumeEligible) pendingCfi else null
+        val resumePoint = if (resumeEligible) {
+            hints?.priorityPage?.takeIf { it > 0 }?.let { target -> lookup.cached.resumePointAt(target) }
+        } else null
+        val resume = resumePoint?.let { ChapterResumeRequest(it.pageIndex, it.path, it.sourceOffset) }
+        val deferPublish = resumePoint != null || replaceExisting
+        val delivered = mutableListOf<ReaderPage>()
+        var finalBatch: ChapterPageBatch? = null
+        paginate(index, request, hints.takeIf { resumePoint == null }, acquired, resume) { batch ->
             context.ensureActive()
-            if (pagination !== request || jobs[index] !== context[Job]) throw CancellationException("分页代次已失效")
+            if (pagination !== request || !ownsJob(index, context[Job])) throw CancellationException("分页代次已失效")
             val fingerprint = if (batch.complete && (contentRevision != null || lookup != null)) {
                 layoutFingerprint(request, batch.fontDependency)
             } else null
             val layout = if (lookup != null) fingerprint?.decodeHex() else null
             val cached = lookup?.cached?.takeIf { layout == null || it.layout == layout }
-            if (cached == null || !batch.content.index.replay(batch.pages, cached::checkpoint) { context.ensureActive() }) {
+            if (resumePoint != null) {
+                val resumeCache = checkNotNull(lookup?.cached)
+                if (!batch.content.index.replay(batch.pages, resumeCache::checkpoint) { context.ensureActive() } ||
+                    batch.complete && layout != resumeCache.layout
+                ) throw ChapterResumeRejected()
+            } else if (cached == null || !batch.content.index.replay(batch.pages, cached::checkpoint) { context.ensureActive() }) {
                 batch.content.index.append(batch.pages) { context.ensureActive() }
             }
             delivered.addAll(batch.pages)
             images?.retain(batch.pages)
+            if (!deferPublish) {
+                val replayed = batch.content.index.replayedPageCount
+                val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
+                val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
+                    batch.content.tocIndex, estimate, batch.complete, fingerprint,
+                    verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0,
+                    resumePoints = if (batch.complete) batch.content.resumePoints else emptyList())
+                acceptPages(index, result)
+                if (lookup != null && layout != null) {
+                    // 先发布，已确认的末批写入在关书时收拢；不持有资源锁或访问已关闭的字体。
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        lookup.remember(layout, delivered, result.index, result.resumePoints)
+                    }
+                }
+            } else if (batch.complete) {
+                finalBatch = batch
+            }
+        }
+        if (deferPublish) {
+            val batch = checkNotNull(finalBatch)
+            val fingerprint = if (contentRevision != null || lookup != null) {
+                layoutFingerprint(request, batch.fontDependency)
+            } else null
+            val layout = if (lookup != null) fingerprint?.decodeHex() else null
+            if (resumePoint != null) {
+                val resumeCache = lookup?.cached ?: throw ChapterResumeRejected()
+                val expectedCfi = resumeCfi ?: throw ChapterResumeRejected()
+                if (readingLayoutMode != ReadingLayoutMode.Paged || navigation != null || anchorInitialized ||
+                    pendingCfi != expectedCfi || layout == null || resumeCache.layout != layout ||
+                    resumePoint.pageIndex + delivered.size != resumeCache.count
+                ) throw ChapterResumeRejected()
+                val targetPage = batch.content.index.pageForCfi(expectedCfi)
+                if (targetPage == null || targetPage !in resumePoint.pageIndex until resumePoint.pageIndex + delivered.size) {
+                    throw ChapterResumeRejected()
+                }
+            }
             val replayed = batch.content.index.replayedPageCount
             val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
             val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
-                batch.content.tocIndex, estimate, batch.complete, fingerprint,
-                verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0)
+                batch.content.tocIndex, estimate, true, fingerprint,
+                verifiedPageBreaks = if (resumePoint != null) delivered.size else batch.content.pageBreaks?.accepted ?: 0,
+                firstPageIndex = resumePoint?.pageIndex ?: 0,
+                totalPages = if (resumePoint != null) resumePoint.pageIndex + delivered.size else null,
+                resumePoints = if (resumePoint == null) batch.content.resumePoints else emptyList())
             acceptPages(index, result)
-            if (lookup != null && layout != null) {
-                // 先发布，已确认的末批写入在关书时收拢；不持有资源锁或访问已关闭的字体。
+            if (lookup != null && layout != null && resumePoint == null) {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    lookup.remember(layout, delivered, result.index)
+                    lookup.remember(layout, delivered, result.index, result.resumePoints)
                 }
             }
         }
@@ -1353,7 +1507,8 @@ class ReaderSession internal constructor(
             val waitingForLayout = !result.complete &&
                 (savedHint?.layoutFingerprint != null || savedHint?.scrollOffset != null)
             val hint = savedHint?.takeIf { it.layoutFingerprint == null || it.layoutFingerprint == result.layoutFingerprint }
-            val waitingForHint = waitingForLayout || hint != null && hint.pageIndex !in result.pages.indices && !result.complete
+            val waitingForHint = waitingForLayout ||
+                hint != null && !result.containsPage(hint.pageIndex) && !result.complete
             val restoredPage = when {
                 candidate == null || waitingForHint -> null
                 positionReady && result.index.containsCfi(pageIndex, candidate) -> pageIndex
@@ -1361,9 +1516,9 @@ class ReaderSession internal constructor(
                 else -> result.pageForCfi(candidate)
             }
             // 未发布后文不能吸附邻文，也不能清除初始/重排待恢复锚点。
-            val firstSource = candidate == null && result.index.cfiForPage(0) != null
+            val firstSource = candidate == null && result.index.cfiForPage(result.firstPageIndex) != null
             if ((positionReady && candidate == null || firstSource || restoredPage != null || result.complete) && result.pages.isNotEmpty()) {
-                pageIndex = restoredPage ?: if (positionReady) pageIndex else 0
+                pageIndex = restoredPage ?: if (positionReady) pageIndex else result.firstPageIndex
                 positionReady = true
                 // 重排始终沿用上次确认的原文锚点，不能改用新页首而逐次向前漂移。
                 if (!anchorInitialized) {
@@ -1387,6 +1542,7 @@ class ReaderSession internal constructor(
         val nearby = nearbyChapterIndices().toList()
         val retained = nearby.toSet() + listOfNotNull(navigation?.chapterIndex)
         jobs.keys.filter { it !in retained }.forEach { jobs.remove(it)?.cancel() }
+        prefixJobs.keys.filter { it !in retained }.forEach { prefixJobs.remove(it)?.cancel() }
         chapters = chapters.filter { (index, state) -> index in retained && (!retrySkipped || state != ChapterPages.BudgetSkipped) }
         if (explicitChapter == chapterIndex || explicitChapter !in nearby) explicitChapter = null
         applyBudget()
@@ -1513,7 +1669,10 @@ class ReaderSession internal constructor(
             rejected += chapters.filter { (index, state) -> state == ChapterPages.Loading && index !in fixed }.keys
         }
         if (rejected.isEmpty()) return
-        for (index in rejected) jobs.remove(index)?.cancel()
+        for (index in rejected) {
+            jobs.remove(index)?.cancel()
+            prefixJobs.remove(index)?.cancel()
+        }
         chapters = chapters.mapValues { (index, state) -> if (index in rejected) ChapterPages.BudgetSkipped else state }
         scrollLayouts.keys.filter { chapters[it] !is ChapterPages.Ready }.forEach(scrollLayouts::remove)
     }
@@ -1537,6 +1696,7 @@ class ReaderSession internal constructor(
         request: Pagination,
         hints: PaginationHints?,
         acquired: (BookFonts.ChapterLease) -> Unit,
+        resume: ChapterResumeRequest? = null,
         consume: suspend (ChapterPageBatch) -> Unit,
     ) = coroutineScope {
         val imageLease = imageResources?.imageLease(ReaderImageOwnerKind.Preparing)
@@ -1554,7 +1714,7 @@ class ReaderSession internal constructor(
             }
             val meter = ChapterPayloadMeter(preparation.chapter, preparation.coordinates.estimatedBytes)
             producer = launch(Dispatchers.IO) {
-                try { producePages(hints, request, preparation, prepared?.images, updates) }
+                try { producePages(hints, request, preparation, prepared?.images, updates, resume) }
                 catch (error: Exception) { updates.close(error) }
                 finally { updates.close() }
             }
@@ -1617,7 +1777,7 @@ class ReaderSession internal constructor(
 
     private suspend fun producePages(
         hints: PaginationHints?, request: Pagination, preparation: ChapterPreparation,
-        images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>,
+        images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>, resume: ChapterResumeRequest? = null,
     ) {
         val (chapter, styled, coordinates, lease) = preparation
         val index = chapter.spineIndex
@@ -1632,8 +1792,9 @@ class ReaderSession internal constructor(
                 // 只在跨页候选段落已经测量后检查实际字体。依赖尚未齐全时继续走普通分页。
                 TextPageBreaks({ layoutFingerprint(request, lease.layoutDependency).decodeHex() == cached.layout }, cached::textCut)
             }
-            val content = ChapterPageContent(chapter, ChapterPageIndex(chapter, emptyList()), coordinates,
-                ChapterTocIndex(chapter, book.toc, index), pageBreaks)
+            val content = ChapterPageContent(chapter,
+                if (resume != null) ChapterPageIndex.resumed(chapter, resume.pageIndex) else ChapterPageIndex(chapter, emptyList()),
+                coordinates, ChapterTocIndex(chapter, book.toc, index), pageBreaks)
             val paragraphFontKey = styled.fontFaces.joinToString(";") { it.toString() } + "|" +
                 request.readerStyle?.defaultFontFamilies.orEmpty().joinToString(",")
             var pending = mutableListOf<ReaderPage>()
@@ -1648,6 +1809,7 @@ class ReaderSession internal constructor(
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
+                resume = resume, onResumePoints = { content.resumePoints = it },
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)

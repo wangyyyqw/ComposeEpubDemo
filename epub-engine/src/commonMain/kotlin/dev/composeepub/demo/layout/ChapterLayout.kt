@@ -110,6 +110,8 @@ internal fun paginateChapterWithImageMetadata(
     pageBreaks: TextPageBreaks? = null,
     paragraphCache: ParagraphLayoutCache? = null,
     paragraphFontKey: String = "",
+    resume: ChapterResumeRequest? = null,
+    onResumePoints: ((List<ChapterResumePoint>) -> Unit)? = null,
     imageFor: (String) -> ImageBitmap? = { null },
 ): List<ReaderPage> {
     checkCancellation()
@@ -117,6 +119,7 @@ internal fun paginateChapterWithImageMetadata(
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
     val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
+    if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
     val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
     // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
@@ -199,6 +202,9 @@ internal fun paginateChapterWithImageMetadata(
     val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(applyProseLineFillEligibility(styledRoot, checkCancellation), checkCancellation)
     } else styledRoot
+    val resumeOffset = if (resume == null) 0 else {
+        (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
+    }
     val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
@@ -211,11 +217,12 @@ internal fun paginateChapterWithImageMetadata(
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
-        preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks)
+        preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
+        initialOffset = resumeOffset)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
-        layoutContract = layoutContract)
+        initialOffset = resumeOffset, layoutContract = layoutContract)
     var failure: Throwable? = null
     try {
         ChapterFlow(
@@ -225,11 +232,13 @@ internal fun paginateChapterWithImageMetadata(
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
-            cover = flowRoot.coverSurface(),
+            cover = flowRoot.coverSurface(), resumePath = resume?.path,
         )
             .block(flowRoot, rootBox)
         prepared.finish()
-        return pages.finish()
+        val result = pages.finish()
+        if (resume == null) onResumePoints?.invoke(resumePointsFor(flowRoot, result))
+        return result
     } catch (error: Throwable) {
         failure = error
         throw error
@@ -293,6 +302,7 @@ private class ChapterFlow(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
     private val cover: StyledElement? = null,
+    private val resumePath: List<Int>? = null,
 ) {
     private var textDecorationLines = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation)
@@ -415,7 +425,10 @@ private class ChapterFlow(
 
     private fun content(node: StyledElement, box: FlowBox) {
         val flow = BlockContent(node, box)
-        node.children.forEach { child -> flow.visit(child, node, null) }
+        val path = resumePath?.takeIf { it.isNotEmpty() && node.sourcePath == it.dropLast(1) }
+        val start = if (path == null) 0 else node.children.indexOfFirst { (it as? StyledElement)?.sourcePath == path }
+            .also { if (it < 0) throw ChapterResumeRejected() }
+        for (index in start until node.children.size) flow.visit(node.children[index], node, null)
         flow.flush()
     }
 

@@ -22,9 +22,16 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     private val pageCfis = mutableListOf<String?>()
     private var anchors = mutableListOf<PageSourceAnchor>()
     private var replayedStarts: MutableMap<String, Int>? = null
+    private var pageOffset = 0
+    internal val firstPageIndex: Int get() = pageOffset
     internal val replayedPageCount: Int get() = replayedStarts?.size ?: 0
 
     init { append(pages) }
+
+    internal companion object {
+        fun resumed(chapter: EpubChapter, firstPageIndex: Int): ChapterPageIndex =
+            ChapterPageIndex(chapter, emptyList()).also { it.pageOffset = firstPageIndex }
+    }
 
     /**
      * 仅回放本次真实封页已验证的普通文本来源，不复用旧字形、坐标或绘制对象。
@@ -39,7 +46,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         for ((i, page) in batch.withIndex()) {
             checkCancellation()
             if (page.spineIndex != spineIndex || page.chapterPath != chapterPath) return false
-            val number = pages.size + i
+            val number = pageOffset + pages.size + i
             val boundary = checkpoint(number, page) ?: return false
             val first = page.lines.firstOrNull()?.firstCfi ?: return false
             if (!page.appendPlainAnchors(number, boundary, additions, checkCancellation)) return false
@@ -51,7 +58,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         // 只有单调的完整前缀可直接按页首定位；后续别名交错时通用追加路径会撤销快捷表。
         if (pages.isEmpty()) replayedStarts = mutableMapOf()
         replayedStarts?.let { lookup ->
-            starts.forEachIndexed { i, cfi -> lookup.getOrPut(cfi) { pages.size + i } }
+            starts.forEachIndexed { i, cfi -> lookup.getOrPut(cfi) { pageOffset + pages.size + i } }
         }
         pages.addAll(batch)
         pageCfis.addAll(starts)
@@ -71,7 +78,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
             require(page.spineIndex == spineIndex && page.chapterPath == chapterPath) {
                 "分页结果必须属于同一章节"
             }
-            page.sourceAnchors(pages.size + index, checkCancellation)
+            page.sourceAnchors(pageOffset + pages.size + index, checkCancellation)
         }.sortedWith(order)
         val visibleCfis = batch.map { it.visibleCfi(cfiIndex, checkCancellation) }
         val previous = anchors.lastOrNull()
@@ -106,8 +113,9 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         if (previous != null && point.sourceOrder(previous.end) < 0) {
             return coveringPage(point, first)
         }
-        if (next != null) return next.pageIndex
-        return if (point.offset == null) pages.lastIndex.takeIf { it >= 0 } else previous?.pageIndex
+        // 恢复片段缺失章首前缀：第一个锚点之前的来源不能吸附到后缀首屏。
+        if (next != null) return if (pageOffset > 0 && first == 0) null else next.pageIndex
+        return if (point.offset == null) pages.lastIndex.takeIf { it >= 0 }?.let { pageOffset + it } else previous?.pageIndex
     }
 
     /** 点 CFI 定位到对应页；范围 CFI 定位到起点。其他章节或无效 CFI 返回空值。 */
@@ -119,7 +127,8 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         replayedStarts?.get(cfi) ?: (cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start)?.let { point ->
             // 元素片段可以定位其真实已显示后代，不能跨到相邻元素的正文。
             if (point.offset == null) return@let anchors.firstOrNull {
-                it.start.sourcePath.take(point.sourcePath.size) == point.sourcePath
+                (pageOffset == 0 || it.start.sourcePath.size == point.sourcePath.size) &&
+                    it.start.sourcePath.take(point.sourcePath.size) == point.sourcePath
             }?.pageIndex
             var first = 0
             var last = anchors.size
@@ -131,7 +140,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         }
 
     /** 本页首个可见来源；重复表头可在多页返回同一 CFI，单独按 CFI 导航仍去首次覆盖页。 */
-    fun cfiForPage(pageIndex: Int): String? = pageCfis.getOrNull(pageIndex)
+    fun cfiForPage(pageIndex: Int): String? = pageCfis.getOrNull(pageIndex - pageOffset)
 
     /** 指定页必须真实覆盖此来源；页号提示不能借相邻来源或章尾回退消歧。 */
     fun containsCfi(pageIndex: Int, cfi: String): Boolean {
@@ -162,7 +171,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
     fun boundsForRange(range: DocumentRange): List<ChapterPageBounds> {
         if (!isValid(range.start) || !isValid(range.end) || range.start.sourceOrder(range.end) >= 0) return emptyList()
         return pages.mapIndexedNotNull { pageIndex, page ->
-            page.boundsForDocumentRange(range).takeIf { it.isNotEmpty() }?.let { ChapterPageBounds(pageIndex, it) }
+            page.boundsForDocumentRange(range).takeIf { it.isNotEmpty() }?.let { ChapterPageBounds(pageOffset + pageIndex, it) }
         }
     }
 
@@ -170,7 +179,7 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
         cfiIndex.resolveRange(cfi)?.let(::boundsForRange).orEmpty()
 
     /** 沿用页内图片优先及生成内容不命中的规则。 */
-    fun hitTest(pageIndex: Int, position: Offset): ReaderPageHit? = pages.getOrNull(pageIndex)?.hitTest(position, cfiIndex)
+    fun hitTest(pageIndex: Int, position: Offset): ReaderPageHit? = pages.getOrNull(pageIndex - pageOffset)?.hitTest(position, cfiIndex)
 
     private fun isValid(point: DocumentPoint): Boolean = cfiIndex.pointAt(point.sourcePath, point.offset) != null
 }
