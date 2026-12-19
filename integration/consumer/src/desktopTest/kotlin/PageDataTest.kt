@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.engine.EpubBorderStyle
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubMarkerKind
+import dev.composeepub.engine.EpubPageData
 import dev.composeepub.engine.EpubPagePaint
 import dev.composeepub.engine.EpubPalette
 import dev.composeepub.engine.EpubReadingRequest
@@ -430,6 +431,36 @@ class PageDataTest {
                 for (color in listOf(Color.Red, Color.Blue)) {
                     assertTrue((0 until 80).any { y -> (0 until 160).any { x -> scrolled[x, y] == color } })
                 }
+            }
+        }
+    }
+
+    @Test
+    fun 宿主预览跨页行内渐变时保持色带与原文范围() = withFixture(
+        firstBody = """<p style="margin:0;font:24px/32px monospace"><span style="duokan-text-fill:
+            linear-gradient(to right,red 0% 50%,blue 50% 100%)">${List(8) { "MM<b>MM</b>MMMM" }.joinToString("<br/>")}</span></p>""",
+    ) { file, cache ->
+        fun checkPage(data: EpubPageData, expected: Color, excluded: Color) {
+            val paint = data.preparePaint(EpubPalette(Color.Black, Color.White))
+            val image = raster { paint.draw(this) }.toPixelMap()
+            assertEquals(32, data.sourceText.count { it == 'M' })
+            assertTrue(data.boundsForRange(data.firstOffset, data.endOffset).isNotEmpty())
+            assertTrue((0 until 128).any { y -> (0 until 240).any { x -> image[x, y] == expected } })
+            assertTrue((0 until 128).none { y -> (0 until 240).any { x -> image[x, y] == excluded } })
+        }
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val first = book.layout(240, 128).data
+                checkPage(first, Color.Red, Color.Blue)
+                val original = book.currentCfi
+                val committed = book.turnPageWithPreview(true) { next ->
+                    assertEquals(first.endOffset, next.firstOffset)
+                    checkPage(next, Color.Blue, Color.Red)
+                    false
+                }
+                assertTrue(!committed)
+                assertEquals(original, book.currentCfi)
+                checkPage(first, Color.Red, Color.Blue)
             }
         }
     }

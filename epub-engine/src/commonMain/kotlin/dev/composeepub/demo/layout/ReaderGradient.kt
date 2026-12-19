@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssGradient
+import dev.composeepub.demo.css.CssGradientScope
 import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBackgroundLayer
 import dev.composeepub.demo.css.CssBackgroundOrigin
@@ -377,7 +378,7 @@ private fun DrawScope.drawLinearGradient(gradient: CssLinearGradient, rect: Rect
 /** 字形与背景共用渐变方向、色标位置和重复周期。画刷只作用于文字前景。 */
 internal data class ReaderTextGradient(
     val gradient: CssLinearGradient,
-    val inline: Boolean,
+    val scope: CssGradientScope?,
     val bounds: Rect? = null,
 ) : ShaderBrush() {
     override fun createShader(size: Size): Shader {

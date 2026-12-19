@@ -1524,12 +1524,16 @@ internal data class CssBackgroundArea(
 )
 
 /** 颜色保留给装饰及无画刷的排版路径。行内渐变按实际文字范围定位。 */
-internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val inline: Boolean)
+internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val scope: CssGradientScope?)
+
+/** 每个发起行内渐变的元素拥有独立范围。子元素可改写字色，仍占用祖先色带的宽度。 */
+internal class CssGradientScope(val parent: CssGradientScope?, val clone: Boolean, val rtl: Boolean)
 
 internal data class CssTextFill(
     val webkitColor: UInt?,
     val duokan: CssGlyphFill?,
     val clipped: CssGlyphFill?,
+    val scope: CssGradientScope?,
 ) {
     fun visible(color: UInt?): CssGlyphFill? = when {
         webkitColor == null && duokan != null -> duokan

@@ -194,6 +194,8 @@ internal class CssStyleComputer(
     init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
 
     private val colorDeclaration = cascade.winner(Color)
+    private val decorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak)
+    private val webkitDecorationBreak = boxDecorationBreak(WebkitBoxDecorationBreak, inherited.webkitBoxDecorationBreak)
 
     fun compute(hasParent: Boolean = true): ComputedCss {
         val color = color()
@@ -357,8 +359,8 @@ internal class CssStyleComputer(
             textEmphasisPosition = computed(TextEmphasisPosition, inherited.textEmphasisPosition, CssTextEmphasisPosition.Over),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
-            boxDecorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak),
-            webkitBoxDecorationBreak = boxDecorationBreak(WebkitBoxDecorationBreak, inherited.webkitBoxDecorationBreak),
+            boxDecorationBreak = decorationBreak,
+            webkitBoxDecorationBreak = webkitDecorationBreak,
             borderCollapse = computed(BorderCollapse, inherited.borderCollapse, CssBorderCollapse.Separate),
             borderSpacing = borderSpacing,
             tableLayout = computed(TableLayout, inherited.tableLayout, CssTableLayout.Auto),
@@ -625,19 +627,23 @@ internal class CssStyleComputer(
         val color = colorDeclaration
         val gradient = color?.value as? CssLinearGradient
         val fill = cascade.winner(WebkitTextFillColor)
-        if (parent == null && gradient == null && fill == null && layer == null) return null
+        if (gradient == null && fill == null && layer == null && parent?.duokan == null) return parent
         val webkit = if (fill.inherits(WebkitTextFillColor)) parent?.webkitColor else fill?.value as? UInt
+        val scope = if (inline && (gradient != null || layer?.gradient is CssLinearGradient)) {
+            val clone = (decorationBreak ?: webkitDecorationBreak) == CssBoxDecorationBreak.Clone
+            CssGradientScope(parent?.scope, clone, inherited.direction == CssDirection.Rtl)
+        } else parent?.scope
         val duokan = when {
-            gradient != null -> CssGlyphFill(gradient.stops.first().color, gradient, inline)
+            gradient != null -> CssGlyphFill(gradient.stops.first().color, gradient, scope)
             color.inherits(Color) || color?.value == CssKeyword.CurrentColor -> parent?.duokan
             else -> null
         }
         val clipped = if (layer == null) parent?.clipped else {
             val first = layer.gradient?.stops?.firstOrNull()?.color ?: background
-            first?.let { CssGlyphFill(it, layer.gradient as? CssLinearGradient, inline) }
+            first?.let { CssGlyphFill(it, layer.gradient as? CssLinearGradient, scope) }
         }
-        if (webkit == null && duokan == null && clipped == null) return null
-        return CssTextFill(webkit, duokan, clipped)
+        if (webkit == null && duokan == null && clipped == null && scope == null) return null
+        return CssTextFill(webkit, duokan, clipped, scope)
     }
 
     private fun computeBackground(color: UInt?, background: UInt?, display: CssDisplay): CssBackgroundLayer {

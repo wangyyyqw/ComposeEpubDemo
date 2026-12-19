@@ -160,6 +160,7 @@ internal data class InlineParagraph(
     val rootDecorationPaint: ReaderPaintStyle? = null,
     /** 仅原始块首段携带，绕排续片不再套用。 */
     val firstLineStyle: CssStyle? = null,
+    val hasInlineGradient: Boolean = false,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -208,6 +209,7 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         layoutMap?.window(start, textEnd),
         proseLineFillOwner,
         rootDecorationPaint,
+        hasInlineGradient = hasInlineGradient,
     )
 }
 
@@ -242,6 +244,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
     private val sourceRuns = mutableListOf<SourceRun>()
     private var authoredInlineRuns = false
+    private var hasInlineGradient = false
     private val sourceMarkers = mutableListOf<ReaderSourceMarker>()
     private val images = mutableListOf<InlineImage>()
     val sourceOffset get() = firstOffset + sourceText.length
@@ -404,11 +407,13 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, finishedSpans, rubies.toList(), boxes.toList(), authoredInlineRuns,
+            hasInlineGradient = hasInlineGradient,
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
-            images.map { it.copy(anchorOffset = firstOffset) }, finishedSpans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns)
+            images.map { it.copy(anchorOffset = firstOffset) }, finishedSpans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns,
+            hasInlineGradient = hasInlineGradient)
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
@@ -497,6 +502,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
 
     private fun closeSpan() {
         val style = currentStyle ?: return
+        if ((style.span.brush as? ReaderTextGradient)?.scope != null) hasInlineGradient = true
         spans += AnnotatedString.Range(style, spanStart, text.length)
     }
 
@@ -554,7 +560,9 @@ internal fun CssStyle.sameLineFont(other: CssStyle): Boolean = this === other ||
 
 private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical: Boolean): Boolean = when {
     first == null || second == null -> first == second
-    else -> first.firstLine === second.firstLine && first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
+    first === second -> true
+    else -> first.backgroundPosition.area.textFill?.scope === second.backgroundPosition.area.textFill?.scope &&
+        first.firstLine === second.firstLine && first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
         first.writingMode == second.writingMode && first.verticalAlign == second.verticalAlign &&
         first.verticalAlignOffset == second.verticalAlignOffset && first.sameLineFont(second) &&
         first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&

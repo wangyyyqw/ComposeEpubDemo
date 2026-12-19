@@ -75,6 +75,70 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 行内色带跨越子样式但相邻同样式元素独立起算() {
+        fun title(vararg children: EpubNode) = EpubElement("span", mapOf("class" to "title"), children.toList())
+        val four = EpubText("MMMM")
+        val content = arrayOf(
+            paragraph(title(four, span("font-weight:bold", "MMMM"), four)),
+            paragraph(title(span("color:lime", "MMMM"), EpubText("MMMMMMMM"))),
+            paragraph(title(EpubText("MMMMMM")), title(EpubText("MMMMMM"))),
+            paragraph(title(four, title(four), EpubText("MMMMMMMM"))),
+        )
+        for (fill in listOf("duokan-text-fill:$splitInk", "background:$splitInk;background-clip:text;color:transparent")) {
+            val page = pages(chapter(".title{$fill}", *content)).single()
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertEquals("RRRRRRBBBBBBGGGGRRBBBBBBRRRBBBRRRBBBRRRRRRBBBBBBBBBB", letterColors(page, image), fill)
+        }
+    }
+
+    @Test
+    fun 行内渐变在强制换行与自动换行后延续色带() {
+        val style = "duokan-text-fill:$splitInk"
+        val text = "M".repeat(24)
+        for (align in listOf("left", "justify")) {
+            val chapter = chapter("p{text-align:$align;white-space:pre-wrap}",
+                paragraph(span(style, "MMMMMMMM\nMMMMMMMM")), paragraph(span(style, text)))
+            val page = pages(chapter).single()
+            assertEquals(4, page.lines.size)
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertEquals("R".repeat(8) + "B".repeat(8) + "R".repeat(12) + "B".repeat(12), letterColors(page, image), align)
+        }
+    }
+
+    @Test
+    fun 行内渐变按父级方向连接不同长度的片段() {
+        val style = "background:$splitInk;background-clip:text;color:transparent;direction:ltr"
+        val content = paragraph(span(style, "MMMMMMMM\nMMMM"))
+        val page = pages(chapter("p{direction:rtl;text-align:left;white-space:pre-wrap}", content)).single()
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        assertEquals("RRBBBBBBRRRR", letterColors(page, image))
+    }
+
+    @Test
+    fun 显式复制行内背景时每行独立着色() {
+        val base = "background:$splitInk;background-clip:text;color:transparent;"
+        for (property in listOf("box-decoration-break", "-webkit-box-decoration-break")) {
+            val content = paragraph(span("$base$property:clone", "MMMMMMMM\nMMMMMMMM"))
+            val page = pages(chapter("p{white-space:pre-wrap}", content)).single()
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertEquals("RRRRBBBBRRRRBBBB", letterColors(page, image), property)
+        }
+    }
+
+    private fun letterColors(page: ReaderPage, image: BufferedImage) = buildString {
+        for (index in page.sourceText.indices) {
+            if (page.sourceText[index] != 'M') continue
+            val box = page.boundsForRange(index, index + 1).single()
+            val area = image.getSubimage(box.left.toInt(), box.top.toInt(), box.width.toInt(), box.height.toInt())
+            val red = pixels(area, Color.Red)
+            val blue = pixels(area, Color.Blue)
+            val green = pixels(area, Color.Green)
+            assertTrue(maxOf(red, blue, green) > 0, "第 ${index + 1} 个字没有填色")
+            append(if (red > blue && red > green) 'R' else if (blue > green) 'B' else 'G')
+        }
+    }
+
+    @Test
     fun 后续纯色能覆盖多看填色且隐藏内容不被画刷复活() {
         val content = paragraph(span("duokan-text-fill:$splitInk;color:lime", "MMMM"),
             span("duokan-text-fill:$splitInk;visibility:hidden", "MMMM"))
