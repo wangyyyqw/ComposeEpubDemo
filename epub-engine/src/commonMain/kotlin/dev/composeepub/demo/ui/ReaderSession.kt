@@ -968,7 +968,9 @@ class ReaderSession internal constructor(
     }
 
     /** 自建界面无动画翻页。按顺序调用，抵达书首或书尾返回 false。 */
-    suspend fun turnPage(forward: Boolean): Boolean {
+    suspend fun turnPage(forward: Boolean): Boolean = turnPageWithPreview(forward, null)
+
+    internal suspend fun turnPageWithPreview(forward: Boolean, preview: (suspend (ReaderPage) -> Boolean)?): Boolean {
         // 跳转错误只属于上一次请求。新翻页仍从已经提交的原页开始，不打断加载中的导航。
         if (isActive && currentPage != null && navigationState is ReaderNavigationState.Failed) cancelNavigation()
         val origin = awaitPage()
@@ -987,7 +989,16 @@ class ReaderSession internal constructor(
         try {
             publications.first { version != navigationVersion || pageAt(target) != null || failed(target) }
             if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
-            check(!failed(target)) { "目标章节读取失败" }
+            val page = checkNotNull(pageAt(target)) { "目标章节读取失败" }
+            if (preview != null) {
+                val lease = retainPresentedPages(listOf(origin, page))
+                val accepted = try { preview(page) } finally { lease?.close() }
+                currentCoroutineContext().ensureActive()
+                if (!isActive || version != navigationVersion || !stillOnOrigin() || adjacent(direction) != target) {
+                    throw CancellationException("预览期间阅读位置已改变")
+                }
+                if (!accepted) return false
+            }
             commit(target)
             return true
         } finally {

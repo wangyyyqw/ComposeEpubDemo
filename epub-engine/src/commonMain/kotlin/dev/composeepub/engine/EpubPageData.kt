@@ -18,6 +18,7 @@ import dev.composeepub.demo.layout.ReaderTableCell
 import dev.composeepub.demo.layout.ReaderTextSlice
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.position.positionLines
+import dev.composeepub.demo.ui.drawPaperContent
 import dev.composeepub.demo.ui.drawPaperPage
 
 /** 当前排版的只读绘制数据，随页面使用。表格来源行只用于定位，文字绘制带已包含表格。 */
@@ -63,6 +64,10 @@ class EpubPagePaint internal constructor(
     /** 沿用阅读组件整纸绘制。inset 使用画布物理像素，高亮使用正文局部 CSS 像素。 */
     fun draw(scope: DrawScope, inset: Offset = Offset.Zero, highlights: List<Rect> = emptyList()) =
         scope.drawPaperPage(page, 0f, inset, paint, highlights)
+
+    /** 使用宿主指定的高亮色和透明度。改变高亮无需重新排版或准备配色。 */
+    fun draw(scope: DrawScope, inset: Offset, highlights: List<Rect>, highlightColor: Color) =
+        scope.drawPaperContent(page, inset, paint, highlights, highlightColor)
 }
 
 class EpubTableCell internal constructor(cell: ReaderTableCell) {

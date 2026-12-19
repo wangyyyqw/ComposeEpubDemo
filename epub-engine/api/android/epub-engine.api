@@ -3398,6 +3398,7 @@ public final class dev/composeepub/engine/EpubPagePaint {
 	public static final field $stable I
 	public final fun draw-d-4ec7I (Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;)V
 	public static synthetic fun draw-d-4ec7I$default (Ldev/composeepub/engine/EpubPagePaint;Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;ILjava/lang/Object;)V
+	public final fun draw-icVWoeI (Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;J)V
 	public final fun getPalette ()Ldev/composeepub/engine/EpubPalette;
 	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;
 }
@@ -3498,6 +3499,7 @@ public final class dev/composeepub/engine/EpubReadingSession {
 	public final fun sourceRange (Ljava/lang/String;Ljava/lang/String;I)Ldev/composeepub/engine/EpubSourceRange;
 	public static synthetic fun sourceRange$default (Ldev/composeepub/engine/EpubReadingSession;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Ldev/composeepub/engine/EpubSourceRange;
 	public final fun turnPage (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun turnPageWithPreview (ZLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class dev/composeepub/engine/EpubRemoteImageRequest {

@@ -82,6 +82,13 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
     /** 书首或书尾无法继续翻页时返回 false。 */
     suspend fun turnPage(forward: Boolean): Boolean = session.turnPage(forward)
 
+    /**
+     * 目标页就绪后，宿主在 [preview] 中绘制翻页过程。返回 true 提交，false 回弹。
+     * 只在回调期间使用目标页。书首书尾返回 false 且不执行回调。重排或导航替换时取消提交。
+     */
+    suspend fun turnPageWithPreview(forward: Boolean, preview: suspend (EpubPageData) -> Boolean): Boolean =
+        session.turnPageWithPreview(forward) { preview(EpubPageData(it)) }
+
     suspend fun goToChapter(index: Int): EpubPageView {
         session.jumpToChapter(index)
         return EpubPageView(session, session.awaitPage())

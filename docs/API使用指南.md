@@ -119,6 +119,48 @@ fun DrawScope.drawNightPage(paint: EpubPagePaint, marks: List<Rect>) {
 
 在页面或配色改变时准备一次，绘制时复用结果。整纸接口会铺纸色、绘制作者背景、正文和高亮，整页图片按纸面边界处理。`inset` 为正文原点相对画布左上角的物理像素偏移，正文及高亮由绘制器按画布密度缩放。自建透明预览仍可调用原来的 `page.draw(scope)` 或 `slice.draw(scope)`。
 
+### 宿主自行绘制翻页过程
+
+以下接口从当前开发版开始提供，旧 `0.1.0` 包仅支持直接翻页与默认高亮。先完成排版，再按顺序调用 `turnPageWithPreview`。目标页准备好后，宿主在挂起回调中按自己的帧时钟绘制。返回 `true` 提交一次，返回 `false` 保留原页。书首或书尾没有目标时不进入回调，直接返回 `false`。
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import dev.composeepub.engine.EpubPagePaint
+import dev.composeepub.engine.EpubPalette
+import dev.composeepub.engine.EpubReadingSession
+
+suspend fun nextPage(
+    book: EpubReadingSession,
+    palette: EpubPalette,
+    animate: suspend (EpubPagePaint, EpubPagePaint) -> Boolean,
+): Boolean {
+    val current = book.currentPage?.data?.preparePaint(palette) ?: return false
+    return book.turnPageWithPreview(forward = true) { target ->
+        animate(current, target.preparePaint(palette))
+    }
+}
+
+fun DrawScope.drawFrame(
+    current: EpubPagePaint,
+    next: EpubPagePaint,
+    progress: Float,
+    marks: List<Rect>,
+) {
+    current.draw(this, Offset.Zero, marks, Color(0x664A90E2))
+    val edge = size.width * (1f - progress.coerceIn(0f, 1f))
+    clipRect(left = edge) { translate(edge) { next.draw(this) } }
+}
+```
+
+示例中正文与纸面等大。`animate` 由宿主实现，可在界面或离屏画布反复调用 `drawFrame`。当前页与目标页的配色各准备一次，逐帧改变位移、裁剪和高亮即可。带边距时分别传入两页的物理偏移。多色标注可另用宿主画布绘制。
+
+回调返回后丢弃预览对象，不再调用 `turnPage`。异常或协程取消会释放预览资源并传播给调用方。动画期间发生重排或导航时，停止旧帧绘制并从新页取框，旧回调无法覆盖新位置。阅读会话应覆盖整个动画期。
+
 ### 需要出血的自建纸面
 
 使用 `EpubReader` 时，组件自动传入整纸边界。自建界面需要在排版前提供同一块纸面，头图的宽度、正文起点和点击范围才会一起调整。例如纸面为 392 × 688，正文为 360 × 640，左右各留 16，上下各留 24，均按 CSS 像素计算。

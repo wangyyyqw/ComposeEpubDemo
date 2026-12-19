@@ -4099,6 +4099,7 @@ final class dev.composeepub.engine/EpubPagePaint { // dev.composeepub.engine/Epu
         final fun <get-palette>(): dev.composeepub.engine/EpubPalette // dev.composeepub.engine/EpubPagePaint.palette.<get-palette>|<get-palette>(){}[0]
 
     final fun draw(androidx.compose.ui.graphics.drawscope/DrawScope, androidx.compose.ui.geometry/Offset = ..., kotlin.collections/List<androidx.compose.ui.geometry/Rect> = ...) // dev.composeepub.engine/EpubPagePaint.draw|draw(androidx.compose.ui.graphics.drawscope.DrawScope;androidx.compose.ui.geometry.Offset;kotlin.collections.List<androidx.compose.ui.geometry.Rect>){}[0]
+    final fun draw(androidx.compose.ui.graphics.drawscope/DrawScope, androidx.compose.ui.geometry/Offset, kotlin.collections/List<androidx.compose.ui.geometry/Rect>, androidx.compose.ui.graphics/Color) // dev.composeepub.engine/EpubPagePaint.draw|draw(androidx.compose.ui.graphics.drawscope.DrawScope;androidx.compose.ui.geometry.Offset;kotlin.collections.List<androidx.compose.ui.geometry.Rect>;androidx.compose.ui.graphics.Color){}[0]
     final fun layoutFor(androidx.compose.ui.text/TextLayoutResult): androidx.compose.ui.text/TextLayoutResult // dev.composeepub.engine/EpubPagePaint.layoutFor|layoutFor(androidx.compose.ui.text.TextLayoutResult){}[0]
 }
 
@@ -4201,6 +4202,7 @@ final class dev.composeepub.engine/EpubReadingSession { // dev.composeepub.engin
     final suspend fun layoutPaper(kotlin/Int, kotlin/Int, androidx.compose.ui.geometry/Rect, dev.composeepub.engine/EpubTextStyle? = ..., kotlin/Float = ...): dev.composeepub.engine/EpubPageView // dev.composeepub.engine/EpubReadingSession.layoutPaper|layoutPaper(kotlin.Int;kotlin.Int;androidx.compose.ui.geometry.Rect;dev.composeepub.engine.EpubTextStyle?;kotlin.Float){}[0]
     final suspend fun layoutWithStyle(kotlin/Int, kotlin/Int, dev.composeepub.engine/EpubTextStyle, kotlin/Float = ...): dev.composeepub.engine/EpubPageView // dev.composeepub.engine/EpubReadingSession.layoutWithStyle|layoutWithStyle(kotlin.Int;kotlin.Int;dev.composeepub.engine.EpubTextStyle;kotlin.Float){}[0]
     final suspend fun turnPage(kotlin/Boolean): kotlin/Boolean // dev.composeepub.engine/EpubReadingSession.turnPage|turnPage(kotlin.Boolean){}[0]
+    final suspend fun turnPageWithPreview(kotlin/Boolean, kotlin.coroutines/SuspendFunction1<dev.composeepub.engine/EpubPageData, kotlin/Boolean>): kotlin/Boolean // dev.composeepub.engine/EpubReadingSession.turnPageWithPreview|turnPageWithPreview(kotlin.Boolean;kotlin.coroutines.SuspendFunction1<dev.composeepub.engine.EpubPageData,kotlin.Boolean>){}[0]
 }
 
 final class dev.composeepub.engine/EpubRemoteImageRequest { // dev.composeepub.engine/EpubRemoteImageRequest|null[0]
