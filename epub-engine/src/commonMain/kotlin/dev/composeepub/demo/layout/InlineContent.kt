@@ -24,7 +24,7 @@ import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.superscriptShift
 import kotlin.jvm.JvmOverloads
 
-/** 只在行内构流期间保留祖先。无声明的包装延续最近文字偏移，有声明的节点重新定位。 */
+/** 只在行内构流期间保留祖先。每层相对父级计算一次偏移，文字和替换盒共享累计值。 */
 internal class InlineScope(
     private val node: StyledElement,
     private val parent: InlineScope?,
@@ -38,12 +38,10 @@ internal class InlineScope(
         else -> paragraph.takeIf { it.textDecorationLines.isNotEmpty() }
     }
     val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
-    val textStyle: CssStyle = node.style.let { css ->
-        val owner = if (!css.hasLocalDeclarations && css.verticalAlign == CssVerticalAlign.Baseline &&
-            css.verticalAlignOffset == null) parent?.textStyle ?: css else css
-        val shift = owner.verticalAlignShift(parentStyle.fontSize, owner.lineHeight ?: owner.fontSize)
-        if (shift == 0f) css else css.copy(verticalAlign = owner.verticalAlign, verticalAlignOffset = CssLength(-shift))
-    }
+    private val localShift = node.style.run { verticalAlignShift(parentStyle.fontSize, lineHeight ?: fontSize) }
+    private val baselineOffset: Float = (parent?.baselineOffset ?: 0f) + localShift
+    val textStyle: CssStyle = if (localShift == 0f && baselineOffset == 0f) node.style else
+        node.style.copy(verticalAlignOffset = CssLength(-baselineOffset))
 
     /** 替换盒以直接父元素的基线定位，普通链接等无位移包装不重复计入上标偏移。 */
     fun objectAlignment(span: (CssStyle) -> SpanStyle): InlineImageAlignment {
@@ -51,7 +49,7 @@ internal class InlineScope(
         val align = if (css.verticalAlignOffset != null) CssVerticalAlign.Baseline else css.verticalAlign
         val shift = if (align == CssVerticalAlign.Middle) {
             -parentStyle.fontSize * (parentStyle.fontSizeAdjust ?: .5f) / 2f
-        } else css.verticalAlignShift(parentStyle.fontSize, css.lineHeight ?: css.fontSize)
+        } else localShift
         val wrapper = if (paragraph.writingMode == CssWritingMode.HorizontalTb) parent?.wrapper(span) else null
         return InlineImageAlignment(align, shift + (wrapper?.offset ?: 0f), wrapper)
     }
@@ -59,10 +57,9 @@ internal class InlineScope(
     private fun wrapper(span: (CssStyle) -> SpanStyle): InlineWrapper? {
         val outer = parent?.wrapper(span)
         val css = node.style
-        val shift = css.verticalAlignShift(parentStyle.fontSize, css.lineHeight ?: css.fontSize)
-        if (shift == 0f && css.sameLineFont(parentStyle)) return outer
+        if (localShift == 0f && css.sameLineFont(parentStyle)) return outer
         val font = span(css).copy(baselineShift = null)
-        return InlineWrapper(font, css.lineHeight, (outer?.offset ?: 0f) + shift, outer)
+        return InlineWrapper(font, css.lineHeight, baselineOffset, outer)
     }
 
     /** 掌阅注号只跳过直接包裹图片的链接和上标，保留外层正文的实际阅读字号。 */

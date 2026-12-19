@@ -73,15 +73,20 @@ class InlineBaselineParityTest {
     }
 
     @Test
-    fun 父字号决定偏移且嵌套声明不重复累加() {
+    fun 上下标相对父级累加且改颜色不重置偏移() {
         val text = "<sup style='font-size:.6em'>1</sup><sup><sup>2</sup></sup>" +
-            "<sup><span style='color:red'>3</span></sup><span style='vertical-align:3px'><span>4</span></span>"
-        render("<p>A${text}B</p>") { _, page ->
-            val line = page.lines.single()
-            assertEquals(-7f, shift(line, 1, 10.8f), .001f)
-            assertEquals(-5.98f, shift(line, 2, 12.4002f), .001f)
-            assertEquals(0f, shift(line, 3, 14.94f), .001f)
-            assertEquals(-3f, shift(line, 4, 18f), .001f)
+            "<sup><span style='color:red'>3</span></sup><span style='vertical-align:3px'><span>4</span></span>" +
+            "<sup><span style='vertical-align:-7px'>5</span></sup>"
+        for (body in listOf("<p>A${text}B</p>", "<table><tr><td>A${text}B</td></tr></table>")) {
+            render(body) { _, page ->
+                val line = (page.lines + page.tableLines).single()
+                assertEquals(-7f, shift(line, 1, 10.8f), .001f)
+                assertEquals(-12.98f, shift(line, 2, 12.4002f), .001f)
+                assertEquals(-7f, shift(line, 3, 14.94f), .001f)
+                assertEquals(-3f, shift(line, 4, 18f), .001f)
+                assertEquals(0f, shift(line, 5, 14.94f), .001f)
+                assertEquals(0f, shift(line, 6, 18f), .001f)
+            }
         }
     }
 
