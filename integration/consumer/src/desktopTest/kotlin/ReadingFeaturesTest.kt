@@ -127,7 +127,10 @@ class ReadingFeaturesTest {
                     val scroll = book.scrolling
                     scroll.enabled = true
                     val restore = assertNotNull(scroll.pendingRestore)
-                    val slices = scroll.updates.first { pages -> pages.count { it.chapterIndex == 0 } >= 2 }
+                    assertEquals(0, restore.chapterIndex)
+                    val slices = scroll.updates.first { pages ->
+                        pages.count { it.chapterIndex == restore.chapterIndex } >= 2
+                    }.filter { it.chapterIndex == restore.chapterIndex }
                     val first = slices.single { it.pageIndex == restore.pageIndex }
                     assertTrue(restore.acknowledge(first, restore.offset))
                     assertFalse(restore.acknowledge(first, restore.offset))
