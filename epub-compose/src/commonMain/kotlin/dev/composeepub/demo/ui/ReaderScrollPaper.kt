@@ -272,7 +272,7 @@ private fun ScrollPaperList(
             pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
         }
     }
-    val layers = rememberPaperLayers(reader, paints, capacity = 8)
+    val layers = rememberPaperLayers(reader, paints)
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
             ScrollPaperSegment(reader, page, layers, paints, originX)

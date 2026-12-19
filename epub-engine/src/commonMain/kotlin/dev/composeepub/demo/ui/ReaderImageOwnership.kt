@@ -32,6 +32,7 @@ internal data class ReaderImageOwnershipUsage(
     val tasks: Int,
     /** 包括已经没有请求所有者、但回调尚未实际返回的旧API任务。 */
     val retiringTasks: Int,
+    val presentedLayerBytes: Long,
 )
 
 /** 每个ReaderImageResources独有，无空闲缓存；状态更新不执行IO或等待任务。 */
@@ -40,6 +41,7 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
         val kind: ReaderImageOwnerKind,
         val requests: Map<ReaderImageDecodeKey, Int> = emptyMap(),
         val bitmaps: Set<ReaderBitmapIdentity> = emptySet(),
+        val surfaces: Map<Any, Long> = emptyMap(),
     )
     internal class Task(val key: ReaderImageDecodeKey)
     private data class State(
@@ -55,11 +57,18 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
 
     /** 也作为remember值，废弃组合和离开组合均归还，避免组合未提交的租约泄漏。 */
     inner class Lease internal constructor() : RememberObserver {
-        fun retain(pages: List<ReaderPage>) {
+        fun retain(pages: List<ReaderPage>) = retain(pages, 1f)
+
+        internal fun retain(pages: List<ReaderPage>, pixelRatio: Float) {
             val bitmaps = readerPageBitmaps(pages)
             state.update { current ->
                 val owner = checkNotNull(current.owners[this]) { "图片所有者已归还" }
-                current.copy(owners = current.owners + (this to owner.copy(bitmaps = owner.bitmaps + bitmaps)))
+                val surfaces = if (owner.kind != ReaderImageOwnerKind.Presenting) owner.surfaces else
+                    owner.surfaces + pages.associate { page ->
+                        val size = IntSize((page.viewportWidth * pixelRatio).toInt(), (page.viewportHeight * pixelRatio).toInt())
+                        page.presentationKey to (readerRgbaEstimatedBytes(size) ?: 0L)
+                    }
+                current.copy(owners = current.owners + (this to owner.copy(bitmaps = owner.bitmaps + bitmaps, surfaces = surfaces)))
             }
         }
 
@@ -155,6 +164,14 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
 
     internal fun closing() { state.update { it.copy(closing = true) } }
 
+    /** 按唯一呈现页估算一份 RGBA 纸面，实际图层分配由平台决定。 */
+    internal val presentedLayerBytes: Long get() = state.value.presentedLayerBytes()
+
+    private fun State.presentedLayerBytes(): Long {
+        if (owners.values.none { it.surfaces.isNotEmpty() }) return 0L
+        return buildMap { owners.values.forEach { putAll(it.surfaces) } }.values.sum()
+    }
+
     internal val usage: ReaderImageOwnershipUsage
         get() {
             val current = state.value
@@ -164,7 +181,7 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
                 current.completed.size, images.size, images.fold(0L) { total, image ->
                     total + image.estimatedBytes.coerceAtMost(Long.MAX_VALUE - total)
                 }, current.tasks.size,
-                current.tasks.count { current.closing || it in current.retiring || it.key !in requests })
+                current.tasks.count { current.closing || it in current.retiring || it.key !in requests }, current.presentedLayerBytes())
         }
 
     private fun State.pruned(): State {

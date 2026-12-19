@@ -61,6 +61,10 @@ class ReaderImageOwnershipSessionTest {
         awaitOwnershipChapter(f.reader, 3)
         val target = assertNotNull(f.reader.currentPage)
         val currentLease = assertNotNull(f.reader.retainPresentedPages(listOf(current)))
+        val layer = assertNotNull(f.reader.retainPresentedPages(listOf(current)))
+        assertEquals(200L * 250 * 4, f.reader.memoryUsage.presentedLayerBytes)
+        layer.close()
+        assertEquals(200L * 250 * 4, f.reader.memoryUsage.presentedLayerBytes)
         val targetLease = assertNotNull(f.reader.retainPresentedPages(listOf(target)))
         f.job.cancelAndJoin()
         assertEquals(mapOf(ReaderImageOwnerKind.Presenting to 2), f.resources.imageUsage.owners)
@@ -68,6 +72,7 @@ class ReaderImageOwnershipSessionTest {
         currentLease.onForgotten()
         assertEquals(1, f.resources.imageUsage.bitmapCount)
         targetLease.onForgotten()
+        assertEquals(0L, f.reader.memoryUsage.presentedLayerBytes)
         assertEquals(0, f.resources.imageUsage.bitmapCount)
         assertEquals(0, f.resources.imageUsage.variants)
     }

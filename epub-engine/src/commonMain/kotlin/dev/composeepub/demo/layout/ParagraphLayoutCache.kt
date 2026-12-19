@@ -110,6 +110,9 @@ internal class ParagraphLayoutCache(
     }
 
     val retainedBytes: Long get() = monitor.withLock { bytes }
+    fun exclusiveBytes(held: (TextLayoutResult) -> Boolean): Long = monitor.withLock {
+        entries.values.sumOf { if (held(it.layout)) 0L else it.bytes }
+    }
     val size: Int get() = monitor.withLock { entries.size }
     val hitCount: Long get() = monitor.withLock { hits }
     val missCount: Long get() = monitor.withLock { misses }

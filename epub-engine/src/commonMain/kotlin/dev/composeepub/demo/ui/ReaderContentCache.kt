@@ -35,7 +35,7 @@ internal class ReaderContentCache(
     }
 
     private data class ChapterKey(val spineIndex: Int, val path: String)
-    private data class ChapterEntry(val chapter: EpubChapter, val bytes: Long, val stamp: Long)
+    private data class ChapterEntry(val chapter: EpubChapter, val bytes: Long, val domBytes: Long, val stamp: Long)
 
     private data class PreparedKey(
         val chapter: IdentityKey<EpubChapter>,
@@ -75,21 +75,35 @@ internal class ReaderContentCache(
     }
 
     fun putChapter(chapter: EpubChapter) {
-        val bytes = chapter.root.estimatedCacheBytes() + chapter.styleSheets.sumOf {
+        val domBytes = chapter.root.estimatedCacheBytes()
+        val bytes = domBytes + chapter.styleSheets.sumOf {
             64L + (it.path.length + it.text.length) * 2L
         }
         if (maxChapters <= 0 || bytes > maxChapterBytes) return
         monitor.withLock {
             val key = ChapterKey(chapter.spineIndex, chapter.path)
-            chapters.remove(key)?.let { chapterBytes -= it.bytes }
-            chapters[key] = ChapterEntry(chapter, bytes, ++stamp)
+            if (chapters.containsKey(key)) removeChapter(key)
+            chapters[key] = ChapterEntry(chapter, bytes, domBytes, ++stamp)
             chapterBytes += bytes
             while (chapters.size > maxChapters || chapterBytes > maxChapterBytes) {
                 val oldest = chapters.entries.firstOrNull() ?: break
-                chapters.remove(oldest.key)
-                chapterBytes -= oldest.value.bytes
+                removeChapter(oldest.key)
                 evictions++
             }
+        }
+    }
+
+    /** 样式键引用原章节。解析条目退出后不能留下永远无法再命中的样式。 */
+    private fun removeChapter(key: ChapterKey) {
+        val entry = chapters.remove(key) ?: return
+        chapterBytes -= entry.bytes
+        val iterator = prepared.entries.iterator()
+        while (iterator.hasNext()) {
+            val (style, value) = iterator.next()
+            if (style.chapter.value !== entry.chapter) continue
+            iterator.remove()
+            preparedBytes -= value.bytes
+            evictions++
         }
     }
 
@@ -132,6 +146,7 @@ internal class ReaderContentCache(
         val key = PreparedKey(IdentityKey(chapter), IdentityKey(author), width, height, dark,
             baseFontSize, baseLineHeight, readerStyle)
         monitor.withLock {
+            if (chapters[ChapterKey(chapter.spineIndex, chapter.path)]?.chapter !== chapter) return@withLock
             prepared.remove(key)?.let { preparedBytes -= it.bytes }
             prepared[key] = PreparedEntry(value, bytes, ++stamp)
             preparedBytes += bytes
@@ -152,14 +167,22 @@ internal class ReaderContentCache(
         ContentCacheStats(chapterHits, chapterMisses, preparedHits, preparedMisses, evictions, chapterBytes, preparedBytes)
     }
 
+    fun exclusiveBytes(ready: List<ChapterPages.Ready>): Pair<Long, Long> = monitor.withLock {
+        val dom = chapters.values.sumOf { entry -> if (ready.any { it.chapter === entry.chapter }) entry.domBytes else 0L }
+        val coordinates = prepared.values.sumOf { entry ->
+            val value = entry.prepared.coordinates
+            if (ready.any { it.coordinates === value }) value.estimatedBytes else 0L
+        }
+        (chapterBytes - dom) to (preparedBytes - coordinates)
+    }
+
     fun evictOne(): Boolean = monitor.withLock {
         val chapterOldest = chapters.entries.firstOrNull()
         val preparedOldest = prepared.entries.firstOrNull()
         when {
             chapterOldest == null && preparedOldest == null -> false
             preparedOldest == null || chapterOldest != null && chapterOldest.value.stamp < preparedOldest.value.stamp -> {
-                chapters.remove(chapterOldest!!.key)
-                chapterBytes -= chapterOldest.value.bytes
+                removeChapter(chapterOldest!!.key)
                 evictions++
                 true
             }
@@ -195,6 +218,7 @@ internal data class SessionMemoryUsage(
     val encodedImageBytes: Long,
     val inlineImageBytes: Long,
     val imageBitmapBytes: Long,
+    val presentedLayerBytes: Long,
     val totalManagedBytes: Long,
     val budgetBytes: Long,
 ) {

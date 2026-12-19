@@ -81,16 +81,27 @@ internal class ReaderChapterCache(
 
     fun memoryUsage(): SessionMemoryUsage {
         val chaptersBytes = cacheUsage.estimatedBytes
-        val content = contentCache.stats
-        val paragraphsBytes = paragraphCache.retainedBytes
+        val ready = states.values.filterIsInstance<ChapterPages.Ready>()
+        val (parsed, prepared) = contentCache.exclusiveBytes(ready)
+        val layouts = ready.pageLayouts()
+        val paragraphsBytes = paragraphCache.exclusiveBytes { Identity(it) in layouts }
         val encoded = imageResources?.encodedImageBytes ?: 0L
         val inline = imageResources?.inlineEncodedImageBytes ?: 0L
-        val bitmaps = imageResources?.imageUsage?.estimatedBitmapBytes ?: 0L
+        val images = imageResources?.imageUsage
+        val layers = images?.presentedLayerBytes ?: 0L
         return SessionMemoryUsage(
-            chaptersBytes, content.parsedBytes, content.preparedBytes, paragraphsBytes,
-            encoded, inline, bitmaps, chaptersBytes + content.parsedBytes + content.preparedBytes + paragraphsBytes + encoded + inline,
+            chaptersBytes, parsed, prepared, paragraphsBytes, encoded, inline, images?.estimatedBitmapBytes ?: 0L, layers,
+            chaptersBytes + parsed + prepared + paragraphsBytes + encoded + inline + layers,
             budget.maxBytes,
         )
+    }
+
+    private fun List<ChapterPages.Ready>.pageLayouts() = buildSet {
+        for (chapter in this@pageLayouts) for (page in chapter.pages) {
+            page.lines.forEach { add(Identity(it.textLayout)) }
+            page.tableLines.forEach { add(Identity(it.textLayout)) }
+            page.textSlices.forEach { add(Identity(it.layout)) }
+        }
     }
 
     fun readyEstimates(): Map<Int, ChapterPayloadEstimate> = states.mapNotNull { (index, state) ->
@@ -110,9 +121,21 @@ internal class ReaderChapterCache(
 
     fun trimAuxiliaryCaches() {
         val encoded = (imageResources?.encodedImageBytes ?: 0L) + (imageResources?.inlineEncodedImageBytes ?: 0L)
-        val limit = (budget.maxBytes - cacheUsage.estimatedBytes - encoded).coerceAtLeast(0L)
-        while (contentCache.estimatedBytes + paragraphCache.retainedBytes > limit) {
-            val evicted = if (paragraphCache.retainedBytes > contentCache.estimatedBytes) {
+        val limit = budget.maxBytes - cacheUsage.estimatedBytes - encoded - (imageResources?.presentedLayerBytes ?: 0L)
+        // 未超出上界时不遍历页面。压力下按实际独占字节选择淘汰对象，整轮只收集一次布局引用。
+        if (contentCache.estimatedBytes + paragraphCache.retainedBytes <= limit) return
+        if (limit <= 0) {
+            contentCache.clear()
+            paragraphCache.clear()
+            return
+        }
+        val ready = states.values.filterIsInstance<ChapterPages.Ready>()
+        val layouts = ready.pageLayouts()
+        while (true) {
+            val (parsed, prepared) = contentCache.exclusiveBytes(ready)
+            val paragraphs = paragraphCache.exclusiveBytes { Identity(it) in layouts }
+            if (parsed + prepared + paragraphs <= limit) break
+            val evicted = if (paragraphs > parsed + prepared) {
                 paragraphCache.evictOne() || contentCache.evictOne()
             } else {
                 contentCache.evictOne() || paragraphCache.evictOne()

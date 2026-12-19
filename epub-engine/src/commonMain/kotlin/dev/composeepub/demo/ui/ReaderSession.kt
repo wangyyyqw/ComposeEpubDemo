@@ -897,7 +897,9 @@ class ReaderSession internal constructor(
 
     /** 由正式Canvas的remember持有；新的保护先取得，旧值遗忘或组合废弃时归还。 */
     fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
-        if (pages.isEmpty()) null else imageResources?.imageLease(ReaderImageOwnerKind.Presenting)?.also { it.retain(pages) }
+        if (pages.isEmpty()) null else imageResources?.imageLease(ReaderImageOwnerKind.Presenting)?.also {
+            it.retain(pages, pagination?.devicePixelRatio ?: 1f)
+        }
 
     // 自建界面不一定有 Compose 帧时钟。分页交付或导航失效时直接唤醒调用者。
     private val publications: Flow<Int> get() = events.publications

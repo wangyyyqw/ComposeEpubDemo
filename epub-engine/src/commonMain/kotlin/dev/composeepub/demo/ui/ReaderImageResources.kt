@@ -148,6 +148,7 @@ internal class ReaderImageResources(
     val archiveImageByteLimit: Long get() = policy.maxImageBytes.toLong()
 
     val imageUsage: ReaderImageOwnershipUsage get() = ownership.usage
+    val presentedLayerBytes: Long get() = ownership.presentedLayerBytes
 
     /** 保持 Archive 原字节及读取预留的既有统计口径。 */
     internal val encodedImageBytes: Long get() = archiveEncodedBudget.usedBytes

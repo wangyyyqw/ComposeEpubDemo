@@ -73,6 +73,8 @@ class ReaderPage internal constructor(
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
 ) {
+    /** 同一页的组合和图层可能分别持有租约，计量标识不反向持有页面。 */
+    internal val presentationKey = Any()
     private fun extendsTo(edge: (CssBleed) -> Boolean) =
         backgrounds.any { edge(it.bleed) } || borders.any { edge(it.bleed) } ||
             blockImageClips.values.any { edge(it.bleed) }

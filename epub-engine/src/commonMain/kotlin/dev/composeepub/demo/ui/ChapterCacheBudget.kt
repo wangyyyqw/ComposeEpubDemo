@@ -167,7 +167,7 @@ internal fun EpubNode.estimatedCacheBytes(): Long = when (this) {
 }
 
 /** 用引用而非值去重，避免相同内容的独立布局/位图被误算成一次分配。 */
-private class Identity<T : Any>(val value: T) {
+internal class Identity<T : Any>(val value: T) {
     override fun equals(other: Any?): Boolean = other is Identity<*> && value === other.value
     override fun hashCode(): Int = value.hashCode()
 }

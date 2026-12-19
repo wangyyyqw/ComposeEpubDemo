@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.CssAuthorStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
@@ -16,6 +17,7 @@ import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.position.ChapterTextCoordinates
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -40,6 +42,25 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseThreeCacheTest {
+    @Test
+    fun `淘汰解析条目同步释放样式并拒绝迟到的写入`() = withEpubBook(
+        progressBookEntries(listOf("<p>甲</p>", "<p>乙</p>"), baseCss()),
+    ) { book ->
+        val cache = ReaderContentCache(maxChapters = 1)
+        val chapter = book.loadChapter(0)
+        val styled = prepareChapterStyles(chapter)
+        val author = CssAuthorStyles(emptyList(), emptyList())
+        val prepared = PreparedChapter(styled, ChapterTextCoordinates(chapter, styled.root))
+        fun store() = cache.putPrepared(chapter, author, 200, 120, false, 16f, null, null, prepared)
+        cache.putChapter(chapter)
+        store()
+        assertTrue(cache.styledBytes > 0)
+        cache.putChapter(book.loadChapter(1))
+        assertEquals(0L, cache.styledBytes)
+        store()
+        assertEquals(0L, cache.styledBytes)
+    }
+
     @Test
     fun `同会话往返章节复用解析结果且淘汰后重新进入不重复读章`() {
         val entries = progressBookEntries((0..3).map { "<p>章节${it}正文</p>" }, baseCss())
@@ -271,7 +292,10 @@ class ReaderPhaseThreeCacheTest {
                         } else {
                             assertTrue(usage.parsedChapterBytes > 0)
                             assertTrue(usage.preparedStyleBytes > 0)
-                            assertTrue(usage.paragraphLayoutBytes > 0)
+                            assertTrue(reader.paragraphCacheStats.retainedBytes > 0)
+                            assertEquals(0L, usage.paragraphLayoutBytes, "已准入页面的段落布局只计一次")
+                            assertTrue(usage.parsedChapterBytes < reader.contentCacheStats.parsedBytes)
+                            assertTrue(usage.preparedStyleBytes < reader.contentCacheStats.preparedBytes)
                         }
                     } finally {
                         job.cancelAndJoin()
