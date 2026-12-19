@@ -154,7 +154,9 @@ python3 tools/compare_android_benchmark.py "$OUT/before.json" "$OUT/after.json"
 
 ### 5. 第30项桌面确定性基准
 
-第30项的长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章样本由 [StageFiveDeterministicBenchmarkTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/performance/StageFiveDeterministicBenchmarkTest.kt) 正式执行，经 [run_stage5_benchmark.py](../tools/run_stage5_benchmark.py) 以独立测试 JVM 重复测量。每轮 JSON 保留输入身份、结果校验值、原始耗时和当前线程分配字节；汇总要求各轮校验值与输入一致，并输出时间与分配量的中位数、P95、最小值和最大值。脚本自身回归用 `cd tools && python3 -m unittest test_stage5_benchmark.py`。桌面结果只报告功能和局部成本，Android 隔离 Release 的真机帧与 PSS 继续按第 3 节单独采集，无真机时明确标记待测。
+第 30 项的长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章样本由 [StageFiveDeterministicBenchmarkTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/performance/StageFiveDeterministicBenchmarkTest.kt) 执行，经 [run_stage5_benchmark.py](../tools/run_stage5_benchmark.py) 以独立测试 JVM 重复测量。第 2 版报告将 SHA-256 校验移出计时区，反向跨章只累计三次未命中末页的翻页等待和提交，排除前置跳转。搜索必须返回 216 个带来源的命中。旧报告需重新采集。
+
+每轮 JSON 单列调用线程 `allocatedBytes` 和 JVM 全线程 `jvmAllocatedBytes`。后者包含异步搜索、分页及同期其他 JVM 线程的分配。汇总要求各轮校验值与输入一致，并输出耗时和两类分配量的中位数、P95、最小值和最大值。脚本回归用 `python3 -m unittest discover -s tools -p 'test_*benchmark.py'`。桌面结果只报告功能和局部成本，Android 隔离 Release 的真机帧与 PSS 继续按第 3 节单独采集，无真机时明确标记待测。
 
 ```sh
 python3 tools/run_stage5_benchmark.py --runs 5 --out "$OUT/stage5-desktop"

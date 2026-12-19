@@ -47,6 +47,8 @@ def distribution(values):
 def summarize(reports):
     if not reports:
         raise ValueError("缺少运行报告")
+    if any(report.get("schema") != 2 for report in reports):
+        raise ValueError("基准计量版本不一致，请用当前版本重新采集")
     pids = [report.get("pid") for report in reports]
     if any(pid is None for pid in pids) or len(set(pids)) != len(pids):
         raise ValueError("每轮基准必须来自独立进程")
@@ -72,6 +74,8 @@ def summarize(reports):
                     raise ValueError(f"{name} 耗时无效")
                 if not isinstance(sample.get("allocatedBytes"), int) or sample["allocatedBytes"] < 0:
                     raise ValueError(f"{name} 分配量无效")
+                if not isinstance(sample.get("jvmAllocatedBytes"), int) or sample["jvmAllocatedBytes"] <= 0:
+                    raise ValueError(f"{name} 全线程分配量无效")
             entry.setdefault("input", scenario["input"])
             entry.setdefault("checksum", scenario["checksum"])
             entry.setdefault("details", scenario.get("details", {}))
@@ -86,12 +90,13 @@ def summarize(reports):
             "details": entry["details"],
             "timeNs": distribution([sample["wallNs"] for sample in entry["samples"]]),
             "allocatedBytes": distribution([sample["allocatedBytes"] for sample in entry["samples"]]),
+            "jvmAllocatedBytes": distribution([sample["jvmAllocatedBytes"] for sample in entry["samples"]]),
         }
     hosts = [json.dumps(report.get("host", {}), sort_keys=True, ensure_ascii=False) for report in reports]
     if len(set(hosts)) != 1:
         raise ValueError("各轮主机环境不一致")
     return {
-        "schema": 1,
+        "schema": 2,
         "definition": reports[0].get("definition", ""),
         "runs": len(reports),
         "processes": sorted(pids),

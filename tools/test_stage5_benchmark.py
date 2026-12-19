@@ -10,6 +10,7 @@ SCENARIOS = benchmark.SCENARIOS
 
 def report(checksum="checksum", allocated=1024, pid=123):
     return {
+        "schema": 2,
         "pid": pid,
         "host": {"os.name": "Mac OS X"},
         "definition": "测试",
@@ -18,7 +19,8 @@ def report(checksum="checksum", allocated=1024, pid=123):
                 "input": {"sha256": f"input-{name}"},
                 "checksum": checksum,
                 "details": {},
-                "samples": [{"wallNs": 100, "allocatedBytes": allocated}, {"wallNs": 300, "allocatedBytes": allocated * 2}],
+                "samples": [{"wallNs": 100, "allocatedBytes": allocated, "jvmAllocatedBytes": 4000},
+                            {"wallNs": 300, "allocatedBytes": allocated * 2, "jvmAllocatedBytes": 6000}],
             } for name in SCENARIOS
         },
     }
@@ -38,6 +40,16 @@ class StageFiveBenchmarkTest(unittest.TestCase):
             self.assertEqual(300, time["p95"])
             self.assertEqual(1024, allocation["min"])
             self.assertEqual(2048, allocation["p95"])
+            self.assertEqual(5000, summary["scenarios"][name]["jvmAllocatedBytes"]["median"])
+
+    def test_missing_jvm_allocation_or_old_schema(self):
+        other = report(pid=2)
+        del other["scenarios"][SCENARIOS[0]]["samples"][0]["jvmAllocatedBytes"]
+        with self.assertRaisesRegex(ValueError, "全线程分配量无效"):
+            benchmark.summarize([report(pid=1), other])
+        other["schema"] = 1
+        with self.assertRaisesRegex(ValueError, "计量版本"):
+            benchmark.summarize([report(pid=1), other])
 
     def test_checksum_mismatch_rejected(self):
         with self.assertRaisesRegex(ValueError, "校验值不一致"):
