@@ -34,6 +34,7 @@ import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
 import dev.composeepub.demo.css.clipOverflow
 import dev.composeepub.demo.css.zIndex
+import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubImageMetadata
@@ -455,8 +456,7 @@ private class ChapterFlow(
         val image = if (node.isImage()) images.resolve(node, parent) else null
         val collapsed = planTopMarginCollapse(node, parent.width)
         val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted, topMargin = collapsed)
-        val galleryStructure = node.isDuokanGallery()
-        val gallery = galleryStructure && node.isRetainedGalleryCandidate(promoted)
+        val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
             CssDisplay.Table, CssDisplay.Flex -> null
             else -> multicols.measure(node, box.content, prepared.offset)
@@ -497,8 +497,8 @@ private class ChapterFlow(
         val marginBottom = if (pageRootVerticalBody) 0f else activeBox.margin.bottom.resolve(parent.width)
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             marginTop, marginBottom, initialHasBlockChild = gallery)) {
-            if (galleryStructure && gallery) {
-                prepared.gallery(checkNotNull(preparedGallery))
+            if (preparedGallery != null) {
+                prepared.gallery(preparedGallery)
             } else if (multicol != null) {
                 prepared.multicol(multicol, activeBox.content)
             } else if (table != null) {
@@ -562,16 +562,12 @@ private class ChapterFlow(
     }
 
     private suspend fun prepareGallery(node: StyledElement, contentBox: FlowBox, containingBox: FlowBox): ReaderGallery? {
-        val cells = node.children.filterNot { child ->
-            child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document
-        }.filterIsInstance<StyledElement>()
-        if (cells.isEmpty()) return null
-
         val frames = mutableListOf<ReaderGalleryFrame>()
         val sourceText = StringBuilder()
         var nextOffset = prepared.offset
-        for (cell in cells) {
+        for (cell in node.children) {
             checkCancellation()
+            if (cell !is StyledElement || cell.source != StyledElementSource.Document) continue
             val sourcePath = cell.sourcePath ?: continue
             val framePages = PageComposer(
                 chapter, viewportWidth, GALLERY_FRAME_PAGE_HEIGHT, cfi, trimTextEdges,
@@ -1297,20 +1293,18 @@ private val galleryRetainedTags = setOf(
 )
 
 private fun StyledElement.isDuokanGallery(): Boolean {
-    if (source != dev.composeepub.demo.css.StyledElementSource.Document ||
-        !attributes["class"].orEmpty().split(Regex("\\s+")).contains("duokan-image-gallery")
-    ) return false
-    val children = children.filterNot { child ->
-        child is StyledElement && child.source != dev.composeepub.demo.css.StyledElementSource.Document ||
-            child is StyledText && child.text.isBlank()
+    if (source != StyledElementSource.Document || !attributes["class"].hasCssToken("duokan-image-gallery")) return false
+    var hasCell = false
+    for (child in children) when (child) {
+        is StyledText -> if (child.text.isNotBlank()) return false
+        is StyledElement -> {
+            if (child.source != StyledElementSource.Document) continue
+            if (!child.attributes["class"].hasCssToken("duokan-image-gallery-cell")) return false
+            hasCell = true
+        }
     }
-    return children.isNotEmpty() && children.all { child ->
-        child is StyledElement && child.source == dev.composeepub.demo.css.StyledElementSource.Document &&
-            child.attributes["class"].orEmpty().split(Regex("\\s+")).contains("duokan-image-gallery-cell")
-    }
+    return hasCell
 }
-
-private fun StyledElement.isRetainedGalleryCandidate(promoted: Boolean): Boolean = isGalleryRetainedContainer(promoted)
 
 private fun StyledElement.isGalleryRetainedContainer(promoted: Boolean): Boolean {
     if (style.writingMode != CssWritingMode.HorizontalTb || style.float != CssFloat.None) return false

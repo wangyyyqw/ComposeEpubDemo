@@ -9,6 +9,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubLayoutType
 
@@ -165,7 +166,7 @@ private fun StyledElement.imageSource(): String =
 
 private fun StyledElement.hasDuokanGalleryClass(): Boolean =
     tag in FULL_BLEED_BLOCK_TAGS &&
-        attributes["class"]?.split(Regex("\\s+"))?.contains("duokan-image-gallery") == true
+        attributes["class"].hasCssToken("duokan-image-gallery")
 
 private val FULL_BLEED_NO_DISPLAY_TAGS = setOf(
     "script", "style", "head", "title", "meta", "link", "base", "template", "noscript", "area",

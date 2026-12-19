@@ -1,5 +1,6 @@
 package dev.composeepub.engine
 
+import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
@@ -26,13 +27,13 @@ sealed class EpubMedia {
 class EpubMediaSource internal constructor(val resourcePath: String, val mediaType: String?)
 
 private val whitespace = Regex("\\s+")
-private fun EpubElement.classes() = attributes["class"].orEmpty().split(whitespace)
 
 internal fun EpubChapter.mediaAt(sourcePath: List<Int>): EpubMedia? {
     var node = root
     var container: EpubElement? = null
     for (index in sourcePath) {
-        if (node.classes().any { it == "duokan-image-single" || it == "duokan-image-gallery-cell" }) {
+        val classes = node.attributes["class"]
+        if (classes.hasCssToken("duokan-image-single") || classes.hasCssToken("duokan-image-gallery-cell")) {
             container = node
         }
         node = node.children.getOrNull(index) as? EpubElement ?: return null
@@ -40,7 +41,7 @@ internal fun EpubChapter.mediaAt(sourcePath: List<Int>): EpubMedia? {
     return when (node.tag) {
         "img" -> container?.let { imageDetails(it, node) }
         "video" -> playback(node)
-        "audio" -> if ("duokan-audio" in node.classes()) playback(node) else null
+        "audio" -> if (node.attributes["class"].hasCssToken("duokan-audio")) playback(node) else null
         else -> null
     }
 }
@@ -70,10 +71,9 @@ private fun EpubChapter.imageDetails(container: EpubElement, image: EpubElement)
     var subtitle: EpubElement? = null
     fun visit(node: EpubElement) {
         if (node.tag == "img") last = node
-        for (name in node.classes()) when (name) {
-            "duokan-image-maintitle" -> title = node
-            "duokan-image-subtitle" -> subtitle = node
-        }
+        val classes = node.attributes["class"]
+        if (classes.hasCssToken("duokan-image-maintitle")) title = node
+        if (classes.hasCssToken("duokan-image-subtitle")) subtitle = node
         for (child in node.children) if (child is EpubElement) visit(child)
     }
     visit(container)

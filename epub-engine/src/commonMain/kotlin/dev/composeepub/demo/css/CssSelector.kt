@@ -27,7 +27,7 @@ internal class CssElementContext(
     val siblingIndex: Int = (previous?.siblingIndex ?: 0) + 1
     val tag: String = element.tag.lowercase()
     val id: String? = element.attributes["id"]
-    val classes: Set<String> = element.attributes["class"]?.cssSpaceTokens()?.toSet().orEmpty()
+    val classes: Set<String> = element.attributes["class"]?.cssClassSet().orEmpty()
     private var children: List<CssElementContext>? = null
     private var positions: MutableMap<List<CssSelector>, IntArray>? = null
 
@@ -232,7 +232,7 @@ private fun attributeTest(source: String, checkCancellation: () -> Unit): CssSel
 private fun matchCssAttribute(value: String, operator: Char, expected: String): Boolean = when (operator) {
     '=' -> value == expected
     '|' -> value == expected || value.startsWith("$expected-")
-    '~' -> expected.isNotEmpty() && expected in value.cssSpaceTokens()
+    '~' -> value.hasCssToken(expected)
     '^' -> expected.isNotEmpty() && value.startsWith(expected)
     '$' -> expected.isNotEmpty() && value.endsWith(expected)
     else -> expected.isNotEmpty() && expected in value
@@ -410,6 +410,23 @@ private fun CssElementContext.typeSiblingCount(): Int = parent?.element?.childre
     it is EpubElement && it.tag.equals(tag, ignoreCase = true)
 } ?: 1
 
-private fun String.cssSpaceTokens(): List<String> = split(' ', '\t', '\n', '\r', '\u000C')
+private val cssSpaces = charArrayOf(' ', '\t', '\n', '\r', '\u000C')
+
+private fun String.cssClassSet(): Set<String> {
+    if (indexOfAny(cssSpaces) < 0) return setOf(this)
+    return split(*cssSpaces).toSet()
+}
+
+/** 按 CSS 空白逐词匹配，单次查询不构造子串或类名列表。 */
+internal fun String?.hasCssToken(token: String): Boolean {
+    if (this == null || length < token.length || token.isEmpty()) return false
+    var start = 0
+    while (start <= length - token.length) {
+        val end = indexOfAny(cssSpaces, start).let { if (it < 0) length else it }
+        if (end - start == token.length && regionMatches(start, token, 0, token.length)) return true
+        start = end + 1
+    }
+    return false
+}
 
 private fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")

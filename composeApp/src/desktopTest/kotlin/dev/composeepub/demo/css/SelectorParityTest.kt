@@ -76,6 +76,20 @@ class SelectorParityTest {
         assertFailsWith<IllegalStateException> { rule.matches(context) }
     }
 
+    @Test
+    fun 类选择器与属性分词只识别五种CSS空白和完整类名() {
+        val values = listOf("gallery", "gallery-extra", "xgallery", "gallery-extra\tgallery",
+            " gallery\nend", "a\rgallery", "a\u000Cgallery", "a\u000Bgallery", "a\u00A0gallery",
+            "a\u3000gallery", "\tgallery  ", "GALLERY", "")
+        val nodes = values.mapIndexed { index, value -> element("p", index.toString(), "class" to value) }
+        val expected = listOf("0", "3", "4", "5", "6", "10")
+        assertEquals(expected, selected(".gallery", nodes))
+        assertEquals(expected, selected("[class~='gallery']", nodes))
+        assertEquals(expected + "11", selected("[class~='GALLERY' i]", nodes))
+        assertEquals(emptyList(), selected("[class~='']", nodes))
+        assertEquals(emptyList(), selected("[class~='a gallery']", nodes))
+    }
+
     private fun selector(source: String) = assertNotNull(parseCssSelectors(source), source).single()
 
     private fun selected(selector: String, nodes: List<EpubNode>): List<String> {

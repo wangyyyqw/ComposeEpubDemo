@@ -6,6 +6,7 @@ import dev.composeepub.demo.concurrent.ReaderLock
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
@@ -82,8 +83,6 @@ internal data class ReaderImageUsage(
     val decoration: Boolean,
 )
 
-private val galleryClassSeparator = Regex("\\s+")
-
 /** 有像素预算的会话可按画廊帧实际尺寸采样；旧采样器、竖排和变换保留原路径。 */
 internal fun displayBoxImageUsages(
     chapterPath: String,
@@ -106,7 +105,7 @@ internal fun displayBoxImageUsages(
         context.ensureActive()
         if (node.style.display == CssDisplay.None) return true
         if (node.style.writingMode != CssWritingMode.HorizontalTb || node.style.transforms.isNotEmpty()) return false
-        if (!sampleGalleries && node.attributes["class"].orEmpty().split(galleryClassSeparator).contains("duokan-image-gallery")) return false
+        if (!sampleGalleries && node.attributes["class"].hasCssToken("duokan-image-gallery")) return false
         val objectImage = node.tag == "object" && node.attributes["data"]?.isNotBlank() == true
         if (node.tag == "img" || node.tag == "image" || objectImage) {
             add(node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]

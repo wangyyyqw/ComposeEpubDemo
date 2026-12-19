@@ -209,6 +209,24 @@ class GalleryPaginationTest {
     }
 
     @Test
+    fun 图集与帧只匹配完整类名且跳过相似前缀() = withGalleryBook(
+        """
+            <div class="duokan-image-gallery-x&#9;duokan-image-gallery">
+                <div class="other duokan-image-gallery-cell end"><p>首帧</p></div>
+            </div>
+            <div class="xduokan-image-gallery"><div class="duokan-image-gallery-cell">正文甲</div></div>
+            <div class="duokan-image-gallery"><div class="duokan-image-gallery-cell-x">正文乙</div></div>
+            <div class="x&#160;duokan-image-gallery"><div class="duokan-image-gallery-cell">正文丙</div></div>
+        """.trimIndent(),
+    ) { chapter ->
+        val pages = paginateChapter(chapter, styleChapter(chapter), 160, 200, measurer)
+        val frame = pages.flatMap { it.galleries }.single().frames.single()
+        assertEquals("首帧", frame.pages.single().sourceText)
+        val text = pages.joinToString("") { it.sourceText }
+        for (label in listOf("正文甲", "正文乙", "正文丙")) assertTrue(label in text)
+    }
+
+    @Test
     fun `未保留的浮动容器不进入画廊特殊路径`() = withGalleryBook(
         "<div class='duokan-image-gallery' style='float:left'><div class='duokan-image-gallery-cell'><p>仍普通排版</p></div></div>",
     ) { chapter ->
