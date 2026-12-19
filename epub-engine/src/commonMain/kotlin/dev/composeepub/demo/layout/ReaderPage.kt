@@ -106,6 +106,7 @@ class ReaderPage internal constructor(
 /** 表格外层的空显示行保留流终点、顺序和当前页格框，不生成额外文字或绘制步骤。 */
 internal data class ReaderTableFlowLine(
     val bottom: Float, val order: Int, val cells: List<ReaderTableCell> = emptyList(),
+    val paintGroupId: Int? = null,
 )
 
 /** 当前页可见的真实单元格。跨页及重复表头仍指向原元素，不占用正文偏移。 */

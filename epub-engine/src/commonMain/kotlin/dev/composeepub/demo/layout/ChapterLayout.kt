@@ -427,7 +427,7 @@ private class ChapterFlow(
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(),
             bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
-            clipOverflow = style.clipOverflow,
+            clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
         )
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
@@ -1154,6 +1154,7 @@ private class BlockBox(
         }
     } else 0f
     val borderLeft = parent.left + marginLeft + imageOffset
+    val relativeOffset = style.relativeOffset(parent.width, parent.definiteHeight)
     val content = FlowBox(
         borderLeft + paddingLeft + style.border.left.effectiveWidth, contentWidth, specifiedHeight ?: parent.height,
         parent.trimTextEdges && style.listTextEdgeStyle().allowsTextEdgeTrim(ignoreBackground = pageBackground) &&

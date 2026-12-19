@@ -7,6 +7,7 @@ class CssCalculation internal constructor(
     private val rootFontSize: Float,
     private val nonNegative: Boolean = false,
 ) {
+    internal val hasPercent: Boolean get() = expression.hasPercent
     internal fun resolve(percentBase: Float): Float? = expression.evaluate(fontSize, rootFontSize, percentBase)
         ?.let { if (nonNegative) it.coerceAtLeast(0f) else it }
     internal fun nonNegative(): CssCalculation = CssCalculation(expression, fontSize, rootFontSize, true)

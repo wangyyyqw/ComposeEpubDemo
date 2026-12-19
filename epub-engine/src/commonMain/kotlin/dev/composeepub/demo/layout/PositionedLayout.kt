@@ -2,17 +2,46 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.positionOffsets
 
 internal val CssStyle.outOfFlowPosition get() = position == CssPosition.Absolute || position == CssPosition.Fixed
+
+/** 相对定位只改变绘制与命中位置；百分比 top/bottom 在包含块高度不确定时按 auto 处理。 */
+internal fun CssStyle.relativeOffset(containingWidth: Float, containingHeight: Float?): Offset {
+    if (position != CssPosition.Relative) return Offset.Zero
+    val offsets = positionOffsets ?: return Offset.Zero
+    fun vertical(length: CssLength?): Float? {
+        if (length == null) return null
+        val percent = length.unit == CssLengthUnit.Percent || length.calculation?.hasPercent == true
+        if (percent && containingHeight == null) return null
+        return length.resolve(containingHeight ?: 0f)
+    }
+    val left = offsets.left?.resolve(containingWidth)
+    val right = offsets.right?.resolve(containingWidth)
+    val top = vertical(offsets.top)
+    val bottom = vertical(offsets.bottom)
+    val x = when {
+        left != null -> left
+        right != null -> -right
+        else -> 0f
+    }
+    val y = when {
+        top != null -> top
+        bottom != null -> -bottom
+        else -> 0f
+    }
+    return Offset(x, y)
+}
 
 /** 包含块宽在测量期已知；纵向定位要等所在页的祖先片段闭合后再求值。 */
 internal class PreparedPositioned(
@@ -55,10 +84,13 @@ internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: 
     val auto = if (intrinsic == null || left != null && right != null) available else minOf(available, intrinsic + horizontal)
     val resolved = if (image || width != null) width else
         CssLength((auto - if (boxSizing == CssBoxSizing.BorderBox) 0f else horizontal).coerceAtLeast(0f))
+    // 外边偏移已由 PreparedPositioned 消费，子页根不能再按普通相对定位平移一次。
+    val positionArea = backgroundPosition.area.copy(offsets = null)
     return copy(
         display = if (display == CssDisplay.Inline || display == CssDisplay.InlineBlock) CssDisplay.Block else display,
         position = if (image) position else CssPosition.Relative, float = CssFloat.None, clear = CssClear.None,
         margin = CssInsets(), width = resolved, breakBefore = false, breakAfter = false,
+        backgroundPosition = CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y, positionArea),
     )
 }
 

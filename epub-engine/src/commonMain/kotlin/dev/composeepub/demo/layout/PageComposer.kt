@@ -56,6 +56,7 @@ internal class PageBand(
     val paper: Rect = Rect.Zero,
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
+    val relativeOffset: Offset = Offset.Zero,
 ) {
     var container: RetainedContainer? = null
     /** 定位、合成效果和需要整体绘制的元素独立分组。 */
@@ -1428,7 +1429,7 @@ internal class PageComposer(
             addCellArea(TableArea(piece, header, rect.bottom, repeated = true), cells)
         }
         addCellArea(TableArea(piece, body, rect.bottom, repeated = false), cells)
-        draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells)
+        draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells, currentPaintGroupId())
         if (caption != null && caption.bottom) {
             addTableCaption(caption, Offset(box.left, body.bottom), rect, piece.source == null)
         }
@@ -1917,57 +1918,110 @@ internal class PageComposer(
             }
         }
         placePositioned()
+        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
                 (band.border == null || band.backgroundBox?.decoration == null)) null
-            else ReaderBackground(
-                band.color, band.rect(range), band.gradient, band.backgroundImage,
-                band.ownerGroupId, range.order, band.mixBlendMode,
-                scrollRects[band], backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
-                bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
-                marginEdges = band.marginEdges(band.rect(range), width),
-            )
-        } + draft.tableBackgrounds
+            else {
+                val base = band.rect(range)
+                val shift = relative.of(band.ownerGroupId)
+                ReaderBackground(
+                    band.color, base.translate(shift), band.gradient, band.backgroundImage,
+                    band.ownerGroupId, range.order, band.mixBlendMode,
+                    scrollRects[band]?.translate(shift), backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
+                    bleed = band.decorationBleed(base, width, height, range.starts && range.ends),
+                    marginEdges = band.marginEdges(base, width),
+                )
+            }
+        } + draft.tableBackgrounds.map { it.shifted(relative.of(it.paintGroupId)) }
         val borders = draft.bands.mapNotNull { (band, range) ->
             val sides = band.border
             val hasSides = sides != null && sides.horizontal + sides.vertical > 0f
             if (!hasSides && band.borderImage == null) return@mapNotNull null
+            val base = band.rect(range)
+            val shift = relative.of(band.ownerGroupId)
             ReaderBorder(
-                sides ?: CssBorders(), band.rect(range), range.starts, range.ends,
+                sides ?: CssBorders(), base.translate(shift), range.starts, range.ends,
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
-                scrollRects[band],
+                scrollRects[band]?.translate(shift),
                 roundedBox = band.backgroundBox?.takeIf { it.radius != null },
-                bleed = band.decorationBleed(band.rect(range), width, height, range.starts && range.ends),
-                marginEdges = band.marginEdges(band.rect(range), width),
+                bleed = band.decorationBleed(base, width, height, range.starts && range.ends),
+                marginEdges = band.marginEdges(base, width),
             )
-        } + draft.tableBorders
-        val paintGroups = draft.bands.mapNotNull { (band, range) ->
+        } + draft.tableBorders.map { it.shifted(relative.of(it.paintGroupId)) }
+        val paintGroups = (draft.bands.mapNotNull { (band, range) ->
             val id = band.effectGroupId ?: return@mapNotNull null
+            val shift = relative.of(band.ownerGroupId)
             ReaderPaintGroup(
                 id, band.parentGroupId, band.opacity, range.order, band.clipPath,
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
-                band.borderBox.copy(top = range.top, bottom = range.bottom),
+                band.borderBox.copy(top = range.top, bottom = range.bottom).translate(shift),
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
-                scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom) },
+                scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
                 zIndex = band.zIndex, clipOverflow = band.clipOverflow,
             )
-        }.plus(draft.floatPaintGroups).distinctBy { it.id }
+        } + draft.floatPaintGroups.map { group ->
+            val shift = relative.of(group.id)
+            if (shift == Offset.Zero) group else group.copy(
+                borderBox = group.borderBox.translate(shift),
+                scrollRect = group.scrollRect?.translate(shift),
+                contentClip = group.contentClip?.translate(shift),
+            )
+        }).distinctBy { it.id }
+        val lines = draft.lines.map { line ->
+            val shift = relative.of(line.paintGroupId)
+            if (shift == Offset.Zero) line else line.translated(shift)
+        }
+        val rubies = draft.rubies.map { ruby ->
+            val shift = draft.lines.getOrNull(ruby.lineIndex)?.let { relative.of(it.paintGroupId) } ?: Offset.Zero
+            if (shift == Offset.Zero) ruby else ruby.copy(origin = ruby.origin + shift)
+        }
+        val slices = draft.slices.map { slice ->
+            val shift = relative.of(slice.paintGroupId)
+            if (shift == Offset.Zero) slice else slice.copy(
+                origin = slice.origin + shift, top = slice.top + shift.y, bottom = slice.bottom + shift.y,
+                tableSources = slice.tableSources.map { it.translated(shift) },
+            )
+        }
+        val images = draft.images.map { image ->
+            val shift = relative.of(image.paintGroupId)
+            if (shift == Offset.Zero) image else image.copy(
+                rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
+            )
+        }
+        val inlineBoxes = draft.inlineBoxes.map { box ->
+            val shift = relative.of(box.paintGroupId)
+            if (shift == Offset.Zero) box else box.copy(rect = box.rect.translate(shift))
+        }
+        val galleries = draft.galleries.map { gallery ->
+            val shift = relative.of(gallery.paintGroupId)
+            if (shift == Offset.Zero) gallery else gallery.copy(rect = gallery.rect.translate(shift))
+        }
+        val tableFlowLines = draft.tableFlowLines.map { flow ->
+            val shift = relative.of(flow.paintGroupId)
+            if (shift == Offset.Zero) flow else flow.copy(
+                bottom = flow.bottom + shift.y, cells = flow.cells.map { it.copy(rect = it.rect.translate(shift)) },
+            )
+        }
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
-            draft.sourceText.toString(), draft.firstCfi, draft.endCfi, draft.lines, draft.images, backgrounds, draft.slices, borders,
+            draft.sourceText.toString(), draft.firstCfi, draft.endCfi, lines, images, backgrounds, slices, borders,
             authorPageBackground, authorPageGradient, authorPageBackgroundImage,
-            draft.rubies,
-            draft.tableLines,
+            rubies,
+            draft.tableLines.map { line ->
+                val shift = relative.of(line.paintGroupId)
+                if (shift == Offset.Zero) line else line.translated(shift)
+            },
             paintGroups,
             authorPageOpacity,
-            draft.galleries,
+            galleries,
             blockImageClips = draft.blockImageClips,
             flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
-        ).withInlineBoxes(draft.inlineBoxes.toList()).withTableFlowLines(draft.tableFlowLines.toList())
+        ).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
         draft = PageDraft(offset)
         floats.clear()
         used = 0f
@@ -2057,6 +2111,39 @@ private class PageDraft(val firstOffset: Int) {
 }
 
 private fun PageBand.rect(range: BandRange) = Rect(left, range.top, left + width, range.bottom)
+
+/** 相对定位的组偏移沿组父子链累加；子组同时继承祖先的相对偏移。 */
+private class RelativeGroupOffsets(bands: Map<PageBand, BandRange>, floatGroups: List<ReaderPaintGroup>) {
+    private val parents = mutableMapOf<Int, Int?>()
+    private val own = mutableMapOf<Int, Offset>()
+    private val cache = mutableMapOf<Int, Offset>()
+
+    init {
+        for ((band, _) in bands) {
+            val id = band.effectGroupId ?: continue
+            parents[id] = band.parentGroupId
+            if (band.relativeOffset != Offset.Zero) own[id] = band.relativeOffset
+        }
+        for (group in floatGroups) if (group.id !in parents) parents[group.id] = group.parentId
+    }
+
+    fun of(groupId: Int?): Offset {
+        if (groupId == null) return Offset.Zero
+        return cache.getOrPut(groupId) { (own[groupId] ?: Offset.Zero) + of(parents[groupId]) }
+    }
+}
+
+private fun ReaderBackground.shifted(offset: Offset): ReaderBackground =
+    if (offset == Offset.Zero) this else copy(
+        rect = rect.translate(offset), scrollRect = scrollRect?.translate(offset),
+        decorationClip = decorationClip?.translate(offset),
+    )
+
+private fun ReaderBorder.shifted(offset: Offset): ReaderBorder =
+    if (offset == Offset.Zero) this else copy(
+        rect = rect.translate(offset), scrollRect = scrollRect?.translate(offset),
+        clipBottom = clipBottom?.plus(offset.y), decorationClip = decorationClip?.translate(offset),
+    )
 
 private data class ComposerCheckpoint(
     val draft: PageDraft,
