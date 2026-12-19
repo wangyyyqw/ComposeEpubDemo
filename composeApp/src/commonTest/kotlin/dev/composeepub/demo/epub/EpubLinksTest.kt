@@ -10,6 +10,18 @@ import kotlin.test.assertTrue
 
 class EpubLinksTest {
     @Test
+    fun 多看简易脚注仅在缺失目标时使用纯文本替代内容() = withLinkedBook { book ->
+        val chapter = book.loadChapter(0)
+        fun note(label: String): EpubFootnote? {
+            val link = chapter.links.single { it.label == label }
+            return book.resolveLink(chapter, link.sourcePath)?.footnote
+        }
+        assertEquals("注释<一>", note("简注")?.text)
+        assertTrue(assertNotNull(note("富注")).imagePaths.isNotEmpty())
+        assertNull(note("普通链接"))
+    }
+
+    @Test
     fun `脚注图片导出解码整串并保留 query 与 fragment`() = withEpubBook(
         mapOf(
             "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
@@ -244,7 +256,7 @@ private fun withLinkedBook(test: (EpubBook) -> Unit) {
         "OPS/chapter.xhtml" to """
             <html xmlns:epub="http://www.idpf.org/2007/ops"><head><link rel="stylesheet" href="chapter.css"/></head><body>
               <p>正文<a epub:type="noteref" href="notes.xhtml#n1">[1]</a></p>
-              <p><a href="#ordinary">普通链接</a><span id="ordinary">普通目标</span></p>
+              <p><a alt="不使用" href="#ordinary">普通链接</a><span id="ordinary">普通目标</span></p>
               <a role="doc-backlink" href="notes.xhtml#n1">返回</a>
               <span data-wr-footernote="&lt;p&gt;直接注释&lt;img src='images/direct.png'/&gt;&lt;/p&gt;"></span>
               <img class="duokan-footnote" src="images/icon.png" alt="图片注释"/>
@@ -252,6 +264,8 @@ private fun withLinkedBook(test: (EpubBook) -> Unit) {
               <a epub:type="noteref" href="notes.xhtml#absent">坏片段</a>
               <a epub:type="noteref" href="missing.xhtml#n1">坏文档</a>
               <a href="https://example.org/#n1">外链</a>
+              <a class="duokan-footnote" href="#missing" alt="注释&lt;一&gt;">简注</a>
+              <a class="duokan-footnote" href="./notes.xhtml#n1" alt="不覆盖">富注</a>
             </body></html>
         """.trimIndent(),
         "OPS/notes.xhtml" to """

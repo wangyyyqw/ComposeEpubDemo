@@ -67,7 +67,7 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
         checkCancellation()
         element.attributes["id"]?.let { ids.getOrPut(it) { element } }
         element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
-        val href = if (element.tag in setOf("a", "area")) {
+        val href = if (element.tag == "a" || element.tag == "area") {
             element.attributes["href"] ?: element.attributes["xlink:href"]
         } else null
         val direct = element.directNote()
@@ -132,6 +132,8 @@ internal fun resolveEpubLink(
     checkCancellation()
     val footnote = when {
         reference.kind == EpubLinkKind.Backlink -> null
+        target == null && reference.kind == EpubLinkKind.Footnote && reference.inlineNote == null ->
+            source.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.duokanAltNote()
         reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
         linked != null && target != null -> linkedFootnote(linked.first, target.path, reference,
             source.isHeuristicNoteReference(reference, checkCancellation), checkCancellation)
@@ -346,9 +348,19 @@ private fun EpubElement.classTokens(): List<String> = attributes["class"].orEmpt
 private fun EpubElement.isBacklink(): Boolean = hasSemantics("backlink", "doc-backlink") ||
     classTokens().any { it in setOf("duokan-footnote-back", "footnote-backref") }
 
+/** 多看简易脚注的 alt 是纯文本，目标存在时仍使用原有图文定义。 */
+private fun EpubElement.duokanAltNote(): EpubFootnote? {
+    if (tag != "a" || "duokan-footnote" !in classTokens()) return null
+    val text = attributes["alt"]?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val root = EpubElement("body", emptyMap(), listOf(EpubText(text)))
+    return EpubFootnote(EpubLinkKind.Footnote, text, emptyList(), root, null)
+}
+
 private data class DirectNote(val text: String?, val imageSource: String?)
 
 private fun EpubElement.directNote(): DirectNote? {
+    if (attributes.isEmpty()) return null
+    if (tag != "a" && tag != "img" && tag != "image" && attributes.keys.none { it.lowercase() in directNoteAttributes }) return null
     if (isBacklink()) return null
     val attributes = attributes.mapKeys { it.key.lowercase() }
     val values = directNoteAttributes.mapNotNull { name ->

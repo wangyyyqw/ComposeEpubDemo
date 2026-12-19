@@ -10,6 +10,9 @@ internal val CSS_PROPERTY_ALIASES: Map<String, String> = buildMap {
         "text-indent", "text-align", "line-height", "letter-spacing", "font-weight", "break-inside",
         "page-break-before", "page-break-after", "page-break-inside", "text-decoration", "text-shadow", "text-orientation",
     )) alias("duokan-$property", property)
+    alias("duokan-drop-caps-style", "initial-letter")
+    alias("duokan-text-decoration-width", "text-decoration-thickness")
+    alias("duokan-text-decoration-color", "text-decoration-color")
     alias("duokan-paragraph-align", "text-align")
     alias("duokan-text-color", "color")
     alias("duokan-text-fill", "color")
@@ -49,6 +52,12 @@ internal fun aliasValue(rawName: String, name: String, value: String): String = 
         "horizontal", "tb" -> "horizontal-tb"
         else -> value
     }
+    name == "initial-letter" && rawName != name -> when (value.lowercase()) {
+        "duokan-two-line-caps" -> "2"
+        "duokan-three-line-caps" -> "3"
+        else -> value
+    }
+    name == "text-decoration" && value.equals("duokan-wavyline", ignoreCase = true) -> "underline wavy"
     name == "vertical-align" && value.equals("duokan-middle-line", ignoreCase = true) -> "middle"
     rawName == "duokan-text-fill" || rawName == "-duokan-text-fill" -> firstFillColor.find(value)?.value ?: value
     else -> value

@@ -316,6 +316,20 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 多看装饰宽度与标准线宽在相邻字间保持独立() {
+        val content = paragraph(
+            span("text-decoration:duokan-wavyline;duokan-text-decoration-width:3px;duokan-text-decoration-color:red", "AB"),
+            span("text-decoration:underline wavy red 5px", "CD"),
+        )
+        val page = pages(chapter("", content)).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val lines = prepared.underlines.values.flatten()
+        assertEquals(listOf(3f, 5f), lines.map { it.rect.height })
+        assertTrue(lines.all { it.color == Color.Red && it.style.name == "Wavy" })
+        assertTrue(pixels(paint(page, prepared), Color.Red) > 0)
+    }
+
+    @Test
     fun `同一段相邻装饰保持各自颜色与线型`() {
         val content = paragraph(span("text-decoration: underline double red", "AB"),
             span("text-decoration: underline dashed blue", "CD"),

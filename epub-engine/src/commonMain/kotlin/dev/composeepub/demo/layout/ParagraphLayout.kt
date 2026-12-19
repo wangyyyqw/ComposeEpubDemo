@@ -1569,9 +1569,9 @@ private fun CssStyle.alignmentFraction(rtl: Boolean): Float = when (textAlign) {
 
 internal fun List<String>.composeFamily(): FontFamily = firstNotNullOfOrNull { name ->
     when (name.lowercase()) {
-        "serif" -> FontFamily.Serif
-        "sans-serif", "system-ui" -> FontFamily.SansSerif
-        "monospace" -> FontFamily.Monospace
+        "serif", "dk-serif", "dk-songti", "dk-fangsong", "dk-xiaobiaosong" -> FontFamily.Serif
+        "sans-serif", "system-ui", "dk-heiti", "dk-xiheiti" -> FontFamily.SansSerif
+        "monospace", "dk-code" -> FontFamily.Monospace
         "cursive" -> FontFamily.Cursive
         else -> null
     }

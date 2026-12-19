@@ -18,7 +18,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
-    VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor,
+    VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor, TextDecorationThickness,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
     TextEmphasisStyle(true), TextEmphasisColor(true), TextEmphasisPosition(true),
     BorderCollapse(true), BorderSpacing(true), TableLayout, CaptionSide(true), EmptyCells(true),
@@ -1497,6 +1497,7 @@ internal data class CssBackgroundArea(
     val textShadows: List<CssBoxShadow> = emptyList(),
     val objectFit: CssObjectFit? = null,
     val objectPosition: CssObjectPosition? = null,
+    val decorationThickness: Float? = null,
 )
 
 internal data class CssPositionOffsets(

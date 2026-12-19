@@ -10,9 +10,22 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import dev.composeepub.demo.css.CssBackgroundPosition
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.CssVisibility
+
+internal fun CssStyle.withTextDecoration(owner: CssStyle, lines: Set<CssTextDecorationLine>): CssStyle {
+    val position = backgroundPosition
+    val thickness = owner.backgroundPosition.area.decorationThickness
+    return copy(
+        textDecorationLines = lines, textDecorationColor = owner.textDecorationColor,
+        textDecorationStyle = owner.textDecorationStyle,
+        backgroundPosition = if (thickness == position.area.decorationThickness) position else
+            CssBackgroundPosition(position.x, position.y, position.area.copy(decorationThickness = thickness)),
+    )
+}
 
 private const val DECORATION = "reader-css-decoration"
 
@@ -21,10 +34,11 @@ internal fun AnnotatedString.Builder.addCssDecoration(range: AnnotatedString.Ran
     if (range.item.span.textDecoration == null) return
     val css = range.item.spacingCss ?: return
     if (range.item.isImage || css.visibility != CssVisibility.Visible || css.textDecorationLines.isEmpty()) return
-    if (css.textDecorationStyle == CssTextDecorationStyle.Solid && css.textDecorationColor == null &&
+    val thickness = css.backgroundPosition.area.decorationThickness
+    if (thickness == null && css.textDecorationStyle == CssTextDecorationStyle.Solid && css.textDecorationColor == null &&
         CssTextDecorationLine.Overline !in css.textDecorationLines) return
     for (line in css.textDecorationLines) {
-        val value = "$line|${css.textDecorationStyle}|${css.textDecorationColor}|${css.fontSize}"
+        val value = "$line|${css.textDecorationStyle}|${css.textDecorationColor}|${css.fontSize}|$thickness"
         addStringAnnotation(DECORATION, value, range.start, range.end)
     }
 }
@@ -32,9 +46,9 @@ internal fun AnnotatedString.Builder.addCssDecoration(range: AnnotatedString.Ran
 internal fun TextLayoutResult.cssDecorations(text: AnnotatedString): List<ReaderUnderline> = buildList {
     for (range in text.getStringAnnotations(DECORATION, 0, text.length)) {
         if (range.start >= range.end) continue
-        val (line, type, ink, size) = range.item.split('|')
+        val (line, type, ink, size, thickness) = range.item.split('|')
         val font = size.toFloat()
-        val width = maxOf(1f, font / 14f)
+        val width = thickness.toFloatOrNull()?.coerceAtLeast(1f) ?: maxOf(1f, font / 14f)
         val color = ink.toUIntOrNull()?.let { Color(it.toInt()) } ?: text.spanStyles.lastOrNull {
             it.start <= range.start && it.end > range.start && it.item.color != Color.Unspecified
         }?.item?.color ?: Color.Black

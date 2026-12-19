@@ -793,6 +793,7 @@ private class ChapterFlow(
         private var rubyDepth = 0
         private var scope: InlineScope? = null
         private var firstParagraph = true
+        private var inlineCap: CssStyle? = null
         private var firstLetterConsumed = false
         private val blockImages = if (atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
             block.standaloneFlowImages(checkCancellation)
@@ -823,8 +824,10 @@ private class ChapterFlow(
                         box.height.takeIf { block.style.height != null })
                     return
                 }
-                if (applyInitialLetter && block.style.initialLetterLines != null) {
-                    val dropCap = paragraphs.measureWithDropCap(paragraph, block.style, box, block.firstLetterStyle)
+                val capStyle = inlineCap
+                if (applyInitialLetter && (block.style.initialLetterLines != null || capStyle != null)) {
+                    val paragraphStyle = if (capStyle == null) block.style else block.style.copy(initialLetterLines = capStyle.initialLetterLines)
+                    val dropCap = paragraphs.measureWithDropCap(paragraph, paragraphStyle, box, block.firstLetterStyle ?: capStyle)
                     if (dropCap != null) {
                         prepared.dropCap(dropCap, box)
                         dropCap.rest.forEach { line -> prepared.line(line, box.left) }
@@ -867,12 +870,27 @@ private class ChapterFlow(
             return markers.prepare(text, pending.owner.sourcePath, style, box.paintBackground, style.listStyleImage?.let(images::background))
         }
 
+        /** 多看模板常同时声明左浮动与下沉，段首单字只交给下沉排版一次。 */
+        private fun leadingCap(node: StyledElement): StyledText? {
+            if (node.tag != "span" || !firstParagraph || content?.isEmpty == false ||
+                block.style.writingMode != CssWritingMode.HorizontalTb || node.style.visibility != CssVisibility.Visible ||
+                node.style.float == CssFloat.Right) return null
+            val text = node.children.singleOrNull() as? StyledText ?: return null
+            if (text.text.isBlank() || justifyGraphemeBoundaries(text.text, checkCancellation).size != 2) return null
+            return text
+        }
+
         private suspend fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
             if (style.outOfFlowPosition && atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
                 flush()
                 if (preparePositioned(node, box)) return
+            }
+            if (style.initialLetterLines != null) leadingCap(node)?.let { text ->
+                inlineCap = style
+                visit(text, node, style.backgroundColor ?: inheritedBackground, inlineDepth + 1)
+                return
             }
             if (style.float != CssFloat.None) {
                 flush()
@@ -975,11 +993,7 @@ private class ChapterFlow(
         // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
         private fun span(style: CssStyle, background: UInt?, pageBackground: Boolean = false): InlineStyle {
             val owner = scope?.decorationOwner ?: style
-            val decorated = style.listTextEdgeStyle().copy(
-                textDecorationLines = textDecorationLines,
-                textDecorationColor = owner.textDecorationColor,
-                textDecorationStyle = owner.textDecorationStyle,
-            )
+            val decorated = style.listTextEdgeStyle().withTextDecoration(owner, textDecorationLines)
             return paragraphs.span(decorated, background, box.paintBackground, pageBackground)
         }
 

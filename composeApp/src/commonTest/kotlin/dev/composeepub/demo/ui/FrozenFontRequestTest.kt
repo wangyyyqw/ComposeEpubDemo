@@ -6,6 +6,16 @@ import kotlin.test.assertNull
 
 class FrozenFontRequestTest {
     @Test
+    fun 多看字体优先保留已注册的书内族() {
+        val families = listOf("DK-SONGTI", "DK-FANGSONG", "DK-XIAOBIAOSONG", "DK-SERIF",
+            "DK-HEITI", "DK-XIHEITI", "DK-KAITI", "DK-CODE", "DK-SYMBOL")
+        assertEquals(listOf("builtin_song", "builtin_song", "builtin_song", "builtin_song",
+            "builtin_hei", "builtin_hei", "builtin_kai", "monospace", "Symbol"),
+            FrozenFontRequest(families).sequence.take(families.size))
+        assertEquals("DK-HEITI", FrozenFontRequest(listOf("DK-HEITI"), setOf("dk-heiti")).primary)
+    }
+
+    @Test
     fun `local只接受冻结别名且canonical输出不反向变成输入`() {
         val groups = mapOf(
             "builtin_song" to "宋体,simsun,songti,st,song,serif,思源宋体,sourcehanserif,sourcehanserifsc,sourcehanserifcn,sourcehanseriftc,notoserifcjksc,notoserifcjk,dk-songti,仿宋,fangsong,dk-fangsong,stfangsong,华文仿宋",

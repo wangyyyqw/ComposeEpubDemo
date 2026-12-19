@@ -1,6 +1,6 @@
 package dev.composeepub.demo.ui
 
-/** 冻结 9da4dc2 的别名和追加规则；书内 face 已匹配的声明不再映射。 */
+/** 沿用原有追加规则并兼容多看字体；书内 face 已匹配的声明不再映射。 */
 internal class FrozenFontRequest(
     names: List<String>, private val bookFamilies: Set<String> = emptySet(), localPrimary: String? = null,
 ) {
@@ -24,19 +24,23 @@ internal class FrozenFontRequest(
         private val aliases = buildMap {
             listOf(
                 "宋体", "simsun", "songti", "st", "song", "serif", "思源宋体", "sourcehanserif", "sourcehanserifsc",
-                "sourcehanserifcn", "sourcehanseriftc", "notoserifcjksc", "notoserifcjk", "dk-songti", "仿宋",
+                "sourcehanserifcn", "sourcehanseriftc", "notoserifcjksc", "notoserifcjk", "dk-songti", "dk-xiaobiaosong", "dk-serif", "仿宋",
                 "fangsong", "dk-fangsong", "stfangsong", "华文仿宋",
             ).forEach { put(it, "builtin_song") }
-            listOf("楷体", "kaiti", "kt", "stkaiti", "kai").forEach { put(it, "builtin_kai") }
+            listOf("楷体", "kaiti", "kt", "stkaiti", "kai", "dk-kaiti").forEach { put(it, "builtin_kai") }
             listOf(
-                "黑体", "simhei", "heiti", "sans-serif", "微软雅黑", "microsoftyahei", "yahei", "苹方", "pingfang",
+                "dk-heiti", "dk-xiheiti", "黑体", "simhei", "heiti", "sans-serif", "微软雅黑", "microsoftyahei", "yahei", "苹方", "pingfang",
                 "pingfangsc", "思源黑体", "sourcehansans", "sourcehansanssc", "sourcehansanscn", "sourcehansanstc",
                 "notosanscjksc", "notosanscjk",
             ).forEach { put(it, "builtin_hei") }
         }
         private val whitespace = Regex("\\s+|[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
 
-        private fun mappedFamily(name: String): String = localAlias(name) ?: name
+        private fun mappedFamily(name: String): String = when (name.lowercase()) {
+            "dk-code" -> "monospace"
+            "dk-symbol" -> "Symbol"
+            else -> localAlias(name) ?: name
+        }
 
         /** 仅输入别名可命中；canonical 输出名和未知系统名不是 local 来源。 */
         fun localAlias(name: String): String? {

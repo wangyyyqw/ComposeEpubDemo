@@ -529,11 +529,7 @@ private class TableInlineBoxContentBuilder(
 
     private fun span(style: CssStyle, background: UInt?): InlineStyle {
         val owner = scope?.decorationOwner ?: style
-        val decorated = style.listTextEdgeStyle().copy(
-            textDecorationLines = textDecorationLines,
-            textDecorationColor = owner.textDecorationColor,
-            textDecorationStyle = owner.textDecorationStyle,
-        )
+        val decorated = style.listTextEdgeStyle().withTextDecoration(owner, textDecorationLines)
         return paragraphs.span(decorated, background, box.paintBackground)
     }
 }

@@ -537,7 +537,8 @@ private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical
         first.fontKerning == second.fontKerning && first.fontFeatureSettings == second.fontFeatureSettings &&
         first.fontStretch == second.fontStretch && first.fontSizeAdjust == second.fontSizeAdjust &&
         first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&
-        (vertical || first.textDecorationStyle == second.textDecorationStyle) &&
+        (vertical || first.textDecorationStyle == second.textDecorationStyle &&
+            first.backgroundPosition.area.decorationThickness == second.backgroundPosition.area.decorationThickness) &&
         first.textDecorationLines == second.textDecorationLines && first.textDecorationColor == second.textDecorationColor
 }
 

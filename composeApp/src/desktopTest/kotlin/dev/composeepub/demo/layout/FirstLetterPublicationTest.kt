@@ -441,6 +441,22 @@ class FirstLetterPublicationTest {
         }
     }
 
+    @Test
+    fun 多看段首浮动字按指定行数下沉且不重复计入原文() {
+        for ((word, count) in listOf("two" to 2, "three" to 3)) {
+            val text = "正文连续排版并保留原文。".repeat(10)
+            val cap = EpubElement("span", emptyMap(), listOf(EpubText("首")))
+            val paragraph = EpubElement("p", emptyMap(), listOf(cap, EpubText(text)))
+            val root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(paragraph))))
+            val css = "span{float:left;font-size:${count}em;duokan-drop-caps-style:duokan-${word}-line-caps;margin-bottom:-.25em}"
+            val pages = paginate(chapter("", css).copy(root = root), 320, 120)
+            val letter = pages.flatMap { it.lines }.single { it.textLayout.layoutInput.text.text == "首" }
+            assertEquals(20f * count, letter.rect.height, .25f)
+            assertEquals("首$text", pages.joinToString("") { it.sourceText })
+            assertTrue(pages.all { it.firstCfi != null && it.endCfi != null })
+        }
+    }
+
     private fun paginate(
         chapter: EpubChapter,
         width: Int,

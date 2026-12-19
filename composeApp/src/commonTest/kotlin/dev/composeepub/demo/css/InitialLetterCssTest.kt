@@ -43,6 +43,18 @@ class InitialLetterCssTest {
         assertEquals(2, root.find("em").style.initialLetterLines)
     }
 
+    @Test
+    fun 多看下沉与波浪线遵循级联及变量替换() {
+        val style = styled("""
+            p { --cap:duokan-three-line-caps; -duokan-drop-caps-style:var(--cap)!important;
+                initial-letter:2; text-decoration:duokan-wavyline; duokan-text-decoration-color:#333 }
+        """.trimIndent()).find("p").style
+        assertEquals(3, style.initialLetterLines)
+        assertEquals(setOf(CssTextDecorationLine.Underline), style.textDecorationLines)
+        assertEquals(CssTextDecorationStyle.Wavy, style.textDecorationStyle)
+        assertEquals(0xff333333u, style.textDecorationColor)
+    }
+
     private fun styled(css: String): StyledElement {
         val body = EpubElement(
             "body",

@@ -624,15 +624,20 @@ internal class CssStyleComputer(
             else computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
         val decoration = cascade.boxDecoration(inherited.backgroundPosition.area.decoration, color, fontSize, rootFont)
         val shadows = cascade.textShadows(inherited.backgroundPosition.area.textShadows, color, fontSize, rootFont)
+        val thickness = when (val value = cascade.winner(TextDecorationThickness)?.value) {
+            CssKeyword.Inherit -> inherited.backgroundPosition.area.decorationThickness
+            is CssMeasure -> value.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
+            else -> null
+        }
         val offsets = positionOffsets()
         val fit = computed(ObjectFit, inherited.objectFit, CssObjectFit.Fill)
         val objectPosition = computed(ObjectPosition, inherited.objectPosition, defaultObjectPosition)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
-        if (shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        if (thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip && fit == CssObjectFit.Fill && objectPosition == defaultObjectPosition) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
-            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows,
+            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
             objectFit = fit.takeUnless { it == CssObjectFit.Fill },
             objectPosition = objectPosition.takeUnless { it == defaultObjectPosition })
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))

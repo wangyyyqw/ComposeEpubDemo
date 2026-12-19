@@ -123,7 +123,7 @@ private val BOXES = mapOf(
 )
 
 private val FONT = listOf(FontStyle, FontWeight, FontVariantCaps, FontStretch, FontSizeAdjust, FontSize, LineHeight, FontFamily)
-private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor)
+private val DECORATION = listOf(TextDecorationLine, TextDecorationStyle, TextDecorationColor, TextDecorationThickness)
 private val EMPHASIS = listOf(TextEmphasisStyle, TextEmphasisColor)
 
 private fun expandDeclaration(
@@ -442,6 +442,7 @@ private fun parseLonghand(
     VerticalAlign -> cssVerticalAlign(lower)
     TextDecorationLine -> parseDecorationLines(lower.cssWords())
     TextDecorationStyle -> cssTextDecorationStyle(lower)
+    TextDecorationThickness -> decorationThickness(lower)
     TextOrientation -> cssTextOrientation(lower)
     TextCombineUpright -> cssTextCombineUpright(lower)
     TextEmphasisStyle -> cssTextEmphasisStyle(value)
@@ -524,21 +525,29 @@ private fun parseDecorationLines(tokens: List<String>): Set<CssTextDecorationLin
     return lines.takeIf { it.size == tokens.size }
 }
 
+private fun decorationThickness(token: String): Any? = when (token) {
+    "auto", "from-font" -> CssKeyword.Auto
+    else -> cssMeasure(token)?.takeIf { it.value >= 0f }
+}
+
 private fun parseTextDecoration(value: String): List<Any>? {
+    var thickness: Any? = null
     val lineTokens = mutableListOf<String>()
     var style: CssTextDecorationStyle? = null
     var color: Any? = null
     for (token in value.cssWords()) {
         val candidateStyle = cssTextDecorationStyle(token)
+        val candidateColor = cssColor(token)
         when {
             token == "none" || cssTextDecorationLine(token) != null -> lineTokens.add(token)
             candidateStyle != null && style == null -> style = candidateStyle
-            color == null -> color = cssColor(token) ?: return null
+            color == null && candidateColor != null -> color = candidateColor
+            thickness == null -> thickness = decorationThickness(token) ?: return null
             else -> return null
         }
     }
     val lines = if (lineTokens.isEmpty()) emptySet() else parseDecorationLines(lineTokens) ?: return null
-    return listOf(lines, style ?: CssTextDecorationStyle.Solid, color ?: CssKeyword.CurrentColor)
+    return listOf(lines, style ?: CssTextDecorationStyle.Solid, color ?: CssKeyword.CurrentColor, thickness ?: CssKeyword.Auto)
 }
 
 private fun parseTextEmphasis(value: String): List<Any>? {
