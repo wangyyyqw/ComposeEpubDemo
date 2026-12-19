@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssTextDecorationLine
 
 internal class ReaderDecorationOverrides(
     val background: (DrawScope.(ReaderBackground) -> Boolean)?,
@@ -184,4 +185,9 @@ private fun AnnotatedString.paintText(
 internal data class ReaderUnderline(
     val start: Int, val end: Int, val rect: Rect, val color: Color,
     val style: dev.composeepub.demo.css.CssTextDecorationStyle = dev.composeepub.demo.css.CssTextDecorationStyle.Solid,
-)
+    val cssLine: CssTextDecorationLine? = null,
+    val autoThickness: Boolean = false,
+    val underlineOffset: Float? = null,
+) {
+    val behindText: Boolean get() = cssLine == CssTextDecorationLine.Underline || cssLine == CssTextDecorationLine.Overline
+}

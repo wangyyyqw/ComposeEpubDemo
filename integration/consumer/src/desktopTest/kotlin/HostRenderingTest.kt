@@ -371,4 +371,34 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 三种密度下单独绘制的双线与整页共用偏移和设备线宽() = withFixture(
+        firstBody = """<style>p{font:36px/64px monospace;margin:0;text-underline-offset:4px}
+            span{text-decoration:underline double red;duokan-text-decoration-width:.5px}</style>
+            <p><span>OO</span></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(160, 100)
+                val paint = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val slice = page.data.textSlices.single()
+                val baseline = slice.origin.y + slice.paintShiftY + kotlin.math.round(slice.layout.firstBaseline)
+                for (s in 1..3) {
+                    val first = kotlin.math.round((baseline + 4) * s).toInt()
+                    val expected = if (s == 3) listOf(first, first + 1, first + 3, first + 4) else listOf(first, first + 2)
+                    for (textOnly in listOf(false, true)) {
+                        val bitmap = ImageBitmap(160 * s, 100 * s)
+                        CanvasDrawScope().draw(Density(s.toFloat()), LayoutDirection.Ltr, Canvas(bitmap),
+                            Size(bitmap.width.toFloat(), bitmap.height.toFloat())) {
+                            if (textOnly) scale(density, pivot = Offset.Zero) { paint.drawTextSlice(this, 0) }
+                            else paint.draw(this)
+                        }
+                        val pixels = bitmap.toPixelMap()
+                        assertEquals(expected, (0 until bitmap.height).filter { pixels[4 * s, it] == Color.Red })
+                    }
+                }
+            }
+        }
+    }
 }

@@ -47,12 +47,17 @@ internal class ReaderTextShadowPaint(
     private class Prepared(val density: Float, val layers: List<Layer>)
     @Volatile private var cached: Prepared? = null
 
-    fun draw(scope: DrawScope, origin: Offset, blend: BlendMode) {
+    /** 先画附加阴影和首层装饰阴影，返回带首层投影的正文，供调用方在下划线上方绘制。 */
+    fun drawShadows(scope: DrawScope, origin: Offset, blend: BlendMode): TextLayoutResult {
         val prepared = cached?.takeIf { it.density == scope.density } ?: prepare(scope.density).also { cached = it }
-        for (layer in prepared.layers) {
+        val foreground = prepared.layers.last()
+        for (index in 0 until prepared.layers.lastIndex) {
+            val layer = prepared.layers[index]
             for (line in layer.lines) line.draw(scope, origin, blend)
             withTextStyleCache { scope.drawText(layer.text, topLeft = origin, blendMode = blend) }
         }
+        for (line in foreground.lines) line.draw(scope, origin, blend)
+        return foreground.text
     }
 
     private fun prepare(density: Float): Prepared {
@@ -73,7 +78,7 @@ internal class ReaderTextShadowPaint(
 
 private class ShadowLine(val line: ReaderUnderline, val blur: Float) {
     fun draw(scope: DrawScope, origin: Offset, blend: BlendMode) {
-        val rect = line.rect.translate(origin)
+        val rect = line.paintRect(origin, scope.density)
         if (blur == 0f) return scope.drawCssDecoration(rect, line, blend)
         val extent = blur.coerceAtMost(100f)
         val bounds = rect.inflate(line.rect.height * 3 + extent * 2).intersect(Rect(Offset.Zero, scope.size).inflate(extent))

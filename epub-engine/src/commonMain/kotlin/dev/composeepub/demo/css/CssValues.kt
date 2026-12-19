@@ -41,7 +41,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BreakBefore, BreakAfter, BreakInside, Content, CounterReset, CounterIncrement,
     BoxDecorationBreak, WebkitBoxDecorationBreak,
     AspectRatio,
-    TextJustify(true), TextAlignLast(true), HangingPunctuation(true), TextOverflow,
+    TextJustify(true), TextAlignLast(true), HangingPunctuation(true), TextOverflow, TextUnderlineOffset(true),
 }
 
 internal enum class CssKeyword { Inherit, Initial, Unset, Revert, CurrentColor, Auto, Normal, None }
@@ -1546,6 +1546,7 @@ internal data class CssBackgroundArea(
     val objectFit: CssObjectFit? = null,
     val objectPosition: CssObjectPosition? = null,
     val decorationThickness: Float? = null,
+    val underlineOffset: CssLength? = null,
     val textFill: CssTextFill? = null,
 )
 

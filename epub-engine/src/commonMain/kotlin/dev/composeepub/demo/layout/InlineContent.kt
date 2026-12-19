@@ -311,7 +311,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         // 水平装饰继续传播祖先；冻结竖排逐字消费当前run自己发起的原始装饰。
         val spacing = if (!verticalParagraph) style.spacingCss else
             style.spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
-        val decoration = authoredRunStyle?.takeIf { !verticalParagraph && it.hasInlineBackgroundBox() }
+        val decoration = authoredRunStyle?.takeIf { !verticalParagraph && it.hasInlineBackgroundBox(spacing) }
         val span = if (decoration == null) style.span else style.span.copy(background = androidx.compose.ui.graphics.Color.Unspecified)
         addText(raw, style.copy(span = span, isAuthoredRun = authoredRunStyle != null, spacingCss = spacing,
             backgroundBoxStyle = decoration), css.whiteSpace, path, authoredRun = authoredRunStyle != null)
@@ -536,10 +536,11 @@ internal class RubyTextBuffer {
 
 private class RubyCapture(val start: Int)
 
-/** 简单纯色仍交给原生文字，含图片或内边距的背景必须按最终字形位置单独绘制。 */
-private fun CssStyle.hasInlineBackgroundBox(): Boolean =
+/** 自绘下划线位于文字之下，先分离行内底色，避免原生段落覆盖装饰线。 */
+private fun CssStyle.hasInlineBackgroundBox(spacing: CssStyle?): Boolean =
     display == CssDisplay.Inline && (backgroundLayers.isNotEmpty() ||
-        backgroundColor != null && (hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets()))
+        backgroundColor != null && (hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets() ||
+            spacing?.needsCssDecoration() == true))
 
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&
@@ -567,7 +568,8 @@ private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical
         first.verticalAlignOffset == second.verticalAlignOffset && first.sameLineFont(second) &&
         first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&
         (vertical || first.textDecorationStyle == second.textDecorationStyle &&
-            first.backgroundPosition.area.decorationThickness == second.backgroundPosition.area.decorationThickness) &&
+            first.backgroundPosition.area.decorationThickness == second.backgroundPosition.area.decorationThickness &&
+            first.backgroundPosition.area.underlineOffset == second.backgroundPosition.area.underlineOffset) &&
         first.textDecorationLines == second.textDecorationLines && first.textDecorationColor == second.textDecorationColor
 }
 

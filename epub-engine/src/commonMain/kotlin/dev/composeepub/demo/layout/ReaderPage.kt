@@ -847,15 +847,20 @@ internal fun DrawScope.drawReaderTextInk(
     val origin = slice.origin + Offset(0f, slice.paintShiftY)
     val blend = if (opaqueBase) BlendMode.SrcAtop else inkBlend
     val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
-    if (shadows == null) {
-        withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
-    } else shadows.draw(this, origin, blend)
-    paint?.underlines?.get(slice.layout)?.forEach {
-        val rect = it.rect.translate(origin)
-        if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
-            drawCssDecoration(rect, it, inkBlend)
+    val strokes = paint?.underlines?.get(slice.layout)
+    fun drawStrokes(behind: Boolean) {
+        strokes?.forEach {
+            if (it.behindText != behind) return@forEach
+            val rect = it.paintRect(origin, density)
+            if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
+                drawCssDecoration(rect, it, inkBlend)
+            }
         }
     }
+    val foreground = shadows?.drawShadows(this, origin, blend) ?: layout
+    drawStrokes(true)
+    withTextStyleCache { drawText(foreground, topLeft = origin, blendMode = blend) }
+    drawStrokes(false)
 }
 
 private fun DrawScope.drawReaderLineDecorations(

@@ -451,6 +451,7 @@ private fun parseLonghand(
     TextDecorationLine -> parseDecorationLines(lower.cssWords())
     TextDecorationStyle -> cssTextDecorationStyle(lower)
     TextDecorationThickness -> decorationThickness(lower)
+    TextUnderlineOffset -> if (lower == "auto") CssKeyword.Auto else cssMeasure(lower)
     TextOrientation -> cssTextOrientation(lower)
     TextCombineUpright -> cssTextCombineUpright(lower)
     TextEmphasisStyle -> cssTextEmphasisStyle(value)

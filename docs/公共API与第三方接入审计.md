@@ -486,3 +486,15 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 三端均编译并运行[指南中的示例](API使用指南.md#在宿主画布上单独绘制文字)。桌面用 132 段、1,024 条样式规则的样书，在两种宽度下读取 36 页、530 行。页首 CFI、行框、基线、原文与整页参考结果相同。30 个独立进程逐带绘制的每页像素摘要一致。独立文字层不含整页底色和其他图层，未用整页摘要代替逐带结果。
 
 Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双层阴影。七组无模糊样本按红蓝阈值比较平移后的字形，Android 差异为零，iOS 最大差异为 88 个像素，占该组红色像素的 5.6%。另一组有模糊，只检查两层均有可见像素及面积上限。两端另通过图片定位、图集、渐变、预览、高亮和阅读位置恢复。尚未在真机上测量峰值内存或滚动帧率。
+
+### 横排下划线的偏移、线宽和叠放顺序
+
+[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L710)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
+
+参考 [CSS 文字装饰第 4 级](https://www.w3.org/TR/css-text-decor-4/#underline-offset)、[Skia 字形基线](https://github.com/google/skia/blob/main/modules/skparagraph/src/TextLine.cpp#L445-L452)、Chromium 的[线宽与位置取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L27-L51)、[双线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/text_decoration_info.cc#L440-L465)及[塑形宽度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/shaping/shape_result.h#L173)使用的[坐标精度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/geometry/layout_unit.h#L473)。
+
+隔离包与 Chrome 159 的桌面对照继续使用 Menlo、36 像素字号、64 像素行高及三种密度。每段正文为 O，比较首行字形对齐后每段左上 45 × 48 CSS 像素。16 组覆盖正负和零偏移、相对单位、计算式、分数线宽、实线与双线，浏览器使用 `text-decoration-skip-ink:none`。共 483,840 个设备像素，差异从 18,558 降到 0。上轮带下划线的文字阴影区域差异从 1,062 降到 0。另 16 组混合样本仍有 20,578 个像素差异，包含行内背景边缘、同位置阴影和不同字号连续段落的基线累计偏差。首行裁边、默认避让字形、嵌套多种装饰与竖排未达到全面一致。
+
+桌面 JVM 17 复用配色绘制 12 段混合字重正文，每次预热 12 帧后采样 33 帧，新旧各三个进程，取进程中位数的中位数。实线重绘从 0.308 降至 0.114 毫秒，调用线程分配从 24,448 降到 3,808 字节。双线从 0.452 降至 0.127 毫秒，分配从 47,776 降到 4,960 字节。普通文字分配均为 736 字节。原生内存和 GPU 未计入。
+
+隔离包 SHA-256 为 `a3ad1e631f50f927464b6907702b0519b3fc18b567a4e17965794f11172408cf`。六份公开签名无变化，对照 `bf2c496` 桌面主包与组件的公开 JVM 描述符无变化。主仓桌面通过 2,455 项，跳过 4 项。独立引擎通过 85 项，带组件通过 93 项，上一开发包预编译的 92 项宿主测试通过。Android API 34 和 iOS 27 模拟器验证 [整页与文字带](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L376)在各自平台的红色像素行号一致。多看 0.5 像素双线的单线宽在三种密度下分别为 1、1、2 个设备像素。两平台的绝对基线仍随字体变化。

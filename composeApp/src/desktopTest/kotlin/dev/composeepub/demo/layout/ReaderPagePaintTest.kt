@@ -706,6 +706,46 @@ class ReaderPagePaintTest {
         for (offset in a.text.indices) assertEquals(original.getBoundingBox(offset), painted.getBoundingBox(offset), "offset=$offset")
     }
 
+    @Test
+    fun 偏移按发起下划线的字号求值且简写不重置继承() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        fun offsets(css: String, body: EpubElement): List<Float?> {
+            val page = pages(chapter(css, body)).single()
+            return prepareReaderPagePaint(page, palette).underlines.values.single().map { it.underlineOffset }
+        }
+        val nested = paragraph(span("font-size:16px;text-decoration:underline red", "A"))
+        assertEquals(listOf(4f), offsets("p{text-underline-offset:25%}", nested))
+        assertEquals(listOf(6f), offsets("p{text-underline-offset:.25em}", nested))
+        val ancestor = paragraph(span("font-size:16px;text-underline-offset:-8px", "A"))
+        assertEquals(listOf(6f), offsets("p{text-underline-offset:25%;text-decoration:underline red}", ancestor))
+        val adjacent = paragraph(
+            span("text-underline-offset:var(--gap)", "A"),
+            span("text-underline-offset:calc(25% - 1px)", "B"),
+            span("text-underline-offset:auto", "C"),
+            span("text-underline-offset:2px;text-underline-offset:bad", "D"),
+        )
+        assertEquals(listOf(-2f, 5f, null, 2f), offsets(
+            "p{--gap:-2px;text-underline-offset:4px} span{text-decoration:underline red}", adjacent,
+        ))
+    }
+
+    @Test
+    fun 上移的下划线位于行内底色与字形之间() {
+        val palette = ReaderPaintPalette(Color.White, Color.Black)
+        fun render(background: String): BufferedImage {
+            val content = paragraph(span("text-decoration:underline red 3px;text-underline-offset:-8px;$background", "OO"))
+            return pages(chapter("p{color:black}", content)).single().let { paint(it, prepareReaderPagePaint(it, palette)) }
+        }
+        val image = render("background:lime")
+        assertTrue(pixels(image, Color.Green) > 0)
+        val reds = pixels(image, Color.Red)
+        assertTrue(reds > 0)
+        assertEquals(reds, pixels(render(""), Color.Red))
+        val rows = (0 until 32).filter { y -> (0 until 32).any { x -> image.getRGB(x, y) == Color.Red.toArgb() } }
+        assertEquals(3, rows.size)
+        assertTrue(rows.any { y -> (0 until 32).any { x -> image.getRGB(x, y) == Color.Black.toArgb() } })
+    }
+
     private fun pages(chapter: EpubChapter, height: Int = 320) = paginateChapter(
         chapter, styleChapter(chapter), 240, height, measurer, trimTextEdges = false,
     )
