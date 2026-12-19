@@ -471,7 +471,7 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 只准备当前已命中的注释；整章样式树和导入资源不跨弹窗请求缓存。 */
+    /** 链接注释沿用当前视口的章节样式；未变时直接复用分页缓存，避免每次弹窗重算整章。 */
     private fun prepareFootnoteDisplay(
         resolved: EpubResolvedLink, readerStyle: CssReaderStyle?, checkCancellation: () -> Unit,
     ): FootnoteDisplayPreparation {
@@ -497,13 +497,29 @@ class ReaderSession internal constructor(
                 displayContent = fallback?.content)), styled)
         }
         val chapter = note.sourceChapter ?: return FootnoteDisplayPreparation(resolved, null)
-        val styled = readerStyle?.let {
-            prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource, checkCancellation)
-        } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT,
-            null, loadResource, checkCancellation)
+        val styled = prepareFootnoteStyledChapter(chapter, readerStyle, loadResource, checkCancellation)
         val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation)
         return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display?.text,
             displayContent = display?.content)), styled)
+    }
+
+    private fun prepareFootnoteStyledChapter(
+        chapter: EpubChapter, readerStyle: CssReaderStyle?,
+        loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
+    ): StyledChapter {
+        val baseFontSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
+        val baseLineHeight = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null
+        val request = pagination ?: return prepareChapterStylesWithCancellation(
+            chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, checkCancellation,
+        )
+        val viewport = CssViewport(request.viewport, request.dark)
+        val author = authorRules.read(chapter.styleSheets, viewport) {
+            CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+        }
+        return contentCache.prepared(chapter, author, request.viewport.width, request.viewport.height, request.dark,
+            baseFontSize, baseLineHeight, readerStyle)?.styled
+            ?: prepareStyledChapter(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, null,
+                checkCancellation, viewport, author)
     }
 
     fun footnoteImageLease(): ReaderImageOwnership.Lease? =

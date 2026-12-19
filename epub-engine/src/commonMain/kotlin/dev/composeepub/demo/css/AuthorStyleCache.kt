@@ -23,9 +23,10 @@ internal class AuthorStyleCache {
 internal class AuthorRules {
     private class Entry(val sheets: List<EpubStyleSheet>, val viewport: CssViewport, val parsed: CssAuthorStyles)
     private val entries = MutableStateFlow<List<Entry>>(emptyList())
+    private val empty = CssAuthorStyles(emptyList(), emptyList())
 
     fun read(sheets: List<EpubStyleSheet>, viewport: CssViewport, parse: () -> CssAuthorStyles): CssAuthorStyles {
-        if (sheets.isEmpty()) return CssAuthorStyles(emptyList(), emptyList())
+        if (sheets.isEmpty()) return empty
         val cached = entries.value.firstOrNull {
             it.viewport.size == viewport.size && it.viewport.dark == viewport.dark && it.sheets == sheets
         }

@@ -42,6 +42,36 @@ import org.jetbrains.skia.Image
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
     @Test
+    fun `同章脚注复用分页样式缓存并沿用当前视口样式`() = withEpubBook(sameChapterEntries()) { book ->
+        runBlocking {
+            val resolver = createFontFamilyResolver()
+            val fonts = BookFonts(loadFont = { null })
+            val job = Job(coroutineContext[Job])
+            val reader = ReaderSession(book, ::decodeImage, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+            try {
+                val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
+                reader.setViewport(IntSize(360, 500), measurer)
+                val page = awaitCurrentPage(reader)
+                val links = book.loadChapter(0).links.filter { it.href?.startsWith("#note_") == true }
+                assertEquals(2, links.size)
+                val before = reader.contentCacheStats
+                val notes = links.map { link ->
+                    assertNotNull(reader.resolveFootnoteFromHit(hitFor(reader, page, link), page, 0,
+                        reader.navigationVersion)?.footnote)
+                }
+                val after = reader.contentCacheStats
+                assertEquals(listOf("第一条", "第二条"), notes.map { it.displayText })
+                assertEquals(10.8f, notes.first().displayContent?.paragraphs?.single()?.runs?.single()?.style?.fontSize)
+                assertEquals(before.preparedMisses, after.preparedMisses)
+                assertEquals(before.preparedHits + 2, after.preparedHits)
+            } finally {
+                job.cancelAndJoin()
+                fonts.close()
+            }
+        }
+    }
+
+    @Test
     fun `正式脚注尾注载荷显示文字和包内图片且正文与普通链接不识别`() = withFootnoteSession { fixture ->
         fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
         val page = awaitCurrentPage(fixture.reader)
@@ -332,6 +362,23 @@ class ReaderFootnoteSessionTest {
                 }
             }
         }
+
+    private fun sameChapterEntries(): Map<String, ByteArray> = mapOf(
+        "mimetype" to "application/epub+zip".encodeToByteArray(),
+        "META-INF/container.xml" to "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>"
+            .encodeToByteArray(),
+        "OPS/book.opf" to ("<package xmlns:epub='http://www.idpf.org/2007/ops'><metadata><title>同章脚注</title></metadata>" +
+            "<manifest><item id='c' href='chapter0.xhtml' media-type='application/xhtml+xml'/></manifest>" +
+            "<spine><itemref idref='c'/></spine></package>").encodeToByteArray(),
+        "OPS/chapter0.xhtml" to """
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+              <head><style>html,body,p,ol{margin:0;padding:0}.note{font-size:3vw}</style></head>
+              <body><p>前<a epub:type="noteref" href="#note_1">[1]</a>后<a epub:type="noteref" href="#note_2">[2]</a></p>
+                <ol><li id="note_1" class="note" epub:type="footnote">第一条</li>
+                <li id="note_2" class="note" epub:type="footnote">第二条</li></ol></body>
+            </html>
+        """.trimIndent().encodeToByteArray(),
+    )
 
     private class Fixture(
         val book: EpubBook,
