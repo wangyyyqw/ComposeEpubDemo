@@ -1,0 +1,165 @@
+# EPUB 引擎后续优化交接（第 2–5 阶段）
+
+适用仓库 [ComposeEpubDemo](https://github.com/wangyyyqw/ComposeEpubDemo)，代码基线 [`005503d`](https://github.com/wangyyyqw/ComposeEpubDemo/commit/005503d)，整理于 2026-12-19。以下沿用原清单编号，08–30 共 23 项均待实施。文中的实现路径是建议，勾选前请附上回归和性能证据。
+
+**第一项工作建议复现反向跨章等待。** 在脚注样书的第 5 章和第 2 章之间交替跳转，每次章首出现后立即向上一章翻页。分别记录目标已就绪的比例、未命中时的等待、整次翻页耗时。先用同一份样本定位等待发生在哪一步，再改调度。若手边没有真机，先用 `ReaderSessionTest` 中的“显式后退取消尚未交付的正向预排且只提交上一章末页”复现时序，真机数据留待补测。
+
+| 阶段 | 优先级 | 建议分工 | 交付重点 |
+| --- | --- | --- | --- |
+| 二 · 08–14 | P0 | 协程调度、分页 | 用户目标优先，反向翻页更快，取消后无旧页发布 |
+| 三 · 15–21 | P1 | 解析、排版、资源 | 复用有据可查，缓存失效可验证，控制峰值内存 |
+| 四 · 22–26 | P1 | Compose 阅读组件 | 减少重复分页、绘制和重组，保持交互与像素一致 |
+| 五 · 27–30 | P2 | 会话维护、复杂排版、测试 | 拆分职责，逐例修复排版差异，固化回归 |
+
+建议按表中顺序推进。第 30 项的基线采集从第一份改动前开始。第 12 项先解决同一任务在内存中让出执行权，第 18 项再考虑跨会话恢复。第 21 项的内存计量要先于第 15–20 项扩大缓存。第 27 项独立提交，避免同时改变调度语义和代码位置。
+
+## 已完成的边界与性能目标
+
+第一阶段 01–07 已合入。完整章复用布局指纹，滚动命中和定位共用章节 CFI 索引。切片按页查找，追加时仅处理新增页和需要恢复尾部间距的原末页，同步增量更新锚点。搜索按章发布稳定的累计快照，减少临时集合。后续要保留稳定切片身份、旧代次失效、重复表头首次定位和历史搜索快照不变这四项行为。CFI 是指向书中原文的位置，页号和像素偏移仅在相应布局有效时可用。
+
+下表沿用原清单的**建议目标**。历史数据来自[实施与验收台账](实施与验收台账.md)的两轮魅族 20、Android 16 采集。第一阶段只做了桌面局部测量，`005503d` 的真机基线待采。不要把历史数字填入新基线。
+
+| 指标 | 历史实测 | 建议目标 | 取数位置 |
+| --- | ---: | ---: | --- |
+| 长正文开书 P50 | 173.55 ms | ≤ 120 ms | `bf46935` · `timed["plain/open"]` |
+| 混排开书 P50 | 218.57 ms | ≤ 150 ms | `bf46935` · `timed["mixed/open"]` |
+| 混排字号 18 → 20 重排 P50 | 129.63 ms | ≤ 80 ms | `bf46935` · `timed["mixed/reflow"]` |
+| 跨章未命中等待 P50 | 784.08 ms | ≤ 300 ms | `35dd9b9` · `actions.wait` |
+| 同章覆盖翻页超预算帧占比 | 6.14% | ≤ 3% | `35dd9b9` · `frames.turn.overBudgetRatio` |
+| 连续滚动超预算帧占比 | 2.19% | ≤ 1% | `35dd9b9` · `frames.scroll.overBudgetRatio` |
+| 采样峰值 PSS | 278.75 MiB | ≤ 220 MiB | `35dd9b9` · `peakPssKiB / 1024` |
+
+P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交，未命中等待计到目标页排好，翻页总耗时还包括动画和提交。超预算占比按每帧实际预算统计。PSS 是进程内存采样值，和缓存估算字节、线程累计分配量分别报告。
+
+## 第二阶段 · 分页与加载性能（P0）
+
+主入口为 [ReaderSession.kt](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt)。从 `prepareChapter` 进入 `deliverChapter`、`paginate`，准备章节和图片后由 `producePages` 生成稳定页，`acceptPages` 接收并发布。先记录请求入队、取得锁、资源就绪、首批页、目标页、整章完成和取消退出的时间。已有 [benchmark_probes.py](../tools/benchmark_probes.py) 能拆出部分阶段，锁等待和持锁时长需另加诊断点，避免把两者相加后归因给排版。
+
+### 调度与抢占
+
+- [ ] **08 缩小共享 `Mutex` 范围。** `producePages` 的 `worker.withLock` 覆盖整次分页，搜索、脚注和资源释放也要取这把锁。先逐项核对 `lease.resolve`、`book.readFont`、`book.readResource` 和测量器的延迟访问。优先把输入已独立、无共享读写的计算移出锁。仍需回调读取资源的分支继续串行，不能直接移除外层锁。用慢章并发打开脚注、搜索和关书，比较等待分布，检查无死锁、关闭后读取或字体提前释放。
+- [ ] **09 提升当前页和显式目标页的优先级。** 在 `prepareTarget`、`priorityPage`、`producePages` 区分当前可见页、用户明确请求的目标、同向预排和反向预排。提升已有任务优先级，避免为同一章重复启动。现有逻辑会尝试立即发送首屏和目标页，其他页按 8 页或 48 ms 合批，通道容量为 1。覆盖通道已满时目标页迟交的情况，保证前缀连续、无漏页和重复交付。分别测首屏和跳转至章中 CFI 的耗时。
+- [ ] **10 按阅读方向调整邻章预排。** `preloadNeighbors` 已优先处理阅读方向，`prioritizeEdge` 在距边界一页内可抢占。先统计正读、反读、章首跳转和快速折返的命中率及取消次数，再依据距章界的距离与近期排版耗时调整提前量。保留当前章和显式目标，限制短时间来回取消，滚动模式还应保住可见的邻章。检查窗口大小、预算和无效重排次数。
+- [ ] **11 缩短反向跨章末页等待。** `PageTarget(上一章, null)` 表示最终末页，`pageAt` 和 `commit` 均要求 `complete`。先在章首跳转后尽早启动上一章的正向分页，反向手势到来时优先完成它。禁止用最后一张已发布页冒充末页或倒序推算断行。第 18 项验证通过后再接入恢复路径。对比完整顺排的末页原文、首尾 CFI 和页号，失败或手势取消时原位置不变。
+
+### 长章与首屏
+
+- [ ] **12 长章节分段执行与恢复。** [PageComposer.publishStable](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt) 已限制发布范围，避开可能回滚的试排。分批发送页面本身不会让出资源锁。先在普通横排段落边界保留同一任务的遍历位置、待处理事件、页面草稿、原文偏移和已发布计数，在锁外挂起后续工作。遇到未决浮动、表格续格、嵌套容器、孤行控制或回滚区间，延迟到安全边界。对同一长章在多个边界暂停再继续，逐页与一次顺排比较，并记录恢复前重复测量的段数。
+- [ ] **13 取消与抢占。** 区分“任务稍后继续”和“重排、关书、旧导航导致任务永久失效”。核对 `yieldPrefetchTo`、`prepareChapter` 的 `finally` 和 `paginate` 的生产者退出顺序。在长循环和昂贵测量前后检查取消，保留 `pagination` 和 `jobs[index]` 身份校验。等待生产者退出时释放共享锁，随后归还租约。用可控挂起点测试连续改字号、跳章、反向翻页、关书，断言无过期回调、重复释放或已取消任务占用目标队列。
+- [ ] **14 减少首屏前的资源等待。** `preparePageImages` 先于 `producePages`，检查 [ReaderImageResources.prepareForDisplayBoxes](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderImageResources.kt) 中整章探测和读取的代价。先用“首屏纯文、章尾慢图”区分影响几何的固有尺寸与仅后页绘制需要的字节。只延迟后者，按稳定页绑定。保留满版图、背景、尺寸未知图片和会改变断行的字体依赖。比较首屏提交和图片最终可见时间，检查无跳版、漏图及重复下载。
+
+优先回归 `ReaderSessionTest`、`ReaderStablePagesTest`、`PageTurnPendingPagesTest`、`ReaderPaginationCancellationTest`、`ReaderSessionImmediateResetTest`、`ReaderImagePreparationCancellationTest`。补测“长章预排中触发脚注或搜索”和“取消恰好发生在交付前”两个交叉场景。
+
+## 第三阶段 · 多级缓存与内存（P1）
+
+每一层分别记录命中、未命中原因、淘汰次数、节省的实际工作量和持有字节。按空缓存、同书重开、同章往返、字号改动后改回、同路径换书五组对照。查不到完整依赖时走原路径，禁止缓存取消或失败的半成品。
+
+| 编号与任务 | 当前入口与建议改法 | 验收重点 |
+| --- | --- | --- |
+| 15 · 复用 XHTML 解析结果 | `ReaderSession.prepareChapterResources` 已用 `reflowInput` 复用前台章。先按会话、书脊序号和资源路径复用只读章节，避免同一章并发解析。跨会话还需可靠内容版本，避免保留 ZIP 句柄、读取回调和会话。 | 用 [EpubBook.loadChapterWithCancellation](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubBook.kt) 计数。往返章减少解析，同路径换版、同文件重复入书脊时 CFI 正确。 |
+| 16 · 缓存 CSS 计算样式 | [AuthorStyleCache](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/AuthorStyleCache.kt) 已复用作者规则。先量 `prepareStyledChapter` 的级联成本，再按章节身份、规则与导入依赖、视口、日夜媒体条件、基础字号和阅读样式缓存可安全复用的结果。 | 分别改变宽度、字号、行高、段距、日夜和导入样式，逐项比对无缓存路径的可见节点、字体请求、行框及原文投影。 |
+| 17 · 段落测量和断行 | [ParagraphLayout.measure / measureFrom](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt) 已有局部度量缓存。先限普通横排纯文，键涵盖文本和样式区间、起始偏移、可用宽度、缩进、方向、字体实际依赖与断行规则。优先复用相对断点，重新绑定所在段的 DOM 来源。 | 两段文字相同但来源不同，点击和搜索必须各归其段。改变宽度、字体或首行条件应失效。浮动绕排、注音、行内图先回退；记录命中后省下的测量次数。 |
+| 18 · 可验证的磁盘分页恢复点 | [ChapterPaginationStore](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterPaginationStore.kt) 的 `target`、`checkpoint`、`textCut` 已用于提示和校验，仍从章首测量。以第 12 项的安全边界为起点，另见下方恢复规则。 | 对比冷排与恢复的目标页、前后页、全章页数和回翻行为。证明减少了实际测量量，单纯命中页界不算完成。 |
+| 19 · 字体匹配与字形覆盖 | 核对 [BookFonts](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/BookFonts.kt) 的 `FrozenChapterFonts`、`FontInspections` 和 [FontSubsetResolver](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FontSubsetResolver.kt)。按字体来源与版本、族顺序、字重、字形样式、宽度、Unicode 范围和完整字簇复用选择结果。 | 同名不同字节、缺字回退、组合音标、emoji、阿拉伯文和字体分片均对照实际选中字体。租约结束后不复用失效句柄。 |
+| 20 · 图片按需解码与采样 | 沿用 [ReaderDisplayBoxImages](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderDisplayBoxImages.kt) 和 [ReaderImageDecodePlan](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderImageDecodePlan.kt)。按实际显示尺寸与设备像素比安排解码，合并同来源同规格请求，分开处理缩略图和全屏图。 | 同图多尺寸、旋转、弱网、离线、超限与中途取消。记录读取次数、实际解码尺寸和像素峰值。不可放宽远程资源、编码字节或像素限制。 |
+| 21 · 协调内存预算 | [ChapterCacheBudget](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterCacheBudget.kt) 已对共享图片和字体去重。先统一统计章节、预排中间结果、编码字节、位图、字体与图层，区分可回收项和仍有租约的资源。预算紧张先停预排、淘汰非可见项。 | 小预算下当前页和显式目标仍可用。检查峰值 PSS、连续开关书后的残留和超限原因。磁盘限额单列，图层估值不能当作原生实占。 |
+
+**18 的恢复规则**
+
+1. 保持磁盘缓存显式启用。沿用 `withPaginationCache` 和可靠 `contentRevision`，仅在完整章验证成功后写入。新增记录需标记格式与排版算法版本，保留旧缓存安全失效路径。
+2. 从无跨页未决状态的段落开始，记录原文路径和偏移、页号、上下文及恢复必要状态。校验书籍版本、章节、布局指纹和实际字体依赖。无法验证跳过段落的依赖时从章首重排。
+3. 当前 `ready.pages` 按连续前缀取下标，`ChapterPageIndex` 和滚动切片也依赖这一点。先解决跳过前缀后的索引、回翻和滚动高度，再允许直接跳到中间页。禁止填充空白假页。未解决前保留顺排和目标优先交付。
+4. 在发布前重测恢复边界并核对原文范围、相邻断点和 CFI。旧格式、截断、篡改、字体变化或验证失败均丢弃该次恢复结果，完整顺排，不覆盖用户保存的原文位置。
+
+优先回归 `AuthorStyleCacheTest`、`PaginationCacheTest`、`ChapterPageIndexTest`、`BookFontSubsetsTest`、`ReaderDisplayBoxSessionTest`、`ReaderImageOwnershipSessionTest`、`ChapterCacheBudgetTest`。新增缓存需有命中、失效、淘汰、关闭四类断言。
+
+## 第四阶段 · 绘制与阅读体验（P1）
+
+入口为 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt)，两条渲染路径分别在 [ReaderPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt) 和 [ReaderScrollPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderScrollPaper.kt)。用同书同页反复切换模式，分别统计测量器创建、`resetChapters`、实际分页、图层录制和可见项重组次数，先区分是重排慢还是绘制慢。
+
+- [ ] **22 共享 `TextMeasurer`。** 两个分支各自 `remember(reader)`。将测量器提升到模式分支之上，按会话和字体解析器复用，保持现有逻辑密度 `Density(1f, 1f)` 和方向设置，通过内部参数传入两个分支。核对第 08 项的并发边界，共用实例时避免并发测量。换书、更换解析器后验证旧对象不再使用。
+- [ ] **23 条件相同才复用分页。** `setReadingLayoutMode` 自身不清空分页，`setPagination` 在请求变化时调用 `resetChapters`。逐字段记录差异，先做测量器与几何完全相同的复用。分页的整纸安全区和滚动的纵向裁剪可能不同，保留对视口、纸面、布局合同、样式、密度、日夜及字体的校验。相同条件下切换不新增分页，真实几何变化时仍按 CFI 重排。覆盖全屏出血、固定版面、短末页和旋转。
+- [ ] **24 调整 `GraphicsLayer` 淘汰策略。** `PaperPaintCache` 和 `PaperLayers` 各保留最近 6 页。统计回翻命中、重新录制和持有的图片租约，再按可见页、阅读方向和第 21 项预算决定保留范围。尺寸、原点、配色、密度、绘制上下文或页面变化时核对失效。滚动超过容量再折返，逐页比图，检查淘汰和退出时图层与租约各释放一次。
+- [ ] **25 减少无关 Compose 重组。** 核查 `ReaderPageCanvas`、`ScrollPaperSegment` 和监听 `pages` 的 `LaunchedEffect`。已有 `derivedStateOf`、`snapshotFlow` 和稳定列表键，先找出每次位移导致哪些区域重组、哪些采集协程重启。将纯位移读取放到布局或绘制阶段，按可见范围变化触发预取。保留同一行内的小数偏移、300 ms 延迟保存、离开时刷新以及程序恢复与用户拖动的区分。
+- [ ] **26 高亮与正文分层。** `PaperLayers.draw` 当前在有高亮时绕开缓存。[drawPaperPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt) 在正文之后绘制高亮。先复用无标记正文层，再按原有平移、密度、裁剪和叠放顺序绘制标记。滚动模式保留 `scrollGeometryShift`。同页替换命中或定时清除时正文不重复录制，跨页高亮、重排、导航及关书无残影。
+
+优先回归 `EpubMeasuredContentPaperTest`、`ReaderScrollPaperTest`、`ReaderScrollPositionPersistenceTest`、`ReaderSearchSessionTest`、`PageTurnSessionLifecycleTest`、`FullPageImagePaperPaintTest`。固定手势节奏和动画时长，分别报告同章翻页、跨章命中、跨章未命中和滚动。
+
+## 第五阶段 · 架构与排版质量（P2）
+
+- [ ] **27 拆分 `ReaderSession`。** 保留会话入口和公开签名。先固定事件顺序测试，再逐步抽出调度与任务所有权、章节缓存与淘汰、位置捕获与恢复。每次只迁移一项职责，明确谁可以更新导航代次、发布页面、写进度和关闭租约。对照连续跳转、失败重试、换书、退出的回调序列。同步检查 `benchmark_probes.py` 的源码插入点，避免重构后基准包失效。
+- [ ] **28 修复表格、浮动、Flex 和多栏跨页问题。** 先读[排版差异审计的复验部分](Spectacular排版差异审计.md)。已有超高格续排和重复表头支持，优先复现不可拆超高单行裁剪、嵌套表格降级、跨页浮动栏组和多页嵌套 Flex。分别从 [TableLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableLayout.kt)、[ChapterLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt)、[FlexLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt)、[MulticolLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt) 跟到 `PageComposer`。每例构造最小 EPUB，对照恰好放下、差一行、跨多页三种高度。重复表头可多次显示，原文只计一次，图片和正文命中仍归真实来源。
+- [ ] **29 校正 RTL、竖排、注音和混合字体。** 从 `ParagraphLayout.alignRtlWrap`、`VerticalParagraphLayout.kt`、`HorizontalRubyLayout.kt` 与 `FontSubsetResolver.kt` 入手。先统一字体文件、字簇覆盖和后备字体。历史 RTL 样本有参照端缺阿拉伯字形的问题，保留可见正文。逐项复验双向文本的逻辑顺序、竖排行内替换对象宽度与图片可见性、注音跨行和混合字体基线。逐行对照显示文本、UTF-16 来源、行框、点击及选区，避免为像素接近而丢失字形。
+- [ ] **30 固化基准与回归。** 将下方命令纳入可重复的验证流程。为长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章各保留确定性样本。输出输入身份、结果校验值、时间分布和分配量。第一阶段临时探针未入库，需补正式用例。桌面负责功能和局部成本，Android 隔离 Release 负责真机帧与 PSS，两者独立报告。
+
+优先回归 `TablePageFlowRegressionTest`、`RepeatedSourceScrollIndexTest`、`FloatOccupancyTest`、`FlexColumnParityTest`、`MulticolPaginationTest`、`VerticalPagePositionTest`、`HorizontalRubyLayoutTest`、`RunFontClusterSelectionTest`。最后一项依赖外部字体，便携套件会排除它。排版修复允许有明确原因的页界变化，提交时列出受影响的样书、页码、修复前后截图和 CFI 核对结果。
+
+## 验证与交付
+
+### 1. 本地回归
+
+从项目根目录运行。按 [README 的环境与字体说明](../README.md#android-与-macos-示例应用的离线字体输入) 准备 JDK 17、Android SDK 36、Gradle 缓存及仓外字体。`EPUB_READER_FONTS_DIR` 指向通过 [reader-fonts.tsv](../composeApp/reader-fonts.tsv) 校验的两款 Moyu 字体和许可目录。`COMPOSE_EPUB_CAPTURE_FONTS` 指向四款思源 OTF 所在目录，macOS 的 `DesktopFontStretchTest` 也会读取此变量。iOS 编译需 macOS 和 Xcode。
+
+```sh
+# 第二阶段最小回归，其他阶段可替换为相应测试类名
+./gradlew --offline -PportableDesktopTests=true :composeApp:desktopTest \
+  --tests '*ReaderSessionTest' --tests '*ReaderStablePagesTest' \
+  --tests '*PageTurnPendingPagesTest' --tests '*ReaderPaginationCancellationTest'
+
+# 阶段交付前执行，checkPublicApi 同时检查两个库的 ABI
+./gradlew --offline --continue -PportableDesktopTests=true \
+  :composeApp:desktopTest :composeApp:testDebugUnitTest \
+  :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 checkPublicApi
+```
+
+基线便携桌面通过 2,283 项，缺少冻结 `table.epub` 跳过 1 项，Android 单测通过 541 项。该次还设置了 `COMPOSE_EPUB_FOOTNOTE_LINEHEIGHT_INPUT`。便携套件另有[显式排除项](../composeApp/build.gradle.kts#L53-L73)，不能当作完整排版验收。完整套件按 README 准备外部输入后运行 `./gradlew --offline :composeApp:desktopTest --rerun`。记录缺失样本和跳过原因，勿靠放宽断言消除失败。
+
+### 2. 桌面性能与排版对照
+
+macOS 下在基线和候选工作区分别运行。`OUT` 指向同一仓外目录，`LABEL` 分别设为 `before` 和 `after`，每次输出子目录须尚不存在。`BOOK` 指向同一份测试 EPUB 的绝对路径。性能脚本省略 `--epub` 时使用固定的五章样本。
+
+```sh
+python3 tools/run_macos_session_benchmark.py --runs 5 --out "$OUT/session-$LABEL"
+python3 tools/capture_compose.py --epub "$BOOK" --fonts "$COMPOSE_EPUB_CAPTURE_FONTS" \
+  --preset snapshot --out "$OUT/layout-$LABEL"
+```
+
+两次采集完成后，`STEM` 取样书文件名去掉 `.epub` 的部分。对 `portrait`、`landscape`、`default` 重复采集时分别使用新的输出目录。
+
+```sh
+python3 tools/compare_layout.py "$OUT/layout-before/$STEM/layout.json" \
+  "$OUT/layout-after/$STEM/layout.json" --checks --details --tolerance 0.5
+```
+
+检查原文、页数、行区间、行框和 CFI，几何容差单位为 CSS px。另对同环境生成的页面 PNG 做解码后 RGBA 比较。出现差异时从第一处变化的行或对象追踪，记录字体、图片和裁剪条件。性能改动要求输出保持一致，既有跨引擎差异单列。
+
+### 3. Android 真机对照
+
+用同一份采集工具从已提交的两个版本构建。首轮 `BASE=005503d`，后续阶段改成上一阶段已验收的提交。`CANDIDATE` 为待验收提交，`OUT` 为仓外目录。脚本通过 `git archive` 提取代码，未提交的修改不会进入 APK。
+
+```sh
+python3 tools/build_android_benchmark.py --revision "$BASE" --out "$OUT/android-before"
+python3 tools/build_android_benchmark.py --revision "$CANDIDATE" --out "$OUT/android-after"
+```
+
+在同一台设备上依次运行两个隔离基准包 `dev.composeepub.demo.benchmark`，分别从 `Download/EPUB-performance` 导出报告，保存为 `before.json` 和 `after.json`。保持系统、刷新率、视口、密度、字体、采集器与样书一致。无真机时明确标记待测。
+
+```sh
+python3 tools/compare_android_benchmark.py "$OUT/before.json" "$OUT/after.json"
+```
+
+- [采集器](../tools/android_benchmark/BenchmarkActivity.kt) 对混排、脚注、长正文各跑 21 轮，首轮单列。常规用例没有传 `contentRevision`。验证磁盘恢复和指纹时需给两版增加相同的独立场景，固定内容版本，分别测缓存关闭、冷写、热读和失效。新旧探针的报告不能混比。
+- [比较脚本](../tools/compare_android_benchmark.py) 默认要求各书开书、重排及未命中等待 P50 至少下降 20%，开书和重排 P95、采样峰值 PSS 回退不超过 5%，同章翻页和滚动超预算帧占比不升。**脚本的相对判定和上表的绝对目标分开报告**，保留原始结果与未达项。
+- 两版各需至少 20 个未命中等待样本，四类手势各至少 300 个有效帧且无丢失报告，确认滚动跨章和 63 次关书检查。命中率提升导致未命中样本不足时，另外补测受控未命中，不能把缺样写成零等待。关书后核对活跃任务、图片所有者、字体及编码资源；只读页面快照估值单列。
+
+### 4. 每项交付记录
+
+按清单编号提交可独立回退的改动。交付说明至少填写以下内容，原始报告和样书留在仓外。
+
+| 字段 | 要记录的内容 |
+| --- | --- |
+| 编号与改动 | 基线和候选提交、复现步骤、定位证据、修改入口、回退方式 |
+| 正确性 | 原文无缺失、重复或错序，分页与 CFI 对照，书签、搜索、脚注、进度、翻页和滚动结果 |
+| 工程验证 | 桌面与 Android 通过、失败、跳过数，iOS 两种目标编译，公开 API 和 ABI 结果 |
+| 性能与资源 | 设备和输入、命中率、样本数、P50/P95、超预算帧分子和分母、峰值 PSS、关书残留、报告位置 |
+| 未完成项 | 未测平台、缺失样本、已知回退、下一位接手人可直接执行的复现步骤 |
