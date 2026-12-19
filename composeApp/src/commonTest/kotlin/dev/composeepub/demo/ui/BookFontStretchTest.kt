@@ -88,8 +88,10 @@ class BookFontStretchTest {
             assertNotEquals(narrow.layoutDependency, wide.layoutDependency)
             val dependency = narrow.layoutDependency
             repeat(3) { assertNotNull(narrowResolver.resolve(listOf("Primary"), 75f)) }
-            assertEquals(dependency, narrow.layoutDependency)
+            assertSame(dependency, narrow.layoutDependency)
             assertEquals(1, narrow.resolutions.size)
+            assertNotNull(narrowResolver.resolve(listOf("Primary"), 125f))
+            assertNotEquals(dependency, narrow.layoutDependency)
             assertEquals(listOf("font.ttf"), fixture.reads)
             assertEquals(1, fixture.loads)
         } finally { narrow.close(); wide.close(); fixture.fonts.close() }

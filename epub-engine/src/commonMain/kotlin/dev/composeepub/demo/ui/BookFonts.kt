@@ -299,13 +299,16 @@ internal class BookFonts(
         private val sources = mutableSetOf<FontSourceKey>()
         private var closed = false
         private val records = linkedMapOf<FontFamilyRequest, BookFontResolution>()
+        private var cachedDependency: String? = null
         val resolutions: List<BookFontResolution> get() = gate.withLock { records.values.toList() }
         private val acquireFont = { key: FontSourceKey ->
             check(!closed) { "章节字体已释放" }
-            acquire(key, sources, readFont)
+            val previous = sources.size
+            acquire(key, sources, readFont).also { if (sources.size != previous) cachedDependency = null }
         }
         private val resolveFamily = resolver(chapter, { result, stretch ->
             records[FontFamilyRequest(result.declared, stretch)] = result
+            cachedDependency = null
         }, acquireFont)
         private val rawResolve: (List<String>) -> FontFamily? = withSubsets(chapter, resolveFamily, {
             check(!closed) { "章节字体已释放" }
@@ -333,7 +336,12 @@ internal class BookFonts(
 
         /** 在原读取中取得的内容身份与实际解析结果；不重读字体，也不保留原字节。 */
         val layoutDependency: String
-            get() = gate.withLock { buildString {
+            get() = gate.withLock {
+                cachedDependency ?: computeDependency().also { cachedDependency = it }
+            }
+
+        private fun computeDependency(): String =
+            buildString {
                 append(sources.size).append(':')
                 for (key in sources.sortedWith(compareBy({ it.domain.name }, { it.path }, { it.weight.weight },
                     { if (it.style == FontStyle.Normal) 0 else 1 }, { it.variable }))) {
@@ -362,12 +370,13 @@ internal class BookFonts(
                         }
                     }
                 }
-            }.encodeToByteArray().toByteString().sha256().hex() }
+            }.encodeToByteArray().toByteString().sha256().hex()
 
         fun close() {
             gate.withLock {
                 if (closed) return@withLock
                 closed = true
+                cachedDependency = null
                 releaseSources(sources)
             }
         }

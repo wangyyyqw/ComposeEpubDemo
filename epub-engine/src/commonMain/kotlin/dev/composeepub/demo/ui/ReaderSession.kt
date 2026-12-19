@@ -1808,7 +1808,16 @@ class ReaderSession internal constructor(
             val priorityPage = hints?.priorityPage
             val pageBreaks = hints?.cached?.let { cached ->
                 // 只在跨页候选段落已经测量后检查实际字体。依赖尚未齐全时继续走普通分页。
-                TextPageBreaks({ layoutFingerprint(request, lease.layoutDependency).decodeHex() == cached.layout }, cached::textCut)
+                var dependency: String? = null
+                var matches = false
+                TextPageBreaks({
+                    val current = lease.layoutDependency
+                    if (current != dependency) {
+                        matches = layoutFingerprint(request, current).decodeHex() == cached.layout
+                        dependency = current
+                    }
+                    matches
+                }, cached::textCut)
             }
             val content = ChapterPageContent(chapter,
                 if (resume != null) ChapterPageIndex.resumed(chapter, resume.pageIndex) else ChapterPageIndex(chapter, emptyList()),
@@ -1860,7 +1869,8 @@ class ReaderSession internal constructor(
                 if (images != null) images.bitmaps[path] else book.readResource(path)?.let(decodeImage)
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
             context.ensureActive()
-            ChapterPageDraft(content, pending, lease.sourceBytes, true, lease.layoutDependency)
+            val dependency = if (contentRevision == null && paginationCache == null) "" else lease.layoutDependency
+            ChapterPageDraft(content, pending, lease.sourceBytes, true, dependency)
         } finally {
             rendering.release(owner)
         }
