@@ -98,7 +98,17 @@ private fun captureObjects(
         objects += PageObject(cell.order, -1, mapOf("kind" to "cell", "cfi" to cfi.pointAt(cell.sourcePath),
             "rect" to cell.rect.values(), "style" to styles.box(cell.sourcePath)))
     }
+    val inlineGroups = page.inlineBoxes.mapNotNull { it.paintGroupId }.toSet()
+    val parents = page.paintGroups.associate { it.id to it.parentId }
     for (box in page.inlineBoxes) {
+        var ancestor = parents[box.paintGroupId]
+        var guard = 0
+        var nested = false
+        while (ancestor != null && guard++ < 128) {
+            if (ancestor in inlineGroups) { nested = true; break }
+            ancestor = parents[ancestor]
+        }
+        if (nested) continue
         inline(box.domPath, box.paintOrder, mapOf("kind" to "inlineBox", "cfi" to box.contentCfi,
             "rect" to box.rect.values(), "style" to styles.box(box.domPath)))
     }
@@ -119,7 +129,18 @@ private fun captureObjects(
 
 /** paintOrder 来自正式流遍历的 nextOrder；保留格内行序，不按几何重排同一行上的多个单元格。 */
 internal fun capturePaintedLines(page: ReaderPage): List<ReaderLine> {
-    val lines = (page.lines + page.tableLines).toMutableList()
+    val inlineGroups = page.inlineBoxes.mapNotNull { it.paintGroupId }.toSet()
+    val parents = page.paintGroups.associate { it.id to it.parentId }
+    fun insideInlineBox(groupId: Int?): Boolean {
+        var current = groupId
+        var guard = 0
+        while (current != null && guard++ < 128) {
+            if (current in inlineGroups) return true
+            current = parents[current]
+        }
+        return false
+    }
+    val lines = (page.lines + page.tableLines.filterNot { insideInlineBox(it.paintGroupId) }).toMutableList()
     for (slice in page.textSlices) {
         // 正式行与其 slice 共用绘制次序；已有来源时不得把同 TLR 的其他行再次投影。
         if (page.tableLines.any { it.textLayout === slice.layout && it.layoutOrigin == slice.origin &&
