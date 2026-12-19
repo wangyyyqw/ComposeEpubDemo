@@ -129,7 +129,7 @@ class InlineBaselineParityTest {
     }
 
     @Test
-    fun 多看图按段落居中且百分比行高保留小数() {
+    fun 多看图按上标父字号居中且百分比行高保留小数() {
         val token = "<sup><a class='duokan-footnote' href='#note_1'><img src='note.png'/></a></sup>"
         val css = "p{line-height:130%;font-family:sans-serif}a{color:#696969}.duokan-footnote img{width:1.3em;vertical-align:middle}"
         render("<p>GMC Suburban 正在飞驰。</p>", css) { _, page ->
@@ -139,10 +139,30 @@ class InlineBaselineParityTest {
             val line = page.lines.single()
             val image = page.images.single()
             assertEquals(19.422f, image.rect.width, .001f)
-            assertEquals(14.211f, line.baseline - image.rect.top, .001f)
-            // 默认字体的下沿不一定能容下图片，必须保留实际超出的部分。
-            val descent = 19.422f - 14.211f
-            assertEquals(maxOf(23.4f, line.baseline - line.rect.top + descent), line.rect.height, .001f)
+            val distance = 19.422f / 2 + 18f * .83f / 4 + 7f
+            assertEquals(distance, line.baseline - image.rect.top, .001f)
+            assertTrue(line.rect.height > 23.4f)
+            assertTrue(line.rect.contains(image.rect.center))
+        }
+    }
+
+    @Test
+    fun 上下标和偏移包装在正文和单元格中只移动图盒一次() {
+        val css = "img,.box{display:inline-block;width:18px;height:18px;vertical-align:middle}"
+        for (objectHtml in listOf("<img src='note.png'/>", "<span class='box'></span>")) {
+            val text = "甲<sup><a>$objectHtml</a></sup><sub>$objectHtml</sub>" +
+                "<span style='vertical-align:3px'><span>$objectHtml</span></span>乙"
+            for (body in listOf("<p>$text</p>", "<table><tr><td>$text</td></tr></table>")) {
+                render(body, css) { _, page ->
+                    val line = (page.lines + page.tableLines).single()
+                    val rects = page.images.map { it.rect } + page.inlineBoxes.map { it.rect }
+                    assertEquals(3, rects.size)
+                    val middle = 9f + 18f * .83f / 4
+                    for ((rect, offset) in rects.zip(listOf(middle + 7f, middle - 4.6f, 16.5f))) {
+                        assertEquals(offset, line.baseline - rect.top, .001f)
+                    }
+                }
+            }
         }
     }
 

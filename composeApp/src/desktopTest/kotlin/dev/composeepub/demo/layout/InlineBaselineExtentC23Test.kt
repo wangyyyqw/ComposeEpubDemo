@@ -61,10 +61,10 @@ class InlineBaselineExtentC23Test {
         }
     }
 
-    @Test fun `snapshot真实lease保留脚注图的完整占位文字行框`() = assertFootnote("snapshot")
-    @Test fun `default真实lease保留脚注图的完整占位文字行框`() = assertFootnote("default")
-    @Test fun `portrait真实lease保留脚注图的完整占位文字行框`() = assertFootnote("portrait")
-    @Test fun `landscape真实lease保留脚注图的完整占位文字行框`() = assertFootnote("landscape")
+    @Test fun `snapshot上标脚注图按父字号和基线排版`() = assertFootnote("snapshot")
+    @Test fun `default上标脚注图按父字号和基线排版`() = assertFootnote("default")
+    @Test fun `portrait上标脚注图按父字号和基线排版`() = assertFootnote("portrait")
+    @Test fun `landscape上标脚注图按父字号和基线排版`() = assertFootnote("landscape")
 
     @Test
     fun `顶对齐保留文字上沿且底对齐保留文字下沿`() {
@@ -113,7 +113,14 @@ class InlineBaselineExtentC23Test {
             .single { it[0] == preset }
         val box = "<sup><a epub:type='noteref' href='#note'>${image("middle", 18f)}</a></sup>"
         withBook(box, fontSize = contract[3].toFloat(), viewport = contract[1].toInt() to contract[2].toInt()) { book, page ->
-            assertLine(page, contract[4].toFloat(), contract[5].toFloat())
+            // 固定字体的原始基线上沿随字号缩放；上标只替换上沿，正文下沿保持不变。
+            val size = contract[3].toFloat()
+            val base = contract[5].toFloat()
+            val shift = size / 3f + 1f
+            val ascent = base * .83f + shift
+            assertLine(page, ascent + size * 1.6f - base, ascent)
+            val distance = 9f + size * .83f / 4f + shift
+            assertEquals(distance, page.lines.single().baseline - page.images.single().rect.top, .001f)
             assertEquals(18f, page.images.single().rect.height, .001f)
             assertConsumers(book, page)
         }

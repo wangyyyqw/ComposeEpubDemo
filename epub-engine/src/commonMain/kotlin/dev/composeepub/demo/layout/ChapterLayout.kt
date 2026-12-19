@@ -809,7 +809,7 @@ private class ChapterFlow(
                     owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
                     authoredRunStyle = scope?.authored,
                 )
-                is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
+                is StyledElement -> visitElement(node, background, inlineDepth)
             }
             checkCancellation()
         }
@@ -882,7 +882,7 @@ private class ChapterFlow(
             return text
         }
 
-        private suspend fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
+        private suspend fun visitElement(node: StyledElement, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
             if (style.outOfFlowPosition && atomicOffset == null && block.style.writingMode == CssWritingMode.HorizontalTb) {
@@ -938,16 +938,11 @@ private class ChapterFlow(
                         if (atomicOffset != null && style.visibility != CssVisibility.Visible) {
                             val outer = inline()
                             outer.addBox(InlineBox(0, outer.sourceOffset, null, style, image.size.width, image.size.height,
-                                margins.left, margins.right, margins.top, margins.bottom, style.imageAlignment(parent)),
+                                margins.left, margins.right, margins.top, margins.bottom, current.objectAlignment { span(it, null).span }),
                                 span(style, null), sourceBoundary = false)
                         } else {
-                            // 冻结图片 middle 以段落字号近似 x-height，不受上标或小字父节点影响。
-                            val alignmentParent = if (block.style.writingMode == CssWritingMode.HorizontalTb &&
-                                style.writingMode == CssWritingMode.HorizontalTb &&
-                                style.verticalAlign == CssVerticalAlign.Middle && style.verticalAlignOffset == null
-                            ) block.style else parent
                             inline().addImage(image, span(style, background), node.sourcePath,
-                                style.imageAlignment(alignmentParent), margins)
+                                current.objectAlignment { span(it, null).span }, margins)
                         }
                     }
                 }
@@ -956,8 +951,8 @@ private class ChapterFlow(
                         !node.hasEmptyInlineBoxContent() && node.supportsInlineBoxContent(checkCancellation)) -> {
                     val outer = inline()
                     val measured = if (node.hasEmptyInlineBoxContent()) {
-                        node.measureEmptyInlineBox(box, style.imageAlignment(parent), outer.sourceOffset)
-                    } else measureInlineContent(node, box, style.imageAlignment(parent), outer)
+                        node.measureEmptyInlineBox(box, current.objectAlignment { span(it, null).span }, outer.sourceOffset)
+                    } else measureInlineContent(node, box, current.objectAlignment { span(it, null).span }, outer)
                     // 盒背景统一由真实边框盒绘制，避免原生占位背景绕过整盒透明度。
                     outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
                         span(style, null), sourceBoundary = inlineBox)

@@ -45,6 +45,26 @@ internal class InlineScope(
         if (shift == 0f) css else css.copy(verticalAlign = owner.verticalAlign, verticalAlignOffset = CssLength(-shift))
     }
 
+    /** 替换盒以直接父元素的基线定位，普通链接等无位移包装不重复计入上标偏移。 */
+    fun objectAlignment(span: (CssStyle) -> SpanStyle): InlineImageAlignment {
+        val css = node.style
+        val align = if (css.verticalAlignOffset != null) CssVerticalAlign.Baseline else css.verticalAlign
+        val shift = if (align == CssVerticalAlign.Middle) {
+            -parentStyle.fontSize * (parentStyle.fontSizeAdjust ?: .5f) / 2f
+        } else css.verticalAlignShift(parentStyle.fontSize, css.lineHeight ?: css.fontSize)
+        val wrapper = if (paragraph.writingMode == CssWritingMode.HorizontalTb) parent?.wrapper(span) else null
+        return InlineImageAlignment(align, shift + (wrapper?.offset ?: 0f), wrapper)
+    }
+
+    private fun wrapper(span: (CssStyle) -> SpanStyle): InlineWrapper? {
+        val outer = parent?.wrapper(span)
+        val css = node.style
+        val shift = css.verticalAlignShift(parentStyle.fontSize, css.lineHeight ?: css.fontSize)
+        if (shift == 0f && css.sameLineFont(parentStyle)) return outer
+        val font = span(css).copy(baselineShift = null)
+        return InlineWrapper(font, css.lineHeight, (outer?.offset ?: 0f) + shift, outer)
+    }
+
     /** 掌阅注号只跳过直接包裹图片的链接和上标，保留外层正文的实际阅读字号。 */
     fun noteFontSize(): Float {
         var wrapper = parent
@@ -54,13 +74,9 @@ internal class InlineScope(
     }
 }
 
-internal fun CssStyle.imageAlignment(parent: CssStyle): InlineImageAlignment {
-    val align = if (verticalAlignOffset != null) CssVerticalAlign.Baseline else verticalAlign
-    val shift = if (align == CssVerticalAlign.Middle) {
-        -parent.fontSize * (parent.fontSizeAdjust ?: .5f) / 2f
-    } else verticalAlignShift(parent.fontSize, lineHeight ?: fontSize)
-    return InlineImageAlignment(align, shift)
-}
+internal class InlineWrapper(
+    val font: SpanStyle, val lineHeight: Float?, val offset: Float, val outer: InlineWrapper?,
+)
 
 internal data class InlineImage(
     val layoutOffset: Int,
@@ -85,6 +101,7 @@ internal data class InlineImageMargins(
 internal data class InlineImageAlignment(
     val align: CssVerticalAlign = CssVerticalAlign.Baseline,
     val shift: Float = 0f,
+    val wrapper: InlineWrapper? = null,
 ) {
     fun ascent(height: Float): Float = (if (align == CssVerticalAlign.Middle) height / 2f else height) - shift
 }

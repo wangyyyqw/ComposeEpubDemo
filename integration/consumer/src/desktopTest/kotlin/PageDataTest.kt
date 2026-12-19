@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.engine.EpubBorderStyle
+import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubMarkerKind
 import dev.composeepub.engine.EpubPalette
 import dev.composeepub.engine.EpubReadingRequest
@@ -159,6 +160,34 @@ class PageDataTest {
                 assertEquals(1, landscape.size)
                 assertEquals(portrait.joinToString(""), landscape.joinToString(""))
                 assertEquals(portrait, lines(360, 640, 90f))
+            }
+        }
+    }
+
+    @Test
+    fun 上标图片的行框与点击在重排后使用相同基线() = withFixture(
+        cover = ByteArrayOutputStream().use { bytes ->
+            ImageIO.write(BufferedImage(18, 18, BufferedImage.TYPE_INT_RGB), "png", bytes)
+            bytes.toByteArray()
+        },
+        firstBody = """<style>
+            p { font-size:18px; line-height:1.6; margin:0 }
+            sup {font-size:.83em} img {width:18px;height:18px;vertical-align:middle}
+            </style><p>甲<sup><a href="b.xhtml#end"><img src="cover.png"/></a></sup>乙</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                for (width in listOf(320, 480)) {
+                    val page = book.layout(width, 360)
+                    val icon = page.data.images.single()
+                    val line = page.data.lines.single()
+                    assertEquals(9f + 18f * .83f / 4f + 7f, line.baseline - icon.contentRect.top, .001f)
+                    assertEquals(assertNotNull(icon.cfi), page.cfiAt(icon.contentRect.center))
+                    if (width == 480) {
+                        assertEquals(EpubLinkResult.Navigated, page.openLinkAt(icon.contentRect.center))
+                        assertEquals(1, book.chapterIndex)
+                    }
+                }
             }
         }
     }

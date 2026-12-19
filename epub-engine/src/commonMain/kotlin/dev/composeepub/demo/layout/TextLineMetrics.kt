@@ -138,9 +138,13 @@ internal class TextLineMetrics(
             val objects = InlineExtents(used, content)
             for (image in images) {
                 val alignment = image.item.alignment
+                objects.mergeWrappers(alignment.wrapper)
                 objects.add(alignment.align, image.item.layoutOffset, image.height, alignment.ascent(image.height))
             }
-            for (box in boxes) objects.add(box.alignment.align, box.layoutOffset, box.outerHeight, box.ascent)
+            for (box in boxes) {
+                objects.mergeWrappers(box.alignment.wrapper)
+                objects.add(box.alignment.align, box.layoutOffset, box.outerHeight, box.ascent)
+            }
             canTrim = canTrim && boxes.isEmpty() && !objects.hasEdge
             height = maxOf(height, objects.height)
             ascent = objects.ascent
@@ -158,6 +162,16 @@ internal class TextLineMetrics(
     }
 
     /** 行和跨度仍是计划坐标；字体只测原显示片段，禁止把插入 ZWSP 的回退指标算入正文。 */
+    private fun InlineExtents.mergeWrappers(wrapper: InlineWrapper?) {
+        var current = wrapper
+        while (current != null) {
+            val probe = AnnotatedString("x", current.font)
+            val metrics = natural(probe)
+            include(metrics.withLeading(current.lineHeight).shifted(current.offset))
+            current = current.outer
+        }
+    }
+
     private fun sourceText(start: Int, end: Int): AnnotatedString = text.subSequence(
         measuredMap?.sourceAt(start) ?: start, measuredMap?.sourceAt(end) ?: end,
     )
@@ -280,10 +294,13 @@ private class InlineExtents(private var used: FontExtents, var content: FontExte
                 bottom = align == CssVerticalAlign.Bottom
             }
         } else {
-            val extents = FontExtents(ascent, height - ascent)
-            used = used.merge(extents)
-            content = content.merge(extents)
+            include(FontExtents(ascent, height - ascent))
         }
+    }
+
+    fun include(extents: FontExtents) {
+        used = used.merge(extents)
+        content = content.merge(extents)
     }
 }
 

@@ -16,6 +16,7 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.displayBoxPng
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -44,13 +45,17 @@ class InlineImageMiddleAlignmentTest {
         Oracle(IntSize(600, 360), 22f, 2, 268.542052001953f, 254.042052001953f))
 
     @Test
-    fun `作者16至22字号下middle图片不受上标及小字直接父字号影响`() = withFormalBook { source, fonts ->
-        val icon = assertNotNull(source.readResource("OEBPS/images/note-icon.png"))
+    fun `作者16至22字号下居中图片跟随上标及小字直接父字号`() = withFonts { fonts ->
+        val icon = displayBoxPng(18, 18)
         val image = "<img id='icon' src='icon.png'/>"
         for (size in listOf(16f, 18f, 22f)) {
-            for (content in listOf(image, "<sup><a>$image</a></sup>", "<span style='font-size:.5em'>$image</span>")) {
+            for ((content, offset) in listOf(
+                image to size / 4f,
+                "<sup><a>$image</a></sup>" to (size * .83f / 4f + size / 3f + 1f),
+                "<span style='font-size:.5em'>$image</span>" to size / 8f,
+            )) {
                 fixture(icon, fonts, "<p>甲${content}乙</p>", size) { chapter, page ->
-                    assertGeometry(chapter, page, 9f + size / 4f)
+                    assertGeometry(chapter, page, 9f + offset)
                     assertEquals(size, page.lines.single().textLayout.layoutInput.style.fontSize.value, .001f)
                 }
             }
@@ -58,12 +63,12 @@ class InlineImageMiddleAlignmentTest {
     }
 
     @Test
-    fun `非middle图片保留自身基线和长度偏移`() = withFormalBook { source, fonts ->
-        val icon = assertNotNull(source.readResource("OEBPS/images/note-icon.png"))
+    fun `非middle图片保留自身基线和长度偏移`() = withFonts { fonts ->
+        val icon = displayBoxPng(18, 18)
         for ((align, distance) in listOf("baseline" to 18f, "3px" to 21f)) {
             val image = "<img id='icon' src='icon.png' style='vertical-align:$align'/>"
             fixture(icon, fonts, "<p>甲<sup><a>$image</a></sup>乙</p>", 18f) { chapter, page ->
-                assertGeometry(chapter, page, distance)
+                assertGeometry(chapter, page, distance + 7f)
             }
         }
     }
@@ -133,6 +138,17 @@ class InlineImageMiddleAlignmentTest {
         val input = File(checkNotNull(path) { "需指定冻结 footnote-formats.epub" })
         val digest = MessageDigest.getInstance("SHA-256").digest(input.readBytes()).joinToString("") { "%02x".format(it) }
         assertEquals("338072f18da45298cdabd9ad00b352aab7e1afe1fe2a555f54ab98019c75ef39", digest)
+        withFonts { fonts ->
+            val book = EpubBook.open(input.absolutePath.toPath())
+            try {
+                check(book, fonts)
+            } finally {
+                book.close()
+            }
+        }
+    }
+
+    private fun withFonts(check: (CaptureFonts) -> Unit) {
         val fonts = CaptureFonts(File(checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_FONTS"))))
         assertEquals(mapOf(
             "SourceHanSerifSC-Regular.otf" to "76b935340fec14c95acd4ceada6e9cb21573984ca47f8410be979b6d7792da52",
@@ -141,12 +157,10 @@ class InlineImageMiddleAlignmentTest {
             "SourceHanSansSC-Bold.otf" to "df2b90f5bcc6d01dfc964cec5f6d535d6b6aebd26ed7fd79a9c1b3f2112fcb6b",
         ), fonts.records.associate { (it["file"] as String) to (it["sha256"] as String) })
         val originalLocale = Locale.getDefault()
-        val book = EpubBook.open(input.absolutePath.toPath())
         try {
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
-            check(book, fonts)
+            check(fonts)
         } finally {
-            book.close()
             fonts.close()
             Locale.setDefault(originalLocale)
         }

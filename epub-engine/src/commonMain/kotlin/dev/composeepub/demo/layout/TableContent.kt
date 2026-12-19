@@ -92,7 +92,7 @@ internal class TableCellContentBuilder(
         val isCell = cell.style.display == CssDisplay.TableCell
         cellBackground = cell.style.backgroundColor.takeIf { isCell }
         val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
-        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box)
+        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style))
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
@@ -183,8 +183,9 @@ internal class TableCellContentBuilder(
                     paragraphStyle.writingMode == CssWritingMode.HorizontalTb && !empty && node.supportsInlineBoxContent(checkCancellation)
             }
         val previousScope = scope
-        scope = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
+        val current = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
             InlineScope(node, previousScope, paragraphStyle) else null
+        scope = current
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
             // 与正文聚合一致：显式块先提升，标签自身不再拦截其正文。
@@ -194,12 +195,12 @@ internal class TableCellContentBuilder(
             node.tag in setOf("rt", "rtc", "rp") -> visitRuby(
                 node, style, background, inlineDepth, box, paragraphStyle,
             )
-            !style.display.inlineForTable(inlineDepth, blockAtRoot) -> {
+            current == null -> {
                 flush()
                 visitBlock(node, style, background, box)
             }
-            node.isImage() -> addImage(node, paragraphStyle, background, box)
-            atomicBox -> addAtomicInlineBox(node, paragraphStyle, box, inlineBox)
+            node.isImage() -> addImage(node, paragraphStyle, background, box, current)
+            atomicBox -> addAtomicInlineBox(node, paragraphStyle, box, inlineBox, current)
             else -> if (!visitRuby(node, style, background, inlineDepth, box, paragraphStyle)) {
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
@@ -208,11 +209,11 @@ internal class TableCellContentBuilder(
     }
 
     /** 表格单元格内的行内盒走与正文一致的原子盒测量与来源边界。 */
-    private fun addAtomicInlineBox(node: StyledElement, paragraphStyle: CssStyle, box: FlowBox, inlineBox: Boolean) {
+    private fun addAtomicInlineBox(node: StyledElement, paragraphStyle: CssStyle, box: FlowBox, inlineBox: Boolean, current: InlineScope) {
         val style = node.style
         val outer = inline(paragraphStyle)
         if (inlineBox) outer.openInlineMark()
-        val alignment = style.imageAlignment(paragraphStyle)
+        val alignment = current.objectAlignment { span(it, null).span }
         val containing = box.copy(paintBackground = cellBackground)
         val measured = if (node.hasEmptyInlineBoxContent()) {
             node.measureEmptyInlineBox(containing, alignment, outer.sourceOffset)
@@ -223,10 +224,10 @@ internal class TableCellContentBuilder(
         if (inlineBox) outer.endInlineBox()
     }
 
-    private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox) {
+    private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox, current: InlineScope) {
         if (paragraphStyle.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote()) {
             inline(paragraphStyle).addNoteImage(images.noteImage(node), span(node.style, background), node.sourcePath,
-                scope?.noteFontSize() ?: paragraphStyle.fontSize)
+                current.noteFontSize())
             return
         }
         val image = images.resolve(node, box)
@@ -237,7 +238,7 @@ internal class TableCellContentBuilder(
         ) relativeImages = true
         else fixedImageWidth = maxOf(fixedImageWidth, image.size.width)
         inline(paragraphStyle).addImage(
-            image, span(node.style, background), node.sourcePath, node.style.imageAlignment(paragraphStyle),
+            image, span(node.style, background), node.sourcePath, current.objectAlignment { span(it, null).span },
         )
     }
 
@@ -441,12 +442,12 @@ private class TableInlineBoxContentBuilder(
                 node.sourcePath.takeIf { owner.style.visibility == CssVisibility.Visible },
                 authoredRunStyle = scope?.authored,
             )
-            is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
+            is StyledElement -> visitElement(node, background, inlineDepth)
         }
         checkCancellation()
     }
 
-    private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
+    private fun visitElement(node: StyledElement, inheritedBackground: UInt?, inlineDepth: Int) {
         val style = node.style
         if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
         val previousDecorations = textDecorationLines
@@ -468,9 +469,9 @@ private class TableInlineBoxContentBuilder(
             root.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() ->
                 content.addNoteImage(images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize())
             node.tag == "br" -> content.addBreak(span(style, background), node.sourcePath)
-            node.isImage() -> addImageNode(node, parent, background)
+            node.isImage() -> addImageNode(node, current, background)
             atomicBox -> {
-                val alignment = style.imageAlignment(parent)
+                val alignment = current.objectAlignment { span(it, null).span }
                 val measured = if (node.hasEmptyInlineBoxContent()) {
                     node.measureEmptyInlineBox(box, alignment, content.sourceOffset)
                 } else {
@@ -486,7 +487,7 @@ private class TableInlineBoxContentBuilder(
         scope = previousScope
     }
 
-    private fun addImageNode(node: StyledElement, parent: CssStyle, background: UInt?) {
+    private fun addImageNode(node: StyledElement, current: InlineScope, background: UInt?) {
         val style = node.style
         val image = images.resolve(node, box)
         if (image.size.width <= 0f || image.size.height <= 0f) return
@@ -496,15 +497,11 @@ private class TableInlineBoxContentBuilder(
         ) else InlineImageMargins()
         if (style.visibility != CssVisibility.Visible) {
             content.addBox(InlineBox(0, content.sourceOffset, null, style, image.size.width, image.size.height,
-                margins.left, margins.right, margins.top, margins.bottom, style.imageAlignment(parent)),
+                margins.left, margins.right, margins.top, margins.bottom, current.objectAlignment { span(it, null).span }),
                 span(style, null), sourceBoundary = false)
             return
         }
-        val alignmentParent = if (root.style.writingMode == CssWritingMode.HorizontalTb &&
-            style.writingMode == CssWritingMode.HorizontalTb &&
-            style.verticalAlign == CssVerticalAlign.Middle && style.verticalAlignOffset == null
-        ) root.style else parent
-        content.addImage(image, span(style, background), node.sourcePath, style.imageAlignment(alignmentParent), margins)
+        content.addImage(image, span(style, background), node.sourcePath, current.objectAlignment { span(it, null).span }, margins)
     }
 
     private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
