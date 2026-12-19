@@ -258,6 +258,7 @@ internal class ReaderImageResources(
         owner: ReaderImageOwnership.Lease? = null,
         devicePixelRatio: Float = 1f,
         probeArchive: suspend (String) -> EpubImageMetadata,
+        deferBodyRead: Boolean = false,
         readArchive: suspend (String) -> ByteArray?,
     ): ReaderPageImagePreparation {
         val context = currentCoroutineContext()
@@ -281,7 +282,7 @@ internal class ReaderImageResources(
                 if (facts.entryExists == true) metadata[facts.sourceKey] = facts
             }
         }
-        val prepared = prepareDisplaySources(usages, metadata, owner, readArchive)
+        val prepared = prepareDisplaySources(usages, metadata, owner, readArchive, deferBodyRead)
         for (source in prepared) source.intrinsicMetadata?.let { metadata[it.sourceKey] = it }
         var delivered = false
         try {
@@ -313,6 +314,7 @@ internal class ReaderImageResources(
         metadata: Map<String, EpubImageMetadata>,
         owner: ReaderImageOwnership.Lease?,
         readArchive: suspend (String) -> ByteArray?,
+        deferBodyRead: Boolean,
     ): List<DisplaySource> {
         val completed = MutableStateFlow<List<DisplaySource>>(emptyList())
         var delivered = false
@@ -329,7 +331,7 @@ internal class ReaderImageResources(
                 groups.map { (key, group) ->
                     context.ensureActive()
                     async {
-                        prepareDisplaySource(key, group, metadata, owner, readArchive).also { source ->
+                        prepareDisplaySource(key, group, metadata, owner, readArchive, deferBodyRead).also { source ->
                             completed.update { it + source }
                         }
                     }
@@ -349,6 +351,7 @@ internal class ReaderImageResources(
         metadata: Map<String, EpubImageMetadata>,
         owner: ReaderImageOwnership.Lease?,
         readArchive: suspend (String) -> ByteArray?,
+        deferBodyRead: Boolean,
     ): DisplaySource {
         val context = currentCoroutineContext()
         context.ensureActive()
@@ -374,6 +377,11 @@ internal class ReaderImageResources(
                 else if (request == null) decode(bytes) else decodePlanned(bytes, null, request, task)
             }
             return DisplaySource(keys, bitmap, null)
+        }
+        if (deferBodyRead && usages.none { it.decoration }) {
+            return DisplaySource(keys, null, ReaderDisplayBoxSource(key, keys, null, intrinsic, null) {
+                readEncodedArchive(key, facts?.uncompressedBytes, readArchive)
+            })
         }
         // 同章规范源只读取一次；正文采样与原图装饰复用这份字节，不复用尺寸身份。
         val encoded = readEncodedArchive(key, facts?.uncompressedBytes, readArchive)

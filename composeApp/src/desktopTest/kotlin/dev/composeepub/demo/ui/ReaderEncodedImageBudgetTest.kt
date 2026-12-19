@@ -292,7 +292,7 @@ class ReaderEncodedImageBudgetTest {
 
     @Test
     fun `Session准备成功但尚未恢复调用者时取消也清桥归零`() =
-        withEncodedBudget(ownershipSpec(), displayBoxPng().size.toLong()) { f ->
+        withEncodedBudget(ownershipSpec().copy(bodyStyle = "background-image:url(picture.png)"), displayBoxPng().size.toLong()) { f ->
             val readStarted = CompletableDeferred<Unit>()
             val releaseRead = CountDownLatch(1)
             observeEncodedSources(f.book) { path ->

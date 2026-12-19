@@ -11,6 +11,7 @@ import dev.composeepub.demo.css.CssFontFaceStyle.Normal
 import dev.composeepub.demo.css.CssFontFaceStyle.Oblique
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.unicodeRanges
+import dev.composeepub.demo.concurrent.ReaderLock
 
 internal data class FontVariant(val weight: FontWeight, val style: FontStyle, val stretch: Float)
 
@@ -27,64 +28,72 @@ internal class FontSubsetResolver(
     private val book: Map<String, List<CssFontFace>>,
     private val split: Set<String>,
     private val checkOpen: () -> Unit,
+    private val lock: ReaderLock? = null,
     private val load: (CssFontFace, FontVariant) -> SubsetFont?,
 ) : FontRunResolver {
     private val original = base as? FontRunResolver
     private val runs = mutableMapOf<Pair<List<String>, FontVariant>, List<FontRunFace>>()
     private val selected = mutableMapOf<FontFamily, SubsetFont>()
 
-    override val supportsFontRuns get() = checkOpen().let { original?.supportsFontRuns == true }
-    override fun clusterEnds(text: String): List<Int> {
+    private fun <T> locked(block: () -> T): T = if (lock == null) block() else lock.withLock(block)
+
+    override val supportsFontRuns get() = locked { checkOpen().let { original?.supportsFontRuns == true } }
+    override fun clusterEnds(text: String): List<Int> = locked {
         checkOpen()
-        return if (supportsFontRuns) checkNotNull(original).clusterEnds(text)
+        if (supportsFontRuns) checkNotNull(original).clusterEnds(text)
         else justifyGraphemeBoundaries(text) {}.drop(1)
     }
 
     override fun invoke(names: List<String>) = resolve(names, 100f)
 
-    override fun resolve(names: List<String>, stretch: Float): FontFamily? {
+    override fun resolve(names: List<String>, stretch: Float): FontFamily? = locked {
         // 常规单族 API 无字符信息，基础字形不能借用任何受限分片。
         val ranged = names.any { name -> book[name.lowercase()]?.any { it.unicodeRanges != null } == true }
         val fallback = if (ranged) names.filterNot { it.lowercase() in book } else names
-        return if (original == null) base(fallback) else original.resolve(fallback, stretch)
+        if (original == null) base(fallback) else original.resolve(fallback, stretch)
     }
 
-    override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace> {
+    override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle): List<FontRunFace> = locked {
         checkOpen()
-        return original?.facesFor(family, weight, style).orEmpty()
+        val faces = original?.facesFor(family, weight, style).orEmpty()
+        if (lock == null) faces else faces.map { face ->
+            FontRunFace({ locked { face.family() } }, { point -> locked { face.covers(point) } })
+        }
     }
 
-    override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? {
+    override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle): Float? = locked {
         val faces = faces(families, FontVariant(weight, style, 100f))
-            ?: return original?.xHeightRatio(families, weight, style)
-        val x = faces.firstOrNull { it.covers('x'.code) } ?: return null
-        return selected[x.family()]?.xHeight
+            ?: return@locked original?.xHeightRatio(families, weight, style)
+        val x = faces.firstOrNull { it.covers('x'.code) } ?: return@locked null
+        selected[x.family()]?.xHeight
     }
 
-    override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? {
+    override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle): PunctuationFontFace? = locked {
         checkOpen()
-        if (families.firstOrNull()?.lowercase() in split) return null
-        return original?.primaryFace(families, weight, style)
+        if (families.firstOrNull()?.lowercase() in split) return@locked null
+        original?.primaryFace(families, weight, style)
     }
 
-    fun punctuation(family: FontFamily?): PunctuationFontFace? = selected[family]?.punctuation
+    fun punctuation(family: FontFamily?): PunctuationFontFace? = locked { selected[family]?.punctuation }
 
-    fun project(text: String, css: CssStyle, checkCancellation: () -> Unit = {}): AnnotatedString? {
-        if (text.isEmpty()) return null
-        val faces = faces(css) ?: return null
+    fun project(text: String, css: CssStyle, checkCancellation: () -> Unit = {}): AnnotatedString? = locked {
+        if (text.isEmpty()) return@locked null
+        val faces = faces(css) ?: return@locked null
         val builder = AnnotatedString.Builder(text)
         builder.projectFontRange(text, 0, faces, original?.takeIf { it.supportsFontRuns }, checkCancellation)
-        return builder.toAnnotatedString()
+        builder.toAnnotatedString()
     }
 
-    fun faces(css: CssStyle): List<FontRunFace>? = faces(css.fontFamilies, FontVariant(
-        FontWeight(css.fontWeight), if (css.italic) FontStyle.Italic else FontStyle.Normal, css.fontStretch,
-    ))
+    fun faces(css: CssStyle): List<FontRunFace>? = locked {
+        faces(css.fontFamilies, FontVariant(
+            FontWeight(css.fontWeight), if (css.italic) FontStyle.Italic else FontStyle.Normal, css.fontStretch,
+        ))
+    }
 
-    private fun faces(names: List<String>, variant: FontVariant): List<FontRunFace>? {
+    private fun faces(names: List<String>, variant: FontVariant): List<FontRunFace>? = locked {
         checkOpen()
-        if (names.none { it.lowercase() in split }) return null
-        return runs.getOrPut(names to variant) {
+        if (names.none { it.lowercase() in split }) return@locked null
+        runs.getOrPut(names to variant) {
             buildList {
                 for (name in names) {
                     val family = book[name.lowercase()]
@@ -106,7 +115,10 @@ internal class FontSubsetResolver(
             original?.facesFor(resolved, variant.weight, variant.style)?.firstOrNull()
                 ?: FontRunFace({ resolved }, { resolved != FontFamily.Default })
         }
-        return FontRunFace({ checkOpen(); face.family() }, { point -> checkOpen(); face.covers(point) })
+        return FontRunFace(
+            { locked { checkOpen(); face.family() } },
+            { point -> locked { checkOpen(); face.covers(point) } },
+        )
     }
 
     private fun candidate(face: CssFontFace, variant: FontVariant): FontRunFace {
@@ -115,17 +127,19 @@ internal class FontSubsetResolver(
             load(face, variant)?.also { selected[it.family] = it }
         }
         return FontRunFace(
-            family = { checkOpen(); checkNotNull(font).family },
+            family = { locked { checkOpen(); checkNotNull(font).family } },
             covers = { point ->
-                checkOpen()
-                val permitted = ranges == null || ranges.binarySearch {
-                    when {
-                        point < it.first -> 1
-                        point > it.last -> -1
-                        else -> 0
-                    }
-                } >= 0
-                permitted && font?.let { it.covers?.invoke(point) ?: true } == true
+                locked {
+                    checkOpen()
+                    val permitted = ranges == null || ranges.binarySearch {
+                        when {
+                            point < it.first -> 1
+                            point > it.last -> -1
+                            else -> 0
+                        }
+                    } >= 0
+                    permitted && font?.let { it.covers?.invoke(point) ?: true } == true
+                }
             },
         )
     }

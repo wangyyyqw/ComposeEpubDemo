@@ -82,6 +82,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -182,6 +183,7 @@ class ReaderSession internal constructor(
     val fontResolver by fontResolver
 
     private val worker = Mutex()
+    private val rendering = PaginationScheduler()
     private var reflowInput: ReflowInput? = null
     private var fontResourcesClosed = false
     private val jobs = mutableMapOf<Int, Job>()
@@ -640,47 +642,51 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 全文轻扫复用 ZIP worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */
+    /** 全文轻扫只在读取归档时占用 worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */
     override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
-        worker.withLock {
-            val context = currentCoroutineContext()
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val (chapter, markup, title) = worker.withLock {
             context.ensureActive()
-            val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
-            val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
-            val title = book.chapters[index].title ?: "第 ${index + 1} 章"
-            ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
+            val loaded = book.loadChapterWithCancellation(index) { context.ensureActive() }
+            Triple(loaded,
+                checkNotNull(book.readResource(loaded.path)) { "无法读取搜索章节" }.decodeEpubText(),
+                book.chapters[index].title ?: "第 ${index + 1} 章")
         }
+        ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
     }
 
     /** 点击时重新核验扫描串及全部真实来源；隐藏或不可映射命中拒绝导航，不借邻文回退。 */
     override suspend fun resolveSearchHit(hit: ReaderSearchHit): String? {
         val readerStyle = pagination?.readerStyle
         return withContext(Dispatchers.IO) {
-            worker.withLock {
-                val context = currentCoroutineContext()
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            val (chapter, markup) = worker.withLock {
                 context.ensureActive()
                 if (hit.chapterIndex !in book.chapters.indices) return@withLock null
-                val chapter = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
-                val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withLock null
-                val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withLock null
-                val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
-                val styled = readerStyle?.let {
-                    prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
-                } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
-                val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
-                val cfi = ChapterCfiIndex(chapter)
-                val transparent = transparentTextPaths(styled.root)
-                for (range in sources) {
-                    context.ensureActive()
-                    if (range.start.sourcePath in transparent) return@withLock null
-                    val start = cfi.pointAt(range.start.sourcePath, range.start.offset) ?: return@withLock null
-                    val end = cfi.pointAt(range.end.sourcePath, range.end.offset) ?: return@withLock null
-                    if (cfi.resolve(start) != range.start || cfi.resolve(end, preferPrevious = true) != range.end ||
-                        coordinates.ratioForCfi(start) == null || coordinates.ratioForCfi(end) == null) return@withLock null
-                }
+                val loaded = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
+                val text = book.readResource(loaded.path)?.decodeEpubText() ?: return@withLock null
+                loaded to text
+            } ?: return@withContext null
+            val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withContext null
+            val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
+            val styled = readerStyle?.let {
+                prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
+            } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
+            val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
+            val cfi = ChapterCfiIndex(chapter)
+            val transparent = transparentTextPaths(styled.root)
+            for (range in sources) {
                 context.ensureActive()
-                sources.first().start.let { cfi.pointAt(it.sourcePath, it.offset) }
+                if (range.start.sourcePath in transparent) return@withContext null
+                val start = cfi.pointAt(range.start.sourcePath, range.start.offset) ?: return@withContext null
+                val end = cfi.pointAt(range.end.sourcePath, range.end.offset) ?: return@withContext null
+                if (cfi.resolve(start) != range.start || cfi.resolve(end, preferPrevious = true) != range.end ||
+                    coordinates.ratioForCfi(start) == null || coordinates.ratioForCfi(end) == null) return@withContext null
             }
+            context.ensureActive()
+            sources.first().start.let { cfi.pointAt(it.sourcePath, it.offset) }
         }
     }
 
@@ -1561,7 +1567,7 @@ class ReaderSession internal constructor(
                     context.ensureActive()
                     book.probeImageResource(path) { context.ensureActive() }
                 }
-            }) { path ->
+            }, deferBodyRead = true) { path ->
                 worker.withLock {
                     currentCoroutineContext().ensureActive()
                     book.readResource(path, resources.archiveImageByteLimit)
@@ -1569,14 +1575,29 @@ class ReaderSession internal constructor(
         }
     }
 
+    private fun renderPriority(index: Int): Int {
+        val preferred = chapterIndex + (explicitChapter?.compareTo(chapterIndex) ?: readingDirection)
+        return when {
+            index == navigation?.chapterIndex || index == explicitChapter -> 3
+            index == chapterIndex -> 2
+            index == preferred && (chapters[index] as? ChapterPages.Ready)?.pages.isNullOrEmpty() -> 1
+            else -> 0
+        }
+    }
+
+    private fun isUrgentTarget(index: Int) = index == navigation?.chapterIndex || index == explicitChapter
+
     private suspend fun producePages(
         hints: PaginationHints?, request: Pagination, preparation: ChapterPreparation,
         images: ReaderPreparedImages?, updates: Channel<ChapterPageDraft>,
     ) {
         val (chapter, styled, coordinates, lease) = preparation
         val index = chapter.spineIndex
-        val finalBatch = worker.withLock {
-            val context = currentCoroutineContext()
+        val context = currentCoroutineContext()
+        val owner = context[Job] ?: Any()
+        val priority = { renderPriority(index) }
+        rendering.acquire(owner, priority)
+        val finalBatch = try {
             context.ensureActive()
             val priorityPage = hints?.priorityPage
             val pageBreaks = hints?.cached?.let { cached ->
@@ -1599,8 +1620,9 @@ class ReaderSession internal constructor(
                 onStablePages = { added, complete ->
                     pending.addAll(added)
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
+                    val urgent = isUrgentTarget(index)
                     // 首屏和定位目标立即送出；慢章不必等满八页，快章仍合并通知。
-                    if (!complete && (!firstSent || atTarget || pending.size >= 8 ||
+                    if (!complete && (!firstSent || urgent || atTarget || pending.size >= 8 ||
                             lastDelivery.elapsedNow().inWholeMilliseconds >= 48)) {
                         // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
                         val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
@@ -1611,6 +1633,10 @@ class ReaderSession internal constructor(
                             lastDelivery = TimeSource.Monotonic.markNow()
                         }
                     }
+                    if (!complete && rendering.shouldYield(owner, priority)) {
+                        runBlocking { withContext(context) { rendering.checkpoint(owner, priority) } }
+                        context.ensureActive()
+                    }
                 },
             ) { path ->
                 context.ensureActive()
@@ -1618,8 +1644,10 @@ class ReaderSession internal constructor(
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
             context.ensureActive()
             ChapterPageDraft(content, pending, lease.sourceBytes, true, lease.layoutDependency)
+        } finally {
+            rendering.release(owner)
         }
-        // 最终交付可能等待采样消费者；不能在等待 Channel 时占用 ZIP／字体锁。
+        // 最终交付可能等待采样消费者；不能在等待 Channel 时占用排版执行权。
         updates.send(finalBatch)
     }
 

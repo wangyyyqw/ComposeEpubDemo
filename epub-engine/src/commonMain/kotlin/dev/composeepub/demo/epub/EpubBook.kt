@@ -2,6 +2,7 @@ package dev.composeepub.demo.epub
 
 import dev.composeepub.demo.position.cfiMatchesChapterPackage
 import dev.composeepub.demo.position.BookProgressIndex
+import dev.composeepub.demo.concurrent.ReaderLock
 import okio.Buffer
 import okio.FileSystem
 import okio.IOException
@@ -15,6 +16,7 @@ class EpubBook private constructor(
     publication: EpubPackage,
     private val resourcePaths: EpubResourcePaths,
 ) {
+    private val lock = ReaderLock()
     private var archive: FileSystem? = archive
     private val spine = publication.spine
     private val documentTargets = publication.documentTargets
@@ -52,28 +54,28 @@ class EpubBook private constructor(
         resolveEpubDocumentReference(basePath, href)?.let(documentTargets::resolve)
 
     /** 解析原始链接及脚注载荷。目标章节按需读取，未解析的链接仍保留原始引用。 */
-    fun resolveLink(chapter: EpubChapter, sourcePath: List<Int>): EpubResolvedLink? {
-        val reference = chapter.links.firstOrNull { it.sourcePath == sourcePath } ?: return null
-        return resolveEpubLink(this, chapter, reference)
+    fun resolveLink(chapter: EpubChapter, sourcePath: List<Int>): EpubResolvedLink? = lock.withLock {
+        val reference = chapter.links.firstOrNull { it.sourcePath == sourcePath } ?: return@withLock null
+        resolveEpubLink(this, chapter, reference)
     }
 
     /** 已命中的引用无需再次扫描来源章；取消回调仅在当前目标与载荷准备期间使用。 */
     internal fun resolveLinkWithCancellation(
         chapter: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit,
-    ): EpubResolvedLink = resolveEpubLink(this, chapter, reference, checkCancellation)
+    ): EpubResolvedLink = lock.withLock { resolveEpubLink(this, chapter, reference, checkCancellation) }
 
     internal fun linkedDocument(
         source: EpubChapter, href: String, checkCancellation: () -> Unit = {},
-    ): Pair<EpubChapter, String?>? {
+    ): Pair<EpubChapter, String?>? = lock.withLock {
         checkCancellation()
-        val reference = resolveEpubDocumentReference(source.path, href) ?: return null
-        val target = linkedDocumentTargets.resolve(reference) ?: return null
-        if (target.path == source.path) return source to reference.fragment
+        val reference = resolveEpubDocumentReference(source.path, href) ?: return@withLock null
+        val target = linkedDocumentTargets.resolve(reference) ?: return@withLock null
+        if (target.path == source.path) return@withLock source to reference.fragment
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = documents[target.chapterIndex]
-        val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return null
+        val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return@withLock null
         checkCancellation()
-        return try {
+        return@withLock try {
             val text = bytes.decodeEpubText()
             checkCancellation()
             readEpubChapter(zip, item, text, resourcePaths, checkCancellation) to reference.fragment
@@ -89,7 +91,7 @@ class EpubBook private constructor(
     fun loadChapter(index: Int): EpubChapter = loadChapterWithCancellation(index) {}
 
     /** 取消回调仅用于本次章节准备，不存入返回的 DOM 或延迟链接。 */
-    fun loadChapterWithCancellation(index: Int, checkCancellation: () -> Unit): EpubChapter {
+    fun loadChapterWithCancellation(index: Int, checkCancellation: () -> Unit): EpubChapter = lock.withLock {
         checkCancellation()
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("章节索引超出范围：$index")
@@ -98,7 +100,7 @@ class EpubBook private constructor(
         checkCancellation()
         val text = bytes.decodeEpubText()
         checkCancellation()
-        return readEpubChapter(zip, item, text, resourcePaths, checkCancellation).copy(layoutExtension = layoutExtension)
+        readEpubChapter(zip, item, text, resourcePaths, checkCancellation).copy(layoutExtension = layoutExtension)
     }
 
     /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */
@@ -124,36 +126,36 @@ class EpubBook private constructor(
     internal fun footnoteImageMetadata(path: String): EpubImageMetadata = probeImageResource(path)
 
     /** 只读 exact ZIP 键；超限／未知大小拒绝，只有完整载荷 I/O 失败才允许换候选。 */
-    internal fun readFootnoteImageCandidate(path: String, maxBytes: Long): EpubExactEntryRead {
+    internal fun readFootnoteImageCandidate(path: String, maxBytes: Long): EpubExactEntryRead = lock.withLock {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val limit = minOf(maxBytes, MAX_EPUB_RESOURCE_BYTES)
-        if (limit < 0) return EpubExactEntryRead.Rejected
-        return zip.readExactEpubEntry(path, limit)
+        if (limit < 0) return@withLock EpubExactEntryRead.Rejected
+        zip.readExactEpubEntry(path, limit)
     }
 
     /** 读取规范包内路径对应的字节。条目缺失、不可读或超过大小限制时返回空值。 */
     fun readResource(path: String): ByteArray? = readResource(path, MAX_EPUB_RESOURCE_BYTES)
 
     /** 在完整条目分配前应用调用方限额，同时保留通用资源上限。 */
-    internal fun readResource(path: String, maxBytes: Long): ByteArray? {
+    internal fun readResource(path: String, maxBytes: Long): ByteArray? = lock.withLock {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
-        val entry = normalizeEpubPath(path) ?: return null
-        return zip.readOptionalEpubEntry(entry, minOf(maxBytes, MAX_EPUB_RESOURCE_BYTES))
+        val entry = normalizeEpubPath(path) ?: return@withLock null
+        zip.readOptionalEpubEntry(entry, minOf(maxBytes, MAX_EPUB_RESOURCE_BYTES))
     }
 
     /** 仅准备期使用；目录存在、头可读及可解析尺寸分开表达，不保留原字节或调用期回调。 */
-    internal fun probeImageResource(path: String, checkCancellation: () -> Unit = {}): EpubImageMetadata {
+    internal fun probeImageResource(path: String, checkCancellation: () -> Unit = {}): EpubImageMetadata = lock.withLock {
         checkCancellation()
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val normalized = normalizeEpubPath(path)
-            ?: return EpubImageMetadata(path, false, null, null)
+            ?: return@withLock EpubImageMetadata(path, false, null, null)
         // 探测原始归档键，不把缺失的全屏候选恢复成其他目录的同名资源。
         val entry = try { zip.findEpubEntry(normalized, recoverFileName = false) } catch (_: IOException) {
             checkCancellation()
-            return EpubImageMetadata(normalized, null, null, null)
+            return@withLock EpubImageMetadata(normalized, null, null, null)
         }
         checkCancellation()
-        if (entry == null) return EpubImageMetadata(normalized, false, null, null)
+        if (entry == null) return@withLock EpubImageMetadata(normalized, false, null, null)
         val actual = entry.first.toString().trimStart('/')
         val uncompressedBytes = entry.second.size?.takeIf { it >= 0 }
         val bytes = try {
@@ -169,21 +171,21 @@ class EpubBook private constructor(
             }
         } catch (_: IOException) {
             checkCancellation()
-            return EpubImageMetadata(actual, true, false, null, uncompressedBytes)
+            return@withLock EpubImageMetadata(actual, true, false, null, uncompressedBytes)
         }
         checkCancellation()
-        return EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation), uncompressedBytes)
+        EpubImageMetadata(actual, true, true, readEpubImageSize(bytes, checkCancellation), uncompressedBytes)
     }
 
     /** 缺失、不可读、空字节或保护无法还原时返回空值；非空损坏字体保留字节且媒体类型为空。 */
-    fun readFont(path: String): EpubFont? {
+    fun readFont(path: String): EpubFont? = lock.withLock {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
-        val entry = normalizeEpubPath(path) ?: return null
-        return embeddedFonts.read(zip, entry)
+        val entry = normalizeEpubPath(path) ?: return@withLock null
+        embeddedFonts.read(zip, entry)
     }
 
-    fun close() {
-        val zip = archive ?: return
+    fun close() = lock.withLock {
+        val zip = archive ?: return@withLock
         archive = null
         zip.close()
     }

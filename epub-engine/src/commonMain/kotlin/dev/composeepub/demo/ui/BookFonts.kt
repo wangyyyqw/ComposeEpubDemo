@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import dev.composeepub.demo.concurrent.ReaderLock
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFontFace
 import dev.composeepub.demo.css.CssFontFaceStyle
@@ -247,6 +248,7 @@ internal class BookFonts(
 ) {
     constructor(chain: BookFontChainBuilder?, load: (BookFontRequest) -> LoadedBookFont?) : this(null, chain, null, load)
 
+    private val gate = ReaderLock()
     private val hostFamilies = applicationFonts?.hostFamilies.orEmpty()
     private val loaded = mutableMapOf<FontSourceKey, FontSource>()
     private val bookResources = mutableMapOf<String, ActiveFontResource>()
@@ -256,25 +258,45 @@ internal class BookFonts(
     var fontRunClusters: ((String) -> List<Int>)? = null
 
     /** 兼容独立探针；此入口的字体保持到 close，正式会话使用可释放的章节 lease。 */
-    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? {
+    fun chapterResolver(chapter: StyledChapter, readFont: (String) -> EpubFont?): (List<String>) -> FontFamily? = gate.withLock {
         checkOpen()
         val resolve = { key: FontSourceKey -> acquire(key, legacySources, readFont) }
-        return withSubsets(chapter, resolver(chapter, resolve = resolve), ::checkOpen, resolve)
+        val raw = withSubsets(chapter, resolver(chapter, resolve = resolve), ::checkOpen, resolve)
+        if (raw is FontSubsetResolver) raw else lockedResolver(raw)
     }
 
-    fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease {
+    fun chapterLease(chapter: StyledChapter, readFont: (String) -> EpubFont?): ChapterLease = gate.withLock {
         checkOpen()
-        return ChapterLease(chapter, readFont)
+        ChapterLease(chapter, readFont)
+    }
+
+    private fun lockedResolver(raw: (List<String>) -> FontFamily?): (List<String>) -> FontFamily? {
+        val delegate = raw as? FontRunResolver ?: return { names -> gate.withLock { raw(names) } }
+        return object : FontRunResolver {
+            override val supportsFontRuns get() = gate.withLock { delegate.supportsFontRuns }
+            override fun clusterEnds(text: String) = gate.withLock { delegate.clusterEnds(text) }
+            override fun invoke(names: List<String>) = gate.withLock { delegate(names) }
+            override fun resolve(names: List<String>, stretch: Float) = gate.withLock { delegate.resolve(names, stretch) }
+            override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle) = gate.withLock {
+                delegate.facesFor(family, weight, style).map { face ->
+                    FontRunFace({ gate.withLock { face.family() } }, { point -> gate.withLock { face.covers(point) } })
+                }
+            }
+            override fun xHeightRatio(families: List<String>, weight: FontWeight, style: FontStyle) =
+                gate.withLock { delegate.xHeightRatio(families, weight, style) }
+            override fun primaryFace(families: List<String>, weight: FontWeight, style: FontStyle) =
+                gate.withLock { delegate.primaryFace(families, weight, style) }
+        }
     }
 
     private fun checkOpen() { check(!closed) { "书籍字体已关闭" } }
 
-    /** 与解析同在会话 worker 上调用；只登记实际请求过的完整来源 key。 */
+    /** 通过同一租约保护解析和回调；只登记实际请求过的完整来源 key。 */
     inner class ChapterLease internal constructor(chapter: StyledChapter, readFont: (String) -> EpubFont?) {
         private val sources = mutableSetOf<FontSourceKey>()
         private var closed = false
         private val records = linkedMapOf<FontFamilyRequest, BookFontResolution>()
-        val resolutions: List<BookFontResolution> get() = records.values.toList()
+        val resolutions: List<BookFontResolution> get() = gate.withLock { records.values.toList() }
         private val acquireFont = { key: FontSourceKey ->
             check(!closed) { "章节字体已释放" }
             acquire(key, sources, readFont)
@@ -282,31 +304,32 @@ internal class BookFonts(
         private val resolveFamily = resolver(chapter, { result, stretch ->
             records[FontFamilyRequest(result.declared, stretch)] = result
         }, acquireFont)
-        val resolve: (List<String>) -> FontFamily? = withSubsets(chapter, resolveFamily, {
+        private val rawResolve: (List<String>) -> FontFamily? = withSubsets(chapter, resolveFamily, {
             check(!closed) { "章节字体已释放" }
             checkOpen()
         }, acquireFont)
+        val resolve: (List<String>) -> FontFamily? = rawResolve
         /** 只读回查已交给排版的族及宽度对应的请求，不触发新的字体解析。 */
-        fun resolutionFor(family: FontFamily): BookFontResolution? {
+        fun resolutionFor(family: FontFamily): BookFontResolution? = gate.withLock {
             check(!closed) { "章节字体已释放" }
             checkOpen()
-            val request = (resolveFamily as? FrozenChapterFonts)?.requestFor(family) ?: return null
-            return records[request]
+            val request = (resolveFamily as? FrozenChapterFonts)?.requestFor(family) ?: return@withLock null
+            records[request]
         }
 
         /** 登记身份取自当前租约实际读取的非空书内资源，原生解码结果另由 sourceBytes 表示。 */
-        internal fun bookSourceDigest(key: FontSourceKey): String? {
+        internal fun bookSourceDigest(key: FontSourceKey): String? = gate.withLock {
             check(!closed) { "章节字体已释放" }
-            if (key.domain != FontSourceDomain.Book || key !in sources) return null
-            return loaded[key]?.takeIf { it.readable }?.sha256
+            if (key.domain != FontSourceDomain.Book || key !in sources) return@withLock null
+            loaded[key]?.takeIf { it.readable }?.sha256
         }
 
         val sourceBytes: Map<FontSourceKey, Long>
-            get() = sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap()
+            get() = gate.withLock { sources.mapNotNull { key -> loaded[key]?.takeIf { it.loaded != null }?.let { key to it.bytes } }.toMap() }
 
         /** 在原读取中取得的内容身份与实际解析结果；不重读字体，也不保留原字节。 */
         val layoutDependency: String
-            get() = buildString {
+            get() = gate.withLock { buildString {
                 append(sources.size).append(':')
                 for (key in sources.sortedWith(compareBy({ it.domain.name }, { it.path }, { it.weight.weight },
                     { if (it.style == FontStyle.Normal) 0 else 1 }, { it.variable }))) {
@@ -335,12 +358,14 @@ internal class BookFonts(
                         }
                     }
                 }
-            }.encodeToByteArray().toByteString().sha256().hex()
+            }.encodeToByteArray().toByteString().sha256().hex() }
 
         fun close() {
-            if (closed) return
-            closed = true
-            releaseSources(sources)
+            gate.withLock {
+                if (closed) return@withLock
+                closed = true
+                releaseSources(sources)
+            }
         }
     }
 
@@ -358,7 +383,7 @@ internal class BookFonts(
         }.keys
         if (split.isEmpty()) return guarded
         val application = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
-        return FontSubsetResolver(guarded, book, split, checkLease) { face, variant ->
+        return FontSubsetResolver(guarded, book, split, checkLease, gate) { face, variant ->
             subsetFont(face, variant, application, acquire)
         }
     }
@@ -678,9 +703,11 @@ internal class BookFonts(
 
     /** 终止新解析并归还兼容引用，正式 lease 最后归还时才释放来源。 */
     fun close() {
-        if (closed) return
-        closed = true
-        releaseSources(legacySources)
+        gate.withLock {
+            if (closed) return@withLock
+            closed = true
+            releaseSources(legacySources)
+        }
     }
 
     private fun releaseSources(owner: MutableSet<FontSourceKey>) {

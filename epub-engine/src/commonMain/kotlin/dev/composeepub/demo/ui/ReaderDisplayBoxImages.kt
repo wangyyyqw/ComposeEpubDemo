@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.concurrent.ReaderLock
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
@@ -15,6 +16,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.math.ceil
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** 只归本次分页桥；不进入章节 Ready、页面或绘制回调。 */
 internal data class ReaderPageImagePreparation(
@@ -22,13 +25,55 @@ internal data class ReaderPageImagePreparation(
     val displayBoxes: ReaderDisplayBoxImages? = null,
 )
 
-internal data class ReaderDisplayBoxSource(
+internal class ReaderDisplayBoxSource(
     val key: String,
     val aliases: List<String>,
-    val encoded: ReaderEncodedImageBudget.Hold?,
+    encoded: ReaderEncodedImageBudget.Hold?,
     val intrinsicSize: IntSize,
     val original: ImageBitmap?,
-)
+    private val lazyEncoded: (suspend () -> ReaderEncodedImageBudget.Hold?)? = null,
+) {
+    private val state = ReaderLock()
+    private val load = Mutex()
+    private var loaded = encoded != null || lazyEncoded == null
+    private var closed = false
+    var encoded: ReaderEncodedImageBudget.Hold? = encoded
+        private set
+
+    suspend fun ensureLoaded(): ReaderEncodedImageBudget.Hold? = load.withLock {
+        val read = state.withLock {
+            if (closed || loaded) false else {
+                loaded = true
+                true
+            }
+        }
+        if (!read) return@withLock state.withLock { if (closed) null else encoded }
+        val hold = try {
+            lazyEncoded?.invoke()
+        } catch (error: Throwable) {
+            state.withLock { loaded = false }
+            throw error
+        }
+        state.withLock {
+            if (closed) {
+                hold?.close()
+                null
+            } else {
+                encoded = hold
+                hold
+            }
+        }
+    }
+
+    fun close() {
+        val hold = state.withLock {
+            closed = true
+            loaded = true
+            encoded.also { encoded = null }
+        }
+        hold?.close()
+    }
+}
 
 internal data class ReaderImageUsage(
     val reference: EpubImageReference,
@@ -97,8 +142,13 @@ internal class ReaderDisplayBoxImages(
             val source = sources.getValue(key)
             val variant = source.key to width
             if (variant !in variants) {
-                variants[variant] = source.original?.takeIf { width == source.intrinsicSize.width && it.width == width }
-                    ?: decode(source, width)
+                val original = source.original?.takeIf { width == source.intrinsicSize.width && it.width == width }
+                if (original != null) variants[variant] = original
+                else {
+                    source.ensureLoaded()
+                    context.ensureActive()
+                    variants[variant] = decode(source, width)
+                }
             }
             context.ensureActive()
             bitmaps[source.key] = variants[variant]
@@ -131,7 +181,7 @@ internal class ReaderDisplayBoxImages(
     }
 
     fun clear() {
-        for (source in sources.values) source.encoded?.close()
+        for (source in sources.values) source.close()
         sources.clear()
         variants.clear()
     }

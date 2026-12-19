@@ -1,0 +1,206 @@
+package dev.composeepub.demo.ui
+
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
+import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.position.progressBookEntries
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ReaderPhaseTwoSchedulingTest {
+    @Test
+    fun `整章排版等待字体时同会话搜索仍完成`() {
+        val gate = FontGate()
+        val fonts = gatedFonts(gate)
+        withSchedulingReader(
+            schedulingEntries(
+                listOf("<p style='font-family:Gate;font-style:italic'>第一章闸门正文</p>", "<p>第二章正文</p>"),
+                baseCss() + gateFontCss(),
+            ),
+            fonts,
+        ) { reader, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                withTimeout(5_000) { gate.started.await() }
+                assertNull(reader.currentPage)
+                val hits = withTimeout(2_000) { reader.searchChapter(1, "第二章") }
+                assertTrue(hits.isNotEmpty())
+            } finally { gate.release.countDown() }
+            awaitScheduling { reader.currentPage != null }
+        }
+    }
+
+    @Test
+    fun `反向邻章在后续长章按稳定页让出后完成且不冒充完整末页`() {
+        val gate = FontGate()
+        val fonts = gatedFonts(gate)
+        val longNext = (1..120).joinToString("") { "<p style='break-after:page'>下一章第${it}页</p>" } +
+            "<p style='font-family:Gate;font-style:italic'>下一章末段闸门</p>"
+        withSchedulingReader(
+            schedulingEntries(listOf("<p>上一章</p>", "<p>当前章</p>", longNext), baseCss() + gateFontCss()),
+            fonts, initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
+        ) { reader, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                awaitScheduling { reader.currentPage != null && reader.currentChapterIndex == 1 }
+                awaitScheduling { reader.pageAt(PageTarget(0, null)) != null }
+                withTimeout(5_000) { gate.started.await() }
+                assertNull(reader.pageAt(PageTarget(2, null)), "闸门未释放前不能披露完整末页")
+                assertNotNull(reader.pageAt(PageTarget(0, 0)))
+            } finally { gate.release.countDown() }
+            awaitScheduling { reader.pageAt(PageTarget(2, null)) != null }
+            assertEquals(1, reader.currentChapterIndex)
+        }
+    }
+
+    @Test
+    fun `显式远章目标在旧长章完成前取得排版机会`() {
+        val longCurrent = (1..240).joinToString("") { "<p style='break-after:page'>当前长章第${it}页</p>" }
+        val entries = schedulingEntries(listOf(longCurrent, "<p>过渡一</p>", "<p>过渡二</p>", "<p>目标章</p>"), baseCss())
+        withSchedulingReader(entries, BookFonts { error("本用例不加载字体") }) { reader, measurer ->
+            reader.setViewport(IntSize(200, 120), measurer)
+            awaitScheduling { reader.currentPage != null }
+            reader.jumpToChapter(3)
+            var oldCompleted = false
+            withTimeout(5_000) {
+                while (reader.currentChapterIndex != 3 || reader.navigationState is ReaderNavigationState.Loading) {
+                    if (reader.pageAt(PageTarget(0, null)) != null) oldCompleted = true
+                    delay(1)
+                }
+            }
+            assertFalse(oldCompleted, "目标章应在旧章整章完成之前交付")
+            assertEquals(3, reader.currentChapterIndex)
+            assertNotNull(reader.currentPage)
+        }
+    }
+
+    @Test
+    fun `正文图片延后到所在页绑定再读取且清除前保留额度`() = withDisplayBoxBook(
+        DisplayBoxBookSpec("<p style='break-after:page'>前页无图</p><img src='picture.png' width='60'/><p>后页有图</p>"),
+    ) { book ->
+        val directory = displayBoxCacheDirectory()
+        val reads = AtomicInteger()
+        val samples = AtomicInteger()
+        val resources = ReaderImageResources(directory, { error("正文图片消费采样结果") }, sampleImage = { bytes, width ->
+            samples.incrementAndGet()
+            sampleDisplayBoxBitmap(bytes, width)
+        })
+        var prepared: ReaderPageImagePreparation? = null
+        try {
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter)
+            val result = resources.prepareForDisplayBoxes(chapter, styled, IntSize(200, 250),
+                probeArchive = { book.probeImageResource(it) }, deferBodyRead = true) { path ->
+                reads.incrementAndGet()
+                book.readResource(path)
+            }
+            prepared = result
+            assertEquals(0, reads.get())
+            assertEquals(0L, resources.encodedImageBytes)
+            assertTrue(result.images.metadata.isNotEmpty())
+            val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+            val pages = paginateChapterWithImageMetadata(chapter, styled.root, 200, 250, measurer,
+                checkCancellation = {}, imageMetadataFor = result.images.metadata::get,
+                fullscreenVariant = result.images.fullscreenVariant, imageFor = result.images.bitmaps::get)
+            assertEquals(2, pages.size)
+            val textPage = pages.single { it.images.isEmpty() }
+            val imagePage = pages.single { it.images.isNotEmpty() }
+            val binding = assertNotNull(result.displayBoxes)
+            binding.bind(listOf(textPage), 1f)
+            assertEquals(0, reads.get())
+            assertEquals(0, samples.get())
+            assertEquals(0L, resources.encodedImageBytes)
+            val bound = binding.bind(listOf(imagePage), 1f).single()
+            assertEquals(1, reads.get())
+            assertEquals(1, samples.get())
+            assertEquals(60, assertNotNull(bound.images.single().bitmap).width)
+            assertTrue(resources.encodedImageBytes > 0)
+            binding.clear()
+            prepared = null
+            assertEquals(0L, resources.encodedImageBytes)
+        } finally {
+            prepared?.displayBoxes?.clear()
+            resources.close()
+            resources.awaitClosed()
+            removeDisplayBoxCache(directory)
+        }
+    }
+}
+
+private class FontGate {
+    val started = CompletableDeferred<Unit>()
+    val release = CountDownLatch(1)
+    private val entered = AtomicBoolean()
+    fun await() {
+        if (entered.compareAndSet(false, true)) {
+            started.complete(Unit)
+            check(release.await(5, TimeUnit.SECONDS)) { "测试字体闸门未释放" }
+        }
+    }
+}
+
+private fun gatedFonts(gate: FontGate) = BookFonts { request ->
+    if (request.style == FontStyle.Italic) gate.await()
+    val loaded = request.inMemory(::Font)
+    LoadedBookFont(loaded.font) { loaded.release() }
+}
+
+private fun baseCss() = "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:20px}"
+
+private fun gateFontCss() = "@font-face{font-family:Gate;src:url(gate.ttf);font-style:italic}"
+
+private fun schedulingEntries(bodies: List<String>, css: String): Map<String, ByteArray> =
+    progressBookEntries(bodies, css).toMutableMap().apply {
+        put("OPS/gate.ttf", syntheticTrueTypeFont())
+        put("OPS/book.opf", getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+            "<item id='gate' href='gate.ttf' media-type='font/ttf'/></manifest>").encodeToByteArray())
+    }
+
+private fun withSchedulingReader(
+    entries: Map<String, ByteArray>,
+    fonts: BookFonts,
+    initialCfi: String? = null,
+    test: suspend (ReaderSession, TextMeasurer) -> Unit,
+) = withEpubBook(entries) { book ->
+    runBlocking {
+        val job = Job(coroutineContext[Job])
+        val resolver = createFontFamilyResolver()
+        val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver),
+            CoroutineScope(coroutineContext + job), initialCfi)
+        try {
+            test(reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
+        } finally {
+            job.cancelAndJoin()
+            fonts.close()
+        }
+    }
+}
+
+private suspend fun awaitScheduling(condition: suspend () -> Boolean) = withTimeout(5_000) {
+    while (!condition()) delay(1)
+}
