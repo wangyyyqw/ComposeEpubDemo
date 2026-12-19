@@ -5,7 +5,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from build_android_benchmark import create_books
+from build_android_benchmark import create_books, prepare
 from compare_android_benchmark import ACTIONS, BOOKS, compare
 
 
@@ -22,6 +22,13 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_baseline_probe_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            prepare(project, "005503d")
+            code = (project / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt").read_text()
+            self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
+
     def test_benchmark_probe_markers(self):
         from benchmark_probes import instrument
         root = Path(__file__).resolve().parents[1]
@@ -37,6 +44,8 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn("fun benchmarkUsage()", code)
             self.assertIn("private class BenchmarkClock", code)
             self.assertIn('timer.sample("fonts")', code)
+            self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = ChapterTextCoordinates", code.index("val prepared = cached ?: run")))
+            self.assertIn('if (cached != null) timer.sample("cascade")', code)
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
 
     def test_books(self):

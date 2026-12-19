@@ -36,9 +36,16 @@ def instrument(project: Path):
     prefix, code = code[:start], code[start:]
     code = insert(code, "        val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }",
                   '        timer.sample("xhtml")\n')
-    code = insert(code, "        val styled = prepareStyledChapter(", '        timer.sample("sheets")\n')
-    code = insert(code, "        val coordinates = prepared.coordinates",
-                  '        timer.sample("cascade")\n')
+    code = insert(code, "        val style = request.readerStyle", '        timer.sample("sheets")\n')
+    # 基线按视口复用坐标，候选版在样式未命中时构造坐标。两者都在坐标处理前结束级联计时。
+    if "val prepared = cached ?: run {" in code:
+        code = insert(code, "            val coordinates = ChapterTextCoordinates.prepareWithCancellation(",
+                      '            timer.sample("cascade")\n')
+        code = insert(code, "        val styled = prepared.styled",
+                      '        if (cached != null) timer.sample("cascade")\n')
+    else:
+        code = insert(code, "        val coordinates = reusable?.coordinates ?: ChapterTextCoordinates.prepareWithCancellation(",
+                      '        timer.sample("cascade")\n')
     code = insert(code, "        val lease = fonts.chapterLease(styled)", '        timer.sample("coordinates")\n')
     code = insert(code, "        ChapterPreparation(chapter, styled, coordinates, lease)", '        timer.sample("fonts")\n')
     code = insert(code, "        val context = currentCoroutineContext()",
