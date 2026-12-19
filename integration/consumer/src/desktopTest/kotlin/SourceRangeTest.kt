@@ -90,6 +90,8 @@ class SourceRangeTest {
                     val slice = book.scrolling.slices.first()
                     val bounds = slice.boundsForRange(restored)
                     assertEquals(slice.boundsForRange(0, 4), bounds)
+                    assertEquals(bounds, slice.data.boundsForRange(restored))
+                    assertEquals(bounds, slice.data.boundsForRange(0, 4))
                     assertEquals(start, slice.hitTest(bounds.first().center)?.cfi)
                     val other = book.goToChapter(1)
                     assertNull(book.sourceRange(start, assertNotNull(other.firstCfi)))

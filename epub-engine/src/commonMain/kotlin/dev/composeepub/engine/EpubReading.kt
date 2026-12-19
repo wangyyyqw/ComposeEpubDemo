@@ -94,7 +94,7 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
      * 只在回调期间使用目标页。书首书尾返回 false 且不执行回调。重排或导航替换时取消提交。
      */
     suspend fun turnPageWithPreview(forward: Boolean, preview: suspend (EpubPageData) -> Boolean): Boolean =
-        session.turnPageWithPreview(forward) { preview(EpubPageData(it)) }
+        session.turnPageWithPreview(forward) { preview(EpubPageData(it, session.sourceIndex(it.spineIndex))) }
 
     suspend fun goToChapter(index: Int): EpubPageView {
         session.jumpToChapter(index)
@@ -129,7 +129,7 @@ class EpubPageView internal constructor(
     private val current: Boolean get() = session.isActive && session.currentPage === source
     val width: Int get() = page.viewportWidth
     val height: Int get() = page.viewportHeight
-    val data: EpubPageData by lazy { EpubPageData(page) }
+    val data: EpubPageData by lazy { EpubPageData(page, session.sourceIndex(page.spineIndex)) }
     val sourceText: String get() = page.sourceText
     val firstCfi: String? get() = page.firstCfi
     val endCfi: String? get() = page.endCfi

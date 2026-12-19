@@ -23,12 +23,14 @@ import dev.composeepub.demo.layout.drawBoxOutline
 import dev.composeepub.demo.layout.drawReaderBackground
 import dev.composeepub.demo.layout.drawReaderBorder
 import dev.composeepub.demo.layout.prepareReaderPagePaint
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.positionLines
 import dev.composeepub.demo.ui.drawPaperContent
 import dev.composeepub.demo.ui.drawPaperPage
 
 /** 当前排版的只读绘制数据，随页面使用。表格来源行只用于定位，文字绘制带已包含表格。 */
-class EpubPageData internal constructor(private val page: EpubPage) {
+class EpubPageData internal constructor(private val page: EpubPage, private val index: ChapterCfiIndex?) {
     val chapterIndex: Int get() = page.spineIndex
     val chapterPath: String get() = page.chapterPath
     val width: Int get() = page.viewportWidth
@@ -54,7 +56,13 @@ class EpubPageData internal constructor(private val page: EpubPage) {
 
     /** 为翻页预览选帧。绘制时使用返回值准备配色，原始页面及阅读进度保持不变。 */
     fun withGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPageData =
-        EpubPageData(page.selectGalleryFrame(galleryIndex, frameIndex))
+        EpubPageData(page.selectGalleryFrame(galleryIndex, frameIndex), index)
+
+    /** 章内 UTF-16 偏移 [start, end) 在本次排版中的可见矩形，使用正文局部 CSS 像素。 */
+    fun boundsForRange(start: Int, end: Int): List<Rect> = page.boundsForRange(start, end)
+
+    /** 只查询这份排版快照，其他章节和不可见范围返回空列表。预览页仅在回调内使用。 */
+    fun boundsForRange(range: EpubSourceRange): List<Rect> = page.sourceBounds(index, range)
 
     /** 仅配色变化时复用原有分页，页面或配色改变时重新准备。 */
     fun preparePaint(palette: EpubPalette): EpubPagePaint {

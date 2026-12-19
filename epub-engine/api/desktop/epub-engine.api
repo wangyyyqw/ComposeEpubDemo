@@ -3397,6 +3397,8 @@ public final class dev/composeepub/engine/EpubMetadataKt {
 
 public final class dev/composeepub/engine/EpubPageData {
 	public static final field $stable I
+	public final fun boundsForRange (II)Ljava/util/List;
+	public final fun boundsForRange (Ldev/composeepub/engine/EpubSourceRange;)Ljava/util/List;
 	public final fun getAuthorBackground-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
 	public final fun getBackgrounds ()Ljava/util/List;
 	public final fun getBorders ()Ljava/util/List;

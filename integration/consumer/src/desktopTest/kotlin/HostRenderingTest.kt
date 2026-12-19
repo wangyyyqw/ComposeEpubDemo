@@ -31,6 +31,26 @@ class HostRenderingTest {
         CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, Canvas(bitmap), Size(352f, 320f), draw)
     }.toPixelMap()
 
+    private fun EpubPageData.visibleRange(book: EpubReadingSession) =
+        assertNotNull(book.sourceRange(assertNotNull(firstCfi), assertNotNull(endCfi), chapterIndex))
+
+    private val inset = Offset(16f, 20f)
+
+    private fun assertHalfFrame(
+        paint: EpubPagePaint, marks: List<Rect>, next: EpubPagePaint, incoming: List<Rect>,
+    ) {
+        val point = marks.first().center * 2f + inset
+        val destination = incoming.first().center * 2f + inset + Offset(176f, 0f)
+        val pixels = frame {
+            paint.draw(this, inset, marks, Color.Red)
+            clipRect(left = 176f) { translate(176f) { next.draw(this, inset, incoming, Color.Blue) } }
+        }
+        assertEquals(Color.White, pixels[0, 0])
+        assertEquals(Color.Black, pixels[200, 0])
+        assertEquals(Color.Red, pixels[point.x.toInt(), point.y.toInt()])
+        assertEquals(Color.Blue, pixels[destination.x.toInt(), destination.y.toInt()])
+    }
+
     @Test
     fun 宿主在双倍密度画布分帧合成相邻页并控制高亮和回弹() = withFixture(firstBody = "<p>山海</p>") { file, cache ->
         runBlocking {
@@ -39,8 +59,9 @@ class HostRenderingTest {
                 desktopEpubEngine(cache).read(EpubReadingRequest(file), { saved.add(it) }) { book ->
                     val page = book.layoutPaper(160, 140, Rect(-8f, -10f, 168f, 150f), devicePixelRatio = 2f)
                     val paint = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
-                    val inset = Offset(16f, 20f)
-                    val marks = page.boundsForRange(0, 1)
+                    val original = page.data.visibleRange(book)
+                    val marks = page.data.boundsForRange(original)
+                    assertEquals(page.boundsForRange(0, 2), marks)
                     val point = marks.first().center * 2f + inset
                     for (color in listOf(Color.Red, Color.Blue)) {
                         val pixels = frame { paint.draw(this, inset, marks, color) }
@@ -52,12 +73,10 @@ class HostRenderingTest {
                     assertFalse(book.turnPageWithPreview(true) { target ->
                         assertTrue("港湾" in target.sourceText)
                         val next = target.preparePaint(EpubPalette(Color.Black, Color.White))
-                        val pixels = frame {
-                            paint.draw(this, inset)
-                            clipRect(left = 176f) { translate(176f) { next.draw(this, inset) } }
-                        }
-                        assertEquals(Color.White, pixels[0, 0])
-                        assertEquals(Color.Black, pixels[200, 0])
+                        assertTrue(target.boundsForRange(original).isEmpty())
+                        val incoming = target.boundsForRange(target.visibleRange(book))
+                        assertEquals(target.boundsForRange(target.firstOffset, target.endOffset), incoming)
+                        assertHalfFrame(paint, marks, next, incoming)
                         false
                     })
                     assertEquals(before, saved)
@@ -96,7 +115,13 @@ class HostRenderingTest {
                         }
                     }
                     assertEquals(cfi, book.currentCfi)
-                    assertTrue(book.turnPageWithPreview(true) { it.chapterIndex == 0 })
+                    assertTrue(book.turnPageWithPreview(true) { target ->
+                        assertEquals(0, target.chapterIndex)
+                        assertTrue(target.firstOffset > 0)
+                        assertTrue(target.boundsForRange(0, 1).isEmpty())
+                        assertTrue(target.boundsForRange(target.firstOffset, target.firstOffset + 1).isNotEmpty())
+                        true
+                    })
                     assertEquals(1, book.pageIndex)
                 }
             }

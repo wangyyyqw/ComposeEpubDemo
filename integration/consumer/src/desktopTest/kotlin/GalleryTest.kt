@@ -45,7 +45,12 @@ class GalleryTest {
                 val point = view.boundsForRange(start, start + 1).first().center
                 val y = point.y.toInt()
                 assertEquals(Color.Red, pixels(page.data)[160, y])
-                assertEquals(Color.Blue, pixels(page.data.withGalleryFrame(0, 1))[160, y])
+                val preview = page.data.withGalleryFrame(0, 1)
+                assertEquals(Color.Blue, pixels(preview)[160, y])
+                val end = view.boundsForRange(start + 1, start + 2).first().center
+                val range = assertNotNull(book.sourceRange(assertNotNull(view.cfiAt(point)), assertNotNull(view.cfiAt(end))))
+                assertEquals(view.boundsForRange(start, start + 1), preview.boundsForRange(range))
+                assertTrue(page.data.boundsForRange(range).isEmpty())
                 assertNotNull(view.hitTest(point))
                 assertNotEquals(page.cfiAt(point), view.cfiAt(point))
                 assertEquals(0, book.chapterIndex)

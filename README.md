@@ -8,7 +8,11 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 | [epub-compose](epub-compose) | 可选阅读组件。提供左右覆盖翻页、连续滚动和脚注交互，传递依赖引擎。 |
 | [composeApp](composeApp) | 示例宿主。管理文件导入、书架、偏好、菜单、书签和进度存储。 |
 
+自建阅读器时，只接入 `epub-engine` 即可取得分页结果。开发版支持在翻页提交前同时绘制两页，宿主决定何时画、画在哪个画布上、各页配色与标注，以及松手后提交还是回弹。见[纯引擎离屏示例](sdk/examples/engine/src/commonMain/kotlin/Read.kt)和[预览回调说明](docs/API使用指南.md#宿主自行绘制翻页过程)。引擎仍依赖 Compose UI 排版。
+
 ## 安装 0.1.0
+
+下文安装的是首版归档。开发版的预览和自定义高亮接口尚未发布，翻页组件接口也有变更，见[版本记录](CHANGELOG.md)。
 
 将 `compose-epub-0.1.0.zip` 解压到宿主项目的 `libs/compose-epub/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
 
@@ -47,6 +51,8 @@ fun ReaderScreen(
 支持 Android API 24+、桌面 JVM 17、iOS KMP 真机和模拟器 arm64。尚未发布到公共 Maven 仓库。详见[快速接入](docs/快速接入.md)、[API 使用指南](docs/API使用指南.md)、[公开 API 与发布审计](docs/公共API与第三方接入审计.md)、[多看扩展兼容性](docs/多看扩展兼容性.md)和[授权范围](THIRD_PARTY_NOTICES.md)。
 
 ## 从源码打包
+
+当前构建仍使用首版文件名与依赖坐标。在独立工作目录验收，避免覆盖旧归档。公开分发前需给两个库分配一致的新版本。
 
 在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
 

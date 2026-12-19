@@ -219,34 +219,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import dev.composeepub.engine.EpubPageData
 import dev.composeepub.engine.EpubPagePaint
 import dev.composeepub.engine.EpubPalette
 import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubSourceRange
+
+class Sheet(val paint: EpubPagePaint, val marks: List<Rect>)
 
 suspend fun nextPage(
     book: EpubReadingSession,
     palette: EpubPalette,
-    animate: suspend (EpubPagePaint, EpubPagePaint) -> Boolean,
+    annotations: Map<Int, List<EpubSourceRange>>,
+    animate: suspend (Sheet, Sheet) -> Boolean,
 ): Boolean {
-    val current = book.currentPage?.data?.preparePaint(palette) ?: return false
+    fun prepare(page: EpubPageData) = Sheet(
+        page.preparePaint(palette),
+        annotations[page.chapterIndex].orEmpty().flatMap { page.boundsForRange(it) },
+    )
+    val current = prepare(book.currentPage?.data ?: return false)
     return book.turnPageWithPreview(forward = true) { target ->
-        animate(current, target.preparePaint(palette))
+        animate(current, prepare(target))
     }
 }
 
-fun DrawScope.drawFrame(
-    current: EpubPagePaint,
-    next: EpubPagePaint,
-    progress: Float,
-    marks: List<Rect>,
-) {
-    current.draw(this, Offset.Zero, marks, Color(0x664A90E2))
+fun DrawScope.drawFrame(current: Sheet, next: Sheet, progress: Float) {
+    current.paint.draw(this, Offset.Zero, current.marks, Color(0x66FFD54F))
     val edge = size.width * (1f - progress.coerceIn(0f, 1f))
-    clipRect(left = edge) { translate(edge) { next.draw(this) } }
+    clipRect(left = edge) {
+        translate(edge) { next.paint.draw(this, Offset.Zero, next.marks, Color(0x664A90E2)) }
+    }
 }
 ```
 
-示例中正文与纸面等大。`animate` 由宿主实现，可在界面或离屏画布反复调用 `drawFrame`。当前页与目标页的配色各准备一次，逐帧改变位移、裁剪和高亮即可。带边距时分别传入两页的物理偏移。多色标注可另用宿主画布绘制。
+`annotations` 按章节下标分组。预览期间 `book.currentPage` 仍指向原页。用 `target.boundsForRange(range)` 取得目标页的可见矩形，其他章节或不可见的范围返回空列表。若持久化了范围 CFI，可在回调内用 `book.resolveRange(cfi, target.chapterIndex)` 还原。临时标注可直接传章内 UTF-16 偏移 `target.boundsForRange(start, end)`，终点不包含在内，第二页起点通常不为零。
+
+示例中正文与纸面等大。`animate` 由宿主实现，可在界面或离屏画布反复调用 `drawFrame`。每页的配色和标注矩形各准备一次，逐帧改变位移和裁剪即可。带边距时分别传入两页的物理偏移。多色标注可另用宿主画布绘制。
 
 回调返回后丢弃预览对象，不再调用 `turnPage`。异常或协程取消会释放预览资源并传播给调用方。动画期间发生重排或导航时，停止旧帧绘制并从新页取框，旧回调无法覆盖新位置。阅读会话应覆盖整个动画期。
 
@@ -500,7 +508,7 @@ fun selectUntil(
 }
 ```
 
-用 `page.boundsForRange(range)` 获取高亮矩形。区间包含起点，终点应取首个未选中的位置。可以跨页，跨章需分段。空区间、反向或无效端点返回 `null`。按书保存 `range.cfi`，重新打开时先定位并排版目标章，再用 `book.resolveRange(cfi)` 恢复。只对当前页或有效切片取框，重排后重新获取。
+用 `page.boundsForRange(range)` 获取高亮矩形。区间包含起点，终点应取首个未选中的位置。可以跨页，跨章需分段。空区间、反向或无效端点返回 `null`。按书保存 `range.cfi`，重新打开时先定位并排版目标章，再用 `book.resolveRange(cfi)` 恢复。可对当前页、有效切片或回调内的预览页取框，重排后重新获取。
 
 滚动切片同样提供 `hitTest` 和 `boundsForRange`。处理邻章时将 `slice.chapterIndex` 传给 `sourceRange` 或 `resolveRange`。矩形与命中均相对正文页或切片左上角，以 CSS 像素计。`hit.offset` 是章内排版原文的 UTF-16 偏移，可用于同次排版的 `boundsForRange(start, end)`。`hit.nodeOffset` 是 DOM 节点内的 UTF-16 偏移，图片等元素没有此值。
 

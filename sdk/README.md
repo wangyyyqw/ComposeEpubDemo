@@ -8,7 +8,7 @@
 
 [快速接入](docs/快速接入.md)包含最小阅读界面和运行命令。[API 使用指南](docs/API使用指南.md)介绍目录、搜索、位置恢复、自绘、字体与图片。
 
-- [纯引擎示例](examples/engine)在终端打印正文、翻页和原文位置。
+- [纯引擎示例](examples/engine)在终端打印正文、翻页和原文位置。传入第二个参数可在新目录导出带高亮的翻页预览 PNG，见[自绘代码](examples/engine/src/commonMain/kotlin/Read.kt)。
 - [Compose 示例](examples/compose-reader)打开阅读窗口并记住进度。
 
 首次构建需要下载 Gradle 和外部依赖。两个示例均从本包的 `repository/` 读取 EPUB 库，请保留目录结构。

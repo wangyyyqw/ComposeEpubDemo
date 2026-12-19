@@ -4104,6 +4104,8 @@ final class dev.composeepub.engine/EpubPageData { // dev.composeepub.engine/Epub
     final val width // dev.composeepub.engine/EpubPageData.width|{}width[0]
         final fun <get-width>(): kotlin/Int // dev.composeepub.engine/EpubPageData.width.<get-width>|<get-width>(){}[0]
 
+    final fun boundsForRange(dev.composeepub.engine/EpubSourceRange): kotlin.collections/List<androidx.compose.ui.geometry/Rect> // dev.composeepub.engine/EpubPageData.boundsForRange|boundsForRange(dev.composeepub.engine.EpubSourceRange){}[0]
+    final fun boundsForRange(kotlin/Int, kotlin/Int): kotlin.collections/List<androidx.compose.ui.geometry/Rect> // dev.composeepub.engine/EpubPageData.boundsForRange|boundsForRange(kotlin.Int;kotlin.Int){}[0]
     final fun preparePaint(dev.composeepub.engine/EpubPalette): dev.composeepub.engine/EpubPagePaint // dev.composeepub.engine/EpubPageData.preparePaint|preparePaint(dev.composeepub.engine.EpubPalette){}[0]
     final fun withGalleryFrame(kotlin/Int, kotlin/Int): dev.composeepub.engine/EpubPageData // dev.composeepub.engine/EpubPageData.withGalleryFrame|withGalleryFrame(kotlin.Int;kotlin.Int){}[0]
 }
