@@ -29,6 +29,7 @@ internal class InlineScope(
     private val node: StyledElement,
     private val parent: InlineScope?,
     private val paragraph: CssStyle,
+    layout: ParagraphLayout,
 ) {
     private val parentStyle get() = parent?.node?.style ?: paragraph
     val decorationOwner: CssStyle? = when {
@@ -40,6 +41,12 @@ internal class InlineScope(
     val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
     private val localShift = node.style.run { verticalAlignShift(parentStyle.fontSize, lineHeight ?: fontSize) }
     private val baselineOffset: Float = (parent?.baselineOffset ?: 0f) + localShift
+    val background: InlineBackgroundStyle? = when {
+        paragraph.writingMode != CssWritingMode.HorizontalTb || node.style.display != CssDisplay.Inline -> null
+        node.style.hasInlineBackgroundBox(paragraph, decorationOwner, parent?.background) ->
+            InlineBackgroundStyle(node.style, layout.backgroundFont(node.style), baselineOffset, parent?.background)
+        else -> parent?.background
+    }
     val textStyle: CssStyle = if (localShift == 0f && baselineOffset == 0f) node.style else
         node.style.copy(verticalAlignOffset = CssLength(-baselineOffset))
 
@@ -130,7 +137,7 @@ internal data class InlineStyle(
     val spacingCss: CssStyle? = null,
     /** 该 run 是否由真实作者行内元素发起；首字伪元素不能覆盖它。 */
     val isAuthoredRun: Boolean = false,
-    val backgroundBoxStyle: CssStyle? = null,
+    val backgroundBoxStyle: InlineBackgroundStyle? = null,
     val baselineOffset: Float = 0f,
 )
 
@@ -305,13 +312,14 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
     }
 
-    fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, authoredRunStyle: CssStyle? = null) {
+    fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, scope: InlineScope? = null) {
+        val authoredRunStyle = scope?.authored
         val previous = authoredStyle
         authoredStyle = authoredRunStyle
         // 水平装饰继续传播祖先；冻结竖排逐字消费当前run自己发起的原始装饰。
         val spacing = if (!verticalParagraph) style.spacingCss else
             style.spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
-        val decoration = authoredRunStyle?.takeIf { !verticalParagraph && it.hasInlineBackgroundBox(spacing) }
+        val decoration = scope?.background
         val span = if (decoration == null) style.span else style.span.copy(background = androidx.compose.ui.graphics.Color.Unspecified)
         addText(raw, style.copy(span = span, isAuthoredRun = authoredRunStyle != null, spacingCss = spacing,
             backgroundBoxStyle = decoration), css.whiteSpace, path, authoredRun = authoredRunStyle != null)
@@ -536,11 +544,15 @@ internal class RubyTextBuffer {
 
 private class RubyCapture(val start: Int)
 
-/** 自绘下划线位于文字之下，先分离行内底色，避免原生段落覆盖装饰线。 */
-private fun CssStyle.hasInlineBackgroundBox(spacing: CssStyle?): Boolean =
-    display == CssDisplay.Inline && (backgroundLayers.isNotEmpty() ||
-        backgroundColor != null && (hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets() ||
-            spacing?.needsCssDecoration() == true))
+/** 正文底色按字体框绘制。表格的普通底色保留原生跨度，自绘装饰仍须先分离底色。 */
+private fun CssStyle.hasInlineBackgroundBox(
+    paragraph: CssStyle, decoration: CssStyle?, outer: InlineBackgroundStyle?,
+): Boolean {
+    if (backgroundLayers.isNotEmpty()) return true
+    if (backgroundColor == null || backgroundColor shr 24 == 0u) return false
+    return outer != null || paragraph.display != CssDisplay.TableCell && paragraph.display != CssDisplay.TableCaption ||
+        hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets() || decoration?.needsCssDecoration() == true
+}
 
 private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean): Boolean = other != null &&
     span == other.span && lineHeight == other.lineHeight && trimTextEdges == other.trimTextEdges && isImage == other.isImage &&

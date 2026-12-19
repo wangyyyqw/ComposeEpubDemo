@@ -32,11 +32,11 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
 }
 
 /** 外阴影挖掉原边框盒，内阴影只进入内边距盒。跨页片段不在页缝重复投影。 */
-internal fun DrawScope.drawBoxShadow(background: ReaderBackground, shadow: CssBoxShadow) {
+internal fun DrawScope.drawBoxShadow(background: ReaderBackground, shadow: CssBoxShadow, boundsRect: Rect) {
     val box = background.backgroundBox ?: return
-    if (!box.starts || !box.ends || background.rect.isEmpty) return
+    if (!box.starts || !box.ends || boundsRect.isEmpty) return
     val inset = shadow.inset
-    val rect = if (inset) box.paddingBox(background.rect) else background.rect
+    val rect = if (inset) box.paddingBox(boundsRect) else boundsRect
     if (rect.isEmpty) return
     val delta = if (inset) -shadow.spread else shadow.spread
     val shifted = rect.inflate(delta).translate(Offset(shadow.x, shadow.y))
@@ -70,7 +70,7 @@ private fun DrawScope.drawOutlineStroke(background: ReaderBackground) {
     val line = decoration.outline
     val width = line.effectiveWidth
     val delta = decoration.offset + width / 2f
-    val rect = background.rect.inflate(delta)
+    val rect = background.paintRect(density).inflate(delta)
     if (width <= 0f || rect.isEmpty) return
     val dash = when (line.style) {
         CssBorderStyle.Solid -> null

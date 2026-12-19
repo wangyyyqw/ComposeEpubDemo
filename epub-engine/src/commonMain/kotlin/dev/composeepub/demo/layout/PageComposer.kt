@@ -1565,7 +1565,7 @@ internal class PageComposer(
                 paintHyphenTail = line.line.writingMode != CssWritingMode.HorizontalTb,
             )
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
-            addInlineBackgrounds(pageLine, pageLine.layoutOrigin, line.inlineBackgrounds, visible)
+            addInlineBackgrounds(pageLine, Offset(pageLine.layoutOrigin.x, pageLine.baseline), line.inlineBackgrounds, visible)
             line.images.forEach { addTableImage(it, origin, visible) }
             placeInlineBoxes(line.boxes, origin, pageLine.paintGroupId, visible)
             addTableSlice(pageLine, clip)
@@ -1844,11 +1844,11 @@ internal class PageComposer(
         return rounding + (ascent.roundToInt() - ascent) - (nativeAscent.roundToInt() - nativeAscent)
     }
 
-    private fun addInlineBackgrounds(line: ReaderLine, origin: Offset, runs: List<InlineBackgroundRun>, clip: Rect? = null) {
+    private fun addInlineBackgrounds(line: ReaderLine, baseline: Offset, runs: List<InlineBackgroundRun>, clip: Rect? = null) {
         for (run in runs) {
-            val rect = run.bounds(line, origin, width.toFloat()) ?: continue
+            val rect = run.bounds(line, baseline.x, baseline.y, width.toFloat()) ?: continue
             addBackground(run.style.readerBackground(rect)?.copy(
-                paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
+                paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null, inlineMetrics = run.metrics,
             ))
         }
     }
@@ -1856,7 +1856,7 @@ internal class PageComposer(
     private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine) {
         val shift = textPaintShift(measured)
         if (measured.inlineBackgrounds.isNotEmpty()) {
-            addInlineBackgrounds(line, origin + Offset(0f, shift), measured.inlineBackgrounds)
+            addInlineBackgrounds(line, Offset(origin.x, line.baseline + dy), measured.inlineBackgrounds)
         }
         // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
         val top = line.rect.top + dy

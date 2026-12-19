@@ -278,14 +278,14 @@ internal class ProseSpacingDefaultsHarness {
         val layout = ParagraphLayout(measurer, ChapterCfiIndex(chapter), resolve, {}, projectRuns = true)
         val content = InlineContent(0)
         content.setParagraphStyle(p.style, width.toFloat())
-        fun append(node: StyledElement) {
+        fun append(node: StyledElement, scope: InlineScope?) {
             for (child in node.children) when (child) {
                 is StyledText -> content.addText(child.text, layout.span(node.style, null), node.style,
-                    child.sourcePath, node.style.takeIf { node !== p && it.hasLocalDeclarations })
-                is StyledElement -> append(child)
+                    child.sourcePath, scope)
+                is StyledElement -> append(child, InlineScope(child, scope, p.style, layout))
             }
         }
-        append(p)
+        append(p, null)
         return layout.intrinsicWidths(content.finish(), p.style)
     }
 }

@@ -1,46 +1,50 @@
 package dev.composeepub.demo.layout
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import dev.composeepub.demo.css.CssStyle
+import kotlin.math.roundToInt
 
-/** 使用行内相对字符范围，重排、对齐或拆成单行测量后仍读取绘制所用的字形框。 */
+/** 按元素身份合并同一行内的子样式，两个并列的同色元素仍各有自己的绘制框。 */
+internal class InlineBackgroundStyle(
+    val css: CssStyle, val font: SpanStyle, val offset: Float, val outer: InlineBackgroundStyle?,
+)
+
+/** 横向从最终排版取范围，纵向按字体上下沿定位，不把行间留白涂上底色。 */
 internal data class InlineBackgroundRun(
     val style: CssStyle, val from: Int, val until: Int, val first: Boolean, val last: Boolean,
+    val offset: Float, val metrics: InlineBackgroundMetrics,
 ) {
-    fun bounds(line: ReaderLine, origin: Offset, width: Float): Rect? {
+    fun bounds(line: ReaderLine, x: Float, baseline: Float, width: Float): Rect? {
         val layout = line.textLayout
+        val start = line.layoutStart + from
         val end = minOf(line.layoutStart + until, line.layoutEnd)
-        var bounds: Rect? = null
-        for (offset in line.layoutStart + from until end) {
-            val glyph = layout.getBoundingBox(offset)
-            if (glyph.isEmpty) continue
-            val old = bounds
-            bounds = if (old == null) glyph else Rect(
-                minOf(old.left, glyph.left), minOf(old.top, glyph.top),
-                maxOf(old.right, glyph.right), maxOf(old.bottom, glyph.bottom),
-            )
-        }
-        val content = bounds?.translate(origin) ?: return null
+        if (start >= end) return null
+        val content = if (end == start + 1) layout.getBoundingBox(start) else layout.getPathForRange(start, end).getBounds()
+        if (content.width <= 0f) return null
+        val y = baseline + offset + (metrics.lineAscent.roundToInt() - metrics.lineAscent)
         val padding = style.padding
         val border = style.border
         return Rect(
-            content.left - if (first) padding.left.resolve(width) + border.left.effectiveWidth else 0f,
-            content.top - padding.top.resolve(width) - border.top.effectiveWidth,
-            content.right + if (last) padding.right.resolve(width) + border.right.effectiveWidth else 0f,
-            content.bottom + padding.bottom.resolve(width) + border.bottom.effectiveWidth,
+            x + content.left - if (first) padding.left.resolve(width) + border.left.effectiveWidth else 0f,
+            y - metrics.ascent.roundToInt() - padding.top.resolve(width) - border.top.effectiveWidth,
+            x + content.right + if (last) padding.right.resolve(width) + border.right.effectiveWidth else 0f,
+            y + metrics.descent.roundToInt() + padding.bottom.resolve(width) + border.bottom.effectiveWidth,
         )
     }
 }
 
-internal fun inlineBackgroundRuns(
-    styles: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int,
-): List<InlineBackgroundRun> {
-    if (styles.none { it.item.backgroundBoxStyle != null }) return emptyList()
-    return styles.mapNotNull { range ->
-        val css = range.item.backgroundBoxStyle ?: return@mapNotNull null
-        InlineBackgroundRun(css, maxOf(start, range.start) - start, minOf(end, range.end) - start,
-            range.start >= start, range.end <= end)
+/** 保留未取整的上下沿，宿主切换画布密度时只重新对齐像素，不重新分页。 */
+internal class InlineBackgroundMetrics(val lineAscent: Float, val ascent: Float, val descent: Float) {
+    fun paintRect(rect: Rect, density: Float): Rect {
+        fun snap(value: Float) = (value * density).roundToInt() / density
+        fun delta(value: Float) = snap(value) - value.roundToInt()
+        val shift = delta(lineAscent)
+        return Rect(
+            snap(rect.left), snap(rect.top + shift - delta(ascent)),
+            snap(rect.right), snap(rect.bottom + shift + delta(descent)),
+        )
     }
 }
+
+internal fun ReaderBackground.paintRect(density: Float): Rect = inlineMetrics?.paintRect(rect, density) ?: rect

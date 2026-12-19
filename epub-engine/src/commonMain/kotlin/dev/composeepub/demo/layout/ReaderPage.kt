@@ -435,6 +435,7 @@ internal data class ReaderBackground(
     val bleed: CssBleed = noBleed,
     val tableRow: Boolean = false,
     val marginEdges: CssBleed = noBleed,
+    val inlineMetrics: InlineBackgroundMetrics? = null,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -569,6 +570,13 @@ internal sealed class ReaderPaintStep {
 }
 
 internal fun DrawScope.drawReaderBackground(background: ReaderBackground) {
+    val rect = background.paintRect(density)
+    if (background.inlineMetrics != null && background.backgroundBox == null && background.color != null &&
+        background.decorationClip == null && background.gradient == null && background.image == null
+    ) {
+        drawRect(background.color, rect.topLeft, rect.size, blendMode = background.mixBlendMode.toPaintBlendMode())
+        return
+    }
     val content: DrawScope.() -> Unit = {
         val rowClip = background.decorationClip.takeIf { background.tableRow }
         background.color?.let { fill ->
@@ -581,21 +589,21 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground) {
                     blendMode = blend
                 })
             } else {
-                val area = background.backgroundBox?.clip(background.rect) ?: background.rect
+                val area = background.backgroundBox?.clip(rect) ?: rect
                 if (!area.isEmpty) clipRect(area.left, area.top, area.right, area.bottom) {
                     if (!drawReaderSolidRect(area, fill, blend)) drawRect(fill, area.topLeft, area.size, blendMode = blend)
                 }
             }
         }
-        drawBackgroundLayers(background.rect, background.image, background.gradient, background.backgroundBox, rowClip)
+        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip)
     }
     val clip = background.decorationClip.takeUnless { background.tableRow }
-    val outline = background.backgroundBox?.outline(background.rect)
+    val outline = background.backgroundBox?.outline(rect)
     val shadow = background.backgroundBox?.decoration?.shadow
     val draw: DrawScope.() -> Unit = {
-        if (shadow != null && !shadow.inset) drawBoxShadow(background, shadow)
+        if (shadow != null && !shadow.inset) drawBoxShadow(background, shadow, rect)
         if (outline == null) content() else clipPath(outline, block = content)
-        if (shadow != null && shadow.inset) drawBoxShadow(background, shadow)
+        if (shadow != null && shadow.inset) drawBoxShadow(background, shadow, rect)
     }
     if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
 }

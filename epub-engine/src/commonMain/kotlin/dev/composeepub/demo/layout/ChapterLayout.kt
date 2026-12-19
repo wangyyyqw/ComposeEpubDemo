@@ -803,7 +803,7 @@ private class ChapterFlow(
                 is StyledText -> inline().addText(
                     node.text, span(scope?.textStyle ?: owner.style, background, owner === backgroundRoot),
                     owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
-                    authoredRunStyle = scope?.authored,
+                    scope = scope,
                 )
                 is StyledElement -> visitElement(node, background, inlineDepth)
             }
@@ -902,7 +902,7 @@ private class ChapterFlow(
             }
             val previousDecorations = textDecorationLines
             val previousScope = scope
-            val current = InlineScope(node, previousScope, block.style)
+            val current = InlineScope(node, previousScope, block.style, paragraphs)
             scope = current
             val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
             if (inlineBox) inline().openInlineMark()

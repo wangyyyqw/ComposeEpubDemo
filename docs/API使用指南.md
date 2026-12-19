@@ -126,7 +126,7 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 在排版或配色变化时调用 `prepareTextLayer`，每帧在宿主的 `DrawScope` 中调用返回的函数，传入物理像素边距。画布若已处于正文 CSS 像素坐标，可直接调用 `paint.drawTextSlice(this, index)`。文字带会应用 `paintShiftY`、阴影和装饰线，并裁剪到该带和正文视口的交集。越界下标抛出 `IllegalArgumentException`。
 
-此入口保留宿主底图，不铺纸色。宿主可在绘制前后按 `boundsForRange` 叠加高亮。带自绘装饰的行内底色可能位于 `data.backgrounds`，需要时在文字之前绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
+此入口保留宿主底图，不铺纸色。宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。需要底色时，先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
 
 ### 区分排版框和可见坐标
 
@@ -157,6 +157,8 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
         },
     )
 ```
+
+行内底色跟随字体上下沿和作者内边距。外层背景跨过粗体等子样式，遇到换行时每行单独生成背景。嵌套底色由外向内绘制。`EpubBackground.rect` 给出排版时的 CSS 坐标，`background.draw(scope)` 会按当前画布密度对齐像素。半透明底色只需绘制一次。
 
 `background`、`border` 和 `outline` 回调分别处理盒子背景、边框和轮廓。返回 `true` 表示接管当前步骤，什么也不画即可隐藏它。返回 `false` 会继续默认绘制。背景步骤包含盒子自身的圆角、背景层和阴影，直接画矩形会一并替换这些效果。回调收到的是已考虑纸面出血的局部坐标，使用当前 `DrawScope` 即可。请勿保留画布引用。整纸底色与根背景不进入回调。
 

@@ -319,6 +319,43 @@ class PageDataTest {
     }
 
     @Test
+    fun 行内背景跨子样式按字体框逐行绘制且可独立接管() = withFixture(
+        firstBody = """<style>
+            p { margin:0; font:24px/60px monospace }
+            span { background:lime }
+            em { background:blue; font-size:16px; font-style:normal }
+            </style><p><span>O<b>OO</b>O</span></p>
+            <p><span style="padding:3px 0">OOOO<br/>OO</span></p>
+            <p><span>O<em>O</em>O</span></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(336, 384).data
+                val green = data.backgrounds.filter { it.color == Color.Green }.map { it.rect }
+                val blue = data.backgrounds.single { it.color == Color.Blue }.rect
+                assertEquals(4, green.size)
+                assertTrue(green.first().height < data.lines.first().rect.height)
+                assertEquals(data.lines.first().rect.width, green.first().width, .01f)
+                assertEquals(green.first().height + 6f, green[1].height, .001f)
+                assertEquals(green[1].height, green[2].height, .001f)
+                assertTrue(green[1].width > green[2].width)
+                assertEquals(blue, green.last().intersect(blue))
+                assertTrue(blue.height < green.last().height)
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val full = raster { paint.draw(this) }.toPixelMap()
+                val layers = raster {
+                    drawRect(Color.White)
+                    for (background in data.backgrounds) background.draw(this)
+                    for (index in data.textSlices.indices) paint.drawTextSlice(this, index)
+                }.toPixelMap()
+                assertEquals(Color.White, full[1, 1])
+                assertEquals(Color.Green, full[1, green.first().top.toInt()])
+                for (y in 0 until 260) for (x in 0 until 80) assertEquals(full[x, y], layers[x, y])
+            }
+        }
+    }
+
+    @Test
     fun 横排混合字号按各字体分配行距并保留段落基线() = withFixture(
         firstBody = """<style>
             p { margin:0; background:white; font:36px/64.5px monospace }

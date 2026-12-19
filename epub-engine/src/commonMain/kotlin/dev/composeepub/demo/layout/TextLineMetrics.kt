@@ -181,6 +181,30 @@ internal class TextLineMetrics(
         return natural(AnnotatedString("x", font)).inlineHeight(item.lineHeight)
     }
 
+    fun inlineBackgroundRuns(
+        styles: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int, ascent: Float,
+    ): List<InlineBackgroundRun> {
+        fun run(owner: InlineBackgroundStyle, from: Int, until: Int): InlineBackgroundRun {
+            val font = natural(AnnotatedString("x", owner.font))
+            return InlineBackgroundRun(owner.css, maxOf(start, from) - start, minOf(end, until) - start,
+                from >= start, until <= end, owner.offset, InlineBackgroundMetrics(ascent, font.ascent, font.descent))
+        }
+        if (styles.size == 1) {
+            val range = styles.first()
+            val owner = range.item.backgroundBoxStyle ?: return emptyList()
+            if (owner.outer == null) return listOf(run(owner, range.start, range.end))
+        } else if (styles.none { it.item.backgroundBoxStyle != null }) return emptyList()
+        val runs = linkedMapOf<InlineBackgroundStyle, InlineBackgroundRun>()
+        fun include(owner: InlineBackgroundStyle, from: Int, until: Int) {
+            owner.outer?.let { include(it, from, until) }
+            val previous = runs[owner]
+            runs[owner] = previous?.copy(until = minOf(end, until) - start, last = until <= end)
+                ?: run(owner, from, until)
+        }
+        for (range in styles) range.item.backgroundBoxStyle?.let { include(it, range.start, range.end) }
+        return runs.values.toList()
+    }
+
     /** 行和跨度仍是计划坐标；字体只测原显示片段，禁止把插入 ZWSP 的回退指标算入正文。 */
     private fun InlineExtents.mergeWrappers(wrapper: InlineWrapper?) {
         var current = wrapper

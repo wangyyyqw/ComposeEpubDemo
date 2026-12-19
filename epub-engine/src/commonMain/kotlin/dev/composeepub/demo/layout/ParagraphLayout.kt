@@ -72,6 +72,11 @@ internal class ParagraphLayout(
     private var lineMeasurer: TextMeasurer? = null
     private val justification = CjkJustification(measurer, checkCancellation)
 
+    fun backgroundFont(css: CssStyle) = SpanStyle(
+        fontSize = usedFontSize(css).sp, fontFamily = family(css), fontWeight = FontWeight(css.fontWeight),
+        fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
+    )
+
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
         val usedSize = usedFontSize(css)
         val paint = ReaderPaintStyle(
@@ -1297,7 +1302,7 @@ private class LineSources(
             paragraphEnd = paragraphEnd,
             flowStart = paragraph.layoutMap?.sourceAt(paragraphStart) ?: paragraphStart,
             flowEnd = paragraph.layoutMap?.sourceAt(paragraphEnd) ?: paragraphEnd,
-            inlineBackgrounds = inlineBackgroundRuns(sourceStyles, paragraphStart, paragraphEnd),
+            inlineBackgrounds = metrics.inlineBackgroundRuns(sourceStyles, paragraphStart, paragraphEnd, box.ascent),
             offsetX = offsetX, indent = indent, isParagraphLast = last)
     }
 

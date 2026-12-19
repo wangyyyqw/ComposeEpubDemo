@@ -92,7 +92,7 @@ internal class TableCellContentBuilder(
         val isCell = cell.style.display == CssDisplay.TableCell
         cellBackground = cell.style.backgroundColor.takeIf { isCell }
         val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
-        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style))
+        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style, layout))
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
@@ -159,7 +159,7 @@ internal class TableCellContentBuilder(
         when (node) {
             is StyledText -> inline(paragraphStyle).addText(
                 node.text, span(scope?.textStyle ?: spanStyle, background), spanStyle, node.sourcePath,
-                authoredRunStyle = scope?.authored,
+                scope = scope,
             )
             is StyledElement -> visitElement(node, paragraphStyle, background, inlineDepth, box)
         }
@@ -184,7 +184,7 @@ internal class TableCellContentBuilder(
             }
         val previousScope = scope
         val current = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
-            InlineScope(node, previousScope, paragraphStyle) else null
+            InlineScope(node, previousScope, paragraphStyle, layout) else null
         scope = current
         when {
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
@@ -440,7 +440,7 @@ private class TableInlineBoxContentBuilder(
             is StyledText -> content.addText(
                 node.text, span(scope?.textStyle ?: owner.style, background), owner.style,
                 node.sourcePath.takeIf { owner.style.visibility == CssVisibility.Visible },
-                authoredRunStyle = scope?.authored,
+                scope = scope,
             )
             is StyledElement -> visitElement(node, background, inlineDepth)
         }
@@ -452,7 +452,7 @@ private class TableInlineBoxContentBuilder(
         if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
         val previousDecorations = textDecorationLines
         val previousScope = scope
-        val current = InlineScope(node, previousScope, root.style)
+        val current = InlineScope(node, previousScope, root.style, paragraphs)
         scope = current
         val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
         if (inlineBox) content.openInlineMark()
