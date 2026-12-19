@@ -98,6 +98,28 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 在整页绘制中替换装饰
+
+需要保留作者的叠放顺序、祖先变换、裁剪和透明度时，从已有配色对象创建一个带回调的绘制对象。可在宿主每次翻页动画时复用它。下面只替换纯红色底的盒子，边框和其他背景仍由引擎绘制。
+
+```kotlin
+import androidx.compose.ui.graphics.Color
+import dev.composeepub.engine.EpubPagePaint
+
+fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
+    paint.withDecorations(
+        background = { box ->
+            val replace = box.color == Color.Red && !box.hasImage && !box.hasGradient
+            if (replace) drawRect(Color(0xFF854432), box.rect.topLeft, box.rect.size)
+            replace
+        },
+    )
+```
+
+`background`、`border` 和 `outline` 回调分别处理盒子背景、边框和轮廓。返回 `true` 表示接管当前步骤，什么也不画即可隐藏它。返回 `false` 会继续默认绘制。背景步骤包含盒子自身的圆角、背景层和阴影，直接画矩形会一并替换这些效果。回调收到的是已考虑纸面出血的局部坐标，使用当前 `DrawScope` 即可。请勿保留画布引用。整纸底色与根背景不进入回调。
+
+每次调用 `withDecorations` 都会替换整组回调，原绘制对象、排版、命中和阅读进度保持不变。图集仅绘制当前帧。
+
 ### 单独绘制一个盒子的装饰
 
 宿主自绘正文时，可以从 `data.backgrounds` 和 `data.borders` 选择需要的装饰。以下示例假设宿主已选好同一盒子的背景和边框，并已把画布变换到正文局部 CSS 像素坐标。两个列表的下标没有对应关系。

@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -12,6 +13,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 
+internal class ReaderDecorationOverrides(
+    val background: (DrawScope.(ReaderBackground) -> Boolean)?,
+    val border: (DrawScope.(ReaderBorder) -> Boolean)?,
+    val outline: (DrawScope.(ReaderBackground) -> Boolean)?,
+)
+
 /** 仅当前纸面和翻页相邻纸面持有，不改原页、命中用 TLR 或章节缓存。 */
 class ReaderPagePaint internal constructor(
     val palette: ReaderPaintPalette,
@@ -19,8 +26,12 @@ class ReaderPagePaint internal constructor(
     internal val underlines: Map<TextLayoutResult, List<ReaderUnderline>> = emptyMap(),
     internal val paperBounds: Rect? = null,
     internal val bleedBounds: Rect? = null,
+    internal val decorations: ReaderDecorationOverrides? = null,
 ) {
-    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds)
+    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds, decorations)
+
+    internal fun withDecorations(overrides: ReaderDecorationOverrides) =
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides)
 
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }

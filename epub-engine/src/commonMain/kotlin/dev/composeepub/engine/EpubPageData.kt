@@ -10,6 +10,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.layout.ReaderBackground
 import dev.composeepub.demo.layout.ReaderBorder
+import dev.composeepub.demo.layout.ReaderDecorationOverrides
 import dev.composeepub.demo.layout.ReaderImage
 import dev.composeepub.demo.layout.ReaderInlineBox
 import dev.composeepub.demo.layout.ReaderPagePaint
@@ -71,6 +72,25 @@ class EpubPagePaint internal constructor(
     private val paint: ReaderPagePaint,
 ) {
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = paint.layoutFor(original)
+
+    /**
+     * 复用本页排版与配色，返回使用这组装饰回调的新绘制对象。原对象不变。
+     * 回调处于作者的叠放顺序、祖先裁剪与变换中，参数使用当前绘制范围（含出血）。
+     * 返回 true 表示已接管此项，false 继续默认绘制。未提供的回调沿用引擎绘制。
+     * 仅在回调期间使用当前画布，勿保存引用。整纸底色和根背景由引擎单独处理。
+     */
+    fun withDecorations(
+        background: (DrawScope.(EpubBackground) -> Boolean)? = null,
+        border: (DrawScope.(EpubBorder) -> Boolean)? = null,
+        outline: (DrawScope.(EpubBackground) -> Boolean)? = null,
+    ): EpubPagePaint {
+        val overrides = ReaderDecorationOverrides(
+            background?.let { draw -> { draw(EpubBackground(it)) } },
+            border?.let { draw -> { draw(EpubBorder(it)) } },
+            outline?.let { draw -> { draw(EpubBackground(it)) } },
+        )
+        return EpubPagePaint(page, palette, paint.withDecorations(overrides))
+    }
 
     /** 沿用阅读组件整纸绘制。inset 使用画布物理像素，高亮使用正文局部 CSS 像素。 */
     fun draw(scope: DrawScope, inset: Offset = Offset.Zero, highlights: List<Rect> = emptyList()) =

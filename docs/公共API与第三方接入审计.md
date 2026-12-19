@@ -27,8 +27,9 @@
 | 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–59、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
 | 位置和修订 | `readWithLocation`、`EpubResumeRequest`、`relocateEpubPositions`，EpubLocation.kt:7–48、EpubRevision.kt:11–51 | CFI 按书持久化。宿主更新内容版本，同版本页码提示才可用于恢复。修订迁移需要原书和新版，`Pending` 保留旧记录，`Approximate` 仅适用于进度。 |
 | 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:61–81、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
-| 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:30–174、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。整页绘制保留分组、裁剪和叠放顺序。 |
-| 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L138)的 `EpubBackground.draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
+| 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:30–194、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。整页绘制保留分组、裁剪和叠放顺序。 |
+| 整页替换装饰 | [`EpubPagePaint.withDecorations`](API使用指南.md#在整页绘制中替换装饰) | 原排版、配色与命中可复用。回调在已有的组变换、裁剪和叠放顺序中执行。返回 `true` 接管当前步骤，返回 `false` 继续默认绘制。整纸和根背景独立处理。 |
+| 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L158)的 `EpubBackground.draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
 | 图集 | `data.galleries`、`withGalleryFrame`，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图，宿主管理手势与帧下标。 |
 | 媒体 | `mediaAt`、`readResource`，[媒体类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
 | 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:110–172、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。 |
@@ -182,3 +183,9 @@
 ### 重复背景的定位方向
 
 [CSS 背景重复规则](https://www.w3.org/TR/css-backgrounds-3/#background-repeat)要求先确定尺寸与位置，再沿重复轴铺满绘制区。Chrome 159 中，24 × 24 的非对称瓦片偏移 (6, 10) 时，覆盖左上角的瓦片从 (−18, −14) 开始。旧阅读器参考值 (−6, −10) 会反转偏移。改用浏览器相位后，位图、渐变和浮点网格专项从 7 项失败变为 22 项全部通过，覆盖整纸、普通块、正负偏移、单轴重复和多密度采样。28 章外部样书的重复网格预期也按 CSS 更新，尚未取得原书复验。
+
+### 整页绘制中的装饰回调
+
+- 公开签名仅新增 `EpubPagePaint.withDecorations` 及 JVM 默认参数入口。新对象沿用原有文字测量和配色结果。未设置回调的步骤直接使用默认绘制。回调替换整个步骤，包括该步骤自身的圆角、背景层和阴影。宿主应按需选择保留哪些步骤。
+- [独立宿主像素验证](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)覆盖平移、纸面边距、父级裁剪及半透明合成。宿主替换红底，保留蓝框并跳过轮廓，验证回调顺序、裁剪区外像素与原绘制对象互不影响。Android API 34 与 iOS 27 模拟器另验证整页替换渐变、跳过边框和轮廓、保留其他盒子的底色。未验证真机及全部滤镜组合。
+- 仓外包 SHA-256 为 `4c3f478241fc7748b3835b5c64117a1aa5902570ac2edd9fb9fe1141079acae7`。便携桌面测试通过 2,402 项，4 项跳过。独立引擎与组件宿主分别通过 57、65 项。首次组件验证暴露旧测试仅按页号选择回位切片，在相邻章预加载后出现重号，已按正式组件的章节与页号组合修订测试。两套示例通过四目标编译，AAR 扫描 1,215 和 118 个类，未命中已知不兼容集合调用。

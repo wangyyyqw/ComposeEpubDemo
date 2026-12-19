@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.engine.EpubBorderStyle
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubMarkerKind
+import dev.composeepub.engine.EpubPagePaint
 import dev.composeepub.engine.EpubPalette
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.EpubWritingMode
@@ -168,6 +169,60 @@ class PageDataTest {
             }
         }
     }
+
+    @Test
+    fun 宿主替换装饰时保留父级变换裁剪透明度和默认顺序() = withFixture(
+        firstBody = """<div style="width:100px;opacity:.5;transform:translate(40px,10px);clip-path:inset(0 20px 0 0)">
+            <div style="width:92px;height:52px;background:red;border:4px solid blue;
+                outline:4px solid black;outline-offset:-12px"></div></div>""",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val data = book.layout(320, 360).data
+                    val rect = data.backgrounds.single { it.color == Color.Red }.rect
+                    val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val calls = mutableListOf<String>()
+                    val custom = replaceRedAndHideOutline(paint, calls)
+                    val inset = Offset(8f, 12f)
+                    val pixels = raster { custom.draw(this, inset) }.toPixelMap()
+                    assertEquals(listOf("底", "框", "轮廓"), calls)
+                    val x = (rect.left + inset.x + 40).toInt()
+                    val y = (rect.center.y + inset.y + 10).toInt()
+                    assertEquals(Color.White, pixels[x - 20, y])
+                    assertEquals(Color.White, pixels[x + 90, y])
+                    assertEquals(1f, pixels[x + 2, y].blue)
+                    assertEquals(.5f, pixels[x + 2, y].green, .01f)
+                    assertEquals(1f, pixels[x + 10, y].green)
+                    assertEquals(.5f, pixels[x + 10, y].red, .01f)
+                    val original = raster { paint.draw(this, inset) }.toPixelMap()
+                    assertEquals(1f, original[x + 40, y].red)
+                    assertEquals(.5f, original[x + 10, y].green, .01f)
+                    assertEquals(3, calls.size)
+                }
+            }
+        }
+    }
+
+    private fun replaceRedAndHideOutline(paint: EpubPagePaint, calls: MutableList<String>) =
+        paint.withDecorations(
+            background = { box ->
+                val replace = box.color == Color.Red
+                if (replace) {
+                    calls.add("底")
+                    drawRect(Color.Green, box.rect.topLeft, box.rect.size)
+                }
+                replace
+            },
+            border = {
+                calls.add("框")
+                false
+            },
+            outline = {
+                calls.add("轮廓")
+                true
+            },
+        )
 
     @Test
     fun 同一宿主旋转后按宽度区间和视口比例重算正文行框() = withFixture(

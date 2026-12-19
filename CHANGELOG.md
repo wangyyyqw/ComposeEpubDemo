@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 新增 `EpubPagePaint.withDecorations`，在整页绘制时按需替换背景、边框或轮廓，保留作者的分组和变换。重复背景沿用 CSS 指定的定位方向。
+
 - 宿主可用 `EpubBackground.draw`、`EpubBorder.draw` 和 `EpubBackground.drawOutline` 独立绘制盒子装饰。修复背景平铺及负偏移渐变在定位区外被过早裁剪的问题。
 
 - 阅读方式精简为左右覆盖和连续滚动。旧设置保留原阅读布局，其他分页效果统一迁移至左右覆盖。墨水屏模式保留高对比配色。

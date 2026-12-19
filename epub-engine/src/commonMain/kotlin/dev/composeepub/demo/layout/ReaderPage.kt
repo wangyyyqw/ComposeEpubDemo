@@ -682,22 +682,27 @@ private fun DrawScope.drawReaderGroupContent(
     }
 }
 
+private fun ReaderBackground.onPaper(paper: Rect?): ReaderBackground =
+    if (paper == null || !bleed.any) this else copy(rect = rect.expandedTo(paper, bleed))
+
 private fun DrawScope.drawReaderStep(
     page: ReaderPage, step: ReaderPaintStep, paint: ReaderPagePaint?, inkBlend: BlendMode, transformedGroups: Set<Int>,
 ) {
     val paper = paint?.bleedBounds
     when (step) {
         is ReaderPaintStep.Background -> {
-            val item = step.item
-            drawReaderBackground(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+            val item = step.item.onPaper(paper)
+            if (paint?.decorations?.background?.invoke(this, item) != true) drawReaderBackground(item)
         }
         is ReaderPaintStep.Outline -> {
-            val item = step.item
-            drawBoxOutline(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)))
+            val item = step.item.onPaper(paper)
+            if (paint?.decorations?.outline?.invoke(this, item) != true) drawBoxOutline(item)
         }
         is ReaderPaintStep.Border -> {
-            val item = step.item
-            drawReaderBorder(if (paper == null || !item.bleed.any) item else item.copy(rect = item.rect.expandedTo(paper, item.bleed)), inkBlend)
+            val border = step.item
+            val item = if (paper == null || !border.bleed.any) border else
+                border.copy(rect = border.rect.expandedTo(paper, border.bleed))
+            if (paint?.decorations?.border?.invoke(this, item) != true) drawReaderBorder(item, inkBlend)
         }
         is ReaderPaintStep.Text -> drawReaderTextSlice(
             step.slice, page, paint, inkBlend,
