@@ -129,7 +129,7 @@ private class ReadingMedia(private val viewport: CssViewport?, private val check
         val length = viewport?.resolve(value, checkCancellation) ?: value
         val measure = cssMeasure(length) ?: return null
         if (measure.unit == CssUnit.Percent) return null
-        if (measure.calculation != null && measure.calculation.lengthPower() != 1) return null
+        if (measure.calculation?.hasPercent == true) return null
         return measure.length(16f, 16f).value
     }
 
@@ -158,27 +158,6 @@ private class ReadingMedia(private val viewport: CssViewport?, private val check
             ">=" -> left >= right
             else -> left == right
         })
-    }
-}
-
-// 媒体宽高只接受长度。乘除叠加量纲，加减要求量纲一致，百分比没有参照物。
-private fun CssCalcExpression.lengthPower(): Int? {
-    return when (this) {
-        is CssCalcExpression.Number -> when (unit) {
-            "%" -> null
-            "" -> 0
-            else -> 1
-        }
-        is CssCalcExpression.Operation -> {
-            val a = left.lengthPower() ?: return null
-            val b = right.lengthPower() ?: return null
-            when (operator) {
-                '*' -> a + b
-                '/' -> a - b
-                else -> a.takeIf { a == b }
-            }
-        }
-        else -> null
     }
 }
 

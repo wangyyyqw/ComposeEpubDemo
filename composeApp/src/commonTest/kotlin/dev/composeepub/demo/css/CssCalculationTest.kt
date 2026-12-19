@@ -13,19 +13,44 @@ import kotlin.test.assertSame
 
 class CssCalculationTest {
     @Test
-    fun `运算优先级括号一元负与冻结数值乘除`() {
+    fun 长度计算支持符号指数嵌套和可约分的单位() {
         for ((raw, expected) in listOf(
-            "calc(2 + 3 * 4)" to 14f,
-            "calc((2 + 3) * 4)" to 20f,
-            "calc(-(-2px + 3px) * 4)" to -4f,
             "calc(12px / 2 / 3)" to 2f,
-            "calc(2px * 3px)" to 6f,
+            "calc(1px * 2px / 1px)" to 2f,
             "calc(1in + 6pt + 1pc)" to 120f,
             " \tCaLc(1IN + 6pT + 1Pc)\n" to 120f,
+            "calc(+1px)" to 1f, "calc(1e2px)" to 100f,
+            "calc(calc(2px + 3px))" to 5f, "calc((1px + 2px)*2)" to 6f,
+            "calc(-3px + 10px)" to 7f, "calc(100% - 2px)" to 298f,
         )) assertEquals(expected, cssMeasure(raw)!!.length(16f, 16f).resolve(300f), raw)
-        for (raw in listOf("calc(10px / 0)", "calc(1px +)", "calc(+1px)", "calc(1vh)", "calc(calc(1px))", "calc(1e2px)")) {
-            assertNull(cssMeasure(raw), raw)
+        for (raw in listOf("calc(10px / 0)", "calc(1px +)", "calc(1vh)")) assertNull(cssMeasure(raw), raw)
+    }
+
+    @Test
+    fun 无效量纲和缺少空格的加减不覆盖之前的宽度() {
+        for (value in listOf(
+            "2 + 3 * 4", "(2 + 3) * 4", "-(-2px + 3px) * 4", "2px * 3px", "10px + 5",
+            "10px / 2px", "100% -2px", "100%- 2px", "0", "40px + 0",
+        )) {
+            val style = styleChapter(chapter("p {width:70px;width:calc($value)}")).paragraph().style
+            assertEquals(CssLength(70f), style.width, value)
         }
+    }
+
+    @Test
+    fun 计算出的无单位行高按子元素字号继承而长度保持定值() {
+        fun heights(value: String): Pair<Float?, Float?> {
+            val root = styleChapter(chapter("body{font-size:20px;line-height:calc($value)}p{font-size:30px}"))
+            val body = root.children.single() as StyledElement
+            return body.style.lineHeight to root.paragraph().style.lineHeight
+        }
+        for (value in listOf("1 + .5", "3 / 2", "1.5px / 1px", "1em / 10px - .5")) {
+            assertEquals(30f to 45f, heights(value), value)
+        }
+        assertEquals(20f to 20f, heights("2em / 2"))
+        assertEquals(25f to 25f, heights("100% + 5px"))
+        assertEquals(0f to 0f, heights("-1"))
+        assertEquals(1.5f to 1.5f, heights("1.5 * 1px"))
     }
 
     @Test
@@ -74,7 +99,7 @@ class CssCalculationTest {
         assertEquals(0f, styled.padding.left.value)
         val invalid = styleChapter(chapter("p { --bad:calc(10px / 0); width:70px; width:var(--bad); }")).paragraph().style
         assertNull(invalid.width)
-        val dynamic = styleChapter(chapter("p { width:calc(10px / (100% - 50px)); }")).paragraph().style
+        val dynamic = styleChapter(chapter("p { width:calc(10px * 1px / (100% - 50px)); }")).paragraph().style
         assertEquals(50f, dynamic.resolveBoxWidth(50f))
     }
 

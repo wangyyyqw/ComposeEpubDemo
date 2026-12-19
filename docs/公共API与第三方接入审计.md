@@ -145,3 +145,17 @@
 引擎按正文视口应用 [CSS 媒体查询范围语法](https://www.w3.org/TR/mediaqueries-4/#mq-range-context)。宽高支持等值、单侧与双侧比较，比例支持分数和小数。媒体条件中的 `em`、`rem` 以 16 CSS 像素为基准。无单位非零宽高与未知特性取反后也不生效。条件分组最多嵌套 32 层。分页缓存键更新至 v31。
 
 [媒体查询回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/ReadingMediaParityTest.kt)覆盖读章保留、横竖屏与嵌套条件。在 Chrome 159 的 360 × 640、640 × 360、360 × 640 三次视口下，12 个中文字符的段落宽度依次为 90、300、90 像素，行数为 3、1、3。[独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)在同一会话内三次排版得到相同结果。隔离 Maven 快照验证仅引擎 53 项、启用组件 61 项通过。桌面回归通过 2,398 项，4 项缺样书跳过，两个库的公开签名检查通过。上述结果独立于前述 ZIP 和模拟器验收。
+
+### 计算长度、行高与字体回退
+
+按 [CSS 计算类型](https://www.w3.org/TR/css-values-4/#calc-type-checking)检查加减两侧的单位，乘除后按最终类型匹配属性。长度不接受纯数字计算结果。无单位行高保留倍率，到子元素重新按字号换算。支持嵌套 `calc()`、带符号数和科学计数法。除零仍沿用引擎的无效值处理，和浏览器对无穷大尺寸的钳制有差异。
+
+依据 [CSS 行盒高度](https://www.w3.org/TR/css-inline-3/#inline-height)，与段落字体样式相同、没有行内替换盒的文字采用首选字体的显式行高。同行回退字形继续参与内容边界和页边裁切。`normal`、不同字号的跨度及图片和行内盒仍走各自的测量路径。正文排版缓存键已更新至 v32，旧分页索引需重建。
+
+- Chrome 159 与 [独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)均测得两个段落为 70 × 30 和 60 × 45 CSS 像素。前者保留被无效乘法覆盖前的宽度，后者继承 1.5 倍行高并按 30 像素字号重算。
+- 用相同的思源宋体对照阿文、拉丁文、中文和表情。18 像素字号、1.6 倍行高时，Chrome 每行约 28.797 像素，引擎为 28.8 像素。按此修订 [回退字体](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FallbackLineHeightC19Test.kt)和[页边裁切](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageEdgeTrimC20Test.kt)的文字预期，保留原文、基线、裁边和图片精度断言。
+- 在 macOS 单独运行 C19、C20、C23 与 InlineImageMiddleAlignmentTest 共 27 项。与 `0713fa1` 的独立副本对照，两次均通过 14 项，失败 13 项，失败用例和异常消息相同。6 项缺少指定的 `footnote-formats.epub`，7 项旧图片和原子盒高度预期仍与 `a2af760` 引入的占位度量方式冲突。上述专项不计入便携桌面测试。
+
+本次仓外测试包 SHA-256 为 `364e2e9d72cdedd7466b2aa2ab961d25702dd97c455e9027728b0d0765c9f002`。公开签名检查通过，便携桌面测试通过 2,400 项，4 项缺少指定样书跳过。解压后两个独立宿主分别通过 54、62 项，两套示例四个目标编译通过。AAR 集合方法检查覆盖引擎 1,213 个类、组件 118 个类，未命中已知不兼容调用。未用此包复跑移动端模拟器。
+
+沿用上述两章、600 段、32 个变量的 JVM 基准，按 v31、v32、v32、v31 顺序启动四个独立进程。每次预热 6 次，测量 15 次取中位数。四次均为 72 页。v31 的全书顺序翻页为 594.17 和 582.28 毫秒，v32 为 548.23 和 553.81 毫秒。首屏从 22.67 和 21.55 毫秒变为 23.81 和 21.99 毫秒。这个样本的顺序翻页用时减少约 6%，首屏未改善。未测移动设备内存峰值。

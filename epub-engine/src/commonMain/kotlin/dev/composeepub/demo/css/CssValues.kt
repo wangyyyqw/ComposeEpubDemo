@@ -1011,6 +1011,8 @@ internal fun cssMeasure(raw: String, allowNumber: Boolean = false, fontSize: Boo
     val value = raw.trim().lowercase()
     if (value.startsWith("calc(")) {
         val expression = parseCssCalculation(value) ?: return null
+        val number = allowNumber && expression.lengthPower == 0 && !expression.hasPercent
+        if (!number && expression.lengthPower != 1) return null
         val sample = expression.evaluate(16f, 16f, 100f) ?: return null
         // 冻结验证只检查 calc 可求值，不按探测宽度拒绝负结果；各属性在使用期钳制。
         return CssMeasure(sample.coerceAtLeast(0f), CssUnit.Calc, expression)

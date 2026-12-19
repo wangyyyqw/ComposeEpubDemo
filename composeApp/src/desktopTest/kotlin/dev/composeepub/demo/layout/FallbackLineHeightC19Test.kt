@@ -19,7 +19,6 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipEntry
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,7 +29,7 @@ import okio.Path.Companion.toPath
 /** 源码构造真实EPUB，COMPOSE_EPUB_CAPTURE_FONTS指定固定仓外字体；保留macOS系统回退。 */
 class FallbackLineHeightC19Test {
     @Test
-    fun `真实EPUB阿文ASCII混排保留原生逐字体CSS上下沿和来源`() = withPages(
+    fun `真实EPUB阿文与拉丁混排使用显式行高并保留原文定位`() = withPages(
         "مرحبا بالعالم، هذا سطر للقراءة. Log 09 وصل القارب إلى الميناء ١٢٣.", "1.6",
     ) { book, pages, measurer ->
         assertEquals(2, pages.single().lines.size)
@@ -63,7 +62,7 @@ class FallbackLineHeightC19Test {
     }
 
     @Test
-    fun `完整阿文连字组合音标emoji代理对按公开整串度量合并strut`() {
+    fun `阿文连字组合音标表情与代理对不扩张显式行高`() {
         val texts = listOf("مرحبا بالعالم", "لا مَ", "中👩🏽‍🚀文", "a\u0301 𠮷 \uDBFF\uDFFF")
         for (text in texts) for (factor in listOf(.8f, 1.6f, 2.1f)) {
             withPages(text, factor.toString()) { _, pages, measurer ->
@@ -100,16 +99,19 @@ class FallbackLineHeightC19Test {
     }
 
     private fun assertPublicMetrics(line: ReaderLine, measurer: TextMeasurer, height: Float?) {
-        val native = measure(line, measurer, height == null, false)
         val strut = measure(line, measurer, height == null, true)
+        // 显式行高仅按首选字体分配行距，normal 才合并整串回退字体上下沿。
+        if (height != null) {
+            assertEquals(height, line.rect.height, .001f)
+            assertEquals(strut.firstBaseline - strut.getCursorRect(0).top, line.baseline - line.rect.top, .001f)
+            return
+        }
+        val native = measure(line, measurer, true, false)
         val bounds = native.getCursorRect(0)
         val base = strut.getCursorRect(0)
         val ascent = maxOf(native.firstBaseline - bounds.top, strut.firstBaseline - base.top)
         val descent = maxOf(bounds.bottom - native.firstBaseline, base.bottom - strut.firstBaseline)
-        val rounded = (ascent + descent).roundToInt().toFloat()
-        val expected = if (height == null) (ascent.roundToInt() + descent.roundToInt()).toFloat()
-            else if (abs(rounded - height) <= .6f) height else rounded
-        println("C19_PUBLIC|${line.firstOffset}..${line.endOffset}|$ascent|$descent|$expected|${line.rect.height}")
+        val expected = (ascent.roundToInt() + descent.roundToInt()).toFloat()
         assertEquals(expected, line.rect.height, .001f)
         assertEquals(ascent, line.baseline - line.rect.top, .001f)
     }

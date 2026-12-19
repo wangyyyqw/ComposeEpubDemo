@@ -25,11 +25,11 @@ class PageEdgeTrimC20Test {
     private val mixed = "مرحبا بالعالم، هذا سطر للقراءة. Log 09 وصل القارب إلى الميناء ١٢٣."
 
     @Test
-    fun `混排阿文页首及页尾与普通Flutter真实裁边相同`() = withBook(mixed) { book, layout ->
+    fun `混排阿文页首及页尾只裁去显式行高内的空白`() = withBook(mixed) { book, layout ->
         val page = layout(true, 812).single()
         assertEquals(listOf(0 to 50, 50 to 66), page.lines.map { it.firstOffset to it.endOffset })
-        // 固定权威普通宿主的完整模型：同样的真实字体供应及同一段文字，未扩大比较容差。
-        assertEquals(30.53302574157715f, page.lines.first().rect.height, .001f)
+        // 首行从 18 × 1.6 的行高扣除首选字体基线上方超出内容的空白。
+        assertEquals(18f * 1.6f - (22.185016632080078f - 20.718042373657227f), page.lines.first().rect.height, .001f)
         assertEquals(28.46697425842285f, page.lines.last().rect.height, .001f)
         assertEquals(20.718042373657227f, page.lines.first().baseline, .001f)
         assertEquals(22.185016632080078f, page.lines.last().baseline - page.lines.last().rect.top, .001f)
@@ -42,7 +42,7 @@ class PageEdgeTrimC20Test {
         val pages = layout(true, 64)
         assertEquals(listOf(2, 2, 2), pages.map { it.lines.size })
         for (page in pages) {
-            assertEquals(30.53302574157715f, page.lines.first().rect.height, .001f)
+            assertEquals(18f * 1.6f - (22.185016632080078f - 20.718042373657227f), page.lines.first().rect.height, .001f)
             assertEquals(28.46697425842285f, page.lines.last().rect.height, .001f)
             assertDrawingBaseline(page.lines)
         }
@@ -65,10 +65,10 @@ class PageEdgeTrimC20Test {
     }
 
     @Test
-    fun `非trim保留C19正式混排行高及小数普通正文`() {
+    fun `不裁边时混排与普通正文均使用显式小数行高`() {
         withBook(mixed) { book, layout ->
             val pages = layout(false, 812)
-            assertEquals(listOf(32f, 32f), pages.single().lines.map { it.rect.height })
+            assertEquals(List(2) { 18f * 1.6f }, pages.single().lines.map { it.rect.height })
             assertSource(book, pages, mixed)
             assertDrawingBaseline(pages.single().lines)
         }

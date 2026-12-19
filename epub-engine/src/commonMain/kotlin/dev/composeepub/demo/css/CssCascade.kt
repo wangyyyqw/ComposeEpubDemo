@@ -505,6 +505,9 @@ internal class CssStyleComputer(
         return when {
             measure == null -> if (declaration.inherits(LineHeight)) parent.lineHeight else null
             measure.unit == CssUnit.Number -> CssLineHeight(measure.amount, proportional = true)
+            measure.calculation != null -> measure.calculation.evaluate(fontSize, rootFont, fontSize)?.let {
+                CssLineHeight(it.coerceAtLeast(0f), proportional = measure.calculation.lengthPower == 0)
+            }
             else -> measure.length(fontSize, rootFont).resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
         }
     }

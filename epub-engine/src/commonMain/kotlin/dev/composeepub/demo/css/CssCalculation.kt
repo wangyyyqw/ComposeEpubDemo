@@ -20,9 +20,12 @@ class CssCalculation internal constructor(
 internal sealed interface CssCalcExpression {
     fun evaluate(font: Float, root: Float, percent: Float): Float?
     val hasPercent: Boolean
+    // 长度的指数。乘除叠加量纲，加减要求一致，最终由属性决定是否接受无单位结果。
+    val lengthPower: Int get() = 1
 
     data class Number(val amount: Float, val unit: String) : CssCalcExpression {
         override val hasPercent: Boolean get() = unit == "%"
+        override val lengthPower: Int get() = if (unit.isEmpty()) 0 else 1
         override fun evaluate(font: Float, root: Float, percent: Float): Float? = when (unit) {
             "em" -> amount * font
             "rem" -> amount * root
@@ -40,7 +43,12 @@ internal sealed interface CssCalcExpression {
     }
 
     data class Operation(val left: CssCalcExpression, val operator: Char, val right: CssCalcExpression) : CssCalcExpression {
-        override val hasPercent: Boolean get() = left.hasPercent || right.hasPercent
+        override val hasPercent: Boolean = left.hasPercent || right.hasPercent
+        override val lengthPower: Int = when (operator) {
+            '*' -> left.lengthPower + right.lengthPower
+            '/' -> left.lengthPower - right.lengthPower
+            else -> left.lengthPower
+        }
         override fun evaluate(font: Float, root: Float, percent: Float): Float? {
             val first = left.evaluate(font, root, percent) ?: return null
             val second = right.evaluate(font, root, percent) ?: return null
@@ -59,7 +67,7 @@ internal fun parseCssCalculation(source: String, checkCancellation: () -> Unit =
     return CssCalcParser(source.substring(5, source.lastIndex), checkCancellation).parse()
 }
 
-private val CALC_NUMBER = Regex("([0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(px|pt|pc|in|cm|mm|em|rem|ex|%)?")
+private val CALC_NUMBER = Regex("""([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)(px|pt|pc|in|cm|mm|em|rem|ex|%)?""")
 private val CONTEXT_LENGTH_NUMBER = Regex("-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:em|rem|ex)\\b", RegexOption.IGNORE_CASE)
 
 /** 背景的百分比在实际绘制框确定后求值；其余调用沿用零基准。 */
@@ -89,9 +97,14 @@ internal fun resolveCssLengthTokens(
                 identifier.equals("url", true) && cursor.next == '(' -> cursor.group('(', ')')
                 !preserveCalc && identifier.equals("calc", true) && cursor.next == '(' -> {
                     val inner = cursor.group('(', ')')
-                    val result = inner?.let { parseCssCalculation("calc(${it.lowercase()})", checkCancellation) }
-                        ?.evaluate(font, rootFont, 0f)
-                    append(result?.let { "${it}px" } ?: "invalid-calc")
+                    val expression = inner?.let { parseCssCalculation("calc(${it.lowercase()})", checkCancellation) }
+                    val result = expression?.evaluate(font, rootFont, 0f)
+                    when {
+                        result == null -> append("invalid-calc")
+                        expression.lengthPower == 1 -> append(result).append("px")
+                        expression.lengthPower == 0 -> append(result)
+                        else -> append("invalid-calc")
+                    }
                     continue
                 }
             }
@@ -112,8 +125,12 @@ private class CssCalcParser(private val source: String, private val checkCancell
         while (true) {
             space()
             val operator = source.getOrNull(position)?.takeIf { it == '+' || it == '-' } ?: return left
+            val next = source.getOrNull(position + 1) ?: return null
+            if (source[position - 1] !in CSS_SPACE || next !in CSS_SPACE) return null
             position++
-            left = CssCalcExpression.Operation(left, operator, term() ?: return null)
+            val right = term() ?: return null
+            if (left.lengthPower != right.lengthPower) return null
+            left = CssCalcExpression.Operation(left, operator, right)
         }
     }
 
@@ -129,18 +146,13 @@ private class CssCalcParser(private val source: String, private val checkCancell
 
     private fun factor(): CssCalcExpression? {
         space()
-        when (source.getOrNull(position)) {
-            '-' -> {
-                position++
-                return CssCalcExpression.Operation(CssCalcExpression.Number(0f, ""), '-', factor() ?: return null)
-            }
-            '(' -> {
-                position++
-                val result = expression() ?: return null
-                space()
-                if (source.getOrNull(position++) != ')') return null
-                return result
-            }
+        val nested = source.startsWith("calc(", position)
+        if (nested || source.getOrNull(position) == '(') {
+            position += if (nested) 5 else 1
+            val result = expression() ?: return null
+            space()
+            if (source.getOrNull(position++) != ')') return null
+            return result
         }
         val number = CALC_NUMBER.matchAt(source, position) ?: return null
         position = number.range.last + 1

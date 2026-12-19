@@ -526,16 +526,19 @@ private fun InlineStyle.sameLayoutStyle(other: InlineStyle?, vertical: Boolean):
     isAuthoredRun == other.isAuthoredRun && backgroundBoxStyle === other.backgroundBoxStyle &&
     sameSpacingLayoutStyle(spacingCss, other.spacingCss, vertical)
 
+internal fun CssStyle.sameLineFont(other: CssStyle): Boolean = this === other ||
+    fontSize == other.fontSize &&
+    lineHeight == other.lineHeight && fontFamilies == other.fontFamilies &&
+    fontWeight == other.fontWeight && italic == other.italic &&
+    fontVariantCaps == other.fontVariantCaps && fontVariantLigatures == other.fontVariantLigatures &&
+    fontKerning == other.fontKerning && fontFeatureSettings == other.fontFeatureSettings &&
+    fontStretch == other.fontStretch && fontSizeAdjust == other.fontSizeAdjust
+
 private fun sameSpacingLayoutStyle(first: CssStyle?, second: CssStyle?, vertical: Boolean): Boolean = when {
     first == null || second == null -> first == second
     else -> first.firstLine === second.firstLine && first.textSpacingTrim == second.textSpacingTrim && first.direction == second.direction &&
         first.writingMode == second.writingMode && first.verticalAlign == second.verticalAlign &&
-        first.verticalAlignOffset == second.verticalAlignOffset && first.fontSize == second.fontSize &&
-        first.lineHeight == second.lineHeight && first.fontFamilies == second.fontFamilies &&
-        first.fontWeight == second.fontWeight && first.italic == second.italic &&
-        first.fontVariantCaps == second.fontVariantCaps && first.fontVariantLigatures == second.fontVariantLigatures &&
-        first.fontKerning == second.fontKerning && first.fontFeatureSettings == second.fontFeatureSettings &&
-        first.fontStretch == second.fontStretch && first.fontSizeAdjust == second.fontSizeAdjust &&
+        first.verticalAlignOffset == second.verticalAlignOffset && first.sameLineFont(second) &&
         first.textOrientation == second.textOrientation && first.textCombineUpright == second.textCombineUpright &&
         (vertical || first.textDecorationStyle == second.textDecorationStyle &&
             first.backgroundPosition.area.decorationThickness == second.backgroundPosition.area.decorationThickness) &&

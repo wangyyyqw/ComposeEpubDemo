@@ -96,6 +96,8 @@ internal class TextLineMetrics(
     ): LineBox {
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
+        val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
+        val useStrut = !hasInlineBox && css.lineHeight != null
         var used = strut
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
@@ -109,9 +111,14 @@ internal class TextLineMetrics(
             if (fragment.isEmpty()) continue
             val raw = natural(fragment)
             val offset = run.item.baselineOffset
-            val box = leading(fragment, run.item.lineHeight, raw)
+            // 显式行高按首选字体分配行距，正文回退字形只参与内容边界和裁边。
+            val box = if (useStrut && run.item.spacingCss?.sameLineFont(css) == true) {
+                strut
+            } else {
+                leading(fragment, run.item.lineHeight, raw)
+            }
             content = content.merge(raw.shifted(offset))
-            used = used.merge(box)
+            if (box !== strut) used = used.merge(box)
             if (offset != 0f) {
                 val moved = box.shifted(offset)
                 shifted = shifted?.merge(moved) ?: moved
@@ -119,7 +126,6 @@ internal class TextLineMetrics(
             canTrim = canTrim && run.item.trimTextEdges
         }
         // 固定引擎先以段落字体的 U+FFFC 合成文字行，再放入外部盒。
-        val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
         val baseHeight = if (hasInlineBox) {
             maxOf(used.height(css.lineHeight), leading(inlineText(start, end), css.lineHeight).height(css.lineHeight))
         } else used.height(css.lineHeight)

@@ -164,6 +164,24 @@ class PageDataTest {
     }
 
     @Test
+    fun 计算行高按字号继承到绘制行框并保留有效宽度() = withFixture(
+        firstBody = """<style>
+            body { font-size:20px; line-height:calc(1 + .5) }
+            p { width:70px; width:calc(2px * 3px); margin:0; background:red; }
+            p.large { font-size:30px; width:calc(calc(1e2px + 20px) / 2); }
+            </style><p>山</p><p class="large">海</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(360, 640)
+                val boxes = page.data.backgrounds.filter { it.color == Color.Red }.map { it.rect.size }
+                assertEquals(listOf(Size(70f, 30f), Size(60f, 45f)), boxes)
+                assertEquals(listOf("山", "海"), page.data.lines.map { it.text })
+            }
+        }
+    }
+
+    @Test
     fun 比例块的绘制边界与子图自动尺寸使用同一套排版结果() = withFixture(
         cover = ByteArrayOutputStream().use { bytes ->
             ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)
