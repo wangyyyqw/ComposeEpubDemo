@@ -88,12 +88,10 @@ class BackgroundImagePaintTest {
     }
 
     @Test
-    fun `repeat 非对称瓦片的正负超周期及零偏移相位对齐冻结基线`() {
-        // 期望据 Spectacular@9da4dc26870cc849df83b3e770aa829e7a96ba65：
-        // packages/reader_core/lib/paint/background_tiles.dart:238-261。
-        // 24×24 瓦片正偏移 (6,10) 从 (-6,-10) 起铺，负偏移从 (-18,-14) 起铺。
-        val positive = listOf(Color.Green, Color.Yellow, Color.Red, Color.Blue, Color.Blue)
-        val negative = listOf(Color.Yellow, Color.Green, Color.Blue, Color.Red, Color.Red)
+    fun `repeat 非对称瓦片的正负超周期及零偏移相位遵循浏览器定位`() {
+        // Chrome 以 (6,10) 锚定 24×24 瓦片，向左上补齐到 (-18,-14)。
+        val positive = listOf(Color.Yellow, Color.Green, Color.Blue, Color.Red, Color.Red)
+        val negative = listOf(Color.Green, Color.Yellow, Color.Red, Color.Blue, Color.Blue)
         val zero = listOf(Color.Red, Color.Blue, Color.Green, Color.Yellow, Color.Yellow)
         val samples = listOf(0 to 0, 12 to 0, 0 to 16, 12 to 16, 228 to 64)
         val bitmap = asymmetricImage()
@@ -113,7 +111,7 @@ class BackgroundImagePaintTest {
             val image = paint(page)
             for ((index, point) in samples.withIndex()) {
                 assertEquals(expected[index].toArgb(), image.getRGB(point.first, point.second),
-                    "定位 $position 的像素 $point 应符合冻结相位")
+                    "定位 $position 的像素 $point 应符合浏览器相位")
             }
         }
     }
@@ -126,11 +124,11 @@ class BackgroundImagePaintTest {
         ).single()
         val image = paint(page)
         assertEquals(Color.White.toArgb(), image.getRGB(0, 33))
-        assertEquals(Color.Red.toArgb(), image.getRGB(0, 38))
-        assertEquals(Color.Blue.toArgb(), image.getRGB(12, 38))
-        assertEquals(Color.Green.toArgb(), image.getRGB(0, 48))
-        assertEquals(Color.Yellow.toArgb(), image.getRGB(12, 48))
-        assertEquals(Color.Red.toArgb(), image.getRGB(239, 38))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(0, 38))
+        assertEquals(Color.Red.toArgb(), image.getRGB(12, 38))
+        assertEquals(Color.Yellow.toArgb(), image.getRGB(0, 48))
+        assertEquals(Color.Green.toArgb(), image.getRGB(12, 48))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(239, 38))
         assertEquals(Color.White.toArgb(), image.getRGB(0, 58))
     }
 
@@ -144,6 +142,7 @@ class BackgroundImagePaintTest {
         assertEquals(Color.White.toArgb(), image.getRGB(33, 0))
         assertEquals(Color.Green.toArgb(), image.getRGB(38, 0))
         assertEquals(Color.Yellow.toArgb(), image.getRGB(48, 0))
+        assertEquals(Color.Red.toArgb(), image.getRGB(38, 10))
         assertEquals(Color.Red.toArgb(), image.getRGB(38, 16))
         assertEquals(Color.Blue.toArgb(), image.getRGB(48, 16))
         assertEquals(Color.Green.toArgb(), image.getRGB(38, 79))

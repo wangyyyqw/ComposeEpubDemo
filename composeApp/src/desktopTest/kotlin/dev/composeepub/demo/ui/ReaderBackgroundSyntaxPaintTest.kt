@@ -60,7 +60,7 @@ class ReaderBackgroundSyntaxPaintTest {
     fun `真实ZIP反序中心位置与四方向旧写法经正式整纸入口保持冻结几何`() = verifyPaper(positionGroups)
 
     @Test
-    fun `真实ZIP四种双轴重复与别名及斜线两侧简写保持冻结相位和覆盖`() = verifyPaper(repeatGroups)
+    fun `真实ZIP四种双轴重复与别名及斜线两侧简写保持浏览器相位和覆盖`() = verifyPaper(repeatGroups)
 
     @Test
     fun `真实ZIP语法等价组在正式滚动切片保留背景载荷来源及同后端像素`() = withInput { book, _ ->
@@ -103,9 +103,9 @@ class ReaderBackgroundSyntaxPaintTest {
         Group("bottom", 9..11, Grid(Offset(51f, 80f), IntSize(1, 1)), CssBackgroundRepeat.NoRepeat, percent(50f, 100f)),
     )
     private val repeatGroups = listOf(
-        Group("repeat", 12..15, Grid(Offset(-7f, -3f), IntSize(8, 10)), CssBackgroundRepeat.Repeat, pixels(7f, 3f)),
-        Group("repeat-x", 16..19, Grid(Offset(-7f, 3f), IntSize(8, 1)), CssBackgroundRepeat.RepeatX, pixels(7f, 3f)),
-        Group("repeat-y", 20..23, Grid(Offset(7f, -3f), IntSize(1, 10)), CssBackgroundRepeat.RepeatY, pixels(7f, 3f)),
+        Group("repeat", 12..15, Grid(Offset(-11f, -7f), IntSize(8, 10)), CssBackgroundRepeat.Repeat, pixels(7f, 3f)),
+        Group("repeat-x", 16..19, Grid(Offset(-11f, 3f), IntSize(8, 1)), CssBackgroundRepeat.RepeatX, pixels(7f, 3f)),
+        Group("repeat-y", 20..23, Grid(Offset(7f, -7f), IntSize(1, 10)), CssBackgroundRepeat.RepeatY, pixels(7f, 3f)),
         Group("no-repeat", 24..27, Grid(Offset(7f, 3f), IntSize(1, 1)), CssBackgroundRepeat.NoRepeat, pixels(7f, 3f)),
     )
 
@@ -165,7 +165,7 @@ class ReaderBackgroundSyntaxPaintTest {
         }
     }
 
-    /** 同后端独立参考：固定冻结纸面几何+公开Skia float API；不读取产品size/position/repeat解析结果。 */
+    /** 同后端独立参考：固定纸面几何+公开Skia float API；不读取产品size/position/repeat解析结果。 */
     private fun reference(picture: ByteArray, grid: Grid, density: Int): BufferedImage =
         Surface.makeRasterN32Premul(paper.width * density, paper.height * density).use { surface ->
             val canvas = surface.canvas

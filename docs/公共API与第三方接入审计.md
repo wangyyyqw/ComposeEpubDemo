@@ -178,3 +178,7 @@
 - 依据 [CSS 背景平铺规则](https://www.w3.org/TR/css-backgrounds-3/#background-repeat)，定位区决定起点和尺寸，绘制区决定裁剪范围。[背景像素回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/AuthorBackgroundLayersTest.kt)以 60 × 60 像素内容、10 像素内边距、负偏移渐变和重复位图验证，四个采样点与 Chrome 一致。背景专项通过 76 项，另 3 项因缺少指定的 28 章样书无法执行。便携桌面测试另计，通过 2,402 项、跳过 4 项。
 - 仓外候选包 SHA-256 为 `73fa959b60a5e1b36a57b43bb5da3835a0e6561f9eb29ed943404bcdc6d11d9e`。公开签名检查通过。[独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)两种依赖方式分别通过 56、64 项。两个示例均通过四目标编译。阅读组件示例首次编译遇到 Gradle 守护进程元空间耗尽，使用新进程和原配置离线重跑通过。AAR 检查覆盖引擎 1,215 个类、组件 118 个类，未命中已知不兼容集合调用。
 - Android API 34 和 iOS 27 模拟器在独立画布上依次绘制绿色渐变、红色边框和蓝色轮廓，验证三处颜色及未选盒子的透明度。沿用上一轮脚注、图集、音频限额和阅读恢复验证。未验证真机或全部祖先变换组合。
+
+### 重复背景的定位方向
+
+[CSS 背景重复规则](https://www.w3.org/TR/css-backgrounds-3/#background-repeat)要求先确定尺寸与位置，再沿重复轴铺满绘制区。Chrome 159 中，24 × 24 的非对称瓦片偏移 (6, 10) 时，覆盖左上角的瓦片从 (−18, −14) 开始。旧阅读器参考值 (−6, −10) 会反转偏移。改用浏览器相位后，位图、渐变和浮点网格专项从 7 项失败变为 22 项全部通过，覆盖整纸、普通块、正负偏移、单轴重复和多密度采样。28 章外部样书的重复网格预期也按 CSS 更新，尚未取得原书复验。

@@ -57,40 +57,38 @@ class ReaderFloatBackgroundTileTest {
     @Test
     fun `真实ZIP浮点单块背景保留冻结纸坐标并按物理float矩形绘制`() = verify(
         TileCase("float-no-repeat", "background-repeat:no-repeat;background-position:6.5px 9.25px;background-size:17.25px 11.5px",
-            FrozenGrid(Rect(6.5f, 9.25f, 23.75f, 20.75f), Size(17.25f, 11.5f), IntSize(1, 1))),
+            ReferenceGrid(Rect(6.5f, 9.25f, 23.75f, 20.75f), Size(17.25f, 11.5f), IntSize(1, 1))),
     )
 
     @Test
-    fun `真实ZIP浮点重复背景保留冻结首末块及1725块的纸面消费`() {
+    fun `真实ZIP浮点重复背景按定位锚点补齐首末块`() {
         val case = TileCase("float-repeat", "background-repeat:repeat;background-position:6.5px 9.25px;background-size:17.25px 11.5px",
-            FrozenGrid(Rect(-6.5f, -9.25f, 10.75f, 2.25f), Size(17.25f, 11.5f), IntSize(23, 75)))
+            ReferenceGrid(Rect(-10.75f, -2.25f, 6.5f, 9.25f), Size(17.25f, 11.5f), IntSize(24, 74)))
         verify(case)
         // 额外二维异色和透明角只控制KMP的Y相位及合成，不是新增Flutter像素oracle。
         verify(case.copy(name = "float-repeat-two-dimensional"), patternPng(twoDimensional = true))
     }
 
     @Test
-    fun `真实ZIP两种整数背景保持原整数矩形参考且三种密度没有滤波回退`() {
+    fun `真实ZIP两种整数背景使用整数矩形参考且三种密度没有滤波回退`() {
         val cases = listOf(
             TileCase("integer-no-repeat", "background-repeat:no-repeat;background-position:7px 9px;background-size:18px 12px",
-                FrozenGrid(Rect(7f, 9f, 25f, 21f), Size(18f, 12f), IntSize(1, 1)),
+                ReferenceGrid(Rect(7f, 9f, 25f, 21f), Size(18f, 12f), IntSize(1, 1)),
                 IntegerGrid(IntOffset(7, 9), IntSize(18, 12), IntSize(1, 1))),
             TileCase("integer-repeat", "background-repeat:repeat;background-position:7px 9px;background-size:18px 12px",
-                FrozenGrid(Rect(-7f, -9f, 11f, 3f), Size(18f, 12f), IntSize(23, 72)),
-                IntegerGrid(IntOffset(-7, -9), IntSize(18, 12), IntSize(23, 72))),
+                ReferenceGrid(Rect(-11f, -3f, 7f, 9f), Size(18f, 12f), IntSize(23, 71)),
+                IntegerGrid(IntOffset(-11, -3), IntSize(18, 12), IntSize(23, 71))),
         )
         cases.forEach { verify(it) }
     }
 
-    // 冻结9da4dc26870cc849df83b3e770aa829e7a96ba65的backgroundTileRects实际输出小表；
-    // geometry.json SHA256=9f1848508bd6ddf73d62827c397f4bfeec92426458f0b605b2a8518f345bf5a0。
-    // 重复末块分别为(373,841.75,390.25,853.25)和(389,843,407,855)，不在测试内重写解析及相位算法。
-    private data class FrozenGrid(val first: Rect, val step: Size, val count: IntSize)
+    // 首块由定位锚点向左上退一格，末块覆盖 390 × 844 纸面。参考图按固定网格独立绘制。
+    private data class ReferenceGrid(val first: Rect, val step: Size, val count: IntSize)
     private data class IntegerGrid(val first: IntOffset, val tile: IntSize, val count: IntSize)
     private data class TileCase(
         val name: String,
         val declarations: String,
-        val grid: FrozenGrid,
+        val grid: ReferenceGrid,
         val integer: IntegerGrid? = null,
     )
 
@@ -121,8 +119,8 @@ class ReaderFloatBackgroundTileTest {
         drawPaperPage(page, 0f, Offset(7f * density, 13f * density), prepareReaderPagePaint(page, capturePalette))
     }
 
-    /** 物理画布没有DPR矩阵；只把冻结表的四边各乘一次DPR，使用Skia公开float dstRect。 */
-    private fun physicalReference(picture: ByteArray, grid: FrozenGrid, density: Int): BufferedImage {
+    /** 物理画布没有DPR矩阵；只把参考表的四边各乘一次DPR，使用Skia公开float dstRect。 */
+    private fun physicalReference(picture: ByteArray, grid: ReferenceGrid, density: Int): BufferedImage {
         val physical = physicalSize(density)
         return Surface.makeRasterN32Premul(physical.width, physical.height).use { surface ->
             val canvas = surface.canvas

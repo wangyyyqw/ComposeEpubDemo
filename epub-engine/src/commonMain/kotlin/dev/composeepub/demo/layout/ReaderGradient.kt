@@ -262,11 +262,8 @@ private fun TileRegion.tiles(tile: Float, mode: CssBackgroundRepeatMode, offset:
     if (!fit.isFinite()) return TileAxis(start, tile, Float.POSITIVE_INFINITY)
     val spaced = mode == CssBackgroundRepeatMode.Space
     val step = if (spaced) (length - tile) / (floor(fit) - 1) else tile
-    val anchor = when (mode) {
-        CssBackgroundRepeatMode.Repeat -> start - positiveModulo(offset, tile)
-        CssBackgroundRepeatMode.Round -> start + positiveModulo(offset, tile)
-        else -> start
-    }
+    // repeat 和 round 共用指定位置，向两侧补齐。space 在能放下两块时贴齐两端。
+    val anchor = if (spaced) start else start + positiveModulo(offset, tile)
     var first = anchor + floor((clipStart - anchor) / step) * step
     if (first + tile <= clipStart) first += step
     if (!first.isFinite() || first >= clipEnd) return null

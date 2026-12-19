@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
-/** 单层背景参照冻结PagePainter几何；纯色内点验证既有shader，默认属性另与旧整纸入口全图比较。 */
+/** 单层背景按 CSS 定位和重复；纯色内点验证既有shader，默认属性另与旧整纸入口全图比较。 */
 class GradientBackgroundLayerTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val paperSize = IntSize(390, 844)
@@ -231,12 +231,12 @@ class GradientBackgroundLayerTest {
         "linear-gradient(90deg, red 0px, red 20px, blue 20px, blue 100%)",
     )
 
-    // 坐标先按冻结background_tiles独立推导，再核r1正式几何/PNG；保留Flutter原raw通道差，不反填理想纯色。
+    // 以 Chrome 对照每个重复轴的起点，采样点避开渐变交界。
     private val bodySamples = listOf(
         listOf(Sample(2, 2, red), Sample(200, 100, blue), Sample(388, 842, blue)),
         listOf(Sample(2, 2, white), Sample(10, 15, red), Sample(32, 15, blue), Sample(40, 15, white), Sample(10, 32, white)),
-        listOf(Sample(2, 2, red), Sample(10, 2, blue), Sample(24, 842, red)),
-        listOf(Sample(2, 15, red), Sample(10, 15, blue), Sample(24, 15, red), Sample(2, 2, white), Sample(2, 32, white)),
+        listOf(Sample(2, 2, blue), Sample(10, 2, red), Sample(24, 842, blue)),
+        listOf(Sample(2, 15, blue), Sample(10, 15, red), Sample(24, 15, blue), Sample(2, 2, white), Sample(2, 32, white)),
         listOf(Sample(10, 2, red), Sample(32, 2, blue), Sample(10, 842, red), Sample(2, 15, white), Sample(40, 15, white)),
         listOf(Sample(240, 2, red), Sample(350, 842, blue), Sample(232, 100, white)),
         listOf(Sample(10, 500, red), Sample(250, 500, blue), Sample(10, 400, white), Sample(10, 700, white)),
@@ -244,9 +244,9 @@ class GradientBackgroundLayerTest {
     )
     private val blockSamples = listOf(
         listOf(Sample(9, 12, red), Sample(22, 12, blue), Sample(2, 12, white), Sample(9, 2, white), Sample(9, 32, white)),
-        listOf(Sample(2, 12, red), Sample(9, 12, blue), Sample(17, 12, red), Sample(2, 2, white), Sample(2, 32, white)),
+        listOf(Sample(2, 12, blue), Sample(9, 12, red), Sample(17, 12, blue), Sample(2, 2, white), Sample(2, 32, white)),
         listOf(Sample(9, 2, red), Sample(22, 52, blue), Sample(9, 32, red), Sample(2, 12, white)),
-        listOf(Sample(2, 2, red), Sample(9, 32, blue), Sample(17, 52, red)),
+        listOf(Sample(2, 2, blue), Sample(9, 32, red), Sample(17, 52, blue)),
         listOf(Sample(62, 4, red), Sample(90, 54, blue), Sample(2, 12, white)),
     )
 
