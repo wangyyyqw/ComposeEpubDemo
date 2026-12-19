@@ -28,6 +28,24 @@ import kotlin.test.assertTrue
 /** T1只使用a94ce67已有API，先在旧生产真实运行，不能用新API编译失败充当红测。 */
 class ReaderImageOwnershipSessionTest {
     @Test
+    fun `重排后旧纸面归还时停留在原页也能恢复预排`() = withOwnershipSession(
+        budget = ChapterCacheBudget(180_000),
+    ) { f ->
+        f.reader.setViewport(IntSize(200, 250), f.measurer)
+        val page = awaitDisplayBoxChapter(f.reader).first()
+        val lease = assertNotNull(f.reader.retainPresentedPages(listOf(page)))
+        try {
+            f.reader.setViewport(IntSize(198, 250), f.measurer)
+            awaitDisplayBoxChapter(f.reader)
+            assertTrue(1 in f.reader.cacheUsage.skippedChapters)
+        } finally { lease.close() }
+        val origin = f.reader.currentPage
+        withTimeout(5_000) { while (f.reader.pageAt(PageTarget(1, 0)) == null) delay(1) }
+        assertSame(origin, f.reader.currentPage)
+        assertFalse(f.reader.memoryUsage.overBudget)
+    }
+
+    @Test
     fun `旧纸面释放后在抵达章末前恢复被跳过的同向预排`() {
         val entries = ownershipBookEntries().toMutableMap().apply {
             this["OPS/c0.xhtml"] = "<html><body><p>甲</p><p style='break-before:page'>乙</p><p style='break-before:page'>丙</p></body></html>".encodeToByteArray()

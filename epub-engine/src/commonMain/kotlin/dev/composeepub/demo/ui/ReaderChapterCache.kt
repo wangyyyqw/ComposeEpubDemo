@@ -47,6 +47,8 @@ internal class ReaderChapterCache(
     private val paragraphCache: ParagraphLayoutCache,
     private val imageResources: ReaderImageResources?,
 ) {
+    // 翻页提交与重绘可能相隔一帧。按窗口身份归属两张交接纸面，重排和外部导航另开窗口。
+    var turnWindow = Any()
     private var states by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
 
     val chapters: Map<Int, ChapterPages> get() = states
@@ -80,9 +82,17 @@ internal class ReaderChapterCache(
     val cacheUsage: ChapterCacheUsage
         get() = budget.usage(readyEstimates(), states.filterValues { it is ChapterPages.BudgetSkipped }.keys)
 
-    /** 优先为仍在呈现的纸面和仍有所有者的编码资源留出预算。 */
-    private val chapterLimit: Long get() = (budget.maxBytes - (imageResources?.presentedLayerBytes ?: 0L) -
-        (imageResources?.encodedImageBytes ?: 0L) - (imageResources?.inlineEncodedImageBytes ?: 0L)).coerceAtLeast(0L)
+    /** 翻页窗口独立计量，最多使用章节额度的一半（默认 32 MiB）。超出部分和旧纸面仍占用章节额度。 */
+    private fun separateLayers(layers: Collection<ReaderImageOwnership.PresentedLayer>): Long =
+        layers.asSequence().filter { it.turnWindow === turnWindow }.take(2).sumOf { it.bytes }
+            .coerceAtMost(budget.maxBytes / 2)
+
+    private val chapterLimit: Long get() {
+        val images = imageResources ?: return budget.maxBytes
+        val layers = images.presentedLayers
+        val shared = layers.sumOf { it.bytes } - separateLayers(layers)
+        return (budget.maxBytes - shared - images.encodedImageBytes - images.inlineEncodedImageBytes).coerceAtLeast(0L)
+    }
 
     fun admitPrefetch(index: Int): Boolean {
         val limit = chapterLimit
@@ -113,7 +123,7 @@ internal class ReaderChapterCache(
         return SessionMemoryUsage(
             chaptersBytes, parsed, prepared, paragraphsBytes, encoded, inline, images?.estimatedBitmapBytes ?: 0L, layers,
             chaptersBytes + parsed + prepared + paragraphsBytes + encoded + inline + layers,
-            budget.maxBytes,
+            budget.maxBytes + separateLayers(imageResources?.presentedLayers.orEmpty()),
         )
     }
 

@@ -33,7 +33,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -340,6 +342,32 @@ class ReaderSessionTest {
             awaitPage(reader, PageTarget(2, null))
             assertNotNull(reader.pageAt(PageTarget(0, 0)))
             assertEquals(0, firstNeighbor.get())
+        }
+    }
+
+    @Test
+    fun `取消无动画跨章请求后释放目标保护且原页仍可继续翻页`() {
+        val started = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        withSession(listOf("<p>甲</p>", "<img src='marker1.png'/><p>乙</p>"),
+            cacheBudget = ChapterCacheBudget(0), decodeImage = {
+                started.complete(Unit)
+                check(gate.await(5, TimeUnit.SECONDS))
+                null
+            }) { reader, _, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            val origin = awaitPage(reader)
+            try {
+                coroutineScope {
+                    val turn = launch { reader.turnPage(true) }
+                    withTimeout(5_000) { started.await() }
+                    turn.cancelAndJoin()
+                }
+                assertSame(origin, reader.currentPage)
+                assertTrue(1 in reader.cacheUsage.skippedChapters)
+            } finally { gate.countDown() }
+            assertTrue(reader.turnPage(true))
+            assertEquals(1, reader.currentChapterIndex)
         }
     }
 

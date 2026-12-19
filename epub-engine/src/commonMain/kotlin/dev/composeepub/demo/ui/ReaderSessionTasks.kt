@@ -69,15 +69,12 @@ internal class ReaderSessionTasks {
         currentChapter: Int,
         explicitChapter: Int?,
         navigationChapter: Int?,
-        readingDirection: Int,
-        noReadyPages: Boolean,
+        prefetchPriority: Int,
     ): Int {
-        val preferred = currentChapter + (explicitChapter?.compareTo(currentChapter) ?: readingDirection)
         return when {
             index == navigationChapter || index == explicitChapter -> 3
             index == currentChapter -> 2
-            index == preferred && noReadyPages -> 1
-            else -> 0
+            else -> prefetchPriority
         }
     }
 

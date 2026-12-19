@@ -95,6 +95,8 @@ import kotlin.time.TimeSource
 
 data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
+private const val TurnReservePages = 4
+
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
     val layoutContract: ChapterLayoutContract, val paper: Rect?, val dark: Boolean = false,
@@ -204,6 +206,7 @@ class ReaderSession internal constructor(
         get() = positions.positionReady
         set(value) { positions.positionReady = value }
     private var explicitChapter: Int? = null
+    private var idleRetry: Job? = null
     private var readingDirection: Int
         get() = positions.readingDirection
         set(value) { positions.readingDirection = value }
@@ -770,6 +773,11 @@ class ReaderSession internal constructor(
         if (positionReady || anchorInitialized) pendingPageHint = null
         layoutMode = mode
         advanceNavigation()
+        if (explicitChapter != null) {
+            explicitChapter = null
+            applyBudget()
+            preloadNeighbors()
+        }
         scrollRestore = null
         confirmedScroll = null
         scrollRestorePending = true
@@ -898,7 +906,8 @@ class ReaderSession internal constructor(
     /** 由正式Canvas的remember持有；新的保护先取得，旧值遗忘或组合废弃时归还。 */
     fun retainPresentedPages(pages: List<ReaderPage>): ReaderImageOwnership.Lease? =
         if (pages.isEmpty()) null else imageResources?.imageLease(ReaderImageOwnerKind.Presenting)?.also {
-            it.retain(pages, pagination?.devicePixelRatio ?: 1f)
+            val window = if (readingLayoutMode == ReadingLayoutMode.Paged) chapterCache.turnWindow else null
+            it.retain(pages, pagination?.devicePixelRatio ?: 1f, window)
         }
 
     // 自建界面不一定有 Compose 帧时钟。分页交付或导航失效时直接唤醒调用者。
@@ -906,7 +915,11 @@ class ReaderSession internal constructor(
     internal val pagePublications: Flow<Int> get() = events.publications
     private val textMeasurer by lazy { TextMeasurer(this.fontResolver, Density(1f), LayoutDirection.Ltr) }
 
-    private fun advanceNavigation() = events.advanceNavigation()
+    private fun advanceNavigation() {
+        resetIdleRetry()
+        chapterCache.turnWindow = Any()
+        events.advanceNavigation()
+    }
 
     /** 按正文区域的 CSS 像素尺寸排版并等待当前页。重排时保留原文锚点。 */
     suspend fun layout(
@@ -953,11 +966,17 @@ class ReaderSession internal constructor(
         if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
         val target = adjacent(direction) ?: return false
         prepareTarget(target)
-        publications.first { version != navigationVersion || pageAt(target) != null || failed(target) }
-        if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
-        check(!failed(target)) { "目标章节读取失败" }
-        commit(target)
-        return true
+        try {
+            publications.first { version != navigationVersion || pageAt(target) != null || failed(target) }
+            if (version != navigationVersion || !stillOnOrigin()) throw CancellationException("翻页起点已改变")
+            check(!failed(target)) { "目标章节读取失败" }
+            commit(target)
+            return true
+        } finally {
+            if (isActive && version == navigationVersion && explicitChapter == target.chapterIndex && stillOnOrigin()) {
+                prepareTarget(PageTarget(originChapter, originPage))
+            }
+        }
     }
 
     /** 已扣边距的实测正文沿用冻结来源的80/120下限；非正尺寸仍暂停分页。 */
@@ -1125,6 +1144,7 @@ class ReaderSession internal constructor(
 
     fun failed(target: PageTarget): Boolean = chapters[target.chapterIndex].hasFailed() && pageAt(target) == null
 
+    /** 传入已提交的当前页可撤销跨章保护，恢复普通预排和预算淘汰。 */
     fun prepareTarget(target: PageTarget) {
         if (navigation != null) return
         if (target.chapterIndex !in (chapterIndex - 1)..(chapterIndex + 1)) return
@@ -1149,13 +1169,12 @@ class ReaderSession internal constructor(
         if (requested == null) preloadNeighbors()
     }
 
-    /** 显式目标仍在等待时，让相反方向未完成的预排在下一个取消点释放 worker。 */
+    /** 未交付的反向任务可取消。已有稳定页的排版通过调度器让出执行权，保留已做的工作。 */
     private fun yieldPrefetchTo(target: Int) {
         if (readingLayoutMode != ReadingLayoutMode.Paged) return
         for (index in nearbyChapterIndices()) {
             if (index == chapterIndex || index == target) continue
-            val state = chapters[index]
-            if (state == ChapterPages.Loading || state is ChapterPages.Ready && !state.complete && !state.failed) {
+            if (chapters[index] == ChapterPages.Loading) {
                 tasks.cancelChapter(index)
                 chapterCache.removeChapter(index)
                 scrollLayouts.remove(index)
@@ -1183,8 +1202,10 @@ class ReaderSession internal constructor(
         anchorInitialized = true
         positionReady = true
         updateProgress(ready)
-        if (changedChapter) retainNearbyChapters(retrySkipped = true)
-        else if (direction != 0 && ready.complete) prioritizeEdge(ready.lastPageIndex, direction)
+        if (changedChapter) {
+            resetIdleRetry()
+            retainNearbyChapters(retrySkipped = true)
+        } else if (direction != 0 && ready.complete) prioritizeEdge(ready.lastPageIndex, direction)
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) anchorCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
@@ -1194,14 +1215,15 @@ class ReaderSession internal constructor(
     /** 只抢占尚未完成的反向预排。向前要首页，向后要整章排完的末页。 */
     private fun prioritizeEdge(last: Int, direction: Int) {
         if (readingLayoutMode != ReadingLayoutMode.Paged || explicitChapter != null) return
-        if ((if (direction > 0) last - pageIndex else pageIndex) > 1) return
+        val remaining = if (direction > 0) last - pageIndex else pageIndex
+        if (remaining >= TurnReservePages) return
         val next = chapterIndex + direction
         if (next !in book.chapters.indices) return
         val state = chapters[next]
         if (state is ChapterPages.Ready && (direction > 0 || state.complete || state.failed)) return
         if (state == ChapterPages.Failed) return
         if (state is ChapterPages.BudgetSkipped && !chapterCache.retryIfBudgetRecovered(next)) return
-        yieldPrefetchTo(next)
+        if (remaining <= 1) yieldPrefetchTo(next)
         prepareChapter(next)
     }
 
@@ -1253,7 +1275,10 @@ class ReaderSession internal constructor(
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
         if (index !in book.chapters.indices || index in chapters) return
-        if (index !in fixedChapters() && !chapterCache.admitPrefetch(index)) return
+        if (index !in fixedChapters() && !chapterCache.admitPrefetch(index)) {
+            retryAfterIdle()
+            return
+        }
         chapterCache.putChapter(index, ChapterPages.Loading)
         val job = scope.launch {
             var lease: BookFonts.ChapterLease? = null
@@ -1531,6 +1556,26 @@ class ReaderSession internal constructor(
 
     private fun fixedChapters(): Set<Int> = setOfNotNull(chapterIndex, explicitChapter, navigation?.chapterIndex)
 
+    private fun resetIdleRetry() {
+        idleRetry?.cancel()
+        idleRetry = null
+    }
+
+    /** 旧纸面可能在下一帧才归还。每次入章或重排只检查一次，防止被拒的任务释放资源后循环重试。 */
+    private fun retryAfterIdle() {
+        if (idleRetry != null || readingLayoutMode != ReadingLayoutMode.Paged ||
+            cacheBudget.maxBytes == 0L || navigation != null || imageResources?.presentedLayers.isNullOrEmpty()) return
+        idleRetry = scope.launch {
+            delay(100)
+            if (explicitChapter != null || currentPage == null) return@launch
+            val preferred = chapterIndex + readingDirection
+            val other = chapterIndex - readingDirection
+            val retryPreferred = chapterCache.retryIfBudgetRecovered(preferred)
+            val retryOther = chapterCache.retryIfBudgetRecovered(other)
+            if (retryPreferred || retryOther) preloadNeighbors()
+        }
+    }
+
     private fun finishNavigation(index: Int, result: ChapterPages) {
         val request = navigation?.takeIf { it.chapterIndex == index } ?: return
         if (result !is ChapterPages.Ready || result.failed) {
@@ -1618,6 +1663,7 @@ class ReaderSession internal constructor(
             tasks.cancelPrefix(index)
         }
         chapterCache.skipChapters(rejected)
+        retryAfterIdle()
         scrollLayouts.keys.filter { chapters[it] !is ChapterPages.Ready }.forEach(scrollLayouts::remove)
     }
 
@@ -1694,10 +1740,21 @@ class ReaderSession internal constructor(
         }
     }
 
-    private fun renderPriority(index: Int): Int = tasks.renderPriority(
-        index, chapterIndex, explicitChapter, navigation?.chapterIndex, readingDirection,
-        (chapters[index] as? ChapterPages.Ready)?.pages.isNullOrEmpty() ?: true,
-    )
+    private fun renderPriority(index: Int): Int {
+        val current = chapters[chapterIndex] as? ChapterPages.Ready
+        val paged = readingLayoutMode == ReadingLayoutMode.Paged && positionReady
+        val preferred = index == chapterIndex + readingDirection
+        val first = preferred && chapters[index] == ChapterPages.Loading
+        // 本章已有可读余量时，让邻章首页在稳定页边界与本章轮转，避免排完整个长章才开始。
+        val buffered = paged && current != null && current.lastPageIndex - pageIndex >= TurnReservePages
+        val needLast = paged && preferred && readingDirection < 0 && pageIndex < TurnReservePages
+        return tasks.renderPriority(index, chapterIndex, explicitChapter, navigation?.chapterIndex,
+            when {
+                first && buffered -> 2
+                first || needLast -> 1
+                else -> 0
+            })
+    }
 
     private fun isUrgentTarget(index: Int) = tasks.isUrgentTarget(index, navigation?.chapterIndex, explicitChapter)
 

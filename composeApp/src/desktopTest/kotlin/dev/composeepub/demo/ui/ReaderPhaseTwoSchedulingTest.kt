@@ -34,6 +34,25 @@ import kotlin.test.assertTrue
 
 class ReaderPhaseTwoSchedulingTest {
     @Test
+    fun `本章已有余页时下一章首页可在本章末段前交付`() {
+        val gate = FontGate()
+        val body = (1..240).joinToString("") { "<p style='break-after:page'>当前长章第${it}页</p>" } +
+            "<p style='font-family:Gate;font-style:italic'>本章末段</p>"
+        val entries = schedulingEntries(listOf(body, "<p>下一章首页</p>"), baseCss() + gateFontCss())
+        withSchedulingReader(entries, gatedFonts(gate)) { reader, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                withTimeout(5_000) { gate.started.await() }
+                awaitScheduling { reader.pageAt(PageTarget(1, 0)) != null }
+                assertNull(reader.pageAt(PageTarget(0, null)))
+                assertEquals(1, reader.currentChapterPageNumber)
+                assertEquals(0, reader.currentChapterIndex)
+            } finally { gate.release.countDown() }
+            awaitScheduling { reader.pageAt(PageTarget(0, null)) != null }
+        }
+    }
+
+    @Test
     fun `两侧长章轮流取得排版权并完成末页`() {
         val long = (1..200).joinToString("") { "<p style='break-after:page'>第${it}页</p>" }
         withSchedulingReader(progressBookEntries(listOf(long, "<p>中间</p>", long), baseCss()),
