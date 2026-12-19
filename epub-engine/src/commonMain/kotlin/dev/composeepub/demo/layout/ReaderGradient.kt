@@ -394,7 +394,13 @@ private fun gradientDirection(degrees: Float): Offset = when (val angle = positi
 }
 
 private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
-    val direction = gradientDirection(gradient.angleDegrees)
+    val direction = if (gradient.toCorner) {
+        // 渐变线垂直于相邻两角的连线，两个分量分别由高度和宽度决定。
+        val x = if (gradient.angleDegrees < 180f) rect.height else -rect.height
+        val y = if (gradient.angleDegrees in 90f..270f) rect.width else -rect.width
+        val vector = Offset(x, y)
+        vector / vector.getDistance()
+    } else gradientDirection(gradient.angleDegrees)
     val length = abs(direction.x) * rect.width + abs(direction.y) * rect.height
     val resolved = gradient.resolveStops(length) ?: return null
     val origin = rect.center - direction * (length / 2f)

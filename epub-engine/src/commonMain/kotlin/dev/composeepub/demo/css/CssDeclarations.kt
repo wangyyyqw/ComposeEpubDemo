@@ -1014,9 +1014,7 @@ private fun parseGradient(value: String): CssGradient? {
     val first = parseGradientStops(parts.first())
     val prelude = if (first == null) parts.first() else ""
     val stops = gradientStops(parts, first) ?: return null
-    if (kind == "linear") {
-        return CssLinearGradient(parseGradientAngle(prelude) ?: return null, stops, repeating)
-    }
+    if (kind == "linear") return linearGradient(prelude, stops, repeating)
     if ("gradient(" in prelude.lowercase()) return null
     val (shape, centerX, centerY) = parseRadialPrelude(prelude)
     return CssRadialGradient(shape, centerX, centerY, stops, repeating)
@@ -1064,28 +1062,33 @@ private fun gradientStop(color: UInt, token: String): CssGradientStop? {
     return CssGradientStop(color, positionPx = px)
 }
 
-private fun parseGradientAngle(prelude: String): Float? {
-    if (prelude.isEmpty()) return 180f
+private fun linearGradient(prelude: String, stops: List<CssGradientStop>, repeating: Boolean): CssLinearGradient? {
+    if (prelude.isEmpty()) return CssLinearGradient(180f, stops, repeating)
     val text = prelude.lowercase()
-    if (!text.startsWith("to")) return cssAngleDegrees(text)?.takeIf { it == 0f || text.last().isLetter() }
+    if (!text.startsWith("to")) {
+        val angle = cssAngleDegrees(text)?.takeIf { it == 0f || text.last().isLetter() } ?: return null
+        return CssLinearGradient(angle, stops, repeating)
+    }
     val words = text.cssWords()
     if (words.size !in 2..3 || words.first() != "to") return null
-    val right = "right" in words
-    val left = "left" in words
-    val top = "top" in words
-    val bottom = "bottom" in words
-    return when {
-        top && right -> 45f
-        top && left -> 315f
-        bottom && right -> 135f
-        bottom && left -> 225f
-        words.size != 2 -> null
-        right -> 90f
-        left -> 270f
-        top -> 0f
-        bottom -> 180f
-        else -> null
-    }
+    val angle = if (words.size == 2) edgeAngle(words[1]) else cornerAngle(words)
+    return CssLinearGradient(angle ?: return null, stops, repeating, toCorner = words.size == 3)
+}
+
+private fun edgeAngle(edge: String): Float? = when (edge) {
+    "right" -> 90f
+    "left" -> 270f
+    "top" -> 0f
+    "bottom" -> 180f
+    else -> null
+}
+
+private fun cornerAngle(words: List<String>): Float? = when {
+    "top" in words && "right" in words -> 45f
+    "top" in words && "left" in words -> 315f
+    "bottom" in words && "right" in words -> 135f
+    "bottom" in words && "left" in words -> 225f
+    else -> null
 }
 
 private fun parseRadialPrelude(prelude: String): Triple<CssRadialShape, CssLength, CssLength> {

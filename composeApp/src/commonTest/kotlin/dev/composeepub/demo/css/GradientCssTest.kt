@@ -12,6 +12,21 @@ import kotlin.test.assertTrue
 
 class GradientCssTest {
     @Test
+    fun 对角方向与固定角度在样式比较和复制时保持区别() {
+        fun gradient(direction: String) = assertNotNull(styled(
+            ".box{background-image:linear-gradient($direction,red,blue)}",
+        ).find("div").style.backgroundGradient as? CssLinearGradient)
+        val corner = gradient("TO TOP RIGHT")
+        val angle = gradient("45deg")
+        assertEquals(45f, corner.angleDegrees)
+        assertEquals(corner, gradient("to right top"))
+        assertEquals(2, setOf(corner, angle).size)
+        assertEquals(corner, corner.copy())
+        assertEquals(gradient("135deg"), corner.copy(angleDegrees = 135f))
+        assertEquals(angle, CssLinearGradient(45f, angle.stops))
+    }
+
+    @Test
     fun 渐变识别颜色函数边界且无效色标不覆盖已有声明() {
         val css = ".box {background-image: linear-gradient(rgb(1,2,3)40%,yellow);"
         for (bad in listOf("red,wrong,blue", "10% red,blue", "red 0 20% 80%,blue", "red 10% blue,teal", "red,blue 20 30")) {

@@ -183,6 +183,21 @@ class GradientPaintTest {
         assertNotNull(page.backgrounds.single().gradient)
     }
 
+    @Test
+    fun 对角关键字按实际宽高定位且保留固定角度() {
+        fun paintAt(direction: String) = paint(pages(
+            ".box{height:80px;background-image:linear-gradient($direction,red,blue)}",
+        ).single())
+        for ((direction, blue) in listOf(
+            "to top right" to .25f, "to bottom right" to .625f,
+            "to left bottom" to .75f, "to left top" to .375f,
+            "45deg" to .3125f, "135deg" to .5f,
+        )) {
+            val image = paintAt(direction)
+            assertEquals(blue, Color(image.getRGB(89, 69)).blue, .012f, direction)
+        }
+    }
+
     private fun pages(css: String): List<ReaderPage> {
         val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("渐变块正文"))))
         return paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false)

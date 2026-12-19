@@ -576,6 +576,17 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 多看与标准对角渐变字按标题范围而非固定角度分色() {
+        val gradient = "linear-gradient(to bottom right,red 0% 50%,blue 50% 100%)"
+        for (fill in listOf("duokan-text-fill:$gradient", "background:$gradient;background-clip:text;color:transparent")) {
+            val page = pages(chapter("p{$fill}", paragraph(EpubText("M".repeat(15))))).single()
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertTrue(pixels(image.getSubimage(60, 0, 40, 32), Color.Blue) > 5, fill)
+            assertTrue(pixels(image.getSubimage(140, 0, 40, 32), Color.Red) > 5, fill)
+        }
+    }
+
+    @Test
     fun 跨页盒没有重复投影而负偏移轮廓覆盖盒内背景() {
         val text = "AB CD ".repeat(18).trimEnd()
         val pages = pages(chapter("p { margin-left:20px; width:110px; box-shadow:8px 0 red }",

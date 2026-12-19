@@ -1422,12 +1422,38 @@ sealed interface CssGradient {
     val repeating: Boolean
 }
 
-/** CSS 角度：0deg 向上、90deg 向右、顺时针；未声明方向时为 180deg。 */
-data class CssLinearGradient(
-    val angleDegrees: Float = 180f,
+/** CSS 角度从正上方顺时针起算。对角关键字的角度表示正方形中的方向，绘制时按实际宽高修正。 */
+class CssLinearGradient internal constructor(
+    val angleDegrees: Float,
     override val stops: List<CssGradientStop>,
-    override val repeating: Boolean = false,
-) : CssGradient
+    override val repeating: Boolean,
+    internal val toCorner: Boolean,
+) : CssGradient {
+    // 保留历史构造、解构与复制签名。仅更换色标或重复方式时仍沿用关键字方向。
+    constructor(angleDegrees: Float = 180f, stops: List<CssGradientStop>, repeating: Boolean = false) :
+        this(angleDegrees, stops, repeating, false)
+
+    operator fun component1(): Float = angleDegrees
+    operator fun component2(): List<CssGradientStop> = stops
+    operator fun component3(): Boolean = repeating
+
+    fun copy(
+        angleDegrees: Float = this.angleDegrees,
+        stops: List<CssGradientStop> = this.stops,
+        repeating: Boolean = this.repeating,
+    ): CssLinearGradient = CssLinearGradient(angleDegrees, stops, repeating, toCorner && angleDegrees == this.angleDegrees)
+
+    override fun equals(other: Any?): Boolean = this === other || other is CssLinearGradient &&
+        angleDegrees.compareTo(other.angleDegrees) == 0 && toCorner == other.toCorner &&
+        repeating == other.repeating && stops == other.stops
+
+    override fun hashCode(): Int {
+        val hash = (31 * angleDegrees.hashCode() + stops.hashCode()) * 31 + repeating.hashCode()
+        return if (toCorner) hash.inv() else hash
+    }
+
+    override fun toString(): String = "CssLinearGradient(angleDegrees=$angleDegrees, stops=$stops, repeating=$repeating)"
+}
 
 enum class CssRadialShape { Circle, Ellipse }
 

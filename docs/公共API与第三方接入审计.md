@@ -68,6 +68,12 @@
 - [历史排版类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L200)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
 - [桌面字体实现](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/ui/DesktopBookFonts.kt#L1)使用 Compose 内部字体接口并抑制可见性检查。升级 Kotlin 或 Compose 时要复验桌面打包、中文回退和等宽字体测量。
 
+### 历史线性渐变类型的兼容边界
+
+为区分 `to top right` 和 `45deg`，[CssLinearGradient](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1426) 沿用同包 `CssBackgroundPosition` 的做法，改为显式实现复制、解构和比较。旧三参数构造器仍表示固定角度。解析对角关键字时，`angleDegrees` 仍为正方形中的角度，实际方向在绘制时按宽高计算。两者的相等性和哈希会区分关键字与固定角度。复制时若角度值不变则保留方向语义，改为其他角度后按固定角度绘制。
+
+六份 Kotlin 公开签名未变。使用 `4e02a6f` 隔离包预编译的桌面程序在新旧引擎中均可构造、复制、解构和比较渐变对象。反射仍有差异，`KClass.isData` 变为 `false`，主构造器转为内部四参数形式。依赖数据类反射、主构造器或自动序列化的宿主需单独迁移。建议保存作者 CSS，使用引擎提供的背景或整页绘制接口。
+
 ### 从旧包升级
 
 实查本地 `compose-epub-0.1.0.zip`，SHA-256 为 `662c8d48edc6fcb9bbe87d99dc3cff7bdc471681262d9b6b9a4e68db0dd340e3`，与同名校验文件一致。包内有 10 份 POM、10 份模块元数据、2 份 AAR、4 份 KLIB，以及桌面、公共产物、源码、许可和两套示例。该结果仅对应这个归档。
