@@ -18,8 +18,8 @@ import okio.Path
 import okio.SYSTEM
 import kotlin.random.Random
 
-// 文件头是请求摘要、完整布局摘要和页数。行内只保留章节与 DOM 的 UTF-16 边界和可见页首 CFI 摘要。
-// v2 在完整页表后附带受校验的纯文本恢复点，旧 v1 记录仍可读取但不会启用前缀跳过。
+// 文件头固定为格式标记、请求摘要、完整布局摘要和页数。行内只保留章节与 DOM 的 UTF-16 边界和可见页首 CFI 摘要。
+// 完整页表后附带受校验的纯文本恢复点；旧格式记录按校验失败直接丢弃并重建，不保留兼容读取。
 private const val DIGEST = 32
 private const val BASE_HEADER = 2 * DIGEST + 4
 private const val ROW = 16 + DIGEST
@@ -49,21 +49,16 @@ internal class ChapterPaginationStore(private val options: EpubPaginationCacheOp
             files.read(path) decode@{
                 val bytes = readByteString(size - DIGEST)
                 if (bytes.sha256() != readByteString(DIGEST.toLong())) return@decode null
-                val versioned = bytes.size >= MAGIC.size && MAGIC.indices.all { bytes[it] == MAGIC[it] }
-                val headerStart = if (versioned) MAGIC.size else 0
-                if (bytes.size < headerStart + BASE_HEADER + ROW) return@decode null
-                val header = Buffer().write(bytes.substring(headerStart, headerStart + BASE_HEADER))
+                if (bytes.size < MAGIC.size + BASE_HEADER + ROW) return@decode null
+                if (MAGIC.indices.any { bytes[it] != MAGIC[it] }) return@decode null
+                val header = Buffer().write(bytes.substring(MAGIC.size, MAGIC.size + BASE_HEADER))
                 if (header.readByteString(DIGEST.toLong()) != key) return@decode null
                 val layout = header.readByteString(DIGEST.toLong())
                 val count = header.readInt()
                 if (count <= 0 || count > MAX_PAGE_COUNT) return@decode null
-                val rowsStart = headerStart + BASE_HEADER
+                val rowsStart = MAGIC.size + BASE_HEADER
                 val rowsEnd = rowsStart.toLong() + count.toLong() * ROW
                 if (rowsEnd > bytes.size) return@decode null
-                if (!versioned) {
-                    if (rowsEnd != bytes.size.toLong()) return@decode null
-                    return@decode CachedPageBoundaries(layout, count, bytes, rowsStart, emptyList())
-                }
                 val resumes = readResumePoints(bytes, rowsEnd.toInt(), count, rowsStart) ?: return@decode null
                 if (resumes.second != bytes.size) return@decode null
                 CachedPageBoundaries(layout, count, bytes, rowsStart, resumes.first)

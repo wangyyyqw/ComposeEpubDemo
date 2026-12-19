@@ -248,7 +248,7 @@ class ChapterPaginationResumeTest {
     }
 
     @Test
-    fun `旧版v1记录可完整回放并在校验完成后升级为v2`() = fixture { file, directory ->
+    fun `旧版无恢复点记录安全失效并在完整分页后重建`() = fixture { file, directory ->
         val engine = engine(directory)
         lateinit var saved: ReaderPosition
         var count = 0
@@ -271,10 +271,11 @@ class ChapterPaginationResumeTest {
             reader.layout(180, 100)
             reader.pagePublications.first { !reader.currentChapterPending }
             assertNull(reader.resumedPageStart)
-            assertEquals(count, reader.replayedPageCount)
+            assertEquals(0, reader.replayedPageCount)
             assertEquals(count, reader.currentChapterPageCount)
             assertEquals(5, reader.currentPageIndex)
             assertEquals(saved.cfi, reader.currentCfi)
+            assertLeaseReleased(reader)
             List(count) { fact(assertNotNull(reader.pageAt(PageTarget(0, it)))) }
         }
         assertEquals(baseline, reopened)
