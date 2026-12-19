@@ -106,10 +106,9 @@ private class PageHitTest(
             val frame = gallery.visibleFrame ?: continue
             if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
             val local = page.localPoint(position, gallery.paintGroupId)
-            val clip = gallery.rect.copy(bottom = gallery.rect.top + gallery.contentHeight)
+            val clip = gallery.contentClip
             if (!clip.contains(local) || !above(gallery.paintGroupId, gallery.paintOrder)) continue
-            val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
-            val x = gallery.rect.left + (local.x - left) / gallery.scale
+            val x = gallery.rect.left + (local.x - gallery.frameLeft) / gallery.scale
             val y = (local.y - gallery.rect.top) / gallery.scale
             for ((pageIndex, child) in frame.pages.withIndex()) {
                 val pageTop = frame.pageTops[pageIndex]
@@ -190,7 +189,7 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
 
 private inline fun ReaderGallery.visibleBounds(bounds: (ReaderPage) -> List<Rect>): List<Rect> {
     val frame = visibleFrame ?: return emptyList()
-    val clip = rect.copy(bottom = rect.top + contentHeight)
+    val clip = contentClip
     return buildList {
         for ((index, page) in frame.pages.withIndex()) {
             for (local in bounds(page)) {
@@ -202,7 +201,7 @@ private inline fun ReaderGallery.visibleBounds(bounds: (ReaderPage) -> List<Rect
 }
 
 internal fun ReaderGallery.mapFrameRect(rect: Rect, pageTop: Float): Rect {
-    val left = this.rect.left + this.rect.width * (1f - scale) / 2f
+    val left = frameLeft
     return Rect(
         left + (rect.left - this.rect.left) * scale,
         this.rect.top + (pageTop + rect.top) * scale,

@@ -1,10 +1,13 @@
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -90,6 +93,9 @@ class GalleryTest {
                 val view = slice.withGalleryFrame(0, 1)
                 val start = view.sourceText.indexOf("第二帧")
                 val point = view.boundsForRange(start, start + 1).first().center
+                val part = view.data.galleryPages(0).single()
+                val local = part.data.boundsForRange(start, start + 1).single()
+                assertEquals(point, part.boundsInPage(local)?.center)
                 assertNotEquals(slice.cfiAt(point), view.cfiAt(point))
                 assertEquals(EpubLinkResult.Navigated, view.openLinkAt(point))
                 assertNull(slice.withGalleryFrame(0, 1).hitTest(point))
@@ -115,6 +121,123 @@ class GalleryTest {
                 assertNotNull(second.cfiAt(next))
                 assertEquals(EpubLinkResult.Navigated, second.openLinkAt(next))
                 assertEquals(1, book.chapterIndex)
+            }
+        }
+    }
+
+    @Test
+    fun 宿主在绘制前读取选帧图片和文字并映射到缩放后的坐标() = withFixture(
+        cover = pngBytes(),
+        firstBody = """<p>引言</p><div class="duokan-image-gallery" style="margin-left:30px;width:200px;height:88px">
+            <div class="duokan-image-gallery-cell"><p>旧帧</p></div>
+            <div class="duokan-image-gallery-cell"><img src="cover.png" style="display:block;width:160px;height:120px"/>
+            <p class="duokan-image-maintitle">山海</p></div></div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val view = page.withGalleryFrame(0, 1)
+                assertFailsWith<IllegalArgumentException> { view.data.galleryPages(1) }
+                val part = view.data.galleryPages(0).single()
+                val image = part.data.images.single()
+                assertTrue(view.data.images.isEmpty())
+                assertTrue(part.scale > 0f && part.scale < 1f)
+                assertNotNull(image.bitmap)
+                assertEquals("cover.png", image.resourcePath)
+                assertEquals("山海", part.data.lines.single().text)
+                assertTrue(part.data.textSlices.isNotEmpty())
+                val gallery = view.data.galleries.single()
+                assertTrue(gallery.paintOrder > view.data.textSlices.first().paintOrder)
+                assertEquals(gallery.rect.bottom - gallery.indicatorHeight, part.clip.bottom, 0.001f)
+                val box = assertNotNull(part.boundsInPage(image.contentRect))
+                val center = part.origin + image.contentRect.center * part.scale
+                assertEquals(center.x, box.center.x, 0.001f)
+                assertEquals(center.y, box.center.y, 0.001f)
+                assertEquals(box, view.hitTest(center)?.rect)
+                assertEquals(image.resourcePath, assertIs<EpubMedia.Image>(view.mediaAt(center)).resourcePath)
+                assertEquals(Color.Black, pixels(view.data)[center.x.toInt(), center.y.toInt()])
+                assertNull(part.boundsInPage(Rect(0f, 900f, 100f, 990f)))
+                assertCustomFrame(part, box)
+                assertEquals("旧帧", page.data.galleryPages(0).single().data.sourceText.trim())
+            }
+        }
+    }
+
+    @Test
+    fun 当前帧分片按原文顺序映射范围并保留祖先裁剪() = withFixture(
+        firstBody = """<div style="transform:translateX(70px);width:160px;overflow:hidden">
+            <div class="duokan-image-gallery" style="width:200px"><div class="duokan-image-gallery-cell">
+            <p>上文</p><p style="break-before:page">下文</p></div></div></div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val parts = page.data.galleryPages(0)
+                assertEquals(listOf("上文", "下文"), parts.map { it.data.sourceText.trim() })
+                for (part in parts) {
+                    assertTrue(part.clip.width > 160f)
+                    val clipped = assertNotNull(part.boundsInPage(Rect(0f, 0f, 200f, 10f)))
+                    assertEquals(230f, clipped.right, 0.001f)
+                    val at = part.data.lines.single().firstOffset
+                    val local = part.data.boundsForRange(at, at + 1).single()
+                    val mapped = assertNotNull(part.boundsInPage(local))
+                    assertEquals(page.boundsForRange(at, at + 1).single(), mapped)
+                    assertTrue(mapped.left >= 70f)
+                    val start = assertNotNull(page.cfiAt(mapped.center))
+                    val end = assertNotNull(page.cfiAt(page.boundsForRange(at + 1, at + 2).single().center))
+                    val range = assertNotNull(book.sourceRange(start, end))
+                    assertEquals(listOf(local), part.data.boundsForRange(range))
+                    assertEquals(mapped, page.hitTest(mapped.center)?.rect)
+                }
+            }
+        }
+    }
+
+    private fun assertCustomFrame(part: EpubGalleryPage, expected: Rect) {
+        val canvas = ImageBitmap(320, 360)
+        val clip = part.clip
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(canvas), Size(320f, 360f)) {
+            clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                withTransform({
+                    translate(part.origin.x, part.origin.y)
+                    scale(part.scale, part.scale, Offset.Zero)
+                }) {
+                    val image = part.data.images.single().contentRect
+                    drawRect(Color.Red, image.topLeft, image.size)
+                    drawRect(Color.Blue, Offset(image.left, image.bottom), Size(image.width, 500f))
+                }
+            }
+        }
+        val pixels = canvas.toPixelMap()
+        val x = expected.center.x.toInt()
+        assertEquals(Color.Red, pixels[x, expected.center.y.toInt()])
+        assertEquals(Color.Blue, pixels[x, clip.bottom.toInt() - 2])
+        assertEquals(Color.Transparent, pixels[x, clip.bottom.toInt() + 2])
+    }
+
+    @Test
+    fun 跨章预览读取目标帧后取消仍保留原章() = withFixture(
+        firstBody = "<p>封面</p>", secondBody = body,
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                var inspected = false
+                assertFalse(book.turnPageWithPreview(true) { target ->
+                    val preview = target.withGalleryFrame(0, 1)
+                    val part = preview.galleryPages(0).single()
+                    assertEquals(1, part.data.chapterIndex)
+                    assertEquals("第二帧", part.data.sourceText.trim())
+                    assertEquals("第一帧", target.galleryPages(0).single().data.sourceText.trim())
+                    val start = part.data.lines.single().firstOffset
+                    val rect = part.data.boundsForRange(start, start + 1).single()
+                    assertEquals(preview.boundsForRange(start, start + 1).single(), part.boundsInPage(rect))
+                    inspected = true
+                    false
+                })
+                assertTrue(inspected)
+                assertEquals(0, book.chapterIndex)
+                assertTrue(page.data.galleries.isEmpty())
             }
         }
     }

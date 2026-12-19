@@ -58,6 +58,15 @@ class EpubPageData internal constructor(private val page: EpubPage, private val 
     fun withGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPageData =
         EpubPageData(page.selectGalleryFrame(galleryIndex, frameIndex), index)
 
+    /** 按绘制顺序取得指定图集当前帧的排版分片。帧内内容不会重复列入外层的文字和图片列表。 */
+    fun galleryPages(galleryIndex: Int): List<EpubGalleryPage> {
+        val gallery = page.galleries.getOrNull(galleryIndex) ?: throw IllegalArgumentException("画廊下标越界")
+        val frame = gallery.visibleFrame ?: return emptyList()
+        return frame.pages.mapIndexed { i, child ->
+            EpubGalleryPage(page, gallery, frame.pageTops[i], EpubPageData(child, index))
+        }
+    }
+
     /** 章内 UTF-16 偏移 [start, end) 在本次排版中的可见矩形，使用正文局部 CSS 像素。 */
     fun boundsForRange(start: Int, end: Int): List<Rect> = page.boundsForRange(start, end)
 

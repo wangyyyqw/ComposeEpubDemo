@@ -213,6 +213,26 @@ suspend fun mediaBytes(book: EpubReadingSession, page: EpubPageView, point: Offs
 
 `Image` 包含交互图标题和副标题。`Playback` 提供是否为视频、标题、控制栏提示、封面、音频活动图片及候选资源。示例读取首个来源，实际播放前由宿主按解码能力选择并检查内容。资源键只用于书内读取，不能当成本地文件名。读取上限必须为正，实际取调用方限额与 32 MiB 的较小值。缺失、超限或不可读返回空值。接口一次读取完整条目，未提供大视频流式播放。
 
+### 取得图集当前帧的排版
+
+图集在外层排版中占一个位置。外层的 `images`、`lines`、`textSlices` 等列表不重复收录帧内元素。选帧后调用 `data.galleryPages(index)`，按绘制顺序取得所有分片。帧内强制分页时会有多个分片。下标越界抛出 `IllegalArgumentException`。每个分片的 `data` 都是独立的 `EpubPageData`，坐标相对分片，原文偏移仍相对整章。读取排版不需要画布，也不会触发重新分页。
+
+例如，宿主可以在翻页动画开始前定位标题，用下列矩形在上级页面绘制叠层。传入切帧后的页面、滚动切片或预览数据。
+
+```kotlin
+import androidx.compose.ui.geometry.Rect
+import dev.composeepub.engine.EpubPageData
+
+fun frameMarks(page: EpubPageData, index: Int, start: Int, end: Int): List<Rect> =
+    page.galleryPages(index).flatMap { part ->
+        part.data.boundsForRange(start, end).mapNotNull(part::boundsInPage)
+    }
+```
+
+`boundsInPage` 接收分片局部矩形，应用图集缩放、祖先变换、裁剪和上级视口限制。旋转后返回轴对齐包围框，完全裁掉时返回空值。它不会推断分片内部某个元素的 CSS 变换，文字范围请先用分片的 `boundsForRange`。只需整页选区时直接用上级页面的 `boundsForRange`。
+
+自行绘制时，在图集祖先变换内，先按 `part.clip` 裁剪，再平移到 `part.origin`，以 `Offset.Zero` 为中心按 `part.scale` 等比缩放，最后绘制分片局部内容。裁剪框已排除底部指示器。可按 `gallery.paintOrder` 与同一绘制组中的其他元素排序。需要保留全部 CSS 合成效果时使用上级页面的 `preparePaint`，单独调用分片的 `draw` 会按独立页面绘制纸色。分片和位图随上级页面使用，预览结束后释放引用。
+
 ### 在原图层替换图片
 
 下例只给允许显示占位的缺图绘制浅色块。其他图片继续由引擎绘制。

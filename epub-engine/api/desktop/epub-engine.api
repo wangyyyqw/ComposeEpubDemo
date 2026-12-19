@@ -3098,6 +3098,7 @@ public final class dev/composeepub/engine/EpubGallery {
 	public final fun getFirstCfi ()Ljava/lang/String;
 	public final fun getFrames ()Ljava/util/List;
 	public final fun getIndicatorHeight ()F
+	public final fun getPaintOrder ()I
 	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
 	public final fun getSelectedFrameIndex ()I
 	public final fun getSourcePath ()Ljava/util/List;
@@ -3108,6 +3109,15 @@ public final class dev/composeepub/engine/EpubGalleryFrame {
 	public final fun getImageResourcePath ()Ljava/lang/String;
 	public final fun getSourcePath ()Ljava/util/List;
 	public final fun getSourceText ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubGalleryPage {
+	public static final field $stable I
+	public final fun boundsInPage (Landroidx/compose/ui/geometry/Rect;)Landroidx/compose/ui/geometry/Rect;
+	public final fun getClip ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getData ()Ldev/composeepub/engine/EpubPageData;
+	public final fun getOrigin-F1C5BW0 ()J
+	public final fun getScale ()F
 }
 
 public final class dev/composeepub/engine/EpubImageCache {
@@ -3399,6 +3409,7 @@ public final class dev/composeepub/engine/EpubPageData {
 	public static final field $stable I
 	public final fun boundsForRange (II)Ljava/util/List;
 	public final fun boundsForRange (Ldev/composeepub/engine/EpubSourceRange;)Ljava/util/List;
+	public final fun galleryPages (I)Ljava/util/List;
 	public final fun getAuthorBackground-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
 	public final fun getBackgrounds ()Ljava/util/List;
 	public final fun getBorders ()Ljava/util/List;
