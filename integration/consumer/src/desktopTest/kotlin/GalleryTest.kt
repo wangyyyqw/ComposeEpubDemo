@@ -91,4 +91,26 @@ class GalleryTest {
             }
         }
     }
+
+    @Test
+    fun 图集切帧后禁用点击保留范围和绘制且子链接可恢复() = withFixture(
+        firstBody = """<style>.duokan-image-gallery{pointer-events:none}a{pointer-events:auto}</style>$body""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val index = page.sourceText.indexOf("第一帧")
+                val point = page.boundsForRange(index, index + 1).single().center
+                assertEquals(Color.Red, pixels(page.data)[160, point.y.toInt()])
+                assertNull(page.hitTest(point))
+                assertEquals(EpubLinkResult.Unhandled, page.openLinkAt(point))
+                val second = page.withGalleryFrame(0, 1)
+                val start = page.sourceText.indexOf("第二帧")
+                val next = second.boundsForRange(start, start + 1).single().center
+                assertNotNull(second.cfiAt(next))
+                assertEquals(EpubLinkResult.Navigated, second.openLinkAt(next))
+                assertEquals(1, book.chapterIndex)
+            }
+        }
+    }
 }

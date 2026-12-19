@@ -226,7 +226,7 @@ internal suspend fun paginateChapterCooperatively(
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),
-            )
+            ).withPointerExclusions(styledRoot.excludedPointerPaths)
             checkCancellation()
             onStablePages?.invoke(listOf(page), true)
             return listOf(page)
@@ -251,7 +251,7 @@ internal suspend fun paginateChapterCooperatively(
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
-        initialOffset = resumeOffset)
+        initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths)
     val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
@@ -1387,4 +1387,4 @@ private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
+).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)

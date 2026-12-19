@@ -260,12 +260,15 @@ private class ChapterStyler(
     private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
     private val counters = mutableMapOf<String, Int>()
+    private val excludedPointerPaths = mutableSetOf<List<Int>>()
 
     fun styleRoot(root: EpubElement, defaults: ComputedCss): StyledElement {
         checkCancellation()
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
-        return finishReaderStyle(styled, defaults)
+        return finishReaderStyle(styled, defaults).also {
+            if (excludedPointerPaths.isNotEmpty()) it.excludedPointerPaths = excludedPointerPaths
+        }
     }
 
     private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
@@ -309,6 +312,7 @@ private class ChapterStyler(
         countersActive: Boolean = true,
     ): StyledElement {
         val (computed, matched) = computeElement(context, path, parent, chapterRootFont)
+        if (!computed.pointerEvents) excludedPointerPaths += path
         val rootFont = chapterRootFont ?: computed.style.fontSize
         val applyCounters = countersActive && computed.style.display != CssDisplay.None && (footnote || path !in hiddenNotes)
         if (applyCounters) applyCounterDeclarations(computed.counterReset, computed.counterIncrement)
@@ -538,7 +542,10 @@ private class ChapterStyler(
             checkCancellation()
             val childPath = path + index
             when (child) {
-                is EpubText -> StyledText(child.text, childPath)
+                is EpubText -> {
+                    if (!parent.pointerEvents) excludedPointerPaths += childPath
+                    StyledText(child.text, childPath)
+                }
                 is EpubElement -> {
                     val childContext = CssElementContext(child, context, previous, siblingCount)
                     previous = childContext

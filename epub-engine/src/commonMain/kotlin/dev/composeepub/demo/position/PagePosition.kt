@@ -23,71 +23,106 @@ data class ReaderPageHit(
 )
 
 /** [position] 以正文区左上角为原点，单位为 CSS px。 */
-fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit? {
-    hitImage(position)?.let { return it }
-    if (!viewport.contains(position)) return null
-    hitInlineBox(position, hasContent = false)?.let { return it }
-    hitGallery(position, index)?.let { return it }
-    for (line in positionLines().asReversed()) {
-        val local = localPoint(position, line.paintGroupId)
-        if (!line.rect.contains(local)) continue
+fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit? =
+    PageHitTest(this, index, position, excludedPointerPaths).find()
+
+/** 只在候选实际重叠时比较层级。文字、图片、行内盒和图集共用前景绘制顺序。 */
+private class PageHitTest(
+    val page: ReaderPage, val index: ChapterCfiIndex, val position: Offset, val excluded: Set<List<Int>>,
+) {
+    private var best: ReaderPageHit? = null
+    private var groupId: Int? = null
+    private var order = 0
+    private val viewport = page.viewport
+
+    fun find(): ReaderPageHit? {
+        if (viewport.contains(position)) {
+            hitLines()
+            if (page.inlineBoxes.isNotEmpty()) hitInlineBoxes()
+            if (page.galleries.isNotEmpty()) hitGalleries()
+        }
+        if (page.images.isNotEmpty()) hitImages()
+        return best
+    }
+
+    private fun above(group: Int?, paintOrder: Int): Boolean {
+        if (best == null) return true
+        if (group == groupId) return paintOrder > order
+        return page.paintPlan.drawsAbove(group, paintOrder, groupId, order)
+    }
+
+    private fun select(hit: ReaderPageHit, group: Int?, paintOrder: Int) {
+        best = hit
+        groupId = group
+        order = paintOrder
+    }
+
+    private fun hitLines() {
+        for (line in page.positionLines().asReversed()) {
+            val local = page.localPoint(position, line.paintGroupId)
+            if (!line.rect.contains(local) || !above(line.paintGroupId, line.paintOrder)) continue
+            val hit = hitLine(line, local) ?: continue
+            select(hit, line.paintGroupId, line.paintOrder)
+            if (page.paintGroups.isEmpty() && page.tableLines.isEmpty()) break
+        }
+    }
+
+    private fun hitLine(line: ReaderLine, local: Offset): ReaderPageHit? {
         line.visitSourceGlyphs { run, delta, bounds ->
-            if (!bounds.contains(local)) return@visitSourceGlyphs
+            if (!bounds.contains(local) || run.domPath in excluded) return@visitSourceGlyphs
             val point = DocumentPoint(run.domPath, run.domStart + delta)
-            val rect = visualBounds(bounds, line.paintGroupId).intersect(viewport)
+            val rect = page.visualBounds(bounds, line.paintGroupId).intersect(viewport)
             return ReaderPageHit(run.firstOffset + delta, point, index.pointAt(point.sourcePath, point.offset), rect)
         }
+        return null
     }
-    return hitInlineBox(position, hasContent = true)
-}
 
-private fun ReaderPage.hitImage(position: Offset): ReaderPageHit? {
-    // 透明度只影响合成，保留透明内容的 CFI 命中。显式层级才改变图片的文档顺序。
-    val ordered = if (images.size > 1 && paintGroups.any { it.zIndex != 0 }) {
-        paintPlan.imagesInPaintOrder() + images.filter { it.fullPagePaint != null }
-    } else images
-    for (image in ordered.asReversed()) {
-        val path = image.domPath ?: continue
-        val clip = blockImageClips[image.paintOrder]
-        val area = if (clip?.bleed?.any == true) viewport.expandedTo(clip.paper, clip.bleed) else viewport
-        if (!area.contains(position) || !image.contentRect.contains(localPoint(position, image.paintGroupId))) continue
-        val rect = visualBounds(image.contentRect, image.paintGroupId).intersect(area)
-        return ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, rect)
-    }
-    return null
-}
-
-private fun ReaderPage.hitInlineBox(position: Offset, hasContent: Boolean): ReaderPageHit? {
-    for (box in inlineBoxes.asReversed()) {
-        if (box.hasContent != hasContent) continue
-        val path = box.domPath ?: continue
-        if (!box.rect.contains(localPoint(position, box.paintGroupId))) continue
-        val rect = visualBounds(box.rect, box.paintGroupId).intersect(viewport)
-        return ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, rect)
-    }
-    return null
-}
-
-private fun ReaderPage.hitGallery(position: Offset, index: ChapterCfiIndex): ReaderPageHit? {
-    for (gallery in galleries.asReversed()) {
-        val frame = gallery.visibleFrame ?: continue
-        if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
-        val local = localPoint(position, gallery.paintGroupId)
-        val clip = gallery.rect.copy(bottom = gallery.rect.top + gallery.contentHeight)
-        if (!clip.contains(local)) continue
-        val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
-        val x = gallery.rect.left + (local.x - left) / gallery.scale
-        val y = (local.y - gallery.rect.top) / gallery.scale
-        for ((pageIndex, page) in frame.pages.withIndex()) {
-            val pageTop = frame.pageTops[pageIndex]
-            val localY = y - pageTop
-            if (localY !in 0f..page.viewportHeight.toFloat()) continue
-            val hit = page.hitTest(Offset(x, localY), index) ?: continue
-            val rect = gallery.mapFrameRect(hit.rect, pageTop).intersect(clip)
-            return hit.copy(rect = visualBounds(rect, gallery.paintGroupId).intersect(viewport))
+    private fun hitImages() {
+        for (image in page.images.asReversed()) {
+            val path = image.domPath ?: continue
+            val clip = page.blockImageClips[image.paintOrder]
+            val area = if (clip?.bleed?.any == true) viewport.expandedTo(clip.paper, clip.bleed) else viewport
+            if (!area.contains(position) || !image.contentRect.contains(page.localPoint(position, image.paintGroupId))) continue
+            if (path in excluded || !above(image.paintGroupId, image.paintOrder)) continue
+            val rect = page.visualBounds(image.contentRect, image.paintGroupId).intersect(area)
+            select(ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, rect), image.paintGroupId, image.paintOrder)
         }
     }
-    return null
+
+    private fun hitInlineBoxes() {
+        for (box in page.inlineBoxes.asReversed()) {
+            val path = box.domPath ?: continue
+            if (!box.rect.contains(page.localPoint(position, box.paintGroupId))) continue
+            // 非空盒的背景只承接内容空隙，优先保留内部文字、图片的精确来源。
+            val paintOrder = if (box.hasContent) Int.MIN_VALUE else box.paintOrder
+            if (path in excluded || !above(box.paintGroupId, paintOrder)) continue
+            val rect = page.visualBounds(box.rect, box.paintGroupId).intersect(viewport)
+            select(ReaderPageHit(box.anchorOffset, DocumentPoint(path, null), box.cfi, rect), box.paintGroupId, paintOrder)
+        }
+    }
+
+    private fun hitGalleries() {
+        for (gallery in page.galleries.asReversed()) {
+            val frame = gallery.visibleFrame ?: continue
+            if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
+            val local = page.localPoint(position, gallery.paintGroupId)
+            val clip = gallery.rect.copy(bottom = gallery.rect.top + gallery.contentHeight)
+            if (!clip.contains(local) || !above(gallery.paintGroupId, gallery.paintOrder)) continue
+            val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
+            val x = gallery.rect.left + (local.x - left) / gallery.scale
+            val y = (local.y - gallery.rect.top) / gallery.scale
+            for ((pageIndex, child) in frame.pages.withIndex()) {
+                val pageTop = frame.pageTops[pageIndex]
+                val localY = y - pageTop
+                if (localY !in 0f..child.viewportHeight.toFloat()) continue
+                val hit = PageHitTest(child, index, Offset(x, localY), excluded).find() ?: continue
+                val rect = gallery.mapFrameRect(hit.rect, pageTop).intersect(clip)
+                select(hit.copy(rect = page.visualBounds(rect, gallery.paintGroupId).intersect(viewport)),
+                    gallery.paintGroupId, gallery.paintOrder)
+                break
+            }
+        }
+    }
 }
 
 /** 取得章内 UTF-16 半开区间覆盖的字形和行内图片框，按原文顺序返回。 */

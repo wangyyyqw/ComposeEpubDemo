@@ -16,6 +16,7 @@ import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.drawPaperPage
@@ -220,6 +221,64 @@ class OverlapPaintTest {
             val hit = page.hitTest(Offset(40f, 60f), index)
             assertEquals(page.images.first().domPath, hit?.point?.sourcePath)
             assertEquals(20f, hit?.rect?.left)
+        }
+    }
+
+    @Test
+    fun 图文重叠按祖先层级与同级顺序命中() {
+        for ((level, textWins) in listOf(2 to true, 1 to true, 0 to false, -1 to false)) {
+            val body = "<img src='tile.png'/><div><p>山海</p></div>"
+            pages(body, """
+                img{display:block;width:120px;height:40px;position:relative;z-index:1}
+                div{margin-top:-40px;position:relative;z-index:$level}
+                p{position:relative;z-index:8;font:20px/40px sans-serif;background:blue}
+            """) { page, index ->
+                val rect = page.boundsForRange(0, 1).single()
+                assertTrue(page.images.single().contentRect.contains(rect.center))
+                pixels(page) { color ->
+                    assertEquals(if (textWins) Color.Blue else Color.Green, color(100, 50), "层级 $level")
+                }
+                val hit = page.hitTest(rect.center, index)
+                val expected = if (textWins) page.lines.single().sourceRuns.single().domPath else page.images.single().domPath
+                assertEquals(expected, hit?.point?.sourcePath, "层级 $level")
+            }
+        }
+    }
+
+    @Test
+    fun 禁用点击的上层图文保留选区且允许子元素恢复点击() {
+        val body = "<img src='tile.png'/><p><span>山</span>海</p>"
+        for (child in listOf("auto", "initial", "inherit", "unset", "invalid")) {
+            pages(body, """
+                img{display:block;width:120px;height:40px}
+                p{margin-top:-40px;position:relative;opacity:0;font:20px/40px sans-serif;
+                    --target:none;pointer-events:var(--target)}
+                span{pointer-events:$child}
+            """) { page, index ->
+                for (view in listOf(page, ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content)) {
+                    val (first, second) = view.boundsForRange(0, 2)
+                    val bottom = view.images.single().domPath
+                    val expected = if (child == "auto" || child == "initial") view.lines.single().sourceRuns.first().domPath else bottom
+                    assertEquals(expected, view.hitTest(first.center, index)?.point?.sourcePath, child)
+                    assertEquals(bottom, view.hitTest(second.center, index)?.point?.sourcePath, child)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 图片透明度与点击穿透分别生效() {
+        for (effect in listOf("opacity:0", "pointer-events:none", "pointer-events:invalid")) {
+            pages("<p>山</p><img src='tile.png'/>", """
+                p{font:20px/40px sans-serif}
+                img{position:relative;display:block;width:120px;height:40px;margin-top:-40px;$effect}
+            """) { page, index ->
+                val center = page.boundsForRange(0, 1).single().center
+                assertTrue(page.images.single().contentRect.contains(center))
+                val expected = if (effect == "pointer-events:none") page.lines.single().sourceRuns.single().domPath
+                    else page.images.single().domPath
+                assertEquals(expected, page.hitTest(center, index)?.point?.sourcePath, effect)
+            }
         }
     }
 

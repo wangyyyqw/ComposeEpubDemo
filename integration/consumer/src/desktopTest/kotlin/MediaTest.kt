@@ -70,4 +70,40 @@ class MediaTest {
             }
         }
     }
+
+    @Test
+    fun 重叠的多看音频与脚注按层级和点击穿透规则响应() = withFixture(
+        cover = png, resources = mapOf("song.mp3" to byteArrayOf(1, 2)),
+        firstBody = """
+            <style>
+                audio,p{position:relative;display:block;width:120px;height:40px;margin:0}
+                audio{z-index:1} p{margin-top:-40px;z-index:2;font:20px/40px sans-serif}
+                p{pointer-events:none} a{pointer-events:auto}
+            </style>
+            <audio class="duokan-audio" placeholder="cover.png" src="song.mp3"/>
+            <p><a class="duokan-footnote" href="#missing" alt="海上灯塔">山</a>海</p>
+        """,
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val start = page.sourceText.indexOf("山海")
+                val (first, second) = page.boundsForRange(start, start + 2).map { it.center }
+                val image = page.data.images.single()
+                assertTrue(image.contentRect.contains(first) && image.contentRect.contains(second))
+                assertNull(page.mediaAt(first))
+                assertEquals(EpubLinkResult.Footnote, page.openLinkAt(first))
+                assertEquals("海上灯塔", book.footnote.value?.text)
+                book.dismissFootnote()
+                assertEquals(image.cfi, page.cfiAt(second))
+                assertIs<EpubMedia.Playback>(page.mediaAt(second))
+                book.scrolling.enabled = true
+                val slice = book.scrolling.slices.first { it.chapterIndex == 0 }
+                val (note, audio) = slice.boundsForRange(start, start + 2).map { it.center }
+                assertNull(slice.mediaAt(note))
+                assertIs<EpubMedia.Playback>(slice.mediaAt(audio))
+                assertEquals(EpubLinkResult.Footnote, slice.openLinkAt(note))
+            }
+        }
+    }
 }

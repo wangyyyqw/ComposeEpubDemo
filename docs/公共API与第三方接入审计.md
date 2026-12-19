@@ -234,3 +234,15 @@ Android API 34 模拟器上，矩形多边形仅调用 `close()` 时，`PathHitT
 四组逐字节比较范围 CFI、两种取框结果的四边坐标、各框中心命中的 CFI 和章内偏移，结果一致。混排行点击耗时基本不变。单长行末端点击仍会顺序查找前面的字形。这里仅测已排好页面的查询，不代表排版、整书搜索或移动设备的耗时。
 
 仓外包 SHA-256 为 `6a9c98f2dc594fab2272ad1c05147eb3ce3098c431911815db7a6c7ac5e2067b`。公开签名检查和两套示例的四目标编译通过。便携桌面测试通过 2,410 项，缺少指定表格书、字体配置或脚注输入跳过 4 项，另跑的 195 项定向测试全部通过。独立引擎与组件宿主分别通过 60 和 68 项，覆盖[跨节点选区](../integration/consumer/src/desktopTest/kotlin/SourceRangeTest.kt#L39)。两个 AAR 分别检查 1,216 和 118 个类，未发现已知不兼容集合调用。Android API 34 和 iOS 27 模拟器均验证了跨节点范围保存和恢复、组合字符与表情内部取框和点击，另有[制表符展开回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/position/PagePositionTest.kt#L74)。
+
+### 重叠目标与点击穿透
+
+按 [CSS UI 4 的 pointer-events 定义](https://www.w3.org/TR/css-ui-4/#pointer-events-control)，HTML 元素默认允许点击，`none` 由子元素继承，后代可显式用 `auto` 恢复。级联时记录禁用的原文路径，分页、滚动、位图回填和图集切帧沿用同一份结果。已有范围的高亮不依赖点击资格。此实现仅面向引擎能定位到原文的目标，不模拟背景遮挡、事件冒泡、键盘焦点或 SVG 专用取点规则。
+
+Chrome 159 用 `elementFromPoint` 对照了九种叠放场景。两个同级定位元素重叠时，高层在前，同层取后绘制的目标。上层透明度为零仍接收点击，裁剪范围外和 `pointer-events: none` 处命中下层。上层的子元素恢复 `auto` 后，只有该子元素重新接收点击。低层父组的子元素即使为 `z-index: 8`，也不会盖过父组外的高层图片。
+
+[绘制与命中回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/OverlapPaintTest.kt#L228)包含修改前失败的三项测试，校验像素、原文路径和滚动范围。[独立宿主](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt#L75)验证脚注与音频封面重叠时，点击上层链接打开脚注，点击旁边禁用响应的文字则得到下层音频。另测[图集切帧](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt#L96)后恢复点击并跨章导航。
+
+沿用上一节四个非重叠样本，与 `0cc6ef1` 交替复测。矩形、CFI 和偏移逐字节一致。四组点击耗时依次为 2.0 → 1.9、1.5 → 1.5、6.1 → 5.8、286.9 → 282.1 微秒。72 行样本单次点击分配量由 712 增至 792 字节，其余三组分别下降 200、132 和 16 字节。这些数据未覆盖大量重叠元素或移动端分配量。
+
+隔离包 SHA-256 为 `860eaf171c538ea2ba0788f6f939974f05febf11e97f8ccb1ea13b713cfef1a2`。公开签名检查通过。便携桌面测试通过 2,413 项、跳过 4 项，定向测试通过 251 项、跳过 3 项，跳过项缺少指定的样书或字体配置。独立引擎与组件宿主分别通过 62、70 项，两套示例均完成四目标编译。两个 AAR 分别检查 1,217 和 118 个类，未发现已知不兼容集合调用。Android API 34 和 iOS 27 模拟器均验证了脚注与音频封面重叠时的点击穿透、裁剪、多看图集和原文选区。

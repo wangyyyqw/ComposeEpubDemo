@@ -10,7 +10,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
     Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
-    WritingMode(true), Visibility(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
+    WritingMode(true), Visibility(true), PointerEvents(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, Top, Right, Bottom, Left,
     InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd, ZIndex, Overflow, OverflowX, OverflowY, InitialLetter,

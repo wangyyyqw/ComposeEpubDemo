@@ -92,6 +92,11 @@ class ReaderPage internal constructor(
         (images.singleOrNull()?.let { blockImageClips[it.paintOrder]?.bleed }?.let { it.left && it.right } == true ||
             backgrounds.singleOrNull()?.let { it.image != null && it.bleed.left && it.bleed.right } == true)
 
+    internal var excludedPointerPaths: Set<List<Int>> = emptySet()
+        private set
+
+    internal fun withPointerExclusions(paths: Set<List<Int>>): ReaderPage = apply { excludedPointerPaths = paths }
+
     private var boxGeometry: List<ReaderInlineBox> = emptyList()
     val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
     private var tableFlow: List<ReaderTableFlowLine> = emptyList()
@@ -126,7 +131,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
     blockImageClips = blockImageClips,
-).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
+).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
 internal data class ReaderGalleryFrame(
@@ -658,15 +663,39 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         steps.getOrPut(id?.takeIf(groups::containsKey)) { mutableListOf() }.add(step)
     }
 
-    fun imagesInPaintOrder(): List<ReaderImage> = buildList {
-        fun collect(id: Int?) {
-            for (step in stepsFor(id)) when (step) {
-                is ReaderPaintStep.Image -> add(step.image)
-                is ReaderPaintStep.Group -> collect(step.group.id)
-                else -> Unit
+    /** 只比较共同祖先下的直接分支，子组的高层级不能越过父组。普通前景在零层。 */
+    fun drawsAbove(id: Int?, order: Int, otherId: Int?, otherOrder: Int): Boolean {
+        var left = groups[id]?.group
+        var right = groups[otherId]?.group
+        var first: ReaderPaintGroup? = null
+        var second: ReaderPaintGroup? = null
+        var difference = depth(left) - depth(right)
+        while (left !== right) {
+            val advanceLeft = difference >= 0
+            val advanceRight = difference <= 0
+            if (advanceLeft) {
+                first = left
+                left = groups[left?.parentId]?.group
+                difference--
+            }
+            if (advanceRight) {
+                second = right
+                right = groups[right?.parentId]?.group
+                difference++
             }
         }
-        collect(null)
+        val level = (first?.zIndex ?: 0).compareTo(second?.zIndex ?: 0)
+        return if (level != 0) level > 0 else (first?.order ?: order) > (second?.order ?: otherOrder)
+    }
+
+    private fun depth(start: ReaderPaintGroup?): Int {
+        var depth = 0
+        var group = start
+        while (group != null) {
+            depth++
+            group = groups[group.parentId]?.group
+        }
+        return depth
     }
 
     fun group(id: Int): ReaderPaintStep.Group? = groups[id]

@@ -439,6 +439,11 @@ private fun parseLonghand(
     LineBreak -> cssLineBreak(lower)
     WritingMode -> cssWritingMode(lower)
     Visibility -> cssVisibility(lower)
+    PointerEvents -> when (lower) {
+        "auto" -> true
+        "none" -> false
+        else -> null
+    }
     VerticalAlign -> cssVerticalAlign(lower)
     TextDecorationLine -> parseDecorationLines(lower.cssWords())
     TextDecorationStyle -> cssTextDecorationStyle(lower)

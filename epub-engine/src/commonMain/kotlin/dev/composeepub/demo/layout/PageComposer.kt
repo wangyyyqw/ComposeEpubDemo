@@ -125,6 +125,7 @@ internal class PageComposer(
     private val preservePageStartMargin: Boolean = trimTextEdges,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val pageBreaks: TextPageBreaks? = null,
+    private val excludedPointerPaths: Set<List<Int>> = emptySet(),
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -2025,7 +2026,7 @@ internal class PageComposer(
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
-        ).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
+        ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
         draft = PageDraft(offset)
         floats.clear()
         used = 0f

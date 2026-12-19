@@ -167,6 +167,7 @@ internal data class ComputedCss(
     val fontFeatureSettingsRaw: String? = null,
     /** 背景长属性的计算列表可能比本元素图层多，供子元素显式继承时按自身层数循环。 */
     val backgroundLists: Map<CssProperty, List<*>> = emptyMap(),
+    val pointerEvents: Boolean = true,
 )
 
 internal class CssStyleComputer(
@@ -373,6 +374,7 @@ internal class CssStyleComputer(
             counterIncrement,
             fontFeatureSettingsRaw = fontFeatureSettings?.raw,
             backgroundLists = backgroundLists.orEmpty(),
+            pointerEvents = computed(PointerEvents, parent.pointerEvents, true),
         )
     }
 

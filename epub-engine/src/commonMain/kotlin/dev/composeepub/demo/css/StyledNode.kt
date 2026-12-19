@@ -14,7 +14,10 @@ data class StyledElement(
     internal val allowsProseLineFill: Boolean = false,
     /** 作者 ::first-letter 计算值；首字仍属于原文，不创建伪元素节点。 */
     internal val firstLetterStyle: CssStyle? = null,
-) : StyledNode
+) : StyledNode {
+    /** 章节根在级联完成后保存不可点击的原始节点，分页和滚动共享这份集合。 */
+    internal var excludedPointerPaths: Set<List<Int>> = emptySet()
+}
 
 data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
 
