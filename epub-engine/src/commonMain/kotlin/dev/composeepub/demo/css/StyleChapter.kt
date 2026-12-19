@@ -312,6 +312,12 @@ private class ChapterStyler(
         val rootFont = chapterRootFont ?: computed.style.fontSize
         val applyCounters = countersActive && computed.style.display != CssDisplay.None && (footnote || path !in hiddenNotes)
         if (applyCounters) applyCounterDeclarations(computed.counterReset, computed.counterIncrement)
+        val style = if (!footnote && path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
+        // 用原始媒体标签完成选择器匹配，仅将静态封面送入图片排版，保留原 DOM 路径。
+        context.mediaPoster()?.let { poster ->
+            val attributes = context.element.attributes + ("src" to poster)
+            return StyledElement("img", attributes, style, emptyList(), sourcePath = path)
+        }
         val firstLetterStyle = matched[StyledElementSource.FirstLetter]?.let { rules ->
             val result = CssStyleComputer(rules, computed.style.firstLine ?: computed, rootFont, baseFontSize, checkCancellation).compute()
             rememberReaderInput(path, StyledElementSource.FirstLetter, result, rules)
@@ -344,7 +350,6 @@ private class ChapterStyler(
             }
         }
         checkCancellation()
-        val style = if (!footnote && path in hiddenNotes) computed.style.copy(display = CssDisplay.None) else computed.style
         return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path,
             firstLetterStyle = firstLetterStyle)
     }
@@ -629,12 +634,19 @@ private class ChapterStyler(
 private fun StyledElement.inheritsInlineLineHeight(): Boolean = source != StyledElementSource.Document ||
     style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock
 
+private fun CssElementContext.mediaPoster(): String? = when (tag) {
+    "video" -> element.attributes["poster"]
+    "audio" -> element.attributes["placeholder"]?.takeIf { "duokan-audio" in classes }
+    else -> null
+}?.cssTrim()?.takeIf { it.isNotEmpty() }
+
 private val SIZE_ATTRIBUTES = setOf("img", "svg", "video", "canvas", "object", "embed", "iframe", "input", "table", "td", "th")
 private val ALIGN_ATTRIBUTES = setOf("p", "div", "table", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6")
 
 private fun presentationalHints(context: CssElementContext): List<CssDeclaration> = buildList {
     val attributes = context.element.attributes
     attributes["dir"]?.lowercase()?.let(::cssDirection)?.let { add(CssDeclaration(CssProperty.Direction, it)) }
+    if (context.tag == "video") add(CssDeclaration(CssProperty.ObjectFit, CssObjectFit.Contain))
     if (context.tag in ALIGN_ATTRIBUTES) {
         attributes["align"]?.lowercase()?.let(::cssTextAlign)?.let { add(CssDeclaration(CssProperty.TextAlign, it)) }
     }

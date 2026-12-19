@@ -61,6 +61,47 @@ class PageDataTest {
     }
 
     @Test
+    fun 多看音频占位图与视频海报保留原节点命中并使用各自的样式() = withFixture(
+        cover = ByteArrayOutputStream().use { bytes ->
+            ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)
+            bytes.toByteArray()
+        },
+        firstBody = """<style>audio.speaker{width:24px;height:20px}video{width:120px;height:80px}
+            img{width:1px}video.fill{object-fit:fill}</style>
+            <p>前<audio class="speaker duokan-audio" placeholder=" cover.png " activestate="active.png">
+            <source src="song.mp3"/>隐藏的音频回退</audio>后</p>
+            <p><video class="duokan-video" poster="cover.png" src="movie.mp4">隐藏的视频回退</video></p>
+            <p><video class="fill" poster="cover.png"/></p>
+            <p><audio class="duokan-audio-extra" placeholder="cover.png">普通音频</audio>
+            <video poster=" ">空海报</video></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(360, 480)
+                val images = page.data.images
+                assertEquals(3, images.size)
+                assertEquals(Size(24f, 20f), images.first().contentRect.size)
+                assertEquals(Size(120f, 80f), images.last().contentRect.size)
+                for (image in images) {
+                    assertEquals("cover.png", image.resourcePath)
+                    assertNotNull(image.bitmap)
+                    assertEquals(assertNotNull(image.cfi), page.cfiAt(image.contentRect.center))
+                }
+                val pixels = raster { page.draw(this) }.toPixelMap()
+                val poster = images[1].contentRect
+                val fill = images.last().contentRect
+                assertEquals(Size(120f, 80f), poster.size)
+                assertEquals(0f, pixels[poster.left.toInt() + 4, poster.center.y.toInt()].alpha)
+                assertEquals(Color.Black, pixels[poster.center.x.toInt(), poster.center.y.toInt()])
+                assertEquals(Color.Black, pixels[fill.left.toInt() + 4, fill.center.y.toInt()])
+                assertEquals(3, images.map { it.sourcePath }.distinct().size)
+                assertTrue("普通音频" in page.sourceText && "空海报" in page.sourceText)
+                assertTrue("隐藏" !in page.sourceText)
+            }
+        }
+    }
+
+    @Test
     fun 表格图片和装饰几何来自实际页面() = withFixture(
         cover = ByteArrayOutputStream().use { bytes ->
             ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)
