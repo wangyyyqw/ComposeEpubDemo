@@ -19,6 +19,7 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
+import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -131,6 +132,29 @@ class PageRootTextTrimTest {
         assertEquals(Color(0xFF123456), page.authorPageBackground)
         assertEquals(Color(0xFFABCDEF), page.backgrounds.single().color)
         assertEquals(snapshot(pages(decorated, trim = false)), snapshot(listOf(page)))
+    }
+
+    @Test
+    fun 临界高度只裁实际页尾且缩短一像素时保留完整原文() {
+        val content = List(4) { element("p", EpubText("Alpha")) }
+        val chapter = chapter("", content)
+        val three = pages(chapter("", content.take(3))).single()
+        val tail = three.lines.last()
+        assertTrue(three.tailTextTrim > 1f)
+        val height = ceil(tail.rect.bottom - ChapterFitPolicy.NormalTolerance2.tolerance).toInt()
+        val exact = pages(chapter, height)
+        val shorter = pages(chapter, height - 1)
+        assertEquals(listOf(3, 1), exact.map { it.lines.size })
+        assertEquals(listOf(2, 2), shorter.map { it.lines.size })
+        assertEquals(tail.rect, exact.first().lines.last().rect)
+        for (result in listOf(exact, shorter)) {
+            assertSource(chapter, result, "Alpha".repeat(4))
+            for (page in result) {
+                assertTrue(page.lines.dropLast(1).all { it.textBottomTrim == 0f })
+                assertEquals(three.tailTextTrim, page.tailTextTrim)
+                assertEquals(page.tailTextTrim, page.lines.last().textBottomTrim)
+            }
+        }
     }
 
     private fun pages(chapter: EpubChapter, height: Int = 320, trim: Boolean = true) = paginateChapter(

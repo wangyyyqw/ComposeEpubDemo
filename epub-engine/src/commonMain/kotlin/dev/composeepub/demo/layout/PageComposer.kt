@@ -224,7 +224,7 @@ internal class PageComposer(
             used = target
             leading = 0f
             clearMargin()
-            draft.bottomTrim = 0f
+            draft.bottomEdge = null
         }
         // 未走整片分支的跨页盒保持逐行结果，不能倒回已完成页面。
         val trailing = difference.coerceAtLeast(0f) + box.insetBottom
@@ -332,7 +332,7 @@ internal class PageComposer(
         paintBands(top, top + extent, endings)
         flowPosition += top - used + extent - cloneLeading
         used = top + extent
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
         leading = 0f
         cloneLeading = 0f
         clearMargin()
@@ -347,7 +347,7 @@ internal class PageComposer(
         checkCancellation()
         val (top, topTrim) = place(measured.box, endings)
         placeLine(measured, left, top, topTrim)
-        draft.bottomTrim = measured.box.trimBottom
+        draft.bottomEdge = measured.box.bottomEdge
         publishStable()
     }
 
@@ -355,7 +355,7 @@ internal class PageComposer(
     fun gallery(gallery: ReaderGallery, endings: List<PreparedBox>) {
         checkCancellation()
         val (top) = place(LineBox(0f, gallery.rect.height), endings)
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
         draft.galleries += gallery.copy(
             rect = gallery.rect.translate(Offset(0f, top)),
             paintGroupId = currentPaintGroupId(),
@@ -413,13 +413,13 @@ internal class PageComposer(
             val measured = lines[end++]
             if (!measured.plainText() || measured.line.firstOffset != source || measured.box.height <= 0f) return null
             bottom += measured.box.height
-            if (!bottom.isFinite() || bottom - measured.box.trimBottom > limit) return null
+            if (!bottom.isFinite() || measured.box.overflows(bottom, limit)) return null
             source = measured.line.endOffset
         }
         if (end == start || end >= lines.lastIndex || source != cut.endOffset) return null
         if (lines[end - 1].line.sourceRuns.single().domEnd != cut.domEnd) return null
         val next = lines[end].box
-        return end.takeIf { bottom + next.height - next.trimBottom > limit }
+        return end.takeIf { next.overflows(bottom + next.height, limit) }
     }
 
     /** 只合并当前段内已打开的背景带。沿用逐行构造，保留绘制次序、来源、命中与滚动高度。 */
@@ -433,7 +433,7 @@ internal class PageComposer(
             used += measured.box.height
         }
         paintBands(top, used)
-        draft.bottomTrim = lines[end - 1].box.trimBottom
+        draft.bottomEdge = lines[end - 1].box.bottomEdge
     }
 
     /**
@@ -458,14 +458,8 @@ internal class PageComposer(
                 probeIndex++
             }
             val probe = paragraph.lines.getOrNull(probeIndex) ?: paragraph.lines.last()
-            if (lineWouldBreak(
-                    probe.box.height,
-                    probe.box.trimBottom,
-                    if (probeIndex == paragraph.lines.lastIndex) endings else emptyList(),
-                )
-            ) {
-                writePage()
-            }
+            val probeEnds = if (probeIndex == paragraph.lines.lastIndex) endings else emptyList()
+            if (lineWouldBreak(probe.box, probeEnds)) writePage()
             val lineTop = flowTop(trimMargin = false)
             val lineBottom = lineTop + probe.box.height.coerceAtLeast(1f)
             val left = floats.leftWidthAt(lineTop, lineBottom, paragraph.box.left)
@@ -531,10 +525,12 @@ internal class PageComposer(
         val limit = height + fitPolicy.tolerance
         val bottom = cloneBottom(endings)
         // 单页旧路径不变；超大首内缩仍交给原本的分页推进。
-        if (top + natural - paragraph.lines.last().box.trimBottom + tailExtent(natural, endings) + bottom <= limit ||
-            top + declared + tailExtent(declared, endings) + bottom > limit ||
+        val tail = tailExtent(natural, endings)
+        if (top + natural + tail + bottom <= limit || top + declared + tailExtent(declared, endings) + bottom > limit ||
             (leading > 0f || cloneLeading > 0f) && top >= height
         ) return false
+        val edge = paragraph.lines.last().box.bottomEdge
+        if (edge != null && top + natural - edge.value + tail + bottom <= limit) return false
         val (contentTop) = place(LineBox(0f, declared), endings)
         var lineTop = contentTop
         for (measured in paragraph.lines) {
@@ -543,15 +539,19 @@ internal class PageComposer(
             lineTop += measured.box.height
         }
         // place 只推进声明高；endBlock 据此收尾，不再以自然文字高做负差回退。
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
         publishStable()
         return true
     }
 
-    private fun lineWouldBreak(height: Float, trimBottom: Float, endings: List<PreparedBox>): Boolean {
+    /** 裁边只能减少占高。完整行能放下时跳过原生复测，临界行保持原来的浮点运算顺序。 */
+    private fun LineBox.overflows(bottom: Float, limit: Float, trailing: Float = 0f): Boolean =
+        bottom + trailing > limit && (bottomEdge == null || bottom - bottomEdge.value + trailing > limit)
+
+    private fun lineWouldBreak(box: LineBox, endings: List<PreparedBox>): Boolean {
         if (!draft.hasContent) return false
-        val trailing = tailExtent(height, endings) + cloneBottom(endings)
-        return flowTop(trimMargin = false) + height - trimBottom + trailing > this.height + fitPolicy.tolerance
+        val trailing = tailExtent(box.height, endings) + cloneBottom(endings)
+        return box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)
     }
 
     /** 首字与正文前 N 行一次占位；首字只追加一次来源，后续行走普通 [line]。 */
@@ -568,7 +568,7 @@ internal class PageComposer(
             placeLine(measured, box.left, cursor, 0f)
             cursor += measured.box.height
         }
-        draft.bottomTrim = layout.firstLines.lastOrNull()?.box?.trimBottom ?: 0f
+        draft.bottomEdge = layout.firstLines.lastOrNull()?.box?.bottomEdge
         publishStable()
     }
 
@@ -590,7 +590,6 @@ internal class PageComposer(
         draft.lines += line.copy(
             rect = rect, baseline = baseline, layoutOrigin = origin,
             textTopTrim = topTrim,
-            textBottomTrim = box.trimBottom,
             paintGroupId = groupId, paintOrder = order,
         )
         for (ruby in measured.rubies) {
@@ -767,7 +766,7 @@ internal class PageComposer(
             offset = line.endOffset
             cursor += line.rect.width
         }
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
     }
 
     private fun publicationVertical(
@@ -867,7 +866,7 @@ internal class PageComposer(
         val block = activeBands.lastOrNull()?.box
         val edges = block?.band?.bleed ?: noBleed
         val top = placeImage(block, image.size.height, endings)
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
         val free = box.width - image.size.width
         val rtl = node.style.direction == CssDirection.Rtl
         val x = box.left + when (node.style.textAlign) {
@@ -1219,7 +1218,7 @@ internal class PageComposer(
                 )
                 if (fill.pieces.isEmpty()) break
                 val (bandTop) = place(LineBox(0f, fill.height), if (fill.done) endings else emptyList())
-                draft.bottomTrim = 0f
+                draft.bottomEdge = null
                 placeMulticolBand(measured, fill, bandTop, box)
                 cursor = fill.cursor
                 if (fill.done) break
@@ -1243,7 +1242,7 @@ internal class PageComposer(
                 }
             }
             val (bandTop) = place(LineBox(0f, fill.height), if (fill.done) endings else emptyList())
-            draft.bottomTrim = 0f
+            draft.bottomEdge = null
             placeMulticolBand(measured, fill, bandTop, box)
             publishStable()
             cursor = fill.cursor
@@ -1308,7 +1307,7 @@ internal class PageComposer(
                 ))
             }
         }
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
     }
 
     private fun balancedMulticolHeight(measured: MeasuredMulticol, cursor: MulticolCursor, limit: Float): Float {
@@ -1442,7 +1441,7 @@ internal class PageComposer(
             draft.sourceText.append(it)
             offset += it.length
         }
-        draft.bottomTrim = 0f
+        draft.bottomEdge = null
     }
 
     private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect, collectSource: Boolean) {
@@ -1647,7 +1646,7 @@ internal class PageComposer(
     private fun place(box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false): Pair<Float, Float> {
         consumePublicationTop()
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
-        if (draft.hasContent && flowTop(trimMargin = false) + box.height - box.trimBottom + trailing > height + fitPolicy.tolerance) {
+        if (draft.hasContent && box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)) {
             writePage()
             if (!preservePageStartMargin) clearMargin()
             trailing = tailExtent(box.height, endings) + cloneBottom(endings)
@@ -1657,8 +1656,13 @@ internal class PageComposer(
         val trim = if (first) box.trimTop else 0f
         val extent = box.height - trim
         var top = flowTop(trimMargin = first && box.trimMargin)
-        if (first) top = top.coerceAtMost(maxOf(leading + cloneLeading,
-            (height + fitPolicy.tolerance - extent + box.trimBottom - trailing).coerceAtLeast(0f)))
+        if (first && top > leading + cloneLeading) {
+            val available = height + fitPolicy.tolerance - extent
+            if (top > available - trailing) {
+                val room = available + (box.bottomEdge?.value ?: 0f) - trailing
+                top = top.coerceAtMost(maxOf(leading + cloneLeading, room.coerceAtLeast(0f)))
+            }
+        }
         // 固定引擎拆列片省略正文首内缩；流占高、背景和续框仍按完整 top 推进。
         val contentTop = if (omitLeading) used else top
         flowPosition += top - used + extent - cloneLeading
@@ -1736,7 +1740,7 @@ internal class PageComposer(
             leading = (top - height - remainingClone).coerceAtLeast(0f)
             cloneLeading = 0f
             clearMargin()
-            draft.bottomTrim = 0f
+            draft.bottomEdge = null
             writePage(repeatDecoration = false)
             cloneLeading = remainingClone
         }
@@ -1920,11 +1924,13 @@ internal class PageComposer(
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
         val (flowExtent, scrollRects) = scrollDecorationRects(repeatDecoration)
-        val tailTextTrim = draft.bottomTrim
-        if (draft.bottomTrim > 0f) {
-            val index = draft.bottomTrimLineIndex ?: draft.lines.lastIndex
+        val tailTextTrim = draft.bottomEdge?.value ?: 0f
+        if (tailTextTrim > 0f) {
+            val index = draft.bottomTrimLineIndex
             val line = draft.lines[index]
-            draft.lines[index] = line.copy(rect = line.rect.copy(bottom = line.rect.bottom - draft.bottomTrim))
+            draft.lines[index] = line.copy(
+                rect = line.rect.copy(bottom = line.rect.bottom - tailTextTrim), textBottomTrim = tailTextTrim,
+            )
         }
         var outerBottom = 0f
         for (active in activeBands) {
@@ -2055,12 +2061,13 @@ private class PageDraft(val firstOffset: Int) {
     var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
     var paintOrder = 0
-    var bottomTrim = 0f
+    var bottomEdge: Lazy<Float>? = null
         set(value) {
             field = value
-            bottomTrimLineIndex = if (value > 0f) lines.lastIndex.takeIf { it >= 0 } else null
+            // 后续定位内容可能追加其他行，记住正文行的原下标。
+            bottomTrimLineIndex = lines.lastIndex
         }
-    var bottomTrimLineIndex: Int? = null
+    var bottomTrimLineIndex = -1
         private set
     var firstCfi: String? = null
         private set
@@ -2112,7 +2119,7 @@ private class PageDraft(val firstOffset: Int) {
         result.firstCfi = firstCfi
         result.endCfi = endCfi
         result.lines.addAll(lines)
-        result.bottomTrim = bottomTrim
+        result.bottomEdge = bottomEdge
         result.bottomTrimLineIndex = bottomTrimLineIndex
         result.images.addAll(images)
         result.blockImageClips.putAll(blockImageClips)

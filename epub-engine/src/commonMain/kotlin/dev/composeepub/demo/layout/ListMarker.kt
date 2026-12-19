@@ -99,7 +99,7 @@ internal fun List<MeasuredLine>.withListMarker(marker: ReaderListMarker?): List<
     if (marker == null) return this
     return mapIndexed { index, measured -> measured.copy(
         line = if (index == 0) measured.line.copy(listMarker = marker) else measured.line,
-        box = measured.box.copy(trimTop = 0f, trimBottom = 0f, trimMargin = false),
+        box = measured.box.copy(trimTop = 0f, bottomEdge = null, trimMargin = false),
     ) }
 }
 

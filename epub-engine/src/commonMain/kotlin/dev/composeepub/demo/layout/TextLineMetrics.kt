@@ -27,7 +27,8 @@ internal data class LineBox(
     val ascent: Float,
     val height: Float,
     val trimTop: Float = 0f,
-    val trimBottom: Float = 0f,
+    /** 只在本次构流内求值，跨页试排与回退复用同一份页尾度量。 */
+    val bottomEdge: Lazy<Float>? = null,
     val trimMargin: Boolean = false,
     val contentAscent: Float = 0f,
     val contentDescent: Float = 0f,
@@ -195,8 +196,7 @@ internal class TextLineMetrics(
         return LineBox(
             ascent, height,
             if (canTrim) (ascent - content.ascent).coerceAtLeast(0f) else 0f,
-            if (canTrim && images.isNotEmpty()) imageBottom(checkNotNull(lineText), ascent, height, images)
-            else if (canTrim) (used.descent - content.descent).coerceAtLeast(0f) else 0f,
+            if (canTrim && images.isNotEmpty()) imageBottom(checkNotNull(lineText), ascent, height, images) else null,
             canTrim,
             content.ascent,
             content.descent,
@@ -284,7 +284,9 @@ internal class TextLineMetrics(
     }
 
     /** 图片行的原生文字下限改变后，页尾额度仍须以完整文字总高和真实图片下沿限制。 */
-    private fun imageBottom(text: AnnotatedString, ascent: Float, height: Float, images: List<MeasuredInlineImage>): Float {
+    private fun imageBottom(
+        text: AnnotatedString, ascent: Float, height: Float, images: List<MeasuredInlineImage>,
+    ): Lazy<Float> = lazy(LazyThreadSafetyMode.NONE) {
         val naturalAscent = natural(text).ascent
         checkCancellation()
         val trimmed = withTextStyleCache { measurer.measure(
@@ -303,7 +305,7 @@ internal class TextLineMetrics(
             val descent = image.height - image.item.alignment.ascent(image.height)
             bottom = minOf(bottom, (height - ascent - descent).coerceAtLeast(0f))
         }
-        return bottom
+        bottom
     }
 
     private fun natural(text: AnnotatedString): FontExtents {

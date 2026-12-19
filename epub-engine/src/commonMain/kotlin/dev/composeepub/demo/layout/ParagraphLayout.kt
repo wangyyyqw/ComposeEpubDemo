@@ -1075,7 +1075,13 @@ internal class ParagraphLayout(
     private fun textEdges(measured: MeasuredLine): MeasuredLine {
         val box = measured.box
         if (!box.trimMargin || measured.images.isNotEmpty() || measured.boxes.isNotEmpty()) return measured
+        // 保存调整字距和还原软断点前的原行，后续仅在分页确实需要下沿时测量。
         val line = measured.line
+        val edge = lazy(LazyThreadSafetyMode.NONE) { textBottomTrim(line, box) }
+        return measured.copy(box = box.copy(bottomEdge = edge))
+    }
+
+    private fun textBottomTrim(line: ReaderLine, box: LineBox): Float {
         val input = line.textLayout.layoutInput
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         checkCancellation()
@@ -1092,8 +1098,7 @@ internal class ParagraphLayout(
         checkCancellation()
         // 复用正式自然上沿；这里只读公开总高，不另取单行 baseline 或外推首行差值。
         val descent = trimmed.multiParagraph.height - box.contentAscent
-        val bottom = (box.height - box.ascent - descent).coerceAtLeast(0f)
-        return measured.copy(box = box.copy(trimBottom = bottom))
+        return (box.height - box.ascent - descent).coerceAtLeast(0f)
     }
 
     private fun layout(

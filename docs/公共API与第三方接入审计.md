@@ -520,7 +520,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 横排混合字号与宿主基线
 
-[横排正文](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L164)在显式行高下分别计算段落首选字体和各字号的上下沿。上半行距向下取整，余量归下半部，再取基线上下各自的最大值。表格保留格根和分隔符的原生度量。[单行大字绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1833)考虑超出指定行高的自然上沿。依据为 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、Chromium 的[字体度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc)、[行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)和[行框合并](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)。
+[横排正文](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L135)在显式行高下分别计算段落首选字体和各字号的上下沿。上半行距向下取整，余量归下半部，再取基线上下各自的最大值。表格保留格根和分隔符的原生度量。[单行大字绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1833)考虑超出指定行高的自然上沿。依据为 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、Chromium 的[字体度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc)、[行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)和[行框合并](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)。
 
 桌面 Chrome 159 与解包宿主使用 Menlo、36px 正文、64px 行高和 16–80px 行内字号。1 倍时，36px 与 20px 混排行高从 70px 修正到 69px。排除首尾裁边的两行后，32 行中高度不符的从 9 行降至 0 行，段顶最大累计偏差从 4px 降至 0.001px 以内。
 
@@ -544,7 +544,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 正文的普通行内底色从原生文字跨度移至 `data.backgrounds`。只使用 `drawTextSlice` 的宿主若要保留作者底色，需在文字之前调用相应的 `background.draw(scope)`。整页入口自动处理。表格内的普通行内底色仍保留原生跨度。公开签名未变，分层绘制的内容有变化。见[接入指南](API使用指南.md#在宿主画布上单独绘制文字)与[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L322)。
 
-[行内范围](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L184)按元素和行合并，外层背景跨过粗体、变色和嵌套底色，子元素使用自己的字体。多字符范围一次取最终排版路径的横向边界。[背景上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineBackground.kt)使用元素字体度量和基线位移，保留内边距，按画布密度对齐。参照 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、[背景绘制范围](https://www.w3.org/TR/css-backgrounds-3/#background-clip)、Chromium 的[行内框度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)与[背景边缘取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc)。
+[行内范围](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L231)按元素和行合并，外层背景跨过粗体、变色和嵌套底色，子元素使用自己的字体。多字符范围一次取最终排版路径的横向边界。[背景上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineBackground.kt)使用元素字体度量和基线位移，保留内边距，按画布密度对齐。参照 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、[背景绘制范围](https://www.w3.org/TR/css-backgrounds-3/#background-clip)、Chromium 的[行内框度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)与[背景边缘取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc)。
 
 桌面 Chrome 159 与解包宿主使用 36px Menlo、72px 行高、白色段底和灰色行内背景。16 段覆盖普通底色、渐变、内边距、圆角、阴影、装饰线、混合字号和不同起点。多看波浪线在浏览器侧用标准波浪线对照。整页从左上角比较 360 × 1,172 CSS 像素，未平移，三种密度共 5,906,880 像素。
 
@@ -626,7 +626,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 ### 混合字号与排版密度
 
-从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L56)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
+从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L57)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
 
 - 新排版的行高、基线、选区和断页可能改变。布局指纹升至 v40，旧页码提示与分页索引自动失效。原文 CFI 可继续使用。
 - 仅切换绘制画布时仍复用现有几何。原始视口入口保持 1 倍度量。这里的混排规则不覆盖竖排、表格单元格与表题，未验证所有回退字体或注音组合。
@@ -670,3 +670,28 @@ macOS Chrome 159.0.8154.108 与独立桌面宿主在相同密度下分别排版�
 仓外对照覆盖 4,800 组样式树和 3,000 组嵌套注释树。逐节点比较对齐、标点挤压、是否应用阅读样式和行尾补齐，逐章比较隐藏路径，未见差异。独立桌面宿主用同一份含中文、注音、伪元素和多看脚注的 EPUB，按 1、1.5、2、3 倍密度，分别使用书内字号和 22px 阅读字号，共 60 页。逐页比较位图、行框、原文范围、选区及命中 CFI，结果相同。多看脚注点击和缺失目标的 `alt` 回退通过。
 
 隔离包 SHA-256 为 `090946d6426ba853226f269237d33a86d1f2a78c024c117c8b23e878f7bb4e4e`。主仓 2,461 项通过，缺表格和脚注冻结样书跳过 4 项。独立引擎和带组件的宿主分别通过 91、99 项，上版预编译的 99 项测试直接加载新包通过。六份公开签名、两个推荐包的 JVM 公开描述符及布局指纹 v40 未变。两套示例通过四目标编译，两份 AAR 检查未发现不兼容调用。Android API 34、iOS 27 模拟器均通过图文排版、图集、脚注命中、翻页、关闭和恢复检查。
+
+### 页尾裁边与 iOS 连续重排
+
+与 `ab13584` 对照。横排文字和图文混排在[完整行能放下](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L548)时跳过下沿复测。遇到临界行、页首空间约束或封页时，按[调整字距前的原行](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L1075)计算一次。试排和回退可复用结果。每个可裁边的行框会短暂持有延迟测量对象，交付的页面不保留该对象。内部 `ReaderLine.textBottomTrim` 只记录实际裁去的高度，页内行保持零值。[临界高度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageRootTextTrimTest.kt#L138)检查视口缩短 1 CSS 像素后，四行从 3 + 1 分页变成 2 + 2，原文和 CFI 连续。
+
+独立宿主反复调用 `layout`、`turnPage` 和 `goToCfi` 时，旧版 iOS 可复现“当前章节未能交付页面”。原因是样式缓存删除映射条目后继续读取条目大小，触发 Kotlin/Native 的 `ConcurrentModificationException`。提交 `7beec59` 在移除前扣减字节数，覆盖样式和段落缓存的容量淘汰与主动释放。[两项原生回归](../epub-engine/src/iosTest/kotlin/dev/composeepub/demo/ui/ReaderCacheEvictionTest.kt)在修复前均失败，修复后均通过。
+
+独立桌面宿主将 10 种正文按 1、1.5、2、3 倍密度排版。初测 43 种请求高度中有一部分低于引擎的 120 CSS 像素下限，实际视口重复。复测固定宽度 212，选用 120 至 200 的全部整数高度和 240、320，共 3,320 组。逐页比较 6,891 页的原文起止、CFI、行框上下沿、基线、文字原点、UTF-16 范围及 ARGB 位图 CRC32，未见差异。另用含多看脚注、注音和伪元素的 EPUB 比对 60 页，选区、命中和位图字节均一致。这些结果验证新旧版本的一致性，浏览器对照范围仍以各样式小节为准。
+
+Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍密度以及切回 1 倍时验证 147 与 146 CSS 像素高的临界换页。iOS 另在同一会话重复 20 轮，共 200 次临界排版、翻页和 CFI 返回。主仓桌面 2,462 项通过，缺表格和脚注冻结样书跳过 4 项。独立引擎和带组件的宿主分别通过 91、99 项，旧版预编译的 99 项测试直接加载新包通过。两套示例均通过四目标编译，两份 AAR 未检出不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符和分页指纹 v40 未变。隔离包 SHA-256 为 `a16428d3f01290a050b6543c9e6888fe66fd3b208cbd15fbfa4ce462294d580b`，未覆盖原分发包。
+
+与上节相同的 7 组 48 段样本，每版各 6 个进程交替运行，每个进程预热 15 次、采样 31 次。前 7 组在高视口中容纳全部 48 行。最后一组将中文混排样本的视口高度改为 600 CSS 像素，计入重排、逐页翻完 48 行和返回章首。以下均取进程中位数的中位数，负值表示下降。
+
+| 场景 | 单次耗时毫秒 | 耗时变化 | JVM 单次分配字节 | 分配变化 |
+| --- | --- | --- | --- | --- |
+| 等宽拉丁文，单一字号 | 9.80 → 8.53 | -13.0% | 3,770,340 → 3,435,508 | -8.9% |
+| 等宽拉丁文，含 12px 子段 | 8.15 → 6.54 | -19.8% | 3,592,360 → 3,273,288 | -8.9% |
+| 等宽拉丁文，12 组交替字号 | 20.41 → 15.53 | -23.9% | 16,749,808 → 15,167,824 | -9.4% |
+| 中文短句 | 18.41 → 18.50 | +0.4% | 5,237,004 → 4,882,384 | -6.8% |
+| 中文，含变色小字和粗体 | 26.92 → 24.08 | -10.5% | 8,563,196 → 7,894,132 | -7.8% |
+| 中文，8 组交替字号 | 15.39 → 10.00 | -35.0% | 12,902,876 → 11,661,136 | -9.6% |
+| 中文，含注音 | 12.54 → 12.75 | +1.6% | 5,108,332 → 5,077,568 | -0.6% |
+| 中文，含变色小字和粗体，分页阅读 | 30.66 → 27.44 | -10.5% | 8,896,896 → 8,352,732 | -6.1% |
+
+中文短句和注音样本耗时分别增加 0.45% 和 1.64%，这两组未观察到提速。JVM 飞行记录器对三组拉丁文共 138 次重排抽样，调用栈含页尾文字测量或其准备步骤的分配权重从约 105 MiB 降至 3.5 MiB。该数字只用于定位分配来源。短页中临界行所占比例更高，注音等不参与裁边的正文也不会直接受益。桌面 JVM 分配量不代表移动端峰值内存。

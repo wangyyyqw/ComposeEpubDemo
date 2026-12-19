@@ -225,7 +225,7 @@ data class ReaderLine internal constructor(
     internal val continuationSafe: Boolean = false,
     /** 分页器实际应用到本页首部的文字 trim；仅本页首行可能非零。 */
     internal val textTopTrim: Float = 0f,
-    /** 分页器记录的本行尾部文字 trim；仅页尾收尾时会被应用。 */
+    /** 分页器实际应用到页尾文字的裁边量。其他行保留零值。 */
     internal val textBottomTrim: Float = 0f,
     internal val listMarker: ReaderListMarker? = null,
     /** 仅绘制载荷；尾字形没有新增原文、CFI 或可选择码元。 */
