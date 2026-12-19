@@ -25,10 +25,48 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ScrollChapterLayoutTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `分页追加跨空页只调整原末片且接缝和来源与完整排版一致`() {
+        val chapter = chapter("p {margin:0;font-size:16px;line-height:40px}") {
+            listOf(EpubElement("p", emptyMap(), listOf(EpubText("滚动😀正文与接缝".repeat(40)))))
+        }
+        val pages = paginate(chapter, 105, 105)
+        val empty = ReaderPage(0, chapter.path, 105, 105, 0, 0, "", null, null,
+            emptyList(), emptyList(), emptyList(), emptyList())
+        val input = listOf(empty, pages[0], pages[1], empty) + pages.drop(2)
+        val layout = ScrollChapterLayout.fromPages(0, input.take(3))
+        val index = ChapterScrollIndex(chapter, layout)
+        val first = assertNotNull(layout.segmentAt(1))
+        val tail = assertNotNull(layout.segmentAt(2))
+        assertEquals(2, layout.appendPublished(input.take(4)))
+        assertSame(tail, layout.segmentAt(2))
+        index.updateFrom(layout.appendPublished(input))
+        assertSame(first, layout.segmentAt(1))
+        assertNull(layout.segmentAt(0))
+        assertNull(layout.segmentAt(3))
+        assertEquals(layout.offsetOfPage(3), layout.offsetOfPage(4))
+        assertEquals(4, layout.pageAtOffset(layout.offsetOfPage(4)))
+        assertTrue(assertNotNull(layout.segmentAt(2)).extent > tail.extent)
+        val full = ScrollChapterLayout.fromPages(0, input)
+        val expected = ChapterScrollIndex(chapter, full)
+        assertEquals(full.extent, layout.extent)
+        for (segment in full.segments) {
+            val page = segment.pageIndex
+            val actual = assertNotNull(layout.segmentAt(page))
+            assertEquals(segment.extent, actual.extent)
+            assertEquals(segment.content.lines, actual.content.lines)
+            assertEquals(full.offsetOfPage(page), layout.offsetOfPage(page))
+            val cfi = assertNotNull(expected.cfiAt(page, 0f))
+            assertEquals(cfi, index.cfiAt(page, 0f))
+            assertEquals(expected.positionForCfi(cfi), index.positionForCfi(cfi))
+        }
+    }
 
     @Test
     fun `连续切片复用分页行并在接缝恢复基线间距`() {

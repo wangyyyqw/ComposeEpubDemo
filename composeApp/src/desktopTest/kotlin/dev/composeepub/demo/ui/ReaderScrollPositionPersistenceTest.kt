@@ -61,6 +61,7 @@ class ReaderScrollPositionPersistenceTest {
         reader.stageScrollPosition(0, 2, 37.75f, reader.navigationVersion)
         val latest = assertNotNull(reader.currentPosition)
         assertEquals(first.cfi, latest.cfi, "小于一像素的位移仍属于同一可见行")
+        assertSame(first.pageHint?.layoutFingerprint, latest.pageHint?.layoutFingerprint)
         assertEquals(37.75f, latest.pageHint?.scrollOffset)
         fixture.closeReader()
         assertEquals(latest, reader.currentPosition, "取消后只保存最后确认快照")
@@ -122,8 +123,11 @@ class ReaderScrollPositionPersistenceTest {
         assertNotEquals(37.25f, resized.scrollRestorePosition?.offset)
         assertNotEquals(saved.pageHint?.layoutFingerprint, resized.currentPosition?.pageHint?.layoutFingerprint)
         val previousVersion = resized.navigationVersion
+        val previousPage = resized.scrollPages.first()
+        assertNotNull(resized.sourcePageForScroll(previousPage))
         fixture.applyPreferences(resized, scrollPositionPreferences.copy(fontSizePx = 20f))
         awaitScrollPosition { resized.currentChapterPageCount != null }
+        assertNull(resized.sourcePageForScroll(previousPage), "重排后同一页号不能复用旧切片")
         val resizedPosition = resized.currentPosition
         resized.stageScrollPosition(0, 0, 1f, previousVersion)
         assertEquals(resizedPosition, resized.currentPosition, "旧代次不覆盖新布局")
@@ -213,10 +217,19 @@ class ReaderScrollPositionPersistenceTest {
         val waiting = fixture.open(LibraryStore(fixture.directory).books().single(), platform = fonts.platform, complete = false)
         withTimeout(5_000) { gate.started.await() }
         awaitScrollPosition { waiting.pageAt(PageTarget(0, 0)) != null }
+        val prefix = waiting.scrollPages
         assertNull(waiting.currentPage, "已发布页含CFI也不能在字体依赖未冻结时采用像素偏移")
         assertNull(waiting.scrollRestorePosition)
         gate.release.countDown()
         awaitScrollPosition { waiting.currentChapterPageCount != null }
+        val complete = waiting.scrollPages
+        assertTrue(complete.size > prefix.size)
+        for ((i, page) in prefix.withIndex()) {
+            if (i == prefix.lastIndex && page.segment.content.tailTextTrim > 0f) {
+                assertTrue(complete[i].segment.extent > page.segment.extent)
+                assertNull(waiting.sourcePageForScroll(page))
+            } else assertSame(page.segment, complete[i].segment)
+        }
         assertEquals(saved.cfi, waiting.readingCfi)
         val target = assertNotNull(waiting.scrollRestorePosition)
         assertEquals(37.25f, target.offset)

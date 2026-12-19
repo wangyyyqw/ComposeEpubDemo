@@ -17,19 +17,30 @@ internal data class ScrollPosition(val pageIndex: Int, val offset: Float, val ex
 
 /** 从滚动切片中的真实原文来源建立 CFI 与可见行之间的定位索引。 */
 internal class ChapterScrollIndex(
-    chapter: EpubChapter,
-    layout: ScrollChapterLayout,
+    private val chapter: EpubChapter,
+    private val layout: ScrollChapterLayout,
+    private val cfiIndex: ChapterCfiIndex = ChapterCfiIndex(chapter),
 ) {
-    private val cfiIndex = ChapterCfiIndex(chapter)
-    private val anchors = buildList {
-        for (segment in layout.segments) addPageAnchors(chapter, segment)
-    }.sortedWith { first, last ->
+    private val order = Comparator<ScrollSourceAnchor> { first, last ->
         val source = first.start.sourceOrder(last.start)
         if (source != 0) source else first.pageIndex.compareTo(last.pageIndex)
     }
+    private val byPage = mutableMapOf<Int, List<ScrollSourceAnchor>>()
+    private var lastAnchor: ScrollSourceAnchor? = null
+    private var lastCfi: String? = null
 
-    // 先按原文稳定排序，再按页分组。同高度的重复表头与正文仍按原顺序消歧。
-    private val byPage = anchors.groupBy(ScrollSourceAnchor::pageIndex)
+    init { updateFrom(0) }
+
+    /** 只更新原末页和新增切片。各页独立稳定排序，重复表头仍以原文顺序、页号消歧。 */
+    fun updateFrom(firstChanged: Int) {
+        for (i in firstChanged until layout.segments.size) {
+            val segment = layout.segments[i]
+            val anchors = mutableListOf<ScrollSourceAnchor>()
+            anchors.addPageAnchors(chapter, segment)
+            anchors.sortWith(order)
+            byPage[segment.pageIndex] = anchors
+        }
+    }
 
     fun positionForCfi(cfi: String, allowNearest: Boolean = true): ScrollPosition? {
         val point = cfiIndex.resolve(cfi) ?: cfiIndex.resolveRange(cfi)?.start ?: return null
@@ -38,8 +49,8 @@ internal class ChapterScrollIndex(
     }
 
     private fun anchorFor(point: DocumentPoint, allowNearest: Boolean): ScrollSourceAnchor? {
-        val normalized = point.normalizeSurrogate(chapterRoot = cfiIndexChapterRoot)
-        val exact = anchors.firstOrNull { anchor ->
+        val normalized = point.normalizeSurrogate(chapter.root)
+        val exact = firstInSourceOrder { anchor ->
             if (normalized.offset == null) {
                 anchor.start.sourcePath.size >= normalized.sourcePath.size &&
                     normalized.sourcePath.indices.all { anchor.start.sourcePath[it] == normalized.sourcePath[it] }
@@ -50,23 +61,36 @@ internal class ChapterScrollIndex(
                     (normalized.offset < end || start == end && normalized.offset == start)
             }
         }
-        if (!allowNearest) return exact
-        val next = exact ?: anchors.firstOrNull { it.start.sourceOrder(normalized) >= 0 }
-        return next ?: anchors.lastOrNull { it.start.sourceOrder(normalized) <= 0 }
+        if (exact != null || !allowNearest) return exact
+        return firstInSourceOrder { it.start.sourceOrder(normalized) >= 0 }
+            ?: byPage.values.asSequence().mapNotNull { it.lastOrNull() }.maxWithOrNull(order)
+    }
+
+    private inline fun firstInSourceOrder(matches: (ScrollSourceAnchor) -> Boolean): ScrollSourceAnchor? {
+        var first: ScrollSourceAnchor? = null
+        for (page in byPage.values) {
+            if (page.isEmpty() || first != null && order.compare(page.first(), first) >= 0) continue
+            val candidate = page.firstOrNull(matches) ?: continue
+            if (first == null || order.compare(candidate, first) < 0) first = candidate
+        }
+        return first
     }
 
     /** 返回该页在 [offset] 处首个可见来源的 CFI；页内空隙继续寻找下一行，不跳回页首。 */
     fun cfiAt(pageIndex: Int, offset: Float): String? {
         if (!offset.isFinite()) return null
         val page = byPage[pageIndex] ?: return null
-        val selected = page.asSequence().filter { it.offset + it.height > offset }
-            .minByOrNull(ScrollSourceAnchor::offset) ?: page.maxByOrNull(ScrollSourceAnchor::offset) ?: return null
-        val point = selected.start.normalizeSurrogate(chapterRoot = cfiIndexChapterRoot)
-        return cfiIndex.pointAt(point.sourcePath, point.offset)
+        var visible: ScrollSourceAnchor? = null
+        for (anchor in page) {
+            if (anchor.offset + anchor.height > offset && (visible == null || anchor.offset < visible.offset)) visible = anchor
+        }
+        val selected = visible ?: page.maxByOrNull(ScrollSourceAnchor::offset) ?: return null
+        if (selected === lastAnchor) return lastCfi
+        val point = selected.start
+        lastAnchor = selected
+        lastCfi = cfiIndex.pointAt(point.sourcePath, point.offset)
+        return lastCfi
     }
-
-    // 保留原始章节 DOM，仅用于 UTF-16 代理对边界归一化。
-    private val cfiIndexChapterRoot = chapter.root
 
     private data class ScrollSourceAnchor(
         val pageIndex: Int,

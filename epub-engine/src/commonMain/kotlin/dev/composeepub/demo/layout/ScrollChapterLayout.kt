@@ -13,46 +13,74 @@ data class ScrollPageSegment(
 )
 
 /** 一章可直接供连续滚动列表使用的分页切片。 */
-internal class ScrollChapterLayout(
-    val spineIndex: Int,
-    val segments: List<ScrollPageSegment>,
-) {
-    val extent: Float get() = segments.sumOf { it.extent.toDouble() }.toFloat()
+internal class ScrollChapterLayout private constructor(val spineIndex: Int) {
+    private val visible = mutableListOf<ScrollPageSegment>()
+    private val bottoms = mutableListOf<Float>()
+    private var total = 0.0
+    var pageCount = 0
+        private set
+    val segments: List<ScrollPageSegment> get() = visible
+    val extent: Float get() = total.toFloat()
+
+    // 物理页可能没有滚动内容。连续页直接取下标，跳过空页后按原页号二分。
+    private fun locate(pageIndex: Int): Int {
+        if (visible.getOrNull(pageIndex)?.pageIndex == pageIndex) return pageIndex
+        return visible.binarySearchBy(pageIndex) { it.pageIndex }
+    }
+
+    fun segmentAt(pageIndex: Int): ScrollPageSegment? = visible.getOrNull(locate(pageIndex))
 
     fun offsetOfPage(pageIndex: Int): Float {
-        var result = 0f
-        for (segment in segments) {
-            if (segment.pageIndex >= pageIndex) break
-            result += segment.extent
-        }
-        return result
+        val index = locate(pageIndex)
+        val before = if (index < 0) index.inv() else index
+        return bottoms.getOrNull(before - 1) ?: 0f
     }
 
     fun pageAtOffset(offset: Float): Int {
-        if (segments.isEmpty()) return 0
-        var top = 0f
-        for (segment in segments) {
-            val bottom = top + segment.extent
-            if (offset < bottom) return segment.pageIndex
-            top = bottom
+        if (visible.isEmpty()) return 0
+        var low = 0
+        var high = visible.lastIndex
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (offset < bottoms[mid]) high = mid else low = mid + 1
         }
-        return segments.last().pageIndex
+        return visible[low].pageIndex
+    }
+
+    /** 同一次分页只追加稳定页。返回首个变化的切片下标，供定位索引同步更新。 */
+    fun appendPublished(pages: List<ReaderPage>): Int {
+        val start = pageCount
+        pageCount = pages.size
+        var last = pages.lastIndex
+        while (last >= start && !pages[last].hasScrollContent()) last--
+        if (last < start) return visible.size
+
+        // 原末页变为中间页时，只有裁过页尾的切片需要补回行距。
+        val tail = visible.lastOrNull()?.takeIf { pages[it.pageIndex].tailTextTrim != 0f }
+        if (tail != null) {
+            visible.removeAt(visible.lastIndex)
+            bottoms.removeAt(bottoms.lastIndex)
+            total -= tail.extent
+        }
+        val changed = visible.size
+        if (tail != null) append(pages[tail.pageIndex], tail.pageIndex, false)
+        for (i in start..last) {
+            if (i == last || pages[i].hasScrollContent()) append(pages[i], i, i == last)
+        }
+        return changed
+    }
+
+    private fun append(page: ReaderPage, index: Int, last: Boolean) {
+        val segment = compactPage(page, index, first = visible.isEmpty(), last = last)
+        visible.add(segment)
+        // 页顶沿用逐页 Float 相加的取整，整章高度沿用 Double 求和。
+        bottoms.add((bottoms.lastOrNull() ?: 0f) + segment.extent)
+        total += segment.extent
     }
 
     companion object {
-        fun fromPages(spineIndex: Int, pages: List<ReaderPage>): ScrollChapterLayout {
-            val visible = pages.mapIndexedNotNull { index, page ->
-                page.takeIf { it.hasScrollContent() }?.let { index to it }
-            }
-            if (visible.isEmpty()) return ScrollChapterLayout(spineIndex, emptyList())
-            val result = visible.mapIndexed { index, page ->
-                compactPage(
-                    page.second, page.first,
-                    first = index == 0, last = index == visible.lastIndex,
-                )
-            }
-            return ScrollChapterLayout(spineIndex, result)
-        }
+        fun fromPages(spineIndex: Int, pages: List<ReaderPage>): ScrollChapterLayout =
+            ScrollChapterLayout(spineIndex).also { it.appendPublished(pages) }
 
         private fun compactPage(page: ReaderPage, pageIndex: Int, first: Boolean, last: Boolean): ScrollPageSegment {
             // 固定页、画廊和特殊文字仍保留原视口；绘制组效果不改变分页切片的排版高度。
@@ -89,10 +117,9 @@ private fun ReaderPage.requiresConservativeScrollExtent(): Boolean {
     // 只有书页背景的空章没有文字流高，压缩到一像素会使整张背景消失。
     if (sourceText.isBlank() && images.isEmpty() &&
         (authorPageBackgroundImage != null || authorPageGradient != null || authorPageBackground != null)) return true
-    if ((lines + tableLines).any {
-            !it.continuationSafe || it.emphasisRuns.isNotEmpty() || it.verticalGlyphs.isNotEmpty() ||
-                it.verticalRubies.isNotEmpty()
-        }) return true
+    fun special(line: ReaderLine) = !line.continuationSafe || line.emphasisRuns.isNotEmpty() ||
+        line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty()
+    if (lines.any(::special) || tableLines.any(::special)) return true
     if (lines.isNotEmpty() || tableLines.isNotEmpty() || textSlices.isNotEmpty()) return false
     if (images.isEmpty()) return false
     val page = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())

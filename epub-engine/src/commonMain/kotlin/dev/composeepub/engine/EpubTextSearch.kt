@@ -22,14 +22,9 @@ class EpubTextSearch internal constructor(private val session: EpubSession) {
     /** 按阅读顺序扫描，逐章回调累计结果。只需要最终结果时可以省略回调。 */
     suspend fun scan(query: String, onProgress: (EpubSearchUpdate) -> Unit = {}): List<EpubMatch> {
         check(session.isActive) { "阅读会话已关闭" }
-        val matches = mutableListOf<EpubMatch>()
-        EpubSearch(session).scan(query) { progress ->
-            for (index in matches.size until progress.results.size) {
-                matches += EpubMatch(progress.results[index], owner)
-            }
-            onProgress(EpubSearchUpdate(matches.toList(), progress.scanned, progress.total))
+        return EpubSearch(session).scanMapped(query, { hits -> hits.map { EpubMatch(it, owner) } }) { results, scanned, total ->
+            onProgress(EpubSearchUpdate(results, scanned, total))
         }
-        return matches
     }
 
     /** 重新核验原文来源。跨会话、隐藏、无法定位或已被新导航替换的结果返回空值。 */

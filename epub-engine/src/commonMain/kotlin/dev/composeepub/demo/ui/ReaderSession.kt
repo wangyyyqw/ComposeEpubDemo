@@ -125,12 +125,10 @@ private data class ChapterPageDraft(
     val fontBytes: Map<FontSourceKey, Long>, val complete: Boolean, val fontDependency: String,
 )
 
-private data class ScrollChapterState(
-    val pageCount: Int,
-    val layout: ScrollChapterLayout,
-    val index: ChapterScrollIndex,
-    val hitIndex: ChapterCfiIndex,
-)
+private class ScrollChapterState(ready: ChapterPages.Ready) {
+    val layout = ScrollChapterLayout.fromPages(ready.chapter.spineIndex, ready.pages)
+    val index = ChapterScrollIndex(ready.chapter, layout, ready.index.cfiIndex)
+}
 
 private sealed interface ChapterPages {
     data object Loading : ChapterPages
@@ -139,7 +137,7 @@ private sealed interface ChapterPages {
     data class Ready(
         val pages: List<ReaderPage>, val chapter: EpubChapter, val index: ChapterPageIndex,
         val coordinates: ChapterTextCoordinates, val tocIndex: ChapterTocIndex, val estimate: ChapterPayloadEstimate,
-        val complete: Boolean, val fontDependency: String, val failed: Boolean = false,
+        val complete: Boolean, val layoutFingerprint: String?, val failed: Boolean = false,
         val verifiedPageBreaks: Int = 0,
     ) : ChapterPages
 }
@@ -233,10 +231,13 @@ class ReaderSession internal constructor(
     val chapterCount: Int get() = book.chapters.size
     /** 当前及邻章已发布的滚动片段；窗口范围与分页会话的章节缓存一致。 */
     val scrollPages: List<ReaderScrollPage>
-        get() = nearbyChapterIndices().flatMap { index ->
-            val ready = chapters[index] as? ChapterPages.Ready ?: return@flatMap emptyList()
-            val state = scrollState(index, ready)
-            state.layout.segments.map { ReaderScrollPage(index, it.pageIndex, it) }
+        get() = buildList {
+            for (index in nearbyChapterIndices()) {
+                val ready = chapters[index] as? ChapterPages.Ready ?: continue
+                for (segment in scrollState(index, ready).layout.segments) {
+                    add(ReaderScrollPage(index, segment.pageIndex, segment))
+                }
+            }
         }
     /** 仅由程序化导航、重排和模式切换设置；用户 stage 不产生新的回位目标。 */
     val scrollRestorePosition: ReaderScrollViewport? get() = scrollRestore?.takeIf {
@@ -312,7 +313,7 @@ class ReaderSession internal constructor(
             val index = viewport?.chapterIndex ?: chapterIndex
             val ready = chapters[index] as? ChapterPages.Ready ?: return ""
             val page = if (viewport != null) {
-                scrollState(index, ready).layout.segments.firstOrNull { it.pageIndex == viewport.pageIndex }?.content
+                scrollState(index, ready).layout.segmentAt(viewport.pageIndex)?.content
                     ?: return ""
             } else committed
             return page.lineTextAt(viewport?.offset, ready.chapter.root)
@@ -337,16 +338,15 @@ class ReaderSession internal constructor(
     fun hitTestScrollPage(chapterIndex: Int, pageIndex: Int, position: Offset): ReaderPageHit? {
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
         val state = scrollState(chapterIndex, ready)
-        val segment = state.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return null
-        return segment.content.hitTest(position, state.hitIndex)
+        val segment = state.layout.segmentAt(pageIndex) ?: return null
+        return segment.content.hitTest(position, ready.index.cfiIndex)
     }
 
     /** 切片使用裁剪后的坐标命中，异步资源校验仍绑定产生它的原始分页。 */
     internal fun sourcePageForScroll(page: ReaderScrollPage): ReaderPage? {
         if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || page.chapterIndex !in nearbyChapterIndices()) return null
         val ready = chapters[page.chapterIndex] as? ChapterPages.Ready ?: return null
-        val segments = scrollState(page.chapterIndex, ready).layout.segments
-        if (segments.none { it === page.segment && it.pageIndex == page.pageIndex }) return null
+        if (scrollState(page.chapterIndex, ready).layout.segmentAt(page.pageIndex) !== page.segment) return null
         return ready.pages.getOrNull(page.pageIndex)
     }
 
@@ -743,7 +743,7 @@ class ReaderSession internal constructor(
         if (chapterIndex !in nearbyChapterIndices() || targetChapterIndex !in nearbyChapterIndices()) return false
         val viewportReady = chapters[chapterIndex] as? ChapterPages.Ready ?: return false
         val viewportState = scrollState(chapterIndex, viewportReady)
-        val viewportSegment = viewportState.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return false
+        val viewportSegment = viewportState.layout.segmentAt(pageIndex) ?: return false
         if (offset > viewportSegment.extent) return false
         val targetReady = chapters[targetChapterIndex] as? ChapterPages.Ready ?: return false
         val targetState = scrollState(targetChapterIndex, targetReady)
@@ -783,7 +783,7 @@ class ReaderSession internal constructor(
         if (!offset.isFinite() || offset < 0f) return
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
         val state = scrollState(chapterIndex, ready)
-        val segment = state.layout.segments.firstOrNull { it.pageIndex == pageIndex } ?: return
+        val segment = state.layout.segmentAt(pageIndex) ?: return
         if (offset > segment.extent) return
         val viewport = ReaderScrollViewport(chapterIndex, pageIndex, offset, navigationVersion)
         stagedScroll = viewport
@@ -826,9 +826,7 @@ class ReaderSession internal constructor(
             actual.chapterIndex !in nearbyChapterIndices()
         ) return false
         val ready = chapters[actual.chapterIndex] as? ChapterPages.Ready ?: return false
-        val segment = scrollState(actual.chapterIndex, ready).layout.segments.firstOrNull {
-            it.pageIndex == actual.pageIndex
-        } ?: return false
+        val segment = scrollState(actual.chapterIndex, ready).layout.segmentAt(actual.pageIndex) ?: return false
         if (actual.offset > segment.extent) return false
         stagedScroll = actual
         scrollRestore = null
@@ -1173,13 +1171,11 @@ class ReaderSession internal constructor(
     private fun pages(index: Int): List<ReaderPage>? = (chapters[index] as? ChapterPages.Ready)?.pages
 
     private fun scrollState(index: Int, ready: ChapterPages.Ready): ScrollChapterState {
-        val cached = scrollLayouts[index]
-        if (cached != null && cached.pageCount == ready.pages.size) return cached
-        val layout = ScrollChapterLayout.fromPages(ready.chapter.spineIndex, ready.pages)
-        return ScrollChapterState(ready.pages.size, layout, ChapterScrollIndex(ready.chapter, layout),
-            ChapterCfiIndex(ready.chapter)).also {
-            scrollLayouts[index] = it
+        val state = scrollLayouts.getOrPut(index) { ScrollChapterState(ready) }
+        if (state.layout.pageCount < ready.pages.size) {
+            state.index.updateFrom(state.layout.appendPublished(ready.pages))
         }
+        return state
     }
 
     private fun visibleChapterOffset(chapter: Int, page: Int, offset: Float): Float? {
@@ -1188,7 +1184,7 @@ class ReaderSession internal constructor(
             val ready = chapters[index] as? ChapterPages.Ready ?: continue
             val layout = scrollState(index, ready).layout
             if (index == chapter) {
-                if (layout.segments.none { it.pageIndex == page }) return null
+                if (layout.segmentAt(page) == null) return null
                 return result + layout.offsetOfPage(page) + offset
             }
             if (index < chapter) result += layout.extent
@@ -1201,9 +1197,10 @@ class ReaderSession internal constructor(
         val ready = chapters[index] as? ChapterPages.Ready ?: return
         if (ready.pageForCfi(cfi) == null) return
         val state = scrollState(index, ready)
-        val retained = confirmedScroll?.takeIf {
-            it.chapterIndex == index && it.navigationVersion == navigationVersion && ready.index.containsCfi(it.pageIndex, cfi) &&
-                state.layout.segments.any { segment -> segment.pageIndex == it.pageIndex && it.offset <= segment.extent }
+        val retained = confirmedScroll?.takeIf { viewport ->
+            viewport.chapterIndex == index && viewport.navigationVersion == navigationVersion &&
+                ready.index.containsCfi(viewport.pageIndex, cfi) &&
+                state.layout.segmentAt(viewport.pageIndex)?.let { viewport.offset <= it.extent } == true
         }
         val position = if (retained != null) retained else {
             val target = state.index.positionForCfi(cfi) ?: return
@@ -1239,7 +1236,7 @@ class ReaderSession internal constructor(
                     ensureActive()
                     if (pagination === request && jobs[index] === owner) {
                         val previous = chapters[index] as? ChapterPages.Ready
-                        acceptPages(index, previous?.copy(failed = true) ?: ChapterPages.Failed)
+                        acceptPages(index, previous?.copy(failed = true, layoutFingerprint = null) ?: ChapterPages.Failed)
                     }
                 }
                 ensureActive()
@@ -1270,7 +1267,10 @@ class ReaderSession internal constructor(
         paginate(index, request, hints, acquired) { batch ->
             context.ensureActive()
             if (pagination !== request || jobs[index] !== context[Job]) throw CancellationException("分页代次已失效")
-            val layout = if (lookup != null && batch.complete) layoutFingerprint(request, batch.fontDependency).decodeHex() else null
+            val fingerprint = if (batch.complete && (contentRevision != null || lookup != null)) {
+                layoutFingerprint(request, batch.fontDependency)
+            } else null
+            val layout = if (lookup != null) fingerprint?.decodeHex() else null
             val cached = lookup?.cached?.takeIf { layout == null || it.layout == layout }
             if (cached == null || !batch.content.index.replay(batch.pages, cached::checkpoint) { context.ensureActive() }) {
                 batch.content.index.append(batch.pages) { context.ensureActive() }
@@ -1280,7 +1280,7 @@ class ReaderSession internal constructor(
             val replayed = batch.content.index.replayedPageCount
             val estimate = if (replayed == 0) batch.estimate else batch.estimate.copy(bytes = batch.estimate.bytes + replayed * 64L)
             val result = ChapterPages.Ready(delivered, batch.content.chapter, batch.content.index, batch.content.coordinates,
-                batch.content.tocIndex, estimate, batch.complete, batch.fontDependency,
+                batch.content.tocIndex, estimate, batch.complete, fingerprint,
                 verifiedPageBreaks = if (batch.complete) batch.content.pageBreaks?.accepted ?: 0 else 0)
             acceptPages(index, result)
             if (lookup != null && layout != null) {
@@ -1321,13 +1321,16 @@ class ReaderSession internal constructor(
 
     private fun publish(index: Int, result: ChapterPages): Boolean {
         var notifyPosition = false
-        scrollLayouts.remove(index)
+        // 同一分页任务的稳定页只追加，滚动窗口下次读取时再同步。
+        if (result !is ChapterPages.Ready || (chapters[index] as? ChapterPages.Ready)?.index !== result.index) {
+            scrollLayouts.remove(index)
+        }
         if (index == chapterIndex && result is ChapterPages.Ready && navigation?.chapterIndex != index) {
             val candidate = if (anchorInitialized) anchorCfi else pendingCfi
             val savedHint = pendingPageHint
             val waitingForLayout = !result.complete &&
                 (savedHint?.layoutFingerprint != null || savedHint?.scrollOffset != null)
-            val hint = savedHint?.takeIf { it.layoutFingerprint == null || it.layoutFingerprint == layoutFingerprint(result) }
+            val hint = savedHint?.takeIf { it.layoutFingerprint == null || it.layoutFingerprint == result.layoutFingerprint }
             val waitingForHint = waitingForLayout || hint != null && hint.pageIndex !in result.pages.indices && !result.complete
             val restoredPage = when {
                 candidate == null || waitingForHint -> null
@@ -1442,18 +1445,13 @@ class ReaderSession internal constructor(
             if (readingLayoutMode == ReadingLayoutMode.Paged) ReaderPageHint(pageIndex, revision)
             else confirmedScroll?.takeIf { it.navigationVersion == navigationVersion }?.let { viewport ->
                 val ready = chapters[viewport.chapterIndex] as? ChapterPages.Ready
-                ReaderPageHint(viewport.pageIndex, revision, ready?.let(::layoutFingerprint), viewport.offset)
+                ReaderPageHint(viewport.pageIndex, revision, ready?.layoutFingerprint, viewport.offset)
             }
         }
         return ReaderPosition(cfi, hint).also { confirmedPosition = it }
     }
 
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
-    private fun layoutFingerprint(ready: ChapterPages.Ready): String? {
-        if (!ready.complete || ready.failed) return null
-        return layoutFingerprint(pagination ?: return null, ready.fontDependency)
-    }
-
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
             append("compose-epub-layout-v24;").append(request.layoutContract.name)

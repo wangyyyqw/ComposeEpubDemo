@@ -18,6 +18,7 @@ import dev.composeepub.demo.search.ReaderSearch
 import dev.composeepub.demo.search.ReaderSearchProgress
 import dev.composeepub.demo.search.ReaderSearchHit
 import dev.composeepub.demo.search.ReaderSearchSource
+import dev.composeepub.engine.EpubSearchUpdate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,6 +35,24 @@ import kotlin.test.assertTrue
 
 /** 经正式 EPUB 打开、会话 ZIP worker、原文核验及严格导航，不借扫描偏移模拟 CFI。 */
 class ReaderSearchSessionTest {
+    @Test
+    fun `公开搜索逐章共享稳定快照并保留无命中章进度`() = searchSession(
+        listOf("<p>${"aa ".repeat(80)}</p>", "<p>无命中</p>", "<p>aa</p>"),
+    ) { fixture ->
+        val updates = mutableListOf<EpubSearchUpdate>()
+        val search = fixture.reader.reading.search
+        val result = search.scan(" aa ", updates::add)
+        assertEquals(listOf(1, 2, 3), updates.map { it.scanned })
+        assertEquals(listOf(80, 80, 81), updates.map { it.results.size })
+        assertSame(updates.first().results, updates[1].results)
+        assertSame(updates.first().results.first(), result.first())
+        assertEquals(2, result.last().chapterIndex)
+        assertEquals(result, updates.last().results)
+        assertTrue(search.scan(" ", updates::add).isEmpty())
+        assertEquals(0, updates.last().total)
+        assertEquals(80, updates.first().results.size)
+    }
+
     @Test
     fun `逐章轻扫包括隐藏与表格累计超过200且不分页解图借字体`() = searchSession(
         listOf("<p>${"aa ".repeat(240)}</p><img src=\"missing.png\"/>", "<p style=\"display:none\">aa</p><table><tr><td>aa</td></tr></table>"),

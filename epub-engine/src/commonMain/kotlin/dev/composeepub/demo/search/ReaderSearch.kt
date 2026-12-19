@@ -1,5 +1,6 @@
 package dev.composeepub.demo.search
 
+import androidx.compose.runtime.mutableStateListOf
 import dev.composeepub.demo.position.DocumentRange
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,16 +31,29 @@ interface ReaderSearchSource {
 /** 顺序扫描并逐章发布累计快照；章节内容由同一阅读会话按需取得，不在此缓存全文。 */
 class ReaderSearch(private val source: ReaderSearchSource) {
     suspend fun scan(query: String, publish: (ReaderSearchProgress) -> Unit) {
+        scanMapped(query, { it }) { results, scanned, total ->
+            publish(ReaderSearchProgress(results, scanned, total))
+        }
+    }
+
+    /** 只转换本章新增命中。快照列表的 toList 共享不可变存储，后续追加不会改变已发出的结果。 */
+    internal suspend fun <T> scanMapped(
+        query: String,
+        mapChapter: (List<ReaderSearchHit>) -> List<T>,
+        publish: (List<T>, Int, Int) -> Unit,
+    ): List<T> {
         val value = query.trim()
-        if (value.isEmpty()) { publish(ReaderSearchProgress(emptyList(), 0, 0)); return }
+        if (value.isEmpty()) return emptyList<T>().also { publish(it, 0, 0) }
         val total = source.searchChapterCount
-        val results = mutableListOf<ReaderSearchHit>()
+        val results = mutableStateListOf<T>()
         for (index in 0 until total) {
             currentCoroutineContext().ensureActive()
-            results += source.searchChapter(index, value)
+            val hits = source.searchChapter(index, value)
             currentCoroutineContext().ensureActive()
-            publish(ReaderSearchProgress(results.toList(), index + 1, total))
+            if (hits.isNotEmpty()) results.addAll(mapChapter(hits))
+            publish(results.toList(), index + 1, total)
             yield()
         }
+        return results.toList()
     }
 }

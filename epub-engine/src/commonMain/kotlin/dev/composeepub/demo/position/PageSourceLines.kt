@@ -7,7 +7,9 @@ import dev.composeepub.demo.layout.translated
 /** 复用绘制带保留的真实来源，使重复表头和跨页续格可命中，不再次累计章节原文。 */
 internal fun ReaderPage.positionLines(checkCancellation: () -> Unit = {}): List<ReaderLine> {
     checkCancellation()
-    val result = (lines + tableLines).toMutableList()
+    if (textSlices.none { it.tableSources.isNotEmpty() }) return if (tableLines.isEmpty()) lines else lines + tableLines
+    val result = lines.toMutableList()
+    result.addAll(tableLines)
     val existing = result.toHashSet()
     for (slice in textSlices) for (source in slice.tableSources) {
         checkCancellation()
