@@ -98,6 +98,35 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 在宿主画布上单独绘制文字
+
+用 `data.textSlices` 的下标选择本次要绘制的文字带。一个文字带可能包含同一段的多行，和 `lines`、`tableLines` 的下标没有对应关系。换页、重排、切换图集帧或滚动切片后，用新数据准备配色并重新选择下标。
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import dev.composeepub.engine.EpubPageData
+import dev.composeepub.engine.EpubPalette
+
+fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offset) -> Unit {
+    val paint = data.preparePaint(palette)
+    val indices = data.textSlices.indices
+    return { inset ->
+        translate(inset.x, inset.y) {
+            scale(density, pivot = Offset.Zero) {
+                for (index in indices) paint.drawTextSlice(this, index)
+            }
+        }
+    }
+}
+```
+
+在排版或配色变化时调用 `prepareTextLayer`，每帧在宿主的 `DrawScope` 中调用返回的函数，传入物理像素边距。画布若已处于正文 CSS 像素坐标，可直接调用 `paint.drawTextSlice(this, index)`。文字带会应用 `paintShiftY`、阴影和装饰线，并裁剪到该带和正文视口的交集。越界下标抛出 `IllegalArgumentException`。
+
+此入口保留宿主底图，不铺纸色。宿主可在绘制前后按 `boundsForRange` 叠加高亮。段外背景、图片、独立注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
+
 ### 区分排版框和可见坐标
 
 `data.lines`、`images` 和 `galleries` 中的矩形保留 CSS 变换前的排版坐标。需要点击、选字和高亮时，使用页面或滚动切片的 `hitTest`、`cfiAt` 和 `boundsForRange`。宿主先撤销自己施加的动画、边距和密度换算，再将触点传入引擎。书内的二维变换与组裁剪由引擎处理。
@@ -134,7 +163,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 ### 书内颜色与宿主画布
 
-桌面端使用 Compose 1.9.3 时，建议用 `data.preparePaint(palette)` 准备文字并在宿主画布调用 `paint.draw(this)`。引擎会协调后台分页和前台绘制对 Compose 文字样式缓存的访问。宿主直接对 `line.textLayout` 调用 Compose 的 `drawText`，或自行创建 `TextMeasurer`，都在这项保护之外。自绘翻页动画可以复用已绘制的页面位图，逐帧改变位置和裁剪。
+桌面端使用 Compose 1.9.3 时，建议用 `data.preparePaint(palette)` 准备文字并在宿主画布调用 `paint.draw(this)` 或 `paint.drawTextSlice(this, index)`。引擎会协调后台分页和前台绘制对 Compose 文字样式缓存的访问。宿主直接对 `line.textLayout` 调用 Compose 的 `drawText`，或自行创建 `TextMeasurer`，都在这项保护之外。自绘翻页动画可以复用已绘制的页面位图，逐帧改变位置和裁剪。
 
 开发版将 `rgb()`、`hsl()`、`hwb()`、`color(srgb …)` 和 `color(srgb-linear …)` 转成八位 sRGB 通道。线性光 50% 对应约 188，普通 sRGB 50% 对应 128。现代语法里独立颜色的缺失通道 `none` 按零处理。超出画布范围的通道被截断，不保留广色域或渐变插值所需的缺失通道信息。
 

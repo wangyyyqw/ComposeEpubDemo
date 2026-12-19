@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
 import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.layout.ReaderBackground
@@ -22,6 +23,7 @@ import dev.composeepub.demo.layout.bitmapDestination
 import dev.composeepub.demo.layout.drawBoxOutline
 import dev.composeepub.demo.layout.drawReaderBackground
 import dev.composeepub.demo.layout.drawReaderBorder
+import dev.composeepub.demo.layout.drawReaderTextInk
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.boundsForRange
@@ -124,6 +126,21 @@ class EpubPagePaint internal constructor(
             renderer(images.getOrPut(image) { EpubPageImage(image) }, bounds)
         }
         return EpubPagePaint(page, palette, paint.withDecorations(overrides))
+    }
+
+    /**
+     * 按本页 [EpubPageData.textSlices] 下标，在正文局部 CSS 像素坐标中绘制一个横排文字带。
+     * 包含配色、阴影、装饰线和栅格微调，裁剪到该带与正文视口的交集。下标越界时抛出 [IllegalArgumentException]。
+     * 纸色、祖先变换和分组由宿主处理。独立注音、竖排字形、列表标记等需另绘或使用整纸入口。
+     */
+    fun drawTextSlice(scope: DrawScope, index: Int) {
+        val slice = page.textSlices.getOrNull(index) ?: throw IllegalArgumentException("文字带下标越界")
+        val top = maxOf(0f, slice.top)
+        val bottom = minOf(page.viewportHeight.toFloat(), slice.bottom)
+        if (top >= bottom) return
+        scope.clipRect(0f, top, page.viewportWidth.toFloat(), bottom) {
+            drawReaderTextInk(slice, paint, BlendMode.SrcOver, clipped = true)
+        }
     }
 
     /** 沿用阅读组件整纸绘制。inset 使用画布物理像素，高亮使用正文局部 CSS 像素。 */

@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
@@ -51,6 +52,40 @@ class HostRenderingTest {
         assertEquals(Color.Black, pixels[200, 0])
         assertEquals(Color.Red, pixels[point.x.toInt(), point.y.toInt()])
         assertEquals(Color.Blue, pixels[destination.x.toInt(), destination.y.toInt()])
+    }
+
+    @Test
+    fun 宿主按文字带单独绘制多看阴影并保留纸色与相邻段落() = withFixture(
+        firstBody = """<style>p{font:28px/48px monospace;margin:0}</style>
+            <p style="duokan-text-shadow:48px 0 red,96px 0 blue">O</p><p>下一段</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(160, 130)
+                val first = page.firstCfi
+                val data = page.data
+                assertEquals(2, data.textSlices.size)
+                val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val pixels = frame {
+                    translate(inset.x, inset.y) {
+                        scale(density, pivot = Offset.Zero) { paint.drawTextSlice(this, 0) }
+                    }
+                }
+                val colors = mutableSetOf<Color>()
+                for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                    val color = pixels[x, y]
+                    if (color.alpha == 0f) continue
+                    colors += color
+                    assertTrue(x >= inset.x && y >= inset.y && y < inset.y + data.textSlices.first().bottom * 2f)
+                }
+                assertTrue(Color.Red in colors && Color.Blue in colors && Color.Black in colors)
+                assertFalse(Color.White in colors)
+                assertFailsWith<IllegalArgumentException> { frame { paint.drawTextSlice(this, -1) } }
+                assertFailsWith<IllegalArgumentException> { frame { paint.drawTextSlice(this, data.textSlices.size) } }
+                assertEquals(first, book.currentCfi)
+                assertEquals("下一段", data.lines.last().text)
+            }
+        }
     }
 
     @Test

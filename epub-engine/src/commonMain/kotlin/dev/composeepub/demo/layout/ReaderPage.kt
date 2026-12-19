@@ -822,22 +822,7 @@ private fun DrawScope.drawReaderTextSlice(
     step: ReaderPaintStep.Text, viewportWidth: Int, paint: ReaderPagePaint?, inkBlend: BlendMode,
 ) {
     val slice = step.slice
-    val layout = paint?.layoutFor(slice.layout) ?: slice.layout
-    val origin = slice.origin + Offset(0f, slice.paintShiftY)
     val clipped = step.clip != ReaderPaintStep.TextClip.None
-    fun drawSlice() {
-        val blend = if (step.opaqueBase) BlendMode.SrcAtop else inkBlend
-        val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
-        if (shadows == null) {
-            withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
-        } else shadows.draw(this, origin, blend)
-        paint?.underlines?.get(slice.layout)?.forEach {
-            val rect = it.rect.translate(origin)
-            if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
-                drawCssDecoration(rect, it, inkBlend)
-            }
-        }
-    }
     if (clipped) {
         val clipBandOnly = step.clip == ReaderPaintStep.TextClip.Band
         // 多原点分片只画自身行带；变换前不按视口裁横向溢出，裁剪随当前组及祖先一起变换。
@@ -847,10 +832,29 @@ private fun DrawScope.drawReaderTextSlice(
             right = if (clipBandOnly) Float.MAX_VALUE else viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {
-            drawSlice()
+            drawReaderTextInk(slice, paint, inkBlend, clipped, step.opaqueBase)
         }
     } else {
-        drawSlice()
+        drawReaderTextInk(slice, paint, inkBlend, clipped, step.opaqueBase)
+    }
+}
+
+/** 在调用方完成裁剪与坐标变换后，绘制同一文字带的字形、阴影和装饰线。 */
+internal fun DrawScope.drawReaderTextInk(
+    slice: ReaderTextSlice, paint: ReaderPagePaint?, inkBlend: BlendMode, clipped: Boolean, opaqueBase: Boolean = false,
+) {
+    val layout = paint?.layoutFor(slice.layout) ?: slice.layout
+    val origin = slice.origin + Offset(0f, slice.paintShiftY)
+    val blend = if (opaqueBase) BlendMode.SrcAtop else inkBlend
+    val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
+    if (shadows == null) {
+        withTextStyleCache { drawText(layout, topLeft = origin, blendMode = blend) }
+    } else shadows.draw(this, origin, blend)
+    paint?.underlines?.get(slice.layout)?.forEach {
+        val rect = it.rect.translate(origin)
+        if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
+            drawCssDecoration(rect, it, inkBlend)
+        }
     }
 }
 

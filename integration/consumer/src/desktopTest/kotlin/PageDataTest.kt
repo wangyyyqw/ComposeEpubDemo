@@ -443,6 +443,12 @@ class PageDataTest {
         fun checkPage(data: EpubPageData, expected: Color, excluded: Color) {
             val paint = data.preparePaint(EpubPalette(Color.Black, Color.White))
             val image = raster { paint.draw(this) }.toPixelMap()
+            val textOnly = raster {
+                for (index in data.textSlices.indices) paint.drawTextSlice(this, index)
+            }.toPixelMap()
+            assertTrue((0 until 128).any { y -> (0 until 240).any { x -> textOnly[x, y] == expected } })
+            assertTrue((0 until 128).none { y -> (0 until 240).any { x -> textOnly[x, y] == excluded } })
+            assertTrue((128 until textOnly.height).all { y -> (0 until 240).all { x -> textOnly[x, y].alpha == 0f } })
             assertEquals(32, data.sourceText.count { it == 'M' })
             assertTrue(data.boundsForRange(data.firstOffset, data.endOffset).isNotEmpty())
             assertTrue((0 until 128).any { y -> (0 until 240).any { x -> image[x, y] == expected } })
