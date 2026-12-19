@@ -1031,7 +1031,7 @@ private class ChapterFlow(
 }
 
 /** 仅接入冻结的横排文字／图片／嵌套行内盒入口；复杂块流沿既有路径保留正文。 */
-private fun StyledElement.supportsInlineBoxContent(checkCancellation: () -> Unit): Boolean {
+internal fun StyledElement.supportsInlineBoxContent(checkCancellation: () -> Unit): Boolean {
     checkCancellation()
     if (style.writingMode != CssWritingMode.HorizontalTb || style.float != CssFloat.None ||
         style.position != CssPosition.Static) return false
@@ -1047,7 +1047,7 @@ private fun StyledElement.supportsInlineBoxContent(checkCancellation: () -> Unit
 }
 
 /** 纯折叠空白沿用已验证的零来源空盒路径。 */
-private fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { child ->
+internal fun StyledElement.hasEmptyInlineBoxContent(): Boolean = children.all { child ->
     when (child) {
         is StyledText -> style.whiteSpace in setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap) &&
             child.text.all { it in " \t\n\r\u000C" }

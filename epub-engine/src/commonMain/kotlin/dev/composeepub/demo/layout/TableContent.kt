@@ -3,16 +3,21 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
+import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVerticalAlign
+import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.resolveBlockMargins
+import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 
 internal data class TableCellParagraph(
@@ -41,10 +46,12 @@ internal data class TableCellLine(
     val images: List<ReaderImage>,
     val sourceText: String,
     val inlineBackgrounds: List<InlineBackgroundRun> = emptyList(),
+    val boxes: List<MeasuredInlineBox> = emptyList(),
 ) {
     fun translated(delta: Offset) = copy(
         line = line.translated(delta),
         images = images.map { it.withGeometry(rect = it.rect.translate(delta), drawRect = it.drawRect?.translate(delta)) },
+        boxes = boxes.map { it.copy(rect = it.rect.translate(delta)) },
     )
 }
 
@@ -168,6 +175,13 @@ internal class TableCellContentBuilder(
         val style = node.style
         if (style.display == CssDisplay.None || blockAtRoot && node.source != StyledElementSource.Document) return
         val background = style.backgroundColor ?: inheritedBackground
+        val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
+        val atomicBox = style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
+            run {
+                val empty = node.hasEmptyInlineBoxContent()
+                inlineBox && empty ||
+                    paragraphStyle.writingMode == CssWritingMode.HorizontalTb && !empty && node.supportsInlineBoxContent(checkCancellation)
+            }
         val previousScope = scope
         scope = if (style.display.inlineForTable(inlineDepth, blockAtRoot))
             InlineScope(node, previousScope, paragraphStyle) else null
@@ -185,11 +199,28 @@ internal class TableCellContentBuilder(
                 visitBlock(node, style, background, box)
             }
             node.isImage() -> addImage(node, paragraphStyle, background, box)
+            atomicBox -> addAtomicInlineBox(node, paragraphStyle, box, inlineBox)
             else -> if (!visitRuby(node, style, background, inlineDepth, box, paragraphStyle)) {
                 visitChildren(node, style, background, inlineDepth + 1, box, paragraphStyle)
             }
         }
         scope = previousScope
+    }
+
+    /** 表格单元格内的行内盒走与正文一致的原子盒测量与来源边界。 */
+    private fun addAtomicInlineBox(node: StyledElement, paragraphStyle: CssStyle, box: FlowBox, inlineBox: Boolean) {
+        val style = node.style
+        val outer = inline(paragraphStyle)
+        if (inlineBox) outer.openInlineMark()
+        val alignment = style.imageAlignment(paragraphStyle)
+        val containing = box.copy(paintBackground = cellBackground)
+        val measured = if (node.hasEmptyInlineBoxContent()) {
+            node.measureEmptyInlineBox(containing, alignment, outer.sourceOffset)
+        } else {
+            measureTableCellInlineBox(node, containing, alignment, outer, images, layout, checkCancellation)
+        }
+        outer.addBox(if (inlineBox) measured else measured.copy(domPath = null), span(style, null), sourceBoundary = inlineBox)
+        if (inlineBox) outer.endInlineBox()
     }
 
     private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox) {
@@ -315,18 +346,195 @@ internal class TableCellContentBuilder(
 
     private fun span(style: CssStyle, background: UInt?): InlineStyle =
         layout.span(style, background, blockBackground = cellBackground).copy(trimTextEdges = false)
+}
 
-    private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
-        fun appendNode(node: StyledNode) {
-            checkCancellation()
-            when (node) {
-                is StyledText -> append(node.text)
-                is StyledElement -> if (node.style.display != CssDisplay.None &&
-                    node.source == StyledElementSource.Document
-                ) node.children.forEach(::appendNode)
-            }
+private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
+    fun appendNode(node: StyledNode) {
+        checkCancellation()
+        when (node) {
+            is StyledText -> append(node.text)
+            is StyledElement -> if (node.style.display != CssDisplay.None &&
+                node.source == StyledElementSource.Document
+            ) node.children.forEach(::appendNode)
         }
-        appendNode(this@rubyText)
+    }
+    appendNode(this@rubyText)
+}
+
+/** 单元格内行内盒按正文原子盒规则测量；内容以块背景为基色，宽高仍由原盒样式决定。 */
+private fun measureTableCellInlineBox(
+    node: StyledElement,
+    containing: FlowBox,
+    alignment: InlineImageAlignment,
+    outer: InlineContent,
+    images: ChapterImages,
+    paragraphs: ParagraphLayout,
+    checkCancellation: () -> Unit,
+): InlineBox {
+    checkCancellation()
+    val offset = outer.sourceOffset
+    val style = node.style
+    val empty = node.measureEmptyInlineBox(containing, alignment, offset)
+    val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
+    val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
+    val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
+    val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
+    val root = node.copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
+    fun content(width: Float): InlineParagraph {
+        val inner = containing.copy(left = 0f, width = width, trimTextEdges = false,
+            paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor))
+        return TableInlineBoxContentBuilder(root, inner, offset, outer.hasPrecedingSource,
+            outer.allowsLeadingSourceSpace, images, paragraphs, checkCancellation).build()
+    }
+    var width = style.resolveBoxWidth(containing.width)
+    var paragraph = content(width)
+    if (style.width == null) {
+        val natural = paragraphs.measureInlineBox(paragraph, root.style,
+            containing.copy(left = 0f, width = width, trimTextEdges = false))
+        val preferred = (natural.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right +
+            empty.marginLeft + empty.marginRight
+        val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
+        width = style.resolveBoxWidth(containing.width, available)
+        paragraph = content(width)
+    }
+    val lines = paragraphs.measureInlineBox(paragraph, root.style,
+        containing.copy(left = 0f, width = width, trimTextEdges = false))
+    val naturalHeight = lines.sumOf { it.box.height.toDouble() }.toFloat()
+    val height = style.resolveBoxHeight(containing.width, naturalHeight, containing.height)
+    val last = lines.lastOrNull()
+    val baseline = top + naturalHeight - (last?.box?.height ?: 0f) + (last?.box?.ascent ?: 0f)
+    checkCancellation()
+    return empty.copy(width = width + left + right, height = height + top + bottom,
+        content = InlineBoxContent(paragraph, lines, left, top, baseline,
+            Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
+}
+
+/** 与正文原子盒同口径的行内构流：仅覆盖横排文字、图片、注音与嵌套行内盒。 */
+private class TableInlineBoxContentBuilder(
+    private val root: StyledElement,
+    private val box: FlowBox,
+    private val firstOffset: Int,
+    private val precedingSource: Boolean,
+    private val leadingSourceSpace: Boolean,
+    private val images: ChapterImages,
+    private val paragraphs: ParagraphLayout,
+    private val checkCancellation: () -> Unit,
+) {
+    private val content = InlineContent(firstOffset, atomicSources = true,
+        precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace).also {
+        it.setParagraphStyle(root.style, box.width)
+    }
+    private var scope: InlineScope? = null
+    private var textDecorationLines = root.style.textDecorationLines
+
+    fun build(): InlineParagraph {
+        root.children.forEach { visit(it, root, null, 0) }
+        if (!content.isEmpty) return content.finish(preserveObjectSources = true)
+        return InlineContent(firstOffset).also { it.setParagraphStyle(root.style, box.width) }.finish()
+    }
+
+    private fun visit(node: StyledNode, owner: StyledElement, background: UInt?, inlineDepth: Int) {
+        checkCancellation()
+        when (node) {
+            is StyledText -> content.addText(
+                node.text, span(scope?.textStyle ?: owner.style, background), owner.style,
+                node.sourcePath.takeIf { owner.style.visibility == CssVisibility.Visible },
+                authoredRunStyle = scope?.authored,
+            )
+            is StyledElement -> visitElement(node, owner.style, background, inlineDepth)
+        }
+        checkCancellation()
+    }
+
+    private fun visitElement(node: StyledElement, parent: CssStyle, inheritedBackground: UInt?, inlineDepth: Int) {
+        val style = node.style
+        if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
+        val previousDecorations = textDecorationLines
+        val previousScope = scope
+        val current = InlineScope(node, previousScope, root.style)
+        scope = current
+        val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
+        if (inlineBox) content.openInlineMark()
+        textDecorationLines = if (style.display == CssDisplay.InlineBlock) style.textDecorationLines
+        else previousDecorations + style.textDecorationLines
+        val background = style.backgroundColor ?: inheritedBackground
+        val atomicBox = style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
+            run {
+                val empty = node.hasEmptyInlineBoxContent()
+                inlineBox && empty ||
+                    root.style.writingMode == CssWritingMode.HorizontalTb && !empty && node.supportsInlineBoxContent(checkCancellation)
+            }
+        when {
+            root.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() ->
+                content.addNoteImage(images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize())
+            node.tag == "br" -> content.addBreak(span(style, background), node.sourcePath)
+            node.isImage() -> addImageNode(node, parent, background)
+            atomicBox -> {
+                val alignment = style.imageAlignment(parent)
+                val measured = if (node.hasEmptyInlineBoxContent()) {
+                    node.measureEmptyInlineBox(box, alignment, content.sourceOffset)
+                } else {
+                    measureTableCellInlineBox(node, box, alignment, content, images, paragraphs, checkCancellation)
+                }
+                content.addBox(if (inlineBox) measured else measured.copy(domPath = null),
+                    span(style, null), sourceBoundary = inlineBox)
+            }
+            else -> if (!visitRuby(node, style, background, inlineDepth)) visitChildren(node, background, inlineDepth)
+        }
+        if (inlineBox) content.endInlineBox()
+        textDecorationLines = previousDecorations
+        scope = previousScope
+    }
+
+    private fun addImageNode(node: StyledElement, parent: CssStyle, background: UInt?) {
+        val style = node.style
+        val image = images.resolve(node, box)
+        if (image.size.width <= 0f || image.size.height <= 0f) return
+        val margins = if (style.writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
+            style.margin.top.resolve(box.width), style.margin.right.resolve(box.width),
+            style.margin.bottom.resolve(box.width), style.margin.left.resolve(box.width),
+        ) else InlineImageMargins()
+        if (style.visibility != CssVisibility.Visible) {
+            content.addBox(InlineBox(0, content.sourceOffset, null, style, image.size.width, image.size.height,
+                margins.left, margins.right, margins.top, margins.bottom, style.imageAlignment(parent)),
+                span(style, null), sourceBoundary = false)
+            return
+        }
+        val alignmentParent = if (root.style.writingMode == CssWritingMode.HorizontalTb &&
+            style.writingMode == CssWritingMode.HorizontalTb &&
+            style.verticalAlign == CssVerticalAlign.Middle && style.verticalAlignOffset == null
+        ) root.style else parent
+        content.addImage(image, span(style, background), node.sourcePath, style.imageAlignment(alignmentParent), margins)
+    }
+
+    private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
+        node.children.forEach { visit(it, node, background, inlineDepth + 1) }
+    }
+
+    private fun visitRuby(node: StyledElement, style: CssStyle, background: UInt?, inlineDepth: Int): Boolean {
+        when (node.tag) {
+            "rp" -> Unit
+            "rt", "rtc" -> content.captureRubyText(node.rubyText(checkCancellation), RubyStyle(
+                span(style, background), style.rubyPosition, style.rubyAlign, style.direction,
+            ))
+            "ruby" -> {
+                content.openRuby()
+                visitChildren(node, background, inlineDepth)
+                content.closeRuby()
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun span(style: CssStyle, background: UInt?): InlineStyle {
+        val owner = scope?.decorationOwner ?: style
+        val decorated = style.listTextEdgeStyle().copy(
+            textDecorationLines = textDecorationLines,
+            textDecorationColor = owner.textDecorationColor,
+            textDecorationStyle = owner.textDecorationStyle,
+        )
+        return paragraphs.span(decorated, background, box.paintBackground)
     }
 }
 
@@ -371,8 +579,13 @@ internal fun measureTableCellContent(
                 layoutOrigin = measuredLine.line.layoutOrigin + Offset(0f, baseline - measuredLine.line.baseline),
             )
             val imageDelta = Offset(0f, baseline - measuredLine.line.baseline)
-            val local = TableCellLine(line, measuredLine.images.map { it.withGeometry(rect = it.rect.translate(imageDelta)) },
-                measuredLine.sourceText, measuredLine.inlineBackgrounds)
+            val boxDelta = Offset(measuredLine.line.layoutOrigin.x, imageDelta.y)
+            val local = TableCellLine(
+                line,
+                measuredLine.images.map { it.withGeometry(rect = it.rect.translate(imageDelta)) },
+                measuredLine.sourceText, measuredLine.inlineBackgrounds,
+                measuredLine.boxes.map { it.copy(rect = it.rect.translate(boxDelta)) },
+            )
             lines += block.frame?.let { local.translated(Offset(it.left, 0f)) } ?: local
             y += extent
         }

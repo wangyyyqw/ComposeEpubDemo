@@ -1398,6 +1398,13 @@ internal fun TextLayoutResult.lineRect(
 ): Rect {
     var start = getLineStart(index)
     var end = getLineEnd(index, visibleEnd = true)
+    if (usePlaceholders) {
+        // 纯占位行或行尾占位对象可能落在 visibleEnd 之外，但仍是该行的真实内容宽度。
+        val limit = if (index + 1 < lineCount) getLineStart(index + 1) else layoutInput.text.length
+        layoutInput.placeholders.forEach { placeholder ->
+            if (placeholder.start >= start && placeholder.start < limit) end = maxOf(end, placeholder.end)
+        }
+    }
     while (trimWhitespace && start < end && layoutInput.text[start].isWhitespace()) {
         checkCancellation()
         start++

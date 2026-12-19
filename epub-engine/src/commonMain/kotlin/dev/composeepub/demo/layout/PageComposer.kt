@@ -611,11 +611,14 @@ internal class PageComposer(
         offset = line.endOffset
     }
 
-    private fun placeInlineBoxes(boxes: List<MeasuredInlineBox>, delta: Offset, groupId: Int?) {
+    private fun placeInlineBoxes(boxes: List<MeasuredInlineBox>, delta: Offset, groupId: Int?, clip: Rect? = null) {
         for (placed in boxes) {
             checkCancellation()
             val atomic = placed.box
             val bounds = placed.rect.translate(delta)
+            if (clip != null && (bounds.right <= clip.left || bounds.left >= clip.right ||
+                    bounds.bottom <= clip.top || bounds.top >= clip.bottom)
+            ) continue
             val anchor = atomic.domPath?.let { cfi.pointAt(it) }
             // 祖先已由父组合成；这里只消费盒自身 opacity，避免重复累计 effectiveOpacity。
             val owner = atomicGroup(atomic.style, bounds, groupId)
@@ -624,12 +627,12 @@ internal class PageComposer(
                 atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
                 contentCfi = atomic.content?.lines?.firstOrNull()?.line?.firstCfi, paintOrder = draft.paintOrder,
             )
-            addGroupDecoration(atomic.style, owner)
+            addGroupDecoration(atomic.style, owner, clip)
             val content = atomic.content ?: continue
-            val contentGroup = content.clip?.let { clip ->
+            val contentGroup = content.clip?.let { contentClip ->
                 val id = nextPaintGroupId++
                 draft.floatPaintGroups += ReaderPaintGroup(id, boxGroup, 1f, draft.nextOrder(),
-                    contentClip = clip.translate(bounds.topLeft))
+                    contentClip = contentClip.translate(bounds.topLeft))
                 id
             } ?: boxGroup
             var top = bounds.top + content.top
@@ -1563,6 +1566,7 @@ internal class PageComposer(
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
             addInlineBackgrounds(pageLine, pageLine.layoutOrigin, line.inlineBackgrounds, visible)
             line.images.forEach { addTableImage(it, origin, visible) }
+            placeInlineBoxes(line.boxes, origin, pageLine.paintGroupId, visible)
             addTableSlice(pageLine, clip)
             if (area.repeated || !area.starts(cell) && (collectSource || line.line.rect.top < area.top)) continue
             draft.tableLines += pageLine

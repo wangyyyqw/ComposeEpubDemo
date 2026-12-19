@@ -230,9 +230,9 @@ internal class TableLayout(
         headerRowCount = 0, headerHeight = 0f, startOffset = startOffset, endOffset = caption?.endOffset ?: startOffset,
     )
 
-    /** 仅有图的格需要按终宽重算替换元素。仍使用本章资源缓存，原文区间由第一遍构流唯一确定。 */
+    /** 有图片或行内盒的格按终宽重算，宽度相关的盒内换行仍以真实单元格内容宽为准。 */
     private fun imageLayout(content: TableCellContent, box: FlowBox): ((Float) -> TableCellContent)? {
-        if (content.paragraphs.none { it.paragraph.images.isNotEmpty() }) return null
+        if (content.paragraphs.none { it.paragraph.images.isNotEmpty() || it.paragraph.boxes.isNotEmpty() }) return null
         return { width ->
             val builder = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation)
             val fitted = builder.build(content.cell, box.copy(left = 0f, width = width), fitImageBlocks = true)
