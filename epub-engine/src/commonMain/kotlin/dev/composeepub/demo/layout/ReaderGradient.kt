@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Paint
@@ -31,7 +32,6 @@ import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssBackgroundRepeat
 import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssConicGradient
-import dev.composeepub.demo.css.CssGradientStop
 import dev.composeepub.demo.css.CssLinearGradient
 import dev.composeepub.demo.css.CssRadialGradient
 import dev.composeepub.demo.css.CssRadialShape
@@ -41,6 +41,7 @@ import kotlin.math.cos
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -332,47 +333,39 @@ private fun gradientTileSize(size: CssBackgroundSize, rect: Rect): Size = when (
 internal fun DrawScope.drawReaderBackgroundGradient(background: ReaderBackgroundGradient, rect: Rect, painting: Rect = rect) {
     val tile = roundTiles(gradientTileSize(background.size, rect), rect.size, background.repeat, null)
     val tiles = backgroundTileGrid(rect, painting, tile, background.repeat, background.position) ?: return
+    // 同一背景层中的瓦片只有平移量不同，复用色标、画刷和局部几何。
+    val drawTile = background.gradient.prepareTile(Rect(Offset.Zero, tiles.size)) ?: return
     clipRect(painting.left, painting.top, painting.right, painting.bottom) {
         for (row in 0 until tiles.count.height) {
             for (column in 0 until tiles.count.width) {
                 withTransform({ translate(tiles.start.x + column * tiles.step.width, tiles.start.y + row * tiles.step.height) }) {
-                    drawReaderGradient(background.gradient, Rect(Offset.Zero, tiles.size))
+                    drawTile()
                 }
             }
         }
     }
 }
 
-internal fun DrawScope.drawReaderGradient(gradient: CssGradient, rect: Rect) {
-    if (rect.width <= 0f || rect.height <= 0f) return
-    when (gradient) {
-        is CssLinearGradient -> drawLinearGradient(gradient, rect)
-        is CssRadialGradient -> drawRadialGradient(gradient, rect)
-        is CssConicGradient -> drawConicGradient(gradient, rect)
+internal fun CssGradient.prepareTile(rect: Rect): (DrawScope.() -> Unit)? {
+    if (rect.isEmpty) return null
+    return when (this) {
+        is CssLinearGradient -> ShaderBrush(linearShader(this, rect) ?: return null).tile(rect)
+        is CssRadialGradient -> radialTile(rect)
+        is CssConicGradient -> conicTile(rect)
     }
 }
 
-private fun DrawScope.drawConicGradient(gradient: CssConicGradient, rect: Rect) {
-    if (gradient.stops.size < 2) return
-    val brush = Brush.sweepGradient(
-        colorStops = gradient.stops.mapIndexed { index, stop ->
-            index.toFloat() / (gradient.stops.size - 1) to Color(stop.color.toInt())
-        }.toTypedArray(),
-        center = rect.center,
-    )
-    // Compose 的 sweep 从三点开始；旋转画布并交换局部矩形宽高，令色标起点落在十二点。
-    withTransform({ rotate(-90f, rect.center) }) {
-        drawRect(
-            brush = brush,
-            topLeft = Offset(rect.center.x - rect.height / 2f, rect.center.y - rect.width / 2f),
-            size = Size(rect.height, rect.width),
-        )
-    }
-}
+private fun Brush.tile(rect: Rect): DrawScope.() -> Unit = { drawRect(this@tile, rect.topLeft, rect.size) }
 
-private fun DrawScope.drawLinearGradient(gradient: CssLinearGradient, rect: Rect) {
-    val shader = linearShader(gradient, rect) ?: return
-    drawRect(ShaderBrush(shader), rect.topLeft, rect.size)
+private fun CssConicGradient.conicTile(rect: Rect): (DrawScope.() -> Unit)? {
+    if (stops.size < 2) return null
+    val brush = Brush.sweepGradient(colors = stops.map { Color(it.color.toInt()) }, center = rect.center)
+    // Compose 的 sweep 从三点开始，旋转画布并交换局部矩形宽高，让首色落在十二点。
+    val origin = Offset(rect.center.x - rect.height / 2f, rect.center.y - rect.width / 2f)
+    val size = Size(rect.height, rect.width)
+    return {
+        withTransform({ rotate(-90f, rect.center) }) { drawRect(brush, origin, size) }
+    }
 }
 
 /** 字形与背景共用渐变方向、色标位置和重复周期。画刷只作用于文字前景。 */
@@ -389,100 +382,143 @@ internal data class ReaderTextGradient(
     }
 }
 
-private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
-    val radians = gradient.angleDegrees * kotlin.math.PI.toFloat() / 180f
-    val dx = sin(radians)
-    val dy = -cos(radians)
-    val length = abs(dx) * rect.width + abs(dy) * rect.height
-    val resolved = resolveGradientStops(gradient.stops, length, gradient.repeating) ?: return null
-    val half = Offset(dx * length / 2f, dy * length / 2f)
-    val begin = rect.center - half
-    val end = if (gradient.repeating) {
-        begin + Offset(dx, dy) * max(1e-6f, resolved.periodFraction * length)
-    } else {
-        rect.center + half
+private fun gradientDirection(degrees: Float): Offset = when (val angle = positiveModulo(degrees, 360f)) {
+    0f -> Offset(0f, -1f)
+    90f -> Offset(1f, 0f)
+    180f -> Offset(0f, 1f)
+    270f -> Offset(-1f, 0f)
+    else -> {
+        val radians = angle * kotlin.math.PI.toFloat() / 180f
+        Offset(sin(radians), -cos(radians))
     }
+}
+
+private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
+    val direction = gradientDirection(gradient.angleDegrees)
+    val length = abs(direction.x) * rect.width + abs(direction.y) * rect.height
+    val resolved = gradient.resolveStops(length) ?: return null
+    val origin = rect.center - direction * (length / 2f)
     return LinearGradientShader(
-        begin, end, resolved.stops.map { Color(it.color.toInt()) }, resolved.stops.map { it.position },
+        origin + direction * resolved.start, origin + direction * resolved.end, resolved.colors, resolved.positions,
         if (gradient.repeating) TileMode.Repeated else TileMode.Clamp,
     )
 }
 
-private fun DrawScope.drawRadialGradient(gradient: CssRadialGradient, rect: Rect) {
-    val cx = rect.left + gradient.centerX.resolve(rect.width)
-    val cy = rect.top + gradient.centerY.resolve(rect.height)
+private fun CssRadialGradient.radialTile(rect: Rect): (DrawScope.() -> Unit)? {
+    val cx = rect.left + centerX.resolve(rect.width)
+    val cy = rect.top + centerY.resolve(rect.height)
     val dx = max(cx - rect.left, rect.right - cx)
     val dy = max(cy - rect.top, rect.bottom - cy)
-    if (dx <= 0f || dy <= 0f) return
-    val radius = if (gradient.shape == CssRadialShape.Circle) sqrt(dx * dx + dy * dy) else dx * sqrt(2f)
-    val resolved = resolveGradientStops(gradient.stops, radius, gradient.repeating) ?: return
-    val brushRadius = if (gradient.repeating) max(1e-6f, resolved.periodFraction * radius) else radius
-    val brush = Brush.radialGradient(
-        *resolved.stops.map { it.position to Color(it.color.toInt()) }.toTypedArray(),
-        center = Offset(cx, cy),
-        radius = brushRadius,
-        tileMode = if (gradient.repeating) TileMode.Repeated else TileMode.Clamp,
-    )
-    if (gradient.shape == CssRadialShape.Circle) {
-        drawRect(brush, rect.topLeft, rect.size)
-        return
-    }
-    // Compose 只有圆形径向画刷：在中心处压缩 y，使圆形画刷呈现椭圆。
-    val ry = dy * sqrt(2f)
-    val scaleY = ry / radius
-    if (scaleY <= 0f) return
-    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        withTransform({ scale(1f, scaleY, pivot = Offset(cx, cy)) }) {
-            val top = cy + (rect.top - cy) / scaleY
-            drawRect(brush, Offset(rect.left, top), Size(rect.width, rect.height / scaleY))
+    val radius = if (shape == CssRadialShape.Circle) sqrt(dx * dx + dy * dy) else dx * sqrt(2f)
+    val resolved = resolveStops(radius) ?: return null
+    val center = Offset(cx, cy)
+    val brush = ShaderBrush(RadialGradientShader(
+        center, resolved.end, resolved.colors, resolved.positions,
+        if (repeating) TileMode.Repeated else TileMode.Clamp,
+    ))
+    if (shape == CssRadialShape.Circle) return brush.tile(rect)
+    // 以中心为轴缩放圆形画刷，得到椭圆。
+    val scaleY = dy / dx
+    val origin = Offset(rect.left, cy + (rect.top - cy) / scaleY)
+    val size = Size(rect.width, rect.height / scaleY)
+    return {
+        clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+            withTransform({ scale(1f, scaleY, pivot = center) }) { drawRect(brush, origin, size) }
         }
     }
 }
 
-internal data class ResolvedGradientStop(val color: UInt, val position: Float)
-internal data class ResolvedGradient(val stops: List<ResolvedGradientStop>, val periodFraction: Float)
+private class GradientStops(
+    val start: Float, val end: Float, val colors: List<Color>, val positions: List<Float>? = null,
+)
 
-/** 百分比直接取比例，像素按渐变线长／半径换算；未定位色标在相邻定位点间均分。 */
-internal fun resolveGradientStops(
-    stops: List<CssGradientStop>,
-    extent: Float,
-    repeating: Boolean,
-): ResolvedGradient? {
-    if (stops.size < 2 || extent <= 0f) return null
-    val positions = arrayOfNulls<Float>(stops.size)
-    stops.forEachIndexed { index, stop ->
-        positions[index] = stop.position ?: stop.positionPx?.takeIf { extent > 0f }?.div(extent)
-    }
-    positions[0] = positions[0] ?: 0f
-    positions[positions.lastIndex] = positions[positions.lastIndex] ?: 1f
-    var previous = 0f
-    for (index in positions.indices) {
-        val value = positions[index] ?: continue
-        val clamped = max(value, previous)
-        positions[index] = clamped
-        previous = clamped
-    }
-    var cursor = 0
-    while (cursor < positions.size) {
-        if (positions[cursor] != null) {
-            cursor++
-            continue
+/** 先按渐变线上的实际距离修正倒序位置，再平分两侧已定位色标之间的空缺。 */
+private fun CssGradient.stopDistances(extent: Float): FloatArray {
+    val distances = FloatArray(stops.size)
+    val first = stops.first()
+    distances[0] = first.positionPx ?: first.position?.times(extent) ?: 0f
+    var previous = 0
+    for (index in 1..stops.lastIndex) {
+        val stop = stops[index]
+        val distance = stop.positionPx ?: stop.position?.times(extent) ?: if (index == stops.lastIndex) extent else continue
+        val start = distances[previous]
+        val end = max(start, distance)
+        distances[index] = end
+        if (index > previous + 1) {
+            val step = (end - start) / (index - previous)
+            for (i in previous + 1 until index) distances[i] = start + step * (i - previous)
         }
-        val start = cursor - 1
-        var end = cursor
-        while (end < positions.size && positions[end] == null) end++
-        val from = requireNotNull(positions[start])
-        val to = requireNotNull(positions[end])
-        val step = (to - from) / (end - start)
-        for (index in cursor until end) positions[index] = from + step * (index - start)
-        cursor = end
+        previous = index
     }
-    val first = requireNotNull(positions.first())
-    val period = requireNotNull(positions.last()) - first
-    if (repeating && period <= 0f) return null
-    val resolved = stops.mapIndexed { index, stop ->
-        val position = requireNotNull(positions[index])
-        ResolvedGradientStop(stop.color, if (repeating) (position - first) / period else position)
+    return distances
+}
+
+/** 线性渐变可移动画刷起点。径向渐变固定从圆心开始，需要将色带切回非负半径。 */
+private fun CssGradient.resolveStops(extent: Float): GradientStops? {
+    if (stops.size < 2 || extent <= 0f) return null
+    if (stops.all { it.position == null && it.positionPx == null }) {
+        return GradientStops(0f, extent, stops.map { Color(it.color.toInt()) })
     }
-    return ResolvedGradient(resolved, if (repeating) period else 1f)
+    val distances = stopDistances(extent)
+    val first = distances.first()
+    val last = distances.last()
+    val period = last - first
+    val solid = if (repeating) period == 0f else this is CssRadialGradient && last <= 0f
+    if (solid) {
+        // Chrome 在重复周期为零时使用末色。
+        val color = Color(stops.last().color.toInt())
+        return GradientStops(0f, extent, listOf(color, color))
+    }
+    if (this is CssRadialGradient) centeredStops(distances, extent, period)?.let { return it }
+    val from = if (repeating) first else min(0f, first)
+    val length = if (repeating) period else max(extent, last) - from
+    val start = if (repeating) first % period else from
+    for (index in distances.indices) distances[index] = (distances[index] - from) / length
+    return GradientStops(start, start + length, stops.map { Color(it.color.toInt()) }, distances.asList())
+}
+
+private fun CssRadialGradient.centeredStops(distances: FloatArray, extent: Float, period: Float): GradientStops? {
+    val first = distances.first()
+    if (!repeating) return if (first >= 0f) null else radialStops(distances, 0f, max(extent, distances.last()))
+    val cut = positiveModulo(-first, period)
+    if (cut == 0f) return null
+    for (i in distances.indices) distances[i] -= first
+    return radialStops(distances, cut, period)
+}
+
+/** 从圆心对应的色标位置开始，重复时在末色之后接上前半段，保留交界处的突变。 */
+private fun CssRadialGradient.radialStops(distances: FloatArray, cut: Float, radius: Float): GradientStops {
+    val split = distances.indexOfFirst { it >= cut }
+    val colors = ArrayList<Color>(stops.size + 2)
+    val positions = ArrayList<Float>(stops.size + 2)
+    fun append(position: Float, color: Color) {
+        colors.add(color)
+        positions.add(position.coerceIn(0f, 1f))
+    }
+    val seam = if (distances[split] == cut) Color(stops[split].color.toInt()) else {
+        val previous = distances[split - 1]
+        val t = (cut - previous) / (distances[split] - previous)
+        mixStops(Color(stops[split - 1].color.toInt()), Color(stops[split].color.toInt()), t)
+    }
+    if (distances[split] != cut) append(0f, seam)
+    for (i in split..stops.lastIndex) append((distances[i] - cut) / radius, Color(stops[i].color.toInt()))
+    if (repeating) {
+        for (i in 0 until split) append(1f + (distances[i] - cut) / radius, Color(stops[i].color.toInt()))
+        append(1f, seam)
+    }
+    return GradientStops(0f, radius, colors, positions)
+}
+
+/** 径向渐变在圆心截断时，按预乘透明度的 sRGB 插值补上截点颜色。 */
+private fun mixStops(left: Color, right: Color, t: Float): Color {
+    val a = left.alpha * (1f - t)
+    val b = right.alpha * t
+    val alpha = a + b
+    if (alpha == 0f) return Color.Transparent
+    return Color(
+        (left.red * a + right.red * b) / alpha,
+        (left.green * a + right.green * b) / alpha,
+        (left.blue * a + right.blue * b) / alpha,
+        alpha,
+    )
 }

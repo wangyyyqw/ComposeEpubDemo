@@ -138,6 +138,8 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
 
+重复渐变以首末色标的距离为周期，保留第一个色标的偏移。例如 `repeating-linear-gradient(to right, red 10px 30px, blue 30px 50px)` 的周期为 40 像素，左端先出现 10 像素蓝色。线性和径向渐变允许负位置及超过 100% 的色标，未定位的中间色标在相邻已定位色标间均分。周期为零时跟随 Chrome 159 使用末色，[CSS Images 3](https://www.w3.org/TR/css-images-3/#repeating-gradients) 对该情况规定使用平均色。
+
 横排标题可以用多看 `duokan-text-fill: linear-gradient(to right, red, blue)`，也可以用以下 CSS。文字填色在文字排版结果中，宿主可直接调用 `page.draw` 或整页配色绘制。只读取行内的纯色属性会丢失画刷。墨水屏模式使用局部底色选择黑白文字。
 
 ```css

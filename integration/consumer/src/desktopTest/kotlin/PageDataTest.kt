@@ -465,6 +465,27 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 宿主单独绘制平铺渐变与整页共用色标位置() = withFixture(
+        firstBody = """<div style="width:240px;height:120px;background-size:24px 12px;
+            background-image:repeating-linear-gradient(to right,red 3px 9px,blue 9px 15px)"></div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360).data
+                val background = page.backgrounds.single { it.hasGradient }
+                val paint = page.preparePaint(EpubPalette(Color.White, Color.Black))
+                val layer = raster { background.draw(this) }.toPixelMap()
+                val paper = raster { paint.draw(this) }.toPixelMap()
+                for (y in listOf(0, 11, 12, 119)) for (x in 0 until 240) {
+                    val expected = if (x % 12 in 3..8) Color.Red else Color.Blue
+                    assertEquals(expected, layer[x, y], "装饰 $x,$y")
+                    assertEquals(expected, paper[x, y], "整纸 $x,$y")
+                }
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

@@ -191,12 +191,13 @@ class GradientBackgroundLayerTest {
             drawPaperPage(page, 0f, inset * density.toFloat(), prepareReaderPagePaint(page, palette))
         }
 
-    /** 默认层只画一张整纸：直接走未改shader，独立提供物理缩放与完整纸面范围。 */
+    /** 默认层只画一张整纸，绕过平铺逻辑，独立提供物理缩放与完整纸面范围。 */
     private fun legacyDefault(page: ReaderPage, density: Int): BufferedImage = raster(paperSize, density) {
         drawRect(Color.White)
         scale(density.toFloat(), pivot = Offset.Zero) {
-            drawReaderGradient(assertNotNull(page.authorPageGradient).gradient,
-                Rect(0f, 0f, paperSize.width.toFloat(), paperSize.height.toFloat()))
+            val rect = Rect(0f, 0f, paperSize.width.toFloat(), paperSize.height.toFloat())
+            val paint = assertNotNull(assertNotNull(page.authorPageGradient).gradient.prepareTile(rect))
+            paint()
         }
     }
 

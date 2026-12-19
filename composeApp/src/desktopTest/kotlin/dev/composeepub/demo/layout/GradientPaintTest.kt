@@ -30,6 +30,51 @@ class GradientPaintTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 重复线性渐变保留首色标偏移与负值() {
+        fun stripes(stops: String) = paint(pages(
+            ".box{height:120px;background:repeating-linear-gradient(to right,$stops)}",
+        ).single())
+        val positive = stripes("red 10px 30px,blue 30px 50px")
+        val negative = stripes("red -10px 10px,blue 10px 30px")
+        for (x in 0 until 240) {
+            val red = x % 40 in 10..29
+            assertEquals(if (red) Color.Red else Color.Blue, Color(positive.getRGB(x, 80)), "正偏移 x=$x")
+            assertEquals(if (red) Color.Blue else Color.Red, Color(negative.getRGB(x, 80)), "负偏移 x=$x")
+        }
+    }
+
+    @Test
+    fun 色标越界时保留插值并在零周期时沿用浏览器的末色() {
+        fun row(gradient: String) = paint(pages(".box{height:120px;background:$gradient}").single())
+        val extended = row("linear-gradient(to right,red -50%,blue 150%)")
+        assertEquals(.75f, Color(extended.getRGB(0, 80)).red, .01f)
+        assertEquals(.75f, Color(extended.getRGB(239, 80)).blue, .01f)
+        val middle = row("linear-gradient(to right,red -60%,lime,blue 100%)")
+        assertTrue(Color(middle.getRGB(48, 80)).green > .99f)
+        val zero = row("repeating-linear-gradient(to right,red 30%,lime 10%,blue 5%)")
+        assertEquals(Color.Blue, Color(zero.getRGB(80, 80)))
+    }
+
+    @Test
+    fun 径向渐变按中心距离截取负色标与重复色带() {
+        fun row(gradient: String) = paint(pages(".box{height:160px;background:$gradient}").single())
+        val stripes = row("repeating-radial-gradient(circle,red 10px 30px,blue 30px 50px)")
+        for (x in 0 until 120) {
+            val expected = if (x % 40 in 10..29) Color.Red else Color.Blue
+            assertEquals(expected, Color(stripes.getRGB(120 + x, 80)), "距离 $x")
+        }
+        val shifted = row("repeating-radial-gradient(circle,red -10px,blue 30px)")
+        assertEquals(.75f, Color(shifted.getRGB(159, 80)).red, .02f)
+        val extended = row("radial-gradient(circle,red -60px,blue 180px)")
+        assertEquals(.75f, Color(extended.getRGB(120, 80)).red, .01f)
+        val edge = row("repeating-radial-gradient(circle,red -10px 0px,blue 0px 10px)")
+        assertEquals(Color.Blue, Color(edge.getRGB(120, 80)))
+        assertEquals(Color.Red, Color(edge.getRGB(139, 80)))
+        val before = row("radial-gradient(circle,red -20px,blue -5px)")
+        assertEquals(Color.Blue, Color(before.getRGB(120, 80)))
+    }
+
+    @Test
     fun `块背景线性渐变进入页面并保留几何`() {
         val page = pages(
             ".box { height: 200px; background-image: linear-gradient(to right, #ff0000, #0000ff) }",

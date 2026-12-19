@@ -565,6 +565,17 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 多看与标准渐变字保留重复色带的起始位置() {
+        val gradient = "repeating-linear-gradient(to right,red 25% 50%,blue 50% 75%)"
+        for (fill in listOf("duokan-text-fill:$gradient", "background:$gradient;background-clip:text;color:transparent")) {
+            val content = paragraph(span(fill, "MMMMMMMMMMMM"))
+            val page = pages(chapter("", content)).single()
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertEquals("BBBRRRBBBRRR", letterColors(page, image), fill)
+        }
+    }
+
+    @Test
     fun 跨页盒没有重复投影而负偏移轮廓覆盖盒内背景() {
         val text = "AB CD ".repeat(18).trimEnd()
         val pages = pages(chapter("p { margin-left:20px; width:110px; box-shadow:8px 0 red }",

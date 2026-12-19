@@ -65,6 +65,8 @@
 - `dev.composeepub.demo.*` 在库内有真实公开声明。引擎主包中有 14 个 `typealias`，分布在 EpubEngine.kt、EpubLinks.kt、EpubMetadata.kt、EpubPage.kt。移动原类型会改变二进制名称。已有调用方应保留旧入口并逐步迁移，新增接口优先返回主包实际类型。
 - `EpubEngine` 构造器、`withBook`、`EpubLinks.openAt`、`EpubMetadata.tocSource`、`drawEpubPage` 等签名仍引用旧类型。新代码优先选择平台工厂、`read`、`page.openLinkAt`、`metadata.contents`、`page.draw`。旧组件入口 `rememberEpubSession` 和接受 `EpubSession` 的重载优先迁移到 `EpubReaderState`。
 - [旧组件重载](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt#L41)使用 Foundation 的 `WindowInsets`，而构建把 Foundation 声明为 `implementation`。旧重载使用方需确认编译类路径，示例显式引入 Foundation，不能用该示例证明仅依赖组件即可调用这个重载。
+- [历史排版类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L200)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
+- [桌面字体实现](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/ui/DesktopBookFonts.kt#L1)使用 Compose 内部字体接口并抑制可见性检查。升级 Kotlin 或 Compose 时要复验桌面打包、中文回退和等宽字体测量。
 
 ### 从旧包升级
 
@@ -322,3 +324,30 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 与 `a6624f3` 相比，Android、桌面和 iOS 合并的引擎签名各新增一个 `withImageRenderer`，组件三份签名不变。前一开发包的桌面宿主测试类未经重编译，在前后两个隔离包上各通过 73 项。此结果只覆盖相邻开发包已测试的桌面调用，首版 `0.1.0` 的翻页接口仍有二进制不兼容问题。
 
 本轮隔离包 SHA-256 为 `1d5e30b62f42d16ef32f8a2cc507de7496b6f401182bd61a3cdd85273884b32e`。公开签名检查通过，桌面通过 2,434 项，缺少样书配置跳过 4 项。解包后的独立宿主仅引擎通过 70 项，启用阅读组件通过 78 项，后者包含前者。两个示例均通过四目标编译。两个 AAR 分别检查 1,225 和 118 个类，未发现脚本所列的不兼容调用。未发布或覆盖旧包。
+
+### 重复渐变、色标越界与平铺开销
+
+[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L333)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
+
+在 Chrome 159.0.8154.108 和解包后桌面引擎中绘制同一组 16 个 240 × 20 CSS 像素的背景，覆盖首色标正负偏移、重复边界、负值与超过 100% 的位置、缺省位置、零周期以及圆形径向渐变。逐像素比较 RGB 通道，任一通道差值超过 2 记一次。与 `e5917a0` 的开发包对比如下。
+
+| 画布密度 | 比较像素数 | 修复前超差 | 修复后超差 | 修复后最大通道差值 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 倍 | 76,800 | 45,015 | 0 | 1 |
+| 2 倍 | 307,200 | 180,246 | 0 | 1 |
+| 3 倍 | 691,200 | 405,496 | 0 | 1 |
+
+[背景回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L33)另外检查圆心落在突变边界、所有径向色标均为负数的情况。[渐变字回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L568)对照标准与多看写法，未验证多看客户端。[独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L469)分别通过背景对象与整纸对象绘制，检查四行内 960 个位置。浏览器对照未覆盖半透明叠色、过渡提示和非正方形盒子的对角方向关键字。
+
+同一背景层的所有瓦片在一次绘制中复用画刷。桌面 JVM 17 用 240 × 320 的离屏画布反复绘制同一份已配色的页面。平铺使用 12 × 16 的瓦片，每帧 400 块。两个解包版本各启动三个进程，每进程预热 12 轮、测量 21 轮，单块每轮 35 帧，平铺每轮 8 帧。先取轮次中位数，再取三个进程的中位数。四组前后帧像素数组的哈希值各自相同。线程分配不含原生内存，数据不含开书、排版和首次准备配色。
+
+| 背景 | 每帧耗时，纳秒 | 每帧线程分配，字节 |
+| --- | ---: | ---: |
+| 单块线性 | 80,575 → 79,680 | 1,528 → 1,176 |
+| 平铺线性 | 634,953 → 385,463 | 333,344 → 1,120 |
+| 平铺径向 | 464,739 → 265,213 | 381,344 → 1,112 |
+| 平铺圆锥 | 806,974 → 648,484 | 330,144 → 992 |
+
+隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L192) 或 `EpubPagePaint.draw` 后重新编译。
+
+桌面通过 2,438 项，缺少冻结的表格和脚注样书跳过 4 项。独立宿主仅引擎通过 71 项，启用组件通过 79 项。两个示例均通过四目标编译。两个 AAR 检查 1,224 和 118 个类，未发现脚本所列的不兼容调用。Android API 34 和 iOS 27 模拟器均在三种密度下验证正负起点、零周期和径向色带。未发布或替换旧包。
