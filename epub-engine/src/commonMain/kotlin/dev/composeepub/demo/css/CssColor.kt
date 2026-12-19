@@ -10,8 +10,9 @@ internal fun cssColor(value: String): Any? {
         text == "transparent" -> 0u
         text == "currentcolor" -> CssKeyword.CurrentColor
         text.startsWith('#') -> hexColor(text.substring(1))
-        text.startsWith("rgb(") || text.startsWith("rgba(") -> rgbColor(text)
-        text.startsWith("hsl(") || text.startsWith("hsla(") -> hslColor(text)
+        text.startsWith("rgb(") || text.startsWith("rgba(") -> functionalColor(text, "rgb")
+        text.startsWith("hsl(") || text.startsWith("hsla(") -> functionalColor(text, "hsl")
+        text.startsWith("hwb(") -> functionalColor(text, "hwb")
         else -> NAMED_COLORS[text]
     }
 }
@@ -23,39 +24,50 @@ private fun hexColor(value: String): UInt? {
     return if (digits.length == 6) 0xFF000000u or parsed else (parsed shr 8) or ((parsed and 0xFFu) shl 24)
 }
 
-private fun rgbColor(value: String): UInt? {
+private fun functionalColor(value: String, model: String): UInt? {
     if (!value.endsWith(')')) return null
     val body = value.substringAfter('(').dropLast(1)
-    val comma = body.cssSplit(",").map(String::cssTrim)
-    val components = if (comma.size > 1) comma else {
-        val parts = body.cssSplit("/")
-        if (parts.size > 2) return null
-        val channels = parts[0].cssWords()
-        if (channels.size != 3) return null
-        channels + parts.drop(1).map(String::cssTrim)
-    }
+    val legacy = ',' in body
+    if (legacy && model == "hwb") return null
+    val components = colorChannels(body, legacy) ?: return null
     if (components.size !in 3..4) return null
-    val (red, green, blue) = components.take(3).map { component(it, 255f) ?: return null }
     val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
+    val (red, green, blue) = if (model == "rgb") {
+        rgbChannels(components, legacy)
+    } else {
+        hueChannels(components, legacy, model == "hwb")
+    } ?: return null
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
 
-private fun hslColor(value: String): UInt? {
-    if (!value.endsWith(')')) return null
-    val body = value.substringAfter('(').dropLast(1)
-    val comma = body.cssSplit(",").map(String::cssTrim).filter(String::isNotEmpty)
-    val components = if (comma.size > 1) comma else {
-        val parts = body.cssSplit("/")
-        if (parts.size > 2) return null
-        parts[0].cssWords() + parts.drop(1).map(String::cssTrim)
+private fun colorChannels(body: String, legacy: Boolean): List<String>? {
+    if (legacy) return body.cssSplit(",").map(String::cssTrim)
+    val parts = body.cssSplit("/")
+    if (parts.size > 2) return null
+    val channels = parts[0].cssWords()
+    if (channels.size != 3) return null
+    return if (parts.size == 1) channels else channels + parts[1].cssTrim()
+}
+
+private fun rgbChannels(channels: List<String>, legacy: Boolean): Triple<UInt, UInt, UInt>? {
+    val (x, y, z) = channels
+    if (legacy && (x.endsWith('%') != y.endsWith('%') || x.endsWith('%') != z.endsWith('%'))) return null
+    return Triple(component(x, 255f) ?: return null, component(y, 255f) ?: return null, component(z, 255f) ?: return null)
+}
+
+private fun hueChannels(channels: List<String>, legacy: Boolean, hwb: Boolean): Triple<UInt, UInt, UInt>? {
+    val (x, y, z) = channels
+    if (legacy && (!y.endsWith('%') || !z.endsWith('%'))) return null
+    val hue = cssHue(x) ?: return null
+    val first = colorFraction(y) ?: return null
+    val second = colorFraction(z) ?: return null
+    if (hwb) {
+        // 白度与黑度之和达到 100% 时按比例归一为灰色。
+        if (first + second >= 1.0) return gray(first / (first + second))
+        return hueToRgb(hue, first, 1.0 - second)
     }
-    if (components.size !in 3..4) return null
-    val hue = cssHue(components[0]) ?: return null
-    val saturation = cssPercentage(components[1]) ?: return null
-    val lightness = cssPercentage(components[2]) ?: return null
-    val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
-    val (red, green, blue) = hslToRgb(hue, saturation, lightness)
-    return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+    val amplitude = minOf(second, 1.0 - second) * first
+    return hueToRgb(hue, second - amplitude, second + amplitude)
 }
 
 private fun cssHue(value: String): Float? {
@@ -64,21 +76,19 @@ private fun cssHue(value: String): Float? {
     val (number, scale) = units.firstNotNullOfOrNull { (unit, factor) ->
         token.removeSuffix(unit).takeIf { it != token }?.toFloatOrNull()?.let { it to factor }
     } ?: (token.toFloatOrNull()?.let { it to 1f } ?: return null)
-    return (number * scale).let { ((it % 360f) + 360f) % 360f }
+    return (number * scale).takeIf(Float::isFinite)?.let { ((it % 360f) + 360f) % 360f }
 }
 
-private fun cssPercentage(value: String): Float? = value.removeSuffix("%").takeIf { value.endsWith('%') }
-    ?.toFloatOrNull()?.takeIf(Float::isFinite)?.let { (it / 100f).coerceIn(0f, 1f) }
+private fun colorFraction(value: String): Double? = value.removeSuffix("%").toDoubleOrNull()
+    ?.takeIf(Double::isFinite)?.let { (it / 100.0).coerceIn(0.0, 1.0) }
 
-private fun hslToRgb(hue: Float, saturation: Float, lightness: Float): Triple<UInt, UInt, UInt> {
-    val s = saturation.toDouble()
-    val l = lightness.toDouble()
-    if (s == 0.0) {
-        val gray = (l * 255.0).roundToInt().toUInt()
-        return Triple(gray, gray, gray)
-    }
-    val q = if (l < .5) l * (1.0 + s) else l + s - l * s
-    val p = 2.0 * l - q
+private fun gray(level: Double): Triple<UInt, UInt, UInt> {
+    val channel = (level * 255.0).roundToInt().toUInt()
+    return Triple(channel, channel, channel)
+}
+
+private fun hueToRgb(hue: Float, p: Double, q: Double): Triple<UInt, UInt, UInt> {
+    if (p == q) return gray(p)
     fun channel(offset: Double): UInt {
         var t = hue.toDouble() / 360.0 + offset
         if (t < 0.0) t += 1.0
