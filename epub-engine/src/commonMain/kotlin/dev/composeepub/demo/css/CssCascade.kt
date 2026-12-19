@@ -644,13 +644,17 @@ internal class CssStyleComputer(
     }
 
     private fun positionOffsets(): CssPositionOffsets? {
-        if (cascade.winner(Top) == null && cascade.winner(Right) == null &&
-            cascade.winner(Bottom) == null && cascade.winner(Left) == null) return null
+        if (OFFSETS.physical.none { cascade.winner(it) != null } && OFFSETS.logical.none { cascade.winner(it) != null }) return null
         val parent = inherited.positionOffsets
-        return CssPositionOffsets(
-            length(Top) { parent?.top }, length(Right) { parent?.right },
-            length(Bottom) { parent?.bottom }, length(Left) { parent?.left },
-        )
+        fun offset(index: Int) = length(OFFSETS.physical[index], OFFSETS.logical[axes.logicalAtPhysical(index)]) {
+            when (OFFSETS.inheritedSide(it, inherited)) {
+                0 -> parent?.top
+                1 -> parent?.right
+                2 -> parent?.bottom
+                else -> parent?.left
+            }
+        }
+        return CssPositionOffsets(offset(0), offset(1), offset(2), offset(3))
     }
 
     private fun borderRadiusClip(): CssClipPath? {
@@ -765,13 +769,10 @@ internal class CssStyleComputer(
     private fun insets(isMargin: Boolean): CssInsets {
         val group = if (isMargin) MARGINS else PADDINGS
         val parentInsets = if (isMargin) inherited.margin else inherited.padding
-        val parentAxes = CssAxes(inherited.direction, inherited.writingMode)
         val values = group.physical.mapIndexed { index, property ->
             val logical = group.logical[axes.logicalAtPhysical(index)]
             length(property, logical) {
-                val physicalIndex = group.physical.indexOf(it).takeIf { index -> index >= 0 }
-                    ?: parentAxes.physicalAtLogical(group.logical.indexOf(it))
-                parentInsets.at(physicalIndex)
+                parentInsets.at(group.inheritedSide(it, inherited))
             } ?: CssLength(0f)
         }
         val used = if (isMargin) values else values.map {
@@ -788,6 +789,15 @@ internal fun CssDeclaration?.inherits(property: CssProperty): Boolean = when (th
 }
 
 private data class InsetGroup(val physical: List<CssProperty>, val logical: List<CssProperty>)
+// 显式继承逻辑边时，先按父元素的书写方向读取，再按子元素方向落到物理边。
+private fun InsetGroup.inheritedSide(property: CssProperty, parent: CssStyle): Int =
+    physical.indexOf(property).takeIf { it >= 0 }
+        ?: CssAxes(parent.direction, parent.writingMode).physicalAtLogical(logical.indexOf(property))
+
+private val OFFSETS = InsetGroup(
+    listOf(Top, Right, Bottom, Left),
+    listOf(InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd),
+)
 private val MARGINS = InsetGroup(
     listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
     listOf(MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd),

@@ -38,7 +38,8 @@ internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
         }
     }
 
-    private fun base(unit: String) = when (unit.lowercase()) {
+    // 阅读纸面没有浏览器工具栏，大小视口与动态视口均使用本次实测尺寸。
+    private fun base(unit: String) = when (unit.lowercase().dropWhile { it != 'v' }) {
         "vw" -> size.width
         "vh" -> size.height
         "vmin" -> minOf(size.width, size.height)
@@ -47,5 +48,5 @@ internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
 }
 
 private val viewportUnit = Regex(
-    """(?i)(?<![\w.-])([-+]?(?:\d+(?:\.\d+)?|\.\d+))(vmin|vmax|vh|vw)\b""",
+    """(?i)(?<![\w.-])([-+]?(?:\d+(?:\.\d+)?|\.\d+))([sld]?v(?:min|max|h|w))\b""",
 )

@@ -67,6 +67,17 @@ class RelativePositionPaintTest {
         assertEquals(null, page.hitTest(Offset(first.rect.left - 16f, first.rect.center.y), index))
     }
 
+    @Test
+    fun 逻辑定位改变实际绘制和命中位置() {
+        val css = "html,body,p{margin:0;padding:0} p{position:relative;inset-inline:24px auto;inset-block-start:12px;background:red}"
+        val root = EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(paragraph("a", "文")))))
+        val chapter = EpubChapter(0, "a.xhtml", root, listOf(EpubStyleSheet("a.css", css)))
+        val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
+        assertEquals(Offset(24f, 12f), page.backgrounds.single().rect.topLeft)
+        val center = page.lines.single().rect.center
+        assertNotNull(page.hitTest(center, ChapterCfiIndex(chapter)))
+    }
+
     private fun paragraph(className: String, text: String) = EpubElement(
         "p", mapOf("class" to className), listOf(EpubText(text)),
     )

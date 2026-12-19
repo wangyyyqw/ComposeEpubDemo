@@ -95,6 +95,14 @@ class ReadingMediaParityTest {
         }
     }
 
+    @Test
+    fun 阅读视口单位随旋转更新并保留字符串与资源路径() {
+        val css = "p{width:50dvw;height:25svh;left:10lvmin;top:10DVMAX;content:'1svw';background:url(2lvh.png)}"
+        assertEquals("p{width:180.0px;height:160.0px;left:36.0px;top:64.0px;content:'1svw';background:url(2lvh.png)}",
+            portrait.resolve(css))
+        assertEquals("320.0px 90.0px", landscape.resolve("50dvw 25svh"))
+    }
+
     private fun paragraph(
         chapter: EpubChapter, viewport: CssViewport, load: (String) -> ByteArray? = { null },
     ): CssStyle {

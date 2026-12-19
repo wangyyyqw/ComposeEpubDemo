@@ -204,6 +204,35 @@ class CssCalculationTest {
         assertEquals(280f, actual.root.paragraph().style.width!!.resolve(300f))
     }
 
+    @Test
+    fun 逻辑定位按书写模式与方向映射四边() {
+        val expected = listOf(
+            listOf(5f, 4f, 8f, 12f), listOf(5f, 12f, 8f, 4f),
+            listOf(12f, 5f, 4f, 8f), listOf(4f, 5f, 12f, 8f),
+            listOf(12f, 8f, 4f, 5f), listOf(4f, 8f, 12f, 5f),
+        )
+        val modes = listOf("horizontal-tb", "vertical-rl", "vertical-lr")
+        val actual = modes.flatMap { mode ->
+            listOf("ltr", "rtl").map { direction ->
+                val css = "p{writing-mode:$mode;direction:$direction;inset-inline:12px 4px;inset-block:5px 8px}"
+                val offsets = requireNotNull(styleChapter(chapter(css)).paragraph().style.positionOffsets)
+                listOf(offsets.top, offsets.right, offsets.bottom, offsets.left).map { it?.value }
+            }
+        }
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    fun 逻辑定位支持变量优先级及跨方向继承() {
+        val css = """
+            body { direction:rtl; right:15px; --start:-7px }
+            p { direction:ltr; inset:4px; inset-inline-start:inherit; inset-block:var(--start) auto;
+                right:9px!important; inset-inline-end:12px }
+        """.trimIndent()
+        val offsets = requireNotNull(styleChapter(chapter(css)).paragraph().style.positionOffsets)
+        assertEquals(CssPositionOffsets(CssLength(-7f), CssLength(9f), null, CssLength(15f)), offsets)
+    }
+
     private fun chapter(css: String) = EpubChapter(0, "OPS/text/c.xhtml",
         EpubElement("html", emptyMap(), listOf(EpubElement("body", emptyMap(), listOf(
             EpubElement("p", emptyMap(), listOf(EpubText("前😀后"))),
