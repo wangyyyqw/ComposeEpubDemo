@@ -45,7 +45,7 @@ class StyleChapterCancellationTest {
         }
 
     @Test
-    fun `规则密集的小树在逐规则匹配中取消且原异常同对象`() {
+    fun `规则密集的小树在构建候选索引时取消且原异常同对象`() {
         val rules = 4096
         val css = (0 until rules).joinToString("\n") { ".unmatched$it { color: red }" }
         withEpubBook(styleEntries("<p>前😀后</p>", css)) { book ->
@@ -57,6 +57,19 @@ class StyleChapterCancellationTest {
             for (error in listOf(CancellationException("规则取消"), IllegalArgumentException("原始异常"))) {
                 cancelAndRetry(chapter, null, loader, expected, listOf(parsingWork + rules / 2), error)
             }
+        }
+    }
+
+    @Test
+    fun 大量同类候选在匹配中取消后可重试() {
+        val rules = 2048
+        val css = (0 until rules).joinToString("\n") { ".match { text-indent: ${it}px }" }
+        withEpubBook(styleEntries("<p class='match'>正文</p>", css)) { book ->
+            val chapter = book.loadChapter(0)
+            val loader: (String) -> ByteArray? = book::readResource
+            val expected = prepareChapterStyles(chapter, loadResource = loader)
+            val work = measuredWork(chapter, null, loader)
+            cancelAndRetry(chapter, null, loader, expected, listOf(work - rules / 2))
         }
     }
 

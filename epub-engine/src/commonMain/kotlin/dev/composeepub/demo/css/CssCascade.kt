@@ -16,16 +16,19 @@ private data class CssCandidate<T : CssParsedDeclaration>(
         else -> 4
     }
 
-    override fun compareTo(other: CssCandidate<*>): Int =
-        compareValuesBy(this, other, { it.priority }, { it.specificity }, { it.order })
+    override fun compareTo(other: CssCandidate<*>): Int = when {
+        priority != other.priority -> priority.compareTo(other.priority)
+        specificity != other.specificity -> specificity.compareTo(other.specificity)
+        else -> order.compareTo(other.order)
+    }
 }
 
 internal class CssCascade {
     private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
-    private val uaWinners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
+    // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
+    private val uaWinners = HashMap<CssProperty, CssCandidate<CssDeclaration>>()
     private val customWinners = mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
-    private var hasVariableValues = false
-    private var hasContextualValues = false
+    private var deferred: MutableList<CssProperty>? = null
     private var order = 0
 
     fun add(
@@ -40,12 +43,17 @@ internal class CssCascade {
                     customWinners[declaration.name] = checkNotNull(best(customWinners[declaration.name], candidate))
                 }
                 is CssDeclaration -> {
-                    if (declaration.value is CssPendingValue) hasVariableValues = true
-                    if (declaration.value is CssContextualValue) hasContextualValues = true
+                    if (declaration.value is CssPendingValue || declaration.value is CssContextualValue) {
+                        val properties = deferred ?: ArrayList<CssProperty>(1).also { deferred = it }
+                        if (declaration.property !in properties) properties.add(declaration.property)
+                    }
                     val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
                     val key = declaration.property.ordinal
                     winners[key] = best(winners[key], candidate)
-                    if (origin == CssOrigin.UserAgent) uaWinners[key] = best(uaWinners[key], candidate)
+                    if (origin == CssOrigin.UserAgent) {
+                        val property = declaration.property
+                        uaWinners[property] = checkNotNull(best(uaWinners[property], candidate))
+                    }
                 }
             }
         }
@@ -78,26 +86,28 @@ internal class CssCascade {
     }
 
     private fun resolveVariableValues(variables: Map<String, String>, checkCancellation: () -> Unit) {
-        if (!hasVariableValues) return
-        for (candidates in listOf(winners, uaWinners)) {
-            for ((index, candidate) in candidates.withIndex()) {
-                checkCancellation()
-                if (candidate == null || candidate.declaration.value !is CssPendingValue) continue
-                val resolved = candidate.declaration.resolveVariables(variables, checkCancellation)
-                if (resolved.value is CssContextualValue) hasContextualValues = true
-                candidates[index] = candidate.copy(declaration = resolved)
-            }
-        }
+        resolveDeferred<CssPendingValue>(checkCancellation) { it.resolveVariables(variables, checkCancellation) }
     }
 
     fun resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit) {
         checkCancellation()
-        if (!hasContextualValues) return
-        for (candidates in listOf(winners, uaWinners)) {
-            for ((index, candidate) in candidates.withIndex()) {
-                checkCancellation()
-                if (candidate?.declaration?.value !is CssContextualValue) continue
-                candidates[index] = candidate.copy(declaration = candidate.declaration.resolveLengthContext(font, rootFont, checkCancellation))
+        resolveDeferred<CssContextualValue>(checkCancellation) { it.resolveLengthContext(font, rootFont, checkCancellation) }
+    }
+
+    /** 变量展开后仍可能需要按字号求值，两次处理共用属性列表。 */
+    private inline fun <reified T> resolveDeferred(checkCancellation: () -> Unit, resolve: (CssDeclaration) -> CssDeclaration) {
+        for (property in deferred ?: return) {
+            checkCancellation()
+            val key = property.ordinal
+            val winner = winners[key] ?: continue
+            val ua = uaWinners[property]
+            if (winner.declaration.value is T) {
+                val resolved = winner.copy(declaration = resolve(winner.declaration))
+                winners[key] = resolved
+                if (ua === winner) uaWinners[property] = resolved
+            }
+            if (ua != null && ua !== winner && ua.declaration.value is T) {
+                uaWinners[property] = ua.copy(declaration = resolve(ua.declaration))
             }
         }
     }
@@ -134,7 +144,7 @@ internal class CssCascade {
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
         val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
-        val ua = best(uaWinners[property.ordinal], logical?.let { uaWinners[it.ordinal] })
+        val ua = best(uaWinners[property], logical?.let { uaWinners[it] })
         return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
     }
 

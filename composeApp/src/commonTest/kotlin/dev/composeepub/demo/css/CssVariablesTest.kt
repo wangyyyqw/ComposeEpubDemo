@@ -13,6 +13,18 @@ import kotlin.test.assertSame
 
 class CssVariablesTest {
     @Test
+    fun 变量展开后按当前字号计算默认定位并允许作者回退() {
+        for (override in listOf("", "object-position: revert", "object-position: var(--other)")) {
+            val cascade = CssCascade()
+            cascade.add(parseCssDeclarations("object-position: var(--pos)"), CssOrigin.UserAgent)
+            cascade.add(parseCssDeclarations("font-size: 20px; --pos: 2em 1em; --other: 1em 2em; $override"), CssOrigin.Author)
+            val position = CssStyleComputer(cascade, ComputedCss(CssStyle(), null), null, 16f).compute().style.objectPosition
+            val expected = if ("--other" in override) 20f to 40f else 40f to 20f
+            assertEquals(expected, position.x.resolve(100f) to position.y.resolve(100f), override)
+        }
+    }
+
+    @Test
     fun `自定义属性按大小写和重要性级联并在父节点完成求值后继承`() {
         val child = EpubElement("p", mapOf("id" to "entry", "class" to "entry", "style" to "--Tone: yellow"), listOf(
             EpubElement("span", emptyMap(), listOf(EpubText("原文"))),

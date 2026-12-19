@@ -245,6 +245,59 @@ internal fun prepareStyledChapter(
     return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
 }
 
+/** 每条规则只入一条链。按源序号倒序建链，合并多个匹配链后恢复样式表顺序。 */
+private class ChapterRuleIndex(rules: List<CssRule>, checkCancellation: () -> Unit) {
+    private val ids = HashMap<String, Int>()
+    private val classes = HashMap<String, Int>()
+    private val tags = HashMap<String, Int>()
+    private var fallback = -1
+    private val next = IntArray(rules.size)
+    private val candidates = IntArray(rules.size)
+
+    init {
+        for (i in rules.indices.reversed()) {
+            checkCancellation()
+            val test = rules[i].selector.candidate
+            if (test == null) {
+                next[i] = fallback
+                fallback = i
+                continue
+            }
+            val index = when {
+                test.specificity.ids > 0 -> ids
+                test.specificity.classes > 0 -> classes
+                else -> tags
+            }
+            next[i] = index.put(checkNotNull(test.candidateName), i) ?: -1
+        }
+    }
+
+    private fun append(first: Int, start: Int): Int {
+        var i = first
+        var count = start
+        while (i >= 0) {
+            candidates[count++] = i
+            i = next[i]
+        }
+        return count
+    }
+
+    // 暂存区仅供本章单次元素匹配，不能交给作者规则缓存或样式树。
+    fun collect(context: CssElementContext): Int {
+        var count = append(fallback, 0)
+        count = append(tags[context.tag] ?: -1, count)
+        context.id?.let { count = append(ids[it] ?: -1, count) }
+        for (name in context.classes) count = append(classes[name] ?: -1, count)
+        for (i in 1 until count) if (candidates[i] < candidates[i - 1]) {
+            candidates.sort(0, count)
+            break
+        }
+        return count
+    }
+
+    operator fun get(index: Int): Int = candidates[index]
+}
+
 private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
@@ -255,6 +308,7 @@ private class ChapterStyler(
     private val viewport: CssViewport? = null,
 ) {
     private val chapterPath = chapter.path
+    private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
     private val resourcePaths = chapter.resourcePaths
     private var footnote = false
     private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
@@ -511,15 +565,13 @@ private class ChapterStyler(
 
     private fun matchRules(context: CssElementContext): Map<StyledElementSource?, CssCascade> {
         val matched = mutableMapOf<StyledElementSource?, CssCascade>(StyledElementSource.Document to CssCascade())
-        for (rule in rules) {
+        for (i in 0 until ruleIndex.collect(context)) {
             checkCancellation()
-            val matches = rule.selector.matches(context)
-            checkCancellation()
-            if (!matches) continue
+            val rule = rules[ruleIndex[i]]
+            if (!rule.selector.matches(context)) continue
             matched.getOrPut(rule.selector.source, ::CssCascade).add(
                 rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
             )
-            checkCancellation()
         }
         return matched
     }

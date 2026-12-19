@@ -11,31 +11,39 @@ internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
             var start = 0
             while (true) {
                 checkCancellation()
-                val pos = cursor.position
-                when {
-                    cursor.next == '"' || cursor.next == '\'' -> cursor.string()
-                    text.startsWith("/*", pos) -> {
-                        val end = text.indexOf("*/", pos + 2)
-                        if (end < 0) break
-                        repeat(end + 2 - pos) { cursor.take() }
-                    }
-                    text.startsWith("url(", pos, ignoreCase = true) -> {
-                        repeat(3) { cursor.take() }
-                        cursor.group('(', ')')
-                    }
-                    pos > match.range.first -> match = viewportUnit.find(text, pos) ?: break
-                    pos == match.range.first -> {
-                        appendRange(text, start, pos)
-                        append(match.groupValues[1].toFloat() / 100f * base(match.groupValues[2])).append("px")
-                        repeat(match.value.length) { cursor.take() }
-                        start = cursor.position
-                        match = viewportUnit.find(text, start) ?: break
-                    }
-                    else -> cursor.take()
+                val numberStart = match.range.first + match.groupValues[1].length
+                if (!cursor.advanceTo(numberStart)) break
+                if (cursor.position == numberStart) {
+                    appendRange(text, start, numberStart)
+                    append(match.groupValues[2].toFloat() / 100f * base(match.groupValues[3])).append("px")
+                    repeat(match.range.last + 1 - numberStart) { cursor.take() }
+                    start = cursor.position
                 }
+                // 跳过字符串、注释或 URL 后，其闭合符可能正是下一个长度的左边界。
+                match = viewportUnit.find(text, maxOf(cursor.position - 1, match.range.last + 1)) ?: break
             }
             appendRange(text, start, text.length)
         }
+    }
+
+    private fun CssCursor.advanceTo(target: Int): Boolean {
+        while (position < target) {
+            checkCancellation()
+            when {
+                next == '"' || next == '\'' -> string()
+                text.startsWith("/*", position) -> {
+                    val end = text.indexOf("*/", position + 2)
+                    if (end < 0) return false
+                    repeat(end + 2 - position) { take() }
+                }
+                text.startsWith("url(", position, ignoreCase = true) -> {
+                    repeat(3) { take() }
+                    group('(', ')')
+                }
+                else -> take()
+            }
+        }
+        return true
     }
 
     // 阅读纸面没有浏览器工具栏，大小视口与动态视口均使用本次实测尺寸。
@@ -47,6 +55,7 @@ internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
     }
 }
 
+// 显式匹配左边界。Kotlin/Native 的负向后顾会在长样式表上反复扫描前缀。
 internal val viewportUnit = Regex(
-    """(?i)(?<![\w.-])([-+]?(?:\d+(?:\.\d+)?|\.\d+))([sld]?v(?:min|max|h|w))\b""",
+    """(?i)(^|[^\w.-])([-+]?(?:\d+(?:\.\d+)?|\.\d+))([sld]?v(?:min|max|h|w))\b""",
 )

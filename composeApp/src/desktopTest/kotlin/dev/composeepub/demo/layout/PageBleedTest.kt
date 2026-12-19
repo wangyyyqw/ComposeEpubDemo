@@ -181,6 +181,17 @@ class PageBleedTest {
     }
 
     @Test
+    fun 视口长度保留分隔符并跳过标识符和资源内部的数字() {
+        val viewport = CssViewport(IntSize(200, 400))
+        val rules = (0 until 1024).joinToString("") { ".c$it {background-color:#abcdef}" }
+        assertEquals(rules, viewport.resolve(rules))
+        val raw = "10vw,+.5SVH/-25dVmin; a10vh .x-2vw #v3vw 1vw2 2vw_ 1.2.3vh"
+        assertEquals("20.0px,2.0px/-50.0px; a10vh .x-2vw #v3vw 1vw2 2vw_ 1.2.3vh", viewport.resolve(raw))
+        val skipped = "/* 4vw */25vw '5vh'10vh url(8vmin)50lvmax"
+        assertEquals("/* 4vw */50.0px '5vh'40.0px url(8vmin)200.0px", viewport.resolve(skipped))
+    }
+
+    @Test
     fun 视口单位仅换算长度并保留图片路径及字符串() {
         val viewport = CssViewport(IntSize(216, 344))
         val data = "url(data:image/png;base64," + "A".repeat(32_768) + ") /* 10vw */"

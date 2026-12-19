@@ -13,6 +13,40 @@ import kotlin.test.assertNull
 
 class StyleChapterTest {
     @Test
+    fun 混合选择器按原始声明顺序级联并区分伪元素() {
+        val chapter = chapter(
+            """
+            P { font-size: 20px }
+            .b.a { color: red }
+            .a.b { color: green }
+            .a { font-weight: 400 }
+            [data-x] { font-weight: 650 }
+            #main { text-align: left }
+            :is(#main, .other) { text-align: right }
+            body > .intro + p.b { background-color: blue !important }
+            #main { background-color: red }
+            :where(.missing, .a)::before { content: '前' }
+            .b::before { color: red }
+            [data-x]::before { color: blue }
+            section #main { display: none }
+            """.trimIndent(),
+            node("p", attributes = mapOf("class" to "intro")),
+            node("p", EpubText("正文"), attributes = mapOf("id" to "main", "class" to "a b a", "data-x" to "1")),
+        )
+        val paragraph = styleChapter(chapter).element(0).element(1)
+        assertEquals(20f, paragraph.style.fontSize)
+        assertEquals(0xFF008000u, paragraph.style.color)
+        assertEquals(650, paragraph.style.fontWeight)
+        assertEquals(CssTextAlign.Right, paragraph.style.textAlign)
+        assertEquals(0xFF0000FFu, paragraph.style.backgroundColor)
+        assertEquals(CssDisplay.Block, paragraph.style.display)
+        val before = paragraph.element(0)
+        assertEquals(StyledElementSource.Before, before.source)
+        assertEquals(StyledText("前"), before.children.single())
+        assertEquals(0xFF0000FFu, before.style.color)
+    }
+
+    @Test
     fun `兼容对齐值沿用声明级联继承和无效值丢弃`() {
         val cases = listOf(
             "-webkit-center" to CssTextAlign.Center, "-webkit-left" to CssTextAlign.Left,

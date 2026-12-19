@@ -8,8 +8,11 @@ internal data class CssSpecificity(
     val classes: Int = 0,
     val types: Int = 0,
 ) : Comparable<CssSpecificity> {
-    override fun compareTo(other: CssSpecificity): Int =
-        compareValuesBy(this, other, CssSpecificity::ids, CssSpecificity::classes, CssSpecificity::types)
+    override fun compareTo(other: CssSpecificity): Int = when {
+        ids != other.ids -> ids.compareTo(other.ids)
+        classes != other.classes -> classes.compareTo(other.classes)
+        else -> types.compareTo(other.types)
+    }
 
     operator fun plus(other: CssSpecificity) =
         CssSpecificity(ids + other.ids, classes + other.classes, types + other.types)
@@ -76,11 +79,11 @@ internal data class CssSelector(
     val usesTreePosition: Boolean get() = combinators.any { it == '+' || it == '~' } ||
         compounds.any { tests -> tests.any { it.usesTreePosition } }
 
-    fun isRuleCandidate(element: CssElementContext): Boolean {
-        val tests = compounds.last()
-        val bucket = tests.filter { it.candidateBucket != null }.maxByOrNull { it.candidateBucket!!.ordinal }
-        return bucket?.matches?.invoke(element) ?: true
-    }
+    // 仅最右侧复合选择器中的直接约束可用于排除规则，优先使用 ID，其次类名和标签。
+    val candidate = compounds.last().maxByOrNull { if (it.candidateName == null) UNIVERSAL else it.specificity }
+        ?.takeIf { it.candidateName != null }
+
+    fun isRuleCandidate(element: CssElementContext): Boolean = candidate?.matches?.invoke(element) ?: true
 
     fun matches(element: CssElementContext): Boolean = matchesAt(compounds.lastIndex, element)
 
@@ -101,11 +104,9 @@ internal class CssSelectorTest(
     val specificity: CssSpecificity,
     val locallyScoped: Boolean = true,
     val usesTreePosition: Boolean = false,
-    val candidateBucket: CssCandidateBucket? = null,
+    val candidateName: String? = null,
     val matches: (CssElementContext) -> Boolean,
 )
-
-internal enum class CssCandidateBucket { Tag, Class, Id }
 
 internal fun parseCssSelectors(source: String, checkCancellation: () -> Unit = {}): List<CssSelector>? =
     source.cssSplit(",", checkCancellation).map {
@@ -146,7 +147,7 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
         val tests = mutableListOf<CssSelectorTest>()
         val universal = cursor.next == '*'
         if (universal) cursor.take() else cursor.identifier()?.lowercase()?.let { tag ->
-            tests.add(CssSelectorTest(TYPE, locallyScoped = false, candidateBucket = CssCandidateBucket.Tag) { it.tag == tag })
+            tests.add(CssSelectorTest(TYPE, locallyScoped = false, candidateName = tag) { it.tag == tag })
         }
         while (pseudoElement == StyledElementSource.Document) {
             cursor.checkCancellation()
@@ -168,8 +169,7 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
     ): CssSelectorTest? {
         cursor.take()
         val name = cursor.identifier() ?: return null
-        val bucket = if (specificity == ID) CssCandidateBucket.Id else CssCandidateBucket.Class
-        return CssSelectorTest(specificity, candidateBucket = bucket) { matches(it, name) }
+        return CssSelectorTest(specificity, candidateName = name) { matches(it, name) }
     }
 
     private fun pseudoTest(): CssSelectorTest? {
@@ -200,6 +200,7 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
 }
 
 private val ID = CssSpecificity(ids = 1)
+private val UNIVERSAL = CssSpecificity()
 private val CLASS = CssSpecificity(classes = 1)
 private val TYPE = CssSpecificity(types = 1)
 
