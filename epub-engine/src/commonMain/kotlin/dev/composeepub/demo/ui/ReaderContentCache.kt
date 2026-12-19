@@ -152,8 +152,8 @@ internal class ReaderContentCache(
             preparedBytes += bytes
             while (prepared.size > maxPrepared || preparedBytes > maxPreparedBytes) {
                 val oldest = prepared.entries.firstOrNull() ?: break
-                prepared.remove(oldest.key)
                 preparedBytes -= oldest.value.bytes
+                prepared.remove(oldest.key)
                 evictions++
             }
         }
@@ -187,8 +187,8 @@ internal class ReaderContentCache(
                 true
             }
             else -> {
-                prepared.remove(preparedOldest.key)
                 preparedBytes -= preparedOldest.value.bytes
+                prepared.remove(preparedOldest.key)
                 evictions++
                 true
             }

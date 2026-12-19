@@ -100,8 +100,8 @@ internal class ParagraphLayoutCache(
                 bytes += entry.bytes
                 while (entries.size > maxEntries || bytes > maxBytes) {
                     val oldest = entries.entries.firstOrNull() ?: break
-                    entries.remove(oldest.key)
                     bytes -= oldest.value.bytes
+                    entries.remove(oldest.key)
                     evictions++
                 }
             }
@@ -128,8 +128,8 @@ internal class ParagraphLayoutCache(
 
     fun evictOne(): Boolean = monitor.withLock {
         val oldest = entries.entries.firstOrNull() ?: return@withLock false
-        entries.remove(oldest.key)
         bytes -= oldest.value.bytes
+        entries.remove(oldest.key)
         evictions++
         true
     }
