@@ -343,6 +343,9 @@ internal fun measureTableCellContent(
     paragraphs: ParagraphLayout,
     checkCancellation: () -> Unit,
     nativeWidth: Int? = null,
+    maxLineHeight: Float = Float.MAX_VALUE,
+    images: ChapterImages? = null,
+    blockAtRoot: Boolean = true,
 ): TableCellContentLayout {
     var y = 0f
     var previousBottomMargin = 0f
@@ -377,8 +380,25 @@ internal fun measureTableCellContent(
         previousBottomMargin = block.marginBottom.resolve(width)
     }
     y += previousBottomMargin
+    // 只有单行超过整页净高时才缩排。重新生成行框与字形布局，保留各行真实的来源与命中坐标。
+    if (images != null && maxLineHeight > 1f && y > maxLineHeight) {
+        val tallest = lines.maxOfOrNull { it.line.rect.height } ?: 0f
+        if (tallest > maxLineHeight && lines.none { it.images.isNotEmpty() }) {
+            val scale = (maxLineHeight - 1f) / tallest
+            val smaller = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation, blockAtRoot)
+                .build(content.cell.scaleCellText(scale), FlowBox(0f, width, maxLineHeight, false))
+            if (smaller.endOffset == content.endOffset) {
+                return measureTableCellContent(smaller, width, paragraphs, checkCancellation, nativeWidth)
+            }
+        }
+    }
     return TableCellContentLayout(y.coerceAtLeast(0f), lines)
 }
+
+private fun StyledElement.scaleCellText(scale: Float): StyledElement = copy(
+    style = style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight?.times(scale)),
+    children = children.map { if (it is StyledElement) it.scaleCellText(scale) else it },
+)
 
 /** 格内块保留行内样式，根 strut 与下一块分隔的字体盒共同决定真实行框。 */
 private fun TableCellContent.measureBlock(

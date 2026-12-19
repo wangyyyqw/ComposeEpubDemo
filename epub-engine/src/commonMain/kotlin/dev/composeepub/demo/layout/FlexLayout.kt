@@ -27,6 +27,7 @@ internal class FlexLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
+    private val viewportHeight: Int,
     private val nestedContent: suspend (StyledElement, FlowBox, Int) -> ReaderPage?,
 ) {
     suspend fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
@@ -389,7 +390,8 @@ internal class FlexLayout(
         }
         val cell = if (content.cell.isImage()) content.fitImage(width) else content
         val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
-            ?: measureTableCellContent(cell, width, paragraphs, checkCancellation)
+            ?: measureTableCellContent(cell, width, paragraphs, checkCancellation,
+                maxLineHeight = viewportHeight - item.inset.top - item.inset.bottom, images = images, blockAtRoot = false)
         item.measured = result
         return result
     }

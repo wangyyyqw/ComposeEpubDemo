@@ -336,8 +336,8 @@ private class ChapterFlow(
     private val checkpoint: (suspend () -> Unit)? = null,
 ) {
     private var textDecorationLines = inheritedTextDecorations
-    private val tables = TableLayout(paragraphs, images, checkCancellation)
-    private val flexes = FlexLayout(paragraphs, images, checkCancellation) { node, box, offset ->
+    private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
+    private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset ->
         nestedPages(node, box, offset, includeRoot = false).singleOrNull()
     }
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation) { node, box, offset ->

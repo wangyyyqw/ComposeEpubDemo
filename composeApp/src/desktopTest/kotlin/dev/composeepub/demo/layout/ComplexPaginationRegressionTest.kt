@@ -29,7 +29,13 @@ class ComplexPaginationRegressionTest {
                 assertEquals("前文高后文", pages.joinToString("") { it.sourceText })
                 assertOffsetsAndCfis(chapter, pages)
                 val line = pages.flatMap { it.tableLines }.single { it.textLayout.layoutInput.text.text == "高" }
-                assertEquals(70f, line.rect.height, 1.5f)
+                if (height >= 76) assertEquals(70f, line.rect.height, 1.5f)
+                val glyph = line.textLayout.getBoundingBox(0).translate(line.layoutOrigin)
+                assertTrue(glyph.top >= 0 && glyph.bottom <= height, "字号过大时字框仍须可见 $glyph")
+                assertTrue(line.rect.bottom <= height)
+                val page = pages.indexOfFirst { line in it.tableLines }
+                val hit = assertNotNull(ChapterPageIndex(chapter, pages).hitTest(page, glyph.center))
+                assertEquals(line.sourceRuns.single().domPath, hit.point.sourcePath)
                 if (height < 96) assertTrue(pages.size >= 2, "超高行之后必须换页继续")
             }
         }

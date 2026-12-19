@@ -71,6 +71,7 @@ internal class TableLayout(
     private val paragraphs: ParagraphLayout,
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
+    private val viewportHeight: Int,
 ) {
     fun measure(table: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable {
         var offset = startOffset
@@ -107,6 +108,7 @@ internal class TableLayout(
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
                     content, intrinsic.maximum + inset.horizontal, minimum + inset.horizontal,
                     inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical, refit,
+                    viewportHeight - inset.vertical - 2 * table.spacingY(box.width), images,
                 )
             }
         }
@@ -277,6 +279,8 @@ private class TableCellPrepared(
     val contentTop: Float,
     val paintVerticalInset: Float,
     private val imageLayout: ((Float) -> TableCellContent)?,
+    private val maxLineHeight: Float,
+    private val images: ChapterImages,
 ) {
     private var lastWidth = Float.NaN
     private var lastLayout: TableCellContentLayout? = null
@@ -287,7 +291,8 @@ private class TableCellPrepared(
         val minimum = minWidth - horizontalInset
         val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
         val fitted = imageLayout?.invoke(width) ?: content
-        val result = measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth)
+        val result = measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,
+            maxLineHeight, images)
         lastWidth = width
         lastLayout = result
         return result
