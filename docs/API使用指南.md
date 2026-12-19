@@ -94,6 +94,7 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 ```
 
 - `lines` 提供正文行或竖排列，`tableLines` 包含格内文字、续格与重复表头。行框可用于辅助显示。需要精确选字时用页面或切片的 `hitTest` 和 `boundsForRange`。
+- 横排正文混合字号时，即使文字都继承相同的显式行高，合成行框也可能更高。系统字体不同也会影响结果。请使用当前页的 `line.rect` 和 `line.baseline` 定位标注，跨设备恢复时保存原文 CFI。
 - `line.text` 是显示片段。`firstOffset` 和 `endOffset` 属于章内原文，`layoutStart` 和 `layoutEnd` 属于该行的 `textLayout`，均为 UTF-16 半开区间。用 `sourceRuns` 中的 `sourceOffset` 换算测量边界，折叠空格的其他来源在 `aliases` 中。图片、换行与行内盒在 `sourceMarkers` 中。
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
@@ -292,7 +293,7 @@ private fun EpubPageData.prepareFrame(palette: EpubPalette) =
 
 `object-fit: fill` 是图片默认值。位图拉伸后与内容框等大，百分比可用的剩余空间为零，但长度偏移仍生效。比如 `object-position: right 10px bottom 6px` 将位图往左上移动 10 和 6 个 CSS 像素。空出的部分露出背景，点击仍按内容框命中。`object-position` 不接受背景图专用的三值写法。
 
-普通流式章节中，单图指定 `object-fit` 或 `object-position` 后按正文图片布局。无样式单图仍可自动适配整页。固定版和 OPF 显式整页标记保留各自规则。布局指纹升级到 v38 后，旧页码提示和章节分页索引失效，保存原文 CFI 的宿主仍可按原文恢复。
+普通流式章节中，单图指定 `object-fit` 或 `object-position` 后按正文图片布局。无样式单图仍可自动适配整页。固定版和 OPF 显式整页标记保留各自规则。
 
 整页图片默认沿用正文预览布局。需要整纸效果时，将纸面相对正文的边界传给 `image.bitmapDestination(paperBounds)`，并按纸面裁剪。普通图片忽略该参数。目标矩形尚未应用祖先变换、圆角或滤镜，自绘整页可直接复用下方配色入口。
 
@@ -548,6 +549,8 @@ suspend fun resumeBook(
 - `book.currentLocation`、`book.pageIndex` 和 `book.readingProgress` 分别提供位置、章内页号和全书进度（0 到 1）。尚未就绪时可为空。以保存回调为准，退出阅读作用域前会提交最后一次暂存的滚动位置。
 
 ### 可选的跨会话分页索引
+
+混合字号的行框修复将布局指纹升至 v39。旧页码提示和章节分页索引自动失效，已保存的原文 CFI 仍可用于恢复位置。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 

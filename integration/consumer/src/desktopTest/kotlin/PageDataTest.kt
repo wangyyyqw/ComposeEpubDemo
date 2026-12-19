@@ -6,8 +6,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import dev.composeepub.engine.EpubBorderStyle
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubMarkerKind
@@ -21,6 +24,8 @@ import dev.composeepub.engine.read
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -308,6 +313,42 @@ class PageDataTest {
                         assertEquals(EpubLinkResult.Navigated, page.openLinkAt(icon.contentRect.center))
                         assertEquals(1, book.chapterIndex)
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 横排混合字号按各字体分配行距并保留段落基线() = withFixture(
+        firstBody = """<style>
+            p { margin:0; background:white; font:36px/64.5px monospace }
+            span { font-size:20px }
+            </style><p><span>x</span>x</p><p>x<span>x</span></p><p><span>x</span></p>
+            <p><span style="font-size:80px">x</span>x</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val lines = book.layout(360, 520).data.lines
+                assertEquals(4, lines.size)
+                val input = lines.first().textLayout.layoutInput
+                val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                // 字体随宿主平台变化，用同一字体的自然上下沿独立计算浏览器行框。
+                fun above(size: Int): Float {
+                    val style = input.style.copy(fontSize = size.sp, lineHeight = TextUnit.Unspecified)
+                    val layout = measurer.measure("x", style)
+                    val rect = layout.getCursorRect(0)
+                    val a = (layout.firstBaseline - rect.top).roundToInt()
+                    val d = (rect.bottom - layout.firstBaseline).roundToInt()
+                    return floor((64.5f + a - d) / 2f)
+                }
+                val base = above(36)
+                var top = 0f
+                for ((index, line) in lines.withIndex()) {
+                    val child = above(if (index == 3) 80 else 20)
+                    val height = maxOf(base, child) + 64.5f - minOf(base, child)
+                    assertEquals(top + maxOf(base, child), line.baseline, .001f)
+                    assertEquals(height, line.rect.height, .001f)
+                    top += height
                 }
             }
         }

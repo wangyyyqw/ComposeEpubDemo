@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWritingMode
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal data class LineBox(
@@ -70,6 +71,7 @@ internal class TextLineMetrics(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )
     private val strut by lazy { leading(AnnotatedString("x"), css.lineHeight) }
+    private val mixedStrut by lazy { natural(AnnotatedString("x")).inlineHeight(checkNotNull(css.lineHeight)) }
 
     /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
     fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
@@ -97,8 +99,9 @@ internal class TextLineMetrics(
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
-        val useStrut = css.lineHeight != null
-        var used = strut
+        val mixed = hasMixedSizes(runs, start, end)
+        val base = if (mixed) mixedStrut else strut
+        var used = base
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
         val lineText = if (trimTextEdges && !hasRuby) sourceText(start, end) else null
@@ -111,14 +114,9 @@ internal class TextLineMetrics(
             if (fragment.isEmpty()) continue
             val raw = natural(fragment)
             val offset = run.item.baselineOffset
-            // 显式行高按首选字体分配行距，正文回退字形只参与内容边界和裁边。
-            val box = if (useStrut && run.item.spacingCss?.sameLineFont(css) == true) {
-                strut
-            } else {
-                leading(fragment, run.item.lineHeight, raw)
-            }
+            val box = runBox(run.item, fragment, raw, base, mixed)
             content = content.merge(raw.shifted(offset))
-            if (box !== strut) used = used.merge(box)
+            if (box !== base) used = used.merge(box)
             if (offset != 0f) {
                 val moved = box.shifted(offset)
                 shifted = shifted?.merge(moved) ?: moved
@@ -126,9 +124,11 @@ internal class TextLineMetrics(
             canTrim = canTrim && run.item.trimTextEdges
         }
         // normal 需要合并回退字体的上下沿。显式行高已由段落和各个跨度提供。
-        val baseHeight = if (hasInlineBox && css.lineHeight == null) {
-            maxOf(used.height(null), natural(inlineText(start, end)).height(null))
-        } else used.height(css.lineHeight)
+        val baseHeight = when {
+            mixed -> used.ascent + used.descent
+            hasInlineBox && css.lineHeight == null -> maxOf(used.height(null), natural(inlineText(start, end)).height(null))
+            else -> used.height(css.lineHeight)
+        }
         if (hasInlineBox || shifted != null) used = FontExtents(used.ascent, baseHeight - used.ascent)
         if (shifted != null) used = used.merge(shifted)
         val textHeight = if (shifted == null) baseHeight else used.ascent + used.descent
@@ -159,6 +159,26 @@ internal class TextLineMetrics(
             content.ascent,
             content.descent,
         )
+    }
+
+    private fun hasMixedSizes(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): Boolean {
+        if (css.lineHeight == null || css.writingMode != CssWritingMode.HorizontalTb) return false
+        // 表格将下一块的分隔字体并入上一行，格根与分隔符必须共用原生度量。
+        if (css.display == CssDisplay.TableCell || css.display == CssDisplay.TableCaption) return false
+        return runs.any {
+            it.start < end && it.end > start && !it.item.isImage && it.item.lineHeight != null &&
+                it.item.computedFontSize != css.fontSize
+        }
+    }
+
+    /** 显式行高使用首选字体，回退字形的真实范围仍用于内容边界和裁边。 */
+    private fun runBox(
+        item: InlineStyle, fragment: AnnotatedString, raw: FontExtents, base: FontExtents, mixed: Boolean,
+    ): FontExtents {
+        if (css.lineHeight != null && item.spacingCss?.sameLineFont(css) == true) return base
+        if (!mixed || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
+        val font = if (item.baselineOffset == 0f) item.span else item.span.copy(baselineShift = null)
+        return natural(AnnotatedString("x", font)).inlineHeight(item.lineHeight)
     }
 
     /** 行和跨度仍是计划坐标；字体只测原显示片段，禁止把插入 ZWSP 的回退指标算入正文。 */
@@ -316,6 +336,12 @@ private data class FontExtents(val ascent: Float, val descent: Float, val shaped
         val measured = (ascent + descent).roundToInt().toFloat()
         // 与冻结产品相同：只把接近作者行高的原生取整还原为小数；fallback 扩展仍保留。
         if (measured in (lineHeight - .6f)..(lineHeight + .6f)) lineHeight else measured
+    }
+
+    // 混排先对各自的字体上下沿取整，上半行距向下取整，剩余量全部留在基线下方。
+    fun inlineHeight(height: Float): FontExtents {
+        val above = floor((height + ascent.roundToInt() - descent.roundToInt()) / 2f)
+        return FontExtents(above, height - above)
     }
 
     fun withLeading(lineHeight: Float?): FontExtents {

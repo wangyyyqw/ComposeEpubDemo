@@ -1822,14 +1822,19 @@ internal class PageComposer(
 
     /** 原生行度量按整数行高报告基线，字形却按未取整的上沿单独对齐。 */
     private fun textPaintShift(measured: MeasuredLine): Float =
-        textPaintShift(measured.line, measured.box.ascent.takeIf { measured.images.isEmpty() && measured.boxes.isEmpty() })
+        textPaintShift(measured.line, measured.box.ascent.takeIf { measured.images.isEmpty() && measured.boxes.isEmpty() },
+            measured.box.contentAscent)
 
-    private fun textPaintShift(line: ReaderLine, ascent: Float?): Float {
+    private fun textPaintShift(line: ReaderLine, ascent: Float?, contentAscent: Float = 0f): Float {
         if (layoutContract != ChapterLayoutContract.FrozenPublication ||
             line.writingMode != CssWritingMode.HorizontalTb
         ) return 0f
         val cursor = line.textLayout.getCursorRect(line.paintCursorOffset() ?: return 0f)
         val nativeAscent = line.baseline - line.layoutOrigin.y - cursor.top
+        // 单行大字超出行高时，原生段落为字形保留自然上沿。光标顶端还含这段距离，不能当作行高舍入误差。
+        if (ascent != null && line.textLayout.lineCount == 1 && cursor.top > .5f && contentAscent > nativeAscent) {
+            return line.baseline - line.layoutOrigin.y - contentAscent.roundToInt() + (ascent.roundToInt() - ascent)
+        }
         val rounding = cursor.height.roundToInt() - cursor.height
         // 整数度量没有丢失的小数。图片和原子盒可能独立抬高基线，只还原文字行高。
         if (rounding == 0f && nativeAscent == nativeAscent.roundToInt().toFloat() ||
