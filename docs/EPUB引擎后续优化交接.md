@@ -152,6 +152,14 @@ python3 tools/compare_android_benchmark.py "$OUT/before.json" "$OUT/after.json"
 - [比较脚本](../tools/compare_android_benchmark.py) 默认要求各书开书、重排及未命中等待 P50 至少下降 20%，开书和重排 P95、采样峰值 PSS 回退不超过 5%，同章翻页和滚动超预算帧占比不升。**脚本的相对判定和上表的绝对目标分开报告**，保留原始结果与未达项。
 - 两版各需至少 20 个未命中等待样本，四类手势各至少 300 个有效帧且无丢失报告，确认滚动跨章和 63 次关书检查。命中率提升导致未命中样本不足时，另外补测受控未命中，不能把缺样写成零等待。关书后核对活跃任务、图片所有者、字体及编码资源；只读页面快照估值单列。
 
+### 5. 第30项桌面确定性基准
+
+第30项的长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章样本由 [StageFiveDeterministicBenchmarkTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/performance/StageFiveDeterministicBenchmarkTest.kt) 正式执行，经 [run_stage5_benchmark.py](../tools/run_stage5_benchmark.py) 以独立测试 JVM 重复测量。每轮 JSON 保留输入身份、结果校验值、原始耗时和当前线程分配字节；汇总要求各轮校验值与输入一致，并输出时间与分配量的中位数、P95、最小值和最大值。脚本自身回归用 `cd tools && python3 -m unittest test_stage5_benchmark.py`。桌面结果只报告功能和局部成本，Android 隔离 Release 的真机帧与 PSS 继续按第 3 节单独采集，无真机时明确标记待测。
+
+```sh
+python3 tools/run_stage5_benchmark.py --runs 5 --out "$OUT/stage5-desktop"
+```
+
 ### 4. 每项交付记录
 
 按清单编号提交可独立回退的改动。交付说明至少填写以下内容，原始报告和样书留在仓外。
