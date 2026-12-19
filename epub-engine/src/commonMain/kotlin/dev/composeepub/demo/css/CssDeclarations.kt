@@ -103,6 +103,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
 } + mapOf(
     "float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
     "page-break-inside" to BreakInside, "border-image-source" to BorderImage,
+    "-webkit-text-fill-color" to WebkitTextFillColor,
     "-webkit-backdrop-filter" to WebkitBackdropFilter, "-duokan-bleed" to DuokanBleed,
     "font-variant" to FontVariantCaps,
 )
@@ -171,8 +172,8 @@ private fun expandPlainDeclaration(
     val longhand = PROPERTIES[name]
     if (longhand != null) {
         if ((rawName == "duokan-text-fill" || rawName == "-duokan-text-fill") && "-gradient(" in lower) {
-            val first = firstFillColor(lower) ?: return emptyList()
-            return listOf(CssDeclaration(Color, first, important))
+            val fill = parseGradient(lower) as? CssLinearGradient ?: firstFillColor(lower) ?: return emptyList()
+            return listOf(CssDeclaration(Color, fill, important))
         }
         if (longhand == FontFeatureSettings) {
             val features = cssFontFeatureSettings(value)
@@ -377,7 +378,7 @@ private fun parseLonghand(
     Transform -> cssTransforms(value)
     TransformOrigin -> cssTransformOrigin(value)
     Filter, BackdropFilter, WebkitBackdropFilter -> cssFilters(value)
-    Color, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
+    Color, WebkitTextFillColor, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius ->
         parseCornerRadius(lower)
@@ -986,7 +987,7 @@ private fun backgroundAxis(value: String, horizontal: Boolean): CssLength? = whe
     else -> positionLength(value)
 }
 
-/** 多看渐变字按第一个色标回退为纯色，跳过可选方向或形状，保留颜色函数内的逗号。 */
+/** 非线性或不支持的多看渐变字按首色回退，跳过可选形状，保留颜色函数内的逗号。 */
 private fun firstFillColor(value: String): Any? {
     val cursor = CssCursor(value.substringAfter("-gradient(").removeSuffix(")"))
     repeat(2) {

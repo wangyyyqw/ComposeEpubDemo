@@ -136,7 +136,19 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 开发版将 `rgb()`、`hsl()`、`hwb()`、`color(srgb …)` 和 `color(srgb-linear …)` 转成八位 sRGB 通道。线性光 50% 对应约 188，普通 sRGB 50% 对应 128。现代语法里独立颜色的缺失通道 `none` 按零处理。超出画布范围的通道被截断，不保留广色域或渐变插值所需的缺失通道信息。
 
-渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。多看 `duokan-text-fill` 的渐变字采用第一个色标的纯色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
+渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
+
+横排标题可以用多看 `duokan-text-fill: linear-gradient(to right, red, blue)`，也可以用以下 CSS。文字填色在文字排版结果中，宿主可直接调用 `page.draw` 或整页配色绘制。只读取行内的纯色属性会丢失画刷。墨水屏模式使用局部底色选择黑白文字。
+
+```css
+h2 {
+    background: linear-gradient(to right, red, blue);
+    background-clip: text;
+    color: transparent;
+}
+```
+
+也识别 `-webkit-background-clip: text` 和 `-webkit-text-fill-color: transparent`。实测范围为单层纯色及线性渐变、透明或不透明文字前景。段落按排版区域定位，行内渐变按测得的文字范围定位。图片、多层背景、半透明叠色、跨行行内分片和独立装饰的遮罩效果尚未与浏览器逐一对齐。多看非线性渐变字和竖排渐变字保留首色。
 
 ### 单独绘制一个盒子的装饰
 

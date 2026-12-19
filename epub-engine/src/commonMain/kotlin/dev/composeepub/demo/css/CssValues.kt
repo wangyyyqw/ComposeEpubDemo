@@ -5,7 +5,7 @@ import kotlin.math.PI
 
 internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
-    Color(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Color(true), WebkitTextFillColor(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, BackgroundOrigin, BackgroundClip, DuokanBleed, FontSize(true), FontWeight(true), FontStyle(true),
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
@@ -1520,7 +1520,26 @@ internal data class CssBackgroundArea(
     val objectFit: CssObjectFit? = null,
     val objectPosition: CssObjectPosition? = null,
     val decorationThickness: Float? = null,
+    val textFill: CssTextFill? = null,
 )
+
+/** 颜色保留给装饰及无画刷的排版路径。行内渐变按实际文字范围定位。 */
+internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val inline: Boolean)
+
+internal data class CssTextFill(
+    val webkitColor: UInt?,
+    val duokan: CssGlyphFill?,
+    val clipped: CssGlyphFill?,
+) {
+    fun visible(color: UInt?): CssGlyphFill? = when {
+        webkitColor == null && duokan != null -> duokan
+        (webkitColor ?: color)?.shr(24) == 0u -> clipped
+        else -> null
+    }
+}
+
+internal val CssStyle.glyphFill get() = backgroundPosition.area.textFill?.visible(color)
+internal val CssStyle.glyphColor get() = glyphFill?.color ?: backgroundPosition.area.textFill?.webkitColor ?: color
 
 internal data class CssPositionOffsets(
     val top: CssLength?, val right: CssLength?, val bottom: CssLength?, val left: CssLength?,

@@ -32,6 +32,11 @@ internal fun readerPaintBackground(under: UInt?, over: UInt?): UInt? = when {
     else -> Color(over.toInt()).compositeOver(Color(under.toInt())).toArgb().toUInt()
 }
 
+private fun ReaderPaintPalette.backdrop(local: UInt?): Color =
+    local?.let { Color(it.toInt()).compositeOver(background) } ?: background
+
+internal fun ReaderPaintPalette.inkColor(local: UInt?): Color = inkForegroundColor(backdrop(local))
+
 /** 镜像冻结 renderer 的普通主题策略；透明字和有作者整页背景的显式字色不被复活。 */
 internal fun ReaderPaintPalette.textColor(source: ReaderPaintStyle, preserveExplicit: Boolean): Color =
     textColorOverride(source, preserveExplicit) ?: Color(source.color.toInt())
@@ -40,8 +45,8 @@ internal fun ReaderPaintPalette.textColor(source: ReaderPaintStyle, preserveExpl
 internal fun ReaderPaintPalette.textColorOverride(source: ReaderPaintStyle, preserveExplicit: Boolean): Color? {
     val original = Color(source.color.toInt())
     if (original.alpha == 0f) return null
-    val backdrop = source.background?.let { Color(it.toInt()).compositeOver(background) } ?: background
-    if (inkMode) return inkForegroundColor(backdrop)
+    if (inkMode) return inkColor(source.background)
+    val backdrop = backdrop(source.background)
     if (source.explicit && preserveExplicit) return null
     val light = backdrop.luminance()
     val dark = light < .35f

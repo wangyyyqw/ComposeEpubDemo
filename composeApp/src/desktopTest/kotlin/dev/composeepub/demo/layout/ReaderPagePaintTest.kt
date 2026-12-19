@@ -38,6 +38,112 @@ class ReaderPagePaintTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val night = ReaderPaintPalette(Color.Black, Color(0xFFBABDB7))
 
+    private val splitInk = "linear-gradient(to right,red 0% 50%,blue 50% 100%)"
+
+    @Test
+    fun 渐变只绘制文字轮廓且保留排版和命中() {
+        val plain = pages(chapter("", paragraph(EpubText("MMMMMMMMMMMMMMM")))).single()
+        val fills = listOf(
+            "duokan-text-fill:$splitInk",
+            "background:$splitInk;background-clip:text;color:transparent",
+            "background:$splitInk;-webkit-background-clip:text;-webkit-text-fill-color:transparent",
+        )
+        for (fill in fills) {
+            val page = pages(chapter("p{$fill}", paragraph(EpubText(plain.sourceText)))).single()
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertTrue(pixels(image, Color.Blue) > 40, fill)
+            assertTrue(pixels(image, Color.Red) > 40, fill)
+            assertEquals(Color.Black.toArgb(), image.getRGB(237, 6), fill)
+            assertEquals(plain.firstCfi, page.firstCfi)
+            assertEquals(plain.endCfi, page.endCfi)
+            assertEquals(plain.boundsForRange(0, 15), page.boundsForRange(0, 15))
+            val ink = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, true)))
+            assertEquals(0, pixels(ink, Color.Red) + pixels(ink, Color.Blue))
+            assertTrue(pixels(ink, Color.Black) > 80)
+        }
+    }
+
+    @Test
+    fun 行内短标题按自身宽度填色且同段其他文字保留原色() {
+        val content = paragraph(span("-duokan-text-fill:$splitInk", "MMMM"), span("color:lime", "MMM"))
+        val page = pages(chapter("", content)).single()
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        assertTrue(pixels(image, Color.Red) > 15)
+        assertTrue(pixels(image, Color.Blue) > 15)
+        assertTrue(pixels(image, Color.Green) > 15)
+        assertTrue((0..30).none { y -> (90..220).any { x -> image.getRGB(x, y) == Color.Blue.toArgb() } })
+    }
+
+    @Test
+    fun 后续纯色能覆盖多看填色且隐藏内容不被画刷复活() {
+        val content = paragraph(span("duokan-text-fill:$splitInk;color:lime", "MMMM"),
+            span("duokan-text-fill:$splitInk;visibility:hidden", "MMMM"))
+        val page = pages(chapter("", content)).single()
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        assertTrue(pixels(image, Color.Green) > 15)
+        assertEquals(0, pixels(image, Color.Red) + pixels(image, Color.Blue))
+    }
+
+    @Test
+    fun 墨水屏按作者局部底色选择字色且能恢复渐变() {
+        val fill = "linear-gradient(to right,white 0% 50%,blue 50% 100%)"
+        val page = pages(chapter("p{background:black;duokan-text-fill:$fill}",
+            paragraph(EpubText("MMMMMMMMMMMMMMM")))).single()
+        val ink = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, inkMode = true))
+        val image = paint(page, ink)
+        assertTrue((0..26).any { y -> (0..195).count { x -> image.getRGB(x, y) == Color.White.toArgb() } > 15 })
+        assertEquals(0, pixels(image, Color.Blue))
+        assertTrue(pixels(paint(page, prepareReaderPagePaint(page, night)), Color.Blue) > 40)
+    }
+
+    @Test
+    fun 裁剪文字继承到子元素且前景色与当前色能覆盖() {
+        val page = pages(chapter("p{background:$splitInk;background-clip:text;color:transparent}",
+            paragraph(span("font-weight:bold", "MMMM"), span("color:lime", "MMMM"), EpubText("MMMMMMM")))).single()
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        for (color in listOf(Color.Red, Color.Blue, Color.Green)) assertTrue(pixels(image, color) > 30, "$color")
+        val solid = pages(chapter("p{background:lime;background-clip:text;color:transparent}",
+            paragraph(EpubText("MMMM")))).single()
+        val raster = paint(solid, prepareReaderPagePaint(solid, night))
+        assertTrue(pixels(raster, Color.Green) > 15)
+        assertEquals(Color.Black.toArgb(), raster.getRGB(200, 10))
+    }
+
+    @Test
+    fun 两端对齐重排的软换行仍沿用整段渐变坐标() {
+        val text = "M".repeat(48)
+        val css = "p{text-align:justify;line-height:32px}"
+        val fill = "p{duokan-text-fill:linear-gradient(to bottom,red 0% 50%,blue 50% 100%)}"
+        val plain = pages(chapter(css, paragraph(EpubText(text)))).single()
+        val page = pages(chapter(css + fill, paragraph(EpubText(text)))).single()
+        assertTrue(page.lines.size >= 3)
+        assertEquals(plain.lines.map { it.rect }, page.lines.map { it.rect })
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val middle = page.lines.size * 16
+        val upper = image.getSubimage(0, 0, image.width, middle)
+        val lower = image.getSubimage(0, middle, image.width, middle)
+        assertEquals(0, pixels(upper, Color.Blue))
+        assertEquals(0, pixels(lower, Color.Red))
+        assertTrue(pixels(upper, Color.Red) > 80 && pixels(lower, Color.Blue) > 80)
+    }
+
+    @Test
+    fun 跨页渐变保留段落原点且不改变断行与来源() {
+        val text = List(8) { "MMMMMMMMMMMMMMM" }.joinToString("\n")
+        val css = "p{white-space:pre;line-height:32px}"
+        val fill = "p{duokan-text-fill:linear-gradient(to bottom,red 0% 50%,blue 50% 100%)}"
+        val normal = pages(chapter(css, paragraph(EpubText(text))), 128)
+        val actual = pages(chapter(css + fill, paragraph(EpubText(text))), 128)
+        assertTrue(actual.size >= 2)
+        assertEquals(normal.map { it.firstCfi to it.sourceText }, actual.map { it.firstCfi to it.sourceText })
+        val first = paint(actual.first(), prepareReaderPagePaint(actual.first(), night))
+        val last = paint(actual.last(), prepareReaderPagePaint(actual.last(), night))
+        assertTrue(pixels(first, Color.Red) > 80)
+        assertEquals(0, pixels(first, Color.Blue))
+        assertTrue(pixels(last, Color.Blue) > 80)
+        assertEquals(0, pixels(last, Color.Red))
+    }
+
     @Test
     fun `真实重测改变字形像素且原页来源几何命中不变`() {
         val chapter = chapter("", paragraph(EpubText("ABCD")))

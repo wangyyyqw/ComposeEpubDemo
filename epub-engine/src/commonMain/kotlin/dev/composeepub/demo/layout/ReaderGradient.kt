@@ -7,6 +7,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -367,12 +370,30 @@ private fun DrawScope.drawConicGradient(gradient: CssConicGradient, rect: Rect) 
 }
 
 private fun DrawScope.drawLinearGradient(gradient: CssLinearGradient, rect: Rect) {
+    val shader = linearShader(gradient, rect) ?: return
+    drawRect(ShaderBrush(shader), rect.topLeft, rect.size)
+}
+
+/** 字形与背景共用渐变方向、色标位置和重复周期。画刷只作用于文字前景。 */
+internal data class ReaderTextGradient(
+    val gradient: CssLinearGradient,
+    val inline: Boolean,
+    val bounds: Rect? = null,
+) : ShaderBrush() {
+    override fun createShader(size: Size): Shader {
+        val area = bounds ?: Rect(Offset.Zero, size)
+        linearShader(gradient, area)?.let { return it }
+        val color = Color(gradient.stops.first().color.toInt())
+        return LinearGradientShader(Offset.Zero, Offset(1f, 0f), listOf(color, color))
+    }
+}
+
+private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
     val radians = gradient.angleDegrees * kotlin.math.PI.toFloat() / 180f
     val dx = sin(radians)
     val dy = -cos(radians)
     val length = abs(dx) * rect.width + abs(dy) * rect.height
-    if (length <= 0f) return
-    val resolved = resolveGradientStops(gradient.stops, length, gradient.repeating) ?: return
+    val resolved = resolveGradientStops(gradient.stops, length, gradient.repeating) ?: return null
     val half = Offset(dx * length / 2f, dy * length / 2f)
     val begin = rect.center - half
     val end = if (gradient.repeating) {
@@ -380,15 +401,9 @@ private fun DrawScope.drawLinearGradient(gradient: CssLinearGradient, rect: Rect
     } else {
         rect.center + half
     }
-    drawRect(
-        brush = Brush.linearGradient(
-            *resolved.stops.map { it.position to Color(it.color.toInt()) }.toTypedArray(),
-            start = begin,
-            end = end,
-            tileMode = if (gradient.repeating) TileMode.Repeated else TileMode.Clamp,
-        ),
-        topLeft = rect.topLeft,
-        size = rect.size,
+    return LinearGradientShader(
+        begin, end, resolved.stops.map { Color(it.color.toInt()) }, resolved.stops.map { it.position },
+        if (gradient.repeating) TileMode.Repeated else TileMode.Clamp,
     )
 }
 

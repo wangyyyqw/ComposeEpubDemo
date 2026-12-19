@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.css.glyphColor
+import dev.composeepub.demo.css.glyphFill
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
@@ -73,7 +75,7 @@ internal class ParagraphLayout(
     fun span(css: CssStyle, background: UInt?, blockBackground: UInt? = null, pageBackground: Boolean = false): InlineStyle {
         val usedSize = usedFontSize(css)
         val paint = ReaderPaintStyle(
-            if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
+            if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.glyphColor ?: 0xFF24211Eu else 0u,
             readerPaintBackground(blockBackground, background), css.hasExplicitTextColor,
         )
         // Flutter Spectacular 仅在水平、LTR 段落的正式测量路径启用自动字距；
@@ -486,8 +488,35 @@ internal class ParagraphLayout(
             css.whiteSpace == CssWhiteSpace.Normal
         ) filled.map(::alignRtlWrap) else filled
         checkCancellation()
+        val painted = if (css.glyphFill?.gradient != null ||
+            paragraph.hasAuthoredInlineRuns && paragraph.styles.any { it.item.span.brush is ReaderTextGradient }
+        ) positionLineGradients(aligned, box.width) else aligned
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
-            .apply(paragraph, original, aligned, css.writingMode, plan.map)
+            .apply(paragraph, original, painted, css.writingMode, plan.map)
+    }
+
+    /** 两端对齐和标点挤压会生成独立单行。将段落填色区域换算到最终行原点，整段布局直接复用。 */
+    private fun positionLineGradients(lines: List<MeasuredLine>, width: Float): List<MeasuredLine> {
+        val height = lines.fold(0f) { sum, line -> sum + line.box.height }
+        var top = 0f
+        return lines.map { measured ->
+            val line = measured.line
+            val layout = measured.isolatedPaint ?: line.textLayout
+            val input = layout.layoutInput
+            val baseline = top + measured.box.ascent
+            top += measured.box.height
+            if (input.constraints.minWidth > 0 || input.text.spanStyles.none { it.item.brush is ReaderTextGradient }) {
+                return@map measured
+            }
+            checkCancellation()
+            val x = if (measured.isolatedPaint == null) line.layoutOrigin.x else line.rect.left
+            val y = baseline - layout.firstBaseline
+            val area = Rect(-x, -y, width - x, height - y)
+            val text = layout.positionGradients(area)
+            val colored = measurer.restyle(input, text)
+            if (measured.isolatedPaint == null) measured.copy(line = line.copy(textLayout = colored))
+            else measured.copy(isolatedPaint = colored)
+        }
     }
 
     private fun ellipsize(
@@ -775,7 +804,7 @@ internal class ParagraphLayout(
 
     fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
         val paragraph = measurementText(input, css).copy(rootDecorationPaint = ReaderPaintStyle(
-            css.color ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
+            css.glyphColor ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
         ))
         val projected = if (runFonts == null && subsets == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css, paragraph.styles))
         val vertical = VerticalParagraphLayout(measurer, checkCancellation)
@@ -986,7 +1015,7 @@ internal class ParagraphLayout(
     private fun hyphenTail(css: CssStyle): ReaderLineTail {
         checkCancellation()
         val paint = ReaderPaintStyle(
-            if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.color ?: 0xFF24211Eu else 0u,
+            if (css.visibility == dev.composeepub.demo.css.CssVisibility.Visible) css.glyphColor ?: 0xFF24211Eu else 0u,
             readerPaintBackground(null, null), css.hasExplicitTextColor,
         )
         val text = AnnotatedString.Builder("\u2010").apply {
@@ -1051,12 +1080,16 @@ internal class ParagraphLayout(
             !paragraph.hasAuthoredInlineRuns && paragraph.text.text.length in 1..4096 &&
             '­' !in paragraph.text.text
         checkCancellation()
+        fun measure(content: AnnotatedString) = measurer.measure(
+            text = content, style = style, overflow = TextOverflow.Visible, softWrap = wrapping,
+            placeholders = placeholders, constraints = constraints, layoutDirection = direction,
+            density = cssDensity, skipCache = true,
+        )
         val compute = {
-            measurer.measure(
-                text = text, style = style, overflow = TextOverflow.Visible, softWrap = wrapping,
-                placeholders = placeholders, constraints = constraints, layoutDirection = direction,
-                density = cssDensity, skipCache = true,
-            )
+            val original = measure(text)
+            if (paragraph.hasAuthoredInlineRuns && text.spanStyles.any { (it.item.brush as? ReaderTextGradient)?.inline == true }) {
+                measure(original.positionGradients())
+            } else original
         }
         val result = if (eligible) {
             layoutCache!!.measure(measurer, "$cacheFontKey|${css.fontFamilies}|${css.fontStretch}",
@@ -1064,6 +1097,19 @@ internal class ParagraphLayout(
         } else compute()
         checkCancellation()
         return result
+    }
+}
+
+/** 行内填色使用文字范围，独立重排的行保留段落原点。 */
+private fun TextLayoutResult.positionGradients(paragraph: Rect? = null): AnnotatedString {
+    return layoutInput.text.mapAnnotations { range ->
+        val span = range.item as? SpanStyle ?: return@mapAnnotations range
+        val brush = span.brush as? ReaderTextGradient ?: return@mapAnnotations range
+        if (range.start >= range.end) return@mapAnnotations range
+        val rect = if (brush.inline) getPathForRange(range.start, range.end).getBounds()
+            else paragraph ?: return@mapAnnotations range
+        val adjusted = span.copy(brush = brush.copy(bounds = rect), alpha = 1f)
+        AnnotatedString.Range(adjusted, range.start, range.end, range.tag)
     }
 }
 
@@ -1483,7 +1529,7 @@ internal fun CssStyle.usedFontSize(xHeightRatio: Float? = null): Float {
 }
 
 internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFontSize: Float = fontSize) = SpanStyle(
-    color = (color?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {
+    color = (glyphColor?.let { Color(it.toInt()) } ?: Color(0xff24211e)).let {
         if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) it else it.copy(alpha = 0f)
     },
     background = if (visibility == dev.composeepub.demo.css.CssVisibility.Visible) {
@@ -1502,7 +1548,12 @@ internal fun CssStyle.toSpanStyle(background: UInt?, family: FontFamily, usedFon
     shadow = backgroundPosition.area.textShadows.firstOrNull()?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
         androidx.compose.ui.graphics.Shadow(Color(it.color.toInt()), Offset(it.x, it.y), it.blur)
     },
-)
+).let { span ->
+    val fill = glyphFill
+    if (fill?.gradient == null || visibility != dev.composeepub.demo.css.CssVisibility.Visible ||
+        writingMode != CssWritingMode.HorizontalTb) span
+    else span.copy(brush = ReaderTextGradient(fill.gradient, fill.inline), alpha = 1f)
+}
 
 private fun Set<dev.composeepub.demo.css.CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {
     val decorations = buildList<TextDecoration> {

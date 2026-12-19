@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -98,12 +99,7 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
             val measurer = measurers.getOrPut(key) {
                 TextMeasurer(key.fontFamilyResolver, key.density, key.layoutDirection, cacheSize = 0)
             }
-            measurer.measure(
-                text = text, style = input.style, overflow = input.overflow, softWrap = input.softWrap,
-                maxLines = input.maxLines, placeholders = input.placeholders, constraints = input.constraints,
-                layoutDirection = input.layoutDirection, density = input.density,
-                fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
-            )
+            measurer.restyle(input, text)
         }
     }
     val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false ||
@@ -111,11 +107,36 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds)
 }
 
+/** 仅替换文字样式，沿用排版时的宽度、断行规则和字体解析器。 */
+internal fun TextMeasurer.restyle(input: TextLayoutInput, text: AnnotatedString): TextLayoutResult =
+    measure(
+        text = text, style = input.style, overflow = input.overflow, softWrap = input.softWrap,
+        maxLines = input.maxLines, placeholders = input.placeholders, constraints = input.constraints,
+        layoutDirection = input.layoutDirection, density = input.density,
+        fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
+    )
+
+/** 追加纯色样式不能覆盖已有文字画刷，墨水屏在原跨度上换回纯色。 */
+private fun AnnotatedString.inkText(
+    palette: ReaderPaintPalette, sources: List<AnnotatedString.Range<String>>,
+): AnnotatedString {
+    if (!palette.inkMode || spanStyles.none { it.item.brush is ReaderTextGradient }) return this
+    return mapAnnotations { range ->
+        val span = range.item as? SpanStyle ?: return@mapAnnotations range
+        val brush = span.brush as? ReaderTextGradient ?: return@mapAnnotations range
+        val source = sources.lastOrNull { range.start in it.start until it.end }?.let { ReaderPaintStyle.decode(it.item) }
+        val ink = if (brush.gradient.stops.all { (it.color shr 24) == 0u }) Color.Transparent
+            else palette.inkColor(source?.background)
+        AnnotatedString.Range(span.copy(color = ink), range.start, range.end, range.tag)
+    }
+}
+
 private fun AnnotatedString.paintText(
     palette: ReaderPaintPalette, preserveExplicit: Boolean, overrides: MutableMap<String, SpanStyle?>,
 ): AnnotatedString {
     val sources = getStringAnnotations(ReaderPaintAnnotation, 0, length)
-    if (sources.isEmpty()) return this
+    val base = inkText(palette, sources)
+    if (sources.isEmpty()) return base
     // 同一页的相同字色与底色复用对比度结果，null 表示保留原色。
     for (range in sources) {
         if (range.item in overrides) continue
@@ -123,9 +144,9 @@ private fun AnnotatedString.paintText(
         val color = palette.textColor(source, preserveExplicit)
         overrides[range.item] = if (color == Color(source.color.toInt())) null else SpanStyle(color = color)
     }
-    if (sources.none { overrides[it.item] != null }) return this
-    val builder = AnnotatedString.Builder(this)
-    val spans = spanStyles.sortedBy { it.start }
+    if (sources.none { overrides[it.item] != null }) return base
+    val builder = AnnotatedString.Builder(base)
+    val spans = base.spanStyles.sortedBy { it.start }
     val boundaries = IntArray(2 * (spans.size + sources.size))
     var index = 0
     fun add(range: AnnotatedString.Range<*>) {
@@ -142,8 +163,10 @@ private fun AnnotatedString.paintText(
         val style = sources.lastOrNull { it.start <= start && it.end >= end }
             ?.let { overrides[it.item] } ?: continue
         // Skiko 按起点加入活动跨度；保留间距处理等运行期追加的有效透明前景。
-        val foreground = spans.lastOrNull { it.start <= start && it.end >= end && it.item.color.isSpecified }?.item?.color
-        if (foreground?.alpha == 0f) continue
+        val foreground = spans.lastOrNull {
+            it.start <= start && it.end >= end && (it.item.color.isSpecified || it.item.brush != null)
+        }?.item
+        if (foreground?.brush is ReaderTextGradient || foreground?.color?.alpha == 0f) continue
         // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
         builder.addStyle(style, start, end)
     }

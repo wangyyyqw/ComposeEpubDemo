@@ -193,6 +193,8 @@ internal class CssStyleComputer(
 
     init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
 
+    private val colorDeclaration = cascade.winner(Color)
+
     fun compute(hasParent: Boolean = true): ComputedCss {
         val color = color()
         val lineHeight = lineHeight()
@@ -207,10 +209,13 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
-        val background = computeBackground(color)
+        val display = computed(Display, inherited.display, CssDisplay.Inline)
+        val backgroundColor = backgroundColor(color)
+        val background = computeBackground(color, backgroundColor, display)
+        val clipped = background.clipsGlyphs
         val letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize)
         val style = CssStyle(
-            display = computed(Display, inherited.display, CssDisplay.Inline),
+            display = display,
             opacity = (computed(Opacity, inherited.opacity, 1f) as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: 1f,
             mixBlendMode = mixBlendMode(),
             transforms = transformList(),
@@ -222,9 +227,10 @@ internal class CssStyleComputer(
             ),
             clipPath = clipPath(),
             color = color,
-            hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
-            backgroundColor = backgroundColor(color),
-            backgroundGradient = background.gradient,
+            hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner() ||
+                background.position.area.textFill?.webkitColor != null,
+            backgroundColor = if (clipped) null else backgroundColor,
+            backgroundGradient = if (clipped) null else background.gradient,
             backgroundImageUrl = background.url,
             borderImage = borderImage(),
             backgroundRepeat = background.repeat,
@@ -597,9 +603,12 @@ internal class CssStyleComputer(
         }
 
     private fun color(): UInt? {
-        val declaration = cascade.winner(Color)
+        val declaration = colorDeclaration
         return if (declaration.inherits(Color) || declaration?.value == CssKeyword.CurrentColor) inherited.color
-        else declaration?.value as? UInt
+        else when (val value = declaration?.value) {
+            is CssLinearGradient -> value.stops.first().color
+            else -> value as? UInt
+        }
     }
 
     private fun backgroundColor(textColor: UInt?): UInt? = when (val value = cascade.winner(BackgroundColor)?.value) {
@@ -608,7 +617,30 @@ internal class CssStyleComputer(
         else -> value as? UInt
     }
 
-    private fun computeBackground(color: UInt?): CssBackgroundLayer {
+    private val CssBackgroundLayer.clipsGlyphs: Boolean
+        get() = clip == CssBackgroundClip.Text && url == null && position.area.following.isEmpty()
+
+    private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?): CssTextFill? {
+        val parent = inherited.backgroundPosition.area.textFill
+        val color = colorDeclaration
+        val gradient = color?.value as? CssLinearGradient
+        val fill = cascade.winner(WebkitTextFillColor)
+        if (parent == null && gradient == null && fill == null && layer == null) return null
+        val webkit = if (fill.inherits(WebkitTextFillColor)) parent?.webkitColor else fill?.value as? UInt
+        val duokan = when {
+            gradient != null -> CssGlyphFill(gradient.stops.first().color, gradient, inline)
+            color.inherits(Color) || color?.value == CssKeyword.CurrentColor -> parent?.duokan
+            else -> null
+        }
+        val clipped = if (layer == null) parent?.clipped else {
+            val first = layer.gradient?.stops?.firstOrNull()?.color ?: background
+            first?.let { CssGlyphFill(it, layer.gradient as? CssLinearGradient, inline) }
+        }
+        if (webkit == null && duokan == null && clipped == null) return null
+        return CssTextFill(webkit, duokan, clipped)
+    }
+
+    private fun computeBackground(color: UInt?, background: UInt?, display: CssDisplay): CssBackgroundLayer {
         val bleed = when (val value = cascade.winner(DuokanBleed)?.value) {
             null -> null
             CssKeyword.Inherit -> inherited.bleed
@@ -621,6 +653,8 @@ internal class CssStyleComputer(
             else -> 1
         }
         val first = backgroundLayer(0)
+        val clipped = first.takeIf { count == 1 && it.clipsGlyphs }
+        val fill = textFill(display == CssDisplay.Inline, clipped, background)
         val radius = borderRadiusClip()
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
         val clipOverflow = if (cascade.winner(Overflow) != null) computed(Overflow, inherited.clipOverflow, false)
@@ -637,11 +671,11 @@ internal class CssStyleComputer(
         val objectPosition = computed(ObjectPosition, inherited.objectPosition, defaultObjectPosition)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
-        if (aspect?.preferIntrinsic != true && thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+        if (fill == null && aspect?.preferIntrinsic != true && thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip && fit == CssObjectFit.Fill && objectPosition == defaultObjectPosition) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
             hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
-            preferIntrinsicRatio = aspect?.preferIntrinsic == true,
+            textFill = fill, preferIntrinsicRatio = aspect?.preferIntrinsic == true,
             objectFit = fit.takeUnless { it == CssObjectFit.Fill },
             objectPosition = objectPosition.takeUnless { it == defaultObjectPosition })
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))

@@ -402,6 +402,38 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 宿主自绘渐变字在滚动和墨水屏中保持原文范围() = withFixture(
+        firstBody = """<p style="margin:0;font:32px/40px monospace"><span style="duokan-text-fill:
+            linear-gradient(to right,red 0% 50%,blue 50% 100%)">MMMM</span>后文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val marks = page.data.boundsForRange(0, 4)
+                assertTrue(marks.isNotEmpty())
+                val current = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
+                val ink = page.data.preparePaint(EpubPalette(Color.White, Color.Black, inkMode = true))
+                val image = raster { current.draw(this) }.toPixelMap()
+                val mono = raster { ink.draw(this) }.toPixelMap()
+                val colors = mutableSetOf<Color>()
+                for (y in 0 until 80) for (x in 0 until 160) {
+                    colors.add(image[x, y])
+                    assertEquals(mono[x, y].red, mono[x, y].blue)
+                }
+                assertTrue(Color.Red in colors && Color.Blue in colors)
+                assertNotNull(page.hitTest(marks.first().center))
+                book.scrolling.enabled = true
+                val slice = book.scrolling.slices.first()
+                assertEquals(marks, slice.data.boundsForRange(0, 4))
+                val scrolled = raster { slice.draw(this) }.toPixelMap()
+                for (color in listOf(Color.Red, Color.Blue)) {
+                    assertTrue((0 until 80).any { y -> (0 until 160).any { x -> scrolled[x, y] == color } })
+                }
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 横排文字支持多看线性渐变填色，以及单层纯色或线性渐变的 `background-clip: text`。支持 `-webkit-text-fill-color`。墨水屏模式按文字所在位置的底色切换为黑白文字。
+
 - 支持 `color(srgb …)`、`color(srgb-linear …)` 和现代颜色函数中的 `none`。修复渐变、投影和多看填色丢失首色的问题。省略颜色或使用 `currentColor` 的投影跟随元素文字颜色。减少解析十六进制色值、渐变和投影时的临时分配。
 
 - 新增 `EpubPageData.boundsForRange` 两个重载。宿主在提交翻页前可按章内偏移或 CFI 范围为目标页取框。纯引擎示例支持输出两页带高亮的翻页过程。
