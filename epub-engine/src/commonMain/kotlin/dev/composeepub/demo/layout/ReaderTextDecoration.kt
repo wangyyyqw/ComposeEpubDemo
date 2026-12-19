@@ -124,8 +124,8 @@ internal fun TextLayoutResult.cssDecorations(
             if (start >= end) continue
             val bounds = getPathForRange(start, end).getBounds()
             // 原生字形在线内取整基线，再叠加段落原点。下划线间距留到绘制时按设备密度计算。
-            val lineTop = getLineTop(index)
-            val top = lineTop + (getLineBaseline(index) - lineTop).roundToInt() + shift
+            val baseline = getLineBaseline(index)
+            val top = baseline - bounds.glyphBaselineShift(baseline - bounds.top) + shift
             add(ReaderUnderline(start, end, Rect(bounds.left, top, bounds.right, top + width), color, style,
                 kind, specified == null, offset, wave, ascent))
         }

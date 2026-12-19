@@ -145,6 +145,7 @@ internal suspend fun paginateChapterCooperatively(
     resume: ChapterResumeRequest?,
     onResumePoints: ((List<ChapterResumePoint>) -> Unit)?,
     checkpoint: (suspend () -> Unit)? = null,
+    devicePixelRatio: Float = 1f,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
@@ -261,7 +262,8 @@ internal suspend fun paginateChapterCooperatively(
         ChapterFlow(
             chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation,
                 projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication, layoutCache = paragraphCache,
-                cacheFontKey = paragraphFontKey), images,
+                cacheFontKey = paragraphFontKey,
+                devicePixelRatio = if (layoutContract == ChapterLayoutContract.FrozenPublication) devicePixelRatio else 1f), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),

@@ -1678,7 +1678,7 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v39;").append(request.layoutContract.name)
+            append("compose-epub-layout-v40;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
@@ -1844,6 +1844,7 @@ class ReaderSession internal constructor(
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
+                devicePixelRatio = request.devicePixelRatio,
                 resume = resume, onResumePoints = if (paginationCache == null) null else { points -> content.resumePoints = points },
                 checkpoint = {
                     // 只在已交付稳定页后挂起构流，等待期间归还 IO 线程。

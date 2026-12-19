@@ -2,7 +2,7 @@
 
 **当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v39，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v40，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -532,7 +532,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 | 2 | 39,020 → 27,781 | 28,595 → 18,291 |
 | 3 | 87,695 → 49,063 | 63,485 → 30,926 |
 
-Chrome 会随密度重新取整，上面的 69px 在 2、3 倍时分别为 69.5px 和约 69.33px。引擎在 CSS 坐标中分页，宿主改变画布密度仍复用同一行框。高密度累计偏差、行内背景、重叠阴影和嵌套装饰仍有差异。
+Chrome 会随密度重新取整，上面的 69px 在 2、3 倍时分别为 69.5px 和约 69.33px。引擎在 CSS 坐标中分页，宿主改变画布密度仍复用同一行框。当时的样本仍有高密度累计偏差、行内背景、重叠阴影和嵌套装饰差异。
 
 Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L359)，前 3 行均高 69.5px，80px 大字行分别高 79.5px、80.5px。两端分别在 1、2、3 倍下核对整页与单独文字带，每行深色像素计数相同。跨设备用原文 CFI 恢复，分页缓存指纹升至 v39。
 
@@ -597,7 +597,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 ### 画布密度、文字基线与背景边缘
 
 - 在同一份排版上切换画布密度时，宿主用 [EpubTextSlice.paintShiftYAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L203) 取得原生文字的纵向偏移，用 [EpubBackground.paintRectAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L226) 取得对齐后的背景范围。两者都返回正文局部 CSS 像素。整页和分层绘制已自动应用。旧属性 `paintShiftY` 表示 1 倍密度的偏移，`rect` 仍表示排版框。直接调用原始 `drawEpubPage` 保持旧绘制原点。
-- 横排显式行高、单一字体的正文按 [Chromium 字体上下沿取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc#L105-L131)与[半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)确定基线。复用段落已有度量，页首裁掉行距后以首行作参照。微调只影响绘制。混合字号、注音、原子盒、竖排和表格仍使用各自的合成度量。画布密度变化不触发重新分页，无法消除混合字号每行高度取整累积的差异。
+- 横排显式行高、单一字体的正文按 [Chromium 字体上下沿取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc#L105-L131)与[半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)确定基线。复用段落已有度量，页首裁掉行距后以首行作参照。微调只影响绘制。混合字号、注音、原子盒、竖排和表格仍使用各自的合成度量。单独改变画布密度不触发重新分页。混合字号重排的变化见下节。
 - [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L380)从实际字体测量上下沿，验证两行文字的基线和底色、下划线、原文选区及 CFI。在 Android API 34 和 iOS 27 模拟器上依次切换 1、1.5、2、3、1 倍，整页与宿主分别绘制背景和文字的像素差异均为零。Android 首次启动出现两次测试流程并发写入同名样书，一次打开时 ZIP 为零字节。停止后单实例冷启动完整通过。移动端未与浏览器逐像素比较。
 
 桌面 Chrome 159 与独立 SDK 宿主使用 Menlo、白色段落底色、灰色行内背景、黑色字母 OO 和偏移 1px 的红色 1px 下划线。18 种字号从 12px 到 64px，各配 3 种行高，另有 4 组各 3 行的显式换行，共 66 行。浏览器另在屏幕外的相同排版中用零高行内块读取基线。比较 200 × 3,386 CSS 像素的整段图像，不平移。下表从 `b5dc49f` 对照到当前隔离包。
@@ -623,3 +623,26 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 短预热下多层装饰的配色耗时上升。只运行该样本并把配色预热延长到 99 次、采样 101 次，仍按每版 6 个进程统计，耗时为 1.379 → 1.372 毫秒。两组测试的执行顺序和预热次数不同，不能据此推断真机首屏开销。
 
 隔离包 SHA-256 为 `95360e6f9053b1578b210515eef2aaee7cd36a236168dd1e93588bc464da0d5a`。三份引擎签名只增加上述两个方法，三份组件签名不变。桌面推荐包的 JVM 描述符无移除项。内部绘制类的构造和方法签名有变。主仓 2,459 项通过，缺表格和脚注冻结样书跳过 4 项。两个独立宿主分别通过 90、98 项，上版预编译的 97 项测试直接加载此包通过。两套解包示例均通过四目标编译，两份 AAR 检查未发现不兼容调用。首版翻页接口的迁移要求仍然适用。
+
+### 混合字号与排版密度
+
+从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L56)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
+
+- 新排版的行高、基线、选区和断页可能改变。布局指纹升至 v40，旧页码提示与分页索引自动失效。原文 CFI 可继续使用。
+- 仅切换绘制画布时仍复用现有几何。原始视口入口保持 1 倍度量。这里的混排规则不覆盖竖排、表格单元格与表题，未验证所有回退字体或注音组合。
+- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L483)按实际字体计算两行基线，核对下划线像素、选区中心的 CFI、翻到同字号不同显式行高的下一页，再按 CFI 返回。上版运行新增用例时，预期基线为 45，实际为 45.60547。
+
+macOS Chrome 159.0.8154.108 与独立桌面宿主在相同密度下分别排版。每档 44 行，Menlo 正文 36px，子字号 16 至 80px，含子元素在前、在后、独占整行、64.5px 小数行高、42px 子行高和显式换行。白色段落背景保留行距。浏览器另用零高行内块标记基线，截图在原坐标比较。行高和基线按 0.01 CSS 像素容差统计，表中各列从上版对照到本次隔离包。
+
+| 密度 | 行高不符行数 | 最大基线误差（CSS 像素） | 下划线首行不符行数 | 字形顶端不符行数 | 行内背景上下边不符行数 | 不同像素数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 → 0 | 0.4629 → 0 | 24 → 0 | 0 → 0 | 2 → 0 | 3,184 → 416 |
+| 1.5 | 29 → 0 | 2.4629 → 0.0002 | 33 → 0 | 31 → 0 | 30 → 0 | 40,899 → 1,307 |
+| 2 | 29 → 0 | 9 → 0 | 42 → 0 | 43 → 0 | 40 → 0 | 147,705 → 1,265 |
+| 3 | 31 → 0 | 6 → 0.0005 | 44 → 0 | 44 → 0 | 41 → 0 | 249,055 → 2,404 |
+
+仍有字形边缘、背景左右边界等像素差异。Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍重新排版，逐档核对两行文字、下划线、翻页和 CFI 恢复。两端整页与宿主独立绘制背景和文字带的像素差异均为零。系统等宽字体度量随平台而异，2 倍时首行分别高 69.5 和 70 CSS 像素。
+
+桌面 JVM 在 2 倍密度下逐次改变视口宽度，重排 48 段。两版各 6 个进程，每进程预热 15 次、采样 31 次，先取进程内中位数再取跨进程中位数。单一字号短段耗时 10.74 → 11.22 毫秒，混合字号短段 8.34 → 8.67 毫秒，每段重复 12 组不同字号的文字时为 21.58 → 21.40 毫秒。三组总分配字节变化均小于 0.3%。短段耗时略升，本次未观察到稳定提速。
+
+隔离包 SHA-256 为 `210b4bdf988eac1dc271e888b9f4801140beac8dca3c43d280aa6afafecc1acc`。主仓 2,459 项通过，缺表格和脚注冻结样书跳过 4 项。独立引擎和带组件的宿主分别通过 91、99 项。六份公开签名与上版推荐包的 JVM 公开描述符未变，上版预编译的 98 项测试加载新包通过。两套示例均通过四目标编译，两份 AAR 检查未发现不兼容调用。隔离验证沿用测试坐标，首版翻页接口仍需迁移，正式分发前须更换版本。

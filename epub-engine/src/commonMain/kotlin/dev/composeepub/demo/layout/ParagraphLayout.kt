@@ -61,6 +61,7 @@ internal class ParagraphLayout(
     private val projectRuns: Boolean = false,
     private val layoutCache: ParagraphLayoutCache? = null,
     private val cacheFontKey: String = "",
+    devicePixelRatio: Float = 1f,
 ) {
     private val fontResolver = fontFamilyFor as? FontRunResolver
     private val subsets = fontResolver as? FontSubsetResolver
@@ -68,7 +69,7 @@ internal class ParagraphLayout(
 
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
-    private val metricsCache = ChapterTextMetrics()
+    private val metricsCache = ChapterTextMetrics(devicePixelRatio)
     private val punctuationWidths = linkedMapOf<Pair<String, TextStyle>, Float>()
     private var lineMeasurer: TextMeasurer? = null
     private val justification = CjkJustification(measurer, checkCancellation)

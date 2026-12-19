@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
@@ -31,6 +32,7 @@ internal data class LineBox(
     val contentAscent: Float = 0f,
     val contentDescent: Float = 0f,
     val paintBaseline: LinePaintBaseline? = null,
+    val mixedMetrics: Boolean = false,
 )
 
 /** 先在设备坐标中分别取整字体上下沿，再把行距的余数留到基线下方。 */
@@ -47,12 +49,19 @@ internal data class LinePaintBaseline(
         else -> offsetPx(density) - (first?.offsetPx(density) ?: 0f)
     }
 
-    private fun offsetPx(density: Float): Float {
-        val above = (ascent * density).roundToInt()
-        val below = (descent * density).roundToInt()
-        val baseline = floor((height * density + above - below) / 2f)
-        return baseline - logicalAscent * density
-    }
+    private fun offsetPx(density: Float): Float =
+        inlineAscentPx(height, ascent, descent, density) - logicalAscent * density
+}
+
+private fun inlineAscentPx(height: Float, ascent: Float, descent: Float, density: Float): Float =
+    floor((height * density + (ascent * density).roundToInt() - (descent * density).roundToInt()) / 2f)
+
+/** 原生行高和基线上沿分别取整，文字与装饰共用同一条栅格基线。 */
+internal fun Rect.glyphBaselineShift(ascent: Float, adjustment: Float = 0f): Float {
+    val heightDelta = height.roundToInt() - height
+    val ascentDelta = ascent.roundToInt() - ascent
+    if (heightDelta == 0f && ascentDelta == 0f) return 0f
+    return heightDelta + adjustment - ascentDelta
 }
 
 /** 只有已提升为整纸背景的真实 body 可以忽略背景；其他装饰条件不变。 */
@@ -63,7 +72,7 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
         display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex
 
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
-internal class ChapterTextMetrics {
+internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
     private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection)
     private val cache = linkedMapOf<Key, NaturalFontExtents>()
 
@@ -102,7 +111,9 @@ internal class TextLineMetrics(
         val baseline = css.lineHeight?.let { LinePaintBaseline(it, font.ascent, font.descent, extents.ascent.roundToInt()) }
         Strut(extents, baseline)
     }
-    private val mixedStrut by lazy { natural(AnnotatedString("x")).inlineHeight(checkNotNull(css.lineHeight)) }
+    private val mixedStrut by lazy {
+        natural(AnnotatedString("x")).inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
+    }
 
     /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
     fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
@@ -130,7 +141,7 @@ internal class TextLineMetrics(
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
-        val mixed = hasMixedSizes(runs, start, end)
+        val mixed = hasMixedMetrics(runs, start, end)
         val base = if (mixed) mixedStrut else strut.extents
         var used = base
         var shifted: FontExtents? = null
@@ -193,16 +204,17 @@ internal class TextLineMetrics(
             if (!mixed && used === base && !hasRuby && css.writingMode == CssWritingMode.HorizontalTb &&
                 height == css.lineHeight
             ) strut.baseline else null,
+            mixedMetrics = mixed,
         )
     }
 
-    private fun hasMixedSizes(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): Boolean {
+    private fun hasMixedMetrics(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): Boolean {
         if (css.lineHeight == null || css.writingMode != CssWritingMode.HorizontalTb) return false
         // 表格将下一块的分隔字体并入上一行，格根与分隔符必须共用原生度量。
         if (css.display == CssDisplay.TableCell || css.display == CssDisplay.TableCaption) return false
         return runs.any {
             it.start < end && it.end > start && !it.item.isImage && it.item.lineHeight != null &&
-                it.item.computedFontSize != css.fontSize
+                (it.item.computedFontSize != css.fontSize || it.item.lineHeight != css.lineHeight)
         }
     }
 
@@ -213,7 +225,7 @@ internal class TextLineMetrics(
         if (css.lineHeight != null && item.spacingCss?.sameLineFont(css) == true) return base
         if (!mixed || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
         val font = if (item.baselineOffset == 0f) item.span else item.span.copy(baselineShift = null)
-        return natural(AnnotatedString("x", font)).inlineHeight(item.lineHeight)
+        return natural(AnnotatedString("x", font)).inlineHeight(item.lineHeight, metrics.devicePixelRatio)
     }
 
     fun inlineBackgroundRuns(
@@ -398,8 +410,8 @@ private data class FontExtents(val ascent: Float, val descent: Float, val shaped
     }
 
     // 混排先对各自的字体上下沿取整，上半行距向下取整，剩余量全部留在基线下方。
-    fun inlineHeight(height: Float): FontExtents {
-        val above = floor((height + ascent.roundToInt() - descent.roundToInt()) / 2f)
+    fun inlineHeight(height: Float, density: Float): FontExtents {
+        val above = inlineAscentPx(height, ascent, descent, density) / density
         return FontExtents(above, height - above)
     }
 

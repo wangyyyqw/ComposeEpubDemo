@@ -478,4 +478,47 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 重排混合字号时按设备密度合成行框并保持装饰和原文定位() = withFixture(
+        firstBody = """<style>p{margin:0;background:white;font:36px/64px monospace;
+            text-decoration:underline red 1px;text-underline-offset:2px}span{font-size:20px}</style>
+            <p>O<span>O</span>O<br/>O<span>O</span>O</p><p>O<span style="font:36px/42px monospace">O</span>O</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val start = book.layout(176, 160)
+                val cfi = assertNotNull(start.firstCfi)
+                val input = start.data.lines.first().textLayout.layoutInput
+                val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                fun above(scale: Float, d: Float): Float {
+                    val style = input.style.copy(fontSize = input.style.fontSize * scale, lineHeight = TextUnit.Unspecified)
+                    val natural = measurer.measure("x", style)
+                    val cursor = natural.getCursorRect(0)
+                    val a = ((natural.firstBaseline - cursor.top) * d).roundToInt()
+                    val b = ((cursor.bottom - natural.firstBaseline) * d).roundToInt()
+                    return floor((64 * d + a - b) / 2f) / d
+                }
+                for (d in listOf(1f, 1.5f, 2f, 3f, 1f)) {
+                    val page = book.layout(176, 160, devicePixelRatio = d)
+                    val data = page.data
+                    val base = above(1f, d)
+                    val height = 64f + base - above(20f / 36f, d)
+                    val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val pixels = frame(d) { paint.draw(this) }
+                    assertEquals(2, data.lines.size)
+                    for ((index, line) in data.lines.withIndex()) {
+                        val y = index * height + base
+                        assertEquals(y, line.baseline, .001f)
+                        assertEquals(height, line.rect.height, .001f)
+                        assertEquals(Color.Red, pixels[1, ((y + 2) * d).roundToInt()])
+                    }
+                    assertEquals(cfi, page.cfiAt(data.boundsForRange(0, 1).single().center))
+                    assertTrue(book.turnPage(true))
+                    assertEquals(base, assertNotNull(book.currentPage).data.lines.single().baseline, .001f)
+                    assertEquals(cfi, book.goToCfi(cfi).firstCfi)
+                }
+            }
+        }
+    }
 }

@@ -126,7 +126,11 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 在排版或配色变化时调用 `prepareTextLayer`，每帧在宿主的 `DrawScope` 中调用返回的函数，传入物理像素边距。画布若已处于正文 CSS 像素坐标，可直接调用 `paint.drawTextSlice(this, index)`。文字带会按画布密度应用基线微调、阴影和装饰线，并裁剪到该带和正文视口的交集。越界下标抛出 `IllegalArgumentException`。
 
-自行绘制原生文字时，在正文 CSS 像素坐标系内用 `slice.origin + Offset(0f, slice.paintShiftYAt(scope.density))` 作为文字原点。参数为正且有限的画布密度，返回值以 CSS 像素计。原属性 `paintShiftY` 对应 1 倍密度。使用 `background.paintRectAt(scope.density)` 取得与 `background.draw` 一致的绘制矩形，`background.rect` 保留排版时的范围。调用 `drawTextSlice` 或 `draw` 时不要再次加偏移。切换密度可复用同一排版和配色，命中、选区与 CFI 仍按原始位置计算。旧入口 `drawEpubPage` 沿用原生布局坐标。
+自行绘制原生文字时，在正文 CSS 像素坐标系内用 `slice.origin + Offset(0f, slice.paintShiftYAt(scope.density))` 作为文字原点。参数为正且有限的画布密度，返回值以 CSS 像素计。原属性 `paintShiftY` 对应 1 倍密度。使用 `background.paintRectAt(scope.density)` 取得与 `background.draw` 一致的绘制矩形，`background.rect` 保留排版时的范围。调用 `drawTextSlice` 或 `draw` 时不要再次加偏移。旧入口 `drawEpubPage` 沿用原生布局坐标。
+
+调用 `layout`、`layoutWithStyle` 或 `layoutPaper` 时，将目标屏幕每个 CSS 像素对应的设备像素数传给 `devicePixelRatio`，默认值为 `1f`。正文宽高仍用 CSS 像素。横排正文在显式行高下混用字号或行高时，各字体分别按该密度取整，合并后的行高、基线和分页可能改变。换屏重排后，从新页取回文字带、配色和选区矩形，用原文 CFI 恢复阅读位置。
+
+翻页动画或离屏缩略图只需切换绘制画布时，可复用已有排版和配色。绘制密度只影响像素对齐，命中、选区和分页仍使用原页坐标。
 
 横排文字带会保留各层文字装饰。例如，段落的红色波浪线经过带蓝色删除线的子元素时，两条线都会绘制。子元素的 `text-decoration:none` 只取消自身的装饰。直接绘制底层 `TextLayoutResult` 会绕过这些处理，见[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)。
 
@@ -556,7 +560,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-混合字号的行框修复将布局指纹升至 v39。旧页码提示和章节分页索引自动失效，已保存的原文 CFI 仍可用于恢复位置。
+混排行框按设备密度计算后，布局指纹升至 v40。旧页码提示和章节分页索引自动失效，已保存的原文 CFI 仍可用于恢复位置。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 
