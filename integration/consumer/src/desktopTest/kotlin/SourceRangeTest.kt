@@ -36,6 +36,31 @@ class SourceRangeTest {
     }
 
     @Test
+    fun 长段落中跨节点选区与逐字取框一致() = withFixture(
+        firstBody = "<p>${"山海".repeat(24)}<b>e\u0301😀灯</b>塔${"归程".repeat(24)}</p>",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(216, 600)
+                val start = page.sourceText.indexOf('e')
+                assertTrue(start > 0)
+                val from = page.boundsForRange(start - 2, start - 1).single()
+                val until = page.boundsForRange(start + 5, start + 6).single()
+                val first = assertNotNull(page.cfiAt(from.center))
+                val last = assertNotNull(page.cfiAt(until.center))
+                val saved = assertNotNull(book.sourceRange(first, last))
+                val rects = page.boundsForRange(saved)
+                assertEquals(5, rects.size)
+                assertEquals(page.boundsForRange(start - 2, start + 5), rects)
+                assertEquals(rects[2], page.boundsForRange(start + 1, start + 2).single())
+                assertEquals(rects[3], page.boundsForRange(start + 3, start + 4).single())
+                assertEquals(listOf(start - 2, start - 1, start, start + 2, start + 4),
+                    rects.map { assertNotNull(page.hitTest(it.center)).offset })
+            }
+        }
+    }
+
+    @Test
     fun 原文区间跨节点重排与滚动复用() = withFixture(firstBody = "<p>山😀<b>海</b>灯塔</p>") { file, cache ->
         runBlocking {
             withTimeout(30_000) {

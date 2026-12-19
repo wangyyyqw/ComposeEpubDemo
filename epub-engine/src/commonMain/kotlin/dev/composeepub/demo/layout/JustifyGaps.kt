@@ -9,6 +9,11 @@ internal expect fun justifyGraphemeBoundaries(text: String, checkCancellation: (
 internal fun graphemeClusterEnds(text: String, checkCancellation: () -> Unit = {}): List<Int> =
     justifyGraphemeBoundaries(text, checkCancellation).drop(1)
 
+/** 整行都在此范围内时，一个 UTF-16 码元就是一个字簇。 */
+internal fun Char.isSimpleGrapheme(): Boolean =
+    this in '\u0020'..'\u007e' || this in '\u3000'..'\u3029' || this in '\u3400'..'\u9fff' ||
+        this in '\uff01'..'\uff60' || this in '\uffe0'..'\uffe6'
+
 /** 冻结返回 gap 左字簇起点；复杂左字簇不施加可能累计多次的 letterSpacing。 */
 internal fun cjkJustifyGapOffsets(
     source: String, mode: CssTextJustify = CssTextJustify.Auto, checkCancellation: () -> Unit = {},
@@ -19,8 +24,7 @@ internal fun cjkJustifyGapOffsets(
     if (text.length < 2) return emptyList()
     val simple = text.all {
         checkCancellation()
-        it in '\u0020'..'\u007e' || it in '\u3000'..'\u3029' || it in '\u3400'..'\u9fff' ||
-            it in '\uff01'..'\uff60' || it in '\uffe0'..'\uffe6'
+        it.isSimpleGrapheme()
     }
     val boundaries = if (simple) (0..text.length).toList() else justifyGraphemeBoundaries(text, checkCancellation)
     val hasCjk = text.indices.any { checkCancellation(); text.justifyCodePointAt(it).isJustifyCjk() }

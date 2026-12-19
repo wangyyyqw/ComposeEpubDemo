@@ -61,7 +61,7 @@ class ChapterCfiIndex(chapter: EpubChapter) {
 
     /** 从两个原文端点构造范围 CFI，公共 DOM 路径仅写一次。反向或无效端点返回空值。 */
     fun rangeAt(start: DocumentPoint, end: DocumentPoint): String? {
-        if (start.compareTo(end) > 0) return null
+        if (start.sourceOrder(end) > 0) return null
         val first = pointAt(start.sourcePath, start.offset)?.let(::parseChapterCfi) ?: return null
         val last = pointAt(end.sourcePath, end.offset)?.let(::parseChapterCfi) ?: return null
         val limit = minOf(first.contentSteps.size, last.contentSteps.size) - 1
@@ -82,17 +82,19 @@ class ChapterCfiIndex(chapter: EpubChapter) {
         val parts = splitCfiRange(cfi.substring(8, cfi.lastIndex)) ?: return null
         if (parts.size != 3 || parts.any(String::isEmpty)) return null
         if (parts.drop(1).any { it.first() !in "/!:" }) return null
-        val first = "epubcfi(${parts[0]}${parts[1]})"
-        val last = "epubcfi(${parts[0]}${parts[2]})"
-        val start = resolve(first) ?: return null
+        val first = parseChapterCfi("epubcfi(${parts[0]}${parts[1]})") ?: return null
+        val last = parseChapterCfi("epubcfi(${parts[0]}${parts[2]})") ?: return null
+        if (first.compareTo(last) > 0) return null
+        val start = resolve(first, preferPrevious = false) ?: return null
         val end = resolve(last, preferPrevious = true) ?: return null
-        val order = checkNotNull(parseChapterCfi(first)).compareTo(checkNotNull(parseChapterCfi(last)))
-        return DocumentRange(start, end).takeIf { order <= 0 }
+        return DocumentRange(start, end)
     }
 
     /** 字符槽边界可按范围起点或终点的方向选回相邻的文本节点。 */
-    fun resolve(cfi: String, preferPrevious: Boolean = false): DocumentPoint? {
-        val parsed = parseChapterCfi(cfi) ?: return null
+    fun resolve(cfi: String, preferPrevious: Boolean = false): DocumentPoint? =
+        parseChapterCfi(cfi)?.let { resolve(it, preferPrevious) }
+
+    private fun resolve(parsed: ParsedChapterCfi, preferPrevious: Boolean): DocumentPoint? {
         if (!packageSteps.matches(parsed.packageSteps)) return null
 
         var parent = root
@@ -141,7 +143,7 @@ fun comparePointCfis(first: String, second: String): Int? {
     val left = parseComparablePointCfi(first) ?: return null
     val right = parseComparablePointCfi(second) ?: return null
     val packageOrder = DocumentPoint(left.packageSteps.map { it.number }, null)
-        .compareTo(DocumentPoint(right.packageSteps.map { it.number }, null))
+        .sourceOrder(DocumentPoint(right.packageSteps.map { it.number }, null))
     return if (packageOrder != 0) packageOrder else left.compareTo(right)
 }
 
@@ -213,25 +215,16 @@ private data class CfiStep(val number: Int, val assertion: String?) {
 }
 
 private fun List<CfiStep>.matches(given: List<CfiStep>): Boolean =
-    size == given.size && zip(given).all { (actual, step) -> actual.matches(step) }
+    size == given.size && indices.all { this[it].matches(given[it]) }
 
 private fun List<CfiStep>.cfiPath(): String = joinToString("") { step ->
     "/${step.number}" + (step.assertion?.let { "[${escapeAssertion(it)}]" } ?: "")
 }
 
-private fun DocumentPoint.compareTo(other: DocumentPoint): Int {
-    for (index in 0 until minOf(sourcePath.size, other.sourcePath.size)) {
-        val order = sourcePath[index].compareTo(other.sourcePath[index])
-        if (order != 0) return order
-    }
-    val depth = sourcePath.size.compareTo(other.sourcePath.size)
-    return if (depth != 0) depth else (offset ?: 0).compareTo(other.offset ?: 0)
-}
-
 private fun ParsedChapterCfi.compareTo(other: ParsedChapterCfi): Int {
     val first = DocumentPoint(contentSteps.map { it.number }, offset)
     val last = DocumentPoint(other.contentSteps.map { it.number }, other.offset)
-    return first.compareTo(last)
+    return first.sourceOrder(last)
 }
 
 private fun splitCfiRange(value: String): List<String>? {

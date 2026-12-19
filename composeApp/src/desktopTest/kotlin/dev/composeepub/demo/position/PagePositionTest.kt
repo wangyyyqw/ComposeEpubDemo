@@ -71,6 +71,25 @@ class PagePositionTest {
     }
 
     @Test
+    fun 组合字符与展开制表符按同一原文区间返回完整字形() = positioned(
+        "p{font:16px monospace;white-space:pre;tab-size:4}",
+        "<p>a\tb\ne\u0301😀山</p>",
+    ) { page, index ->
+        val path = page.lines.first().sourceRuns.first().domPath
+        val tab = page.boundsForRange(1, 2)
+        assertEquals(3, tab.size)
+        assertEquals(tab, page.boundsForDocumentRange(DocumentRange(DocumentPoint(path, 1), DocumentPoint(path, 2))))
+        for (rect in tab) assertEquals(1, assertNotNull(page.hitTest(rect.center, index)).offset)
+        for (offset in listOf(4, 6)) {
+            val rect = page.boundsForRange(offset, offset + 2).single()
+            val inner = DocumentRange(DocumentPoint(path, offset + 1), DocumentPoint(path, offset + 2))
+            assertEquals(listOf(rect), page.boundsForDocumentRange(inner))
+            assertEquals(listOf(rect), page.boundsForRange(offset + 1, offset + 2))
+            assertEquals(offset, assertNotNull(page.hitTest(rect.center, index)).offset)
+        }
+    }
+
+    @Test
     fun 嵌套平移缩放后文字命中与两种原文范围一致() = positioned(
         "div{transform:translate(100px,40px)}p{transform:scale(1.5);transform-origin:left top}",
         "<div><p>山海</p></div>",
