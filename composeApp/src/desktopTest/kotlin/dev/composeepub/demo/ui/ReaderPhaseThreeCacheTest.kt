@@ -17,6 +17,11 @@ import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.position.progressBookEntries
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -145,15 +150,75 @@ class ReaderPhaseThreeCacheTest {
         assertEquals(0, cache.size)
     }
 
-    @Test
-    fun `同源字体覆盖查询跨租约复用且关闭后清空`() = withEpubBook(
-        progressBookEntries(listOf("<p style='font-family:CacheFont'>覆盖文字</p>"),
+    private fun fontEntries(text: String) =
+        progressBookEntries(listOf("<p style='font-family:CacheFont'>$text</p>"),
             baseCss() + "@font-face{font-family:CacheFont;src:url(cache.ttf)}").toMutableMap().apply {
             put("OPS/cache.ttf", syntheticTrueTypeFont())
             put("OPS/book.opf", getValue("OPS/book.opf").decodeToString().replace("</manifest>",
                 "<item id='cachefont' href='cache.ttf' media-type='font/ttf'/></manifest>").encodeToByteArray())
-        },
-    ) { book ->
+        }
+
+    @Test
+    fun `并发租约共享来源且最后归还时只释放一次`() = withEpubBook(fontEntries("AAAA")) { book ->
+        val styled = prepareChapterStyles(book.loadChapter(0))
+        val loads = AtomicInteger()
+        val releases = AtomicInteger()
+        val fonts = BookFonts { request ->
+            loads.incrementAndGet()
+            val loaded = request.inMemory(::Font)
+            LoadedBookFont(loaded.font) { releases.incrementAndGet(); loaded.release() }
+        }
+        val reading = CountDownLatch(1)
+        val competing = CountDownLatch(1)
+        val first = fonts.chapterLease(styled) { path ->
+            reading.countDown()
+            check(competing.await(3, TimeUnit.SECONDS))
+            book.readFont(path)
+        }
+        val second = fonts.chapterLease(styled, book::readFont)
+        try {
+            runBlocking {
+                val a = async(Dispatchers.Default) { first.resolve(listOf("CacheFont")) }
+                check(reading.await(3, TimeUnit.SECONDS))
+                competing.countDown()
+                assertNotNull(second.resolve(listOf("CacheFont")))
+                assertNotNull(a.await())
+            }
+            assertEquals(1, loads.get())
+            second.close()
+            assertEquals(1, first.sourceBytes.size)
+            assertEquals(0, releases.get())
+        } finally { second.close(); first.close(); fonts.close() }
+        assertEquals(1, releases.get())
+    }
+
+    @Test
+    fun `字体恢复可用后按实际选族重排并保留分页与来源`() = withEpubBook(fontEntries("AAAA ".repeat(40))) { book ->
+        val chapter = book.loadChapter(0)
+        val styled = prepareChapterStyles(chapter)
+        val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+        val cache = ParagraphLayoutCache()
+        var available = false
+        val fonts = BookFonts { if (available) it.inMemory(::Font) else null }
+        fun render(useCache: Boolean): List<List<Pair<Int, String?>>> {
+            val lease = fonts.chapterLease(styled, book::readFont)
+            try {
+                return paginateChapterWithImageMetadata(chapter, styled.root, 180, 120, measurer,
+                    fontFamilyFor = lease.resolve, checkCancellation = {}, paragraphCache = cache.takeIf { useCache })
+                    .map { page -> page.lines.map { it.endOffset to it.firstCfi } }
+            } finally { lease.close() }
+        }
+        try {
+            val fallback = render(true)
+            available = true
+            val restored = render(true)
+            assertEquals(render(false), restored)
+            assertTrue(fallback != restored)
+        } finally { fonts.close() }
+    }
+
+    @Test
+    fun `同源字体覆盖查询跨租约复用且关闭后清空`() = withEpubBook(fontEntries("覆盖文字")) { book ->
         val chapter = book.loadChapter(0)
         val styled = prepareChapterStyles(chapter)
         val fonts = BookFonts { request ->

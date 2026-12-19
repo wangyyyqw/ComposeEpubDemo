@@ -311,7 +311,8 @@ internal class BookFonts(
             check(!closed) { "章节字体已释放" }
             checkOpen()
         }, acquireFont)
-        val resolve: (List<String>) -> FontFamily? = rawResolve
+        // 分片解析器在内部持有同一把锁，保留其类型供排版逐簇查询。
+        val resolve: (List<String>) -> FontFamily? = if (rawResolve is FontSubsetResolver) rawResolve else lockedResolver(rawResolve)
         /** 只读回查已交给排版的族及宽度对应的请求，不触发新的字体解析。 */
         fun resolutionFor(family: FontFamily): BookFontResolution? = gate.withLock {
             check(!closed) { "章节字体已释放" }

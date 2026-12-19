@@ -74,11 +74,11 @@ internal class ParagraphLayoutCache(
             MeasurerKey(measurer), fontKey,
             TextKey(
                 text.text,
-                text.spanStyles.map { AnnotatedString.Range(it.item.copy(fontFamily = null), it.start, it.end) },
+                text.spanStyles,
                 text.paragraphStyles,
                 text.getStringAnnotations(0, text.length).map { AnnotatedString.Range(it.item, it.start, it.end) },
             ),
-            style.copy(fontFamily = null), softWrap, constraints, direction, density, placeholders,
+            style, softWrap, constraints, direction, density, placeholders,
         )
         val cached = monitor.withLock {
             val found = entries.remove(key)
