@@ -187,7 +187,8 @@ internal class TextLineMetrics(
             if (placeholder.start < start || placeholder.start >= end) continue
             checkCancellation()
             result.append(text.subSequence(cursor, placeholder.start))
-            result.append(AnnotatedString(text.text.substring(placeholder.start, placeholder.end)))
+            // 段落 strut 取正文字体度量；U+FFFC 的缺字回退会带入无关字体上下沿，撑高行盒。
+            result.append(AnnotatedString("x"))
             cursor = placeholder.end
         }
         result.append(text.subSequence(cursor, end))
