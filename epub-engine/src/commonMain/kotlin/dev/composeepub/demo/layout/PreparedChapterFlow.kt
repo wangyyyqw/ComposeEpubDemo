@@ -296,14 +296,14 @@ internal class PreparedChapterFlow(
         }
         emit(end)
         emit(PreparedMargin(box.marginBottom))
-        boxes.removeLast()
+        boxes.removeAt(boxes.lastIndex)
         if (box.hasContent || box.hasEmptyExtent) boxes.lastOrNull()?.let { parent ->
             parent.hasBlockChild = true
             parent.hasContent = true
             if (box.promoted) parent.hasPromotedChild = true
         }
         if (capture) {
-            val events = captures.removeLast()
+            val events = captures.removeAt(captures.lastIndex)
             markHeightOverflow(box, events)
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
                 box.node.tag == "figure"))

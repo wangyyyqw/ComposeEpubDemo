@@ -203,7 +203,7 @@ internal class PageComposer(
         val active = activeBands.last()
         check(active.box === box)
         if (publicationSpecialAxis && active.sliceEnded) {
-            activeBands.removeLast()
+            activeBands.removeAt(activeBands.lastIndex)
             acceptedEnds = acceptedEnds - box
             publishStable()
             return
@@ -237,7 +237,7 @@ internal class PageComposer(
             draft.bands[band] = range.copy(bottom = maxOf(range.top, bottom), ends = true)
         }
         releasePositioned(active)
-        activeBands.removeLast()
+        activeBands.removeAt(activeBands.lastIndex)
         acceptedEnds = acceptedEnds - box
         publishStable()
     }
@@ -273,7 +273,7 @@ internal class PageComposer(
                 }
             }
         } finally {
-            rollbackFloors.removeLast()
+            rollbackFloors.removeAt(rollbackFloors.lastIndex)
         }
         publishStable()
     }

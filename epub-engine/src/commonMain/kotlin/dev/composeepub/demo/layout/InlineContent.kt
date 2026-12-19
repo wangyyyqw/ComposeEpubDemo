@@ -276,7 +276,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     }
 
     fun closeRuby() {
-        val capture = rubyStack.removeLast()
+        val capture = rubyStack.removeAt(rubyStack.lastIndex)
         val style = rubyText.style
         val annotation = rubyText.parts.joinToString(" ")
         rubyText.parts.clear()

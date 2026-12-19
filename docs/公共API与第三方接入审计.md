@@ -89,11 +89,12 @@
 2. 将环境变量 `EPUB_SDK_DIR` 指向含 `repository/` 的解压根目录，运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
 
    ```sh
+   python3 tools/check_android_sdk.py "$EPUB_SDK_DIR"
    ./gradlew --offline -p integration/consumer -PepubSdk="$EPUB_SDK_DIR" desktopTest --rerun
    ./gradlew --offline -p integration/consumer -PepubSdk="$EPUB_SDK_DIR" -PwithReader desktopTest --rerun
    ```
 
-3. 以 [PageDataTest.kt](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L115) 的位图像素、CFI 和矩形断言为基础，覆盖非单位密度、出血边距、自定义高亮、两次不同时间绘制、同章与跨章预览、取消和确认。验证翻页前不提交进度，确认后只提交一次，书首书尾无目标。覆盖预览期间重排、导航或关书，确保旧异步结果不会覆盖新页。
+3. 以 [PageDataTest.kt](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L157) 的位图像素、CFI 和矩形断言为基础，覆盖非单位密度、出血边距、自定义高亮、两次不同时间绘制、同章与跨章预览、取消和确认。验证翻页前不提交进度，确认后只提交一次，书首书尾无目标。覆盖预览期间重排、导航或关书，确保旧异步结果不会覆盖新页。
 4. 从解压包的 `examples/engine` 和 `examples/compose-reader` 分别运行 `./gradlew --offline compileKotlinDesktop compileReleaseKotlinAndroid compileKotlinIosArm64 compileKotlinIosSimulatorArm64`。在 Android 和 iOS 的独立宿主中再完成链接、启动、开书、绘制、跨章、旋转重排、恢复位置与关闭资源。记录平台、设备、样书和失败结果。
 5. 验证损坏章节隔离、版本迁移、缓存失效、禁止联网、超限资源和取消路径。保留本轮测试报告与实际候选包摘要，选择发布渠道后再按对应条件放行。
 
@@ -101,10 +102,16 @@
 
 建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
 
-- 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `0e5c9483f853a9079dac40506770e44be100f8ce5bd1aae87b5ca956c9bc5f6c`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
+- 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `ded9524264adae131a85c3227415ff2715d5795934076e9843a35b239838feae`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
 - 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L69)和 [turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L89)，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
-- 独立桌面工程从解压仓库解析依赖，仅引擎 45 项通过，启用阅读组件 53 项通过，后者包含前者。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
-- 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。移动端链接及运行仍待验证。
+- 独立桌面工程从解压仓库解析依赖，仅引擎 46 项通过，启用阅读组件 54 项通过，后者包含前者。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
+- 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。独立宿主运行结果见下文。
+
+### 移动端独立引擎实测
+
+从同一解压包的引擎示例创建仓外临时宿主，Android 14 API 34 ARM64 模拟器运行调试 APK，iOS 27 ARM64 模拟器运行 Kotlin/Native 调试可执行文件。使用两章中文 EPUB，验证首屏文字、离屏位图非透明像素、预览回弹、确认跨章、320 × 480 与 480 × 320 重排、关闭后按 CFI 重开，两个平台均通过。未验证 API 24 真机、iOS 真机、系统旋转事件和阅读组件的移动端手势。
+
+首次 Android 14 开书在 `PageComposer.endBlock` 触发 `NoSuchMethodError`。编译 SDK 36 会将可变列表的 `removeLast()` 绑定到 [Android 15 新增的 Java 集合方法](https://developer.android.com/about/versions/15/behavior-changes-15#openjdk-api-changes)。改用 `removeAt(lastIndex)`，保留 Kotlin `ArrayDeque` 自身的出队操作。用 [AAR 检查工具](../tools/check_android_sdk.py) 和 JDK 17 的 `javap` 对比两个包，修复前引擎有 7 处直接调用，修复后引擎 1,197 个类与组件 118 个类均无命中。该检查只覆盖列出的集合方法，仍需执行 Android Lint 和低版本运行测试。
 
 ### 样式与耗时的验证范围
 
