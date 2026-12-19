@@ -123,4 +123,4 @@
 
 单独对比 `e3f4ec5` 和 `e57dc28` 的样式预处理。每章 1,000 个段落，校验每段颜色。每进程预热 20 次、测量 31 次，取三轮进程中位数的中位数。32 个根变量、正文引用一个变量时，耗时从 5.52 降至 3.20 毫秒，单次调用线程分配量从 22,074,672 降至 9,589,968 字节，取消检查回调从 1,305,534 降至 681,556 次。无变量时耗时从 3.50 降至 3.14 毫秒。线程分配量不代表常驻内存。
 
-最终源码使用 `-PportableDesktopTests=true :composeApp:desktopTest` 运行，2,389 项通过，4 项缺少指定样书跳过，涉及表格切片和脚注行高。此前一次运行中，[脚注弹窗测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteImageBudgetTest.kt#L216)观察到两个准备阶段的图片持有者，预期为一个。最终运行未复现，未修改断言，仍须排查资源归还时序。
+最终源码使用 `-PportableDesktopTests=true :composeApp:desktopTest` 运行，2,389 项通过，4 项缺少指定样书跳过，涉及表格切片和脚注行高。此前一次运行中，[脚注弹窗测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteImageBudgetTest.kt#L221)观察到两个准备阶段的图片持有者，预期为一个。在隔离副本中将下一章预排延迟 1.2 秒后复现。预排与脚注共用准备阶段计数，图片任务结束时预排仍可持有租约。测试改为等待下一章交付末页并归还准备租约后打开弹窗，保留全部断言，相同延迟下通过。

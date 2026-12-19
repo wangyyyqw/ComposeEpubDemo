@@ -180,6 +180,11 @@ class ReaderFootnoteImageBudgetTest {
             pictures = listOf("n.png", "m.png", "k.png").associateWith { displayBoxPng() },
             noteHtml = "<p>注释文字<img src='../images/n.png'/><img src='../images/m.png'/></p>",
         )) { f ->
+            // 下一章预排也占用 Preparing。先等它交付末页并释放租约，再单独核对弹窗。
+            withTimeout(5_000) {
+                while (f.reader.pageAt(PageTarget(1, null)) == null ||
+                    (f.resources.imageUsage.owners[ReaderImageOwnerKind.Preparing] ?: 0) != 0) delay(1)
+            }
             f.open(); val initial = f.load()
             awaitFootnoteTasks(f.resources)
             assertEquals(2, initial.size)
