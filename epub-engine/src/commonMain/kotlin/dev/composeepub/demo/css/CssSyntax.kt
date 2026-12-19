@@ -12,8 +12,14 @@ internal fun String.cssSplit(delimiters: String, checkCancellation: () -> Unit =
     }
 }
 
-internal fun String.cssWords(checkCancellation: () -> Unit = {}): List<String> =
-    cssSplit(CSS_SPACE, checkCancellation).filter { checkCancellation(); it.isNotEmpty() }
+internal fun String.cssWords(checkCancellation: () -> Unit = {}): List<String> = buildList {
+    val cursor = CssCursor(this@cssWords, checkCancellation)
+    while (true) {
+        cursor.skipSpace()
+        if (cursor.next == null) break
+        add(cursor.readTo(CSS_SPACE))
+    }
+}
 
 /** 按 CSS 的引号、转义和分组查找顶层分隔符，供规则、声明及选择器共用。 */
 internal class CssCursor(val text: String, val checkCancellation: () -> Unit = {}) {
@@ -36,15 +42,16 @@ internal class CssCursor(val text: String, val checkCancellation: () -> Unit = {
 
     fun readTo(delimiters: String): String {
         val start = position
-        val closers = ArrayDeque<Char>()
+        var closers: ArrayDeque<Char>? = null
         while (true) {
             checkCancellation()
             val char = next ?: break
-            if (closers.isEmpty() && char in delimiters) break
+            if (closers.isNullOrEmpty() && char in delimiters) break
             when (char) {
                 '\\' -> escape()
                 '\'', '"' -> string()
                 '(', '[', '{' -> {
+                    if (closers == null) closers = ArrayDeque()
                     closers.addLast(when (char) {
                         '(' -> ')'
                         '[' -> ']'
@@ -53,7 +60,7 @@ internal class CssCursor(val text: String, val checkCancellation: () -> Unit = {
                     position++
                 }
                 else -> {
-                    if (closers.lastOrNull() == char) closers.removeLast()
+                    if (closers != null && closers.lastOrNull() == char) closers.removeLast()
                     position++
                 }
             }

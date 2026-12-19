@@ -216,8 +216,10 @@ internal class CssStyleComputer(
             transforms = transformList(),
             transformOriginX = origin.first,
             transformOriginY = origin.second,
-            filters = filterList(),
-            backdropFilters = backdropFilterList(),
+            filters = filterList(cascade.winner(Filter), inherited.filters, color),
+            backdropFilters = filterList(
+                cascade.winner(BackdropFilter) ?: cascade.winner(WebkitBackdropFilter), inherited.backdropFilters, color,
+            ),
             clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner(),
@@ -580,20 +582,12 @@ internal class CssStyleComputer(
         else -> CssLength(50f, CssLengthUnit.Percent) to CssLength(50f, CssLengthUnit.Percent)
     }
 
-    private fun filterList(): List<CssFilter> = when (val value = cascade.winner(Filter)?.value) {
-        CssKeyword.Inherit -> inherited.filters
-        is List<*> -> value.filterIsInstance<CssFilter>()
-        else -> emptyList()
-    }
-
-    private fun backdropFilterList(): List<CssFilter> {
-        val declaration = cascade.winner(BackdropFilter) ?: cascade.winner(WebkitBackdropFilter)
-        return when (val value = declaration?.value) {
-            CssKeyword.Inherit -> inherited.backdropFilters
-            is List<*> -> value.filterIsInstance<CssFilter>()
+    private fun filterList(declaration: CssDeclaration?, parent: List<CssFilter>, color: UInt?): List<CssFilter> =
+        when (val value = declaration?.value) {
+            CssKeyword.Inherit -> parent
+            is CssFilterList -> value.resolve(color)
             else -> emptyList()
         }
-    }
 
     private fun clipPath(): CssClipPath? =
         when (val value = cascade.winner(ClipPath)?.value) {

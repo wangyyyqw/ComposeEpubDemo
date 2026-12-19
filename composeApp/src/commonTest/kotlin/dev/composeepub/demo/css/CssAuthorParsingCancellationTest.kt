@@ -52,6 +52,9 @@ class CssAuthorParsingCancellationTest {
         assertEquals(listOf("a", "'b,c'", "f(x,y)", "", "z"), "a,'b,c',f(x,y),,z".cssSplit(",") {})
         assertNull(CssCursor("'坏\n值'").string())
         assertNull(CssCursor("(缺少结束").group('(', ')'))
+        val words = "  甲\\ 乙 \t '丙 丁'  f([1 2], g(3 4)) \n #fff "
+        assertEquals(listOf("甲\\ 乙", "'丙 丁'", "f([1 2], g(3 4))", "#fff"), words.cssWords())
+        assertTrue(" \t \n ".cssWords().isEmpty())
     }
 
     @Test

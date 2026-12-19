@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 支持 `color(srgb …)`、`color(srgb-linear …)` 和现代颜色函数中的 `none`。修复渐变、投影和多看填色丢失首色的问题。省略颜色或使用 `currentColor` 的投影跟随元素文字颜色。减少解析十六进制色值、渐变和投影时的临时分配。
+
 - 新增 `EpubPageData.boundsForRange` 两个重载。宿主在提交翻页前可按章内偏移或 CFI 范围为目标页取框。纯引擎示例支持输出两页带高亮的翻页过程。
 
 - 支持 HTML 的 `pointer-events: auto | none`。重叠的文字、图片、行内盒和多看图集按绘制层级命中，禁用点击的内容仍可按原文范围高亮。

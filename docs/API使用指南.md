@@ -132,6 +132,12 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 每次调用 `withDecorations` 都会替换整组回调，原绘制对象、排版、命中和阅读进度保持不变。图集仅绘制当前帧。
 
+### 书内颜色与宿主画布
+
+开发版将 `rgb()`、`hsl()`、`hwb()`、`color(srgb …)` 和 `color(srgb-linear …)` 转成八位 sRGB 通道。线性光 50% 对应约 188，普通 sRGB 50% 对应 128。现代语法里独立颜色的缺失通道 `none` 按零处理。超出画布范围的通道被截断，不保留广色域或渐变插值所需的缺失通道信息。
+
+渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。多看 `duokan-text-fill` 的渐变字采用第一个色标的纯色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
+
 ### 单独绘制一个盒子的装饰
 
 宿主自绘正文时，可以从 `data.backgrounds` 和 `data.borders` 选择需要的装饰。以下示例假设宿主已选好同一盒子的背景和边框，并已把画布变换到正文局部 CSS 像素坐标。两个列表的下标没有对应关系。

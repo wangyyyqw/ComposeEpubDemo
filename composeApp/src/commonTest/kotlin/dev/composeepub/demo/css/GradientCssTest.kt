@@ -12,6 +12,17 @@ import kotlin.test.assertTrue
 
 class GradientCssTest {
     @Test
+    fun 渐变识别颜色函数边界且无效色标不覆盖已有声明() {
+        val css = ".box {background-image: linear-gradient(rgb(1,2,3)40%,yellow);"
+        for (bad in listOf("red,wrong,blue", "10% red,blue", "red 0 20% 80%,blue", "red 10% blue,teal", "red,blue 20 30")) {
+            val style = styled(css + "background-image:linear-gradient($bad)}").find("div").style
+            val stops = assertNotNull(style.backgroundGradient, bad).stops
+            assertEquals(listOf(0xFF010203u, 0xFFFFFF00u), stops.map { it.color }, bad)
+            assertEquals(.4f, stops.first().position)
+        }
+    }
+
+    @Test
     fun `背景简写解析纯色与线性渐变`() {
         val style = styled(".box { background: #eeeeee linear-gradient(to right, #ff0000, #0000ff) }").find("div").style
         assertEquals(0xFFEEEEEEu, style.backgroundColor)

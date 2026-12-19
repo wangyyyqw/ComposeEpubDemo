@@ -257,3 +257,22 @@ Chrome 159 用 `elementFromPoint` 对照了九种叠放场景。两个同级定�
 [纯引擎示例](../sdk/examples/engine/src/commonMain/kotlin/Read.kt)从解压包运行。双章样书的半程帧左半与原页左半、右半与目标页左半逐点相同，360 × 480 个像素全部吻合且两种高亮均可见。单页书只生成首帧，省略输出目录时仍可在终端阅读。两份示例和指南的翻页代码均通过桌面、Android、iOS 设备和模拟器 arm64 编译。
 
 隔离包 SHA-256 为 `ab67a52fec9819d03b4f62eaf1fad9a62aa2c3a77240223ce3b2927342de826f`，沿用临时坐标，仅供本地验收。公开签名检查通过。便携桌面测试通过 2,413 项、跳过 4 项，独立引擎与组件模式分别通过 62、70 项。Android API 34 与 iOS 27 模拟器均验证跨章预览、目标页按偏移与 CFI 取框、回弹和提交。未验证物理设备。
+
+### 现代颜色、渐变与投影
+
+对照 [CSS Color 4 的预定义色彩空间](https://www.w3.org/TR/css-color-4/#color-function)、[缺失通道](https://www.w3.org/TR/css-color-4/#missing)、[渐变色标语法](https://www.w3.org/TR/css-images-3/#color-stop-syntax)和[投影函数](https://www.w3.org/TR/filter-effects-1/#funcdef-filter-drop-shadow)，复核了文字、渐变、边框和投影共用的颜色解析。Chrome 159 的 Canvas 对半强度线性光通道返回 188。现代函数里的 `none` 用零值绘制，旧式逗号语法不接受该值。白度和黑度之和超过 100% 时按比例归一，例如 `hwb(0 180% 30%)` 得到 `#dbdbdb`。[颜色测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L17)与[色标回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L15)覆盖转换与无效声明回退。
+
+Chrome 使用 sRGB 输出，在 1、2、3 倍密度下对照[整纸渐变](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientBackgroundLayerTest.kt#L43)。左半绿色取样一致。右半为 `color(srgb-linear 0 0 .5)`，Chrome 在 100 × 100 CSS 像素的区域内交替输出 187 和 188，引擎固定为 188。[投影像素](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FilterPaginationTest.kt#L79)覆盖省略颜色、当前色和独立色。浏览器不执行多看私有属性，[多看填色](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L13)独立验证取首色。尚未覆盖广色域、缺失通道的跨色标插值和渐变文字的逐像素绘制。
+
+以 `f2ef500` 为基线，桌面 JVM 17 交替启动新旧进程各三次。每组预热 20 批，测量 31 批，每批调用 `parseCssDeclarations` 1,000 次。取各批单次耗时与线程分配字节数的中位数，再取三次进程的中位数。十六进制短色值全部枚举，六位和八位色值各抽样 65,536 个，新旧均与独立展开的 ARGB 结果一致。下表只衡量声明解析，不代表整书耗时。
+
+| 输入 | 单次耗时，纳秒 | 单次分配，字节 |
+| --- | ---: | ---: |
+| 正文、背景与边框三条十六进制颜色声明 | 2,261 → 1,816 | 6,168 → 3,664 |
+| 四色标线性渐变，含双位置、RGBA 和 HSL | 8,630 → 5,459 | 29,968 → 9,416 |
+| 含 RGBA 颜色的投影 | 2,579 → 2,058 | 7,816 → 4,928 |
+| 多看渐变填色，带角度和 RGB 首色 | 1,564 → 1,250 | 2,240 → 2,144 |
+
+本次 Kotlin 公开签名未变。桌面 JAR 的 `javap` 对比显示，历史包的 Kotlin 内部函数 `CssValuesKt.cssFilters` 在 JVM 字节码中改为返回含当前色位置的声明对象。直接调用该内部函数的 Java 二进制无法沿用。通过引擎排版或组件接入的宿主无需调用它。
+
+隔离包 SHA-256 为 `f8843a068408a49af841b6584cc9732fd2ff64a700d3ee5892cbc12b67823aaf`，未对外发布。便携桌面通过 2,422 项，另有 4 项缺少表格或脚注样书配置。样式、渐变与滤镜定向测试通过 327 项，已包含在便携套件内。独立引擎与组件宿主分别通过 62、70 项。示例通过四目标编译。Android 两个 AAR 分别检查 1,218 和 118 个类，未发现检查脚本所列的集合兼容问题。Android API 34 与 iOS 27 模拟器均验证现代色带、边框和多看图集装饰色。

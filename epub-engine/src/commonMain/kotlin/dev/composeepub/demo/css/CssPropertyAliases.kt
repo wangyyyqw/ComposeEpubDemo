@@ -42,8 +42,6 @@ internal val CSS_PROPERTY_ALIASES: Map<String, String> = buildMap {
     }
 }
 
-private val firstFillColor = Regex("""#[0-9a-f]{3,8}|(?:rgba?|hsla?)\([^)]*\)""", RegexOption.IGNORE_CASE)
-
 /** 私有书写方向描述块推进方向，与标准属性的旧版同名值含义不同。 */
 internal fun aliasValue(rawName: String, name: String, value: String): String = when {
     name == "writing-mode" && rawName != name -> when (value.lowercase()) {
@@ -59,6 +57,5 @@ internal fun aliasValue(rawName: String, name: String, value: String): String = 
     }
     name == "text-decoration" && value.equals("duokan-wavyline", ignoreCase = true) -> "underline wavy"
     name == "vertical-align" && value.equals("duokan-middle-line", ignoreCase = true) -> "middle"
-    rawName == "duokan-text-fill" || rawName == "-duokan-text-fill" -> firstFillColor.find(value)?.value ?: value
     else -> value
 }

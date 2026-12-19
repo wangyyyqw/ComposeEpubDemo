@@ -178,7 +178,7 @@ class PageDataTest {
     @Test
     fun 宿主按需绘制渐变边框和轮廓且不带入其他层() = withFixture(
         firstBody = """<div style="width:80px;height:60px;margin:16px;border:4px solid red;
-            outline:4px solid blue;outline-offset:-12px;background:linear-gradient(lime,lime)">正文</div>""",
+            outline:4px solid blue;outline-offset:-12px;background:linear-gradient(hwb(120 0% 0%),color(srgb 0 1 0))">正文</div>""",
     ) { file, cache ->
         runBlocking {
             withTimeout(30_000) {

@@ -1,6 +1,6 @@
 package dev.composeepub.demo.css
 
-import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
@@ -9,33 +9,49 @@ internal fun cssColor(value: String): Any? {
     return when {
         text == "transparent" -> 0u
         text == "currentcolor" -> CssKeyword.CurrentColor
-        text.startsWith('#') -> hexColor(text.substring(1))
+        text.startsWith('#') -> hexColor(text)
         text.startsWith("rgb(") || text.startsWith("rgba(") -> functionalColor(text, "rgb")
         text.startsWith("hsl(") || text.startsWith("hsla(") -> functionalColor(text, "hsl")
         text.startsWith("hwb(") -> functionalColor(text, "hwb")
+        text.startsWith("color(") -> functionalColor(text, "color")
         else -> NAMED_COLORS[text]
     }
 }
 
 private fun hexColor(value: String): UInt? {
-    if (value.length !in setOf(3, 4, 6, 8) || value.any { it !in "0123456789abcdef" }) return null
-    val digits = if (value.length <= 4) value.flatMap { listOf(it, it) }.joinToString("") else value
-    val parsed = digits.toUIntOrNull(16) ?: return null
-    return if (digits.length == 6) 0xFF000000u or parsed else (parsed shr 8) or ((parsed and 0xFFu) shl 24)
+    val size = value.length - 1
+    if (size != 3 && size != 4 && size != 6 && size != 8) return null
+    var parsed = 0u
+    for (i in 1..size) {
+        val digit = when (val c = value[i]) {
+            in '0'..'9' -> c - '0'
+            in 'a'..'f' -> c - 'a' + 10
+            else -> return null
+        }.toUInt()
+        parsed = if (size <= 4) (parsed shl 8) or (digit * 17u) else (parsed shl 4) or digit
+    }
+    return if (size == 3 || size == 6) 0xFF000000u or parsed else (parsed shr 8) or (parsed shl 24)
 }
 
-private fun functionalColor(value: String, model: String): UInt? {
+private fun functionalColor(value: String, function: String): UInt? {
     if (!value.endsWith(')')) return null
-    val body = value.substringAfter('(').dropLast(1)
+    val body = value.substring(value.indexOf('(') + 1, value.lastIndex)
+    if (function != "color") return channelColor(body, function)
+    val cursor = CssCursor(body)
+    val profile = cursor.identifier() ?: return null
+    if ((profile != "srgb" && profile != "srgb-linear") || !cursor.skipSpace()) return null
+    return channelColor(cursor.remainder, profile)
+}
+
+private fun channelColor(body: String, model: String): UInt? {
     val legacy = ',' in body
-    if (legacy && model == "hwb") return null
+    if (legacy && model != "rgb" && model != "hsl") return null
     val components = colorChannels(body, legacy) ?: return null
     if (components.size !in 3..4) return null
     val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
-    val (red, green, blue) = if (model == "rgb") {
-        rgbChannels(components, legacy)
-    } else {
-        hueChannels(components, legacy, model == "hwb")
+    val (red, green, blue) = when (model) {
+        "hsl", "hwb" -> hueChannels(components, legacy, model == "hwb")
+        else -> rgbChannels(components, legacy, model)
     } ?: return null
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
@@ -46,21 +62,29 @@ private fun colorChannels(body: String, legacy: Boolean): List<String>? {
     if (parts.size > 2) return null
     val channels = parts[0].cssWords()
     if (channels.size != 3) return null
-    return if (parts.size == 1) channels else channels + parts[1].cssTrim()
+    val result = if (parts.size == 1) channels else channels + parts[1].cssTrim()
+    // 独立绘制时缺失分量以零参与转换，旧式逗号语法不接受 none。
+    return if ("none" in result) result.map { if (it == "none") "0" else it } else result
 }
 
-private fun rgbChannels(channels: List<String>, legacy: Boolean): Triple<UInt, UInt, UInt>? {
+private fun rgbChannels(channels: List<String>, legacy: Boolean, model: String): Triple<UInt, UInt, UInt>? {
     val (x, y, z) = channels
     if (legacy && (x.endsWith('%') != y.endsWith('%') || x.endsWith('%') != z.endsWith('%'))) return null
-    return Triple(component(x, 255f) ?: return null, component(y, 255f) ?: return null, component(z, 255f) ?: return null)
+    val scale = if (model == "rgb") 255f else 1f
+    val linear = model == "srgb-linear"
+    return Triple(
+        component(x, scale, linear) ?: return null,
+        component(y, scale, linear) ?: return null,
+        component(z, scale, linear) ?: return null,
+    )
 }
 
 private fun hueChannels(channels: List<String>, legacy: Boolean, hwb: Boolean): Triple<UInt, UInt, UInt>? {
     val (x, y, z) = channels
     if (legacy && (!y.endsWith('%') || !z.endsWith('%'))) return null
     val hue = cssHue(x) ?: return null
-    val first = colorFraction(y) ?: return null
-    val second = colorFraction(z) ?: return null
+    val first = colorFraction(y, hwb) ?: return null
+    val second = colorFraction(z, hwb) ?: return null
     if (hwb) {
         // 白度与黑度之和达到 100% 时按比例归一为灰色。
         if (first + second >= 1.0) return gray(first / (first + second))
@@ -70,17 +94,14 @@ private fun hueChannels(channels: List<String>, legacy: Boolean, hwb: Boolean): 
     return hueToRgb(hue, second - amplitude, second + amplitude)
 }
 
-private fun cssHue(value: String): Float? {
-    val token = value.trim()
-    val units = listOf("deg" to 1f, "grad" to .9f, "rad" to (180f / PI.toFloat()), "turn" to 360f)
-    val (number, scale) = units.firstNotNullOfOrNull { (unit, factor) ->
-        token.removeSuffix(unit).takeIf { it != token }?.toFloatOrNull()?.let { it to factor }
-    } ?: (token.toFloatOrNull()?.let { it to 1f } ?: return null)
-    return (number * scale).takeIf(Float::isFinite)?.let { ((it % 360f) + 360f) % 360f }
-}
+private fun cssHue(value: String): Float? =
+    cssAngleDegrees(value)?.let { ((it % 360f) + 360f) % 360f }
 
-private fun colorFraction(value: String): Double? = value.removeSuffix("%").toDoubleOrNull()
-    ?.takeIf(Double::isFinite)?.let { (it / 100.0).coerceIn(0.0, 1.0) }
+private fun colorFraction(value: String, hwb: Boolean): Double? {
+    val number = value.removeSuffix("%").toDoubleOrNull()?.takeIf(Double::isFinite) ?: return null
+    val fraction = number.coerceAtLeast(0.0) / 100.0
+    return if (hwb) fraction else fraction.coerceAtMost(1.0)
+}
 
 private fun gray(level: Double): Triple<UInt, UInt, UInt> {
     val channel = (level * 255.0).roundToInt().toUInt()
@@ -104,10 +125,14 @@ private fun hueToRgb(hue: Float, p: Double, q: Double): Triple<UInt, UInt, UInt>
     return Triple(channel(1.0 / 3.0), channel(0.0), channel(-1.0 / 3.0))
 }
 
-private fun component(value: String, scale: Float): UInt? {
+private fun component(value: String, scale: Float, linear: Boolean = false): UInt? {
     val percent = value.endsWith('%')
     val amount = value.removeSuffix("%").toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
-    return ((amount / if (percent) 100f else scale).coerceIn(0f, 1f) * 255f).roundToInt().toUInt()
+    val unit = (amount / if (percent) 100f else scale).coerceIn(0f, 1f)
+    if (!linear) return (unit * 255f).roundToInt().toUInt()
+    // CSS Color 4 的线性光 sRGB 必须经过传递函数才能写入八位 sRGB 画布。
+    val encoded = if (unit <= .0031308f) unit * 12.92 else 1.055 * unit.toDouble().pow(1.0 / 2.4) - .055
+    return (encoded * 255).roundToInt().toUInt()
 }
 
 // CSS Color 4 的命名颜色表，包含 gray/grey 等别名。

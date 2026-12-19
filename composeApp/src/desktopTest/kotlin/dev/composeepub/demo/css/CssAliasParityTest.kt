@@ -10,6 +10,13 @@ import kotlin.test.assertTrue
 
 class CssAliasParityTest {
     @Test
+    fun 多看渐变保留最前面的命名颜色和函数颜色() {
+        assertEquals(0xFFFF0000u, paragraph("duokan-text-fill:linear-gradient(to right, red 30%, #fff)").color)
+        assertEquals(0xFF00FF00u, paragraph("-duokan-text-fill:linear-gradient(hwb(120 0% 0%)30%, #fff)").color)
+        assertEquals(0xFF00BC00u, paragraph("--a:color(srgb-linear 0 .5 0);duokan-text-fill:linear-gradient(var(--a),blue)").color)
+    }
+
+    @Test
     fun 多看正文间距与对齐按标准盒模型解析() {
         val style = paragraph("""
             -duokan-text-indent:2em; duokan-paragraph-align:center; -duokan-margin-before:12px;

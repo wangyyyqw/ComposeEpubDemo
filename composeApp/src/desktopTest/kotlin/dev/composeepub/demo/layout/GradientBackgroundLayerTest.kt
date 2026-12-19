@@ -40,6 +40,16 @@ class GradientBackgroundLayerTest {
     private val palette = ReaderPaintPalette(Color.White, Color.Black)
 
     @Test
+    fun 整纸色带保留现代颜色函数和双位置色标() {
+        val css = "linear-gradient(to right,hwb(120 0% 0%) 0% 50%,color(srgb-linear 0 0 .5) 50% 100%)"
+        withEpubBook(entries(defaultGradient = css)) { book ->
+            val actual = page(book, 0)
+            val samples = listOf(Sample(80, 150, lime), Sample(300, 150, 0xff0000bc.toInt()))
+            for (density in listOf(1, 2, 3)) assertSamples(paper(actual, density), density, samples)
+        }
+    }
+
+    @Test
     fun `真实ZIP整纸单层渐变按尺寸重复定位且默认层保持原绘制`() {
         bodySamples.forEachIndexed { index, samples -> withPages(index) { chapter, actual, plain ->
             assertNotNull(actual.authorPageGradient)

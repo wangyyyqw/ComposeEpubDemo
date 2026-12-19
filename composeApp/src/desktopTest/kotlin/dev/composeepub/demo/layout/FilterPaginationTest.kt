@@ -76,6 +76,19 @@ class FilterPaginationTest {
     }
 
     @Test
+    fun 投影省略颜色或声明当前色时都跟随文字且独立颜色优先() {
+        for (suffix in listOf("", " currentColor", " hwb(0 0% 0%)")) {
+            val page = pages(
+                "#box { width:60px; height:40px; background:blue; filter:drop-shadow(20px 10px$suffix);" +
+                    "color:color(srgb 0 1 0) }",
+                element("div", "box"),
+            ).single()
+            val expected = if ("hwb" in suffix) Color.Red else Color.Green
+            assertNear(paint(page), 70, 45, expected, 2)
+        }
+    }
+
+    @Test
     fun `blur 在盒边缘产生扩散`() {
         val page = pages(
             "#box { width:80px; height:40px; background:red; filter:blur(4px) }",

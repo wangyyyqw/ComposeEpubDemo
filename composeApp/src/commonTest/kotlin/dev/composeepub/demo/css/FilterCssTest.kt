@@ -11,6 +11,25 @@ import kotlin.test.assertTrue
 
 class FilterCssTest {
     @Test
+    fun 相同投影声明按元素颜色解析且保留滤镜次序() {
+        val root = style(".outer,span { filter:drop-shadow(1px 2px) blur(3px) drop-shadow(3px 4px currentColor) } " +
+            ".outer {color:lime} span {color:blue}")
+        val outer = root.find("div").style.filters
+        val inner = root.find("span").style.filters
+        assertEquals(listOf(0xFF00FF00u, null, 0xFF00FF00u), outer.map { it.shadow?.color })
+        assertEquals(listOf(0xFF0000FFu, null, 0xFF0000FFu), inner.map { it.shadow?.color })
+        assertEquals(3f, inner[1].amount)
+    }
+
+    @Test
+    fun 投影前后都能读取完整颜色函数() {
+        val filters = style(".outer {filter:drop-shadow(hwb(120 0% 0%) 2px 3px 4px) " +
+            "drop-shadow(1px 2px color(srgb 1 0 0))}").find("div").style.filters
+        assertEquals(listOf(0xFF00FF00u, 0xFFFF0000u), filters.map { it.shadow?.color })
+        assertEquals(4f, assertNotNull(filters.first().shadow).blur)
+    }
+
+    @Test
     fun `颜色滤镜按声明顺序解析百分比与角度`() {
         val filters = style(
             ".outer { filter: blur(4px) grayscale(50%) sepia(1) brightness(1.2) " +
