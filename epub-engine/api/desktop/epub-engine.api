@@ -3340,6 +3340,33 @@ public final class dev/composeepub/engine/EpubMatch {
 	public final fun getQuery ()Ljava/lang/String;
 }
 
+public abstract class dev/composeepub/engine/EpubMedia {
+	public static final field $stable I
+}
+
+public final class dev/composeepub/engine/EpubMedia$Image : dev/composeepub/engine/EpubMedia {
+	public static final field $stable I
+	public final fun getResourcePath ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubMedia$Playback : dev/composeepub/engine/EpubMedia {
+	public static final field $stable I
+	public final fun getActiveImagePath ()Ljava/lang/String;
+	public final fun getControls ()Z
+	public final fun getPreviewImagePath ()Ljava/lang/String;
+	public final fun getSources ()Ljava/util/List;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getVideo ()Z
+}
+
+public final class dev/composeepub/engine/EpubMediaSource {
+	public static final field $stable I
+	public final fun getMediaType ()Ljava/lang/String;
+	public final fun getResourcePath ()Ljava/lang/String;
+}
+
 public final class dev/composeepub/engine/EpubMetadata {
 	public static final field $stable I
 	public final fun getAuthor ()Ljava/lang/String;
@@ -3435,6 +3462,7 @@ public final class dev/composeepub/engine/EpubPageView {
 	public final fun getSourceText ()Ljava/lang/String;
 	public final fun getWidth ()I
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
+	public final fun mediaAt-k-4lQ0M (J)Ldev/composeepub/engine/EpubMedia;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun withGalleryFrame (II)Ldev/composeepub/engine/EpubPageView;
 }
@@ -3514,6 +3542,7 @@ public final class dev/composeepub/engine/EpubReadingSession {
 	public static synthetic fun layoutPaper$default (Ldev/composeepub/engine/EpubReadingSession;IILandroidx/compose/ui/geometry/Rect;Ldev/composeepub/engine/EpubTextStyle;FLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun layoutWithStyle (IILdev/composeepub/engine/EpubTextStyle;FLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun layoutWithStyle$default (Ldev/composeepub/engine/EpubReadingSession;IILdev/composeepub/engine/EpubTextStyle;FLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun readResource (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun resolveRange (Ljava/lang/String;I)Ldev/composeepub/engine/EpubSourceRange;
 	public static synthetic fun resolveRange$default (Ldev/composeepub/engine/EpubReadingSession;Ljava/lang/String;IILjava/lang/Object;)Ldev/composeepub/engine/EpubSourceRange;
 	public final fun sourceRange (Ljava/lang/String;Ljava/lang/String;I)Ldev/composeepub/engine/EpubSourceRange;
@@ -3614,6 +3643,7 @@ public final class dev/composeepub/engine/EpubScrollSlice {
 	public final fun getPageIndex ()I
 	public final fun getSourceText ()Ljava/lang/String;
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
+	public final fun mediaAt-k-4lQ0M (J)Ldev/composeepub/engine/EpubMedia;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stagePosition (F)V
 	public final fun withGalleryFrame (II)Ldev/composeepub/engine/EpubScrollSlice;

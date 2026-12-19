@@ -1,0 +1,73 @@
+import androidx.compose.ui.geometry.Offset
+import dev.composeepub.engine.*
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
+import kotlin.test.*
+import kotlinx.coroutines.runBlocking
+
+class MediaTest {
+    private val png = ByteArrayOutputStream().use {
+        ImageIO.write(BufferedImage(36, 24, BufferedImage.TYPE_INT_RGB), "png", it)
+        it.toByteArray()
+    }
+
+    @Test
+    fun 多看封面返回书内资源并限制读取大小() = withFixture(
+        cover = png,
+        resources = mapOf("active.png" to png, "曲 目.mp3" to byteArrayOf(1, 2), "movie.mp4" to byteArrayOf(3)),
+        firstBody = """<p><audio class="duokan-audio" placeholder="cover.png" title="海" controls="controls"
+            activestate="active.png"><source src="https://example.org/movie.mp4"/>
+            <source src="//example.org/movie.mp4"/><source src="曲%20目.mp3" type="audio/mpeg"/></audio>
+            <video class="duokan-video" poster="cover.png" src="movie.mp4"/></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 360)
+                val points = page.data.images.map { it.contentRect.center }
+                val audio = assertIs<EpubMedia.Playback>(page.mediaAt(points.first()))
+                assertFalse(audio.video)
+                assertTrue(audio.controls)
+                assertEquals("海", audio.title)
+                assertEquals("active.png", audio.activeImagePath)
+                assertEquals("cover.png", audio.previewImagePath)
+                val source = audio.sources.single()
+                assertEquals("audio/mpeg", source.mediaType)
+                assertEquals("曲 目.mp3", source.resourcePath)
+                assertNull(book.readResource(source.resourcePath, 1))
+                assertContentEquals(byteArrayOf(1, 2), book.readResource(source.resourcePath, 2))
+                val video = assertIs<EpubMedia.Playback>(page.mediaAt(points.last()))
+                assertTrue(video.video)
+                assertEquals("movie.mp4", video.sources.single().resourcePath)
+                assertNull(page.mediaAt(Offset(-1f, -1f)))
+            }
+        }
+    }
+
+    @Test
+    fun 交互图标题仅随末图返回且滚动图集按当前帧命中() = withFixture(
+        cover = png,
+        firstBody = """<div class="duokan-image-single"><p class="duokan-image-maintitle">山<b>海</b></p>
+            <img src="cover.png"/><img src="cover.png"/><p class="duokan-image-subtitle">灯塔</p></div>
+            <div class="duokan-image-gallery">
+            <div class="duokan-image-gallery-cell"><img src="cover.png"/></div>
+            <div class="duokan-image-gallery-cell"><img src="cover.png"/><p class="duokan-image-maintitle">帆</p></div>
+            </div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 480)
+                val images = page.data.images.map { assertIs<EpubMedia.Image>(page.mediaAt(it.contentRect.center)) }
+                assertNull(images.first().title)
+                assertEquals("山海", images.last().title)
+                assertEquals("灯塔", images.last().subtitle)
+                book.scrolling.enabled = true
+                val view = book.scrolling.slices.first { it.data.galleries.isNotEmpty() }.withGalleryFrame(0, 1)
+                val gallery = view.data.galleries.single()
+                assertEquals("cover.png", gallery.frames.last().imageResourcePath)
+                val point = gallery.rect.topLeft + Offset(10f, 10f)
+                assertEquals("帆", assertIs<EpubMedia.Image>(view.mediaAt(point)).title)
+            }
+        }
+    }
+}

@@ -18,6 +18,7 @@ internal fun <T> withFixture(
     firstBody: String? = null,
     secondBody: String = "<p id='end'>书末的港湾</p>",
     navigation: String? = null,
+    resources: Map<String, ByteArray> = emptyMap(),
     block: (Path, Path) -> T,
 ): T {
     val dir = Files.createTempDirectory("epub-consumer").toFile()
@@ -37,6 +38,11 @@ internal fun <T> withFixture(
                 zip.write(cover)
                 zip.closeEntry()
                 """<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>"""
+            }
+            for ((path, bytes) in resources) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(bytes)
+                zip.closeEntry()
             }
             val navItem = if (navigation == null && cover == null) "" else {
                 val items = navigation ?: """<li><a href="a.xhtml">灯塔</a></li><li><a href="b.xhtml#end">港湾</a></li>"""

@@ -337,6 +337,13 @@ class ReaderSession internal constructor(
     }
     val searchHighlightRects get() = searchHighlight?.rectsForPage(pageIndex).orEmpty()
 
+    internal fun loadedChapter(index: Int): EpubChapter? = (chapters[index] as? ChapterPages.Ready)?.chapter
+
+    internal suspend fun readResource(path: String, maxBytes: Long): ByteArray? {
+        check(isActive) { "阅读会话已关闭" }
+        return withContext(Dispatchers.IO) { book.readResource(path, maxBytes) }
+    }
+
     internal fun sourceIndex(index: Int): ChapterCfiIndex? =
         if (isActive) (chapters[index] as? ChapterPages.Ready)?.index?.cfiIndex else null
 

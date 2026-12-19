@@ -62,6 +62,13 @@ class EpubScrollSlice internal constructor(
 
     fun cfiAt(point: Offset): String? = hit(point)?.cfi
 
+    /** 用当前可见帧的正文局部坐标取得多看交互图或音视频封面对应的资源。 */
+    fun mediaAt(point: Offset): EpubMedia? {
+        val target = hit(point)?.point ?: return null
+        if (target.offset != null) return null
+        return session.loadedChapter(chapterIndex)?.mediaAt(target.sourcePath)
+    }
+
     fun hitTest(point: Offset): EpubSourceHit? = hit(point)?.let(::EpubSourceHit)
 
     /** 按原文节点取得当前可见的字形及对象框，使用与命中相同的局部坐标。 */

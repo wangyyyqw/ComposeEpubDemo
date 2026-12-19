@@ -35,6 +35,12 @@ suspend fun <T> EpubEngine.read(
 
 /** 阅读会话入口。导航方法在目标页就绪后返回，失败时保留已提交的位置。 */
 class EpubReadingSession internal constructor(private val session: EpubSession) {
+    /** 仅读取书内条目，最大 32 MiB。缺失、不可读或超出限额时返回 null。 */
+    suspend fun readResource(path: String, maxBytes: Long): ByteArray? {
+        require(maxBytes > 0) { "资源读取上限必须为正数" }
+        return session.readResource(path, maxBytes)
+    }
+
     val contents: EpubContents get() = session.metadata.contents
     val activeContentsPath: List<Int>? get() = session.activeTocPath
     val search = EpubTextSearch(session)
@@ -139,6 +145,13 @@ class EpubPageView internal constructor(
 
     /** 页面已被替换、会话关闭或未命中原文时返回 null。 */
     fun cfiAt(point: Offset): String? = hit(point)?.cfi
+
+    /** 用当前可见帧的正文局部坐标取得多看交互图或音视频封面对应的资源。 */
+    fun mediaAt(point: Offset): EpubMedia? {
+        val target = hit(point)?.point ?: return null
+        if (target.offset != null) return null
+        return session.loadedChapter(page.spineIndex)?.mediaAt(target.sourcePath)
+    }
 
     fun hitTest(point: Offset): EpubSourceHit? = hit(point)?.let(::EpubSourceHit)
 
