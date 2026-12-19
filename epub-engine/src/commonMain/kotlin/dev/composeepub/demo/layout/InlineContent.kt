@@ -523,7 +523,7 @@ private fun InlineBox.withObjectSources(offset: Int): InlineBox = copy(anchorOff
                 measured.copy(sourceText = "", line = measured.line.copy(firstOffset = offset, endOffset = offset,
                     sourceRuns = emptyList(), sourceMarkers = measured.line.sourceMarkers.map {
                         it.copy(firstOffset = offset, endOffset = offset)
-                    }), images = measured.images.map { it.copy(anchorOffset = offset) },
+                    }), images = measured.images.map { it.withSource(anchorOffset = offset) },
                     boxes = measured.boxes.map { it.copy(box = it.box.withObjectSources(offset)) })
             })
     })

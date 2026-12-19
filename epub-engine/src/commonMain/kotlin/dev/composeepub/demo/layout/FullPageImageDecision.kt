@@ -185,6 +185,8 @@ private fun StyledElement.hasHtmlDimensions(): Boolean =
 
 private fun StyledElement.hasAuthorImageLayout(viewportWidth: Float): Boolean {
     val style = this.style
+    val area = style.backgroundPosition.area
+    if (area.objectFit != null || area.objectPosition != null) return true
     val fullPercent = CssLength(100f, CssLengthUnit.Percent)
     val fillsPage = style.width == fullPercent && style.height == fullPercent
     val hasSize = (!fillsPage && (style.width != null || style.height != null)) ||

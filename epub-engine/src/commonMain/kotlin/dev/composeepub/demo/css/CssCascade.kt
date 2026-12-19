@@ -683,17 +683,17 @@ internal class CssStyleComputer(
             else -> null
         }
         val offsets = positionOffsets()
-        val fit = computed(ObjectFit, inherited.objectFit, CssObjectFit.Fill)
-        val objectPosition = computed(ObjectPosition, inherited.objectPosition, defaultObjectPosition)
+        // 自动单图需要区分作者显式要求拉伸、居中和未声明图片布局。
+        val fit = computed(ObjectFit, inherited.objectFit, null)
+        val objectPosition = computed(ObjectPosition, inherited.objectPosition, null)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
         if (fill == null && aspect?.preferIntrinsic != true && thickness == null && shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
-            first.clip == defaultBackgroundArea.clip && fit == CssObjectFit.Fill && objectPosition == defaultObjectPosition) return first
+            first.clip == defaultBackgroundArea.clip && fit == null && objectPosition == null) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
             hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
             textFill = fill, preferIntrinsicRatio = aspect?.preferIntrinsic == true,
-            objectFit = fit.takeUnless { it == CssObjectFit.Fill },
-            objectPosition = objectPosition.takeUnless { it == defaultObjectPosition })
+            objectFit = fit, objectPosition = objectPosition)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 

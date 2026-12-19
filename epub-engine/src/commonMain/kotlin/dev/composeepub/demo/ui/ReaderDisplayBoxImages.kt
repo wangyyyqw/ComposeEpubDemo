@@ -12,6 +12,7 @@ import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.layout.authorPageBackgroundRoot
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.samplingWidth
 import dev.composeepub.demo.layout.withImages
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.ceil
@@ -167,7 +168,7 @@ internal class ReaderDisplayBoxImages(
             for (image in page.images) {
                 context.ensureActive()
                 val source = sources[image.resourcePath] ?: continue
-                val width = image.contentRect.width
+                val width = image.samplingWidth
                 if (!width.isFinite() || width <= 0f) continue
                 val target = ceil(width.toDouble() * scale).coerceIn(1.0, source.intrinsicSize.width.toDouble()).toInt()
                 widths[source.key] = maxOf(widths[source.key] ?: 0, target)
@@ -215,7 +216,7 @@ internal class ReaderDisplayBoxImages(
             context.ensureActive()
             val source = sources[image.resourcePath]
             if (source == null || source.key !in bitmaps || image.contentRect.width <= 0f || !image.contentRect.width.isFinite()) image
-            else image.copy(bitmap = bitmaps[source.key]).also { changed = true }
+            else image.withSource(bitmap = bitmaps[source.key]).also { changed = true }
         }
         if (page.galleries.isEmpty()) return if (changed) page.withImages(images) else page
         val galleries = page.galleries.map { gallery ->

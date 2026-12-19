@@ -904,7 +904,10 @@ private fun parseBackgroundPosition(value: String): CssBackgroundPosition? =
     parseBackgroundPositionWords(value.cssWords())
 
 private fun parseObjectPosition(value: String): CssObjectPosition? {
-    val position = parseBackgroundPositionWords(value.cssWords()) ?: return null
+    val words = value.cssWords()
+    // 三值边缘偏移只适用于 background-position。
+    if (words.size == 3) return null
+    val position = parseBackgroundPositionWords(words) ?: return null
     return CssObjectPosition(position.x, position.y)
 }
 

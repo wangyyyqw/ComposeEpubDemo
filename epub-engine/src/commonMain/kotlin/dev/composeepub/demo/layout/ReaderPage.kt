@@ -378,10 +378,13 @@ data class ReaderImage internal constructor(
 ) {
     val contentRect: Rect get() = drawRect ?: rect
 
-    /** 非 fill 的 object-fit 元数据；不进入主构造以保持已发布的数据类 ABI 与 copy 签名。 */
+    /** 图片缩放和偏移不进入主构造，保持已发布的数据类 ABI 与 copy 签名。 */
     internal var imageFit: ReaderImageFit? = null
 
-    /** 仅替换几何与绘制归属，保留副本未进入主构造的 object-fit 元数据。 */
+    internal fun withSource(anchorOffset: Int = this.anchorOffset, bitmap: ImageBitmap? = this.bitmap): ReaderImage =
+        copy(anchorOffset = anchorOffset, bitmap = bitmap).also { it.imageFit = imageFit }
+
+    /** 仅替换几何与绘制归属，保留图片缩放和偏移。 */
     internal fun withGeometry(
         rect: Rect = this.rect,
         drawRect: Rect? = this.drawRect,
@@ -398,8 +401,11 @@ internal data class ReaderImageFit(
     val intrinsicSize: Size?,
 )
 
-internal fun ResolvedImage.readerImageFit(): ReaderImageFit? =
-    if (objectFit == CssObjectFit.Fill) null else ReaderImageFit(objectFit, objectPosition, intrinsicSize)
+internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
+    // 拉伸后两轴的剩余空间均为零，纯百分比定位仍可沿用直接绘制。
+    if (objectFit == CssObjectFit.Fill && objectPosition.x.resolve(0f) == 0f && objectPosition.y.resolve(0f) == 0f) return null
+    return ReaderImageFit(objectFit, objectPosition, intrinsicSize)
+}
 
 /** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
 internal data class ReaderBlockImageClip(
@@ -1061,10 +1067,18 @@ private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Re
 internal fun ReaderImage.bitmapDestination(bitmap: ImageBitmap, paperBounds: Rect?): Rect {
     if (paperBounds != null && fullPagePaint != null) return fullPagePaint.destination(bitmap, paperBounds)
     val fit = imageFit ?: return contentRect
-    return objectFitRect(
-        contentRect, fit.intrinsicSize ?: Size(bitmap.width.toFloat(), bitmap.height.toFloat()),
-        fit.objectFit, fit.objectPosition,
-    )
+    val box = contentRect
+    val size = fit.objectFit.sizeIn(box, fit.intrinsicSize ?: Size(bitmap.width.toFloat(), bitmap.height.toFloat()))
+    val left = box.left + fit.objectPosition.x.resolve(box.width - size.width)
+    val top = box.top + fit.objectPosition.y.resolve(box.height - size.height)
+    return Rect(left, top, left + size.width, top + size.height)
+}
+
+/** 解码整张位图，采样按裁剪前的目标宽度计算，避免 contain 多解码或 cover 放大低清像素。 */
+internal val ReaderImage.samplingWidth: Float get() {
+    val fit = imageFit ?: return contentRect.width
+    val intrinsic = fit.intrinsicSize ?: return contentRect.width
+    return fit.objectFit.sizeIn(contentRect, intrinsic).width
 }
 
 private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, paint: ReaderPagePaint?) {
@@ -1122,21 +1136,16 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint
     }
 }
 
-private fun objectFitRect(box: Rect, intrinsic: Size, fit: CssObjectFit, position: CssObjectPosition): Rect {
-    if (fit == CssObjectFit.Fill || box.width <= 0f || box.height <= 0f ||
-        intrinsic.width <= 0f || intrinsic.height <= 0f) return box
-    val scale = when (fit) {
+private fun CssObjectFit.sizeIn(box: Rect, intrinsic: Size): Size {
+    if (box.isEmpty || intrinsic.width <= 0f || intrinsic.height <= 0f) return box.size
+    val scale = when (this) {
         CssObjectFit.Contain -> minOf(box.width / intrinsic.width, box.height / intrinsic.height)
         CssObjectFit.Cover -> maxOf(box.width / intrinsic.width, box.height / intrinsic.height)
-        CssObjectFit.None -> 1f
+        CssObjectFit.None -> return intrinsic
         CssObjectFit.ScaleDown -> minOf(1f, minOf(box.width / intrinsic.width, box.height / intrinsic.height))
-        CssObjectFit.Fill -> return box
+        CssObjectFit.Fill -> return box.size
     }
-    val width = intrinsic.width * scale
-    val height = intrinsic.height * scale
-    val left = box.left + position.x.resolve(box.width - width)
-    val top = box.top + position.y.resolve(box.height - height)
-    return Rect(left, top, left + width, top + height)
+    return intrinsic * scale
 }
 
 internal expect fun DrawScope.drawFilteredImage(bitmap: ImageBitmap, rect: Rect): Boolean

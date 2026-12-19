@@ -185,7 +185,7 @@ fun DrawScope.drawBox(
 
 ### 切换多看图集与读取媒体
 
-多看图集和媒体的类名按 CSS 空白分隔，包括空格、制表符、换行、回车和换页符。不换行空格和全角空格属于类名的一部分。布局指纹升级到 v37 后，旧页码提示和章节分页索引失效，保存原文 CFI 的宿主仍可按原文恢复。
+多看图集和媒体的类名按 CSS 空白分隔，包括空格、制表符、换行、回车和换页符。不换行空格和全角空格属于类名的一部分。
 
 分页视图和滚动切片默认显示第一帧。以下示例供宿主在滑动结束时选帧，并在点击时按需读取资源。
 
@@ -258,6 +258,10 @@ private fun EpubPageData.prepareFrame(palette: EpubPalette) =
 ### 在宿主画布上单独绘制图片
 
 当前开发版的 `image.bitmapDestination()` 返回应用 `object-fit` 和 `object-position` 后、裁剪前的位图矩形。单位为正文 CSS 像素，缺图返回 `null`。宿主把整张 `image.bitmap` 缩放到该矩形，按 `image.contentRect` 裁剪。比如宽高比 2 的原图以 `cover` 右对齐填入 40 × 40 的内容框，目标宽 80，左侧 40 会被裁掉。
+
+`object-fit: fill` 是图片默认值。位图拉伸后与内容框等大，百分比可用的剩余空间为零，但长度偏移仍生效。比如 `object-position: right 10px bottom 6px` 将位图往左上移动 10 和 6 个 CSS 像素。空出的部分露出背景，点击仍按内容框命中。`object-position` 不接受背景图专用的三值写法。
+
+普通流式章节中，单图指定 `object-fit` 或 `object-position` 后按正文图片布局。无样式单图仍可自动适配整页。固定版和 OPF 显式整页标记保留各自规则。布局指纹升级到 v38 后，旧页码提示和章节分页索引失效，保存原文 CFI 的宿主仍可按原文恢复。
 
 整页图片默认沿用正文预览布局。需要整纸效果时，将纸面相对正文的边界传给 `image.bitmapDestination(paperBounds)`，并按纸面裁剪。普通图片忽略该参数。目标矩形尚未应用祖先变换、圆角或滤镜，自绘整页可直接复用下方配色入口。
 
@@ -438,7 +442,7 @@ fun sampledImages(
 )
 ```
 
-传入 `base.withImages(EpubImageOptions(decoder = sampledImages(decode, sample)))`。普通可采样正文图按显示框宽度乘设备倍率向上取整，目标不超过原图宽度。同批同源使用最大目标宽度。整页图按视口像素宽度请求，`sampleFullPage` 返回空值时尝试原图。无法可靠取得几何或不支持按框采样的页面沿用完整解码。
+传入 `base.withImages(EpubImageOptions(decoder = sampledImages(decode, sample)))`。普通可采样正文图按 `object-fit` 计算裁剪前的位图宽度，乘设备倍率后向上取整，目标不超过原图宽度。比如 80 × 40 的图片放进 60 × 10 的框，一倍密度下 `contain` 请求 20 像素宽，`fill` 请求 60 像素宽。使用 `cover` 或 `none` 时，实际请求可能比内容框更宽，仍受解码预算限制。同批同源使用最大目标宽度。整页图按视口像素宽度请求，`sampleFullPage` 返回空值时尝试原图。无法可靠取得几何或不支持按框采样的页面沿用完整解码。
 
 ```kotlin
 import androidx.compose.ui.graphics.ImageBitmap

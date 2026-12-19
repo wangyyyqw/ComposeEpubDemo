@@ -8,6 +8,20 @@ import kotlin.test.assertEquals
 
 class ObjectFitCssTest {
     @Test
+    fun 三值边缘偏移仅用于背景图且不覆盖已有的对象定位() {
+        val root = styleChapter(chapter(
+            ".box { object-position: 3px 2px; object-position: right 10px center; " +
+                "background-position: right 10px center }",
+            listOf("box"),
+        ))
+        val style = checkNotNull(root.findClass("box")).style
+        assertEquals(3f, style.objectPosition.x.resolve(100f))
+        assertEquals(2f, style.objectPosition.y.resolve(100f))
+        assertEquals(90f, style.backgroundPosition.x.resolve(100f))
+        assertEquals(50f, style.backgroundPosition.y.resolve(100f))
+    }
+
+    @Test
     fun `object-fit解析全部关键字且非法值不覆盖旧声明`() {
         val values = listOf(
             "fill" to CssObjectFit.Fill,

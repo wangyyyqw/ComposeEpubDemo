@@ -1991,7 +1991,7 @@ internal class PageComposer(
         }
         val images = draft.images.map { image ->
             val shift = relative.of(image.paintGroupId)
-            if (shift == Offset.Zero) image else image.copy(
+            if (shift == Offset.Zero) image else image.withGeometry(
                 rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),
             )
         }
