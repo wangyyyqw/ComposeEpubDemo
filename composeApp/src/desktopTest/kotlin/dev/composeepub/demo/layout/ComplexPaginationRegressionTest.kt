@@ -1,0 +1,179 @@
+package dev.composeepub.demo.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.progressBookEntries
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** 第28项：超高单行、嵌套表格、跨页浮动栏组与多页嵌套 Flex 的真实 EPUB 分页合同。 */
+class ComplexPaginationRegressionTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 不可拆超高单行和表格行跨多页仍推进且原文只出现一次() {
+        val huge = "<table class='huge'><tr><td>高</td></tr></table>"
+        val body = "<p>前文</p>$huge<p>后文</p>"
+        val css = "*{margin:0;padding:0;font-size:16px;line-height:20px}" +
+            "table{border-collapse:collapse}td{padding:2px}.huge td{font-size:70px;line-height:70px;white-space:nowrap}"
+        for (height in listOf(100, 76, 40)) {
+            render(body, css, height) { chapter, pages ->
+                assertEquals("前文高后文", pages.joinToString("") { it.sourceText })
+                assertOffsetsAndCfis(chapter, pages)
+                val line = pages.flatMap { it.tableLines }.single { it.textLayout.layoutInput.text.text == "高" }
+                assertEquals(70f, line.rect.height, 1.5f)
+                if (height < 96) assertTrue(pages.size >= 2, "超高行之后必须换页继续")
+            }
+        }
+    }
+
+    @Test
+    fun 嵌套表格降级排版在三种高度下保持原文来源与命中() {
+        val rows = (0..8).joinToString("") { "<tr><td>N$it</td><td>右边$it</td></tr>" }
+        val body = "<table class='outer'><tr><td>前缀<table class='inner'>$rows</table>后缀</td>" +
+            "<td>旁列</td></tr></table><p>END</p>"
+        val css = "*{margin:0;padding:0;font-size:16px;line-height:20px}" +
+            "table{border-collapse:collapse;width:240px;table-layout:fixed}td{padding:2px;border:1px solid #000}"
+        val expected = "前缀" + (0..8).joinToString("") { "N${it}右边$it" } + "后缀旁列END"
+        for (height in listOf(160, 140, 80)) {
+            render(body, css, height) { chapter, pages ->
+                assertEquals(expected, pages.joinToString("") { it.sourceText }.replace("\n", ""))
+                assertOffsetsAndCfis(chapter, pages)
+                assertTextHits(chapter, pages, expected)
+            }
+        }
+    }
+
+    @Test
+    fun 跨页浮动栏组回退完整多栏流且不截断不重叠() {
+        val lines = (1..24).joinToString("<br/>") { "C$it" }
+        val body = "<div class='cols'><p>$lines</p></div><p class='after'>AFTER</p>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:10px}" +
+            ".cols{float:left;width:120px;column-count:2;column-gap:0}" +
+            ".after{margin-top:4px}"
+        val expected = lines.replace("<br/>", "\n") + "AFTER"
+        for (height in listOf(130, 120, 70)) {
+            render(body, css, height) { chapter, pages ->
+                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                assertOffsetsAndCfis(chapter, pages)
+                assertTrue(pages.all { page -> page.lines.all { it.rect.bottom <= height + .01f } },
+                    "页面文字不能越过页高：h=$height")
+                assertTrue(pages.flatMap { it.lines }.all { it.rect.left in 0f..120.01f })
+            }
+        }
+    }
+
+    @Test
+    fun 多页嵌套Flex保留每个格位原文并跨页继续() {
+        val rows = (1..12).joinToString("") { index ->
+            "<div class='row'><span>标签$index</span><span>值$index</span></div>"
+        }
+        val body = "<div class='card'><h1>卡片标题</h1><div class='inner'>$rows</div></div>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:10px}" +
+            "body{display:flex;justify-content:center}.card{width:180px;padding:4px}" +
+            ".inner{display:flex;flex-direction:column}.row{display:flex;justify-content:space-between}"
+        val expected = "卡片标题" + (1..12).joinToString("") { "标签${it}值$it" }
+        for (height in listOf(160, 150, 80)) {
+            render(body, css, height) { chapter, pages ->
+                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                assertOffsetsAndCfis(chapter, pages)
+                assertTrue(pages.all { page -> (page.lines + page.tableLines).all { it.rect.bottom <= height + .01f } },
+                    "嵌套 Flex 分页文字不能越过页高：h=$height")
+                val lines = pages.flatMap { it.tableLines + it.lines }
+                val labels = lines.map { line ->
+                    line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+                }
+                assertEquals((1..12).flatMap { listOf("标签$it", "值$it") }.toSet(), labels.filter { it != "卡片标题" }.toSet())
+                for (index in 1..12) {
+                    val label = lines.single { it.textLayout.layoutInput.text.text == "标签$index" }
+                    val value = lines.single { it.textLayout.layoutInput.text.text == "值$index" }
+                    assertEquals(label.rect.top, value.rect.top, .01f)
+                    assertTrue(label.rect.right <= value.rect.left + .01f, "标签和值必须保持两列")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 多页Flex并排项按原列位跨页继续() {
+        val left = (1..12).joinToString("<br/>") { "左$it" }
+        val right = (1..12).joinToString("<br/>") { "右$it" }
+        val body = "<div class='row'><div class='item'>$left</div><div class='item'>$right</div></div><p>END</p>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:10px}" +
+            ".row{display:flex;gap:0}.item{flex:1 1 0;min-width:0}"
+        val expected = left.replace("<br/>", "\n") + right.replace("<br/>", "\n") + "END"
+        for (height in listOf(140, 125, 60)) {
+            render(body, css, height) { chapter, pages ->
+                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                assertOffsetsAndCfis(chapter, pages)
+                val lines = pages.flatMap { it.tableLines + it.lines }
+                assertTrue(lines.all { it.rect.bottom <= height + .01f }, "并排 Flex 文字不能越过页高：h=$height")
+                val leftLines = lines.filter { it.label.startsWith("左") }
+                val rightLines = lines.filter { it.label.startsWith("右") }
+                assertTrue(leftLines.all { it.rect.left == 0f })
+                assertTrue(rightLines.all { it.rect.left == 120f })
+                for (index in 1..12) {
+                    val a = lines.single { it.label == "左$index" }
+                    val b = lines.single { it.label == "右$index" }
+                    assertEquals(a.rect.top, b.rect.top, .01f)
+                }
+            }
+        }
+    }
+
+    private val ReaderLine.label get() = textLayout.layoutInput.text.text
+        .substring(layoutStart, layoutEnd).replace("\n", "")
+
+    private fun render(
+        body: String,
+        css: String,
+        height: Int,
+        verify: (dev.composeepub.demo.epub.EpubChapter, List<ReaderPage>) -> Unit,
+    ) {
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, book::readResource)
+            val pages = paginateChapterWithImageMetadata(chapter, styled, 240, height, measurer,
+                trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication)
+            verify(chapter, pages)
+        }
+    }
+
+    private fun assertOffsetsAndCfis(chapter: dev.composeepub.demo.epub.EpubChapter, pages: List<ReaderPage>) {
+        val cfi = ChapterCfiIndex(chapter)
+        val index = ChapterPageIndex(chapter, pages)
+        assertTrue(pages.zipWithNext().all { (a, b) -> a.endOffset == b.firstOffset })
+        pages.forEachIndexed { pageIndex, page ->
+            assertEquals(page.sourceText.length, page.endOffset - page.firstOffset)
+            for (line in page.lines + page.tableLines) {
+                for (run in line.sourceRuns) {
+                    val value = assertNotNull(cfi.pointAt(run.domPath, run.domStart))
+                    assertEquals(pageIndex, index.pageForCfi(value))
+                }
+            }
+        }
+    }
+
+    private fun assertTextHits(chapter: dev.composeepub.demo.epub.EpubChapter, pages: List<ReaderPage>, expected: String) {
+        val index = ChapterPageIndex(chapter, pages)
+        val cfi = ChapterCfiIndex(chapter)
+        pages.forEachIndexed { pageIndex, page ->
+            for (slice in page.textSlices) {
+                val text = slice.layout.layoutInput.text.text
+                if (text.isEmpty()) continue
+                val hit = assertNotNull(index.hitTest(pageIndex, slice.origin + Offset(2f, 2f)))
+                assertNotNull(hit.point)
+                assertNotNull(cfi.pointAt(hit.point.sourcePath, hit.point.offset))
+            }
+        }
+        assertEquals(expected, pages.joinToString("") { it.sourceText }.replace("\n", ""))
+    }
+}

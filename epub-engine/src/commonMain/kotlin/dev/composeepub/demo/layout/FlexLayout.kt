@@ -81,6 +81,9 @@ internal class FlexLayout(
                 measureOuterHeight(item, finalWidth(item, box.width, row, gap))
             } ?: 0f
         }.toMutableList()
+        // 子项需要跨页嵌套排版或单页嵌套格位已超过页高时，整行保持普通块流回退。
+        if (items.any { it.nestedUnsupported }) return null
+        if (items.any { it.page != null } && rowHeights.any { it > box.height + .01f }) return null
         val naturalHeight = rowHeights.sumOf { it.toDouble() }.toFloat() +
             rowGap * (rows.size - 1).coerceAtLeast(0)
         val declaredHeight = style.resolveBoxHeight(box.width, naturalHeight, box.height)
@@ -159,6 +162,7 @@ internal class FlexLayout(
         val measuredHeights = items.mapIndexed { index, item ->
             measureItem(item, widths[index]).height
         }.toMutableList()
+        if (items.any { it.nestedUnsupported }) return null
         val outerHeights = items.indices.map { index ->
             val basis = flexBasisHeight(items[index])
             val contentHeight = items[index].element.style.resolveBoxHeight(
@@ -167,6 +171,7 @@ internal class FlexLayout(
             (basis ?: contentHeight) + items[index].inset.top + items[index].inset.bottom +
                 items[index].marginTop + items[index].marginBottom
         }.toMutableList()
+        if (items.any { it.page != null } && outerHeights.any { it > box.height + .01f }) return null
         val naturalHeight = outerHeights.sumOf { it.toDouble() }.toFloat() + gap * (items.size - 1).coerceAtLeast(0)
         // 页面根 body 的纵向 flex 使用页高作为可用主轴，复刻封面类居中布局。
         val declaredHeight = if (element.tag == "body" || element.tag == "html") box.height
@@ -378,7 +383,9 @@ internal class FlexLayout(
         val content = item.content
         if (width > 0 && item.element.needsNestedLayout()) {
             val box = FlowBox(0f, width, item.containerHeight, false)
-            item.page = nestedContent(item.element, box, content.startOffset)?.takeIf { it.endOffset == content.endOffset }
+            val nested = nestedContent(item.element, box, content.startOffset)
+            if (nested != null && nested.endOffset == content.endOffset) item.page = nested
+            else item.nestedUnsupported = true
         }
         val cell = if (content.cell.isImage()) content.fitImage(width) else content
         val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
@@ -475,6 +482,7 @@ private data class FlexItem(
 ) {
     var measured: TableCellContentLayout? = null
     var page: ReaderPage? = null
+    var nestedUnsupported = false
     val autoLeft = element.style.margin.left == autoMargin
     val autoSides = (if (autoLeft) 1 else 0) + (if (element.style.margin.right == autoMargin) 1 else 0)
     val marginLeft: Float get() = element.style.margin.left.resolve(containerWidth)

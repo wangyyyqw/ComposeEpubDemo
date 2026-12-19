@@ -2,7 +2,6 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import dev.composeepub.demo.css.CssDisplay
 
 internal class TablePiece(
     val table: MeasuredTable,
@@ -31,7 +30,7 @@ internal class TablePageFlow(
     } ?: 0
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
-    private val split = table.element.style.display != CssDisplay.Flex && table.cells.any {
+    private val split = table.cells.none { it.nestedFlex != null } && table.cells.any {
         it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
             it.lines.size > 1 && it.rect.height >= minOf(height, table.width) / 2
     }
