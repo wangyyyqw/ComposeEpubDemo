@@ -36,6 +36,47 @@ import okio.SYSTEM
 
 class LibraryStoreTest {
     @Test
+    fun `旧书确实没有封面时只复核一次并在重启后保留结果`() = withDirectory { root ->
+        val source = root / "plain.epub"
+        ZipOutputStream(source.toFile().outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("chapter.xhtml"))
+            zip.write("<html><body>正文</body></html>".encodeToByteArray())
+        }
+        val directory = root / "library"
+        val entry = LibraryStore(directory).importBook(source)
+        assertFalse(entry.hasCover)
+        assertFalse(entry.needsCoverCheck)
+        val index = directory / "index.xml"
+        val xml = FileSystem.SYSTEM.read(index) { readUtf8() }
+        FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace(" coverChecked=\"true\"", "")) }
+        val store = LibraryStore(directory)
+        val old = store.books().single()
+        assertTrue(old.needsCoverCheck)
+        assertNull(store.cover(old))
+        assertEquals(entry, LibraryStore(directory).books().single())
+    }
+
+    @Test
+    fun `旧索引误记无封面时书架补回原书封面并保留自定义信息和进度`() = withDirectory { root ->
+        val directory = root / "library"
+        val store = LibraryStore(directory)
+        val entry = store.importBook(writeBook(root / "input.epub", "初始书名", "原作者"))
+        store.updateBookMetadata(entry.id, "自定义书名", "自定义作者")
+        store.saveProgress(entry.id, "epubcfi(/6/2!/4/2/1:2)")
+        val expected = store.books().single()
+        val index = directory / "index.xml"
+        val xml = FileSystem.SYSTEM.read(index) { readUtf8() }
+        FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace("cover=\"true\"", "cover=\"false\"")) }
+        FileSystem.SYSTEM.delete(directory / entry.id / "cover")
+        val restarted = LibraryStore(directory)
+        val old = restarted.books().single()
+        assertFalse(old.hasCover)
+        assertContentEquals(cover, restarted.cover(old))
+        assertEquals(expected, LibraryStore(directory).books().single())
+        assertContentEquals(cover, restarted.cover(old))
+    }
+
+    @Test
     fun `页号提示作为既有CFI可选属性保存且旧保存清除提示`() = withDirectory { root ->
         val directory = root / "library"
         val store = LibraryStore(directory)

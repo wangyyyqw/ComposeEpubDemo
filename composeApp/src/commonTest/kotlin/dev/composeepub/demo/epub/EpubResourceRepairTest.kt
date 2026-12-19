@@ -15,6 +15,51 @@ import kotlin.test.assertNull
 
 class EpubResourceRepairTest {
     @Test
+    fun `包内文件名含冒号时保留封面和原书顺序并解析目录图片及样式`() {
+        val cover = byteArrayOf(1, 2, 3)
+        val entries = mapOf(
+            "OPS/book.opf" to """
+                <package version="2.0"><metadata><meta name="cover" content="pic"/></metadata>
+                <manifest><item id="pic" href="Images/_*::*.jpg" media-type="image/jpeg"/>
+                <item id="body" href="Text/a:b.xhtml" media-type="application/xhtml+xml"/>
+                <item id="front" href="Text/z:::*.xhtml" media-type="application/xhtml+xml"/>
+                <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
+                <spine toc="ncx"><itemref idref="front"/><itemref idref="body"/></spine></package>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/toc.ncx" to """
+                <ncx><navMap><navPoint><navLabel><text>封面</text></navLabel><content src="Text/z:::*.xhtml"/></navPoint>
+                <navPoint><navLabel><text>第一章</text></navLabel><content src="Text/a%3Ab.xhtml"/></navPoint></navMap></ncx>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/Text/z:::*.xhtml" to "<html><body><img src='../Images/_*::*.jpg'/></body></html>".encodeToByteArray(),
+            "OPS/Text/a:b.xhtml" to "<html><head><link rel='stylesheet' href='../css/a:b.css'/></head><body>甲</body></html>".encodeToByteArray(),
+            "OPS/css/a:b.css" to "body { color: red }".encodeToByteArray(),
+            "OPS/Images/_*::*.jpg" to cover,
+        )
+        withEpubBook(entries) { book ->
+            assertEquals(EpubTocSource.Ncx, book.tocSource)
+            assertEquals(listOf("封面", "第一章"), book.chapters.map { it.title })
+            assertEquals(listOf(0, 1), book.toc.map { it.target?.chapterIndex })
+            val front = book.loadChapter(0)
+            assertEquals("/6/2[front]", front.packageCfiPath)
+            assertEquals("OPS/css/a:b.css", book.loadChapter(1).styleSheets.single().path)
+            assertEquals("OPS/Images/_*::*.jpg", book.coverPath)
+            assertContentEquals(cover, book.readResource(assertNotNull(book.coverPath)))
+            assertEquals(EpubImageReference.Archive("OPS/Images/_*::*.jpg"),
+                resolveEpubImageReference(front.path, "../Images/_*::*.jpg", front.resourcePaths))
+        }
+    }
+
+    @Test
+    fun `冒号路径仍拒绝真实协议盘符和越界引用`() {
+        val base = "OPS/Text/_*::*.xhtml"
+        for (href in listOf("file:/a", "file%3A/a", "https://host/x", "C:\\a", "custom+v2.1:abc", "../../../a:b")) {
+            assertNull(resolveEpubPath(base, href), href)
+        }
+        assertEquals("OPS/Text/a:b", resolveEpubPath(base, "./a:b"))
+        assertNull(resolveEpubImageReference(base, "ftp://host/a:b", EpubResourcePaths(listOf("a:b"))))
+    }
+
+    @Test
     fun `反斜杠引用按包内分隔符处理且仍拒绝外链越界和编码分隔符`() {
         val base = "OPS/text/chapter.xhtml"
         assertEquals("OPS/images/封面+1.png", resolveEpubPath(base, "..\\images\\封面+1.png?size=1#crop"))

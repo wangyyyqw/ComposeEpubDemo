@@ -2,12 +2,18 @@ package dev.composeepub.demo.epub
 
 import okio.Buffer
 
+// 只有引用开头的协议名加冒号才表示外部地址。ZIP 子目录中的文件名可以含冒号。
+private val uriScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+internal fun hasEpubUriScheme(reference: String): Boolean = ':' in reference && uriScheme.containsMatchIn(reference)
+
 /** 以包内文件路径为基准解析引用，返回可用于读取 ZIP 条目的路径。 */
 fun resolveEpubPath(basePath: String, href: String): String? {
     val reference = href.trim().substringBefore('#').substringBefore('?').replace('\\', '/')
     if (reference.isEmpty()) return normalizeEpubPath(basePath)
 
     val decoded = decodePercentEscapes(reference, rejectEncodedSlash = true) ?: return null
+    if (hasEpubUriScheme(decoded)) return null
     if (decoded.startsWith('/')) return normalizeEpubPath(decoded)
 
     val directory = basePath.substringBeforeLast('/', "")
@@ -25,7 +31,7 @@ internal fun resolveEpubDocumentReference(basePath: String, href: String): EpubD
 
 internal fun normalizeEpubPath(path: String): String? {
     if (path.startsWith("//") || path.endsWith('/')) return null
-    if (path.any { it == '\\' || it == ':' || it < ' ' || it == '\u007f' }) return null
+    if (path.any { it == '\\' || it < ' ' || it == '\u007f' }) return null
 
     val segments = mutableListOf<String>()
     for (segment in path.split('/')) {
@@ -35,7 +41,8 @@ internal fun normalizeEpubPath(path: String): String? {
             else -> segments.add(segment)
         }
     }
-    return segments.takeIf { it.isNotEmpty() }?.joinToString("/")
+    if (segments.isEmpty() || hasEpubUriScheme(segments.first())) return null
+    return segments.joinToString("/")
 }
 
 private fun decodePercentEscapes(value: String, rejectEncodedSlash: Boolean = false): String? {

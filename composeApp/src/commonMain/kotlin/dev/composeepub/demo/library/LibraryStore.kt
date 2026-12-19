@@ -8,6 +8,7 @@ import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.isExplicitlyClosedTree
 import dev.composeepub.demo.position.comparePointCfis
 import dev.composeepub.demo.position.ReaderPageHint
+import dev.composeepub.engine.readEpubMetadata
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -255,11 +256,35 @@ internal class LibraryStore(
     }
 
     suspend fun cover(book: BookEntry): ByteArray? = withContext(Dispatchers.IO) {
-        if (!book.hasCover) return@withContext null
+        if (!book.hasCover && (!book.needsCoverCheck || !recoverCover(book.id))) return@withContext null
         val path = directory / book.id / "cover"
         val size = files.metadataOrNull(path)?.size ?: return@withContext null
         if (size !in 0..MAX_EPUB_RESOURCE_BYTES) return@withContext null
         files.read(path) { readByteArray() }
+    }
+
+    /** 旧版可能因路径解析失败而记录无封面。只在书架请求时检查一次，保留书名、进度和书签。 */
+    private suspend fun recoverCover(id: String): Boolean = mutex.withLock {
+        val current = load()
+        val entry = current.books.firstOrNull { it.id == id && it.removedAt == null } ?: return@withLock false
+        if (!entry.needsCoverCheck) return@withLock entry.hasCover
+        if (!files.exists(bookPath(entry))) return@withLock false
+        val bytes = readEpubMetadata(bookPath(entry), includeCover = true).coverBytes
+        if (bytes != null) saveRecoveredCover(id, bytes)
+        val updated = entry.copy(hasCover = bytes != null, needsCoverCheck = false)
+        publish(current.copy(books = current.books.map { if (it.id == id) updated else it }))
+        updated.hasCover
+    }
+
+    private suspend fun saveRecoveredCover(id: String, bytes: ByteArray) {
+        val temporary = directory / id / "cover.tmp"
+        try {
+            files.write(temporary) { write(bytes) }
+            currentCoroutineContext().ensureActive()
+            files.atomicMove(temporary, directory / id / "cover")
+        } finally {
+            files.delete(temporary, mustExist = false)
+        }
     }
 
     /** 无论去重、失败还是取消，平台交付的临时输入都在此处消费并释放。 */
@@ -417,7 +442,7 @@ internal class LibraryStore(
                 files.atomicMove(staging / "cover", cover)
                 addedCover = true
             }
-            val restored = entry.copy(hasCover = hadCover || addedCover)
+            val restored = entry.copy(hasCover = hadCover || addedCover, needsCoverCheck = false)
             publish(current.copy(books = current.books.map { if (it.id == entry.id) restored else it }))
             pendingRemovalIds = pendingRemovalIds - entry.id
             restored
@@ -523,13 +548,15 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
     if (!id.matches(Regex("[0-9a-f]{64}")) || !ids.add(id) || title == null || author == null) {
         throw IOException("书库条目损坏")
     }
-    return BookEntry(id, title, author, element.attr("cover") == "true",
+    val hasCover = element.attr("cover") == "true"
+    return BookEntry(id, title, author, hasCover,
         element.children().firstOrNull { it.normalName() == "cfi" }?.wholeText()?.takeIf(String::isNotBlank),
         addedAt = if (version >= 2) element.optionalTime("addedAt") else null,
         lastReadAt = if (version >= 2) element.optionalTime("lastReadAt") else null,
         groupId = if (version >= 3) element.attr("group").takeIf(String::isNotEmpty) else null,
         removedAt = if (version >= 4) element.optionalTime("removedAt") else null,
         tagIds = parseBookTagIds(element, version),
+        needsCoverCheck = !hasCover && element.attr("coverChecked") != "true",
         pageHint = element.children().firstOrNull { it.normalName() == "cfi" }?.let { cfi ->
             val page = cfi.attr("pageIndex").toIntOrNull()?.takeIf { it >= 0 }
             val revision = cfi.attr("contentRevision").takeIf { it == id }
@@ -600,6 +627,7 @@ private fun libraryIndex(snapshot: LibrarySnapshot): String = buildString {
 
 private fun StringBuilder.appendBook(book: BookEntry) {
     append("<book id=\"").append(book.id).append("\" cover=\"").append(book.hasCover).append('"')
+    if (!book.hasCover && !book.needsCoverCheck) append(" coverChecked=\"true\"")
     book.addedAt?.let { append(" addedAt=\"").append(it).append('"') }
     book.lastReadAt?.let { append(" lastReadAt=\"").append(it).append('"') }
     book.groupId?.let { append(" group=\"").append(it).append('"') }

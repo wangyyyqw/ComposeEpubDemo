@@ -34,7 +34,7 @@ internal fun resolveEpubImageReference(
     if (href.startsWith("data:") || scheme == "http" || scheme == "https") {
         return resolveEpubImageReference(basePath, href)
     }
-    if (scheme.isNotEmpty()) return null
+    if (reference.startsWith("//") || hasEpubUriScheme(reference)) return null
     return EpubImageReference.Archive(resourcePaths.resolve(basePath, href) ?: href)
 }
 
