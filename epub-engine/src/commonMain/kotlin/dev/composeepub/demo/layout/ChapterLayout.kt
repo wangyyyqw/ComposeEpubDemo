@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssClear
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
@@ -346,6 +347,61 @@ private class ChapterFlow(
     private val lists = mutableListOf<ListMarkerContext>()
     private var pendingMarker: PendingMarker? = null
     private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement, var consumed: Boolean = false)
+    private val collapsedTopNodes = mutableListOf<StyledElement>()
+
+    private fun isTopCollapsed(node: StyledElement): Boolean = collapsedTopNodes.any { it === node }
+
+    /** 首个普通流块的上外边距与祖先折叠；浮动、绝对定位和只含空白的文本不阻断折叠。 */
+    private fun planTopMarginCollapse(node: StyledElement, width: Float): Float {
+        val consumed = isTopCollapsed(node)
+        val own = node.style.margin.top.resolve(width)
+        if (consumed || own < 0f) return if (consumed) 0f else own
+        val chain = mutableListOf<StyledElement>()
+        val childMargin = firstInFlowTopMargin(node, width, chain)
+        if (childMargin != null) chain.forEach { if (!isTopCollapsed(it)) collapsedTopNodes += it }
+        return collapseTopMargins(own, childMargin)
+    }
+
+    /** 正外边距取大、负外边距取小，异号相加；与 CSS 折叠结果一致。 */
+    private fun collapseTopMargins(first: Float, second: Float?): Float = when {
+        second == null -> first
+        first >= 0f && second >= 0f -> maxOf(first, second)
+        first <= 0f && second <= 0f -> minOf(first, second)
+        else -> first + second
+    }
+
+    /** 沿首个子块链求折叠后的正上外边距；遇到边框、内边距、BFC 或行内内容停止。 */
+    private fun firstInFlowTopMargin(node: StyledElement, width: Float, chain: MutableList<StyledElement>): Float? {
+        val style = node.style
+        if (style.display != CssDisplay.Block && style.display != CssDisplay.ListItem) return null
+        if (style.float != CssFloat.None || style.position == CssPosition.Absolute || style.position == CssPosition.Fixed) return null
+        if (style.clipOverflow || style.border.top.effectiveWidth > 0f || style.padding.top.resolve(width) > 0f) return null
+        var child: StyledElement? = null
+        for (candidate in node.children) {
+            when (candidate) {
+                is StyledText -> if (candidate.text.any { !it.isWhitespace() }) return null
+                is StyledElement -> {
+                    val candidateStyle = candidate.style
+                    if (candidateStyle.display == CssDisplay.None) continue
+                    if (candidateStyle.float != CssFloat.None || candidateStyle.position == CssPosition.Absolute ||
+                        candidateStyle.position == CssPosition.Fixed) continue
+                    if (candidateStyle.display != CssDisplay.Block && candidateStyle.display != CssDisplay.ListItem) return null
+                    child = candidate
+                    break
+                }
+            }
+        }
+        val target = child ?: return null
+        if (target.style.clear != CssClear.None) return null
+        val childWidth = style.resolveBoxWidth(width)
+        val own = target.style.margin.top.resolve(childWidth)
+        if (own < 0f) return null
+        val nextChain = mutableListOf<StyledElement>()
+        val deeper = firstInFlowTopMargin(target, childWidth, nextChain)
+        chain += target
+        chain += nextChain
+        return collapseTopMargins(own, deeper)
+    }
 
     suspend fun block(
         node: StyledElement,
@@ -395,7 +451,8 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val image = if (node.isImage()) images.resolve(node, parent) else null
-        val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted)
+        val collapsed = planTopMarginCollapse(node, parent.width)
+        val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted, topMargin = collapsed)
         val galleryStructure = node.isDuokanGallery()
         val gallery = galleryStructure && node.isRetainedGalleryCandidate(promoted)
         val multicol = if (gallery) null else when (style.display) {
@@ -409,7 +466,7 @@ private class ChapterFlow(
         }
         val activeBox = if (table != null) {
             // 表格和弹性布局的测量结果已是内容宽，内边距由 BlockBox 统一计入。
-            BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted)
+            BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted, topMargin = collapsed)
         } else {
             box
         }
@@ -434,8 +491,8 @@ private class ChapterFlow(
         // 正式竖排把 body 当页面根：保留水平盒与 inset，纵向留白交给页级路径。
         val pageRootVerticalBody = layoutContract == ChapterLayoutContract.FrozenPublication &&
             node.tag == "body" && style.writingMode != CssWritingMode.HorizontalTb
-        val marginTop = if (pageRootVerticalBody) 0f else style.margin.top.resolve(parent.width)
-        val marginBottom = if (pageRootVerticalBody) 0f else style.margin.bottom.resolve(parent.width)
+        val marginTop = if (pageRootVerticalBody) 0f else activeBox.margin.top.resolve(parent.width)
+        val marginBottom = if (pageRootVerticalBody) 0f else activeBox.margin.bottom.resolve(parent.width)
         prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
             marginTop, marginBottom, initialHasBlockChild = gallery)) {
             if (galleryStructure && gallery) {
@@ -1127,6 +1184,7 @@ private class BlockBox(
     pageBackground: Boolean,
     forcedContentWidth: Float? = null,
     promoted: Boolean = false,
+    topMargin: Float? = null,
 ) {
     private val style = node.style
     private val containingWidth = parent.width
@@ -1136,7 +1194,9 @@ private class BlockBox(
     private val paddingRight = style.padding.right.resolve(parent.width)
     private val contentWidth = forcedContentWidth ?: image?.size?.width ?: style.resolveBoxWidth(parent.width)
     val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
-    val margin = style.resolveBlockMargins(parent.width, borderWidth, replaced)
+    val margin = style.resolveBlockMargins(parent.width, borderWidth, replaced).let {
+        if (topMargin == null) it else it.copy(top = CssLength(topMargin))
+    }
     private val marginLeft = margin.left.resolve(parent.width)
     private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
 

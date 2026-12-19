@@ -66,7 +66,7 @@ class ComplexPaginationRegressionTest {
             ".cols{float:left;width:120px;column-count:2;column-gap:0}" +
             ".after{margin-top:4px}"
         val expected = lines.replace("<br/>", "\n") + "AFTER"
-        for (height in listOf(130, 120, 70)) {
+        for (height in listOf(130, 124, 70)) { // 首个子块 4px 上外边距折叠后，124 等价于原先 120 的可用高度
             render(body, css, height) { chapter, pages ->
                 assertEquals(expected, pages.joinToString("") { it.sourceText })
                 assertOffsetsAndCfis(chapter, pages)
