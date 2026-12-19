@@ -170,18 +170,18 @@ internal class CjkJustification(
     private fun stretch(
         text: AnnotatedString, input: TextLayoutInput, naturalWidth: Float, extra: Float, gaps: List<Int>, mode: CssTextJustify,
     ): TextLayoutResult {
-        val base = input.style.toSpanStyle()
+        val styles = text.gapStyles(gaps, input.style.toSpanStyle())
         // 零增量与采样使用完全相同的跨度和连字状态，避免跨越平台的正字距塑形分支。
-        val zero = measureLine(text.withGapSpacing(0f, gaps, base), input, mode)
+        val zero = measureLine(text.withGapSpacing(0f, styles), input, mode)
         val zeroWidth = zero.justifyBounds(checkCancellation).width
         // 至少采样一单位字距，避免平台把极小字距视作零；斜率来自完整单行 TLR。
         val spacing = maxOf(extra / gaps.size, 1f)
-        val sample = measureLine(text.withGapSpacing(spacing, gaps, base), input, mode)
+        val sample = measureLine(text.withGapSpacing(spacing, styles), input, mode)
         val growth = sample.justifyBounds(checkCancellation).width - zeroWidth
         if (growth <= 0f) return zero
         val target = naturalWidth + extra
         val corrected = spacing * (target - zeroWidth) / growth
-        return measureLine(text.withGapSpacing(corrected, gaps, base), input, mode)
+        return measureLine(text.withGapSpacing(corrected, styles), input, mode)
     }
 
     internal fun measureLine(text: AnnotatedString, input: TextLayoutInput, mode: CssTextJustify = CssTextJustify.Auto): TextLayoutResult {
@@ -200,9 +200,11 @@ internal class CjkJustification(
         return layout
     }
 
-    private fun AnnotatedString.withGapSpacing(spacing: Float, gaps: List<Int>, base: SpanStyle): AnnotatedString {
-        val builder = AnnotatedString.Builder(this)
-        for (offset in gaps) {
+    private class GapStyle(val start: Int, val end: Int, val spacing: Float, val features: String)
+
+    // 三次测量只有额外字距不同，原跨度、代理对和作者字体特性只解析一次。
+    private fun AnnotatedString.gapStyles(gaps: List<Int>, base: SpanStyle): List<GapStyle> =
+        gaps.map { offset ->
             checkCancellation()
             var style = base
             for (range in spanStyles) if (offset >= range.start && offset < range.end) style = style.merge(range.item)
@@ -214,8 +216,21 @@ internal class CjkJustification(
             }
             val end = offset + if (text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             // 无显式值时固定采样的连字状态；有效作者特性后置，仍可覆盖临时关闭值。
-            val features = listOfNotNull("liga 0, clig 0", style.fontFeatureSettings?.takeIf { it.isNotEmpty() }).joinToString(", ")
-            builder.addStyle(SpanStyle(letterSpacing = (current + spacing).sp, fontFeatureSettings = features), offset, end)
+            val authored = style.fontFeatureSettings
+            val features = if (authored.isNullOrEmpty()) "liga 0, clig 0" else "liga 0, clig 0, $authored"
+            GapStyle(offset, end, current, features)
+        }
+
+    private fun AnnotatedString.withGapSpacing(spacing: Float, styles: List<GapStyle>): AnnotatedString {
+        val builder = AnnotatedString.Builder(this)
+        var previous: SpanStyle? = null
+        for (gap in styles) {
+            checkCancellation()
+            val value = (gap.spacing + spacing).sp
+            val style = previous?.takeIf { it.letterSpacing == value && it.fontFeatureSettings == gap.features }
+                ?: SpanStyle(letterSpacing = value, fontFeatureSettings = gap.features)
+            builder.addStyle(style, gap.start, gap.end)
+            previous = style
         }
         return builder.toAnnotatedString()
     }
