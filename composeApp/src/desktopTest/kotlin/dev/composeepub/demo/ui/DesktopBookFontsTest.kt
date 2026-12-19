@@ -102,6 +102,20 @@ class DesktopBookFontsTest {
     }
 
     @Test
+    fun 多看代码字体与标准等宽族使用平台等宽字形() {
+        val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
+        val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)
+        try {
+            for (name in listOf("monospace", "DK-CODE")) {
+                val family = assertNotNull(lease.resolve(listOf(name)))
+                val reference = fixture.paint(FontFamily.Monospace, "MiM", FontWeight.Normal, FontStyle.Normal)
+                assertContentEquals(reference, fixture.paint(family, "MiM", FontWeight.Normal, FontStyle.Normal), name)
+                fixture.assertPaint(family, "书宋", "甲", FontWeight.Normal, FontStyle.Normal)
+            }
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
     fun `冻结generic不截断其后显式书内族且缺字按顺序补字`() {
         val fixture = DesktopFontFixture(frozenFonts())
         val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)
@@ -112,7 +126,7 @@ class DesktopBookFontsTest {
                 fixture.assertPaint(family, "书黑", "炷", weight, style)
             }
             assertTrue("书黑" in lease.resolutions.single().loaded)
-            assertTrue(lease.resolutions.single().variants.all { "monospace" in it.unresolved })
+            assertTrue(lease.resolutions.single().variants.all { "monospace" in it.loaded })
         } finally { lease.close(); fixture.fonts.close() }
     }
 

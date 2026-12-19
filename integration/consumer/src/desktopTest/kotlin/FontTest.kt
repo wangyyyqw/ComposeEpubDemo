@@ -13,6 +13,24 @@ import kotlinx.coroutines.withTimeout
 
 class FontTest {
     @Test
+    fun 等宽与多看代码字体的不同字母占用相同宽度() = withFixture(
+        firstBody = """<p style="font:24px/32px monospace">MiM</p><p style="font:24px/32px DK-CODE">WiW</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(240, 320)
+                val widths = listOf("MiM", "WiW").flatMap { sample ->
+                    val start = page.sourceText.indexOf(sample)
+                    assertTrue(start >= 0)
+                    (start until start + sample.length).map { page.boundsForRange(it, it + 1).single().width }
+                }
+                assertTrue(widths.first() > 0f)
+                for (width in widths) assertEquals(widths.first(), width, .01f)
+            }
+        }
+    }
+
+    @Test
     fun 宿主字体按需加载且损坏时保持原文可读() = withFixture(firstBody = "<p>灯塔 Lighthouse</p>") { file, cache ->
         runBlocking {
             withTimeout(30_000) {

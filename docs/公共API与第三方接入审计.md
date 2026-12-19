@@ -2,7 +2,7 @@
 
 **当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v35，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v36，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -276,3 +276,19 @@ Chrome 使用 sRGB 输出，在 1、2、3 倍密度下对照[整纸渐变](../co
 本次 Kotlin 公开签名未变。桌面 JAR 的 `javap` 对比显示，历史包的 Kotlin 内部函数 `CssValuesKt.cssFilters` 在 JVM 字节码中改为返回含当前色位置的声明对象。直接调用该内部函数的 Java 二进制无法沿用。通过引擎排版或组件接入的宿主无需调用它。
 
 隔离包 SHA-256 为 `f8843a068408a49af841b6584cc9732fd2ff64a700d3ee5892cbc12b67823aaf`，未对外发布。便携桌面通过 2,422 项，另有 4 项缺少表格或脚注样书配置。样式、渐变与滤镜定向测试通过 327 项，已包含在便携套件内。独立引擎与组件宿主分别通过 62、70 项。示例通过四目标编译。Android 两个 AAR 分别检查 1,218 和 118 个类，未发现检查脚本所列的集合兼容问题。Android API 34 与 iOS 27 模拟器均验证现代色带、边框和多看图集装饰色。
+
+### 横排渐变字和桌面等宽字体
+
+宿主仍可只依赖引擎。使用 `EpubPageData.preparePaint` 后按需绘制，或保留 `textSlices` 中原生排版结果的画刷。仅提取纯色再绘制会丢失渐变。墨水屏模式根据局部底色选择黑白文字，切换配色不改变 CFI 和选区。见[宿主滚动与重绘](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L406)和[绘制与命中测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L44)。
+
+按 [CSS Backgrounds 4 的文字裁剪规则](https://drafts.csswg.org/css-backgrounds-4/#valdef-background-clip-text)验证单层纯色和线性渐变。Chrome 159 强制 sRGB，在宽 240 CSS 像素、字号 24、行高 32 的样本中，标准与 WebKit 前缀两段的蓝色起点都是 120。桌面引擎在 1、2、3 倍密度下结果相同。两端对齐将首行单独塑形时，原先会把色带起点移至 115，修复后仍为 120。另用纵向渐变验证软换行与跨页。浏览器与系统字体的字宽、边缘像素仍有差异。图片、多层背景、半透明叠色、嵌套和跨行行内分片、装饰遮罩都不在本次一致性结论内。
+
+多看线性渐变填色按[仓内用例](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L13)和上述标准效果适配。查阅[制书技巧](https://www.jianshu.com/p/ce7fa8b83da8)及[制书模板](https://github.com/Eninix/sigil-template)，未找到原厂对该属性的渐变定位规则，未做多看客户端对照。竖排及非线性渐变字回退至首色。
+
+[Compose 1.9.3 源码](https://repo.maven.apache.org/maven2/org/jetbrains/compose/ui/ui-text-desktop/1.9.3/ui-text-desktop-1.9.3-sources.jar)中，SkiaParagraph 按段尺寸定位画刷。引擎对行内渐变按实际文字范围重测，对独立重排的渐变行按段落原点校正。普通文字不会因此重测。复用上节的声明解析基准，比较 `4099e30` 与本次代码。三轮中位数显示，多看线性渐变由只取首色改为解析完整色带后，每次从 1,238 增至 1,721 纳秒，线程分配从 2,144 增至 3,760 字节。这组结果仅反映单条声明的解析成本。
+
+桌面 `monospace` 和 `DK-CODE` 使用 Compose 的等宽字体候选顺序，保留书内匹配和后续中文回退。见[字形对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/DesktopBookFontsTest.kt#L105)和[独立宿主取框](../integration/consumer/src/desktopTest/kotlin/FontTest.kt#L16)。换行位置可能改变，布局指纹升至 v36。升级后不复用旧页码提示和章节分页索引，按原文 CFI 恢复。
+
+隔离包 SHA-256 为 `66fbfbc7dede884d62427fdb28fc71363ce71c51f37227d2757dc365575392f4`。公开签名检查通过。便携桌面通过 2,430 项，另有 4 项缺少表格或脚注样书配置。独立引擎与组件宿主分别通过 64、72 项，两个示例均通过 Android、桌面、iOS 设备和模拟器目标编译。两个 AAR 分别检查 1,221 和 118 个类，未发现检查脚本所列的不兼容集合调用。
+
+Android API 34 和 iOS 27 模拟器使用同一份 EPUB，分别验证标准、WebKit 和多看行内渐变字。标准样本首行在两端分别检出 389 和 304 个纯红像素、294 和 260 个纯蓝像素，切换墨水屏后纯红纯蓝均为零，白字仍可见。验证使用仓外解压包，未覆盖历史分发文件，未对外发布。

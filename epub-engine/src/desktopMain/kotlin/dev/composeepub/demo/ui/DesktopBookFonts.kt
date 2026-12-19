@@ -77,6 +77,11 @@ private class DesktopBookFontBackend {
     }
 
     fun systemFont(name: String, weight: FontWeight, style: FontStyle): ResolvedBookSystemFont? {
+        // 通用等宽族没有对应的同名文件，直接沿用 Compose 的平台字体及别名顺序。
+        if (name.equals("monospace", ignoreCase = true)) {
+            val face = fonts.loadPlatformTypes(FontFamily.Monospace, weight, style)
+            return ResolvedBookSystemFont(DesktopMonospaceFont(weight, style, face), face.typeface?.familyName ?: name)
+        }
         val requested = org.jetbrains.skia.FontStyle(weight.weight, FontWidth.NORMAL,
             if (style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT)
         val matched = FontMgr.default.matchFamilyStyle(name, requested) ?: return null
@@ -90,7 +95,8 @@ private class DesktopBookFontBackend {
     fun buildChain(chain: BookFontChain): FontFamily? {
         val faces = chain.styles.map { (weight, style) ->
             val selected = chain.facesFor(weight, style).flatMap { font ->
-                if (font is LocalBookFont) {
+                if (font is DesktopMonospaceFont) listOf(font.face)
+                else if (font is LocalBookFont) {
                     if (font.selection.alias == "builtin_hei") listOf(fonts.loadPlatformTypes(FontFamily.SansSerif, weight, style))
                     else BookFontChain(listOf(font.fonts), null, emptySet()).facesFor(weight, style)
                         .map { fonts.load(it as PlatformFont) }
@@ -132,6 +138,10 @@ private class DesktopBookFontBackend {
             variants.flatMap { it.aliases })
     }
 }
+
+private class DesktopMonospaceFont(
+    override val weight: FontWeight, override val style: FontStyle, val face: FontLoadResult,
+) : Font
 
 private data class DesktopStretchKey(val alias: String, val weight: FontWeight, val style: FontStyle, val width: Float)
 
