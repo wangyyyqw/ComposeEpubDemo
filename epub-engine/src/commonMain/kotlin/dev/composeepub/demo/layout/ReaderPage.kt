@@ -185,7 +185,10 @@ internal data class ReaderPaintGroup(
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
 ) {
-    val descendantClip: Rect? = if (clipOverflow) paddingBounds() else contentClip
+    val descendantClip: Rect? = if (clipOverflow) {
+        val padding = paddingBounds()
+        contentClip?.intersect(padding) ?: padding
+    } else contentClip
 }
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
@@ -545,6 +548,10 @@ internal sealed class ReaderPaintStep {
     class Group(val group: ReaderPaintGroup) : ReaderPaintStep() {
         override val order get() = group.order
         val matrix = readerTransformMatrix(group.transforms, group.borderBox, group.transformOriginX, group.transformOriginY)
+        val clipBox = group.clipPath?.let {
+            clipReferenceBox(it, group.borderBox, group.borders ?: CssBorders(), group.padding)
+        } ?: group.borderBox
+        val shape = group.clipPath?.let { clipPathFor(it, clipBox) }
     }
 }
 
@@ -597,7 +604,7 @@ private fun ReaderPaintStep.phase(owner: Int?): PaintPhase = when (this) {
 
 /** 页面发布后绘制顺序不变。一次归组，避免每画一个嵌套组都遍历整页。 */
 internal class ReaderPaintPlan(page: ReaderPage) {
-    private val groups = page.paintGroups.associateBy { it.id }
+    private val groups = page.paintGroups.associateBy({ it.id }, ReaderPaintStep::Group)
     private val steps = mutableMapOf<Int?, MutableList<ReaderPaintStep>>()
 
     init {
@@ -612,7 +619,7 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         for (line in page.lines + page.tableLines) {
             if (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
                 line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail
-            ) add(line.paintGroupId, ReaderPaintStep.Line(line, groups[line.paintGroupId]?.transforms.isNullOrEmpty()))
+            ) add(line.paintGroupId, ReaderPaintStep.Line(line, groups[line.paintGroupId]?.matrix == null))
         }
         for (ruby in page.rubies) {
             val line = page.lines.getOrNull(ruby.lineIndex) ?: continue
@@ -622,7 +629,7 @@ internal class ReaderPaintPlan(page: ReaderPage) {
             if (image.fullPagePaint == null) add(image.paintGroupId, ReaderPaintStep.Image(image))
         }
         for (gallery in page.galleries) add(gallery.paintGroupId, ReaderPaintStep.Gallery(gallery))
-        for (group in page.paintGroups) add(group.parentId, ReaderPaintStep.Group(group))
+        for (step in groups.values) add(step.group.parentId, step)
         for ((id, list) in steps) {
             val owner = groups[id]?.order
             // 稳定排序保留同一盒的背景、边框次序和同层兄弟的文档序。
@@ -633,9 +640,9 @@ internal class ReaderPaintPlan(page: ReaderPage) {
     // 祖先变换、多原点和浮动底色只取决于封页几何，翻页动画每帧直接复用。
     private fun textStep(page: ReaderPage, slice: ReaderTextSlice): ReaderPaintStep.Text {
         val group = groups[slice.paintGroupId]
-        val direct = !group?.transforms.isNullOrEmpty()
+        val direct = group?.matrix != null
         var ancestor = group
-        while (ancestor != null && ancestor.transforms.isEmpty()) ancestor = groups[ancestor.parentId]
+        while (ancestor != null && ancestor.matrix == null) ancestor = groups[ancestor.group.parentId]
         val bandOnly = ancestor != null && page.textSlices.any {
             it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
         }
@@ -661,6 +668,8 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         }
         collect(null)
     }
+
+    fun group(id: Int): ReaderPaintStep.Group? = groups[id]
 
     fun stepsFor(id: Int?): List<ReaderPaintStep> = steps[id].orEmpty()
 }
@@ -839,37 +848,24 @@ private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, step: ReaderPaintSt
 }
 
 private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
-    val group = step.group
     val matrix = step.matrix
     if (matrix != null) {
-        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, group, paint) }
+        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, step, paint) }
     } else {
-        drawReaderClippedGroup(page, group, paint)
+        drawReaderClippedGroup(page, step, paint)
     }
 }
 
-private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+    val group = step.group
+    fun drawContent() {
+        if (group.clipPath == null) drawReaderFilterGroup(page, group, paint)
+        else step.shape?.let { path -> clipPath(path) { drawReaderFilterGroup(page, group, paint) } }
+    }
     val bounds = group.contentClip
     if (bounds != null) {
-        clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawReaderShapeClippedGroup(page, group, paint) }
-    } else drawReaderShapeClippedGroup(page, group, paint)
-}
-
-private fun DrawScope.drawReaderShapeClippedGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
-    val clip = group.clipPath
-    if (clip != null) {
-        val reference = clipReferenceBox(clip, group.borderBox, group.borders ?: CssBorders(), group.padding)
-        val path = clipPathFor(clip, reference) ?: return
-        drawIntoCanvas { it.save() }
-        try {
-            drawIntoCanvas { it.clipPath(path) }
-            drawReaderFilterGroup(page, group, paint)
-        } finally {
-            drawIntoCanvas { it.restore() }
-        }
-    } else {
-        drawReaderFilterGroup(page, group, paint)
-    }
+        clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawContent() }
+    } else drawContent()
 }
 
 private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {

@@ -98,6 +98,12 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 区分排版框和可见坐标
+
+`data.lines`、`images` 和 `galleries` 中的矩形保留 CSS 变换前的排版坐标。需要点击、选字和高亮时，使用页面或滚动切片的 `hitTest`、`cfiAt` 和 `boundsForRange`。宿主先撤销自己施加的动画、边距和密度换算，再将触点传入引擎。书内的二维变换与组裁剪由引擎处理。
+
+`boundsForRange` 与命中的 `rect` 返回可见区域的轴对齐包围框。旋转、斜切、圆角和非矩形裁剪可能使包围框含有透明部分。请用原触点调用 `openLinkAt` 或 `mediaAt`，不要仅按矩形包含关系触发链接。折叠到零面积的变换不接受点击。透明度为零的元素仍保留原文命中。
+
 ### 在整页绘制中替换装饰
 
 需要保留作者的叠放顺序、祖先变换、裁剪和透明度时，从已有配色对象创建一个带回调的绘制对象。可在宿主每次翻页动画时复用它。下面只替换纯红色底的盒子，边框和其他背景仍由引擎绘制。

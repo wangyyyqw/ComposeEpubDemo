@@ -1,6 +1,8 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import dev.composeepub.demo.css.CssBorders
@@ -55,26 +57,7 @@ internal fun clipPathFor(clip: CssClipPath, box: Rect, starts: Boolean = true, e
                 path.addRect(rect)
                 return path
             }
-            fun radiusAt(values: List<CssLength>, index: Int): CssLength = when (values.size) {
-                1 -> values[0]
-                2 -> values[if (index % 2 == 0) 0 else 1]
-                3 -> values[if (index == 2) 2 else if (index % 2 == 0) 0 else 1]
-                else -> values[index]
-            }
-            fun corner(index: Int): androidx.compose.ui.geometry.CornerRadius {
-                if (if (index < 2) !starts else !ends) return androidx.compose.ui.geometry.CornerRadius.Zero
-                val rx = resolve(radiusAt(clip.insetRadiiX, index), box.width)
-                val ry = resolve(
-                    if (clip.insetRadiiY.isEmpty()) radiusAt(clip.insetRadiiX, index) else radiusAt(clip.insetRadiiY, index),
-                    box.height,
-                )
-                return androidx.compose.ui.geometry.CornerRadius(rx, ry)
-            }
-            path.addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    rect, corner(0), corner(1), corner(2), corner(3),
-                ),
-            )
+            path.addRoundRect(clip.insetRoundRect(box, rect, starts, ends))
         }
         CssClipPathKind.Circle -> {
             val cx = box.left + resolve(clip.centerX, box.width)
@@ -103,13 +86,35 @@ internal fun clipPathFor(clip: CssClipPath, box: Rect, starts: Boolean = true, e
         CssClipPathKind.Polygon -> {
             if (clip.points.isEmpty()) return null
             val first = clip.points.first()
-            path.moveTo(box.left + resolve(first.x, box.width), box.top + resolve(first.y, box.height))
-            for (point in clip.points.drop(1)) {
+            val startX = box.left + resolve(first.x, box.width)
+            val startY = box.top + resolve(first.y, box.height)
+            path.moveTo(startX, startY)
+            for (index in 1 until clip.points.size) {
+                val point = clip.points[index]
                 path.lineTo(box.left + resolve(point.x, box.width), box.top + resolve(point.y, box.height))
             }
+            // Android 的 PathHitTester 会漏掉仅靠 close() 形成的最后一条边。
+            path.lineTo(startX, startY)
             path.close()
             path.fillType = if (clip.evenOdd) PathFillType.EvenOdd else PathFillType.NonZero
         }
     }
     return path
+}
+
+/** 与点击共用同一组圆角半径，百分比按裁剪参照盒换算。 */
+internal fun CssClipPath.insetRoundRect(box: Rect, rect: Rect, starts: Boolean = true, ends: Boolean = true): RoundRect {
+    fun radiusAt(values: List<CssLength>, index: Int): CssLength = when (values.size) {
+        1 -> values[0]
+        2 -> values[index % 2]
+        3 -> values[if (index == 3) 1 else index]
+        else -> values[index]
+    }
+    fun corner(index: Int): CornerRadius {
+        if (if (index < 2) !starts else !ends) return CornerRadius.Zero
+        val rx = radiusAt(insetRadiiX, index).resolve(box.width)
+        val ry = radiusAt(insetRadiiY.ifEmpty { insetRadiiX }, index).resolve(box.height)
+        return CornerRadius(rx, ry)
+    }
+    return RoundRect(rect, corner(0), corner(1), corner(2), corner(3))
 }

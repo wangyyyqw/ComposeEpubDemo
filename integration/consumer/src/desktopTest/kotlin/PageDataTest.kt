@@ -63,6 +63,41 @@ class PageDataTest {
     }
 
     @Test
+    fun 变换后的链接高亮和点击在分页与滚动中共用可见坐标() = withFixture(
+        firstBody = """<div style="transform:translateX(120px);width:80px;clip-path:inset(0)">
+            <p style="margin:0"><a href="b.xhtml#end">山海</a></p></div>""",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val page = book.layout(320, 360)
+                    val first = page.boundsForRange(0, 1).single()
+                    val next = page.boundsForRange(1, 2).single()
+                    assertTrue(first.left >= 120f && next.right <= 200f)
+                    val start = assertNotNull(page.cfiAt(first.center))
+                    val range = assertNotNull(book.sourceRange(start, assertNotNull(page.cfiAt(next.center))))
+                    assertEquals(listOf(first), page.boundsForRange(range))
+                    val raw = first.center - Offset(120f, 0f)
+                    assertNull(page.hitTest(raw))
+                    assertEquals(EpubLinkResult.Unhandled, page.openLinkAt(raw))
+                    val paint = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val pixels = raster { paint.draw(this, Offset.Zero, listOf(first), Color.Green) }.toPixelMap()
+                    assertEquals(Color.Green, pixels[first.center.x.toInt(), first.center.y.toInt()])
+                    assertEquals(Color.White, pixels[raw.x.toInt(), raw.y.toInt()])
+                    book.scrolling.enabled = true
+                    val slice = book.scrolling.slices.first { it.chapterIndex == 0 }
+                    val point = slice.boundsForRange(range).single().center
+                    assertEquals(first.center.x, point.x)
+                    assertEquals(start, slice.cfiAt(point))
+                    assertNull(slice.hitTest(point - Offset(120f, 0f)))
+                    assertEquals(EpubLinkResult.Navigated, slice.openLinkAt(point))
+                    assertEquals(1, book.chapterIndex)
+                }
+            }
+        }
+    }
+
+    @Test
     fun 多看音频占位图与视频海报保留原节点命中并使用各自的样式() = withFixture(
         cover = ByteArrayOutputStream().use { bytes ->
             ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)

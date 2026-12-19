@@ -57,6 +57,25 @@ class GalleryTest {
     }
 
     @Test
+    fun 父级变换后图集当前帧只在绘制位置响应链接() = withFixture(
+        firstBody = """<div style="width:180px;transform:translateX(100px)">$body</div>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val view = book.layout(320, 360).withGalleryFrame(0, 1)
+                val start = view.sourceText.indexOf("第二帧")
+                val rect = view.boundsForRange(start, start + 1).single()
+                assertTrue(rect.left >= 100f)
+                assertEquals(Color.Blue, pixels(view.data)[220, rect.center.y.toInt()])
+                assertEquals(rect, view.hitTest(rect.center)?.rect)
+                assertEquals(EpubLinkResult.Unhandled, view.openLinkAt(rect.center - Offset(100f, 0f)))
+                assertEquals(EpubLinkResult.Navigated, view.openLinkAt(rect.center))
+                assertEquals(1, book.chapterIndex)
+            }
+        }
+    }
+
+    @Test
     fun 滚动切片切帧后仍受原导航版本约束() = withFixture(firstBody = body) { file, cache ->
         runBlocking {
             desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->

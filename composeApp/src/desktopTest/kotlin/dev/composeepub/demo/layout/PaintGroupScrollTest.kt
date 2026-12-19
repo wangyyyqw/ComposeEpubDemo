@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -33,7 +34,7 @@ import okio.ByteString.Companion.toByteString
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
-/** 与冻结正式链使用相同字号、尺寸、合成字体和内存位图；不改原有测试合同。 */
+/** 与冻结正式链使用相同字号、尺寸、合成字体和内存位图。 */
 class PaintGroupScrollTest {
     private val atom = "<span class='atom'>甲A<img src='shared.png'/>甲</span>"
     private val clipped = "<span class='atom' style='width:25px;height:12px'>甲甲甲<img src='shared.png'/>甲</span>"
@@ -210,7 +211,7 @@ class PaintGroupScrollTest {
             for (content in listOf("甲A甲", clipped)) {
                 render("<div style='opacity:.5;$effect'><p>$content</p></div>") {
                     val actual = this
-                    render("<div style='opacity:.5'><p>$content</p></div>") { sameScroll(this, actual) }
+                    render("<div style='opacity:.5'><p>$content</p></div>") { sameScroll(this, actual, effect) }
                     val page = pages.single()
                     assertTrue(page.paintGroups.any { it.transforms.isNotEmpty() || it.filters.isNotEmpty() ||
                         it.backdropFilters.isNotEmpty() || it.clipPath != null })
@@ -230,7 +231,7 @@ class PaintGroupScrollTest {
                 "style='width:55px;height:12px;vertical-align:top'>甲$clipped" + "甲</span></p></div>"
             render(body.format(effect)) {
                 val actual = this
-                render(body.format("")) { sameScroll(this, actual) }
+                render(body.format("")) { sameScroll(this, actual, effect) }
                 val page = pages.single()
                 assertEquals(2, page.paintGroups.count { it.contentClip != null })
                 assertTrue(page.tableLines.last().rect.bottom > page.flowExtent + .5f)
@@ -247,7 +248,7 @@ class PaintGroupScrollTest {
         for (effect in listOf("transform:translateY(2px)", "filter:grayscale(.5)", "clip-path:inset(1px)")) {
             render("<p style='opacity:.5;$effect'>$text</p>", height = 55) {
                 val actual = this
-                render("<p style='opacity:.5'>$text</p>", height = 55) { sameScroll(this, actual) }
+                render("<p style='opacity:.5'>$text</p>", height = 55) { sameScroll(this, actual, effect) }
                 assertTrue(pages.size > 1)
                 for ((index, segment) in scroll.segments.withIndex()) {
                     val page = pages[index]
@@ -283,7 +284,7 @@ class PaintGroupScrollTest {
         val scroll = ScrollChapterLayout.fromPages(chapter.spineIndex, pages)
     }
 
-    private fun sameScroll(full: Fixture, actual: Fixture) {
+    private fun sameScroll(full: Fixture, actual: Fixture, effect: String = "") {
         assertEquals(full.pages.size, actual.pages.size)
         assertEquals(full.scroll.extent, actual.scroll.extent, .5f)
         assertEquals(full.pages.map { it.sourceText }, actual.pages.map { it.sourceText })
@@ -295,10 +296,7 @@ class PaintGroupScrollTest {
             assertEquals(a.extent, b.extent, .5f)
             assertEquals(full.scroll.offsetOfPage(a.pageIndex), actual.scroll.offsetOfPage(b.pageIndex), .5f)
             assertEquals(geometry(a.content), geometry(b.content))
-            val bounds = a.content.boundsForRange(a.content.firstOffset, a.content.endOffset)
-            assertEquals(bounds, b.content.boundsForRange(b.content.firstOffset, b.content.endOffset))
-            for (rect in bounds) assertEquals(a.content.hitTest(rect.center, cfi), b.content.hitTest(rect.center, otherCfi))
-            for (box in a.content.inlineBoxes) assertEquals(a.content.hitTest(box.rect.center, cfi), b.content.hitTest(box.rect.center, otherCfi))
+            assertScrollPositions(a.content, b.content, cfi, otherCfi, effect)
             for (line in a.content.lines + a.content.tableLines) for (run in line.sourceRuns) for (at in run.domStart..run.domEnd) {
                 val point = assertNotNull(cfi.pointAt(run.domPath, at))
                 assertEquals(cfi.resolve(point), otherCfi.resolve(point))
@@ -356,5 +354,29 @@ class PaintGroupScrollTest {
             surface.makeImageSnapshot().use { image -> checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes } }
         }
         return checkNotNull(ImageIO.read(png.inputStream()))
+    }
+}
+
+internal fun assertScrollPositions(
+    plain: ReaderPage, styled: ReaderPage, cfi: ChapterCfiIndex, otherCfi: ChapterCfiIndex, effect: String,
+) {
+    // 流高和锚点保持原值，点击与选区按样式平移后再裁到可见切片。
+    val delta = when (effect) {
+        "transform:translateY(170px)" -> Offset(0f, 170f)
+        "transform:translateY(2px)" -> Offset(0f, 2f)
+        else -> Offset.Zero
+    }
+    val viewport = Rect(0f, 0f, styled.viewportWidth.toFloat(), styled.viewportHeight.toFloat())
+    val clip = if (effect == "clip-path:inset(1px)") {
+        styled.paintGroups.single { it.clipPath != null }.borderBox.deflate(1f).intersect(viewport)
+    } else viewport
+    fun visible(rect: Rect) = rect.translate(delta).intersect(clip)
+    val bounds = plain.boundsForRange(plain.firstOffset, plain.endOffset)
+    val expected = bounds.map(::visible).filterNot { it.isEmpty }
+    assertEquals(expected, styled.boundsForRange(styled.firstOffset, styled.endOffset), effect)
+    for (rect in bounds + plain.inlineBoxes.map { it.rect }) {
+        val center = rect.center + delta
+        val hit = plain.hitTest(rect.center, cfi)?.takeIf { clip.contains(center) }
+        assertEquals(hit?.copy(rect = visible(hit.rect)), styled.hitTest(center, otherCfi), effect)
     }
 }

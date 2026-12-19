@@ -132,7 +132,7 @@ class InlineBlockOpacityScrollTest {
             "opacity:.8;filter:blur(3px)", "opacity:.8;clip-path:inset(1px)")) {
             render("<p style='$effect'>甲A甲</p>") {
                 val actual = this
-                render("<p>甲A甲</p>") { assertSameScroll(this, actual) }
+                render("<p>甲A甲</p>") { assertSameScroll(this, actual, effect.substringAfter(';')) }
                 assertTrue(pages.single().paintGroups.isNotEmpty())
                 assertEquals(16f, pages.single().lines.single().rect.bottom, .5f)
                 assertEquals(pages.single().lines.single().rect.bottom, scroll.extent, .5f)
@@ -158,7 +158,7 @@ class InlineBlockOpacityScrollTest {
         val scroll = ScrollChapterLayout.fromPages(chapter.spineIndex, pages)
     }
 
-    private fun assertSameScroll(full: Fixture, other: Fixture) {
+    private fun assertSameScroll(full: Fixture, other: Fixture, effect: String = "") {
         assertEquals(full.scroll.segments.size, other.scroll.segments.size)
         assertEquals(full.scroll.extent, other.scroll.extent, .5f)
         assertEquals(full.pages.map { it.sourceText }, other.pages.map { it.sourceText })
@@ -179,9 +179,7 @@ class InlineBlockOpacityScrollTest {
                     assertEquals(indexA.positionForCfi(cfi), indexB.positionForCfi(cfi))
                 }
             }
-            assertEquals(a.boundsForRange(a.firstOffset, a.endOffset), b.boundsForRange(b.firstOffset, b.endOffset))
-            for (rect in a.boundsForRange(a.firstOffset, a.endOffset)) assertEquals(a.hitTest(rect.center, cfiA), b.hitTest(rect.center, cfiB))
-            for (box in a.inlineBoxes) assertEquals(a.hitTest(box.rect.center, cfiA), b.hitTest(box.rect.center, cfiB))
+            assertScrollPositions(a, b, cfiA, cfiB, effect)
         }
     }
 
