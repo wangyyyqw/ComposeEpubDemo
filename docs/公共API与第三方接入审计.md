@@ -1,0 +1,126 @@
+# Compose EPUB 公共 API 与第三方接入审计
+
+**当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
+
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。本轮宿主绘制扩展单独列出。文中统计、行号和缺口均以基线为准。本文记录源码、签名和本地包检查，不代表跨平台运行验收已通过。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+
+## 第三方应依赖什么
+
+| 需求 | 宿主在 KMP 的 `commonMain` 引入 | 接入边界 |
+| --- | --- | --- |
+| 管理自己的画布、交互与翻页 | `dev.composeepub:epub-engine` | 宿主控制测量时机和绘制目标。引擎公开 Compose UI 类型，含 `DrawScope`、`TextLayoutResult` 和 `ImageBitmap`。桌面运行时需要匹配架构的 Skia。 |
+| 嵌入带手势的阅读区域 | `dev.composeepub:epub-compose` | 传递引入同版本引擎。宿主启用 Compose 编译插件，提供书籍文件、错误界面、菜单和持久化。 |
+| 仅读取元数据或检查归档 | `dev.composeepub:epub-engine` | 无需创建阅读会话。该坐标仍会引入 Compose 依赖，目前没有独立的无 UI 解析包。 |
+
+两个库均可脱离 `composeApp` 使用，无需示例书库或示例应用字体。[引擎构建脚本](../epub-engine/build.gradle.kts#L15)列出 Android API 24+、桌面 JVM 17、`iosArm64` 和 `iosSimulatorArm64`。iOS 在 KMP 代码中调用，原生 Swift 直连、Intel 模拟器、JS 和 Wasm 不在此分发范围。[组件构建脚本](../epub-compose/build.gradle.kts#L25)声明引擎为 API 依赖。
+
+审计用构建组合为 Kotlin 2.2.21、Compose Multiplatform 1.9.3、Android Gradle 插件 8.11.1、Android compileSdk 36。引擎向下游暴露 Compose runtime/UI、协程 1.10.2、Okio 3.15.0、Ksoup 0.2.5。其他版本组合需在宿主中验证。
+
+## 推荐入口和行为契约
+
+下表的引擎文件位于 [dev.composeepub.engine](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine)，组件文件位于 [dev.composeepub.compose](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose)。实际签名以两个模块的 [引擎 ABI](../epub-engine/api)和[组件 ABI](../epub-compose/api)为准。
+
+| 功能 | 公开入口和源码位置 | 宿主要处理的边界 |
+| --- | --- | --- |
+| 创建引擎 | `androidEpubEngine(context)`、`desktopEpubEngine(imageCache)`、`iosEpubEngine(imageCache)`，各平台源集的工厂文件 | 提供可读的本地 Okio `Path` 和独立缓存目录。文件授权、URI 复制和沙盒生命周期由宿主管理。 |
+| 书架、目录、诊断 | `readEpubMetadata`、`EpubMetadata.contents`、`inspectEpub`，EpubMetadata.kt:14–49、EpubContents.kt:9–28、EpubInspection.kt:13–51 | 封面按需返回原始字节，空值不能区分未请求和读取失败。默认检查包结构，深度检查逐章读取，避免在开书前无条件调用。目录分组可能没有目标。 |
+| 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–52、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
+| 位置和修订 | `readWithLocation`、`EpubResumeRequest`、`relocateEpubPositions`，EpubLocation.kt:7–48、EpubRevision.kt:11–51 | CFI 按书持久化。宿主更新内容版本，同版本页码提示才可用于恢复。修订迁移需要原书和新版，`Pending` 保留旧记录，`Approximate` 仅适用于进度。 |
+| 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:54–73、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
+| 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:24–142、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。背景仅暴露部分属性，完整复杂样式优先用引擎绘制。 |
+| 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:95–137、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。 |
+| 导航和翻页 | `goToContents`、`goToChapter`、`goToCfi`、`turnPage`，EpubReading.kt:76–93 | 顺序调用。目录纯分组返回空值，书首或书尾返回 `false`。严格跳转失败时保留已提交位置，导航被替换时处理取消，成功后重取 `currentPage`。 |
+| 搜索 | `search.scan`、`goTo`、`highlightRects`、`clearHighlight`，EpubTextSearch.kt:19–48 | 宿主取消上次扫描。进度回调含累计结果，不宜保存每次快照。过期、隐藏或其他会话的结果可能无法跳转。 |
+| 滚动 | `scrolling.enabled`、`updates`、`prepareChapter`、`pendingRestore`、`acknowledge`、`stagePosition`、`flush`，EpubScrolling.kt:12–94 | 首次滚动恢复在排版前启用。使用章、页二元下标。切片坐标相对切片，程序化回位用实际首个可见项确认，用户停止滚动时提交位置。 |
+| 链接与脚注 | `openLinkAt`、`footnote`、`dismissFootnote`，EpubLinks.kt:27–103 | 外链和普通点击可返回 `Unhandled`，引擎不自动打开外部应用。脚注图片异步更新，宿主只使用当前弹窗。 |
+| 字体与图片 | `withFonts`、`withImages`、`EpubImageDecoder`、`EpubImageDecodePlan`，EpubEngine.kt:36–65、EpubFont.kt:12–33、EpubImages.kt:10–96 | 配置返回新引擎。字体、图片回调允许后台并发读取。像素预算依赖解码计划，不能据此保证整个进程的内存上限。 |
+| 分页缓存 | `withPaginationCache`、`EpubPaginationCacheOptions`，EpubEngine.kt:39–43、EpubPaginationCacheOptions.kt:5–17 | 使用单独目录和稳定的非空 `contentRevision`，内容修改就换版本。默认配置对象预算为 64 MiB，零预算关闭读写。缓存不替代进度保存。 |
+| 现成组件 | `EpubReader(engine, request)`、`rememberEpubReaderState`、`rememberEpubReaderStateWithLocation`、`EpubReader(state)`，组件 EpubReading.kt:14、EpubReaderState.kt:19–78 | 加载期间状态为空，失败通过结果或回调交付。复用引擎实例。换引擎、文件或内容版本会重开，更新保存位置本身不重开。 |
+| 组件翻页 | `rememberEpubPageTurn(state)`、`EpubReader(controller)`，EpubPageTurnController.kt:13–69 | 一个控制器绑定一个组件。按钮返回是否接收输入。拖动增量除以页宽，向左为负。连续滚动、禁用和离开组合时不接受翻页输入。 |
+
+### 自建画布与翻页
+
+1. 在 `read` 或 `readWithLocation` 作用域中取得排版页。宿主决定何时绘制，目标可以是界面画布或位图上的 `CanvasDrawScope`。`page.draw(scope)` 和 `slice.draw(scope)` 走正文坐标，宿主自行处理变换。
+2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:62–95](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L62)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
+3. 基线的 `draw(scope, inset, highlights)` 使用固定琥珀色，透明度 35%。基线的 `turnPage` 在目标就绪后直接提交，见 [PaperPage.kt:39](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L39) 和 [ReaderSession.kt:971–997](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L971)。
+4. 本轮新增 `draw(scope, inset, highlights, highlightColor)` 和挂起函数 `turnPageWithPreview(forward) { target -> … }`。宿主在回调期间持有目标页的 `EpubPageData`，控制两页的位移、裁剪和透明度。返回真值提交一次，返回假值回弹，无目标时不执行回调。预览中断、导航或重排后不提交旧页。上述扩展不属于旧版 `0.1.0`。详见[画布与翻页示例](API使用指南.md#宿主自行绘制翻页过程)。
+
+## 兼容风险
+
+### 公开签名超出了推荐入口
+
+下表按 `e3f4ec5` 的六份 ABI 文件统计。JVM 按公开类头统计，包含文件门面和嵌套类。KLIB 按顶层类、接口、对象统计，两个 iOS 目标共用一份基线。计数仅用于定位历史包暴露范围，不作跨平台功能数量比较。
+
+| 库 | Android 主包 / 历史包 | 桌面主包 / 历史包 | iOS 主包 / 历史包 |
+| --- | ---: | ---: | ---: |
+| `epub-engine` | 70 / 218 | 70 / 218 | 62 / 170 |
+| `epub-compose` | 8 / 23 | 8 / 22 | 3 / 13 |
+
+- `dev.composeepub.demo.*` 在库内有真实公开声明。引擎主包中有 14 个 `typealias`，分布在 EpubEngine.kt、EpubLinks.kt、EpubMetadata.kt、EpubPage.kt。移动原类型会改变二进制名称。已有调用方应保留旧入口并逐步迁移，新增接口优先返回主包实际类型。
+- `EpubEngine` 构造器、`withBook`、`EpubLinks.openAt`、`EpubMetadata.tocSource`、`drawEpubPage` 等签名仍引用旧类型。新代码优先选择平台工厂、`read`、`page.openLinkAt`、`metadata.contents`、`page.draw`。旧组件入口 `rememberEpubSession` 和接受 `EpubSession` 的重载优先迁移到 `EpubReaderState`。
+- [旧组件重载](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt#L41)使用 Foundation 的 `WindowInsets`，而构建把 Foundation 声明为 `implementation`。旧重载使用方需确认编译类路径，示例显式引入 Foundation，不能用该示例证明仅依赖组件即可调用这个重载。
+
+### 从旧包升级
+
+实查本地 `compose-epub-0.1.0.zip`，SHA-256 为 `662c8d48edc6fcb9bbe87d99dc3cff7bdc471681262d9b6b9a4e68db0dd340e3`，与同名校验文件一致。包内有 10 份 POM、10 份模块元数据、2 份 AAR、4 份 KLIB，以及桌面、公共产物、源码、许可和两套示例。该结果仅对应这个归档。
+
+| 旧包与基线差异 | 影响与迁移 |
+| --- | --- |
+| 旧包有 `EpubPageTurnMode` 和带模式参数的控制器入口。旧 `startDrag`、`dragBy` 可传触点参数。 | 移除模式与仿真触点参数，使用 `rememberEpubPageTurn(state)`、`startDrag()`、`dragBy(delta)`。连续滚动由 `EpubReaderOptions(continuousScroll = true)` 启用。含旧方法引用的宿主及中间库需重新编译。 |
+| 历史包中的 `ReaderLine` 构造和 `copy` 签名改变，`PageTurnContinuationGeometry`、`PageTurnContinuationPart` 等类型移除。 | 使用 `EpubLine` 读取行数据，翻页几何由宿主管理。不要跨版本序列化布局对象。 |
+| 旧包的源码归档缺少 EpubInspection.kt、EpubRevision.kt、EpubPaginationCacheOptions.kt，亦无 `layoutPaper` 新入口。 | 旧包使用同包文档。新宿主按实际解析到的版本调用，切勿直接复制开发分支的新示例到旧包工程。 |
+| 历史审计称整书上限为 512 MiB。 | [EpubArchive.kt:14–32](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubArchive.kt#L14)按文件打开 ZIP，512 MiB 仅保留给旧整包内存构造。元数据、章节、普通资源解压限制分别为 2、16、32 MiB。 |
+
+可用 `git diff c779355..e3f4ec5 -- epub-engine/api epub-compose/api` 复核。与仓内最新基线一致只能说明没有未审核的签名变化。源码类型别名、命名参数、默认行为、取消时序和旧二进制的链接仍需要独立验证。
+
+## 发布前必须解决的问题
+
+| 范围 | 证据与缺口 | 通过条件 |
+| --- | --- | --- |
+| 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L12)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
+| 所有渠道，接口 | 历史签名仍外露，新版与首版的 ABI 不兼容。 | 明示受维护入口和旧入口迁移期，审查六份签名差异。验证新增重载不改变旧调用，并单独列出需要重编译的接口。 |
+| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。基线有 42 个桌面测试和 8 个组件附加测试，未直接覆盖 `inspectEpub`、`relocateEpubPositions`、`withPaginationCache`、`layoutPaper`。两个示例的 Android 和 iOS 平台代码仅创建引擎。 | 从同一候选包完成下方验证，补齐新增 API 与移动端运行证据。区分编译、链接、实际运行三类结果。 |
+| 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
+| 仅限 Maven Central | [发布任务](../build.gradle.kts#L28)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
+
+## 候选包验收
+
+1. 记录候选提交、版本和构建环境。先解决版本冲突，再执行 `./gradlew --offline checkPublicApi` 和 `./gradlew --offline packageEpubSdk`。对比上次正式版与本次签名，不以自动重写基线代替审查。验证 SHA-256 后解到新目录。
+2. 将环境变量 `EPUB_SDK_DIR` 指向含 `repository/` 的解压根目录，运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
+
+   ```sh
+   ./gradlew --offline -p integration/consumer -PepubSdk="$EPUB_SDK_DIR" desktopTest --rerun
+   ./gradlew --offline -p integration/consumer -PepubSdk="$EPUB_SDK_DIR" -PwithReader desktopTest --rerun
+   ```
+
+3. 以 [PageDataTest.kt](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L115) 的位图像素、CFI 和矩形断言为基础，覆盖非单位密度、出血边距、自定义高亮、两次不同时间绘制、同章与跨章预览、取消和确认。验证翻页前不提交进度，确认后只提交一次，书首书尾无目标。覆盖预览期间重排、导航或关书，确保旧异步结果不会覆盖新页。
+4. 从解压包的 `examples/engine` 和 `examples/compose-reader` 分别运行 `./gradlew --offline compileKotlinDesktop compileReleaseKotlinAndroid compileKotlinIosArm64 compileKotlinIosSimulatorArm64`。在 Android 和 iOS 的独立宿主中再完成链接、启动、开书、绘制、跨章、旋转重排、恢复位置与关闭资源。记录平台、设备、样书和失败结果。
+5. 验证损坏章节隔离、版本迁移、缓存失效、禁止联网、超限资源和取消路径。保留本轮测试报告与实际候选包摘要，选择发布渠道后再按对应条件放行。
+
+## 本轮隔离验收结果
+
+建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
+
+- 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `0e5c9483f853a9079dac40506770e44be100f8ce5bd1aae87b5ca956c9bc5f6c`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
+- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L69)和 [turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L89)，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
+- 独立桌面工程从解压仓库解析依赖，仅引擎 45 项通过，启用阅读组件 53 项通过，后者包含前者。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
+- 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。移动端链接及运行仍待验证。
+
+### 样式与耗时的验证范围
+
+用 Chrome 159 对照根字号、混合百分比计算、背景、变换、裁剪、透明度、六种方向的逻辑定位和颜色语法。回归用例见 [CssCalculationTest](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssCalculationTest.kt) 和 [CssColorTest](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt)。这些用例只验证选定属性和参照盒，不能证明整本书在不同字体和平台上逐像素相同。[多看扩展](多看扩展兼容性.md)单独列出降级行为。
+
+桌面 JVM 在颜色解析补丁前对比 `e3f4ec5` 和 `1143a27`，两章、600 个中文段落、32 个根变量、360 × 480，每进程预热 6 次后取 15 次中位数。每轮均为 72 页，计时从开书到首次排版或顺序翻完，不含绘制。单位为毫秒。
+
+| 轮次 | 基线首屏 | 新版首屏 | 基线全书 | 新版全书 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 24.24 | 22.05 | 599.76 | 594.07 |
+| 2 | 24.26 | 22.07 | 600.21 | 600.31 |
+| 3 | 26.14 | 128.83 | 604.35 | 6730.39 |
+| 独立复测 | 24.22 | 21.84 | 598.74 | 597.11 |
+
+第三轮异常未在独立复测中重现，原因未定。现有证据不足以承诺全书翻页提速，发布前应在目标设备记录长尾耗时和内存峰值。
+
+单独对比 `e3f4ec5` 和 `e57dc28` 的样式预处理。每章 1,000 个段落，校验每段颜色。每进程预热 20 次、测量 31 次，取三轮进程中位数的中位数。32 个根变量、正文引用一个变量时，耗时从 5.52 降至 3.20 毫秒，单次调用线程分配量从 22,074,672 降至 9,589,968 字节，取消检查回调从 1,305,534 降至 681,556 次。无变量时耗时从 3.50 降至 3.14 毫秒。线程分配量不代表常驻内存。
+
+最终源码使用 `-PportableDesktopTests=true :composeApp:desktopTest` 运行，2,389 项通过，4 项缺少指定样书跳过，涉及表格切片和脚注行高。此前一次运行中，[脚注弹窗测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteImageBudgetTest.kt#L216)观察到两个准备阶段的图片持有者，预期为一个。最终运行未复现，未修改断言，仍须排查资源归还时序。

@@ -44,7 +44,7 @@ fun ReaderScreen(
 }
 ```
 
-支持 Android API 24+、桌面 JVM 17、iOS KMP 真机和模拟器 arm64。尚未发布到公共 Maven 仓库。详见[快速接入](docs/快速接入.md)、[API 使用指南](docs/API使用指南.md)、[兼容性审计](docs/引擎能力与公共API审计.md)和[授权范围](THIRD_PARTY_NOTICES.md)。
+支持 Android API 24+、桌面 JVM 17、iOS KMP 真机和模拟器 arm64。尚未发布到公共 Maven 仓库。详见[快速接入](docs/快速接入.md)、[API 使用指南](docs/API使用指南.md)、[公开 API 与发布审计](docs/公共API与第三方接入审计.md)、[多看扩展兼容性](docs/多看扩展兼容性.md)和[授权范围](THIRD_PARTY_NOTICES.md)。
 
 ## 从源码打包
 
