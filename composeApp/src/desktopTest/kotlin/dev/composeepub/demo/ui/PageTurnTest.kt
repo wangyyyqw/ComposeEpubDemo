@@ -47,6 +47,137 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun `跨章未就绪时保留纸边且松手后接续动画只提交一次`() = withColdTurn { reader, turn, positions, gate, clock ->
+        val initial = positions.toList()
+        turn.startDrag()
+        turn.dragBy(-.6f)
+        assertEquals(-.08f, turn.offset)
+        turn.endDrag(true)
+        yield()
+        assertTrue(turn.waiting)
+        assertEquals(-.08f, turn.offset)
+        assertEquals(initial, positions)
+        gate.countDown()
+        await { clock.frameCount > 2 }
+        assertTrue(turn.offset in -.5f..<-.08f, "应从已露出的纸边继续翻页，位移 ${turn.offset}")
+        assertEquals(0, reader.currentChapterIndex)
+        clock.resume()
+        await { reader.currentChapterIndex == 1 && turn.offset == 0f }
+        assertEquals(initial + reader.currentCfi, positions)
+        assertFalse(turn.waiting)
+    }
+
+    @Test
+    fun `跨章拖动中就绪时追上最新触点且反向拖回可撤销`() = withColdTurn { reader, turn, positions, gate, clock ->
+        val initial = positions.toList()
+        turn.startDrag()
+        turn.dragBy(-.6f)
+        gate.countDown()
+        await { clock.frameCount > 2 }
+        assertTrue(turn.offset in -.59f..<-.08f)
+        turn.dragBy(.2f)
+        clock.resume()
+        await { kotlin.math.abs(turn.offset + .4f) < .001f }
+        turn.dragBy(.35f)
+        turn.endDrag(true)
+        await { turn.offset == 0f }
+        assertEquals(initial, positions)
+        assertEquals(0, reader.currentChapterIndex)
+    }
+
+    @Test
+    fun `冷跨章短拖立即回弹且晚到页面不提交`() = withColdTurn { reader, turn, positions, gate, clock ->
+        val initial = positions.toList()
+        turn.startDrag()
+        turn.dragBy(-.12f)
+        turn.endDrag(true)
+        assertFalse(turn.waiting)
+        clock.resume()
+        await { turn.offset == 0f }
+        assertNull(reader.pageAt(PageTarget(1, 0)))
+        gate.countDown()
+        await { reader.pageAt(PageTarget(1, 0)) != null }
+        assertEquals(initial, positions)
+        assertEquals(0, reader.currentChapterIndex)
+    }
+
+    @Test
+    fun `零预算取消和重置均归还显式目标且回翻只提交真实末页`() {
+        val positions = mutableListOf<String>()
+        val first = "<p>甲</p><p style='break-before:page'>乙</p>"
+        withTurn(listOf(first, "<p>丙</p>"), positions, budget = ChapterCacheBudget(0)) { reader, turn, clock ->
+            clock.resume()
+            assertTrue(reader.turnPage(true))
+            await { 1 in reader.cacheUsage.skippedChapters }
+            turn.startDrag()
+            turn.dragBy(-.12f)
+            turn.endDrag(false)
+            await { turn.offset == 0f && 1 in reader.cacheUsage.skippedChapters }
+            assertEquals(setOf(0), reader.cacheUsage.retainedChapters)
+            assertTrue(turn.navigate(1))
+            await { reader.currentChapterIndex == 1 }
+            val saved = positions.toList()
+            turn.startDrag()
+            turn.dragBy(.6f)
+            assertEquals(.08f, turn.offset)
+            await { reader.pageAt(PageTarget(0, null)) != null }
+            turn.reset()
+            assertEquals(setOf(1), reader.cacheUsage.retainedChapters)
+            assertEquals(saved, positions)
+            turn.startDrag()
+            turn.dragBy(.6f)
+            turn.endDrag(true)
+            assertEquals(.08f, turn.offset)
+            await { reader.currentChapterIndex == 0 }
+            assertEquals(2, reader.currentChapterPageNumber)
+            assertEquals(saved.size + 1, positions.size)
+        }
+    }
+
+    @Test
+    fun `目标未交付时真实纸面露出窄边且回弹后恢复正文`() {
+        val bodies = listOf("red", "blue").map { "<div style='background:$it;height:280px'>文字</div>" }
+        withTurnPaper(bodies, ChapterCacheBudget(0)) { reader, turn, surface, draw ->
+            fun sample(x: Int): Int = Bitmap().use { pixels ->
+                check(pixels.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                pixels.getColor(x, 200)
+            }
+            draw()
+            val red = 0xffff0000.toInt()
+            assertEquals(red, sample(325))
+            turn.startDrag()
+            turn.dragBy(-.6f)
+            repeat(2) { draw() }
+            assertTrue(turn.waiting)
+            assertEquals(red, sample(300))
+            assertTrue(sample(325) != red)
+            turn.endDrag(false)
+            await { turn.offset == 0f }
+            repeat(2) { draw() }
+            assertEquals(red, sample(325))
+            assertEquals(0, reader.currentChapterIndex)
+        }
+    }
+
+    @Test
+    fun `当前两张纸面的估算超过章节预算时仍可预排且图层独立额度受限`() {
+        val body = (1..7).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
+        withTurnPaper(listOf(body, body, body), ChapterCacheBudget(850_000)) { reader, _, _, draw ->
+            // 章末最后一帧来不及重绘时，上一帧的两张图层仍属于同一翻页窗口。
+            repeat(5) { assertTrue(reader.turnPage(true)); draw(); yield() }
+            repeat(2) { assertTrue(reader.turnPage(true)) }
+            val usage = reader.memoryUsage
+            assertTrue(usage.presentedLayerBytes > 850_000, "$usage")
+            assertEquals(1_275_000L, usage.budgetBytes)
+            draw()
+            await { reader.pageAt(PageTarget(2, 0)) != null }
+            assertNotNull(reader.pageAt(PageTarget(0, null)))
+            assertFalse(reader.memoryUsage.overBudget)
+        }
+    }
+
+    @Test
     fun `翻过多页后跨章不让旧纸面挤掉下一章和回翻末页`() {
         val body = (1..7).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
         // 预算能容纳两张正文纸面和三章文字，第三张纸面会挤掉邻章。
@@ -448,7 +579,11 @@ class PageTurnTest {
                     Snapshot.sendApplyNotifications()
                     scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
                 }
-                await { draw(); reader.currentPage?.viewportWidth == 340 && reader.pageAt(PageTarget(1, null)) != null }
+                await {
+                    draw()
+                    reader.currentPage?.viewportWidth == 340 &&
+                        (reader.pageAt(PageTarget(1, null)) != null || budget.maxBytes == 0L && 1 in reader.cacheUsage.skippedChapters)
+                }
                 clock.resume()
                 test(reader, turn, surface, ::draw)
             }
@@ -498,6 +633,24 @@ class PageTurnTest {
                     directory?.let(::removeDisplayBoxCache)
                 }
             }
+        }
+    }
+
+    private fun withColdTurn(
+        test: suspend (ReaderSession, PageTurn, MutableList<String>, CountDownLatch, HoldingFrameClock) -> Unit,
+    ) {
+        val started = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        val positions = mutableListOf<String>()
+        withTurn(listOf("<p>甲</p>", "<p>乙</p><img src='block.png'/>"), positions, decode = {
+            started.complete(Unit)
+            check(gate.await(5, TimeUnit.SECONDS))
+            null
+        }) { reader, turn, clock ->
+            try {
+                withTimeout(5_000) { started.await() }
+                test(reader, turn, positions, gate, clock)
+            } finally { gate.countDown() }
         }
     }
 

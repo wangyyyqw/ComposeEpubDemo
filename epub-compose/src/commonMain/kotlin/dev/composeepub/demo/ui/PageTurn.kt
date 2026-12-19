@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 private const val EdgeResistance = 0.16f
+private const val ColdTurnLimit = .08f
 private const val TapMillis = 150
 private const val QueuedMillis = 95
 private const val MinDragMillis = 72
@@ -49,17 +50,20 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
     private var showError by mutableStateOf(false)
     private var motion: Job? = null
     private val queuedDirections = ArrayDeque<Int>()
-    private var dragging = false
+    private var dragging by mutableStateOf(false)
     private var dragOffset = 0f
+    private var prepared: PageTarget? = null
+    private var catchUp = 1f
     internal var layerDirection by mutableIntStateOf(1)
         private set
 
     private val currentNavigation: Boolean get() = reader.isActive && navigationVersion == reader.navigationVersion &&
         reader.navigationState !is ReaderNavigationState.Loading && reader.currentPage != null
     val target: PageTarget? get() = if (currentNavigation) reader.adjacent(directionOf(offset)) else null
-    val error: Boolean get() = currentNavigation && (showError || target?.let(reader::failed) == true)
+    private val requested: PageTarget? get() = if (dragging) target else pending
+    val error: Boolean get() = currentNavigation && (showError || requested?.let(reader::failed) == true)
     val waiting: Boolean get() = currentNavigation && (awaitingForward ||
-        (target ?: pending)?.let { reader.pageAt(it) == null && !reader.failed(it) } == true)
+        requested?.let { reader.pageAt(it) == null && !reader.failed(it) } == true)
 
     fun startDrag() {
         if (!canTurn()) return
@@ -67,19 +71,55 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         dragging = true
         val adjacent = target
         dragOffset = if (adjacent == null) offset / EdgeResistance else offset
-        adjacent?.let(reader::prepareTarget)
+        trackTarget(adjacent)
     }
 
     fun dragBy(delta: Float) {
         if (!currentNavigation) { reset(); return }
         if (!dragging) return
-        val previous = target
         dragOffset = (dragOffset + delta).coerceIn(-1f, 1f)
         val direction = directionOf(dragOffset)
         val adjacent = reader.adjacent(direction)
         if (direction != 0) layerDirection = direction
-        pageOffset = if (adjacent == null) dragOffset * EdgeResistance else dragOffset
-        if (adjacent != null && adjacent != previous) reader.prepareTarget(adjacent)
+        if (adjacent != prepared) trackTarget(adjacent)
+        pageOffset = if (adjacent == null) dragOffset * EdgeResistance else trackedOffset()
+    }
+
+    private fun trackedOffset(): Float {
+        if (catchUp == 1f) return dragOffset
+        val preview = dragOffset.coerceIn(-ColdTurnLimit, ColdTurnLimit)
+        return preview + (dragOffset - preview) * catchUp
+    }
+
+    /** 保留手指的真实位移用于松手判断。目标在拖动中到达时，平滑追上最新触点。 */
+    private fun trackTarget(adjacent: PageTarget?) {
+        motion?.cancel()
+        prepare(adjacent)
+        catchUp = 1f
+        if (adjacent == null || reader.pageAt(adjacent) != null) return
+        catchUp = 0f
+        val version = navigationVersion
+        motion = scope.launch {
+            awaitTarget(adjacent)
+            checkVersion(version)
+            if (reader.failed(adjacent)) return@launch
+            animate(0f, 1f, animationSpec = tween(MinDragMillis, easing = EaseOutCubic)) { fraction, _ ->
+                checkVersion(version)
+                catchUp = fraction
+                pageOffset = trackedOffset()
+            }
+        }
+    }
+
+    private fun prepare(next: PageTarget?) {
+        if (prepared == next) return
+        val previous = prepared
+        prepared = next
+        if (next != null) reader.prepareTarget(next)
+        else if (previous != null && currentNavigation && previous.chapterIndex != reader.currentChapterIndex) {
+            val page = reader.currentChapterPageNumber ?: return
+            reader.prepareTarget(PageTarget(reader.currentChapterIndex, page - 1))
+        }
     }
 
     fun endDrag(commit: Boolean) = releaseDrag(commit, 0f)
@@ -92,7 +132,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         val adjacent = reader.adjacent(direction)
         if (commit && acceptsCoverDrag(dragOffset, velocity) &&
             (adjacent != null || direction > 0 && reader.currentChapterPending)) {
-            if (adjacent == null || reader.pageAt(adjacent) == null) pageOffset = 0f
+            if (adjacent == null) pageOffset = 0f
             moveTo(adjacent, direction, velocity)
         } else {
             restore(velocity)
@@ -112,7 +152,6 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
             if (direction > 0 && reader.currentChapterPending) moveTo(null, direction)
             else if (awaitingForward || pending != null || offset != 0f) restore()
         } else {
-            reader.prepareTarget(adjacent)
             moveTo(adjacent, direction)
         }
         return true
@@ -120,6 +159,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
 
     fun reset() {
         interrupt()
+        prepare(null)
         dragging = false
         pageOffset = 0f
         layerDirection = 1
@@ -146,11 +186,16 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
 
     private fun restore(velocity: Float = 0f) {
         interrupt()
-        if (offset != 0f) motion = scope.launch { slideTo(0f, velocity) }
+        if (prepared?.let(reader::pageAt) == null || offset == 0f) prepare(null)
+        if (offset != 0f) motion = scope.launch {
+            slideTo(0f, velocity)
+            prepare(null)
+        }
     }
 
     private fun moveTo(adjacent: PageTarget?, direction: Int, velocity: Float? = null) {
         interrupt()
+        prepare(adjacent)
         val version = navigationVersion
         layerDirection = direction
         pending = adjacent
@@ -164,7 +209,7 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
                 // 上一页提交后再取邻页，反向和跨章输入都以新的当前位置为准。
                 val next = reader.adjacent(step)
                 if (next == null && !(step > 0 && reader.currentChapterPending)) break
-                next?.let(reader::prepareTarget)
+                prepare(next)
                 layerDirection = step
                 pending = next
                 awaitingForward = next == null
@@ -178,31 +223,35 @@ class PageTurn(private val reader: ReaderSession, private val scope: CoroutineSc
         val target = pending ?: awaitForward(direction, version)
         awaitingForward = false
         pending = target
-        if (target != null && reader.pageAt(target) == null && !reader.failed(target)) {
-            // 保留当前页的可读部分，等候目标页排版完成。
-            snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
-        }
+        if (target != null) awaitTarget(target)
         checkVersion(version)
         if (target == null || reader.failed(target)) {
             pending = null
             showError = target != null
             slideTo(0f, 0f)
+            prepare(null)
             return false
         }
         slideTo(-direction.toFloat(), velocity)
         ensureActive()
         checkVersion(version)
         reader.commit(target)
+        prepared = null
         pageOffset = 0f
         pending = null
         return true
+    }
+
+    private suspend fun awaitTarget(target: PageTarget) {
+        if (reader.pageAt(target) != null || reader.failed(target)) return
+        snapshotFlow { reader.pageAt(target) != null || reader.failed(target) || !currentNavigation }.first { it }
     }
 
     private suspend fun awaitForward(direction: Int, version: Int): PageTarget? {
         // 临时末页只保留一次前进意图，真实邻页发布前不构造目标。
         snapshotFlow { !currentNavigation || reader.adjacent(direction) != null || !reader.currentChapterPending }.first { it }
         checkVersion(version)
-        return reader.adjacent(direction)?.also(reader::prepareTarget)
+        return reader.adjacent(direction)?.also(::prepare)
     }
 
     private suspend fun slideTo(destination: Float, velocity: Float?) {

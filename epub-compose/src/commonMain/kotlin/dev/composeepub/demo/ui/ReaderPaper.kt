@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,7 @@ import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
@@ -116,6 +118,7 @@ internal fun ReaderPaper(
     contentInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     measurer: TextMeasurer? = null,
 ) {
+    DisposableEffect(turn) { onDispose(turn::reset) }
     ReaderDeviceControls(preferences.keepScreenOn, preferences.volumeKeyPaging) { direction ->
         turn.navigate(direction)
     }
@@ -291,6 +294,10 @@ internal class PaperPaintCache(
 ) {
     private val recent = linkedMapOf<ReaderPage, ReaderPagePaint>()
 
+    fun retain(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?) {
+        recent.keys.removeAll { it !== current && it !== previous && it !== next }
+    }
+
     fun paint(page: ReaderPage): ReaderPagePaint {
         val prepared = recent.remove(page) ?: prepareReaderPagePaint(page, palette, safeBounds)
         return store(page, prepared)
@@ -385,16 +392,19 @@ private fun ReaderPageCanvas(
     reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
 ) {
     val current = reader.currentPage ?: return
-    val next = reader.adjacent(1)?.let(reader::pageAt)
-    val previous = reader.adjacent(-1)?.let(reader::pageAt)
+    val nextTarget = reader.adjacent(1)
+    val previousTarget = reader.adjacent(-1)
+    val next = nextTarget?.let(reader::pageAt)
+    val previous = previousTarget?.let(reader::pageAt)
     val layerSide = when {
         next == null -> -1
         previous == null -> 1
         else -> turn.layerDirection
     }
-    val paints = remember(reader, reader.navigationVersion, reader.currentChapterIndex, palette, safeBounds) {
+    val paints = remember(reader, reader.navigationVersion, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
+    SideEffect { paints.retain(current, previous, next) }
     val layers = rememberPaperLayers(reader, paints, capacity = 2)
     val description = remember(current) {
         AnnotatedString(current.lines.joinToString("\n") { line ->
@@ -428,16 +438,16 @@ private fun ReaderPageCanvas(
                     }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = coverShift(side, turn.offset, layerSide == 1) * size.width
+                    translationX = coverShift(side, turn.offset, nextTarget != null) * size.width
                     clip = true
                 }, onDraw = draw)
             }
         }
-        CoverShadow(turn, layerSide == -1 && previous != null, layerSide == 1)
+        CoverShadow(turn, previousTarget != null, nextTarget != null, previous == null, palette.background)
     }
 }
 
-/** 前翻时当前页向左移出，后翻时上一页从左侧盖入。缺少目标页时保持整纸可读。 */
+/** 前翻时当前页向左移出，后翻时上一页从左侧盖入。真实书首和书尾保持不动。 */
 private fun coverShift(side: Int, offset: Float, hasNext: Boolean): Float = when (side) {
     -1 -> offset.coerceAtLeast(0f) - 1f
     0 -> if (hasNext) offset.coerceAtMost(0f) else 0f
@@ -445,7 +455,7 @@ private fun coverShift(side: Int, offset: Float, hasNext: Boolean): Float = when
 }
 
 @Composable
-private fun CoverShadow(turn: PageTurn, hasPrevious: Boolean, hasNext: Boolean) {
+private fun CoverShadow(turn: PageTurn, hasPrevious: Boolean, hasNext: Boolean, coldPrevious: Boolean, paper: Color) {
     val brush = remember { Brush.horizontalGradient(listOf(Color(0x30000000), Color.Transparent)) }
     Canvas(Modifier.fillMaxSize()) {
         val offset = turn.offset
@@ -454,6 +464,8 @@ private fun CoverShadow(turn: PageTurn, hasPrevious: Boolean, hasNext: Boolean) 
             offset > 0f && hasPrevious -> offset * size.width
             else -> return@Canvas
         }
+        // 上一章末页仍在排版时仅露出纸边，不能拿未完成章节的最后一张充当末页。
+        if (offset > 0f && coldPrevious) drawRect(paper, size = Size(edge, size.height))
         translate(left = edge) { drawRect(brush, size = Size(24.dp.toPx(), size.height)) }
     }
 }
@@ -472,7 +484,14 @@ private fun BoxScope.ReaderStatus(reader: ReaderSession, turn: PageTurn) {
     when {
         reader.currentChapterFailed -> ReaderNotice("无法读取这一章。", Modifier.align(Alignment.Center).padding(16.dp))
         reader.currentPage == null -> ReaderNotice("正在排版…", Modifier.align(Alignment.Center).padding(16.dp))
-        else -> targetNotice?.let { TargetNotice(it, Modifier.align(Alignment.BottomCenter)) }
+        else -> targetNotice?.let { message ->
+            var visible by remember(message, reader.navigationVersion) { mutableStateOf(turn.error) }
+            if (!visible) LaunchedEffect(message, reader.navigationVersion) {
+                delay(250)
+                visible = true
+            }
+            if (visible) TargetNotice(message, Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 
