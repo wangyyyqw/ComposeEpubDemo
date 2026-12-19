@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
+import dev.composeepub.demo.css.overColor
 import kotlin.math.abs
 
 data class ReaderPaintPalette(val background: Color, val text: Color, val inkMode: Boolean = false)
@@ -29,7 +30,7 @@ internal const val ReaderPaintAnnotation = "reader-paint-source"
 internal fun readerPaintBackground(under: UInt?, over: UInt?): UInt? = when {
     over == null -> under
     under == null -> over
-    else -> Color(over.toInt()).compositeOver(Color(under.toInt())).toArgb().toUInt()
+    else -> over.overColor(under)
 }
 
 private fun ReaderPaintPalette.backdrop(local: UInt?): Color =

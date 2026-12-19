@@ -1,10 +1,24 @@
 package dev.composeepub.demo.css
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class CssColorTest {
+    @Test
+    fun 文字叠色在各透明度下与画布合成一致() {
+        for (background in listOf(0xFF09B5F7u, 0x730AB2F0u, 0x00112233u)) {
+            for (alpha in 0u..255u) {
+                val foreground = (alpha shl 24) or 0x00FE7702u
+                val expected = Color(foreground.toInt()).compositeOver(Color(background.toInt())).toArgb()
+                assertEquals(expected.toUInt(), foreground.overColor(background))
+            }
+        }
+    }
+
     @Test
     fun 短色值逐位展开且透明度移到首位() {
         assertEquals(0xFFAABBCCu, cssColor("#ABC"))

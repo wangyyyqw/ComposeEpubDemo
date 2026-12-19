@@ -1,7 +1,25 @@
 package dev.composeepub.demo.css
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/** 不透明底色的结果仍然不透明，八位通道按透明度加权并四舍五入。 */
+internal fun UInt.overColor(background: UInt): UInt {
+    val alpha = this shr 24
+    if (alpha == 255u) return this
+    if (background shr 24 != 255u) return Color(toInt()).compositeOver(Color(background.toInt())).toArgb().toUInt()
+    if (alpha == 0u) return background
+    val inverse = 255u - alpha
+    fun channel(shift: Int): UInt {
+        val top = this shr shift and 255u
+        val bottom = background shr shift and 255u
+        return (top * alpha + bottom * inverse + 127u) / 255u
+    }
+    return 0xFF000000u or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
 
 /** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
 internal fun cssColor(value: String): Any? {

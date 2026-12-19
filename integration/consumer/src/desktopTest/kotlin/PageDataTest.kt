@@ -486,6 +486,34 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 预览页按宿主纸色合成半透明字形且取消时保持原进度() = withFixture(
+        firstBody = "<p>前言</p>",
+        secondBody = """<p style="margin:0;font:32px/40px monospace;background:rgba(0,0,255,.6);
+            background-clip:text;color:rgba(255,0,0,.5)">MMMM</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                book.layout(320, 360)
+                val original = book.currentCfi
+                val committed = book.turnPageWithPreview(true) { data ->
+                    val marks = data.boundsForRange(0, 4)
+                    assertTrue(marks.isNotEmpty())
+                    for ((paper, expected) in listOf(Color.White to Color(0xFFB3337F), Color.Black to Color(0xFF80004C))) {
+                        val paint = data.preparePaint(EpubPalette(paper, Color.Red))
+                        val pixels = raster { paint.draw(this) }.toPixelMap()
+                        assertTrue((0 until 48).any { y -> (0 until 120).any { x -> pixels[x, y] == expected } }, paper.toString())
+                        assertEquals(paper, pixels[200, 20])
+                        assertEquals(marks, data.boundsForRange(0, 4))
+                    }
+                    false
+                }
+                assertTrue(!committed)
+                assertEquals(original, book.currentCfi)
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

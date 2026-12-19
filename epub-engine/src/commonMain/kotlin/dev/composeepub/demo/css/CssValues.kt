@@ -1550,7 +1550,13 @@ internal data class CssBackgroundArea(
 )
 
 /** 颜色保留给装饰及无画刷的排版路径。行内渐变按实际文字范围定位。 */
-internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val scope: CssGradientScope?)
+internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val scope: CssGradientScope?) {
+    inline fun mapColors(transform: (UInt) -> UInt): CssGlyphFill {
+        if (gradient == null) return copy(color = transform(color))
+        val stops = gradient.stops.map { it.copy(color = transform(it.color)) }
+        return copy(color = stops.first().color, gradient = gradient.copy(stops = stops))
+    }
+}
 
 /** 每个发起行内渐变的元素拥有独立范围。子元素可改写字色，仍占用祖先色带的宽度。 */
 internal class CssGradientScope(val parent: CssGradientScope?, val clone: Boolean, val rtl: Boolean)
@@ -1560,15 +1566,26 @@ internal data class CssTextFill(
     val duokan: CssGlyphFill?,
     val clipped: CssGlyphFill?,
     val scope: CssGradientScope?,
+    val textColor: UInt?,
 ) {
-    fun visible(color: UInt?): CssGlyphFill? = when {
+    fun inheritColor(color: UInt?): CssTextFill =
+        if (clipped == null || webkitColor != null || textColor == color) this else copy(textColor = color)
+
+    // 只在级联时合成一次。子元素换色时仍从原始字形背景开始，避免叠加父级的文字前景。
+    val visible: CssGlyphFill? = when {
         webkitColor == null && duokan != null -> duokan
-        (webkitColor ?: color)?.shr(24) == 0u -> clipped
-        else -> null
+        clipped == null -> null
+        else -> (webkitColor ?: textColor)?.let { foreground ->
+            when (foreground shr 24) {
+                0u -> clipped
+                255u -> null
+                else -> clipped.mapColors { foreground.overColor(it) }
+            }
+        }
     }
 }
 
-internal val CssStyle.glyphFill get() = backgroundPosition.area.textFill?.visible(color)
+internal val CssStyle.glyphFill get() = backgroundPosition.area.textFill?.visible
 internal val CssStyle.glyphColor get() = glyphFill?.color ?: backgroundPosition.area.textFill?.webkitColor ?: color
 
 internal data class CssPositionOffsets(

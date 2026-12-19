@@ -269,7 +269,7 @@ Chrome 159 用 `elementFromPoint` 对照了九种叠放场景。两个同级定�
 
 ### 现代颜色、渐变与投影
 
-对照 [CSS Color 4 的预定义色彩空间](https://www.w3.org/TR/css-color-4/#color-function)、[缺失通道](https://www.w3.org/TR/css-color-4/#missing)、[渐变色标语法](https://www.w3.org/TR/css-images-3/#color-stop-syntax)和[投影函数](https://www.w3.org/TR/filter-effects-1/#funcdef-filter-drop-shadow)，复核了文字、渐变、边框和投影共用的颜色解析。Chrome 159 的 Canvas 对半强度线性光通道返回 188。现代函数里的 `none` 用零值绘制，旧式逗号语法不接受该值。白度和黑度之和超过 100% 时按比例归一，例如 `hwb(0 180% 30%)` 得到 `#dbdbdb`。[颜色测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L17)与[色标回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L15)覆盖转换与无效声明回退。
+对照 [CSS Color 4 的预定义色彩空间](https://www.w3.org/TR/css-color-4/#color-function)、[缺失通道](https://www.w3.org/TR/css-color-4/#missing)、[渐变色标语法](https://www.w3.org/TR/css-images-3/#color-stop-syntax)和[投影函数](https://www.w3.org/TR/filter-effects-1/#funcdef-filter-drop-shadow)，复核了文字、渐变、边框和投影共用的颜色解析。Chrome 159 的 Canvas 对半强度线性光通道返回 188。现代函数里的 `none` 用零值绘制，旧式逗号语法不接受该值。白度和黑度之和超过 100% 时按比例归一，例如 `hwb(0 180% 30%)` 得到 `#dbdbdb`。[颜色测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L31)与[色标回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L30)覆盖转换与无效声明回退。
 
 Chrome 使用 sRGB 输出，在 1、2、3 倍密度下对照[整纸渐变](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientBackgroundLayerTest.kt#L43)。左半绿色取样一致。右半为 `color(srgb-linear 0 0 .5)`，Chrome 在 100 × 100 CSS 像素的区域内交替输出 187 和 188，引擎固定为 188。[投影像素](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FilterPaginationTest.kt#L79)覆盖省略颜色、当前色和独立色。浏览器不执行多看私有属性，[多看填色](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L13)独立验证取首色。尚未覆盖广色域、缺失通道的跨色标插值和渐变文字的逐像素绘制。
 
@@ -357,3 +357,27 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L192) 或 `EpubPagePaint.draw` 后重新编译。
 
 桌面通过 2,438 项，缺少冻结的表格和脚注样书跳过 4 项。独立宿主仅引擎通过 71 项，启用组件通过 79 项。两个示例均通过四目标编译。两个 AAR 检查 1,224 和 118 个类，未发现脚本所列的不兼容调用。Android API 34 和 iOS 27 模拟器均在三种密度下验证正负起点、零周期和径向色带。未发布或替换旧包。
+
+### 对角方向与半透明字形背景
+
+[对角方向](https://www.w3.org/TR/css-images-3/#linear-gradient-syntax)要求渐变线垂直于相邻两角的连线。引擎保留关键字语义，在绘制时使用实际渐变区域的高度和宽度作为方向向量两个分量的绝对值。见[宽矩形与固定角度对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L187)和[标准与多看渐变字](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L579)。
+
+Chrome 159.0.8154.108 和解包后的桌面引擎绘制同一组 16 条 240 × 20 CSS 像素的背景，包括四个对角方向、45 度和 135 度、突变色标、重复色带、透明与半透明色标。以任一 RGB 通道相差超过 2 计为超差。与 `4e02a6f` 的隔离包相比，1、2、3 倍密度分别从 28,831、115,175、259,223 个超差像素降至零。总计 1,075,200 个像素，最大通道差值为 1。固定角度和独立的半透明背景在旧版已有正确结果。
+
+[文字裁剪](https://drafts.csswg.org/css-backgrounds-4/#valdef-background-clip-text)限定背景的可见区域。对于横排纯色和单层线性渐变，引擎按作者底色、渐变、文字前景的顺序做[源覆盖合成](https://www.w3.org/TR/compositing-1/#porterduffcompositingoperators_srcover)，保留剩余透明度。级联时计算色标，子元素改色时复用原始字形背景。见[普通属性、WebKit 写法、子级换色和墨水屏](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L590)及[宿主在预览期间切换纸色并取消翻页](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L490)。
+
+文字对照使用黑白底、10 行 Menlo 字母、24 像素字号和 32 像素行高。每行在四个相同的文字内部区域统计出现最多的非底色，避开相邻字色的交界。三种密度共 120 处主色，旧版 96 处超差，修复后全部与 Chrome 一致。按与底色反差最大的像素复核时，3 倍密度有 3 处通道相差 4。当前将颜色合成后一次绘制字形，与浏览器分层绘制的抗锯齿边缘仍会有差异。未覆盖图片和多层背景的字形遮罩、竖排、强调符号或复杂双向文字。
+
+合成到不透明底色时，[八位通道](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L9)按整数权重计算。对解包后的桌面引擎穷举 256 个透明度、256 个前景通道值及 256 个不透明底色通道值，共 16,777,216 组，输出与 Compose `Color.compositeOver` 一致。底色有透明度时仍用 Compose 合成。仓内[颜色回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L12)覆盖三种底色与全部 256 个前景透明度。
+
+桌面 JVM 17 对比 `4e02a6f` 与本次解包的 `readerPaintBackground`。每组 4,096 对颜色，底色不透明。每版本三个进程，每进程预热 20 轮、测量 31 轮，每轮 32 组。先取轮次中位数，再取三个进程的中位数。三种透明度下前后输出校验值一致。仅测背景颜色合成，不包含开书、排版和画布绘制。
+
+| 前景透明度通道 | 旧版每组耗时，纳秒 | 新版每组耗时，纳秒 |
+| --- | ---: | ---: |
+| 255 | 40,161 | 3,559 |
+| 128 | 43,281 | 11,558 |
+| 0 | 42,476 | 3,850 |
+
+隔离包 SHA-256 为 `229ecacc654ad2e35ac471245649d1f496955b6f8f81fdb71d62a9ab6b1e7c8c`。与 `4e02a6f` 对照，六份 Kotlin 公开签名未变，`javap -public -s` 检查引擎主包和阅读组件各 114 个桌面类，输出一致。历史包的 `CssLinearGradient` 在 JVM 上可见额外的四参构造器和内部访问器，Kotlin 反射变化见[历史线性渐变类型的兼容边界](#历史线性渐变类型的兼容边界)。宿主不要直接调用 Kotlin 内部成员。
+
+桌面通过 2,444 项，缺少冻结表格样书跳过 1 项，缺少脚注样书跳过 3 项。独立宿主仅引擎通过 72 项，启用组件通过 80 项。两套示例均通过四目标编译，两个 AAR 共检查 1,342 个类，未发现脚本所列的不兼容调用。Android API 34 和 iOS 27 模拟器分别在三种密度下对照 Chrome 的 2,304 个背景采样点，最大通道差值均为 1。两端各检查 10 行文字在三种密度下的首段字色，均找到与预期差值不超过 2 的字形像素。未发布或覆盖旧包。

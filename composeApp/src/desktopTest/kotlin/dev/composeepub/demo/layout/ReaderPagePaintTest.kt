@@ -587,6 +587,36 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 半透明文字在字形内覆盖纯色背景且子元素保留原底色() {
+        val content = paragraph(
+            EpubText("MMMM"), span("color:transparent", "MMMM"), span("color:lime", "MMMM"),
+        )
+        val css = "p{background:blue;background-clip:text;color:rgba(255,0,0,.5)}"
+        val page = pages(chapter(css, content)).single()
+        val painted = paint(page, prepareReaderPagePaint(page, night))
+        for (color in listOf(Color(0xFF80007F), Color.Blue, Color.Green)) {
+            assertTrue(pixels(painted, color) > 20, color.toString())
+        }
+        assertEquals(Color.Black.toArgb(), painted.getRGB(230, 12))
+        assertEquals("M".repeat(12), page.sourceText)
+    }
+
+    @Test
+    fun 文字前景与带底色的渐变按绘制顺序叠加且墨水屏不残留彩色() {
+        val gradient = "linear-gradient(to right,rgba(255,0,0,.5) 50%,transparent 50%)"
+        for (property in listOf("color", "-webkit-text-fill-color")) {
+            val css = "p{background:lime $gradient;background-clip:text;$property:rgba(0,0,255,.5)}"
+            val page = pages(chapter(css, paragraph(EpubText("M".repeat(15))))).single()
+            val painted = paint(page, prepareReaderPagePaint(page, night))
+            assertTrue(pixels(painted, Color(0xFF403F80)) > 20, property)
+            assertTrue(pixels(painted, Color(0xFF007F80)) > 20, property)
+            val ink = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, true)))
+            assertTrue(pixels(ink, Color.Black) > 30)
+            assertEquals(0, pixels(ink, Color(0xFF403F80)) + pixels(ink, Color(0xFF007F80)))
+        }
+    }
+
+    @Test
     fun 跨页盒没有重复投影而负偏移轮廓覆盖盒内背景() {
         val text = "AB CD ".repeat(18).trimEnd()
         val pages = pages(chapter("p { margin-left:20px; width:110px; box-shadow:8px 0 red }",

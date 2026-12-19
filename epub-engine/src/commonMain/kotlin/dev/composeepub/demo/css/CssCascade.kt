@@ -622,28 +622,38 @@ internal class CssStyleComputer(
     private val CssBackgroundLayer.clipsGlyphs: Boolean
         get() = clip == CssBackgroundClip.Text && url == null && position.area.following.isEmpty()
 
-    private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?): CssTextFill? {
+    private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?, textColor: UInt?): CssTextFill? {
         val parent = inherited.backgroundPosition.area.textFill
         val color = colorDeclaration
         val gradient = color?.value as? CssLinearGradient
         val fill = cascade.winner(WebkitTextFillColor)
-        if (gradient == null && fill == null && layer == null && parent?.duokan == null) return parent
+        if (gradient == null && fill == null && layer == null && parent?.duokan == null) {
+            return parent?.inheritColor(textColor)
+        }
         val webkit = if (fill.inherits(WebkitTextFillColor)) parent?.webkitColor else fill?.value as? UInt
         val scope = if (inline && (gradient != null || layer?.gradient is CssLinearGradient)) {
-            val clone = (decorationBreak ?: webkitDecorationBreak) == CssBoxDecorationBreak.Clone
-            CssGradientScope(parent?.scope, clone, inherited.direction == CssDirection.Rtl)
+            inlineGradientScope(parent?.scope)
         } else parent?.scope
         val duokan = when {
             gradient != null -> CssGlyphFill(gradient.stops.first().color, gradient, scope)
             color.inherits(Color) || color?.value == CssKeyword.CurrentColor -> parent?.duokan
             else -> null
         }
-        val clipped = if (layer == null) parent?.clipped else {
-            val first = layer.gradient?.stops?.firstOrNull()?.color ?: background
-            first?.let { CssGlyphFill(it, layer.gradient as? CssLinearGradient, scope) }
-        }
+        val clipped = if (layer == null) parent?.clipped else layer.glyphBackground(background, scope)
         if (webkit == null && duokan == null && clipped == null && scope == null) return null
-        return CssTextFill(webkit, duokan, clipped, scope)
+        return CssTextFill(webkit, duokan, clipped, scope, textColor)
+    }
+
+    private fun inlineGradientScope(parent: CssGradientScope?): CssGradientScope {
+        val clone = (decorationBreak ?: webkitDecorationBreak) == CssBoxDecorationBreak.Clone
+        return CssGradientScope(parent, clone, inherited.direction == CssDirection.Rtl)
+    }
+
+    private fun CssBackgroundLayer.glyphBackground(background: UInt?, scope: CssGradientScope?): CssGlyphFill? {
+        val first = gradient?.stops?.firstOrNull()?.color ?: background ?: return null
+        val fill = CssGlyphFill(first, gradient as? CssLinearGradient, scope)
+        if (gradient == null || background == null || background shr 24 == 0u) return fill
+        return fill.mapColors { it.overColor(background) }
     }
 
     private fun computeBackground(color: UInt?, background: UInt?, display: CssDisplay): CssBackgroundLayer {
@@ -660,7 +670,7 @@ internal class CssStyleComputer(
         }
         val first = backgroundLayer(0)
         val clipped = first.takeIf { count == 1 && it.clipsGlyphs }
-        val fill = textFill(display == CssDisplay.Inline, clipped, background)
+        val fill = textFill(display == CssDisplay.Inline, clipped, background, color)
         val radius = borderRadiusClip()
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
         val clipOverflow = if (cascade.winner(Overflow) != null) computed(Overflow, inherited.clipOverflow, false)
