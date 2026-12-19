@@ -1252,7 +1252,7 @@ class ReaderSession internal constructor(
     private fun prepareChapter(index: Int) {
         val request = pagination ?: return
         if (index !in book.chapters.indices || index in chapters) return
-        if (index !in fixedChapters() && cacheUsage.estimatedBytes >= cacheBudget.maxBytes) {
+        if (index !in fixedChapters() && !chapterCache.canPrefetch()) {
             chapterCache.putChapter(index, ChapterPages.BudgetSkipped)
             return
         }

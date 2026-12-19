@@ -79,6 +79,12 @@ internal class ReaderChapterCache(
     val cacheUsage: ChapterCacheUsage
         get() = budget.usage(readyEstimates(), states.filterValues { it == ChapterPages.BudgetSkipped }.keys)
 
+    /** 优先为仍在呈现的纸面和仍有所有者的编码资源留出预算。 */
+    private val chapterLimit: Long get() = (budget.maxBytes - (imageResources?.presentedLayerBytes ?: 0L) -
+        (imageResources?.encodedImageBytes ?: 0L) - (imageResources?.inlineEncodedImageBytes ?: 0L)).coerceAtLeast(0L)
+
+    fun canPrefetch(): Boolean = cacheUsage.estimatedBytes < chapterLimit
+
     fun memoryUsage(): SessionMemoryUsage {
         val chaptersBytes = cacheUsage.estimatedBytes
         val ready = states.values.filterIsInstance<ChapterPages.Ready>()
@@ -111,17 +117,18 @@ internal class ReaderChapterCache(
     /** 返回本轮需淘汰的章节索引；当前章、显式目标和导航目标由 [fixed] 保护。 */
     fun rejectedChapters(fixed: Set<Int>, current: Int, preferred: Int): Set<Int> {
         val estimates = readyEstimates()
-        val retained = budget.retained(estimates, fixed, current, preferred)
+        val limit = chapterLimit
+        val available = if (limit == budget.maxBytes) budget else ChapterCacheBudget(limit)
+        val retained = available.retained(estimates, fixed, current, preferred)
         val rejected = (estimates.keys - retained).toMutableSet()
-        if (budget.usage(estimates.filterKeys { it in retained }).overBudget) {
+        if (available.usage(estimates.filterKeys { it in retained }).overBudget) {
             rejected += states.filter { (index, state) -> state == ChapterPages.Loading && index !in fixed }.keys
         }
         return rejected
     }
 
     fun trimAuxiliaryCaches() {
-        val encoded = (imageResources?.encodedImageBytes ?: 0L) + (imageResources?.inlineEncodedImageBytes ?: 0L)
-        val limit = budget.maxBytes - cacheUsage.estimatedBytes - encoded - (imageResources?.presentedLayerBytes ?: 0L)
+        val limit = chapterLimit - cacheUsage.estimatedBytes
         // 未超出上界时不遍历页面。压力下按实际独占字节选择淘汰对象，整轮只收集一次布局引用。
         if (contentCache.estimatedBytes + paragraphCache.retainedBytes <= limit) return
         if (limit <= 0) {

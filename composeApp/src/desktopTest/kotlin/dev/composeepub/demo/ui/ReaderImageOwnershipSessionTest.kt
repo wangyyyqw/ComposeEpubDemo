@@ -28,6 +28,23 @@ import kotlin.test.assertTrue
 /** T1只使用a94ce67已有API，先在旧生产真实运行，不能用新API编译失败充当红测。 */
 class ReaderImageOwnershipSessionTest {
     @Test
+    fun `呈现纸面占满预算时重排保护当前页并暂停邻章预取`() = withOwnershipSession(
+        budget = ChapterCacheBudget(180_000),
+    ) { f ->
+        f.reader.setViewport(IntSize(200, 250), f.measurer)
+        val page = awaitDisplayBoxChapter(f.reader).first()
+        val lease = assertNotNull(f.reader.retainPresentedPages(listOf(page)))
+        try {
+            f.reader.setViewport(IntSize(198, 250), f.measurer)
+            awaitDisplayBoxChapter(f.reader)
+            assertEquals(198, assertNotNull(f.reader.currentPage).viewportWidth)
+            assertTrue(1 in f.reader.cacheUsage.skippedChapters)
+            assertTrue(f.reader.memoryUsage.overBudget)
+        } finally { lease.close() }
+        assertEquals(0L, f.reader.memoryUsage.presentedLayerBytes)
+    }
+
+    @Test
     fun `当前章完成后导航远章仍共享相同精确变体`() = withEpubBook(ownershipBookEntries()) { book ->
         runBlocking {
             val directory = displayBoxCacheDirectory()
