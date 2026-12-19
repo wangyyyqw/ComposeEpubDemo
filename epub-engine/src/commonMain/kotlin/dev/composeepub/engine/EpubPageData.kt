@@ -37,6 +37,8 @@ class EpubPageData internal constructor(private val page: EpubPage) {
     /** 与命中共用来源，包含续格和重复表头在当前页的可见部分。 */
     val tableLines: List<EpubLine> by lazy { page.positionLines().drop(page.lines.size).map(::EpubLine) }
     val tableCells: List<EpubTableCell> by lazy { page.tableFlowLines.flatMap { it.cells }.map(::EpubTableCell) }
+    val galleries: List<EpubGallery> by lazy { page.galleries.map(::EpubGallery) }
+
     val images: List<EpubPageImage> by lazy { page.images.map(::EpubPageImage) }
     val inlineBoxes: List<EpubInlineBox> by lazy { page.inlineBoxes.map(::EpubInlineBox) }
     val textSlices: List<EpubTextSlice> by lazy { page.textSlices.map(::EpubTextSlice) }
@@ -44,6 +46,10 @@ class EpubPageData internal constructor(private val page: EpubPage) {
     val authorBackground: Color? get() = page.authorPageBackground
     val backgrounds: List<EpubBackground> by lazy { page.backgrounds.map(::EpubBackground) }
     val borders: List<EpubBorder> by lazy { page.borders.map(::EpubBorder) }
+
+    /** 为翻页预览选帧。绘制时使用返回值准备配色，原始页面及阅读进度保持不变。 */
+    fun withGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPageData =
+        EpubPageData(page.selectGalleryFrame(galleryIndex, frameIndex))
 
     /** 仅配色变化时复用原有分页，页面或配色改变时重新准备。 */
     fun preparePaint(palette: EpubPalette): EpubPagePaint {

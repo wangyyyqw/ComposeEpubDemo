@@ -48,8 +48,8 @@ private fun pageLayouts(page: ReaderPage) = buildList {
             addAll(line.verticalGlyphs.mapNotNull { it.emphasis?.mark?.layout?.let { layout -> layout to preserveExplicit } })
         }
         for (gallery in current.galleries) {
-            // ReaderGallery 当前绘制器只显示首帧；其余帧保持原始载荷，避免为不可见内容重测。
-            gallery.frames.firstOrNull()?.pages?.forEach(::collect)
+            // 只为选中帧准备配色，避免重测不可见内容。
+            gallery.visibleFrame?.pages?.forEach(::collect)
         }
     }
     collect(page)

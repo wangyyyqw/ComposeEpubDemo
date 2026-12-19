@@ -47,7 +47,7 @@ fun ReaderPage.hitTest(position: Offset, index: ChapterCfiIndex): ReaderPageHit?
         }
     }
     for (gallery in galleries.asReversed()) {
-        val frame = gallery.frames.firstOrNull() ?: continue
+        val frame = gallery.visibleFrame ?: continue
         if (gallery.scale <= 0f || gallery.contentHeight <= 0f) continue
         val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
         val clip = Rect(gallery.rect.left, gallery.rect.top, gallery.rect.right, gallery.rect.top + gallery.contentHeight)
@@ -93,7 +93,10 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
         .mapNotNull { it.domPath }.toSet()
     val objects = images.asSequence().filter { it.domPath in imageOffsets }
         .map { it.anchorOffset to inlineContentBounds(it.contentRect, it.paintGroupId) }
-    return (text + objects).sortedBy { it.first }.mapNotNull { (_, bounds) ->
+    val frameBounds = galleries.asSequence().filter { it.startOffset < end && it.endOffset > start }.flatMap { gallery ->
+        gallery.visibleBounds { it.boundsForRange(start, end) }.map { gallery.startOffset to it }
+    }
+    return (text + objects + frameBounds).sortedBy { it.first }.mapNotNull { (_, bounds) ->
         bounds.intersect(viewport).takeUnless(Rect::isEmpty)
     }.toList()
 }
@@ -123,22 +126,24 @@ internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect>
         (point to inlineContentBounds(box.rect, box.paintGroupId))
             .takeIf { range.start.sourceOrder(point) <= 0 && point.sourceOrder(range.end) < 0 }
     }
-    val galleryObjects = buildList {
-        for (gallery in galleries) {
-            val frame = gallery.frames.firstOrNull() ?: continue
-            for ((pageIndex, page) in frame.pages.withIndex()) {
-                val pageTop = frame.pageTops.getOrElse(pageIndex) { 0f }
-                for (bounds in page.boundsForDocumentRange(range)) {
-                    val mapped = gallery.mapFrameRect(bounds, pageTop)
-                        .intersect(Rect(gallery.rect.left, gallery.rect.top,
-                            gallery.rect.right, gallery.rect.top + gallery.contentHeight))
-                    if (!mapped.isEmpty) add(DocumentPoint(frame.sourcePath, null) to mapped)
-                }
-            }
-        }
+    val galleryObjects = galleries.asSequence().flatMap { gallery ->
+        gallery.visibleBounds { it.boundsForDocumentRange(range) }.map { DocumentPoint(gallery.sourcePath, null) to it }
     }
     return (text + objects + atomicObjects + galleryObjects).sortedWith { first, last -> first.first.sourceOrder(last.first) }
         .mapNotNull { (_, bounds) -> bounds.intersect(viewport).takeUnless(Rect::isEmpty) }.toList()
+}
+
+private inline fun ReaderGallery.visibleBounds(bounds: (ReaderPage) -> List<Rect>): List<Rect> {
+    val frame = visibleFrame ?: return emptyList()
+    val clip = rect.copy(bottom = rect.top + contentHeight)
+    return buildList {
+        for ((index, page) in frame.pages.withIndex()) {
+            for (local in bounds(page)) {
+                val mapped = mapFrameRect(local, frame.pageTops[index]).intersect(clip)
+                if (!mapped.isEmpty) add(mapped)
+            }
+        }
+    }
 }
 
 internal fun ReaderGallery.mapFrameRect(rect: Rect, pageTop: Float): Rect {

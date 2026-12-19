@@ -176,7 +176,7 @@ internal class ChapterScrollIndex(
         originY: Float,
         scale: Float,
     ) {
-        val frame = gallery.frames.firstOrNull() ?: return
+        val frame = gallery.visibleFrame ?: return
         val scaleIn = gallery.scale * scale
         for ((index, child) in frame.pages.withIndex()) {
             val top = originY + (gallery.rect.top + frame.pageTops.getOrElse(index) { 0f } * gallery.scale) * scale

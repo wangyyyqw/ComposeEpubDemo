@@ -149,9 +149,11 @@ internal data class ReaderGallery(
     val scale: Float,
     val indicatorExtent: Float,
     val frames: List<ReaderGalleryFrame>,
+    val selectedFrameIndex: Int = 0,
     val paintGroupId: Int? = null,
     val paintOrder: Int = 0,
 ) {
+    val visibleFrame: ReaderGalleryFrame? get() = frames.getOrNull(selectedFrameIndex)
     val contentHeight: Float get() = (rect.height - indicatorExtent).coerceAtLeast(0f)
 
     /** CFI 先解析成真实 DOM 路径，再用路径段比较归属帧，不猜测字符串前缀。 */
@@ -714,7 +716,7 @@ private fun DrawScope.drawReaderStep(
 }
 
 private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPagePaint?) {
-    val frame = gallery.frames.firstOrNull() ?: return
+    val frame = gallery.visibleFrame ?: return
     if (gallery.scale <= 0f || gallery.contentHeight <= 0f) return
     val left = gallery.rect.left + gallery.rect.width * (1f - gallery.scale) / 2f
     clipRect(

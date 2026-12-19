@@ -75,12 +75,12 @@ class EpubLinks internal constructor(private val reader: EpubSession, private va
         return openHit(hit, source, page.chapterIndex)
     }
 
-    private suspend fun checkActive() {
+    internal suspend fun checkActive() {
         currentCoroutineContext().ensureActive()
         check(reader.isActive) { "阅读会话已关闭" }
     }
 
-    private suspend fun openHit(hit: EpubPageHit?, page: EpubPage, chapter: Int): EpubLinkResult {
+    internal suspend fun openHit(hit: EpubPageHit?, page: EpubPage, chapter: Int): EpubLinkResult {
         if (reader.navigationState is ReaderNavigationState.Loading) return EpubLinkResult.Unavailable
         dismissFootnote()
         if (hit == null) return EpubLinkResult.Unhandled

@@ -3092,6 +3092,23 @@ public final class dev/composeepub/engine/EpubFootnotePopup {
 	public final fun isEndnote ()Z
 }
 
+public final class dev/composeepub/engine/EpubGallery {
+	public static final field $stable I
+	public final fun getFirstCfi ()Ljava/lang/String;
+	public final fun getFrames ()Ljava/util/List;
+	public final fun getIndicatorHeight ()F
+	public final fun getRect ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getSelectedFrameIndex ()I
+	public final fun getSourcePath ()Ljava/util/List;
+}
+
+public final class dev/composeepub/engine/EpubGalleryFrame {
+	public static final field $stable I
+	public final fun getImageResourcePath ()Ljava/lang/String;
+	public final fun getSourcePath ()Ljava/util/List;
+	public final fun getSourceText ()Ljava/lang/String;
+}
+
 public final class dev/composeepub/engine/EpubImageCache {
 	public static final field $stable I
 	public fun <init> ()V
@@ -3361,6 +3378,7 @@ public final class dev/composeepub/engine/EpubPageData {
 	public final fun getEndOffset ()I
 	public final fun getFirstCfi ()Ljava/lang/String;
 	public final fun getFirstOffset ()I
+	public final fun getGalleries ()Ljava/util/List;
 	public final fun getHeight ()I
 	public final fun getImages ()Ljava/util/List;
 	public final fun getInlineBoxes ()Ljava/util/List;
@@ -3372,6 +3390,7 @@ public final class dev/composeepub/engine/EpubPageData {
 	public final fun getTextSlices ()Ljava/util/List;
 	public final fun getWidth ()I
 	public final fun preparePaint (Ldev/composeepub/engine/EpubPalette;)Ldev/composeepub/engine/EpubPagePaint;
+	public final fun withGalleryFrame (II)Ldev/composeepub/engine/EpubPageData;
 }
 
 public final class dev/composeepub/engine/EpubPageImage {
@@ -3419,6 +3438,7 @@ public final class dev/composeepub/engine/EpubPageView {
 	public final fun getWidth ()I
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun withGalleryFrame (II)Ldev/composeepub/engine/EpubPageView;
 }
 
 public final class dev/composeepub/engine/EpubPaginationCacheOptions {
@@ -3598,6 +3618,7 @@ public final class dev/composeepub/engine/EpubScrollSlice {
 	public final fun hitTest-k-4lQ0M (J)Ldev/composeepub/engine/EpubSourceHit;
 	public final fun openLinkAt-3MmeM6k (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stagePosition (F)V
+	public final fun withGalleryFrame (II)Ldev/composeepub/engine/EpubScrollSlice;
 }
 
 public final class dev/composeepub/engine/EpubScrolling {

@@ -3,6 +3,7 @@ package dev.composeepub.engine
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.position.boundsForRange
+import dev.composeepub.demo.position.hitTest
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -116,8 +117,10 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
 }
 
 /** 一次排版交付的正文页。绘制、点击和命中使用同一正文区的 CSS 像素坐标。 */
-class EpubPageView internal constructor(private val session: EpubSession, private val page: EpubPage) {
-    private val current: Boolean get() = session.isActive && session.currentPage === page
+class EpubPageView internal constructor(
+    private val session: EpubSession, private val page: EpubPage, private val source: EpubPage = page,
+) {
+    private val current: Boolean get() = session.isActive && session.currentPage === source
     val width: Int get() = page.viewportWidth
     val height: Int get() = page.viewportHeight
     val data: EpubPageData by lazy { EpubPageData(page) }
@@ -127,11 +130,17 @@ class EpubPageView internal constructor(private val session: EpubSession, privat
 
     fun draw(scope: DrawScope) = scope.drawEpubPage(page)
 
-    /** 页面已被替换、会话关闭或未命中原文时返回 null。 */
-    fun cfiAt(point: Offset): String? = if (current) session.hitTestCurrentPage(point)?.cfi else null
+    /** 返回只改变可见帧的新视图。请使用该视图绘制、命中和打开链接。 */
+    fun withGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPageView =
+        EpubPageView(session, page.selectGalleryFrame(galleryIndex, frameIndex), source)
 
-    fun hitTest(point: Offset): EpubSourceHit? =
-        if (current) session.hitTestCurrentPage(point)?.let(::EpubSourceHit) else null
+    private fun hit(point: Offset): EpubPageHit? =
+        if (current) session.sourceIndex(page.spineIndex)?.let { page.hitTest(point, it) } else null
+
+    /** 页面已被替换、会话关闭或未命中原文时返回 null。 */
+    fun cfiAt(point: Offset): String? = hit(point)?.cfi
+
+    fun hitTest(point: Offset): EpubSourceHit? = hit(point)?.let(::EpubSourceHit)
 
     /** 按原文节点取得当前可见的字形及对象框，使用与命中相同的局部坐标。 */
     fun boundsForRange(range: EpubSourceRange): List<Rect> =
@@ -141,5 +150,11 @@ class EpubPageView internal constructor(private val session: EpubSession, privat
     fun boundsForRange(start: Int, end: Int): List<Rect> =
         if (current) page.boundsForRange(start, end) else emptyList()
 
-    suspend fun openLinkAt(point: Offset): EpubLinkResult = session.links.openAt(point, page)
+    suspend fun openLinkAt(point: Offset): EpubLinkResult {
+        if (source === page) return session.links.openAt(point, page)
+        session.links.checkActive()
+        if (session.currentPage !== source) return EpubLinkResult.Unavailable
+        val target = session.sourceIndex(page.spineIndex)?.let { page.hitTest(point, it) }
+        return session.links.openHit(target, source, page.spineIndex)
+    }
 }
