@@ -456,26 +456,16 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         authoredStyle?.let { paragraphAutospace?.include(it) }
         val layoutStyle = style.withWordSpacing(ch)
         val index = text.length
-        val previous = text.lastOrNull()
-        val previousStyle = previousLayoutStyle
-        val rightBoundaryInRuby = rubyStack.isNotEmpty() || rubies.lastOrNull()?.end == index
-        if (previous != null && path != null && previousSourceCharacter && !rightBoundaryInRuby &&
-            previousStyle?.autospace == true && autospaceBoundary(previous, ch)) {
-            val amount = previousStyle.autospaceSpacing
+        val previous = previousLayoutStyle
+        if (path != null && previousSourceCharacter && previous?.autospace == true &&
+            autospaceBoundary(text[index - 1], ch) && rubyStack.isEmpty() && rubies.lastOrNull()?.end != index
+        ) {
+            val amount = previous.autospaceSpacing
             if (amount != 0f) spacingExtras[index - 1] = (spacingExtras[index - 1] ?: 0f) + amount
         }
-        if (!layoutStyle.sameLayoutStyle(currentStyle, verticalParagraph)) {
-            closeSpan()
-            currentStyle = layoutStyle
-            spanStart = index
-        }
-        if (currentPaint != layoutStyle.paint) {
-            closePaint()
-            currentPaint = layoutStyle.paint
-            paintStart = index
-        }
+        // 同一个不可变样式的连续字符沿用上次合并结果，词距变化会生成新样式。
+        if (previous !== layoutStyle) changeStyle(layoutStyle, index)
         text.append(ch)
-        previousLayoutStyle = layoutStyle
         previousSourceCharacter = path != null
         inlineBoxBoundary = false
         if (path == null) return
@@ -488,7 +478,21 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             sourceRuns += SourceRun(index, index + 1, sourceOffset, path, start, end)
         }
         sourceText.append(ch)
-        if (!ch.isWhitespace()) hasSourceText = true
+        if (!hasSourceText && !ch.isWhitespace()) hasSourceText = true
+    }
+
+    private fun changeStyle(style: InlineStyle, index: Int) {
+        if (!style.sameLayoutStyle(currentStyle, verticalParagraph)) {
+            closeSpan()
+            currentStyle = style
+            spanStart = index
+        }
+        if (currentPaint != style.paint) {
+            closePaint()
+            currentPaint = style.paint
+            paintStart = index
+        }
+        previousLayoutStyle = style
     }
 
     private fun closeSpan() {
