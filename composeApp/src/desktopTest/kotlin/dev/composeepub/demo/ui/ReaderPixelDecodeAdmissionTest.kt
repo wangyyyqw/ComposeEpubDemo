@@ -9,6 +9,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.DocumentPoint
+import dev.composeepub.demo.position.progressBookEntries
 import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -44,6 +45,69 @@ import kotlin.test.assertTrue
 
 /** common 假计划只验证准入、页面消费和真实任务生命周期，不代表 Android BitmapFactory 验收。 */
 class ReaderPixelDecodeAdmissionTest {
+    @Test
+    fun `单帧画廊能容纳原图时不重复预留原图或缩小输出`() {
+        val spec = DisplayBoxBookSpec("<div class='duokan-image-gallery'>" +
+            "<div class='duokan-image-gallery-cell'><img src='picture.png'/></div></div>")
+        withPixelResources(spec, limit = 48_000L) { f ->
+            withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                reader.setViewport(IntSize(200, 250), measurer)
+                assertEquals(120, displayBoxImages(listOf(reader.awaitPage())).single().bitmap?.width)
+                assertEquals(1, f.decodes.get())
+            }
+        }
+    }
+
+    @Test
+    fun `高密度画廊的多帧均能在预算内绘制且保留原布局`() {
+        val cells = listOf("picture", "second", "third").joinToString("") {
+            "<div class='duokan-image-gallery-cell'><img src='$it.png' width='50'/></div>"
+        }
+        val spec = DisplayBoxBookSpec("<div class='duokan-image-gallery'>$cells</div>")
+        withPixelResources(spec, limit = 60_000L) { f ->
+            withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                reader.setViewport(IntSize(200, 250), measurer, devicePixelRatio = 2f)
+                val page = reader.awaitPage()
+                val images = displayBoxImages(listOf(page))
+                assertEquals(3, images.size)
+                assertTrue(images.all { it.contentRect.width == 50f })
+                val width = images.map { assertNotNull(it.bitmap).width }.distinct().single()
+                assertTrue(width in 50..99)
+                assertTrue(f.resources.imageUsage.estimatedBitmapBytes <= 60_000L - 38_400L)
+                assertEquals(3, f.decodes.get())
+                assertEquals(0, f.legacyCalls.get())
+            }
+        }
+    }
+
+    @Test
+    fun `从图集翻到下一章时各帧按显示宽度解码并给头图和行内图留下额度`() {
+        val gallery = "<div class='duokan-image-gallery'>" + listOf("picture", "second").joinToString("") {
+            "<div class='duokan-image-gallery-cell'><img src='$it.png' width='30'/></div>"
+        } + "</div>"
+        val next = "<div><img src='third.png' width='60'/></div><p>第一章<img src='note.png' width='12'/></p>"
+        val entries = progressBookEntries(listOf(gallery, next)) + ("OPS/note.png" to displayBoxPng())
+        // 两张原图共 76800 字节，缩到显示宽度后共 4800 字节。
+        withPixelResources(limit = 58_000L, extra = entries) { f ->
+            withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
+                reader.setViewport(IntSize(200, 250), measurer)
+                val first = reader.awaitPage()
+                val retained = reader.retainPresentedPages(listOf(first))
+                try {
+                    assertTrue(reader.turnPage(true))
+                    val page = reader.awaitPage()
+                    assertEquals(1, page.spineIndex)
+                    assertEquals(listOf(60, 12), page.images.map { it.bitmap?.width })
+                    assertEquals(listOf(30, 30), displayBoxImages(listOf(first)).map { it.bitmap?.width })
+                    val banner = page.images.first().contentRect
+                    val pixels = paintDisplayBoxPage(page)
+                    assertEquals(0xff386641.toInt(), pixels.getRGB(banner.left.toInt() + 5, banner.center.y.toInt()))
+                    assertEquals(0, f.legacyCalls.get())
+                } finally { retained?.close() }
+            }
+        }
+    }
+
     @Test
     fun `正文双框按内容宽采样和计费且绑定保留布局框`() {
         val targets = ConcurrentLinkedQueue<Int>()

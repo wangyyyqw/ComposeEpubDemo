@@ -14,6 +14,7 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.withImages
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.ceil
+import kotlin.math.sqrt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -83,12 +84,13 @@ internal data class ReaderImageUsage(
 
 private val galleryClassSeparator = Regex("\\s+")
 
-/** 遇到特殊绘制坐标则整章旧路；其余引用仍遵守隐藏子树和 object 叶规则。 */
+/** 有像素预算的会话可按画廊帧实际尺寸采样；旧采样器、竖排和变换保留原路径。 */
 internal fun displayBoxImageUsages(
     chapterPath: String,
     root: StyledElement,
     context: CoroutineContext,
     resourcePaths: EpubResourcePaths? = null,
+    sampleGalleries: Boolean = false,
 ): List<ReaderImageUsage>? {
     val usages = linkedMapOf<String, ReaderImageUsage>()
     fun add(value: String?, body: Boolean, pageBackground: Boolean = false) {
@@ -103,8 +105,8 @@ internal fun displayBoxImageUsages(
     fun visit(node: StyledElement): Boolean {
         context.ensureActive()
         if (node.style.display == CssDisplay.None) return true
-        if (node.style.writingMode != CssWritingMode.HorizontalTb || node.style.transforms.isNotEmpty() ||
-            node.attributes["class"].orEmpty().split(galleryClassSeparator).contains("duokan-image-gallery")) return false
+        if (node.style.writingMode != CssWritingMode.HorizontalTb || node.style.transforms.isNotEmpty()) return false
+        if (!sampleGalleries && node.attributes["class"].orEmpty().split(galleryClassSeparator).contains("duokan-image-gallery")) return false
         val objectImage = node.tag == "object" && node.attributes["data"]?.isNotBlank() == true
         if (node.tag == "img" || node.tag == "image" || objectImage) {
             add(node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
@@ -126,6 +128,7 @@ internal fun displayBoxImageUsages(
 /** 本批同源取最大目标；精确目标复用不改变原字节持有，也不建立空闲缓存。 */
 internal class ReaderDisplayBoxImages(
     sources: List<ReaderDisplayBoxSource>,
+    private val availablePixelBytes: () -> Long,
     private val decode: suspend (ReaderDisplayBoxSource, Int) -> ImageBitmap?,
 ) {
     private val sources = buildMap {
@@ -136,6 +139,7 @@ internal class ReaderDisplayBoxImages(
     suspend fun bind(pages: List<ReaderPage>, devicePixelRatio: Float): List<ReaderPage> {
         val context = currentCoroutineContext()
         val targets = targets(pages, devicePixelRatio, context)
+        if (targets.isEmpty()) return pages
         val bitmaps = linkedMapOf<String, ImageBitmap?>()
         for ((key, width) in targets) {
             context.ensureActive()
@@ -158,15 +162,52 @@ internal class ReaderDisplayBoxImages(
 
     private fun targets(pages: List<ReaderPage>, ratio: Float, context: CoroutineContext): Map<String, Int> {
         val targets = linkedMapOf<String, Int>()
-        for (page in pages) for (image in page.images) {
+        val galleryTargets = linkedMapOf<String, Int>()
+        fun visit(page: ReaderPage, scale: Float, widths: MutableMap<String, Int>) {
             context.ensureActive()
-            val source = sources[image.resourcePath] ?: continue
-            val width = image.contentRect.width
-            if (!width.isFinite() || width <= 0f) continue
-            val target = ceil(width.toDouble() * ratio).coerceIn(1.0, source.intrinsicSize.width.toDouble()).toInt()
-            targets[source.key] = maxOf(targets[source.key] ?: 0, target)
+            for (image in page.images) {
+                context.ensureActive()
+                val source = sources[image.resourcePath] ?: continue
+                val width = image.contentRect.width
+                if (!width.isFinite() || width <= 0f) continue
+                val target = ceil(width.toDouble() * scale).coerceIn(1.0, source.intrinsicSize.width.toDouble()).toInt()
+                widths[source.key] = maxOf(widths[source.key] ?: 0, target)
+            }
+            for (gallery in page.galleries) for (frame in gallery.frames) {
+                for (child in frame.pages) visit(child, scale * gallery.scale, galleryTargets)
+            }
+        }
+        for (page in pages) visit(page, ratio, targets)
+        if (galleryTargets.isEmpty()) return targets
+        val scale = gallerySamplingScale(galleryTargets, context)
+        for ((key, width) in galleryTargets) {
+            targets[key] = maxOf(targets[key] ?: 1, (width * scale).toInt())
         }
         return targets
+    }
+
+    /** 各帧逐张解码、全部保留。先留出最大原图的临时开销，再按同一比例缩小整组输出。 */
+    private fun gallerySamplingScale(widths: Map<String, Int>, context: CoroutineContext): Double {
+        val budget = availablePixelBytes()
+        var retained = 0L
+        var fits = true
+        var largestSource = 0L
+        var pixels = 0.0
+        var rounding = 0L
+        for ((key, width) in widths) {
+            context.ensureActive()
+            val size = sources.getValue(key).intrinsicSize
+            val request = readerImageDecodeRequest(size, width) ?: continue
+            if (request.peakEstimatedPixelBytes > budget - retained) fits = false
+            if (fits) retained += readerRgbaEstimatedBytes(request.outputSize) ?: 0L
+            largestSource = maxOf(largestSource, size.width.toLong() * size.height)
+            pixels += width.toDouble() * width * size.height / size.width
+            // 高度四舍五入且至少为一行，预留每图一行像素。
+            rounding += width
+        }
+        val available = budget / 4 - largestSource
+        if (fits || available <= 0) return 1.0
+        return sqrt((available - rounding).coerceAtLeast(0L) / pixels)
     }
 
     private fun bindPage(page: ReaderPage, bitmaps: Map<String, ImageBitmap?>, context: CoroutineContext): ReaderPage {
@@ -177,7 +218,14 @@ internal class ReaderDisplayBoxImages(
             if (source == null || source.key !in bitmaps || image.contentRect.width <= 0f || !image.contentRect.width.isFinite()) image
             else image.copy(bitmap = bitmaps[source.key]).also { changed = true }
         }
-        return if (changed) page.withImages(images) else page
+        if (page.galleries.isEmpty()) return if (changed) page.withImages(images) else page
+        val galleries = page.galleries.map { gallery ->
+            gallery.copy(frames = gallery.frames.map { frame ->
+                context.ensureActive()
+                frame.copy(pages = frame.pages.map { bindPage(it, bitmaps, context) })
+            })
+        }
+        return page.withImages(images, galleries)
     }
 
     fun clear() {

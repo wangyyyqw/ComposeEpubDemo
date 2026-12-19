@@ -125,7 +125,7 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
         val task = Task(key)
         while (true) {
             val current = state.value
-            if (peakBytes != null && (current.closing || !current.canReserve(peakBytes))) return null
+            if (peakBytes != null && (current.closing || peakBytes <= 0 || peakBytes > current.availablePixelBytes())) return null
             val reservations = if (peakBytes == null) current.decodeReservations else current.decodeReservations + (task to peakBytes)
             val next = current.copy(tasks = current.tasks + task, decodeReservations = reservations)
             if (state.compareAndSet(current, next)) return task
@@ -199,18 +199,20 @@ class ReaderImageOwnership internal constructor(private val maxEstimatedPixelByt
     private fun State.accountedBitmaps(): Set<ReaderBitmapIdentity> =
         heldBitmaps() + completed.values.map(::ReaderBitmapIdentity)
 
-    private fun State.canReserve(peakBytes: Long): Boolean {
-        if (peakBytes <= 0) return false
+    /** 仅供画廊决定采样尺寸，实际解码仍需在 taskStarted 中原子预留。 */
+    internal fun availablePixelBytes(): Long = state.value.availablePixelBytes()
+
+    private fun State.availablePixelBytes(): Long {
         var remaining = maxEstimatedPixelBytes
         for (image in accountedBitmaps()) {
-            if (image.estimatedBytes > remaining) return false
+            if (image.estimatedBytes > remaining) return 0L
             remaining -= image.estimatedBytes
         }
         for (bytes in decodeReservations.values) {
-            if (bytes > remaining) return false
+            if (bytes > remaining) return 0L
             remaining -= bytes
         }
-        return peakBytes <= remaining
+        return remaining
     }
 }
 

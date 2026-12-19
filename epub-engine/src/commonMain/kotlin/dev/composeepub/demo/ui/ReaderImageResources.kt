@@ -270,8 +270,9 @@ internal class ReaderImageResources(
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
             !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
             decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
-        val usages = if (ordinary) displayBoxImageUsages(chapter.path, styled.root, context, styled.resourcePaths)
-            ?.filter { allowed(it.reference) } else null
+        val usages = if (ordinary) displayBoxImageUsages(
+            chapter.path, styled.root, context, styled.resourcePaths, sampleGalleries = owner != null && planImageDecode != null,
+        )?.filter { allowed(it.reference) } else null
         if (usages == null) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, readArchive))
         val metadata = linkedMapOf<String, EpubImageMetadata>()
@@ -291,7 +292,7 @@ internal class ReaderImageResources(
             for (source in prepared) for (key in source.keys) source.bitmap?.let { originals[key] = it }
             context.ensureActive()
             scope.coroutineContext.ensureActive()
-            val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }) { source, width ->
+            val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }, ownership::availablePixelBytes) { source, width ->
                 val controlled = owner != null && planImageDecode != null
                 val request = if (controlled) readerImageDecodeRequest(source.intrinsicSize, width) else null
                 if (source.encoded == null || controlled && request == null) null else {

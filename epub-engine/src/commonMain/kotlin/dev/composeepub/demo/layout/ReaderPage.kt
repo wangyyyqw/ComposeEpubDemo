@@ -109,7 +109,7 @@ internal data class ReaderTableFlowLine(
 internal data class ReaderTableCell(val sourcePath: List<Int>, val rect: Rect, val order: Int)
 
 /** 封页后绑定正文像素；定位、几何及全部装饰载荷继续共享，不改已发布页面。 */
-internal fun ReaderPage.withImages(images: List<ReaderImage>): ReaderPage = ReaderPage(
+internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<ReaderGallery> = this.galleries): ReaderPage = ReaderPage(
     spineIndex = spineIndex, chapterPath = chapterPath,
     viewportWidth = viewportWidth, viewportHeight = viewportHeight,
     firstOffset = firstOffset, endOffset = endOffset, sourceText = sourceText,
