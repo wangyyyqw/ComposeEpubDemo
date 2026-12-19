@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBoxSizing
+import dev.composeepub.demo.css.CssRatioBox
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.objectFit
@@ -11,6 +12,7 @@ import dev.composeepub.demo.css.objectPosition
 import dev.composeepub.demo.css.preferIntrinsicRatio
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
+import dev.composeepub.demo.css.resolveContentWidth
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.EpubResourcePaths
 
@@ -68,15 +70,15 @@ internal class ChapterImages(
         val margins = style.margin.left.resolve(box.width) + style.margin.right.resolve(box.width)
         val available = (box.width - horizontal - margins).coerceAtLeast(0f)
         // 固有比例始终基于内容盒。只有明确指定的比例才遵循 box-sizing。
-        val borderBox = authored && style.boxSizing == CssBoxSizing.BorderBox
-        fun widthFrom(height: Float) = if (borderBox) (height + vertical) * ratio - horizontal else height * ratio
+        val sizing = if (authored) style.boxSizing else CssBoxSizing.ContentBox
+        val dimensions = CssRatioBox(ratio, sizing, horizontal, vertical)
         val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, box.height) }
-        val autoWidth = declaredHeight?.let(::widthFrom) ?: naturalWidth?.toFloat() ?: available
-        var width = style.resolveBoxWidth(box.width, autoWidth + horizontal + margins)
-        val autoHeight = if (borderBox) (width + horizontal) / ratio - vertical else width / ratio
+        val autoWidth = declaredHeight?.let(dimensions::widthFrom) ?: naturalWidth?.toFloat() ?: available
+        var width = style.resolveContentWidth(box.width, horizontal, autoWidth)
+        val autoHeight = dimensions.heightFrom(width)
         val height = declaredHeight ?: style.resolveBoxHeight(box.width, autoHeight, box.height)
         if (style.width == null && style.height == null && height != autoHeight) {
-            width = style.resolveBoxWidth(box.width, widthFrom(height) + horizontal + margins)
+            width = style.resolveContentWidth(box.width, horizontal, dimensions.widthFrom(height))
         }
         return fit(width, height, available, (viewportHeight - vertical).coerceAtLeast(0f))
     }

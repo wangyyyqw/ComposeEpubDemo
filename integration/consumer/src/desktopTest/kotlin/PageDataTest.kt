@@ -135,6 +135,32 @@ class PageDataTest {
     }
 
     @Test
+    fun 比例块的绘制边界与子图自动尺寸使用同一套排版结果() = withFixture(
+        cover = ByteArrayOutputStream().use { bytes ->
+            ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)
+            bytes.toByteArray()
+        },
+        firstBody = """<div style="width:200px;aspect-ratio:2;background:red">
+            <img src="cover.png" width="150" height="110"
+                 style="display:block;width:96px;height:auto;aspect-ratio:auto 2"/></div><p>正文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(320, 380)
+                val image = page.data.images.single()
+                val box = page.data.backgrounds.single { it.color == Color.Red }.rect
+                assertEquals(Size(200f, 100f), box.size)
+                assertEquals(Size(96f, 80f), image.contentRect.size)
+                assertEquals(assertNotNull(image.cfi), page.cfiAt(image.contentRect.center))
+                val pixels = raster { page.draw(this) }.toPixelMap()
+                assertEquals(Color.Black, pixels[image.contentRect.center.x.toInt(), image.contentRect.center.y.toInt()])
+                assertEquals(Color.Red, pixels[box.right.toInt() - 2, box.bottom.toInt() - 2])
+                assertTrue(pixels[box.right.toInt() - 2, box.bottom.toInt() + 2] != Color.Red)
+            }
+        }
+    }
+
+    @Test
     fun 竖排字形保留测量范围和列方向() = withFixture(
         firstBody = """<div style="writing-mode:vertical-rl">山川异域</div>""",
     ) { file, cache ->

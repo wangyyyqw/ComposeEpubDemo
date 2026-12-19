@@ -83,7 +83,21 @@ private fun CssStyle.allowsAutoMargins(replaced: Boolean): Boolean {
 fun CssStyle.resolveBoxWidth(containingWidth: Float, availableWidth: Float = containingWidth): Float {
     val inset = padding.left.resolve(containingWidth) + padding.right.resolve(containingWidth) + border.horizontal
     val auto = availableWidth - margin.left.resolve(containingWidth) - margin.right.resolve(containingWidth) - inset
-    return CssBoxAxis(containingWidth, inset, boxSizing).resolve(width, auto, minWidth, maxWidth)
+    return resolveContentWidth(containingWidth, inset, auto)
+}
+
+internal fun CssStyle.resolveContentWidth(containingWidth: Float, inset: Float, auto: Float): Float =
+    CssBoxAxis(containingWidth, inset, boxSizing).resolve(width, auto, minWidth, maxWidth)
+
+/** 比例转换以内容尺寸为输入和输出，作者声明的边框盒先补齐两轴的内边距与边框。 */
+internal class CssRatioBox(
+    private val ratio: Float, sizing: CssBoxSizing, horizontal: Float, vertical: Float,
+) {
+    private val x = if (sizing == CssBoxSizing.BorderBox) horizontal else 0f
+    private val y = if (sizing == CssBoxSizing.BorderBox) vertical else 0f
+
+    fun widthFrom(height: Float): Float = ((height + y) * ratio - x).coerceAtLeast(0f)
+    fun heightFrom(width: Float): Float = ((width + x) / ratio - y).coerceAtLeast(0f)
 }
 
 /** 百分比内边距基于包含块宽；未确定的包含块高度沿用原引擎的宽度基准。 */
