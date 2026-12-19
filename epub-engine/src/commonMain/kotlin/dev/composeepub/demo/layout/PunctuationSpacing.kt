@@ -7,7 +7,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 private val closingPunctuation = setOf('，', '。', '、', '；', '：', '」', '』', '）', '》', '】', '〉')
+internal val prohibitedLineStart = closingPunctuation + setOf('！', '？', '…', '”', '’')
 private val openingPunctuation = setOf('「', '『', '（', '《', '【', '〈')
+internal val prohibitedLineEnd = openingPunctuation + setOf('“', '‘')
 private val compressionPunctuation = closingPunctuation + openingPunctuation
 internal val uniformCompressionPunctuation = compressionPunctuation + setOf(
     '！', '？', '“', '”', '‘', '’', '〔', '〕', '［', '］', '｛', '｝',

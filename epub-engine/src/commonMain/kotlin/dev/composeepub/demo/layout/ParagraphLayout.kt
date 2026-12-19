@@ -816,11 +816,16 @@ internal class ParagraphLayout(
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null, metricsCache)
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
-        val spaced = punctuation?.takeIf { it.hasAdjustments || it.hasEdgeAdjustments }?.let {
+        val quotes = if (result.lineCount > 1 && result.layoutInput.placeholders.isNotEmpty()) {
+            chineseQuoteBreaks(resolved.text, css, checkCancellation)
+        } else emptyList()
+        val spaced = punctuation?.takeIf {
+            quotes.isNotEmpty() || it.hasAdjustments || it.hasEdgeAdjustments || result.needsLineRefit(box.width)
+        }?.let {
             val probes = lineMeasurer ?: TextMeasurer(result.layoutInput.fontFamilyResolver, cssDensity,
                 LayoutDirection.Ltr, cacheSize = 64).also { lineMeasurer = it }
             SpacedParagraph(SpacedParagraphInput(resolved, result.layoutInput, box.width, firstLine,
-                autospaceOffsets(prepared)), it, probes, checkCancellation).lines(result)
+                autospaceOffsets(prepared), quotes), it, probes, checkCancellation).lines(result)
         }
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
         return (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->

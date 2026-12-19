@@ -45,6 +45,18 @@ class CjkJustificationTest {
     private val diagnosticsRequested = System.getenv("COMPOSE_EPUB_CJK_DIAGNOSTICS") == "1"
 
     @Test
+    fun 短段落正文能放下但加首行缩进后须换行() {
+        val source = "甲".repeat(11) + "。"
+        val chapter = chapter("text-indent:36px", EpubText(source))
+        val page = pages(chapter).single()
+        assertEquals(2, page.lines.size)
+        assertEquals(76f, page.lines.first().rect.left, .01f)
+        assertEquals(10, page.lines.first().endOffset)
+        assertEquals(source, page.sourceText)
+        for (line in page.lines) assertHit(page, line, chapter, line.layoutStart)
+    }
+
+    @Test
     fun 中文冒号后可在开引号前换行且测量断点不进入正文与命中() {
         val source = "甲".repeat(12) + "：“后文。”下一句"
         val chapter = chapter("width:235px", EpubText(source))

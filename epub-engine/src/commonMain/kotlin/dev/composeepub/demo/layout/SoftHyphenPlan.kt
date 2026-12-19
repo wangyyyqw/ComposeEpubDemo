@@ -63,18 +63,24 @@ internal fun softHyphenPlan(
 }
 
 /** 部分平台把弯引号两侧一并禁断。只开放中文开引号之前和闭引号之后，测量后还原原文。 */
-private fun chineseQuotePlan(text: String, css: CssStyle, checkCancellation: () -> Unit): SoftHyphenPlan {
+internal fun chineseQuoteBreaks(text: String, css: CssStyle, checkCancellation: () -> Unit): List<Int> {
     if (css.wordBreak != CssWordBreak.Normal || css.whiteSpace != dev.composeepub.demo.css.CssWhiteSpace.Normal ||
         css.writingMode != dev.composeepub.demo.css.CssWritingMode.HorizontalTb ||
-        css.direction != dev.composeepub.demo.css.CssDirection.Ltr || text.none { it in "“”‘’" }) return SoftHyphenPlan(text)
-    val breaks = mutableMapOf<Int, Boolean>()
+        css.direction != dev.composeepub.demo.css.CssDirection.Ltr || css.lineBreak == CssLineBreak.Anywhere ||
+        text.none { it in "“”‘’" }) return emptyList()
+    val breaks = mutableListOf<Int>()
     for (index in 1 until text.length) {
         checkCancellation()
         val left = text[index - 1]
         val right = text[index]
         if (right in "“‘" && (left in "：，。！？；" || left.isAutospaceCjk()) ||
-            left in "”’" && right.isAutospaceCjk()) breaks[index] = false
+            left in "”’" && right.isAutospaceCjk()) breaks += index
     }
+    return breaks
+}
+
+private fun chineseQuotePlan(text: String, css: CssStyle, checkCancellation: () -> Unit): SoftHyphenPlan {
+    val breaks = chineseQuoteBreaks(text, css, checkCancellation).associateWith { false }
     if (breaks.isEmpty()) return SoftHyphenPlan(text)
     return buildSoftHyphenPlan(text, breaks, emptySet(), false, checkCancellation).copy(quoteBreaks = true)
 }

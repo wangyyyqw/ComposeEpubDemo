@@ -29,7 +29,21 @@ internal data class SpacedParagraphInput(
     val width: Float,
     val firstLine: Boolean,
     val autospace: Map<Int, Float>,
+    val quoteBreaks: List<Int> = emptyList(),
 )
+
+/** 原生单行快路径可能忽略首行缩进，图片占位两侧也可能绕过中文禁则。 */
+internal fun TextLayoutResult.needsLineRefit(width: Float): Boolean {
+    if (!layoutInput.softWrap || !width.isFinite()) return false
+    val indent = layoutInput.style.textIndent?.firstLine?.value ?: 0f
+    if (lineCount == 1 && indent > 0f && getLineRight(0) - getLineLeft(0) + indent > width + .01f) return true
+    return layoutInput.placeholders.any { slot ->
+        val text = layoutInput.text.text
+        if (slot.start == 0 || text.getOrNull(slot.end) !in prohibitedLineStart) return@any false
+        val line = getLineForOffset(slot.start)
+        getLineStart(line) == slot.start || getLineEnd(line) == slot.end
+    }
+}
 
 /** 平台提供合法断点，单行按实际相邻关系和可回收的行边留白重测。 */
 internal class SpacedParagraph(
@@ -50,8 +64,7 @@ internal class SpacedParagraph(
     private data class MeasureKey(val start: Int, val end: Int, val trimEnd: Boolean)
     private val measurements = linkedMapOf<MeasureKey, SpacedLine>()
 
-    fun lines(baseline: TextLayoutResult): List<SpacedLine>? {
-        if (!spacing.hasAdjustments && !spacing.hasEdgeAdjustments) return null
+    fun lines(baseline: TextLayoutResult): List<SpacedLine> {
         val ranges = (0 until baseline.lineCount).map { index ->
             baseline.getLineStart(index) to baseline.getLineEnd(index, visibleEnd = false)
         }
@@ -67,13 +80,30 @@ internal class SpacedParagraph(
             var limit = ranges.getOrNull(baselineIndex + 2)?.second ?: text.length
             limit = maxOf(limit, nextCluster(start))
             val end = if (!wrapping) text.text.indexOf('\n', start).takeIf { it >= 0 } ?: text.length
-                else fit(start, limit, available)
+                else keepNoteWithText(start, fit(start, limit, available))
             val consumed = if (text.text.getOrNull(end) == '\n') end + 1 else end
             val measured = measure(start, consumed)
             result += measured.copy(indent = indent)
             start = maxOf(consumed, nextCluster(start))
         }
         return result
+    }
+
+    /** 只回退完整字簇，窄行放不下组合时保留平台断点，确保每次前进。 */
+    private fun keepNoteWithText(start: Int, end: Int): Int {
+        val slot = input.native.placeholders.firstOrNull { it.start == end || it.end == end } ?: return end
+        if (text.text.getOrNull(slot.end) !in prohibitedLineStart || slot.start <= start) return end
+        var index = clusters.binarySearch(slot.start) - 1
+        // 闭引号不能独占下一行，回退到基字；同时避免把开引号留在上一行末尾。
+        while (index >= 0 && clusters[index] > start && text[clusters[index]] in prohibitedLineStart) index--
+        if (index < 0 || !text[clusters[index]].isAutospaceCjk()) return end
+        while (index > 0 && clusters[index] > start && text[clusters[index - 1]] in prohibitedLineEnd) index--
+        val previous = clusters[index]
+        if (previous <= start) return end
+        var until = nextCluster(slot.end)
+        while (until < text.length && text[until] in prohibitedLineStart) until = nextCluster(until)
+        if (measure(previous, until).layout.spacingWidth() > width + .01f) return end
+        return previous
     }
 
     private fun fit(start: Int, initialLimit: Int, width: Float): Int {
@@ -88,6 +118,11 @@ internal class SpacedParagraph(
         if (text.text.getOrNull(end - 1) == '\n') end--
         if (end <= start) return if (text.text[start] == '\n') start else nextCluster(start)
 
+        // 行内盒不能插入测量字符。用原始字串重测紧随断点的引号，保留图片与点击坐标。
+        val nextQuote = input.quoteBreaks.binarySearch(end + 1).let { if (it < 0) -it - 1 else it }
+        val candidate = input.quoteBreaks.getOrNull(nextQuote)
+        if (candidate != null && candidate < limit && (end until candidate).none { text[it] == '\n' } &&
+            measure(start, candidate).layout.spacingWidth() <= width + .01f) return candidate
         extend(start, end, limit, width)?.let { return it }
         var measured = measure(start, end)
         while (measured.layout.spacingWidth() > width + .01f && end > start) {

@@ -28,6 +28,37 @@ class InlineBaselineParityTest {
     private val note = "<img src='note.png' zy-footnote='掌阅注文'/>"
 
     @Test
+    fun 带注号段落在冒号与开引号之间断行并保留图像位置() {
+        render("<p>甲乙丙丁：“戊己$note。”</p>", "p{width:100px;font-family:serif;text-align:justify}") { chapter, page ->
+            val lines = page.lines.map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }
+            assertEquals(listOf("甲乙丙丁：", "“戊己\uFFFC。”"), lines)
+            val image = page.images.single()
+            assertEquals(assertNotNull(image.cfi), page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
+        }
+    }
+
+    @Test
+    fun 引号内的末字与注号和分号一起换行() {
+        render("<p>甲乙丙“丁戊”$note；己</p>", "p{width:121px;font-family:serif}") { _, page ->
+            val lines = page.lines.map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }
+            assertEquals(listOf("甲乙丙“丁", "戊”\uFFFC；己"), lines)
+        }
+    }
+
+    @Test
+    fun 注号与句读遇到行尾时连同前一个汉字换行且仍可命中() {
+        for (width in listOf(76, 82)) {
+            render("<p>甲乙丙丁$note。戊</p>", "p{width:${width}px;font-family:serif}") { chapter, page ->
+                val lines = page.lines.map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }
+                assertEquals(listOf("甲乙丙", "丁\uFFFC。戊"), lines, "宽度 $width")
+                val image = page.images.single()
+                assertTrue(image.rect.center.y > page.lines.first().rect.bottom)
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
+            }
+        }
+    }
+
+    @Test
     fun 无样式包装保留最近偏移且离开元素后恢复() {
         for (box in listOf("p", "td")) {
             val text = "A<sup><a href='#x'><span>1</span></a></sup>B<sub><span>2</span></sub>C"
