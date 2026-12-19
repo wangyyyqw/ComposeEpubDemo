@@ -140,6 +140,36 @@ class PageDataTest {
     }
 
     @Test
+    fun 宿主按需绘制渐变边框和轮廓且不带入其他层() = withFixture(
+        firstBody = """<div style="width:80px;height:60px;margin:16px;border:4px solid red;
+            outline:4px solid blue;outline-offset:-12px;background:linear-gradient(lime,lime)">正文</div>""",
+    ) { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val data = book.layout(320, 360).data
+                    val background = data.backgrounds.single { it.hasGradient }
+                    val border = data.borders.single { it.top.color == Color.Red }
+                    val rect = background.rect
+                    val x = rect.left.toInt()
+                    val y = rect.center.y.toInt()
+                    val middle = rect.center.x.toInt()
+                    val fill = raster { background.draw(this) }.toPixelMap()
+                    assertEquals(Color.Green, fill[middle, y])
+                    assertEquals(Color.Green, fill[x + 10, y])
+                    val edge = raster { border.draw(this) }.toPixelMap()
+                    assertEquals(Color.Red, edge[x + 2, y])
+                    assertEquals(0f, edge[middle, y].alpha)
+                    val outline = raster { background.drawOutline(this) }.toPixelMap()
+                    assertEquals(Color.Blue, outline[x + 10, y])
+                    assertEquals(0f, outline[x + 2, y].alpha)
+                    assertEquals(0f, outline[middle, y].alpha)
+                }
+            }
+        }
+    }
+
+    @Test
     fun 同一宿主旋转后按宽度区间和视口比例重算正文行框() = withFixture(
         firstBody = """<style>
             p { width:90px; background:red; margin:0 }

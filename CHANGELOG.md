@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 宿主可用 `EpubBackground.draw`、`EpubBorder.draw` 和 `EpubBackground.drawOutline` 独立绘制盒子装饰。修复背景平铺及负偏移渐变在定位区外被过早裁剪的问题。
+
 - 阅读方式精简为左右覆盖和连续滚动。旧设置保留原阅读布局，其他分页效果统一迁移至左右覆盖。墨水屏模式保留高对比配色。
 - 覆盖翻页复用相邻纸面，按松手速度和剩余距离收尾。邻章优先按阅读方向预排。
 - 本次翻页接口变更需要宿主重新编译。移除旧模式枚举、模式参数和仿真触点参数，改用 `rememberEpubPageTurn(state)`、`startDrag()` 和 `dragBy(delta)`。连续滚动由 `EpubReaderOptions(continuousScroll = true)` 开启。

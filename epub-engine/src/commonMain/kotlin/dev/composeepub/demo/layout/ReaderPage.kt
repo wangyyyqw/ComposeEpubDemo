@@ -545,7 +545,7 @@ internal sealed class ReaderPaintStep {
     }
 }
 
-private fun DrawScope.drawReaderBackground(background: ReaderBackground) {
+internal fun DrawScope.drawReaderBackground(background: ReaderBackground) {
     val content: DrawScope.() -> Unit = {
         val rowClip = background.decorationClip.takeIf { background.tableRow }
         background.color?.let { fill ->

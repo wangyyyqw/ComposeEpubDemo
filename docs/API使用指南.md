@@ -98,6 +98,29 @@ fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
 - `verticalGlyphs` 和 `verticalRubies` 保留竖排字形与注音。横排注音见 `data.rubies`。表格单元格、图片、行内盒、背景与边框分别见 `tableCells`、`images`、`inlineBoxes`、`backgrounds` 和 `borders`。`textSlices` 是实际绘制带，已包含表格文字，切勿重复绘制。
 - 这些列表按需生成，供检查排版及绘制叠层。组内绘制顺序无法单独还原全部 CSS 裁剪和合成效果。整页绘制使用下方的配色入口。会话关闭后不要继续持有排版对象、字体引用或引擎管理的位图。
 
+### 单独绘制一个盒子的装饰
+
+宿主自绘正文时，可以从 `data.backgrounds` 和 `data.borders` 选择需要的装饰。以下示例假设宿主已选好同一盒子的背景和边框，并已把画布变换到正文局部 CSS 像素坐标。两个列表的下标没有对应关系。
+
+```kotlin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import dev.composeepub.engine.EpubBackground
+import dev.composeepub.engine.EpubBorder
+
+fun DrawScope.drawBox(
+    background: EpubBackground?,
+    border: EpubBorder?,
+    content: DrawScope.() -> Unit,
+) {
+    background?.draw(this)
+    border?.draw(this)
+    content()
+    background?.drawOutline(this)
+}
+```
+
+背景绘制包括作者底色、渐变、图片和阴影。边框绘制沿用分页分片与边框图片规则。宿主可跳过任一步，或在自己的离屏画布上复用该步骤。单独绘制使用原始盒子范围，不扩展到纸面出血区，也不应用祖先变换、组透明度或整页配色。需要完整叠放顺序时，直接使用 `EpubPagePaint.draw`，避免重复叠加装饰。
+
 ### 切换多看图集与读取媒体
 
 分页视图和滚动切片默认显示第一帧。以下示例供宿主在滑动结束时选帧，并在点击时按需读取资源。

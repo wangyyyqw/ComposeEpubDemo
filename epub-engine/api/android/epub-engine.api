@@ -2979,6 +2979,8 @@ public final class dev/composeepub/engine/AndroidEpubEngineKt {
 
 public final class dev/composeepub/engine/EpubBackground {
 	public static final field $stable I
+	public final fun draw (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
+	public final fun drawOutline (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
 	public final fun getColor-QN2ZGVo ()Landroidx/compose/ui/graphics/Color;
 	public final fun getHasGradient ()Z
 	public final fun getHasImage ()Z
@@ -2989,6 +2991,7 @@ public final class dev/composeepub/engine/EpubBackground {
 
 public final class dev/composeepub/engine/EpubBorder {
 	public static final field $stable I
+	public final fun draw (Landroidx/compose/ui/graphics/drawscope/DrawScope;)V
 	public final fun getBottom ()Ldev/composeepub/engine/EpubBorderSide;
 	public final fun getEnds ()Z
 	public final fun getLeft ()Ldev/composeepub/engine/EpubBorderSide;

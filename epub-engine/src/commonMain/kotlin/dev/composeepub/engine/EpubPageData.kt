@@ -2,6 +2,7 @@ package dev.composeepub.engine
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -17,6 +18,9 @@ import dev.composeepub.demo.layout.ReaderRuby
 import dev.composeepub.demo.layout.ReaderTableCell
 import dev.composeepub.demo.layout.ReaderTextSlice
 import dev.composeepub.demo.layout.bitmapDestination
+import dev.composeepub.demo.layout.drawBoxOutline
+import dev.composeepub.demo.layout.drawReaderBackground
+import dev.composeepub.demo.layout.drawReaderBorder
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.position.positionLines
 import dev.composeepub.demo.ui.drawPaperContent
@@ -131,13 +135,19 @@ class EpubRuby internal constructor(ruby: ReaderRuby) {
     val lineIndex: Int = ruby.lineIndex
 }
 
-class EpubBackground internal constructor(background: ReaderBackground) {
+class EpubBackground internal constructor(private val background: ReaderBackground) {
     val rect: Rect = background.rect
     val color: Color? = background.color
     val hasGradient: Boolean = background.gradient != null
     val hasImage: Boolean = background.image != null
     val tableCell: Boolean = background.tableCell
     val paintOrder: Int = background.paintOrder
+
+    /** 在正文局部坐标中单独绘制本盒的底色、背景层和阴影。祖先变换、组裁剪和合成由宿主管理。 */
+    fun draw(scope: DrawScope) = scope.drawReaderBackground(background)
+
+    /** 轮廓位于本盒内容上方，独立于背景和边框。 */
+    fun drawOutline(scope: DrawScope) = scope.drawBoxOutline(background)
 }
 
 enum class EpubBorderStyle { None, Hidden, Solid, Double, Dotted, Dashed, Groove, Ridge, Inset, Outset }
@@ -148,7 +158,7 @@ class EpubBorderSide internal constructor(side: CssBorderSide) {
     val color: Color? = side.color?.let { Color(it.toInt()) }
 }
 
-class EpubBorder internal constructor(border: ReaderBorder) {
+class EpubBorder internal constructor(private val border: ReaderBorder) {
     val top: EpubBorderSide = EpubBorderSide(border.sides.top)
     val right: EpubBorderSide = EpubBorderSide(border.sides.right)
     val bottom: EpubBorderSide = EpubBorderSide(border.sides.bottom)
@@ -158,4 +168,7 @@ class EpubBorder internal constructor(border: ReaderBorder) {
     val ends: Boolean = border.ends
     val tableCell: Boolean = border.tableCell
     val paintOrder: Int = border.paintOrder
+
+    /** 按作者样式和当前分页分片绘制本盒边框，包含边框图片。 */
+    fun draw(scope: DrawScope) = scope.drawReaderBorder(border, BlendMode.SrcOver)
 }
