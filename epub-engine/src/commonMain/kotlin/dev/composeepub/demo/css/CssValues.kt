@@ -482,9 +482,13 @@ internal fun cssAlignContent(value: String): CssAlignContent? = when (value.trim
 internal fun cssFlexFactor(value: String): Float? =
     value.trim().toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
 
-/** CSS opacity 接受数字并按规范钳制到 0..1；百分比与非法值不覆盖既有声明。 */
-internal fun cssOpacity(value: String): Float? =
-    value.trim().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+/** 透明度接受数字和百分比，按计算值钳制。 */
+internal fun cssOpacity(value: String): Float? {
+    val number = value.removeSuffix("%")
+    if (number.lastOrNull()?.isWhitespace() == true) return null
+    val amount = number.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null
+    return (if (value.endsWith('%')) amount / 100f else amount).coerceIn(0f, 1f)
+}
 
 internal fun cssMixBlendMode(value: String): CssMixBlendMode? = when (value) {
     "normal" -> CssMixBlendMode.Normal
@@ -496,59 +500,21 @@ internal fun cssMixBlendMode(value: String): CssMixBlendMode? = when (value) {
     else -> null
 }
 
-/** 把 clip-path 的 token 转成计算期长度；em/rem 在声明期按根字号近似。 */
-private fun clipLength(value: String): CssLength? {
-    val measure = cssMeasure(value) ?: return null
-    return when (measure.unit) {
-        CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
-        else -> measure.length(16f, 16f)
-    }
-}
+/** 相对字号在级联后替换，含百分比的计算式保留到绘制时求值。 */
+private fun shapeLength(token: String): CssLength? = cssMeasure(token)?.length(16f, 16f)
 
-/** 解析 `transform` 的函数列表；未知函数跳过，`none` 返回空列表。 */
-internal fun cssTransforms(value: String): List<CssTransform> {
-    val text = value.trim()
-    if (text.isEmpty() || text.equals("none", ignoreCase = true)) return emptyList()
+/** 变换列表中任一函数无效时丢弃整条声明，保留级联中的旧值。 */
+internal fun cssTransforms(value: String): List<CssTransform>? {
+    if (value.equals("none", ignoreCase = true)) return emptyList()
+    val cursor = CssCursor(value)
     val result = mutableListOf<CssTransform>()
-    var index = 0
-    while (index < text.length) {
-        val open = text.indexOf('(', index)
-        if (open < 0) break
-        var nameStart = open
-        while (nameStart > index) {
-            val char = text[nameStart - 1]
-            if (!(char.isLetter() || char == '-')) break
-            nameStart--
-        }
-        var depth = 0
-        var close = -1
-        for (i in open until text.length) {
-            when (text[i]) {
-                '(' -> depth++
-                ')' -> {
-                    depth--
-                    if (depth == 0) { close = i; break }
-                }
-            }
-        }
-        if (close < 0) break
-        cssTransformFunction(text.substring(nameStart, open).trim(), text.substring(open + 1, close))?.let(result::add)
-        index = close + 1
+    while (cursor.next != null) {
+        val name = cursor.identifier()?.lowercase() ?: return null
+        val args = cursor.group('(', ')') ?: return null
+        result += cssTransformFunction(name, args.cssSplit(",").map(String::cssTrim)) ?: return null
+        cursor.skipSpace()
     }
-    return result
-}
-
-private fun cssTransformArgs(raw: String): List<String> {
-    val comma = raw.cssSplit(",").map(String::cssTrim).filter(String::isNotEmpty)
-    return if (comma.size > 1) comma else raw.cssWords()
-}
-
-private fun cssTransformLength(token: String): CssLength? {
-    val measure = cssMeasure(token) ?: return null
-    return when (measure.unit) {
-        CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
-        else -> measure.length(16f, 16f)
-    }
+    return result.takeIf { it.isNotEmpty() }
 }
 
 private fun cssTransformNumber(token: String): Float? {
@@ -568,33 +534,45 @@ private fun cssAngleDegrees(token: String): Float? {
     }.takeIf { it.isFinite() }
 }
 
-private fun cssTransformFunction(name: String, args: String): CssTransform? {
-    val parts = cssTransformArgs(args)
-    fun length(index: Int): CssLength? = parts.getOrNull(index)?.let(::cssTransformLength)
-    fun number(index: Int): Float? = parts.getOrNull(index)?.let(::cssTransformNumber)
-    return when (name.lowercase()) {
-        "translate" -> CssTransform(
-            CssTransformKind.Translate,
-            x = length(0) ?: CssLength(0f), y = length(1) ?: CssLength(0f),
-        )
-        "translatex" -> CssTransform(CssTransformKind.Translate, x = length(0) ?: CssLength(0f), y = CssLength(0f))
-        "translatey" -> CssTransform(CssTransformKind.Translate, x = CssLength(0f), y = length(0) ?: CssLength(0f))
-        "scale" -> CssTransform(CssTransformKind.Scale, sx = number(0) ?: 1f, sy = number(1))
-        "scalex" -> CssTransform(CssTransformKind.Scale, sx = number(0) ?: 1f, sy = 1f)
-        "scaley" -> CssTransform(CssTransformKind.Scale, sx = 1f, sy = number(0) ?: 1f)
-        "rotate" -> CssTransform(CssTransformKind.Rotate, angleDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
-        "skew" -> CssTransform(
-            CssTransformKind.Skew,
-            axDeg = cssAngleDegrees(parts.getOrNull(0).orEmpty()) ?: 0f,
-            ayDeg = if (parts.size > 1) cssAngleDegrees(parts[1]) ?: 0f else 0f,
-        )
-        "skewx" -> CssTransform(CssTransformKind.Skew, axDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
-        "skewy" -> CssTransform(CssTransformKind.Skew, ayDeg = cssAngleDegrees(parts.firstOrNull().orEmpty()) ?: 0f)
-        "matrix" -> {
-            val values = parts.mapNotNull { it.toFloatOrNull() }
-            if (values.size < 6) null else CssTransform(CssTransformKind.Matrix, values = values.take(6))
+private fun cssTransformFunction(name: String, args: List<String>): CssTransform? {
+    if (name == "matrix") {
+        if (args.size != 6) return null
+        val values = args.map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }
+        return CssTransform(CssTransformKind.Matrix, values = values)
+    }
+    val pair = name == "scale" || name == "translate" || name == "skew"
+    if (args.size != 1 && !(pair && args.size == 2)) return null
+    return when (name) {
+        "translate", "translatex", "translatey" -> {
+            val a = shapeLength(args.first()) ?: return null
+            val b = if (args.size == 2) shapeLength(args[1]) ?: return null else CssLength(0f)
+            if (name == "translatey") CssTransform(CssTransformKind.Translate, x = b, y = a)
+            else CssTransform(CssTransformKind.Translate, x = a, y = b)
         }
+        "scale", "scalex", "scaley" -> scaleTransform(name, args)
+        "rotate", "skew", "skewx", "skewy" -> angleTransform(name, args)
         else -> null
+    }
+}
+
+private fun scaleTransform(name: String, args: List<String>): CssTransform? {
+    val first = cssTransformNumber(args.first()) ?: return null
+    val second = if (args.size == 2) cssTransformNumber(args[1]) ?: return null else null
+    return when (name) {
+        "scalex" -> CssTransform(CssTransformKind.Scale, sx = first, sy = 1f)
+        "scaley" -> CssTransform(CssTransformKind.Scale, sx = 1f, sy = first)
+        else -> CssTransform(CssTransformKind.Scale, sx = first, sy = second)
+    }
+}
+
+private fun angleTransform(name: String, args: List<String>): CssTransform? {
+    fun angle(token: String): Float? = cssAngleDegrees(token.lowercase())?.takeIf { it == 0f || token.last().isLetter() }
+    val first = angle(args.first()) ?: return null
+    val second = if (args.size == 2) angle(args[1]) ?: return null else 0f
+    return when (name) {
+        "rotate" -> CssTransform(CssTransformKind.Rotate, angleDeg = first)
+        "skewy" -> CssTransform(CssTransformKind.Skew, ayDeg = first)
+        else -> CssTransform(CssTransformKind.Skew, axDeg = first, ayDeg = second)
     }
 }
 
@@ -607,7 +585,7 @@ internal fun cssTransformOrigin(value: String): Pair<CssLength, CssLength>? {
         "left", "top" -> CssLength(0f, CssLengthUnit.Percent)
         "right", "bottom" -> CssLength(100f, CssLengthUnit.Percent)
         "center" -> center
-        else -> cssTransformLength(token)
+        else -> shapeLength(token)
     }
     if (tokens.size == 1) {
         val token = tokens[0]
@@ -616,7 +594,12 @@ internal fun cssTransformOrigin(value: String): Pair<CssLength, CssLength>? {
     }
     val first = axis(tokens[0]) ?: return null
     val second = axis(tokens[1]) ?: return null
-    return first to second
+    if (tokens.size == 3 && cssMeasure(tokens[2])?.unit?.let { it != CssUnit.Percent } != true) return null
+    val verticalFirst = tokens[0] == "top" || tokens[0] == "bottom"
+    val horizontalLast = tokens[1] == "left" || tokens[1] == "right"
+    if (!verticalFirst && !horizontalLast) return first to second
+    if (!verticalFirst && tokens[0] != "center" || !horizontalLast && tokens[1] != "center") return null
+    return second to first
 }
 
 /** 解析 `filter` 的有序函数列表；`none`/空返回空列表，未知或 SVG 引用跳过。 */
@@ -707,7 +690,7 @@ private fun cssDropShadow(args: String): CssDropShadow? {
     )
 }
 
-/** 解析 `clip-path` 四种基本形状；不支持 SVG 引用与 calc，无效值返回 null。 */
+/** 解析 `clip-path` 四种基本形状；不支持 SVG 引用，无效值返回 null。 */
 internal fun cssClipPath(value: String): CssClipPath? {
     val text = value.trim()
     val match = Regex("(?is)^(inset|circle|ellipse|polygon)\\((.*)\\)(?:\\s+([a-z-]+))?$").matchEntire(text)
@@ -726,7 +709,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
         val offsetsRaw = if (round == null) inner else inner.substring(0, round.range.first).trim()
         val offsets = offsetsRaw.cssWords()
         if (offsets.isEmpty() || offsets.size > 4) return null
-        val parsed = offsets.map { clipLength(it) ?: return null }.toMutableList()
+        val parsed = offsets.map { shapeLength(it) ?: return null }.toMutableList()
         while (parsed.size < 4) parsed += parsed[if (parsed.size <= 2) 0 else 1]
         var radiiX = emptyList<CssLength>()
         var radiiY = emptyList<CssLength>()
@@ -738,7 +721,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
             fun radii(source: String): List<CssLength>? {
                 val tokens = source.cssWords()
                 if (tokens.isEmpty() || tokens.size > 4) return null
-                return tokens.map { clipLength(it)?.takeIf { length -> length.value >= 0f } ?: return null }
+                return tokens.map { shapeLength(it)?.takeIf { length -> length.value >= 0f } ?: return null }
             }
             radiiX = radii(halves[0]) ?: return null
             if (halves.size == 2) radiiY = radii(halves[1]) ?: return null
@@ -760,7 +743,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
         val points = parts.drop(start).map { part ->
             val tokens = part.cssWords()
             if (tokens.size != 2) return null
-            CssClipPoint(clipLength(tokens[0]) ?: return null, clipLength(tokens[1]) ?: return null)
+            CssClipPoint(shapeLength(tokens[0]) ?: return null, shapeLength(tokens[1]) ?: return null)
         }
         return CssClipPath(CssClipPathKind.Polygon, points = points, evenOdd = evenOdd, geometryBox = geometryBox)
     }
@@ -771,7 +754,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
         "left", "top" -> CssLength(0f, CssLengthUnit.Percent)
         "right", "bottom" -> CssLength(100f, CssLengthUnit.Percent)
         "center" -> CssLength(50f, CssLengthUnit.Percent)
-        else -> clipLength(token)
+        else -> shapeLength(token)
     }
     val positionTokens = positionRaw.cssWords()
     val center = when {
@@ -801,7 +784,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
             when (radiusRaw.lowercase()) {
                 "closest-side" -> extent = CssClipRadiusExtent.ClosestSide
                 "farthest-side" -> extent = CssClipRadiusExtent.FarthestSide
-                else -> radius = clipLength(radiusRaw)?.takeIf { it.value >= 0f } ?: return null
+                else -> radius = shapeLength(radiusRaw)?.takeIf { it.value >= 0f } ?: return null
             }
         } else extent = CssClipRadiusExtent.ClosestSide
         return CssClipPath(
@@ -820,7 +803,7 @@ internal fun cssClipPath(value: String): CssClipPath? {
         return when (token.lowercase()) {
             "closest-side" -> null to CssClipRadiusExtent.ClosestSide
             "farthest-side" -> null to CssClipRadiusExtent.FarthestSide
-            else -> (clipLength(token)?.takeIf { it.value >= 0f } ?: return null) to null
+            else -> (shapeLength(token)?.takeIf { it.value >= 0f } ?: return null) to null
         }
     }
     val rx = radius(radiiRaw[0]) ?: return null

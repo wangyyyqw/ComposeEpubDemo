@@ -56,12 +56,22 @@ class TransformCssTest {
         assertNotNull(outer.style.transforms.singleOrNull())
         assertTrue(outer.find("span").style.transforms.isEmpty())
         assertTrue(style(".outer { transform:none }").find("div").style.transforms.isEmpty())
-        val invalidScale = style(".outer { transform:translate(20px) scale(abc) }").find("div").style.transforms
-        assertEquals(2, invalidScale.size)
-        assertEquals(1f, invalidScale[1].sx)
-        val emptyTranslate = style(".outer { transform:translate() }").find("div").style.transforms
-        assertEquals(1, emptyTranslate.size)
-        assertEquals(0f, emptyTranslate[0].x?.value)
+        for (invalid in listOf("translate(20px) scale(abc)", "translate()", "matrix(1,2)", "rotate(45deg) bad(1)")) {
+            val fallback = style(".outer { transform:translateX(7px); transform:$invalid }").find("div").style
+            assertEquals(7f, fallback.transforms.single().x?.value)
+        }
+    }
+
+    @Test
+    fun 变换原点关键字按物理方向匹配且非法组合保留旧值() {
+        for (value in listOf("top right", "left left", "bottom 10px")) {
+            val css = style(".outer { transform-origin:right top; transform-origin:$value }").find("div").style
+            assertEquals(200f, css.transformOriginX.resolve(200f))
+            assertEquals(0f, css.transformOriginY.resolve(80f))
+        }
+        val css = style(".outer { transform-origin:center right }").find("div").style
+        assertEquals(100f, css.transformOriginX.value)
+        assertEquals(50f, css.transformOriginY.value)
     }
 
     private fun style(css: String): StyledElement {

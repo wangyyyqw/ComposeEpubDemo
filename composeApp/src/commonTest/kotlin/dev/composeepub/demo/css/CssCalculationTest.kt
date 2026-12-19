@@ -99,7 +99,7 @@ class CssCalculationTest {
     }
 
     @Test
-    fun `背景变换按当前字号与冻结根字号求值且百分比calc不误用盒尺寸`() {
+    fun `背景变换按文档根字号求值且百分比推迟至绘制`() {
         val style = styleChapter(chapter("""
             html { font-size:30px; }
             p { font-size:20px; background-size:calc(1em + 2ex) calc(1rem + 4px);
@@ -109,18 +109,40 @@ class CssCalculationTest {
         """.trimIndent())).paragraph().style
         val size = style.backgroundSize as CssBackgroundSize.Explicit
         assertEquals(40f, size.width!!.value)
-        assertEquals(20f, size.height!!.value)
+        assertEquals(34f, size.height!!.value)
         assertEquals(12f, style.backgroundPosition.x.value)
         assertEquals(20f, style.backgroundPosition.y.value)
-        assertEquals(36f, style.transforms[0].x!!.value)
+        assertEquals(50f, style.transforms[0].x!!.value)
         assertEquals(20f, style.transforms[0].y!!.value)
-        assertEquals(0f, style.transforms[1].x!!.value)
+        assertEquals(99f, style.transforms[1].x!!.resolve(200f))
         assertEquals(-20f, style.transforms[2].y!!.value)
         assertEquals(40f, style.transformOriginX.value)
-        assertEquals(20f, style.transformOriginY.value)
+        assertEquals(34f, style.transformOriginY.value)
         val uppercase = styleChapter(chapter("p { background-size:CALC(50% + 1PX); transform:translateX(CaLc(50% - 1pX)); }")).paragraph().style
-        assertEquals(CssBackgroundSize.Auto, uppercase.backgroundSize)
-        assertEquals(CssLength(0f), uppercase.transforms.single().x)
+        assertEquals(101f, (uppercase.backgroundSize as CssBackgroundSize.Explicit).width!!.resolve(200f))
+        assertEquals(99f, uppercase.transforms.single().x!!.resolve(200f))
+    }
+
+    @Test
+    fun 变换背景与裁剪使用同一文档字号并按各轴求值() {
+        val style = styleChapter(chapter("""
+            html { font-size:30px }
+            p { font-size:20px; background-size:calc(50% + 1rem) calc(1rem + 4px);
+                background-position:calc(1rem - 1em) -1rem;
+                transform:translate(calc(50% - 1rem),calc(25% + 1em));
+                clip-path:inset(1rem 1em 5% 0) }
+        """.trimIndent())).paragraph().style
+        val size = style.backgroundSize as CssBackgroundSize.Explicit
+        assertEquals(130f, size.width!!.resolve(200f))
+        assertEquals(34f, size.height!!.resolve(80f))
+        assertEquals(10f, style.backgroundPosition.x.value)
+        assertEquals(-30f, style.backgroundPosition.y.value)
+        assertEquals(70f, style.transforms.single().x!!.resolve(200f))
+        assertEquals(40f, style.transforms.single().y!!.resolve(80f))
+        val clip = requireNotNull(style.clipPath)
+        assertEquals(30f, clip.insetTop.value)
+        assertEquals(20f, clip.insetRight.value)
+        assertEquals(4f, clip.insetBottom.resolve(80f))
     }
 
     @Test
@@ -151,17 +173,17 @@ class CssCalculationTest {
                 transform:translateX(-2ex) translate(-1em, -1rem) translate(calc(-1ex - 2px), -2ex); }
         """.trimIndent())).paragraph().style
         assertEquals(CssLength(-32f), style.backgroundPosition.x)
-        assertEquals(CssLength(-16f), style.backgroundPosition.y)
+        assertEquals(CssLength(8f), style.backgroundPosition.y)
         assertEquals(CssLength(-32f), style.transforms[0].x)
         assertEquals(CssLength(-32f), style.transforms[1].x)
-        assertEquals(CssLength(-16f), style.transforms[1].y)
+        assertEquals(CssLength(-40f), style.transforms[1].y)
         assertEquals(CssLength(-18f), style.transforms[2].x)
         assertEquals(CssLength(-32f), style.transforms[2].y)
         val standalone = styleChapter(chapter("p { font-size:32px; background-position:-2EX -1Em; transform:translate(-1Em,-1rEm); }")).paragraph().style
         assertEquals(CssLength(-32f), standalone.backgroundPosition.x)
         assertEquals(CssLength(-32f), standalone.backgroundPosition.y)
         assertEquals(CssLength(-32f), standalone.transforms.single().x)
-        assertEquals(CssLength(-16f), standalone.transforms.single().y)
+        assertEquals(CssLength(-DEFAULT_FONT_SIZE), standalone.transforms.single().y)
     }
 
     @Test

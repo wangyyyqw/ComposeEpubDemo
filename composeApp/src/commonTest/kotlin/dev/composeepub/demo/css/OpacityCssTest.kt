@@ -27,8 +27,15 @@ class OpacityCssTest {
 
     @Test
     fun `非法 opacity 不覆盖已有有效声明`() {
-        val style = styled(".outer { opacity: .3; opacity: 50% }").find("div").style
+        val style = styled(".outer { opacity: .3; opacity: 50 % }").find("div").style
         assertEquals(.3f, style.opacity)
+    }
+
+    @Test
+    fun 百分比透明度使用同一套级联和钳制规则() {
+        assertEquals(.375f, styled(".outer { opacity:.3; opacity:37.5% }").find("div").style.opacity)
+        assertEquals(0f, styled(".outer { opacity:-5% }").find("div").style.opacity)
+        assertEquals(1f, styled(".outer { opacity:125% }").find("div").style.opacity)
     }
 
     private fun styled(css: String): StyledElement {
