@@ -459,6 +459,35 @@ suspend fun inspect(file: Path): EpubMetadata =
 
 批量扫描时可以省略 `includeCover`，避免为每本书保留封面原始字节。`coverBytes` 在未请求、无封面、不可读或超限时为 `null`。宿主负责按需解码。已开书时直接读取 `session.metadata`，它包含书名、作者、语言、章节、目录、封面路径和资源统计，不加载封面字节。
 
+`EpubMetadata` 还提供出版社 `publisher`、出版日期 `publicationDate`、简介 `description` 和主标识符 `identifier`。缺省值均为空字符串，日期保留原书格式。
+
+### 检查 EPUB 可读性
+
+```kotlin
+import dev.composeepub.engine.inspectEpub
+import okio.Path
+
+suspend fun checkBook(file: Path) {
+    val report = inspectEpub(file, checkChapters = true)
+    println("${report.level}，已检查 ${report.checkedChapters} 章")
+    for (issue in report.issues) println("${issue.code} ${issue.path} ${issue.message}")
+}
+```
+
+默认检查包结构、目录和清单引用。开启 `checkChapters` 后逐章解析正文和关联样式，读完即释放当前章的引用。两种检查都不逐一解码图片或字体。完整条目读取时使用可用的中央目录 CRC，仅读取图片头时不校验整张图片。缺少显式封面时可能扫描正文寻找首图。
+
+| 等级 | 含义 |
+|---|---|
+| L0 | 检查范围内未发现损坏，允许存在字体混淆提示 |
+| L1 | 引用已恢复或存在轻微格式问题 |
+| L2 | 部分资源、章节或目录不可用 |
+| L3 | 已恢复书籍结构，或深度检查发现超过半数章节无法读取 |
+| L4 | 无法打开、内容受保护或深度检查发现所有章节均不可读 |
+
+`E_ARCHIVE` 和 `E_PACKAGE` 分别表示归档和包结构失败。`E_ZIP_CRC`、`E_ZIP_LOCAL_HEADER`、`E_ZIP_ENTRY` 指向损坏条目。`E_EPUB_ENCRYPTED` 表示不支持的内容保护，`I_FONT_OBFUSCATED` 表示已识别的字体混淆。书脊保留原槽位，首次打开未指定位置时跳过前置读取失败的章节。指定位置或显式导航失败时不会自动跳到其他章。
+
+本地文件和流式复制不再设置 512 MiB 整书上限，仍需足够的存储空间。单章解压后最多 16 MiB，普通资源 32 MiB，元数据 XML 2 MiB。长章节分块填充输入数组，解析时仍需容纳整章文本与 DOM。
+
 ### 使用完整会话嵌入阅读组件
 
 以下函数可以放在宿主的 `commonMain` 中。菜单和进度由宿主接收，用户切换文件或离开组合时自动关闭会话。

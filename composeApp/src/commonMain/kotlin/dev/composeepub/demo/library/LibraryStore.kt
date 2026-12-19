@@ -3,7 +3,6 @@ package dev.composeepub.demo.library
 import com.fleeksoft.ksoup.parser.Parser
 import com.fleeksoft.ksoup.nodes.Element
 import dev.composeepub.demo.epub.EpubBook
-import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.isExplicitlyClosedTree
 import dev.composeepub.demo.position.comparePointCfis
@@ -388,13 +387,10 @@ internal class LibraryStore(
         hash.buffer().use { input ->
             files.sink(destination).buffer().use { output ->
                 val buffer = Buffer()
-                var total = 0L
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val count = input.read(buffer, 8192)
                     if (count == -1L) break
-                    total += count
-                    if (total > MAX_EPUB_FILE_BYTES) throw IOException("EPUB 文件超过 512 MiB")
                     output.write(buffer, count)
                 }
             }
@@ -402,10 +398,18 @@ internal class LibraryStore(
         return hash.hash.hex()
     }
 
-    private fun inspect(source: Path, id: String, staging: Path): BookEntry {
+    private suspend fun inspect(source: Path, id: String, staging: Path): BookEntry {
+        val context = currentCoroutineContext()
         val book = EpubBook.open(source)
         try {
-            book.loadChapter(0)
+            for (index in book.chapters.indices) {
+                try {
+                    book.loadChapterWithCancellation(index) { context.ensureActive() }
+                    break
+                } catch (error: IOException) {
+                    if (index == book.chapters.lastIndex) throw error
+                }
+            }
             val cover = book.coverPath?.let(book::readResource)
             if (cover != null) files.write(staging / "cover") { write(cover) }
             return BookEntry(id, book.title, book.author, cover != null)

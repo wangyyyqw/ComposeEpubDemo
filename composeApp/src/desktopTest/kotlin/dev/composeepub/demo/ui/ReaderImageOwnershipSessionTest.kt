@@ -6,8 +6,10 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.MAX_EPUB_CHAPTER_BYTES
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.position.progressBookEntries
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -135,12 +137,11 @@ class ReaderImageOwnershipSessionTest {
 
     @Test
     fun `准备章节失败后两个生命周期owner都归还`() {
-        // 缺失条目会在OPF打开时被剔除；保留条目并使章读取确实触发8MiB限制。
-        val entries = ownershipBookEntries().toMutableMap().apply {
-            this["OPS/c0.xhtml"] = ByteArray(8 * 1024 * 1024 + 1) { 32 }
-        }
+        // 仅保留一个超限章节，避免自动恢复到后续可读章。
+        val entries = progressBookEntries(listOf("")) +
+            ("OPS/chapter0.xhtml" to ByteArray(MAX_EPUB_CHAPTER_BYTES.toInt() + 1) { 32 })
         withOwnershipSession(entries) { f ->
-            assertEquals("OPS/c0.xhtml", f.book.chapters.first().path)
+            assertEquals("OPS/chapter0.xhtml", f.book.chapters.single().path)
             f.reader.setViewport(IntSize(200, 250), f.measurer)
             withTimeout(5_000) {
                 while (!f.reader.currentChapterFailed || f.resources.imageUsage.owners.isNotEmpty()) delay(1)

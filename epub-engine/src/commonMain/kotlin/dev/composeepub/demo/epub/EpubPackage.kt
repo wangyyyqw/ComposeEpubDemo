@@ -3,6 +3,7 @@ package dev.composeepub.demo.epub
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.parser.Parser
 import dev.composeepub.demo.position.BookProgressIndex
+import dev.composeepub.engine.EpubReadability
 import okio.FileSystem
 import okio.IOException
 import okio.Buffer
@@ -42,6 +43,10 @@ internal class EpubPackage(
     val opfPath: String? = null,
     val language: String = "",
     val missingResourceCount: Int = 0,
+    val publisher: String = "",
+    val date: String = "",
+    val description: String = "",
+    val identifier: String = "",
 )
 
 private class ManifestItem(
@@ -85,6 +90,7 @@ internal fun readEpubPackage(
             path.endsWith(".opf", ignoreCase = true) && !path.startsWith("META-INF/", ignoreCase = true)
         }
     if (opfPath != null) {
+        (zip as? CheckedArchive)?.record("E_CONTAINER_RECOVERED", opfPath, "扫描归档定位 OPF", EpubReadability.L3)
         return parsePackage(zip, opfPath, candidates)
             ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$opfPath")
     }
@@ -138,10 +144,12 @@ private fun FileSystem.hasExactEpubEntry(path: String): Boolean =
     metadataOrNull("/$path".toPath())?.isRegularFile == true
 
 private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<String>): EpubPackage? {
-    val opf = zip.readEpubXml(path, requireClosedTree = true)?.childNamed("package") ?: return null
+    val opf = zip.readEpubXml(path, requireClosedTree = true)?.childNamed("package")
+        ?: return if (zip is CheckedArchive && zip.damaged(path)) fallbackPackage(zip) else null
     val manifest = readManifest(opf, path)
     val spineElement = opf.childNamed("spine")
     val spine = readSpine(zip, manifest, spineElement).ifEmpty {
+        (zip as? CheckedArchive)?.record("E_SPINE_RECOVERED", path, "从清单或文件名重建书脊", EpubReadability.L3)
         readManifestChapters(zip, manifest.values)
     }.ifEmpty {
         // 冻结 importer.dart 的第二级恢复保留 OPF 元数据，按文件名扫描整包正文。
@@ -165,6 +173,9 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
         ?: spineElement?.attr("toc")?.trim()?.let(manifest::get)?.takeIf { it.href.isNotBlank() }
     val targets = EpubDocumentTargets(spine)
     val navigation = readEpubNavigation(zip, nav, listOfNotNull(ncx?.path), spine, targets)
+    if (navigation.source == EpubTocSource.Spine && (nav != null || ncx != null)) {
+        (zip as? CheckedArchive)?.record("E_TOC_FALLBACK", path, "声明的目录不可用，按书脊生成目录")
+    }
     val fontRefs = manifest.values.mapNotNull { item ->
         val entry = manifestResourcePath(path, item, resourceAliases) ?: return@mapNotNull null
         val mediaType = manifestFontMediaType(item.mediaType, item.path ?: item.href) ?: return@mapNotNull null
@@ -184,6 +195,7 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
         spine.mapIndexed { index, item ->
             val entry = zip.findEpubEntry(item.path)
             if (entry == null) {
+                (zip as? CheckedArchive)?.record("E_SPINE_MISSING", item.path, "章节文件缺失")
                 // 缺失章节须排除，避免全零权重降级时被恢复为可读章。
                 excluded.add(index)
                 0L
@@ -195,7 +207,10 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
         resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
-        missingResourceCount = resourceRepairs.missing)
+        missingResourceCount = resourceRepairs.missing,
+        publisher = metadata?.childNamed("publisher")?.text().orEmpty(),
+        date = metadata?.childNamed("date")?.text().orEmpty(),
+        description = metadata?.childNamed("description")?.text().orEmpty(), identifier = identifier.orEmpty())
 }
 
 private data class ManifestResourceRepairs(val aliases: Map<String, String>, val count: Int, val missing: Int)
@@ -214,7 +229,7 @@ private fun sniffManifestResourceAliases(
 ): ManifestResourceRepairs {
     val index = readManifestSniffIndex(zip, opfPath, manifest, archiveEntryNames)
         ?: return ManifestResourceRepairs(emptyMap(), 0, 0)
-    return countManifestResourceRepairs(opfPath, manifest, index)
+    return countManifestResourceRepairs(opfPath, manifest, index, zip as? CheckedArchive)
 }
 
 private fun readManifestSniffIndex(
@@ -246,6 +261,7 @@ private fun countManifestResourceRepairs(
     opfPath: String,
     manifest: Map<String, ManifestItem>,
     index: ManifestSniffIndex,
+    archive: CheckedArchive?,
 ): ManifestResourceRepairs {
     val aliases = mutableMapOf<String, String>()
     val paths = EpubResourcePaths(index.entries, aliases)
@@ -254,17 +270,23 @@ private fun countManifestResourceRepairs(
     for (item in manifest.values) {
         val expected = classifySniffType(item.mediaType) ?: continue
         val keys = epubResourceRepairKeys(opfPath, item.href)
-        if (paths.resolve(opfPath, item.href) != null) {
+        val actual = paths.resolve(opfPath, item.href)
+        if (actual != null) {
             val exactKeys = keys + epubResourceRepairKeys("", item.href)
-            if (exactKeys.none(index.exactPaths::containsExact) && keys.none(aliases::containsKey)) repairCount++
+            if (exactKeys.none(index.exactPaths::containsExact) && keys.none(aliases::containsKey)) {
+                archive?.record("E_RESOURCE_REPAIRED", item.href, "路径恢复至 $actual", EpubReadability.L1)
+                repairCount++
+            }
             continue
         }
         val selected = index.requests[keys to expected]?.let { index.sniffed.singleStemMatch(it) }
         if (selected == null) {
+            archive?.record("E_RESOURCE_MISSING", item.href, "清单中的图片或字体不可用")
             missing++
             continue
         }
         keys.forEach { aliases[it] = selected }
+        archive?.record("E_RESOURCE_REPAIRED", item.href, "按文件特征恢复至 $selected", EpubReadability.L1)
         repairCount++
     }
     return ManifestResourceRepairs(aliases.toMap(), repairCount, missing)
@@ -577,9 +599,15 @@ private fun readSpine(
         for ((elementIndex, ref) in spine.children().withIndex()) {
             if (ref.localName() != "itemref") continue
             val idref = ref.attr("idref").trim()
-            val declaredItem = manifest[idref] ?: continue
+            val declaredItem = manifest[idref]
+            if (declaredItem == null) {
+                (zip as? CheckedArchive)?.record("E_SPINE_IDREF", idref, "书脊引用的清单项不存在")
+                continue
+            }
             val (item, entry) = findChapter(zip, manifest, idref)
                 ?: (declaredItem to (declaredItem.path ?: continue))
+            if (entry != declaredItem.path) (zip as? CheckedArchive)?.record("E_SPINE_REPAIRED", entry,
+                "恢复书脊项 $idref 的正文引用", EpubReadability.L1)
             val refStep = (elementIndex + 1) * 2
             val cfiPath = "/$spineStep/$refStep[${escapeCfiAssertion(idref)}]"
             val linear = !ref.attr("linear").trim().equals("no", ignoreCase = true)

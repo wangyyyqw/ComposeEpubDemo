@@ -1,7 +1,6 @@
 package dev.composeepub.demo
 
 import dev.composeepub.demo.ui.PickedBook
-import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import dev.composeepub.demo.library.MAX_TXT_IMPORT_BYTES
 import java.io.File
 import java.io.IOException
@@ -39,7 +38,7 @@ internal class OpenDocumentRequest<T : Any> {
 
 internal suspend fun copyBookToCache(
     cacheDir: File,
-    maxBytes: Long = MAX_EPUB_FILE_BYTES,
+    maxBytes: Long = Long.MAX_VALUE,
     displayName: String? = null,
     openStream: () -> InputStream?,
 ): PickedBook {
@@ -54,7 +53,7 @@ internal suspend fun copyBookToCache(
             }
             val file = File.createTempFile("reader-", suffix, cacheDir)
             temporaryFile = file
-            val importLimit = minOf(maxBytes, if (suffix == ".txt") MAX_TXT_IMPORT_BYTES else MAX_EPUB_FILE_BYTES)
+            val importLimit = if (suffix == ".txt") minOf(maxBytes, MAX_TXT_IMPORT_BYTES) else maxBytes
             checkNotNull(openStream()).use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)

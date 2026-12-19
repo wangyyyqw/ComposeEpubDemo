@@ -101,6 +101,8 @@ private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
     val layoutContract: ChapterLayoutContract, val paper: Rect?, val dark: Boolean = false,
 )
+private class ChapterReadFailure(cause: okio.IOException) : okio.IOException(cause.message.orEmpty(), cause)
+
 private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class SearchHighlightRequest(val hit: ReaderSearchHit, val cfi: String, val version: Int)
 private data class ChapterPreparation(
@@ -1321,10 +1323,16 @@ class ReaderSession internal constructor(
                     }
                 } catch (error: CancellationException) {
                     throw error
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     ensureActive()
                     if (pagination === request && tasks.isChapterOwner(index, owner)) {
                         val previous = chapters[index] as? ChapterPages.Ready
+                        // 仅首次打开且没有指定位置时跳过损坏的前置章节，导航失败仍保留原页。
+                        if (error is ChapterReadFailure && index == chapterIndex && previous == null && !positionReady &&
+                            navigation == null && pendingCfi == null && anchorCfi == null && index < book.chapters.lastIndex) {
+                            chapterIndex = index + 1
+                            prepareChapter(chapterIndex)
+                        }
                         acceptPages(index, previous?.copy(failed = true, layoutFingerprint = null) ?: ChapterPages.Failed)
                     }
                 }
@@ -1861,8 +1869,10 @@ class ReaderSession internal constructor(
         val dark = request.dark
         val path = book.chapters[index].path
         val chapter = worker.withLock {
-            contentCache.chapter(index, path) ?: book.loadChapterWithCancellation(index) {
-                context.ensureActive()
+            contentCache.chapter(index, path) ?: try {
+                book.loadChapterWithCancellation(index) { context.ensureActive() }
+            } catch (error: okio.IOException) {
+                throw ChapterReadFailure(error)
             }.also(contentCache::putChapter)
         }
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }

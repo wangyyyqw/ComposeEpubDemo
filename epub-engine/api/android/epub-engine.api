@@ -3205,6 +3205,27 @@ public final class dev/composeepub/engine/EpubInlineBox {
 	public final fun getSourcePath ()Ljava/util/List;
 }
 
+public final class dev/composeepub/engine/EpubInspection {
+	public static final field $stable I
+	public final fun getCheckedChapters ()I
+	public final fun getIssues ()Ljava/util/List;
+	public final fun getLevel ()Ldev/composeepub/engine/EpubReadability;
+	public final fun getMetadata ()Ldev/composeepub/engine/EpubMetadata;
+}
+
+public final class dev/composeepub/engine/EpubInspectionKt {
+	public static final fun inspectEpub (Lokio/Path;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun inspectEpub$default (Lokio/Path;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class dev/composeepub/engine/EpubIssue {
+	public static final field $stable I
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getLevel ()Ldev/composeepub/engine/EpubReadability;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+}
+
 public final class dev/composeepub/engine/EpubLine {
 	public static final field $stable I
 	public final fun getBaseFontFamilies ()Ljava/util/List;
@@ -3311,9 +3332,13 @@ public final class dev/composeepub/engine/EpubMetadata {
 	public final fun getContents ()Ldev/composeepub/engine/EpubContents;
 	public final fun getCoverBytes ()[B
 	public final fun getCoverPath ()Ljava/lang/String;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getIdentifier ()Ljava/lang/String;
 	public final fun getLanguage ()Ljava/lang/String;
 	public final fun getLayoutWarnings ()Ljava/util/List;
 	public final fun getMissingResourceCount ()I
+	public final fun getPublicationDate ()Ljava/lang/String;
+	public final fun getPublisher ()Ljava/lang/String;
 	public final fun getResourceRepairCount ()I
 	public final fun getTitle ()Ljava/lang/String;
 	public final fun getToc ()Ljava/util/List;
@@ -3416,6 +3441,17 @@ public final class dev/composeepub/engine/EpubPalette {
 	public final fun getText-0d7_KjU ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/engine/EpubReadability : java/lang/Enum {
+	public static final field L0 Ldev/composeepub/engine/EpubReadability;
+	public static final field L1 Ldev/composeepub/engine/EpubReadability;
+	public static final field L2 Ldev/composeepub/engine/EpubReadability;
+	public static final field L3 Ldev/composeepub/engine/EpubReadability;
+	public static final field L4 Ldev/composeepub/engine/EpubReadability;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/engine/EpubReadability;
+	public static fun values ()[Ldev/composeepub/engine/EpubReadability;
 }
 
 public final class dev/composeepub/engine/EpubReadingKt {

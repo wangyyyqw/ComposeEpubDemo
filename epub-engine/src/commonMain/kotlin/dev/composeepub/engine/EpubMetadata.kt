@@ -16,6 +16,10 @@ class EpubMetadata internal constructor(book: EpubBook, val coverBytes: ByteArra
     val author: String = book.author
     /** OPF 首个语言声明，缺失时为空字符串。 */
     val language: String = book.language
+    val publisher: String = book.publisher
+    val publicationDate: String = book.date
+    val description: String = book.description
+    val identifier: String = book.identifier
     val chapters: List<EpubChapterRef> = book.chapters
     val toc: List<EpubTocEntry> = book.toc
     val tocSource: EpubTocSource = book.tocSource

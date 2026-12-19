@@ -12,8 +12,9 @@ import okio.openZip
 import okio.use
 
 internal const val MAX_EPUB_METADATA_BYTES = 2L * 1024 * 1024
-internal const val MAX_EPUB_CHAPTER_BYTES = 8L * 1024 * 1024
+internal const val MAX_EPUB_CHAPTER_BYTES = 16L * 1024 * 1024
 const val MAX_EPUB_RESOURCE_BYTES = 32L * 1024 * 1024
+/** 兼容旧调用方的整包内存构造上限。文件读取按条目限额。 */
 const val MAX_EPUB_FILE_BYTES = 512L * 1024 * 1024
 
 internal fun openEpubArchive(file: Path): FileSystem {
@@ -23,9 +24,7 @@ internal fun openEpubArchive(file: Path): FileSystem {
     } catch (error: IOException) {
         throw IOException("无法访问 EPUB 文件「${file.name}」", error)
     }
-    val size = metadata?.takeIf { it.isRegularFile }?.size
-        ?: throw IOException("找不到可读取的 EPUB 文件「${file.name}」")
-    if (size > MAX_EPUB_FILE_BYTES) throw IOException("EPUB 文件超过 512 MiB：${file.name}")
+    if (metadata?.isRegularFile != true) throw IOException("找不到可读取的 EPUB 文件「${file.name}」")
     return try {
         system.openZip(file)
     } catch (error: IOException) {
@@ -34,9 +33,9 @@ internal fun openEpubArchive(file: Path): FileSystem {
 }
 
 /** 仅读取 ZIP 目录名称；失败时沿用现有目录扫描，不改变 Okio 的归档打开能力。 */
-internal fun readEpubArchiveEntryNames(file: Path): List<String> = try {
+internal fun readEpubArchiveEntryNames(file: Path, checksums: MutableMap<String, Int> = mutableMapOf()): List<String> = try {
     FileSystem.SYSTEM.openReadOnly(file).use { handle ->
-        readZipCentralDirectoryNames(handle)
+        readZipCentralDirectoryNames(handle, checksums)
     }
 } catch (_: IOException) {
     emptyList()
@@ -49,7 +48,7 @@ private const val ZIP_CENTRAL_SIGNATURE = 0x02014b50L
 private const val ZIP_EOCD_FIXED_BYTES = 22
 private const val ZIP_MAX_COMMENT_BYTES = 0xffff
 
-private fun readZipCentralDirectoryNames(handle: FileHandle): List<String> {
+private fun readZipCentralDirectoryNames(handle: FileHandle, checksums: MutableMap<String, Int>): List<String> {
     val fileSize = handle.size()
     if (fileSize < ZIP_EOCD_FIXED_BYTES) return emptyList()
 
@@ -78,10 +77,10 @@ private fun readZipCentralDirectoryNames(handle: FileHandle): List<String> {
     if (centralOffset < 0L || centralSize < 0L || centralOffset > eocdOffset || centralSize > eocdOffset - centralOffset) {
         return emptyList()
     }
-    return readZipEntryNames(handle, entryCount.toInt(), centralOffset, centralSize)
+    return readZipEntryNames(handle, entryCount.toInt(), centralOffset, centralSize, checksums)
 }
 
-private fun readZipEntryNames(handle: FileHandle, entryCount: Int, offset: Long, size: Long): List<String> {
+private fun readZipEntryNames(handle: FileHandle, entryCount: Int, offset: Long, size: Long, checksums: MutableMap<String, Int>): List<String> {
     val names = ArrayList<String>(entryCount)
     var remaining = size
     handle.source(offset).buffer().use { source ->
@@ -89,7 +88,9 @@ private fun readZipEntryNames(handle: FileHandle, entryCount: Int, offset: Long,
             if (remaining < 46L || source.readIntLe().toLong() != ZIP_CENTRAL_SIGNATURE) {
                 throw IOException("EPUB ZIP 中央目录签名无效")
             }
-            source.skip(24L) // 版本、标志、压缩方式、时间、CRC 与压缩前后大小。
+            source.skip(12L)
+            val crc = source.readIntLe()
+            source.skip(8L)
             val nameLength = source.readShortLe().toInt() and 0xffff
             val extraLength = source.readShortLe().toInt() and 0xffff
             val commentLength = source.readShortLe().toInt() and 0xffff
@@ -102,7 +103,10 @@ private fun readZipEntryNames(handle: FileHandle, entryCount: Int, offset: Long,
             // 与 Okio ZIP 文件系统使用相同路径规则，且不把目录当作 OPF。
             if (!rawName.endsWith('/')) {
                 val name = "/".toPath().resolve(rawName).toString().removePrefix("/")
-                if (name.isNotEmpty()) names.add(name)
+                if (name.isNotEmpty()) {
+                    names.add(name)
+                    checksums[name] = crc
+                }
             }
         }
     }
@@ -165,7 +169,7 @@ private fun ByteArray.readZipU64(index: Int): Long {
     return value
 }
 
-internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
+internal fun FileSystem.readEpubEntry(path: String, limit: Long, checkCancellation: () -> Unit = {}): ByteArray? {
     val (entry, metadata) = try {
         findEpubEntry(path)
     } catch (error: IOException) {
@@ -173,15 +177,11 @@ internal fun FileSystem.readEpubEntry(path: String, limit: Long): ByteArray? {
     } ?: return null
 
     val size = metadata.size ?: throw IOException("无法确定 EPUB 条目大小「$path」")
-    if (size !in 0..limit) throw IOException("EPUB 条目超过 ${limit / 1024} KiB：$path")
-    return try {
-        read(entry) {
-            val bytes = readByteArray(size)
-            bytes.takeIf { exhausted() }
-        }
-    } catch (error: IOException) {
-        throw IOException("无法读取 EPUB 条目「$path」", error)
-    } ?: throw IOException("EPUB 条目大小与 ZIP 目录不一致「$path」")
+    if (size !in 0..limit) {
+        (this as? CheckedArchive)?.record("E_ENTRY_LIMIT", path, "条目超过 ${limit / 1024} KiB")
+        throw IOException("EPUB 条目超过 ${limit / 1024} KiB：$path")
+    }
+    return readCheckedEntry(entry, size, checkCancellation)
 }
 
 /** 脚注候选读取按实际 ZIP 键读取，并区分完整载荷失败与大小／准入拒绝。 */
@@ -202,10 +202,7 @@ internal fun FileSystem.readExactEpubEntry(path: String, limit: Long): EpubExact
     val size = metadata.size ?: return EpubExactEntryRead.Rejected
     if (size !in 0..limit) return EpubExactEntryRead.Rejected
     return try {
-        source(exactPath).buffer().use { source ->
-            val bytes = source.readByteArray(size)
-            if (!source.exhausted()) EpubExactEntryRead.Unreadable else EpubExactEntryRead.Bytes(bytes)
-        }
+        EpubExactEntryRead.Bytes(readCheckedEntry(exactPath, size) {})
     } catch (_: IOException) {
         EpubExactEntryRead.Unreadable
     }

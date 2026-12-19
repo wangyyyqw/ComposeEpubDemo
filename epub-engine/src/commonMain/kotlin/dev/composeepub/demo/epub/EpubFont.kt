@@ -5,6 +5,8 @@ import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
+import okio.Path.Companion.toPath
+import dev.composeepub.engine.EpubReadability
 
 /** 字体清单项，包含规范包内路径及归一化的清单媒体类型。 */
 data class EpubFontRef(val path: String, val mediaType: String)
@@ -49,8 +51,10 @@ internal fun readEpubFonts(
     identifier: String?,
     aliases: Map<String, String> = emptyMap(),
 ): EpubFonts {
-    if (refs.isEmpty()) return EpubFonts(refs, emptyMap(), null)
-    val encryption = zip.readEpubXml("META-INF/encryption.xml")?.childNamed("encryption")
+    val declaration = "META-INF/encryption.xml"
+    if (zip.metadataOrNull("/$declaration".toPath()) == null) return EpubFonts(refs, emptyMap(), null)
+    val encryption = zip.readEpubXml(declaration, requireClosedTree = true)?.childNamed("encryption")
+    if (encryption == null) (zip as? CheckedArchive)?.record("E_ENCRYPTION_XML", declaration, "加密声明损坏，无法确定保护状态")
     val protection = buildMap {
         for (resource in encryption?.children().orEmpty()) {
             if (resource.localName() != "encrypteddata") continue
@@ -67,6 +71,14 @@ internal fun readEpubFonts(
             }
             val previous = get(path)
             put(path, if (previous == null || previous == scheme) scheme else EpubFontProtection.Unsupported)
+        }
+    }
+    for ((path, scheme) in protection) {
+        if (refs.any { it.path == path }) {
+            if (scheme == EpubFontProtection.Unsupported) (zip as? CheckedArchive)?.record("E_FONT_PROTECTED", path, "不支持此字体保护方式")
+            else (zip as? CheckedArchive)?.record("I_FONT_OBFUSCATED", path, "字体混淆 $scheme", EpubReadability.L0)
+        } else if (zip.findEpubEntry(path) != null) {
+            throw EpubOpenFailure("E_EPUB_ENCRYPTED", "检测到受保护的 EPUB 资源「$path」")
         }
     }
     return EpubFonts(refs, protection, identifier)

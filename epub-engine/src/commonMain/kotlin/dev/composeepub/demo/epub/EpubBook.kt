@@ -3,6 +3,7 @@ package dev.composeepub.demo.epub
 import dev.composeepub.demo.position.cfiMatchesChapterPackage
 import dev.composeepub.demo.position.BookProgressIndex
 import dev.composeepub.demo.concurrent.ReaderLock
+import dev.composeepub.engine.EpubReadability
 import okio.Buffer
 import okio.FileSystem
 import okio.IOException
@@ -27,6 +28,11 @@ class EpubBook private constructor(
     /** 保留实际打开的包路径和首个语言声明，直接扫描章节时没有包路径。 */
     internal val opfPath: String? = publication.opfPath
     internal val language: String = publication.language
+    internal val publisher = publication.publisher
+    internal val date = publication.date
+    internal val description = publication.description
+    internal val identifier = publication.identifier
+    internal val issues get() = lock.withLock { (archive as? CheckedArchive)?.snapshot().orEmpty() }
     val author: String = publication.author
     val coverPath: String? = publication.coverPath
     val toc: List<EpubTocEntry> = publication.navigation.entries
@@ -95,10 +101,8 @@ class EpubBook private constructor(
         checkCancellation()
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("章节索引超出范围：$index")
-        val bytes = zip.readEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES)
+        val text = zip.readEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES, checkCancellation)?.decodeEpubText()
             ?: throw IOException("找不到 EPUB 章节「${item.path}」")
-        checkCancellation()
-        val text = bytes.decodeEpubText()
         checkCancellation()
         readEpubChapter(zip, item, text, resourcePaths, checkCancellation).copy(layoutExtension = layoutExtension)
     }
@@ -192,10 +196,17 @@ class EpubBook private constructor(
 
     companion object {
         fun open(file: Path): EpubBook {
-            val zip = openEpubArchive(file)
+            val zip = CheckedArchive(openEpubArchive(file))
             try {
-                val archiveNames = readEpubArchiveEntryNames(file)
-                val publication = readEpubPackage(zip, archiveEntryNames = archiveNames)
+                val archiveNames = readEpubArchiveEntryNames(file, zip.checksums)
+                zip.checkContainer()
+                val publication = try {
+                    readEpubPackage(zip, archiveEntryNames = archiveNames)
+                } catch (error: IOException) {
+                    if (error is EpubOpenFailure) throw error
+                    throw EpubOpenFailure("E_PACKAGE", error.message.orEmpty(), error)
+                }
+                zip.reportPackage(publication)
                 val resourceNames = archiveNames.ifEmpty {
                     zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
                 }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
@@ -207,6 +218,25 @@ class EpubBook private constructor(
             }
         }
     }
+}
+
+internal class EpubOpenFailure(val code: String, message: String, cause: Throwable? = null) : IOException(message, cause)
+
+private fun CheckedArchive.checkContainer() {
+    for (path in listOf("META-INF/license.lcpl", "META-INF/sinf.xml")) {
+        if (metadataOrNull("/$path".toPath())?.isRegularFile == true) {
+            throw EpubOpenFailure("E_EPUB_ENCRYPTED", "检测到受保护的 EPUB（$path），不支持读取")
+        }
+    }
+    if (readOptionalEpubEntry("mimetype", 128)?.decodeToString() != "application/epub+zip") {
+        record("E_OCF", "mimetype", "缺少或未正确声明 EPUB 类型，继续检查包结构", EpubReadability.L1)
+    }
+}
+
+private fun CheckedArchive.reportPackage(book: EpubPackage) {
+    if (book.opfPath == null) record("E_OPF_RECOVERED", "", "按文件名恢复阅读顺序", EpubReadability.L3)
+    if (book.layoutExtension.warnings.isNotEmpty()) record("E_LAYOUT", "META-INF/duokan-extension.xml",
+        book.layoutExtension.warnings.joinToString("，"), EpubReadability.L1)
 }
 
 data class EpubChapterRef(val path: String, val title: String?)

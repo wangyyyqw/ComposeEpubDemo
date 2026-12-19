@@ -163,14 +163,12 @@ private fun readEpubChapterContent(
     } else EpubElement(
         "html", emptyMap(), listOf(EpubElement("head", emptyMap(), emptyList()), EpubElement("body", emptyMap(), listOf(root))),
     )
-    val sheets = readStyleSheets(zip, source, item.path, checkCancellation)
+    val sheets = readStyleSheets(zip, source, item.path, resourcePaths, checkCancellation)
     checkCancellation()
     return EpubChapter(item.index, item.path, html, sheets, item.packageCfiPath, item.properties, resourcePaths = resourcePaths)
 }
 
-private fun readChapterRoot(item: EpubSpineItem, text: String, checkCancellation: () -> Unit): Element {
-    checkCancellation()
-    val source = text.normalizeMarkupNewlines()
+private fun readChapterRoot(item: EpubSpineItem, source: String, checkCancellation: () -> Unit): Element {
     checkCancellation()
     if (item.mediaType != "text/html") {
         val document = Parser.xmlParser().setTrackPosition(true).parseEpubMarkup(source, item.path, checkCancellation)
@@ -187,7 +185,7 @@ private fun readChapterRoot(item: EpubSpineItem, text: String, checkCancellation
 }
 
 // 先转换字面换行，保证 XML 实体引用产生的回车仍计入 UTF-16 偏移。
-internal fun String.normalizeMarkupNewlines(): String = replace("\r\n", "\n").replace('\r', '\n')
+internal fun String.normalizeMarkupNewlines(): String = if ('\r' !in this) this else replace("\r\n", "\n").replace('\r', '\n')
 
 internal fun Parser.parseEpubMarkup(text: String, path: String, checkCancellation: () -> Unit = {}): Document {
     checkCancellation()
@@ -283,6 +281,8 @@ private fun String.withEpubEntityFallback(node: TextNode, sourceMarkup: String?)
     val start = range.startPos()
     val end = range.endPos()
     if (start < 0 || end > sourceMarkup.length || start >= end) return this
+    // 普通长文本不需要复制来源子串或分配等长的实体重写缓冲。
+    if ((start until end).none { sourceMarkup[it] == '&' }) return this
     return withEpubEntityFallback(sourceMarkup.substring(start, end))
 }
 
@@ -396,6 +396,7 @@ private fun readStyleSheets(
     zip: FileSystem,
     root: Element,
     path: String,
+    resourcePaths: EpubResourcePaths,
     checkCancellation: () -> Unit,
 ): List<EpubStyleSheet> = buildList {
     var remaining = MAX_CHAPTER_STYLE_BYTES
@@ -426,9 +427,8 @@ private fun readStyleSheets(
                 val href = element.attr("href").takeIf(String::isNotBlank) ?: continue
                 val target = resolveEpubPath(path, href) ?: continue
                 checkCancellation()
-                val actual = try {
-                    zip.findEpubEntry(target)?.first?.toString()?.removePrefix("/")
-                } catch (_: IOException) {
+                val actual = resourcePaths.resolve(path, href) ?: run {
+                    (zip as? CheckedArchive)?.record("E_STYLE_MISSING", target, "样式表路径缺失或有歧义")
                     null
                 } ?: continue
                 checkCancellation()
