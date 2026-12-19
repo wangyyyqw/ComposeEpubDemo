@@ -37,7 +37,7 @@ def instrument(project: Path):
     code = insert(code, "        val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }",
                   '        timer.sample("xhtml")\n')
     code = insert(code, "        val styled = prepareStyledChapter(", '        timer.sample("sheets")\n')
-    code = insert(code, "        val coordinates = ",
+    code = insert(code, "        val coordinates = prepared.coordinates",
                   '        timer.sample("cascade")\n')
     code = insert(code, "        val lease = fonts.chapterLease(styled)", '        timer.sample("coordinates")\n')
     code = insert(code, "        ChapterPreparation(chapter, styled, coordinates, lease)", '        timer.sample("fonts")\n')

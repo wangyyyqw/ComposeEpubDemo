@@ -22,6 +22,23 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_benchmark_probe_markers(self):
+        from benchmark_probes import instrument
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            ui = project / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui"
+            ui.mkdir(parents=True)
+            source = root / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui"
+            for name in ("ReaderSession.kt", "BookFonts.kt"):
+                (ui / name).write_text((source / name).read_text())
+            instrument(project)
+            code = (ui / "ReaderSession.kt").read_text()
+            self.assertIn("fun benchmarkUsage()", code)
+            self.assertIn("private class BenchmarkClock", code)
+            self.assertIn('timer.sample("fonts")', code)
+            self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
+
     def test_books(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
