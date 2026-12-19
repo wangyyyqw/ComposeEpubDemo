@@ -345,14 +345,19 @@ internal fun cssAspectRatio(raw: String): Any? {
         words.lastOrNull() == "auto" -> raw.removeSuffix("auto")
         else -> raw
     }
+    val ratio = cssRatio(value) ?: return null
+    // 退化比例仍参与级联，实际布局与 auto 相同。
+    return if (ratio == 0f || ratio.isInfinite()) CssKeyword.Auto else CssAspectRatio(ratio, auto)
+}
+
+internal fun cssRatio(value: String): Float? {
     val parts = value.cssSplit("/")
     if (parts.size > 2) return null
     val numerator = ratioNumber(parts.first()) ?: return null
     val denominator = if (parts.size == 2) ratioNumber(parts.last()) ?: return null else 1.0
-    // 退化比例仍参与级联，实际布局与 auto 相同。
-    if (numerator == 0.0 || denominator == 0.0) return CssKeyword.Auto
-    val ratio = (numerator / denominator).toFloat()
-    return if (ratio.isFinite() && ratio > 0f) CssAspectRatio(ratio, auto) else null
+    if (numerator == 0.0) return 0f
+    if (denominator == 0.0) return Float.POSITIVE_INFINITY
+    return (numerator / denominator).toFloat().takeIf { it.isFinite() && it > 0f }
 }
 
 private fun ratioNumber(token: String): Double? {

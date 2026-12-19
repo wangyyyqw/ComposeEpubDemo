@@ -139,6 +139,31 @@ class PageDataTest {
     }
 
     @Test
+    fun 同一宿主旋转后按宽度区间和视口比例重算正文行框() = withFixture(
+        firstBody = """<style>
+            p { width:90px; background:red; margin:0 }
+            @media (30em &lt; width &lt;= 40em) and (aspect-ratio > 1) { p { width:300px } }
+            @media (min-width:100) { p { width:20px } }
+            </style><p>山海之间山海之间山海之间</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                suspend fun lines(width: Int, height: Int, expected: Float): List<String> {
+                    val data = book.layout(width, height, fontSize = 20f).data
+                    assertEquals(expected, data.backgrounds.single { it.color == Color.Red }.rect.width)
+                    return data.lines.map { it.text }
+                }
+                val portrait = lines(360, 640, 90f)
+                val landscape = lines(640, 360, 300f)
+                assertEquals(3, portrait.size)
+                assertEquals(1, landscape.size)
+                assertEquals(portrait.joinToString(""), landscape.joinToString(""))
+                assertEquals(portrait, lines(360, 640, 90f))
+            }
+        }
+    }
+
+    @Test
     fun 比例块的绘制边界与子图自动尺寸使用同一套排版结果() = withFixture(
         cover = ByteArrayOutputStream().use { bytes ->
             ImageIO.write(BufferedImage(12, 10, BufferedImage.TYPE_INT_RGB), "png", bytes)

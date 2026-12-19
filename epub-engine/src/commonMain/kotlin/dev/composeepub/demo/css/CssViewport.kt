@@ -47,6 +47,6 @@ internal class CssViewport(val size: IntSize, val dark: Boolean = false) {
     }
 }
 
-private val viewportUnit = Regex(
+internal val viewportUnit = Regex(
     """(?i)(?<![\w.-])([-+]?(?:\d+(?:\.\d+)?|\.\d+))([sld]?v(?:min|max|h|w))\b""",
 )
