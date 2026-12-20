@@ -63,8 +63,8 @@ internal fun CssGradient.resolveCurrentColor(color: UInt?, modern: CssModernColo
     val wide = modern?.wide?.let { ink ->
         raw.wide.toMutableMap().also { colors -> for (i in refs.indices) colors[i] = ink }
     } ?: raw.wide
-    val space = if (refs.autoSpace && modern != null) ColorSpaces.Oklab else raw.space
-    val result = if (space == ColorSpaces.Srgb && raw.hints.isEmpty() && wide.isEmpty()) resolved
+    val space = if (refs.autoSpace && modern != null) GradientMix.Oklab else raw.space
+    val result = if (space == GradientMix.Srgb && raw.hints.isEmpty() && wide.isEmpty()) resolved
         else InterpolatedStops(resolved, space, raw.hints, wide)
     return withStops(result)
 }
@@ -80,7 +80,7 @@ internal fun List<CssGradientStop>.withMixOf(source: List<CssGradientStop>): Lis
 /** 提示以下一个作者色标的下标为键。纯相对位置只需首次绘制时取样，混合长度依实际渐变线解析。 */
 internal class InterpolatedStops(
     private val source: List<CssGradientStop>,
-    val space: ColorSpace,
+    val space: GradientMix,
     val hints: Map<Int, CssGradientStop>,
     val wide: Map<Int, Color>,
     val current: CurrentColorStops? = null,
@@ -129,34 +129,37 @@ internal class InterpolatedStops(
     private fun appendInterval(i: Int, start: Float, end: Float, midpoint: Float, result: MutableList<CssGradientStop>) {
         val left = wide[i - 1] ?: Color(source[i - 1].color.toInt())
         val right = wide[i] ?: Color(source[i].color.toInt())
-        if (left == right) return
+        // 同色的长弧会走完整一圈，不能按纯色跳过。
+        if (left == right && space.path != HuePath.Longer) return
+        val model = space.model
         val extended = left.colorSpace != ColorSpaces.Srgb || right.colorSpace != ColorSpaces.Srgb
-        val model = when {
-            extended && space == ColorSpaces.Srgb -> ColorSpaces.ExtendedSrgb
-            extended && space == ColorSpaces.LinearSrgb -> ColorSpaces.LinearExtendedSrgb
-            else -> space
+        val base = when {
+            extended && model == GradientSpace.Srgb -> ColorSpaces.ExtendedSrgb
+            extended && model == GradientSpace.Linear -> ColorSpaces.LinearExtendedSrgb
+            else -> model.base
         }
-        if (midpoint != .5f || model != ColorSpaces.Srgb) {
-            GradientSegment(start, end, model, result).append(left, right, midpoint)
-        }
+        if (midpoint == .5f && base == ColorSpaces.Srgb && !model.polar) return
+        val polar = if (model.polar) PolarSegment(space, left, right) else null
+        GradientSegment(start, end, base, result, polar).append(left, right, midpoint)
     }
 }
 
 /** 着色器原生按 sRGB 插值。仅在曲线偏离直线时二分，限制细分深度和每条渐变的额外色标数。 */
 private class GradientSegment(
     val start: Float, val end: Float, val space: ColorSpace, val output: MutableList<CssGradientStop>,
+    val polar: PolarSegment?,
 ) {
     private var left = Color.Unspecified
     private var right = Color.Unspecified
-    private class Sample(val position: Float, val weight: Float, val color: Color)
+    private class Sample(val position: Float, val weight: Float, val color: Color, val hue: Float)
 
     fun append(a: Color, b: Color, midpoint: Float) {
         if (midpoint <= 0f) return add(0f, b)
         if (midpoint >= 1f) return add(1f, a)
-        left = a.convert(space)
-        right = b.convert(space)
-        var previous = Sample(0f, 0f, a.convert(ColorSpaces.Srgb))
-        val last = Sample(1f, 1f, b.convert(ColorSpaces.Srgb))
+        left = if (polar == null) a.convert(space) else a
+        right = if (polar == null) b.convert(space) else b
+        var previous = Sample(0f, 0f, a.convert(ColorSpaces.Srgb), polar?.angle(0f) ?: 0f)
+        val last = Sample(1f, 1f, b.convert(ColorSpaces.Srgb), polar?.angle(1f) ?: 0f)
         if (midpoint == .5f) return split(previous, last, 0)
         // 与浏览器相同，在提示点的短侧三等分，长侧从提示点起取十三等分的前六段。
         val power = ln(.5f) / ln(midpoint)
@@ -165,20 +168,33 @@ private class GradientSegment(
             val offset = if (i < 0) short * (3 + i) / 3 else short + (1 - short) * i / 13
             val position = if (midpoint < .5f) offset else 1f - offset
             val weight = position.pow(power)
-            val point = Sample(position, weight, mix(weight))
-            if (space != ColorSpaces.Srgb) split(previous, point, 2)
+            val hue = polar?.angle(weight) ?: 0f
+            val point = Sample(position, weight, mix(weight, hue), hue)
+            splitHint(previous, point)
             add(position, point.color)
             previous = point
         }
-        if (space != ColorSpaces.Srgb) split(previous, last, 2)
+        splitHint(previous, last)
+    }
+
+    private fun splitHint(a: Sample, b: Sample) {
+        if (polar == null && space == ColorSpaces.Srgb) return
+        val endHue = polar?.hintEnd(a.hue, b.hue) ?: b.hue
+        val target = if (endHue == b.hue) b else Sample(b.position, b.weight, b.color, endHue)
+        split(a, target, 2)
     }
 
     private fun split(a: Sample, b: Sample, depth: Int) {
         if (depth == 12 || output.size >= MAX_SAMPLED_STOPS) return
         val weight = (a.weight + b.weight) * .5f
-        val color = mix(weight)
-        if (depth >= 2 && closeToLine(a.color, b.color, color)) return
-        val middle = Sample((a.position + b.position) * .5f, weight, color)
+        val hue = (a.hue + b.hue) * .5f
+        val color = mix(weight, hue)
+        if (depth >= 2 && closeToLine(a.color, b.color, color)) {
+            // 长弧可能越过色域边界，中点恰落在弦上时还需检查两侧。
+            if (polar == null || closeToLine(a.color, color, mix((a.weight + weight) * .5f, (a.hue + hue) * .5f)) &&
+                closeToLine(color, b.color, mix((weight + b.weight) * .5f, (hue + b.hue) * .5f))) return
+        }
+        val middle = Sample((a.position + b.position) * .5f, weight, color, hue)
         split(a, middle, depth + 1)
         add(middle.position, color)
         split(middle, b, depth + 1)
@@ -189,11 +205,12 @@ private class GradientSegment(
         output.add(CssGradientStop(color.toArgb().toUInt(), start + (end - start) * t))
     }
 
-    private fun mix(t: Float): Color {
+    private fun mix(t: Float, hue: Float): Color {
         val a = left.alpha * (1f - t)
         val b = right.alpha * t
         val alpha = a + b
         if (alpha == 0f) return Color.Transparent
+        if (polar != null) return polar.color(hue, b / alpha, alpha)
         return Color(
             (left.red * a + right.red * b) / alpha,
             (left.green * a + right.green * b) / alpha,

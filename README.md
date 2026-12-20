@@ -12,7 +12,7 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 
 ## 安装候选版 0.2.0-rc.1
 
-本地[从源码打包](#从源码打包)即可试用。翻页接口与首版不兼容，升级前请阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
+候选版对应提交 `c7d9df1`。后续渐变色相路径仅在[本地开发快照](#本地开发快照)中提供。翻页接口与首版不兼容，升级前请阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
 
 将 `compose-epub-0.2.0-rc.1.zip` 解压到宿主项目的 `libs/compose-epub-0.2.0-rc.1/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
 
@@ -55,7 +55,7 @@ fun ReaderScreen(
 
 ## 从源码打包
 
-两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分，打包保留已有的首版 ZIP 和校验文件。
+两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分。重建 `0.2.0-rc.1` 请在提交 `c7d9df1` 的独立目录中打包。当前源码仍沿用该基础版号，在同一目录打包会覆盖同名候选包。验证后续改动时使用下方的开发快照。
 
 在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
 

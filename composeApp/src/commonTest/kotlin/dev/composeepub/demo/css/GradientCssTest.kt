@@ -251,6 +251,25 @@ class GradientCssTest {
     }
 
     @Test
+    fun 渐变色相路径参与复制和级联且不能打断方向或形状() {
+        fun gradient(prefix: String) = assertNotNull(styled(
+            ".box{color:red;background:linear-gradient($prefix,currentColor,blue)}",
+        ).find("div").style.backgroundGradient as? CssLinearGradient)
+        val short = gradient("90deg in hsl")
+        assertEquals(short, gradient("IN HSL SHORTER HUE TO RIGHT"))
+        val long = gradient("in hsl longer hue 90deg")
+        assertEquals(long, long.copy(stops = long.stops.toList()))
+        assertEquals(0xffff0000u, long.stops.first().color)
+        assertEquals(6, setOf(short, long, gradient("90deg in hwb"), gradient("90deg in lch"),
+            gradient("90deg in oklch increasing hue"), gradient("90deg in oklch decreasing hue")).size)
+        for (bad in listOf("in hsl shorter", "in hwb hue", "in lab longer hue", "in lch nearer hue",
+            "to in oklch longer hue right", "in hsl in hwb", "in hsl longer hue shorter hue")) {
+            val style = styled(".box{background:lime;background:linear-gradient($bad,red,blue)}").find("div").style
+            assertEquals(0xff00ff00u, style.backgroundColor, bad)
+        }
+    }
+
+    @Test
     fun 过渡提示保留独立位置并拒绝连续提示和错误单位() {
         fun gradient(value: String) = styled(".box{background:$value}").find("div").style.backgroundGradient
         val hint = assertNotNull(gradient("linear-gradient(red,25%,blue)"))

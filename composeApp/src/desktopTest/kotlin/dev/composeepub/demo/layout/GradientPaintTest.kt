@@ -277,6 +277,30 @@ class GradientPaintTest {
     }
 
     @Test
+    fun 极坐标渐变按色相方向绕行且透明度不改变色相进度() {
+        fun check(value: String, expected: Color, x: Int = 119) {
+            val sample = Color(paint(pages(".box{height:160px;background:$value}").single()).getRGB(x, 80))
+            assertEquals(expected.red, sample.red, .018f, value)
+            assertEquals(expected.green, sample.green, .018f, value)
+            assertEquals(expected.blue, sample.blue, .018f, value)
+        }
+        check("linear-gradient(in hsl to right,red,blue)", Color.Magenta)
+        check("linear-gradient(90deg in hwb increasing hue,red,blue)", Color.Green)
+        check("linear-gradient(90deg in hsl longer hue,red 0 100%)", Color.Cyan)
+        check("linear-gradient(90deg in hsl,rgba(255,0,0,.5),blue)", Color(0xFFFF40FF))
+        check("linear-gradient(90deg in hsl,blue,gray,red)", Color(0xFF4040BF), 60)
+        check("linear-gradient(90deg in lch,gray,blue)", Color(0xFF0065D0))
+        check("radial-gradient(circle 240px at left center in lch,red,blue)", Color(0xFFF50086))
+        check("conic-gradient(in oklch from 90deg at right center,red,blue)", Color(0xFFBA00C2))
+
+        // 过渡提示两侧的每个新色标区间都需要重新选弧。取 Chrome 在 176px 宽度下的两个样点。
+        val gradient = "linear-gradient(to right in hsl longer hue,rgb(255,0,170) 10%,25%,rgb(60,240,10) 80%)"
+        val image = paint(pages(".box{width:176px;height:160px;background:$gradient}").single())
+        assertTrue(Color(image.getRGB(44, 80)).blue > .95f)
+        assertEquals(94f / 255, Color(image.getRGB(87, 80)).red, .012f)
+    }
+
+    @Test
     fun 当前色单色标按图像区域平铺并保留空隙中的背景色() {
         for (type in listOf("linear", "radial", "conic", "repeating-conic")) {
             val css = ".box{color:red;height:160px;background:blue $type-gradient(currentColor) center/80px 40px no-repeat}"

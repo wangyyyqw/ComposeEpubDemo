@@ -1,8 +1,6 @@
 package dev.composeepub.demo.css
 
 import androidx.compose.ui.graphics.Color as InkColor
-import androidx.compose.ui.graphics.colorspace.ColorSpace
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import dev.composeepub.demo.css.CssProperty.*
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.hasEpubUriScheme
@@ -1041,34 +1039,11 @@ private fun parseGradient(value: String): CssGradient? {
     val angular = kind == "conic"
     val parser = GradientStopParser(angular, parts.size)
     val prefix = if (parser.addColor(parts.first())) "" else parts.first().lowercase()
-    var prelude = prefix
-    var space: ColorSpace? = null
-    if ("in" in prefix) {
-        val words = prefix.cssWords()
-        val index = words.indexOf("in")
-        if (index >= 0) {
-            if (index != 0 && index != words.size - 2) return null
-            space = gradientColorSpace(words.getOrNull(index + 1)) ?: return null
-            prelude = (if (index == 0) words.drop(2) else words.dropLast(2)).joinToString(" ")
-        }
-    }
-    val stops = parser.finish(parts, space) ?: return null
+    val prelude = if ("in" in prefix) parser.readInterpolation(prefix) ?: return null else prefix
+    val stops = parser.finish(parts) ?: return null
     if (angular) return conicGradient(prelude, stops, repeating)
     if (kind == "linear") return linearGradient(prelude, stops, repeating)
     return radialGradient(prelude, stops, repeating)
-}
-
-private fun gradientColorSpace(name: String?): ColorSpace? = when (name) {
-    "srgb" -> ColorSpaces.Srgb
-    // 不含缺失通道时，线性坐标之间的矩阵变换和颜色插值可交换次序。
-    "srgb-linear", "xyz", "xyz-d50", "xyz-d65", "display-p3-linear" -> ColorSpaces.LinearSrgb
-    "display-p3" -> ColorSpaces.DisplayP3
-    "a98-rgb" -> ColorSpaces.AdobeRgb
-    "prophoto-rgb" -> ColorSpaces.ProPhotoRgb
-    "rec2020" -> ColorSpaces.Bt2020
-    "lab" -> ColorSpaces.CieLab
-    "oklab" -> ColorSpaces.Oklab
-    else -> null
 }
 
 /** 颜色与双位置在同一次解析中写入。仅为提示、超域色和 currentColor 记录附加位置。 */
@@ -1078,6 +1053,24 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
     private var wide: MutableMap<Int, InkColor>? = null
     private var modern = false
     private var current: MutableList<Int>? = null
+
+    private var interpolation: GradientMix? = null
+
+    fun readInterpolation(prefix: String): String? {
+        val words = prefix.cssWords()
+        val index = words.indexOf("in")
+        if (index < 0) return prefix
+        val space = GradientSpace.parse(words.getOrNull(index + 1)) ?: return null
+        val hasPath = words.getOrNull(index + 3) == "hue"
+        val count = if (hasPath) 4 else 2
+        if (index != 0 && index != words.size - count) return null
+        val path = if (hasPath) {
+            if (!space.polar) return null
+            HuePath.entries.firstOrNull { it.name.equals(words[index + 2], ignoreCase = true) } ?: return null
+        } else HuePath.Shorter
+        interpolation = GradientMix(space, path)
+        return (if (index == 0) words.drop(count) else words.dropLast(count)).joinToString(" ")
+    }
 
     fun addColor(text: String): Boolean {
         val words = text.backgroundWords()
@@ -1115,7 +1108,7 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
         else -> this
     }
 
-    fun finish(parts: List<String>, space: ColorSpace?): List<CssGradientStop>? {
+    fun finish(parts: List<String>): List<CssGradientStop>? {
         for (index in 1 until parts.size) {
             val part = parts[index]
             if (addColor(part)) continue
@@ -1125,9 +1118,9 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
             if (positions.put(stops.size, hint) != null) return null
         }
         if (stops.isEmpty()) return null
-        val mode = space ?: if (modern) ColorSpaces.Oklab else ColorSpaces.Srgb
-        if (mode == ColorSpaces.Srgb && hints == null && wide == null && current == null) return stops
-        val references = current?.let { CurrentColorStops(it, space == null) }
+        val mode = interpolation ?: if (modern) GradientMix.Oklab else GradientMix.Srgb
+        if (mode == GradientMix.Srgb && hints == null && wide == null && current == null) return stops
+        val references = current?.let { CurrentColorStops(it, interpolation == null) }
         return InterpolatedStops(stops, mode, hints.orEmpty(), wide.orEmpty(), references)
     }
 }

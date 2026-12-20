@@ -680,8 +680,11 @@ class HostRenderingTest {
                 val pixel = glyphs[x, row * h + y]
                 assertEquals(page[x, row * h + y], pixel)
                 val background = page[x, y]
-                if (pixel.green != background.green) continue
+                // 长弧可以经过纯绿。用和白纸反差最大的通道排除空白与字形边缘。
+                val darkest = minOf(background.red, background.green, background.blue)
+                if (darkest == 1f || minOf(pixel.red, pixel.green, pixel.blue) != darkest) continue
                 assertEquals(background.red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                assertEquals(background.green, pixel.green, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
                 assertEquals(background.blue, pixel.blue, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
                 checked++
             }
@@ -722,6 +725,16 @@ class HostRenderingTest {
                     assertEquals(page.firstCfi, page.cfiAt(data.boundsForRange(0, 1).single().center))
                 }
             }
+        }
+    }
+
+    @Test
+    fun 宿主分层绘制与多看填色共用色相弧且保留当前文字色() {
+        assertGradientLayers("linear-gradient(to right in hsl longer hue,currentColor,blue)", Color(0xFF04FF00), "red") {
+            assertEquals(0f, it)
+        }
+        assertGradientLayers("linear-gradient(in oklch decreasing hue 90deg,red,blue)", Color(0xFFBB00C1)) {
+            assertEquals(.48f, it, .02f)
         }
     }
 

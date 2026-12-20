@@ -2,7 +2,7 @@
 
 [快速接入](快速接入.md) · [返回首页](../README.md)
 
-本文适用于 `0.2.0-rc.1`。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
+本文适用于 `0.2.0-rc.1`，后续源码功能标注为开发快照。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
 
 ## 新接入推荐入口
 
@@ -199,7 +199,18 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 | `linear-gradient(in srgb-linear 90deg, red, blue)` | 中点约为 `#BC00BC` |
 | `linear-gradient(90deg, red, 25%, blue)` | 红蓝等量混合的位置移到宽度的四分之一 |
 
-`in` 可放在方向或形状参数之前或之后，支持上文列出的 `color()` 预定义空间以及 `lab`、`oklab`。透明度参与预乘插值。超出 sRGB 的现代色标尽量保留线性光分量，最后再转成八位 sRGB。暂不支持 `in hsl`、`in hwb`、`in lch`、`in oklch` 和指定色相路径。
+`in` 可放在方向或形状参数之前或之后，支持上文列出的 `color()` 预定义空间以及 `lab`、`oklab`。透明度参与预乘插值。超出 sRGB 的现代色标尽量保留线性光分量，最后再转成八位 sRGB。已归档的 `0.2.0-rc.1` 不支持极坐标插值。
+
+**开发快照**支持 `in hsl`、`in hwb`、`in lch` 和 `in oklch`。默认沿较短弧插值，可以在空间名后加 `shorter hue`、`longer hue`、`increasing hue` 或 `decreasing hue`。色相角按进度插值，其他通道按透明度加权。
+
+| CSS 值 | 可观察的效果 |
+| --- | --- |
+| `linear-gradient(90deg in hsl, red, blue)` | 中间为品红 |
+| `linear-gradient(in hsl longer hue to right, red, blue)` | 从红经黄、绿、青到蓝 |
+| `conic-gradient(in hwb longer hue, red 0 100%)` | 两端同为红色，色相走完一圈 |
+| `radial-gradient(circle in oklch decreasing hue, red, blue)` | 从圆心向外按色相角递减的方向插值 |
+
+色相路径只能用于这四种空间。`in srgb longer hue` 使整条渐变声明失效，保留此前有效的声明。LCH 和 OKLCH 中灰阶端点的色相对转换精度敏感，接近灰色或色域边界时可能与浏览器有可见差异。
 
 渐变中的 `currentColor` 取当前元素的文字色。例如父元素用红字和 `linear-gradient(currentColor, blue)`，子元素设置 `background-image: inherit; color: green`，子元素的渐变从绿到蓝。显式继承 `background-color: currentColor` 也按子元素取色。文字色来自 Display P3 等现代颜色时，默认插值空间仍为 Oklab。
 
@@ -609,7 +620,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化（v43）。当含 `currentColor` 或单个色标的渐变取代回退图片时，也可能改变绕排，布局指纹升至 v44。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化（v43）。当含 `currentColor` 或单个色标的渐变取代回退图片时，也可能改变绕排，候选版的布局指纹为 v44。开发快照支持极坐标渐变后，同样的回退场景会触发重排，指纹升至 v45。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 
