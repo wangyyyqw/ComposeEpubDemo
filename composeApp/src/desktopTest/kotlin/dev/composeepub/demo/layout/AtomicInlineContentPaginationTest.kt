@@ -39,6 +39,39 @@ import javax.imageio.ImageIO
 
 class AtomicInlineContentPaginationTest {
     @Test
+    fun 独立行内标题保留上下边框和标签内边距() {
+        val title = "padding:15px;border-top:1px solid white;border-bottom:1px solid white"
+        val label = "padding:5px 18px;border:1.4px solid gold;border-radius:7px;background:green"
+        val html = "<p style='text-align:right'><br/><b style='$title'>简介</b></p><p><b style='$label'>宁缺</b></p>"
+        render(html) { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals(2, page.borders.size)
+            val (heading, badge) = page.borders.sortedBy { it.rect.top }
+            assertEquals(220f, heading.rect.right, 1f)
+            assertEquals(1f, heading.sides.top.effectiveWidth)
+            assertEquals(1f, heading.sides.bottom.effectiveWidth)
+            assertEquals(0f, heading.sides.left.effectiveWidth)
+            assertEquals(badge.rect, page.backgrounds.single().rect)
+            assertTrue(badge.roundedBox != null)
+            val start = source.indexOf("宁缺")
+            val glyphs = page.boundsForRange(start, start + 2)
+            assertEquals(19.4f, glyphs.first().left - badge.rect.left, .1f)
+            assertEquals(19.4f, badge.rect.right - glyphs.last().right, .1f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 超宽带框文字回到普通换行并保留原文() {
+        render("<p><b style='border:1px solid red;padding:0 5px'>一二三四五六七八</b></p>", width = 65) {
+            chapter, pages, source, _ ->
+            assertTrue(pages.single().lines.size > 1)
+            assertEquals(source, pages.single().sourceText)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 相邻单字行内底色按内外边距分隔且居中保留原文命中() {
         val style = "background:rgba(25,25,25,.6);padding:.2em .2em .1em;margin-left:.1em;color:white"
         val title = "内容简介".map { "<span style='$style'>$it</span>" }.joinToString("")

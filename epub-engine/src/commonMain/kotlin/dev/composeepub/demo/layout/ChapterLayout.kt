@@ -971,13 +971,14 @@ private class ChapterFlow(
                         }
                     }
                 }
-                rubyDepth == 0 && current.background?.css === style &&
-                    node.isSpacedGrapheme(box.width, checkCancellation) -> {
+                rubyDepth == 0 && block.style.writingMode == CssWritingMode.HorizontalTb &&
+                    (current.background?.css === style && node.isSpacedGrapheme(box.width, checkCancellation) ||
+                        node.isBorderedLabel(block)) -> {
                     val outer = inline()
                     outer.openInlineMark()
                     val alignment = current.objectAlignment { span(it, null).span }
-                    val measured = measureSpacedGrapheme(node, box, alignment, outer.sourceOffset)
-                    if (measured == null) visitChildren(node, background, inlineDepth)
+                    val measured = measureInlineLabel(node, box, alignment, outer.sourceOffset)
+                    if (measured == null || measured.outerWidth > box.width) visitChildren(node, background, inlineDepth)
                     else outer.addBox(measured, span(style, null), sourceBoundary = false)
                 }
                 style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
@@ -1034,7 +1035,7 @@ private class ChapterFlow(
         }
     }
 
-    private suspend fun measureSpacedGrapheme(
+    private suspend fun measureInlineLabel(
         node: StyledElement, containing: FlowBox, alignment: InlineImageAlignment, offset: Int,
     ): InlineBox? {
         val style = node.style
@@ -1098,6 +1099,16 @@ private class ChapterFlow(
         return empty.copy(width = width + left + right, height = height + top + bottom,
             content = InlineBoxContent(paragraph, lines, left, top, baseline,
                 Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
+    }
+}
+
+/** 独占一行的带框文字按真实宽度对齐，混排正文保留原有断行机会。 */
+private fun StyledElement.isBorderedLabel(block: StyledElement): Boolean {
+    if (style.display != CssDisplay.Inline || style.visibility != CssVisibility.Visible ||
+        style.direction != CssDirection.Ltr || style.border.horizontal + style.border.vertical <= 0f) return false
+    val text = children.singleOrNull() as? StyledText ?: return false
+    return text.sourcePath != null && text.text.isNotBlank() && block.children.all {
+        it === this || it is StyledText && it.text.isBlank() || it is StyledElement && it.tag == "br"
     }
 }
 
