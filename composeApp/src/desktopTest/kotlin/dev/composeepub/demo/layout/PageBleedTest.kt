@@ -49,6 +49,19 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 标题负上边距可进入安全区但不拉伸背景() {
+        for (margin in listOf(28, 40)) {
+            val page = pages("<h1>简介</h1>", "h1{margin:-${margin}px auto 0;padding-top:45px;" +
+                "width:60px;background:black;color:white;text-align:center}").single()
+            pixels(page) { color ->
+                assertEquals(Color.Black, color(120, 6))
+                assertEquals(if (margin == 28) Color.White else Color.Black, color(120, 0))
+                assertEquals(Color.White, color(80, 6))
+            }
+        }
+    }
+
+    @Test
     fun 纸面固定标题可绘入页眉而普通定位内容仍受正文裁剪() {
         val body = "<c><h1>ABC</h1></c><div></div><p>正文</p>"
         val style = """

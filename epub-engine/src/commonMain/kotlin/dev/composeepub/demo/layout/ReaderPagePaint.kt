@@ -134,7 +134,13 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
     }
     val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false ||
         page.authorPageBackground != null || page.authorPageBackgroundImage != null || page.authorPageGradient != null || page.hasBleed
-    return ReaderPagePaint(palette, layouts, underlines, if (fullscreen) null else safeBounds, shadows = shadows.orEmpty())
+    // 负上边距允许装饰进入顶部安全区，仍由盒子的实际范围决定画到哪里。
+    val bounds = when {
+        fullscreen || safeBounds == null -> null
+        page.backgrounds.any { it.marginEdges.top } || page.borders.any { it.marginEdges.top } -> safeBounds.copy(top = 0f)
+        else -> safeBounds
+    }
+    return ReaderPagePaint(palette, layouts, underlines, bounds, shadows = shadows.orEmpty())
 }
 
 /** 仅替换文字样式，沿用排版时的宽度、断行规则和字体解析器。 */
