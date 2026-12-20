@@ -29,24 +29,29 @@ internal class ReaderContentCache(
     private val maxPrepared: Int = 4,
     private val maxPreparedBytes: Long = 12L * 1024 * 1024,
 ) {
-    private class IdentityKey<T : Any>(val value: T) {
-        override fun equals(other: Any?): Boolean = other is IdentityKey<*> && value === other.value
-        override fun hashCode(): Int = value.hashCode()
-    }
-
     private data class ChapterKey(val spineIndex: Int, val path: String)
     private data class ChapterEntry(val chapter: EpubChapter, val bytes: Long, val domBytes: Long, val stamp: Long)
 
-    private data class PreparedKey(
-        val chapter: IdentityKey<EpubChapter>,
-        val author: IdentityKey<CssAuthorStyles>,
+    private class PreparedKey(
+        val chapter: EpubChapter,
+        val author: CssAuthorStyles,
         val width: Int,
         val height: Int,
         val dark: Boolean,
         val baseFontSize: Float,
         val baseLineHeight: Float?,
         val readerStyle: CssReaderStyle?,
-    )
+    ) {
+        // 只用常数时间取得的字段分桶。章节和作者规则按实例判等，避免遍历整棵 DOM 和选择器。
+        override fun hashCode(): Int = ((chapter.spineIndex * 31 + width) * 31 + height) * 31 + dark.hashCode()
+
+        override fun equals(other: Any?): Boolean = other is PreparedKey &&
+            chapter === other.chapter && author === other.author &&
+            width == other.width && height == other.height && dark == other.dark &&
+            baseFontSize.toBits() == other.baseFontSize.toBits() && baseLineHeight == other.baseLineHeight &&
+            readerStyle == other.readerStyle
+    }
+
     private data class PreparedEntry(val prepared: PreparedChapter, val bytes: Long, val stamp: Long)
 
     private val monitor = ReaderLock()
@@ -100,7 +105,7 @@ internal class ReaderContentCache(
         val iterator = prepared.entries.iterator()
         while (iterator.hasNext()) {
             val (style, value) = iterator.next()
-            if (style.chapter.value !== entry.chapter) continue
+            if (style.chapter !== entry.chapter) continue
             iterator.remove()
             preparedBytes -= value.bytes
             evictions++
@@ -117,7 +122,7 @@ internal class ReaderContentCache(
         baseLineHeight: Float?,
         readerStyle: CssReaderStyle?,
     ): PreparedChapter? = monitor.withLock {
-        val key = PreparedKey(IdentityKey(chapter), IdentityKey(author), width, height, dark,
+        val key = PreparedKey(chapter, author, width, height, dark,
             baseFontSize, baseLineHeight, readerStyle)
         val found = prepared.remove(key)
         if (found == null) {
@@ -143,7 +148,7 @@ internal class ReaderContentCache(
     ) {
         val bytes = value.coordinates.estimatedBytes + estimateStyledBytes(value.styled.root)
         if (maxPrepared <= 0 || bytes > maxPreparedBytes) return
-        val key = PreparedKey(IdentityKey(chapter), IdentityKey(author), width, height, dark,
+        val key = PreparedKey(chapter, author, width, height, dark,
             baseFontSize, baseLineHeight, readerStyle)
         monitor.withLock {
             if (chapters[ChapterKey(chapter.spineIndex, chapter.path)]?.chapter !== chapter) return@withLock

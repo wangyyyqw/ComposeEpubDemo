@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.CssAuthorStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubChildReads
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ParagraphLayoutCache
@@ -38,10 +39,31 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseThreeCacheTest {
+    @Test
+    fun 样式缓存按实例区分内容相同的章节和规则且不读取原树() = withEpubBook(
+        progressBookEntries(listOf("<div id='observed'>" + "<p>甲</p>".repeat(512) + "</div>")),
+    ) { book ->
+        val reads = EpubChildReads(Int.MAX_VALUE)
+        val chapter = reads.observe(book.loadChapter(0), "observed")
+        val styled = prepareChapterStyles(chapter)
+        val author = CssAuthorStyles(emptyList(), emptyList())
+        val value = PreparedChapter(styled, ChapterTextCoordinates(chapter, styled.root))
+        val cache = ReaderContentCache()
+        cache.putChapter(chapter)
+        cache.putPrepared(chapter, author, 200, 120, false, 16f, null, null, value)
+        val before = reads.visits
+        assertSame(value, cache.prepared(chapter, author, 200, 120, false, 16f, null, null))
+        assertNull(cache.prepared(chapter.copy(), author, 200, 120, false, 16f, null, null))
+        assertNull(cache.prepared(chapter, author.copy(), 200, 120, false, 16f, null, null))
+        assertNull(cache.prepared(chapter, author, 200, 120, true, 16f, null, null))
+        assertEquals(0, reads.visits - before)
+    }
+
     @Test
     fun `淘汰解析条目同步释放样式并拒绝迟到的写入`() = withEpubBook(
         progressBookEntries(listOf("<p>甲</p>", "<p>乙</p>"), baseCss()),
