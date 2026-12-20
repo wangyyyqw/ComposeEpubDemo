@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssLength
@@ -16,6 +17,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssRatioBox
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssFlexDirection
+import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
@@ -314,7 +316,8 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     /** 原最近扁平祖先背景；透明值仍有效，不与其它作者背景合成。 */
     val rootDecorationBackground: UInt? = null,
     val imageBleed: CssBleed = noBleed,
-    val bodyMarginLeft: Float = 0f, val bodyMarginRight: Float = 0f)
+    val bodyMarginLeft: Float = 0f, val bodyMarginRight: Float = 0f,
+    val centerVerticalText: Boolean = false)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -484,7 +487,8 @@ private class ChapterFlow(
             CssDisplay.Table, CssDisplay.Flex -> null
             else -> multicols.measure(node, box.content, prepared.offset)
         }
-        val table = if (gallery) null else when (style.display) {
+        val verticalTitle = box.content.height == viewportHeight.toFloat() && node.isCenteredVerticalText()
+        val table = if (gallery || verticalTitle) null else when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
             else -> null
@@ -531,6 +535,10 @@ private class ChapterFlow(
                     image.size.width
                 } else viewportWidth.toFloat()
                 prepared.image(node, image, activeBox.content, layoutWidth)
+            } else if (verticalTitle) {
+                // 满页标题的上下内缩放在本页内。竖排列长与实际占高共用同一内容高度。
+                val extent = (viewportHeight - activeBox.insetTop - activeBox.insetBottom).coerceAtLeast(0f)
+                content(node, activeBox.content.copy(height = extent, centerVerticalText = true))
             } else {
                 content(node, activeBox.content)
             }
@@ -1101,6 +1109,12 @@ private class ChapterFlow(
                 Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
     }
 }
+
+/** 单个匿名文字项走竖排测量，避免弹性布局的横向表格路径改变书写方向。 */
+private fun StyledElement.isCenteredVerticalText(): Boolean =
+    style.display == CssDisplay.Flex && style.writingMode != CssWritingMode.HorizontalTb &&
+        style.height != null && style.justifyContent == CssJustifyContent.Center &&
+        style.alignItems == CssAlignItems.Center && children.singleOrNull() is StyledText
 
 /** 独占一行的带框文字按真实宽度对齐，混排正文保留原有断行机会。 */
 private fun StyledElement.isBorderedLabel(block: StyledElement): Boolean {

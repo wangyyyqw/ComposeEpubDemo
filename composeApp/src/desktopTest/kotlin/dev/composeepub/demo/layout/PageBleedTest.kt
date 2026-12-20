@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.epub.withEpubArchiveFile
 import dev.composeepub.demo.epub.withEpubBook
@@ -214,6 +215,26 @@ class PageBleedTest {
             assertEquals(Color.White, color(50, 34))
             assertEquals(Color.Green, color(50, 56))
         }
+    }
+
+    @Test
+    fun 满页竖排卷标题居中且上下内边距不生成空白尾页() {
+        val css = """
+            html,body{height:100%}
+            h1{display:flex;justify-content:center;align-items:center;writing-mode:vertical-rl;
+                height:100vh;width:100%;margin:0 auto;padding:20px 0;text-align:center;font-size:2em;line-height:1.8}
+        """
+        val result = pages("<h1>上册</h1>", css)
+        assertEquals(1, result.size)
+        val page = result.single()
+        assertEquals("上册", page.sourceText)
+        val line = page.lines.single()
+        assertEquals(CssWritingMode.VerticalRl, line.writingMode)
+        assertEquals(108f, line.rect.center.x, .1f)
+        assertEquals(172f, line.rect.center.y, .1f)
+        assertEquals(2, line.verticalGlyphs.size)
+        assertTrue(line.verticalGlyphs.first().rect.top < line.verticalGlyphs.last().rect.top)
+        assertEquals(listOf("上册", "第一章"), pages("<h1>上册</h1><p>第一章</p>", css).map { it.sourceText })
     }
 
     @Test

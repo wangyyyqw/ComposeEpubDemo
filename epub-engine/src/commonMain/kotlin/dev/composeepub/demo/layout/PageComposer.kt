@@ -758,16 +758,20 @@ internal class PageComposer(
     ) {
         val fragment = clip?.let { ReaderVerticalFragment(columns.first().line.firstOffset, columns.last().line.endOffset, it, recolumned) }
         val bandWidth = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
-        val bandLeft = box.left + if (columns.first().line.writingMode == CssWritingMode.VerticalRl) {
-            (box.width - bandWidth).coerceAtLeast(0f)
-        } else 0f
+        val slack = (box.width - bandWidth).coerceAtLeast(0f)
+        val bandLeft = box.left + when {
+            box.centerVerticalText -> slack / 2f
+            columns.first().line.writingMode == CssWritingMode.VerticalRl -> slack
+            else -> 0f
+        }
         var cursor = 0f
         for (measured in columns) {
             checkCancellation()
             val line = measured.line
             val x = if (line.writingMode == CssWritingMode.VerticalRl)
                 bandLeft + bandWidth - cursor - line.rect.width else bandLeft + cursor
-            val delta = Offset(x, top)
+            val dy = if (box.centerVerticalText) (box.height - line.rect.height).coerceAtLeast(0f) / 2f else 0f
+            val delta = Offset(x, top + dy)
             val groupId = currentPaintGroupId()
             val order = draft.nextOrder()
             draft.lines += line.translated(delta).copy(paintGroupId = groupId, paintOrder = order).withVerticalFragment(fragment)
