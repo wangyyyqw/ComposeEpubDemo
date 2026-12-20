@@ -105,7 +105,7 @@ internal class CssReaderScope(
         if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-            .withFloatingTextSize()
+            .withFloatingTextSize().withNarrowHeadingSize()
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
             if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
@@ -129,6 +129,22 @@ internal class CssReaderScope(
         val heightMeasure = if (label) cascade.winner(CssProperty.Height)?.value as? CssMeasure else null
         return copy(width = floatingWidth.length(fontSize, rootFontSize),
             height = if (heightMeasure?.unit == CssUnit.Em) heightMeasure.length(fontSize, rootFontSize) else height)
+    }
+
+    // 单字宽标题用换行形成竖列，列宽和内边距应与已缩放的文字、外边距使用同一字号。
+    private fun CssStyle.withNarrowHeadingSize(): CssStyle {
+        if (!heading || fontSize == css.fontSize || display != CssDisplay.Block ||
+            writingMode != CssWritingMode.HorizontalTb || float != CssFloat.None) return this
+        val column = cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure ?: return this
+        if (column.unit != CssUnit.Em || column.value < 1f || column.value >= 2f) return this
+        val axes = CssAxes(direction, writingMode)
+        fun side(index: Int, original: CssLength): CssLength {
+            val measure = cascade.paddingMeasure(axes, index)
+            return if (measure?.unit == CssUnit.Em) measure.length(fontSize, rootFontSize) else original
+        }
+        return copy(width = column.length(fontSize, rootFontSize), padding = CssInsets(
+            side(0, padding.top), side(1, padding.right), side(2, padding.bottom), side(3, padding.left),
+        ))
     }
 
     private fun titleTableStyle(): CssReaderTextStyle {

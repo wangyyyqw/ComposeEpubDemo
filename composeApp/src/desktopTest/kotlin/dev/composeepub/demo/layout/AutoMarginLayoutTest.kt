@@ -20,6 +20,19 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 单字宽标题的相对列宽和内边距跟随阅读字号() {
+        val css = "h1{font-size:1em;width:1.1em;text-align:center;margin:0 auto;" +
+            "padding:5em .1em 4em;background:black;color:white}"
+        val page = layout("<h1>内容简介</h1>", css).first
+        val rect = page.backgrounds.single().rect
+        assertEquals(4, page.lines.size)
+        assertEquals(26f, rect.width, .01f)
+        assertEquals(180f, rect.center.x, .01f)
+        assertEquals(100f, page.lines.first().rect.top - rect.top, .01f)
+        assertEquals(80f, rect.bottom - page.lines.last().rect.bottom, .01f)
+    }
+
+    @Test
     fun 内容宽度的节号按文字和内边距居中且受最大宽度约束() {
         val css = "h2{display:block;width:fit-content;margin:2em auto 0;padding:2px 8px;" +
             "text-indent:0;font-size:1.3em;background:#8B4513;color:white}"

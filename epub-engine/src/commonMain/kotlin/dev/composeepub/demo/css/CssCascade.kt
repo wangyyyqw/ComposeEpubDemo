@@ -922,6 +922,9 @@ private val PADDINGS = InsetGroup(
     listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
 )
 
+internal fun CssCascade.paddingMeasure(axes: CssAxes, index: Int): CssMeasure? =
+    winner(PADDINGS.physical[index], PADDINGS.logical[axes.logicalAtPhysical(index)])?.value as? CssMeasure
+
 internal class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
     val vertical = writingMode != CssWritingMode.HorizontalTb
     private val reversed = direction == CssDirection.Rtl
