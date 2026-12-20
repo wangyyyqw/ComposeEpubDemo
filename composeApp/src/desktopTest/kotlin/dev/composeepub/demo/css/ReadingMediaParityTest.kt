@@ -216,6 +216,29 @@ class ReadingMediaParityTest {
         }
     }
 
+    @Test
+    fun 章内首条有效配色元数据决定普通方案且不影响媒体偏好() {
+        val head = """<meta name="color-scheme" content="dark;display:none"/>
+            <meta name="COLOR-SCHEME" content=" DARK " media="print"/>
+            <meta name="color-scheme" content="light"/>
+            <style>html{color-scheme:light}p{color:light-dark(red,blue);background:white}
+                @media(prefers-color-scheme:dark){p{background:black}}</style>"""
+        for (scheme in listOf("normal", "initial", "inherit", "unset", "light", "light dark")) {
+            val markup = """<html><head>$head</head><body><p style="color-scheme:$scheme">正文</p></body></html>"""
+            val entries = progressBookEntries(listOf("")) + ("OPS/chapter0.xhtml" to markup.encodeToByteArray())
+            withEpubBook(entries) { book ->
+                val chapter = book.loadChapter(0)
+                assertEquals(1, chapter.styleSheets.size)
+                for (viewport in listOf(portrait, dark)) {
+                    val style = paragraph(chapter, viewport)
+                    val blue = scheme == "normal" || scheme == "initial" || scheme == "light dark" && viewport.dark
+                    assertEquals(if (blue) 0xff0000ffu else 0xffff0000u, style.color, scheme)
+                    assertEquals(if (viewport.dark) 0xff000000u else 0xffffffffu, style.backgroundColor)
+                }
+            }
+        }
+    }
+
     private fun paragraph(
         chapter: EpubChapter, viewport: CssViewport, load: (String) -> ByteArray? = { null },
     ): CssStyle {

@@ -1,9 +1,17 @@
 package dev.composeepub.demo.css
 
-internal enum class CssColorScheme { Light, Dark, Both }
+internal enum class CssColorScheme { Normal, Light, Dark, Both }
+
+internal fun cssDocumentScheme(content: String, checkCancellation: () -> Unit): CssColorScheme? {
+    val value = CssCursor(content, checkCancellation).withoutComments().cssTrim().lowercase()
+    return when (value) {
+        "initial", "inherit", "unset", "revert", "revert-layer" -> CssColorScheme.Normal
+        else -> cssColorScheme(value)
+    }
+}
 
 internal fun cssColorScheme(value: String): CssColorScheme? {
-    if (value == "normal") return CssColorScheme.Light
+    if (value == "normal") return CssColorScheme.Normal
     val names = value.cssWords()
     if (names.isEmpty() || names.singleOrNull() == "only") return null
     var only = false

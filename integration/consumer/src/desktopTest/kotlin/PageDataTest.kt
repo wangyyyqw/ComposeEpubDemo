@@ -699,6 +699,32 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 章节元数据控制默认配色且同样式跨章互不污染() = withFixture(
+        firstBody = """<meta name="COLOR-SCHEME" content="dark"/><style>
+            div{width:80px;height:20px;background:light-dark(red,blue)}
+            </style><div></div><div style="color-scheme:light"></div><p>灯塔</p>""",
+        secondBody = """<meta name="color-scheme" content="light dark"/><style>
+            div{width:80px;height:20px;background:light-dark(red,blue)}
+            </style><div></div><div style="color-scheme:light"></div><p>港湾</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val size = IntSize(320, 360)
+                fun colors(data: EpubPageData) = data.backgrounds.map { it.color }
+                val fixed = listOf(Color.Blue, Color.Red)
+                val light = listOf(Color.Red, Color.Red)
+                assertEquals(fixed, colors(book.layout(320, 360).data))
+                assertEquals(light, colors(book.goToChapter(1).data))
+                val saved = assertNotNull(book.currentCfi)
+                assertEquals(fixed, colors(book.layoutForColorScheme(size, dark = true).data))
+                assertEquals(saved, book.currentCfi)
+                assertEquals(light, colors(book.layout(320, 360).data))
+                assertEquals(fixed, colors(book.goToChapter(0).data))
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

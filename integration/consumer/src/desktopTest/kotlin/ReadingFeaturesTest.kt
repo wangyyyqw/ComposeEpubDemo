@@ -1,4 +1,5 @@
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.engine.EpubContentsSource
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubReadingRequest
@@ -222,6 +223,32 @@ class ReadingFeaturesTest {
                     assertEquals(220, scroll.slices.first().data.width)
                     assertNull(old.first().cfiAt(point))
                 }
+            }
+        }
+    }
+
+    @Test
+    fun 搜索跳转核验沿用目标章节的配色和当前媒体条件() = withFixture(
+        firstBody = "<p>首页</p>",
+        secondBody = """<meta name="color-scheme" content="light dark"/><style>
+            #night{color:light-dark(transparent,black)}
+            @media (prefers-color-scheme:dark){#day{display:none}}
+            </style><p>港口</p><p id="night">夜间航线</p><p id="day">白天航线</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                book.layout(320, 360)
+                val night = book.search.scan("夜间航线").single()
+                val day = book.search.scan("白天航线").single()
+                assertNull(book.search.goTo(night))
+                book.layoutForColorScheme(IntSize(320, 360), dark = true)
+                val origin = assertNotNull(book.currentCfi)
+                assertNull(book.search.goTo(day))
+                assertEquals(origin, book.currentCfi)
+                assertTrue(book.search.highlightRects.isEmpty())
+                assertNotNull(book.search.goTo(night))
+                assertEquals(1, book.chapterIndex)
+                assertTrue(book.search.highlightRects.isNotEmpty())
             }
         }
     }

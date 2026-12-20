@@ -1,8 +1,8 @@
 package dev.composeepub.demo.position
 
-import dev.composeepub.demo.css.DEFAULT_FONT_SIZE
-import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
-import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
+import dev.composeepub.demo.css.ChapterStyleOptions
+import dev.composeepub.demo.css.prepareStyles
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -111,9 +111,8 @@ internal fun String.isBoundary(at: Int): Boolean =
 
 internal fun EpubBook.revisionChapter(index: Int, checkCancellation: () -> Unit): RevisionChapter {
     val chapter = loadChapterWithCancellation(index, checkCancellation)
-    val styled = prepareChapterStylesWithCancellation(
-        chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, ::readResource, checkCancellation,
-    )
-    val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root, checkCancellation)
+    val document = ChapterDocumentIndex(chapter, checkCancellation)
+    val styled = document.prepareStyles(ChapterStyleOptions(), ::readResource, checkCancellation)
+    val coordinates = ChapterTextCoordinates.prepareWithCancellation(document, styled.root, checkCancellation)
     return RevisionChapter(chapter, coordinates, checkCancellation)
 }

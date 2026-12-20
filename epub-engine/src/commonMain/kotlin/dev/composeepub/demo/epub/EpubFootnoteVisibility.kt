@@ -1,21 +1,43 @@
 package dev.composeepub.demo.epub
 
+import dev.composeepub.demo.css.CssColorScheme
+import dev.composeepub.demo.css.cssDocumentScheme
+
+/** 仅在本次准备期间共享。原文坐标保留链接表，其他信息随样式准备结束释放。 */
+internal class ChapterDocumentIndex(
+    val chapter: EpubChapter, checkCancellation: () -> Unit,
+    links: List<EpubLink> = readEpubLinks(chapter, checkCancellation),
+) {
+    val linksByPath = buildMap {
+        for (link in links) {
+            checkCancellation()
+            put(link.sourcePath, link)
+        }
+    }
+    private var scheme: CssColorScheme? = null
+    val hidden = hiddenEpubNoteDefinitions(chapter, linksByPath.values, checkCancellation) { node ->
+        if (scheme == null && node.attributes["name"].equals("color-scheme", ignoreCase = true)) {
+            node.attributes["content"]?.let { scheme = cssDocumentScheme(it, checkCancellation) }
+        }
+    }
+
+    fun defaultDark(prefersDark: Boolean): Boolean =
+        scheme == CssColorScheme.Dark || scheme == CssColorScheme.Both && prefersDark
+}
+
 /** 正文与比例索引共用定义块归属；原始 DOM 和链接目标保留给导航与脚注弹层。 */
-internal fun hiddenEpubNoteDefinitions(
+private fun hiddenEpubNoteDefinitions(
     chapter: EpubChapter, links: Collection<EpubLink>, checkCancellation: () -> Unit,
+    onMeta: (EpubElement) -> Unit,
 ): Set<List<Int>> {
     val hidden = mutableSetOf<List<Int>>()
-    val targets = mutableSetOf<String>()
-    for (link in links) {
-        checkCancellation()
-        if (link.kind != EpubLinkKind.Footnote && link.kind != EpubLinkKind.Endnote) continue
-        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
-        if (target?.path == chapter.path) target.fragment?.let(targets::add)
-    }
+    val targets = localNoteTargets(chapter, links, checkCancellation)
     // 遍历时只保留当前路径。确认要隐藏后才复制对应定义容器的路径。
     val path = mutableListOf<Int>()
-    fun visit(node: EpubElement, containerDepth: Int?): Boolean {
+    fun visit(node: EpubElement, containerDepth: Int?, inDocument: Boolean): Boolean {
         checkCancellation()
+        if (inDocument && node.tag == "meta") onMeta(node)
+        val includeMeta = inDocument && node.tag != "template" && node.tag != "svg" && node.tag != "math"
         val mark = node.noteMark()
         if (mark == NoteMark.Definition) {
             hidden += path.toList()
@@ -28,7 +50,7 @@ internal fun hiddenEpubNoteDefinitions(
             checkCancellation()
             if (child is EpubElement) {
                 path += index
-                if (visit(child, depth)) backlink = true
+                if (visit(child, depth, includeMeta)) backlink = true
                 path.removeAt(path.lastIndex)
             }
         }
@@ -39,9 +61,22 @@ internal fun hiddenEpubNoteDefinitions(
         }
         return backlink || mark == NoteMark.Backlink
     }
-    visit(chapter.root, null)
+    visit(chapter.root, null, true)
     checkCancellation()
     return hidden
+}
+
+private fun localNoteTargets(
+    chapter: EpubChapter, links: Collection<EpubLink>, checkCancellation: () -> Unit,
+): Set<String> {
+    val targets = mutableSetOf<String>()
+    for (link in links) {
+        checkCancellation()
+        if (link.kind != EpubLinkKind.Footnote && link.kind != EpubLinkKind.Endnote) continue
+        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
+        if (target?.path == chapter.path) target.fragment?.let(targets::add)
+    }
+    return targets
 }
 
 private enum class NoteMark { Definition, Backlink, None }

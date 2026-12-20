@@ -198,7 +198,8 @@ internal data class ComputedCss(
     val modernColor: CssModernColor? = null,
     val backgroundUsesCurrentColor: Boolean = false,
     val prefersDark: Boolean = false,
-    val dark: Boolean = false,
+    val documentDark: Boolean = false,
+    val dark: Boolean = documentDark,
 )
 
 internal class CssStyleComputer(
@@ -228,7 +229,8 @@ internal class CssStyleComputer(
         else -> when (scheme.value) {
             CssColorScheme.Both -> parent.prefersDark
             CssColorScheme.Dark -> true
-            else -> scheme.inherits(ColorScheme) && parent.dark
+            CssColorScheme.Light -> false
+            else -> if (scheme.inherits(ColorScheme)) parent.dark else parent.documentDark
         }
     }
 
@@ -436,6 +438,7 @@ internal class CssStyleComputer(
             modernColor = modernColor,
             backgroundUsesCurrentColor = backgroundUsesCurrentColor,
             prefersDark = parent.prefersDark,
+            documentDark = parent.documentDark,
             dark = dark,
         )
     }

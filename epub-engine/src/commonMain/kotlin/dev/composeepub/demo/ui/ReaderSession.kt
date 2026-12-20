@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.AuthorRules
+import dev.composeepub.demo.css.ChapterStyleOptions
+import dev.composeepub.demo.css.prepareStyles
 import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.FootnoteStyleContext
@@ -26,6 +28,7 @@ import dev.composeepub.demo.css.prepareDirectFootnoteFallbackWithCancellation
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubMetadata
@@ -707,7 +710,7 @@ class ReaderSession internal constructor(
 
     /** 点击时重新核验扫描串及全部真实来源；隐藏或不可映射命中拒绝导航，不借邻文回退。 */
     override suspend fun resolveSearchHit(hit: ReaderSearchHit): String? {
-        val readerStyle = pagination?.readerStyle
+        val request = pagination
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             context.ensureActive()
@@ -719,11 +722,10 @@ class ReaderSession internal constructor(
                 loaded to text
             } ?: return@withContext null
             val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withContext null
-            val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
-            val styled = readerStyle?.let {
-                prepareChapterStylesWithCancellation(chapter, 16f, null, it, loadResource) { context.ensureActive() }
-            } ?: prepareChapterStylesWithCancellation(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, null, loadResource) { context.ensureActive() }
-            val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) { context.ensureActive() }
+            val viewport = request?.let { CssViewport(it.viewport, it.dark) }
+            val (styled, coordinates) = prepareDisplayChapter(chapter, ChapterStyleOptions(request?.readerStyle, viewport)) {
+                context.ensureActive()
+            }
             val cfi = ChapterCfiIndex(chapter)
             val transparent = transparentTextPaths(styled.root)
             for (range in sources) {
@@ -1708,7 +1710,7 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v49;").append(request.layoutContract.name)
+            append("compose-epub-layout-v50;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
@@ -1916,6 +1918,16 @@ class ReaderSession internal constructor(
         updates.send(finalBatch)
     }
 
+    /** 分页与搜索核验使用同一视口。只在本次计算中复用链接、定义块和章节默认配色。 */
+    private fun prepareDisplayChapter(
+        chapter: EpubChapter, options: ChapterStyleOptions, checkCancellation: () -> Unit,
+    ): PreparedChapter {
+        val document = ChapterDocumentIndex(chapter, checkCancellation)
+        val styled = document.prepareStyles(options, { checkCancellation(); book.readResource(it) }, checkCancellation)
+        val coordinates = ChapterTextCoordinates.prepareWithCancellation(document, styled.root, checkCancellation)
+        return PreparedChapter(styled, coordinates)
+    }
+
     private suspend fun prepareChapterResources(
         index: Int,
         request: Pagination,
@@ -1942,25 +1954,15 @@ class ReaderSession internal constructor(
             }
         }
         // 规则和章节已脱离归档。级联、原文投影和缓存查找不持有 ZIP 及字体资源锁。
-        val style = request.readerStyle
-        val baseFontSize = if (style == null) DEFAULT_FONT_SIZE else 16f
-        val baseLineHeight = if (style == null) DEFAULT_LINE_HEIGHT else null
+        val options = ChapterStyleOptions(request.readerStyle, viewport, author)
         val cached = if (author.cacheable) contentCache.prepared(
-            chapter, author, viewportSize.width, viewportSize.height, dark, baseFontSize, baseLineHeight, style,
+            chapter, author, viewportSize.width, viewportSize.height, dark, options.baseFontSize, options.baseLineHeight, options.readerStyle,
         ) else null
         val prepared = cached ?: run {
-            val styled = prepareStyledChapter(
-                chapter, baseFontSize, baseLineHeight, style, loadResource, null, { context.ensureActive() }, viewport, author,
-            )
-            context.ensureActive()
-            val coordinates = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) {
-                context.ensureActive()
-            }
-            context.ensureActive()
-            PreparedChapter(styled, coordinates).also {
+            prepareDisplayChapter(chapter, options) { context.ensureActive() }.also {
                 if (author.cacheable) contentCache.putPrepared(
                     chapter, author, viewportSize.width, viewportSize.height, dark,
-                    baseFontSize, baseLineHeight, style, it,
+                    options.baseFontSize, options.baseLineHeight, options.readerStyle, it,
                 )
             }
         }

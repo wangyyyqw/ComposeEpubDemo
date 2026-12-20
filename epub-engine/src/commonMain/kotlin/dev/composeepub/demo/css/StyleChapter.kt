@@ -4,8 +4,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubText
-import dev.composeepub.demo.epub.hiddenEpubNoteDefinitions
-import dev.composeepub.demo.epub.readEpubLinks
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 
 /**
  * 计算章节样式并保留 EPUB 原始节点和子节点下标。布局遍历应在 display: none 处跳过子树。
@@ -120,11 +119,13 @@ internal fun prepareDirectFootnoteFallbackWithCancellation(
         .readAuthor(chapter.styleSheets, checkCancellation)
     val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
     val lineHeight = readerStyle?.lineHeightMultiplier ?: DEFAULT_LINE_HEIGHT.takeIf { readerStyle == null }
+    val index = ChapterDocumentIndex(chapter, checkCancellation)
+    val prefersDark = styles?.viewport?.dark == true
     val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
         fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) },
-        prefersDark = styles?.viewport?.dark == true)
+        prefersDark = prefersDark, documentDark = index.defaultDark(prefersDark))
     val rules = UA_RULES + author.rules
-    val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation, styles?.viewport)
+    val styler = ChapterStyler(rules, baseSize, readerStyle, index, null, checkCancellation, styles?.viewport)
     val html = chapter.root.takeIf { it.tag == "html" }
     val styled = styler.styleFootnote(context, defaults, html)
     return StyledChapter(FootnoteStyleIdentities(rules, checkCancellation).restore(styled, context),
@@ -232,13 +233,32 @@ internal fun prepareStyledChapter(
     loadResource: (String) -> ByteArray?, popupContext: CssElementContext?, checkCancellation: () -> Unit,
     viewport: CssViewport? = null,
     parsedAuthor: CssAuthorStyles? = null,
+): StyledChapter = ChapterDocumentIndex(chapter, checkCancellation).prepareStyles(
+    ChapterStyleOptions(readerStyle, viewport, parsedAuthor, baseFontSize, baseLineHeight),
+    loadResource, checkCancellation, popupContext,
+)
+
+internal class ChapterStyleOptions(
+    val readerStyle: CssReaderStyle? = null,
+    val viewport: CssViewport? = null,
+    val parsedAuthor: CssAuthorStyles? = null,
+    val baseFontSize: Float = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
+    val baseLineHeight: Float? = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null,
+)
+
+internal fun ChapterDocumentIndex.prepareStyles(
+    options: ChapterStyleOptions, loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
+    popupContext: CssElementContext? = null,
 ): StyledChapter {
     checkCancellation()
-    val author = parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource)
+    val viewport = options.viewport
+    val readerStyle = options.readerStyle
+    val baseFontSize = options.baseFontSize
+    val author = options.parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource)
         .readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
     // 阅读行高先参与作者继承，正文目标字号仍在作者盒模型完成后覆盖。
-    val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: baseLineHeight
+    val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: options.baseLineHeight
     val defaults = ComputedCss(
         CssStyle(
             fontSize = baseFontSize,
@@ -247,10 +267,11 @@ internal fun prepareStyledChapter(
         ),
         cascadeLineHeight?.let { CssLineHeight(it, proportional = true) },
         prefersDark = viewport?.dark == true,
+        documentDark = defaultDark(viewport?.dark == true),
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, chapter, popupContext, checkCancellation, viewport)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation, viewport)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
@@ -313,16 +334,16 @@ private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
-    chapter: EpubChapter,
+    index: ChapterDocumentIndex,
     private val popupContext: CssElementContext?,
     private val checkCancellation: () -> Unit,
     private val viewport: CssViewport? = null,
 ) {
-    private val chapterPath = chapter.path
+    private val chapterPath = index.chapter.path
     private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
-    private val resourcePaths = chapter.resourcePaths
+    private val resourcePaths = index.chapter.resourcePaths
     private var footnote = false
-    private val hiddenNotes = hiddenEpubNoteDefinitions(chapter, readEpubLinks(chapter, checkCancellation), checkCancellation)
+    private val hiddenNotes = index.hidden
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
     private val counters = mutableMapOf<String, Int>()
     private val excludedPointerPaths = mutableSetOf<List<Int>>()

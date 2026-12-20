@@ -12,8 +12,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.findFragmentPath
-import dev.composeepub.demo.epub.hiddenEpubNoteDefinitions
-import dev.composeepub.demo.epub.readEpubLinks
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 import kotlin.math.roundToInt
 
 /**
@@ -22,7 +21,7 @@ import kotlin.math.roundToInt
  */
 class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: CoordinateData) {
     constructor(chapter: EpubChapter, styledRoot: StyledElement) : this(
-        chapter, collectCoordinates(chapter, styledRoot) {},
+        chapter, collectCoordinates(ChapterDocumentIndex(chapter, {}), styledRoot) {},
     )
     private val cfi = ChapterCfiIndex(chapter)
     private val root = chapter.root
@@ -46,7 +45,11 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
         /** 同步准备的协作取消入口；回调只在构造期间使用，不随完成后的坐标存活。 */
         internal fun prepareWithCancellation(
             chapter: EpubChapter, styledRoot: StyledElement, checkCancellation: () -> Unit,
-        ): ChapterTextCoordinates = ChapterTextCoordinates(chapter, collectCoordinates(chapter, styledRoot, checkCancellation))
+        ): ChapterTextCoordinates = prepareWithCancellation(ChapterDocumentIndex(chapter, checkCancellation), styledRoot, checkCancellation)
+
+        internal fun prepareWithCancellation(
+            index: ChapterDocumentIndex, styledRoot: StyledElement, checkCancellation: () -> Unit,
+        ): ChapterTextCoordinates = ChapterTextCoordinates(index.chapter, collectCoordinates(index, styledRoot, checkCancellation))
             .also { checkCancellation() }
     }
 
@@ -97,10 +100,10 @@ private data class CoordinateData(
 )
 
 private fun collectCoordinates(
-    chapter: EpubChapter, styledRoot: StyledElement, checkCancellation: () -> Unit,
+    index: ChapterDocumentIndex, styledRoot: StyledElement, checkCancellation: () -> Unit,
 ): CoordinateData {
     checkCancellation()
-    return CoordinateCollector(chapter, checkCancellation).apply { walk(styledRoot); flush() }.snapshot()
+    return CoordinateCollector(index, checkCancellation).apply { walk(styledRoot); flush() }.snapshot()
 }
 
 private data class CoordinateRun(val start: Int, val end: Int, val path: List<Int>, val from: Int?, val until: Int?) {
@@ -123,18 +126,13 @@ private data class CoordinateRun(val start: Int, val end: Int, val path: List<In
     })
 }
 
-private class CoordinateCollector(chapter: EpubChapter, private val checkCancellation: () -> Unit) {
+private class CoordinateCollector(index: ChapterDocumentIndex, private val checkCancellation: () -> Unit) {
     val text = StringBuilder()
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     val images = mutableListOf<List<Int>>()
-    private val linksByPath = buildMap {
-        for (link in readEpubLinks(chapter, checkCancellation)) {
-            checkCancellation()
-            put(link.sourcePath, link)
-        }
-    }
-    private val hidden = hiddenEpubNoteDefinitions(chapter, linksByPath.values, checkCancellation)
+    private val linksByPath = index.linksByPath
+    private val hidden = index.hidden
     private var block = CoordinateBlock(checkCancellation)
     private var cellStart: Int? = null
 

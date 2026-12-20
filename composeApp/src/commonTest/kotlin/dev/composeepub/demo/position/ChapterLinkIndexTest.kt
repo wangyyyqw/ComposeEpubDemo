@@ -1,6 +1,9 @@
 package dev.composeepub.demo.position
 
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.ChapterStyleOptions
+import dev.composeepub.demo.css.prepareStyles
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubChildReads
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubNode
@@ -10,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -121,5 +125,28 @@ class ChapterLinkIndexTest {
         val long = prepare("#" + "a".repeat(1025))
         assertEquals(short.text, long.text)
         assertEquals(2048L, long.estimatedBytes - short.estimatedBytes)
+    }
+
+    @Test
+    fun 正文和坐标共享链接和脚注索引时无需再次扫描原树() {
+        val count = 512
+        val body = "<div id='observed'>" + "<a class='duokan-footnote' href='#note'>注</a>".repeat(count) +
+            "</div><aside id='note' class='duokan-footnote-content'>注文</aside>"
+        withEpubBook(linkCancellationBookEntries(body)) { book ->
+            val reads = EpubChildReads(Int.MAX_VALUE)
+            val chapter = reads.observe(book.loadChapter(0), "observed")
+            val index = ChapterDocumentIndex(chapter, {})
+            val styled = index.prepareStyles(ChapterStyleOptions(), book::readResource, {})
+            val before = reads.visits
+            val shared = ChapterTextCoordinates.prepareWithCancellation(index, styled.root) {}
+            assertEquals(before, reads.visits)
+            val separate = ChapterTextCoordinates.prepareWithCancellation(chapter, styled.root) {}
+            assertEquals(2 * count, reads.visits - before)
+            assertEquals(separate.text, shared.text)
+            assertFalse("注文" in shared.text)
+            assertEquals(separate.estimatedBytes, shared.estimatedBytes)
+            assertEquals(count, index.linksByPath.size)
+            for (link in chapter.links) assertEquals(link, shared.nearestLink(link.sourcePath))
+        }
     }
 }

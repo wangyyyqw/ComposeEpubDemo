@@ -159,7 +159,7 @@ class EpubDocumentCfiTest {
         withEpubBook(documentEntries(markup)) { book ->
             val chapter = book.loadChapter(0)
             val link = EpubLink(chapter.resolveFragment("first"), "#n1", "1", EpubLinkKind.Footnote)
-            val hidden = hiddenEpubNoteDefinitions(chapter, listOf(link)) {}
+            val hidden = ChapterDocumentIndex(chapter, {}, listOf(link)).hidden
             assertEquals(setOf("linked", "back", "fn-8").mapTo(mutableSetOf(), chapter::resolveFragment), hidden)
         }
     }
