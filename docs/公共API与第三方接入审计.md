@@ -76,7 +76,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 - `dev.composeepub.demo.*` 在库内有真实公开声明。引擎主包中有 14 个 `typealias`，分布在 EpubEngine.kt、EpubLinks.kt、EpubMetadata.kt、EpubPage.kt。移动原类型会改变二进制名称。已有调用方应保留旧入口并逐步迁移，新增接口优先返回主包实际类型。
 - `EpubEngine` 构造器、`withBook`、`EpubLinks.openAt`、`EpubMetadata.tocSource`、`drawEpubPage` 等签名仍引用旧类型。新代码优先选择平台工厂、`read`、`page.openLinkAt`、`metadata.contents`、`page.draw`。旧组件入口 `rememberEpubSession` 和接受 `EpubSession` 的重载优先迁移到 `EpubReaderState`。
 - [旧组件重载](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt#L41)使用 Foundation 的 `WindowInsets`，而构建把 Foundation 声明为 `implementation`。旧重载使用方需确认编译类路径，示例显式引入 Foundation，不能用该示例证明仅依赖组件即可调用这个重载。
-- [历史排版类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L202)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
+- [历史排版类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L203)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
 - [桌面字体实现](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/ui/DesktopBookFonts.kt#L1)使用 Compose 内部字体接口并抑制可见性检查。升级 Kotlin 或 Compose 时要复验桌面打包、中文回退和等宽字体测量。
 
 ### 历史线性渐变类型的兼容边界
@@ -219,7 +219,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 ### 重绘分配与图集配色
 
-[页面绘制计划](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L619)随页保留文字裁剪、浮动底色判断和组变换矩阵。首次准备计划承担这部分计算。单次配色复用相同文字来源的对比度结果，保留作者显式字色与普通主题分别计算。可见图集帧也参与装饰处理，[切帧测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)检查多看红色波浪线和标准蓝色下划线的实际像素及隐藏帧不串色。
+[页面绘制计划](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L639)随页保留文字裁剪、浮动底色判断和组变换矩阵。首次准备计划承担这部分计算。单次配色复用相同文字来源的对比度结果，保留作者显式字色与普通主题分别计算。可见图集帧也参与装饰处理，[切帧测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)检查多看红色波浪线和标准蓝色下划线的实际像素及隐藏帧不串色。
 
 在 macOS、JDK 17 上，以独立 JVM 按 `7e80161`、新版本、新版本、`7e80161` 顺序复测。同一宿主生成两章 EPUB，首章逐段编号，每段一行，字号 16、行高 1.5 倍、视口宽 360 CSS 像素。整页准备白底黑字配色后复用绘制对象和离屏位图。每个场景预热 10 组，测量 15 组取中位数，下表取两个进程中位数的平均值。分配量由 JVM 线程分配计数器测量，单位为字节。
 
@@ -499,7 +499,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 横排下划线的偏移、线宽和叠放顺序
 
-[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L785)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
+[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L822)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
 
 参考 [CSS 文字装饰第 4 级](https://www.w3.org/TR/css-text-decor-4/#underline-offset)、[Skia 字形基线](https://github.com/google/skia/blob/main/modules/skparagraph/src/TextLine.cpp#L445-L452)、Chromium 的[线宽与位置取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L27-L51)、[双线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/text_decoration_info.cc#L440-L465)及[塑形宽度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/shaping/shape_result.h#L173)使用的[坐标精度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/geometry/layout_unit.h#L473)。
 
@@ -827,7 +827,7 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 - Chrome 159.0.8154.108 使用 sRGB 画布，对照解压后的桌面包。用 `CSS.supports` 和 `getImageData` 检查 6,696 组输入，双方均拒绝 828 组。有效输入中 5,749 组完全一致，119 组最大通道差为 1。样本包括 12 种新写法各 250 组随机值、常用颜色及分隔符组合。浏览器对照使用不透明色，半透明通道另由单元测试验证。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L693)验证 32 像素高的渐变盒、四周 4 像素的 Lab 边框和下一行多看填色。将私有填色改为等价的标准 `color` 后，在 Chrome 的 1、2、3 倍密度截图中，正文同样从 40 CSS 像素开始。边框、右侧色带和字内取色一致，左侧红通道为 190，引擎为 191。
 - [边框简写](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1705)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
-- Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L499)与[文字带](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
+- Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L500)与[文字带](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
 
 [通道读取](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L99)避免重复拆分和复制列表，常用短整数直接读取。桌面 JDK 17 对照上一开发包和隔离包，各用三个进程，每种输入预热 20 批，测量 31 批，每批 5,000 次，取各进程中位数的中位数。下表只测单个颜色解析，不代表整书提速。
 
@@ -892,3 +892,36 @@ Android API 34 和 iOS 27 模拟器使用同一隔离包，以 1、1.5、2、3�
 Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证红色、Display P3 红色和单色标圆锥渐变。两端各 15 组，整页与宿主分层绘制逐像素相同。[标准裁字与多看填色](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L628)的字形像素相同。Android 抽取 43,619 个字内像素，与背景最大通道差为 1，iOS 抽取 41,850 个，最大差为 0。多看填色取继承文字色是本库的兼容选择，未与多看客户端或真机对照。
 
 隔离包 SHA-256 为 `f85de4f50c24aac086a090d2d349aed62f24b165b6ec1ce8b77d2c035fcd1f3a`。桌面通过 2,492 项，缺样书跳过 4 项，iOS 原生通过 3 项。独立引擎和带组件宿主分别通过 100 和 108 项。上一轮预编译的 107 项测试直接加载本轮包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符不变。两套示例均通过四目标编译，两份 Android AAR 共检查 1,367 个类，未发现已知不兼容集合调用。首版归档校验通过，未发布新版本。
+
+### 多层盒阴影与多看文字阴影继承
+
+按 [CSS Backgrounds 3 §6.1](https://www.w3.org/TR/css-backgrounds-3/#box-shadow) 绘制外阴影、盒背景和内阴影。同类阴影从后往前画，第一层在最上方。小圆角按规范的三次曲线扩张，内阴影按边框内沿裁剪。不透明背景下外阴影的裁剪边界向内避开一个设备像素，减少重复抗锯齿造成的白缝，参考 [Chromium 的边界裁剪](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc#L166-L197)。跨页拆开的片段沿用原有绘制限制。
+
+[文字阴影](https://www.w3.org/TR/css-text-decor-3/#propdef-text-shadow)默认继承。Chrome 159 中，父级字号为 10px、子级字号为 20px 时，继承的 `1em` 偏移仍为 10px。父级红色、子级蓝色时，省略颜色和写 `currentColor` 的两层均变蓝，显式的红色不变。[级联测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L47)还验证盒阴影显式继承和两种多看别名。多看写法属于引擎兼容处理，未与多看客户端对照。
+
+桌面使用 Chrome 159.0.8154.108，强制 sRGB，按 1、2、3 倍密度比较每组 176 × 40 CSS 像素的完整背景。表中统计任一 RGB 通道差值超过 2 的像素。旧版为 `9979623`。
+
+| 样例 | 组数 | 对照像素 | 旧版超差 | 新版超差 | 新版最大通道差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 直角、叠层、半透明、显式或省略颜色、非法声明回退 | 32 | 3,153,920 | 398,748 | 0 | 0 |
+| 小数偏移、负扩张与大范围内阴影 | 24 | 2,365,440 | 8,480 | 0 | 1 |
+| 圆角、混合直角、透明边框，无模糊 | 12 | 1,182,720 | 54,613 | 130 | 53 |
+| 模糊，含叠层与圆角 | 12 | 1,182,720 | 133,011 | 63,086 | 19 |
+
+直角内阴影在同一路径加入内外矩形。试过直接用矩形作差裁剪，`0.125px` 的偏移出现单通道差值 28，故保留路径的部分像素覆盖。见[圆角与小数偏移回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L763)。模糊和圆角仍有栅格化差异。
+
+用独立宿主在桌面 JVM 的 176 × 230 离屏画布重复调用 `EpubBackground.draw`，盒子为 128 × 20，无模糊。每组 600 次，预热 12 组后取 31 组中位数，新旧包交替启动，各取五个进程的中位数。分配量由 JDK 17 的线程计数器读取，不含原生图形内存。
+
+| 内容 | 每次纳秒，旧 → 新 | 每次分配字节，旧 → 新 |
+| --- | ---: | ---: |
+| 纯底色 | 5,069 → 5,065 | 368 → 368 |
+| 单层外阴影 | 6,147 → 5,651 | 664 → 424 |
+| 单层内阴影 | 6,240 → 6,136 | 776 → 560 |
+| 三层外阴影 | 6,167 → 6,625 | 744 → 456 |
+| 两层内阴影、两层外阴影 | 6,183 → 8,112 | 744 → 728 |
+
+直角无模糊外阴影直接画矩形，同类阴影共用裁剪。旧版多层样本只绘制第一层，新版绘制所有层，四层混合样本每次多用约 1.9 微秒。该对照只测重复绘制，不代表整本书的排版速度。
+
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L758)按设备密度对照背景单独绘制和整页绘制的中心行。Android API 34 和 iOS 27 模拟器以 1、1.5、2、3、1 倍密度分别绘制四个盒子和三行文字。两端各五次，整页与分层绘制的完整位图逐像素相同。标准写法与两种多看别名在各自平台的蓝色继承层和红色固定层命中数一致。未在真机验证。
+
+隔离包 SHA-256 为 `832804e35d02f428337eaea8c645a2bd40102609bf78e6962ea7da4f70f35ad4`。桌面全量首次与移动端构建并行时，脚注字体用例在[等待首屏](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteFontPaintTest.kt#L191)时超过 5 秒。保持原超时限制，单独重跑全量通过 2,497 项，缺样书跳过 4 项，前述用例耗时 1.417 秒。尚不能确定首次超时原因。iOS 原生通过 3 项。纯引擎和带组件宿主分别通过 101 和 109 项。上轮预编译的 108 项测试直接加载本轮包通过，六份 Kotlin 签名与两个推荐包的 JVM 公开描述符不变。两套示例各通过四目标编译。Android AAR 共检查 1,368 个类，未发现已知不兼容集合调用。首版归档校验通过，未发布新版本。

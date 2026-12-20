@@ -43,6 +43,38 @@ class TextShadowCssTest {
         assertTrue(alias[1].x == -2f && alias[1].y == -1f)
     }
 
+    @Test
+    fun 继承阴影只更新当前色并保留原字号计算出的偏移() {
+        for (name in listOf("text-shadow", "duokan-text-shadow", "-duokan-text-shadow")) {
+            val root = style("""
+                body { color:red; font-size:10px; $name:1em 0, -5px 0 red, currentColor 0 1em;
+                       box-shadow:1em 0 currentColor, -5px 0 red, inset 0 1em }
+                p { font-size:20px; color:blue }
+                .inherit { text-shadow:inherit; box-shadow:inherit }
+            """)
+            val plain = root.findTag("p").style
+            val inherited = root.findClass("inherit").style
+            val colors = listOf(0xFF0000FFu, 0xFFFF0000u, 0xFF0000FFu)
+            assertEquals(colors, plain.textShadows.map { it.color })
+            assertEquals(plain.textShadows, inherited.textShadows)
+            assertEquals(10f, plain.textShadows.first().x)
+            assertEquals(10f, plain.textShadows.last().y)
+            assertTrue(plain.backgroundPosition.area.decoration == null)
+            val box = inherited.backgroundPosition.area.decoration?.shadows.orEmpty()
+            assertEquals(colors, box.map { it.color })
+            assertEquals(10f, box.first().x)
+            assertTrue(box.last().inset)
+        }
+    }
+
+    @Test
+    fun 非法文字阴影不覆盖多看声明() {
+        for (bad in listOf("8px red 0", "8px 0 red, 1px blue", "8px 0 red,", "8px 0 -1px red")) {
+            val root = style("p{duokan-text-shadow:1px 0 blue;text-shadow:$bad}")
+            assertEquals(0xFF0000FFu, root.findTag("p").style.textShadows.single().color, bad)
+        }
+    }
+
     private fun style(css: String): StyledElement {
         val chapter = EpubChapter(
             0, "OPS/shadow.xhtml",

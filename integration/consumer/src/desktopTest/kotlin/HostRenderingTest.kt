@@ -753,4 +753,36 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 宿主分层绘制盒阴影时区分前后层与内外沿() = withFixture(
+        firstBody = """<style>body{margin:0}section{padding:10px 24px}
+            div{background:white;width:128px;height:20px;color:blue;
+            box-shadow:4px 0 red,inset 4px 0 lime,10px 0,inset 10px 0 black}</style>
+            <section><div></div></section>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                for (d in listOf(1f, 1.5f, 2f, 3f)) {
+                    val data = book.layout(176, 160, devicePixelRatio = d).data
+                    val layer = data.backgrounds.single()
+                    val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val page = frame(d) { paint.draw(this) }
+                    val direct = frame(d) {
+                        drawRect(Color.White)
+                        scale(d, pivot = Offset.Zero) { layer.draw(this) }
+                    }
+                    val y = (20 * d).toInt()
+                    for (x in 0 until page.width) assertEquals(page[x, y], direct[x, y], "密度 $d 横坐标 $x")
+                    fun at(x: Int) = page[(x * d).toInt(), y]
+                    assertEquals(Color.Green, at(26))
+                    assertEquals(Color.Black, at(30))
+                    assertEquals(Color.White, at(50))
+                    assertEquals(Color.Red, at(154))
+                    assertEquals(Color.Blue, at(158))
+                    assertEquals(Color.White, at(164))
+                }
+            }
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBleed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -582,35 +583,41 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepar
         drawRect(background.color, rect.topLeft, rect.size, blendMode = background.mixBlendMode.toPaintBlendMode())
         return
     }
-    val content: DrawScope.() -> Unit = {
-        val rowClip = background.decorationClip.takeIf { background.tableRow }
-        background.color?.let { fill ->
-            val blend = background.mixBlendMode.toPaintBlendMode()
-            if (rowClip != null) {
-                // 相邻表格行共用小数边界，硬边填充避免同一像素被两行分别混合。
-                drawContext.canvas.drawRect(rowClip, Paint().apply {
-                    isAntiAlias = false
-                    color = fill
-                    blendMode = blend
-                })
-            } else {
-                val area = background.backgroundBox?.clip(rect) ?: rect
-                if (!area.isEmpty) clipRect(area.left, area.top, area.right, area.bottom) {
-                    if (!drawReaderSolidRect(area, fill, blend)) drawRect(fill, area.topLeft, area.size, blendMode = blend)
-                }
-            }
-        }
-        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip)
-    }
+    val content: DrawScope.() -> Unit = { drawBackgroundContent(background, rect) }
     val clip = background.decorationClip.takeUnless { background.tableRow }
     val outline = background.backgroundBox?.outline(rect)
-    val shadow = background.backgroundBox?.decoration?.shadow
+    val box = background.backgroundBox?.takeIf { !it.decoration?.shadows.isNullOrEmpty() }
     val draw: DrawScope.() -> Unit = {
-        if (shadow != null && !shadow.inset) drawBoxShadow(background, shadow, rect)
+        if (box != null) {
+            val opaque = background.color?.alpha == 1f && box.colorClip == CssBackgroundClip.BorderBox &&
+                background.mixBlendMode == CssMixBlendMode.Normal && !background.tableRow
+            drawBoxShadows(box, rect, inset = false, opaque = opaque)
+        }
         if (outline == null) content() else clipPath(outline, block = content)
-        if (shadow != null && shadow.inset) drawBoxShadow(background, shadow, rect)
+        if (box != null) drawBoxShadows(box, rect, inset = true)
     }
     if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
+}
+
+private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: Rect) {
+    val rowClip = background.decorationClip.takeIf { background.tableRow }
+    background.color?.let { fill ->
+        val blend = background.mixBlendMode.toPaintBlendMode()
+        if (rowClip != null) {
+            // 相邻表格行共用小数边界，硬边填充避免同一像素被两行分别混合。
+            drawContext.canvas.drawRect(rowClip, Paint().apply {
+                isAntiAlias = false
+                color = fill
+                blendMode = blend
+            })
+        } else {
+            val area = background.backgroundBox?.clip(rect) ?: rect
+            if (!area.isEmpty) clipRect(area.left, area.top, area.right, area.bottom) {
+                if (!drawReaderSolidRect(area, fill, blend)) drawRect(fill, area.topLeft, area.size, blendMode = blend)
+            }
+        }
+    }
+    drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip)
 }
 
 /** 组自身的底和框先于负层级子组。普通块按文档序逐盒画底和框，文字、替换图及定位组在前景叠放。 */

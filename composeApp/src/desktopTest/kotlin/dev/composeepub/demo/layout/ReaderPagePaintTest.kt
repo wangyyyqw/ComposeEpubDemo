@@ -749,6 +749,41 @@ class ReaderPagePaintTest {
         assertEquals(Color.White.toArgb(), image.getRGB(x, box.top.toInt() + 5))
     }
 
+    @Test
+    fun 非法盒阴影整条回退且不覆盖已有颜色() {
+        for (bad in listOf("8px red 0", "8px inset 0", "8px 0 red, 1px blue", "8px 0 red,", "8px 0 -1px red")) {
+            val page = decoratedPage("box-shadow:8px 0;box-shadow:$bad")
+            val box = page.backgrounds.single().rect
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            assertEquals(Color.Blue.toArgb(), image.getRGB(box.right.toInt() + 4, box.center.y.toInt()), bad)
+        }
+    }
+
+    @Test
+    fun 内阴影沿透明边框内缘裁剪且外阴影扩张保留直角() {
+        val page = decoratedPage("background:white;border:4px solid transparent;border-radius:8px 0;" +
+            "box-shadow:inset 0 0 0 5px red,0 0 0 6px blue")
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val box = page.backgrounds.single().rect
+        val left = box.left.toInt()
+        val top = box.top.toInt()
+        assertEquals(Color.White.toArgb(), image.getRGB(left + 4, top + 4))
+        assertEquals(Color.Red.toArgb(), image.getRGB(left + 6, top + 6))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(box.right.toInt() + 5, top - 6))
+    }
+
+    @Test
+    fun 小数偏移的两层内阴影在左右两端都保留部分覆盖() {
+        val page = decoratedPage("background:#ddd;box-shadow:inset .125px 0 red,inset -.125px 0 blue")
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val box = page.backgrounds.single().rect
+        val y = box.center.y.toInt()
+        val left = image.getRGB(box.left.toInt(), y)
+        val right = image.getRGB(box.right.toInt() - 1, y)
+        assertTrue((left shr 16 and 255) in 223..227 && (left and 255) in 191..195)
+        assertTrue((right and 255) in 223..227 && (right shr 16 and 255) in 191..195)
+    }
+
     private fun decoratedPage(style: String, extra: String = ""): ReaderPage {
         val css = "body,p{margin:0} p{line-height:32px} div{margin:20px;width:80px;font:10px serif;color:blue;$style} $extra"
         lateinit var page: ReaderPage

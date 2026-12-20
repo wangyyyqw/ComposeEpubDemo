@@ -22,7 +22,13 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
     val rounded = radius ?: return Path().apply { addRect(rect) }
     fun grow(length: CssLength, extent: Float): CssLength {
         val value = length.resolve(extent - delta * 2f)
-        return CssLength(if (outline && value == 0f) 0f else (value + delta).coerceAtLeast(0f))
+        if (outline && value == 0f) return CssLength(0f)
+        // CSS Backgrounds 3 §6.1.1 要求小圆角按三次曲线扩张，直角不变。
+        if (!outline && delta > value && delta > 0f) {
+            val ratio = value / delta - 1f
+            return CssLength(value + delta * (1f + ratio * ratio * ratio))
+        }
+        return CssLength((value + delta).coerceAtLeast(0f))
     }
     val adjusted = if (delta == 0f) rounded else rounded.copy(
         insetRadiiX = rounded.insetRadiiX.map { grow(it, rect.width) },
@@ -31,31 +37,79 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
     return clipPathFor(adjusted, rect, starts, ends) ?: Path()
 }
 
-/** 外阴影挖掉原边框盒，内阴影只进入内边距盒。跨页片段不在页缝重复投影。 */
-internal fun DrawScope.drawBoxShadow(background: ReaderBackground, shadow: CssBoxShadow, boundsRect: Rect) {
-    val box = background.backgroundBox ?: return
-    if (!box.starts || !box.ends || boundsRect.isEmpty) return
-    val inset = shadow.inset
-    val rect = if (inset) box.paddingBox(boundsRect) else boundsRect
+/** 内阴影以边框内沿为准，百分比半径先按原边框盒解算，再扣除对应边宽。 */
+private fun ReaderBackgroundBox.paddingShape(bounds: Rect): ReaderBackgroundBox {
+    val rounded = radius ?: return this
+    fun inner(length: CssLength, extent: Float, width: Float) =
+        CssLength((length.resolve(extent) - width).coerceAtLeast(0f))
+    return copy(radius = rounded.copy(
+        insetRadiiX = rounded.insetRadiiX.mapIndexed { i, length ->
+            inner(length, bounds.width, if (i == 0 || i == 3) border.left.effectiveWidth else border.right.effectiveWidth)
+        },
+        insetRadiiY = rounded.insetRadiiY.mapIndexed { i, length ->
+            inner(length, bounds.height, if (i < 2) border.top.effectiveWidth else border.bottom.effectiveWidth)
+        },
+    ))
+}
+
+/** 同类阴影共用裁剪，逆序绘制使第一层位于最上方。跨页片段不在页缝重复投影。 */
+internal fun DrawScope.drawBoxShadows(box: ReaderBackgroundBox, bounds: Rect, inset: Boolean, opaque: Boolean = false) {
+    val shadows = box.decoration?.shadows ?: return
+    if (!box.starts || !box.ends || bounds.isEmpty) return
+    val last = shadows.indexOfLast { it.inset == inset && it.visibleOnBox }
+    if (last < 0) return
+    val rect = if (inset) box.paddingBox(bounds) else bounds
     if (rect.isEmpty) return
+    val shape = if (inset && rect != bounds) box.paddingShape(bounds) else box
+    val draw: DrawScope.() -> Unit = {
+        drawShadowLayer(shape, shadows[last], rect)
+        for (i in last - 1 downTo 0) {
+            val layer = shadows[i]
+            if (layer.inset == inset && layer.visibleOnBox) drawShadowLayer(shape, layer, rect)
+        }
+    }
+    clipShadowLayers(shape, rect, inset, opaque, draw)
+}
+
+private fun DrawScope.clipShadowLayers(
+    box: ReaderBackgroundBox, rect: Rect, inset: Boolean, opaque: Boolean, draw: DrawScope.() -> Unit,
+) {
+    val op = if (inset) ClipOp.Intersect else ClipOp.Difference
+    // 不透明底色会覆盖内侧，外阴影裁剪往内退一像素，避免圆角处重复抗锯齿露出纸色。
+    val delta = if (opaque) -1f / density else 0f
+    val clip = if (opaque) rect.inflate(delta) else rect
+    when {
+        clip.isEmpty -> draw()
+        box.radius == null -> clipRect(clip.left, clip.top, clip.right, clip.bottom, op, draw)
+        else -> clipPath(box.shape(clip, delta), op, draw)
+    }
+}
+
+private fun DrawScope.drawShadowLayer(box: ReaderBackgroundBox, shadow: CssBoxShadow, rect: Rect) {
+    val inset = shadow.inset
     val delta = if (inset) -shadow.spread else shadow.spread
     val shifted = rect.inflate(delta).translate(Offset(shadow.x, shadow.y))
     if (!inset && shifted.isEmpty) return
+    val color = Color(shadow.color.toInt())
+    if (!inset && box.radius == null && shadow.blur == 0f) {
+        drawRect(color, shifted.topLeft, shifted.size)
+        return
+    }
     val bounds = (if (inset) rect else shifted).inflate(2f * shadow.blur + 2f)
     val path = if (!inset) box.shape(shifted, delta) else Path().apply {
         fillType = PathFillType.EvenOdd
         addRect(bounds)
-        if (!shifted.isEmpty) addPath(box.shape(shifted))
+        if (!shifted.isEmpty) {
+            if (box.radius == null) addRect(shifted) else addPath(box.shape(shifted, delta))
+        }
     }
-    val body: DrawScope.() -> Unit = { drawPath(path, Color(shadow.color.toInt())) }
-    val draw: DrawScope.() -> Unit = {
-        // Android 会建立离屏位图，作者的超大偏移和扩张不能直接决定分配尺寸。
-        val area = bounds.intersect(Rect(Offset.Zero, size).inflate(shadow.blur.coerceAtMost(100f)))
-        if (shadow.blur <= 0f) body()
-        else if (!area.isEmpty) drawBlurFilterLayer(this, area, shadow.blur / 2f, body)
+    if (shadow.blur == 0f) {
+        drawPath(path, color)
+        return
     }
-    if (inset) clipRect(rect.left, rect.top, rect.right, rect.bottom, block = draw)
-    else clipPath(box.shape(rect), ClipOp.Difference, draw)
+    // Android 会建立离屏位图，作者的超大偏移和扩张不能直接决定分配尺寸。
+    val area = bounds.intersect(Rect(Offset.Zero, size).inflate(shadow.blur.coerceAtMost(100f)))
+    if (!area.isEmpty) drawBlurFilterLayer(this, area, shadow.blur / 2f) { drawPath(path, color) }
 }
 
 internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Boolean = true) {

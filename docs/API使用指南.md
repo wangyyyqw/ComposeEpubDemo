@@ -134,6 +134,8 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 横排文字带会保留各层文字装饰。例如，段落的红色波浪线经过带蓝色删除线的子元素时，两条线都会绘制。子元素的 `text-decoration:none` 只取消自身的装饰。直接绘制底层 `TextLayoutResult` 会绕过这些处理，见[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)。
 
+横排 `text-shadow`、`duokan-text-shadow` 和 `-duokan-text-shadow` 可声明多层阴影，第一层在最前。子元素继承偏移和模糊半径的计算值。省略颜色或写 `currentColor` 时，阴影跟随子元素的文字色。例如父元素声明 `font-size: 10px; text-shadow: 1em 0, -5px 0 red`，子元素声明 `font-size: 20px; color: blue`，子元素右侧仍偏移 10px，颜色变蓝。左侧仍是红色。
+
 此入口保留宿主底图，不铺纸色。在 Android 上，不透明整纸与单独绘制文字带使用不同的混合模式，字形边缘可能有一个通道值的舍入差。需要对照两种绘制结果时，可让宿主先铺相同底色，再使用透明纸色绘制整页。
 
 宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。需要底色时，先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
@@ -257,6 +259,10 @@ fun DrawScope.drawBox(
 ```
 
 背景绘制包括作者底色、渐变、图片和阴影。边框绘制沿用分页分片与边框图片规则。宿主可跳过任一步，或在自己的离屏画布上复用该步骤。单独绘制使用原始盒子范围，不扩展到纸面出血区，也不应用祖先变换、组透明度或整页配色。需要完整叠放顺序时，直接使用 `EpubPagePaint.draw`，避免重复叠加装饰。
+
+开发版支持多层 `box-shadow`。例如 `box-shadow: 0 0 0 2px red, 0 0 0 6px blue, inset 4px 0 currentColor` 在边框外绘制 2px 红圈和 4px 蓝圈，并在左侧边框内沿绘制 4px 的文字色阴影。外阴影在背景下方，内阴影在背景上方、边框下方。同类阴影中第一层在最前。阴影可超出 `background.rect`，离屏绘制时需要留出空间。
+
+盒阴影默认不继承。显式使用 `box-shadow: inherit` 时，颜色与长度按上述文字阴影的规则处理。只要一层声明无效，整组回退。例如模糊半径不能是负长度，扩张距离可以为负。跨页拆开的盒子沿用原来的处理，只有同时包含起始和结束边的片段绘制阴影。模糊和圆角抗锯齿可能存在平台差异。
 
 ### 切换多看图集与读取媒体
 
