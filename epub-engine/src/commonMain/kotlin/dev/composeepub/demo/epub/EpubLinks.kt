@@ -118,12 +118,47 @@ internal fun linkedEpubNoteKinds(
         val fragment = target.fragment?.takeIf(String::isNotEmpty) ?: continue
         val document = documents.getOrPut(target.path) { loadDocument(target.path) } ?: continue
         val noteTarget = resolveNoteTarget(chapter, document, reference, fragment, checkCancellation) ?: continue
+        val pair = chapter.pairedNoteKind(reference, document, noteTarget.path, checkCancellation)
+        if (pair != null) {
+            kinds[reference.sourcePath] = pair
+            continue
+        }
         val note = linkedFootnote(document, noteTarget.path, reference,
             chapter.isHeuristicNoteReference(reference, checkCancellation), checkCancellation) ?: continue
         kinds[reference.sourcePath] = note.kind
     }
     checkCancellation()
     return kinds
+}
+
+/** 无语义类名时，要求上标、段首同号回链和双向目标同时成立，避免普通数字跳转被吞。 */
+private fun EpubChapter.pairedNoteKind(
+    reference: EpubLink, document: EpubChapter, target: List<Int>, checkCancellation: () -> Unit,
+): EpubLinkKind? {
+    if (!noteNumber.matches(reference.label)) return null
+    val source = root.elementChain(reference.sourcePath, checkCancellation) ?: return null
+    val id = source.last().attributes["id"] ?: return null
+    val other = document.root.elementChain(target, checkCancellation) ?: return null
+    val anchor = other.last()
+    if (anchor.tag != "a") return null
+    val href = anchor.attributes["href"] ?: return null
+    val back = resolveEpubDocumentReference(document.path, href) ?: return null
+    if (back.path != path || back.fragment != id || anchor.rawNoteText(checkCancellation) != reference.label) return null
+    return when {
+        source.isSuperscript() && other.startsNoteParagraph() -> EpubLinkKind.Footnote
+        other.isSuperscript() && source.startsNoteParagraph() -> EpubLinkKind.Backlink
+        else -> null
+    }
+}
+
+private fun List<EpubElement>.isSuperscript() =
+    any { it.tag == "sup" } || last().children.any { it is EpubElement && it.tag == "sup" }
+
+private fun List<EpubElement>.startsNoteParagraph(): Boolean {
+    val paragraph = getOrNull(lastIndex - 1) ?: return false
+    if (paragraph.tag != "p") return false
+    val first = paragraph.children.indexOfFirst { it !is EpubText || it.text.isNotBlank() }
+    return first >= 0 && paragraph.children[first] === last() && first < paragraph.children.lastIndex
 }
 
 internal fun resolveEpubLink(
@@ -244,13 +279,12 @@ private fun noteContainerDepth(chain: List<EpubElement>, checkCancellation: () -
         checkCancellation()
         val node = chain[depth]
         if (node.tag == "body") break
+        val classes = node.classTokens()
         val semantics = node.hasSemantics("footnote", "footnotes", "endnote", "endnotes", "rearnote",
-            "doc-footnote", "doc-endnote", "doc-endnotes") || node.classTokens().any {
-            "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref" ||
-                // 数字注号可指向注释段内的回链锚点，正文在锚点之后。
-                (node.tag == "p" && it == "kindle-cn-note")
+            "doc-footnote", "doc-endnote", "doc-endnotes") || classes.any {
+            "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref"
         }
-        if (semantics || node.classTokens().any { "footnote-content" in it || "footnote-item" in it }) return depth
+        if (semantics || node.isNoteParagraph(classes)) return depth
         if (node.tag in setOf("aside", "li", "p", "dd", "td", "blockquote", "section") &&
             (epubNoteLikeId.matches(node.attributes["id"].orEmpty().trim().lowercase()) ||
                 node.findNotePath(checkCancellation) { it !== node && it.isBacklink() } != null)) return depth
@@ -273,8 +307,10 @@ private fun EpubChapter.noteReferenceId(path: List<Int>, checkCancellation: () -
     return null
 }
 
+private val noteNumber = Regex("^(?:[*＊†‡]|[\\[\\(（〔［【]?\\d+[\\]\\)）〕］】]?)$")
+
 private fun EpubChapter.isHeuristicNoteReference(reference: EpubLink, checkCancellation: () -> Unit): Boolean =
-    Regex("^(?:[*＊†‡]|[\\[\\(（〔［【]?\\d+[\\]\\)）〕］】]?)$").matches(reference.label) ||
+    noteNumber.matches(reference.label) ||
         root.elementChain(reference.sourcePath, checkCancellation)?.dropLast(1)?.any { it.tag == "sup" } == true
 
 private fun EpubElement.rawNoteText(checkCancellation: () -> Unit): String = buildString {
@@ -330,11 +366,15 @@ private fun EpubElement.referenceKind(direct: DirectNote?): EpubLinkKind = when 
     else -> EpubLinkKind.Link
 }
 
+// 数字注号既可指向注释段本身，也可指向段首的回链锚点。
+internal fun EpubElement.isNoteParagraph(classes: List<String>) =
+    tag == "p" && classes.any { it == "kindle-cn-note" || it == "fncontent" }
+
 private fun EpubElement.definitionKind(): EpubLinkKind? = when {
     tag in setOf("a", "img", "image", "span", "sup", "sub") -> null
     hasSemantics("endnote", "endnotes", "rearnote", "doc-endnote", "doc-endnotes") ||
         classTokens().any { "endnote" in it } -> EpubLinkKind.Endnote
-    hasSemantics("footnote", "footnotes", "doc-footnote") || classTokens().any {
+    isNoteParagraph(classTokens()) || hasSemantics("footnote", "footnotes", "doc-footnote") || classTokens().any {
         it in definitionClasses || it == "footnote" && tag == "aside"
     } || epubNoteLikeId.matches(attributes["id"].orEmpty().trim().lowercase()) -> EpubLinkKind.Footnote
     else -> null

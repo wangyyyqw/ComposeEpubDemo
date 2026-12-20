@@ -15,7 +15,7 @@ internal class ChapterDocumentIndex(
         }
     }
     private var scheme: CssColorScheme? = null
-    val hidden = hiddenEpubNoteDefinitions(chapter, linksByPath.values, checkCancellation) { node ->
+    val hidden = hiddenEpubNoteDefinitions(chapter, linksByPath, checkCancellation) { node ->
         if (scheme == null && node.attributes["name"].equals("color-scheme", ignoreCase = true)) {
             node.attributes["content"]?.let { scheme = cssDocumentScheme(it, checkCancellation) }
         }
@@ -27,11 +27,11 @@ internal class ChapterDocumentIndex(
 
 /** 正文与比例索引共用定义块归属；原始 DOM 和链接目标保留给导航与脚注弹层。 */
 private fun hiddenEpubNoteDefinitions(
-    chapter: EpubChapter, links: Collection<EpubLink>, checkCancellation: () -> Unit,
+    chapter: EpubChapter, links: Map<List<Int>, EpubLink>, checkCancellation: () -> Unit,
     onMeta: (EpubElement) -> Unit,
 ): Set<List<Int>> {
     val hidden = mutableSetOf<List<Int>>()
-    val targets = localNoteTargets(chapter, links, checkCancellation)
+    val targets = localNoteTargets(chapter, links.values, checkCancellation)
     // 遍历时只保留当前路径。确认要隐藏后才复制对应定义容器的路径。
     val path = mutableListOf<Int>()
     fun visit(node: EpubElement, containerDepth: Int?, inDocument: Boolean): Boolean {
@@ -46,24 +46,42 @@ private fun hiddenEpubNoteDefinitions(
         val container = node.tag in definitionContainers
         val depth = if (container) path.size else containerDepth
         var backlink = false
+        var separator = -1
         node.children.forEachIndexed { index, child ->
             checkCancellation()
             if (child is EpubElement) {
                 path += index
                 if (visit(child, depth, includeMeta)) backlink = true
+                if (child.tag == "hr") separator = index
                 path.removeAt(path.lastIndex)
             }
         }
+        if (separator >= 0 && node.endsWithNotes(separator, path, hidden, checkCancellation)) hidden += path + separator
         val target = targets.isNotEmpty() && (node.attributes["id"] in targets || node.attributes["xml:id"] in targets)
         if (target || backlink && container) {
             hidden += path.take(depth ?: path.size)
             return false
         }
-        return backlink || mark == NoteMark.Backlink
+        return backlink || mark == NoteMark.Backlink || node.tag == "a" && links[path]?.kind == EpubLinkKind.Backlink
     }
     visit(chapter.root, null, true)
     checkCancellation()
     return hidden
+}
+
+/** 只移除末尾连续注释前的分隔线，保留正文分隔线和孤立的 hr。 */
+private fun EpubElement.endsWithNotes(
+    separator: Int, path: List<Int>, hidden: Set<List<Int>>, checkCancellation: () -> Unit,
+): Boolean {
+    var found = false
+    for (index in separator + 1 until children.size) {
+        checkCancellation()
+        val child = children[index]
+        if (child is EpubText && child.text.isBlank()) continue
+        if (path + index !in hidden) return false
+        found = true
+    }
+    return found
 }
 
 private fun localNoteTargets(
@@ -95,6 +113,9 @@ private fun EpubElement.noteMark(): NoteMark {
 private fun EpubElement.isNoteDefinition(type: String?, role: String?, classes: List<String>): Boolean {
     if (type != null && (type in definitionTypes || type.contains("endnotes") || "footnotes" in type.split(noteSpace))) return true
     if (role in definitionRoles || classes.any { it in definitionClasses }) return true
+    if (isNoteParagraph(classes) &&
+        (attributes["id"] != null || children.any { it is EpubElement && it.tag == "a" && "id" in it.attributes })
+    ) return true
     if (tag == "aside" && classes.any { it == "footnote" || it == "endnote" }) return true
     val id = attributes["id"] ?: return false
     if (tag != "aside" && (tag !in legacyContainers || classes.none { "footnote" in it || "endnote" in it })) return false

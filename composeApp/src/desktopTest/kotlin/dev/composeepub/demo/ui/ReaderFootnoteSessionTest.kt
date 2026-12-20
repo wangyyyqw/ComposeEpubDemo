@@ -43,6 +43,35 @@ import org.jetbrains.skia.Image
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
     @Test
+    fun 章末数字回链按注号弹出且正文仅移除注释和专用分隔线() {
+        val entries = sameChapterEntries() + ("OPS/chapter0.xhtml" to """
+            <html><head><style>hr{height:2px;border:1px solid gray}</style></head><body>
+            <p>开头</p><hr/><p>甲<a href="chapter0.xhtml#zhu1" id="zw1"><sup>[1]</sup></a>
+            乙<a href="#zhu2" id="zw2"><sup>[2]</sup></a><a href="#ordinary">[3]</a></p>
+            <p id="ordinary">普通段落</p><hr/>
+            <p class="fncontent"><a href="chapter0.xhtml#zw1" id="zhu1">[1]</a>第一条注释</p>
+            <p><a href="#zw2" id="zhu2">[2]</a>第二条注释</p>
+            </body></html>
+        """.trimIndent().encodeToByteArray())
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links.take(3)
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Footnote, EpubLinkKind.Link), links.map { it.kind })
+            assertTrue("普通段落" in page.sourceText && "[1]" in page.sourceText && "[2]" in page.sourceText)
+            assertFalse("注释" in page.sourceText)
+            assertEquals(1, page.borders.size)
+            for ((index, expected) in listOf("第一条注释", "第二条注释").withIndex()) {
+                val hit = hitFor(reader, page, links[index])
+                val popup = assertNotNull(reader.prepareFootnoteFromHit(hit, page, 0, reader.navigationVersion) {})
+                try { assertEquals(expected, popup.resolved.footnote?.displayText) } finally { popup.fonts?.close() }
+                assertEquals(page, reader.currentPage)
+            }
+        }
+    }
+
+    @Test
     fun `相邻背景注号保持作者尺寸并在间隙选中最近一条且弹窗仅保留字体字号和颜色`() {
         val entries = Fixture.entries() + ("OPS/chapter0.xhtml" to """
             <html><head><style>
@@ -81,6 +110,29 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun 跨章成对上标只在来源页弹出且目标章节保留普通正文() {
+        val entries = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to """<html><body><p>正文<sup><a id="r" href="chapter1.xhtml#d">1</a></sup></p></body></html>""".encodeToByteArray(),
+            "OPS/chapter1.xhtml" to """
+                <html><body><p>保留的正文</p><hr/>
+                <p><a id="d" href="chapter0.xhtml#r">1</a>跨章注文</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val hit = hitFor(reader, page, fixture.book.loadChapter(0).links.single())
+            assertTrue(reader.isFootnoteHit(hit))
+            val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+            assertEquals("跨章注文", note?.displayText)
+            val chapter = fixture.book.loadChapter(1)
+            val styled = dev.composeepub.demo.css.prepareChapterStyles(chapter)
+            assertEquals("保留的正文", dev.composeepub.demo.position.ChapterTextCoordinates(chapter, styled.root).text)
+        }
+    }
+
+    @Test
     fun `跨章数字注号只显示对应的隐藏注释段落并保留普通数字链接`() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """
@@ -92,7 +144,7 @@ class ReaderFootnoteSessionTest {
                 <html><head><style>p.kindle-cn-note{display:none} #target + p:nth-child(2){font-size:13px}</style></head><body>
                 <p id="target">普通正文</p>
                 <p class="kindle-cn-note"><a id="note_1" href="chapter0.xhtml#noteBack_1">[1]</a>版权说明</p>
-                <p class="kindle-cn-note"><a id="note_2">[2]</a>另一条注释</p></body></html>
+                <p class="kindle-cn-note" style="display:block"><a id="note_2">[2]</a>另一条注释</p></body></html>
             """.trimIndent().encodeToByteArray(),
         )
         withFootnoteSession(entries = entries) { fixture ->
@@ -105,6 +157,9 @@ class ReaderFootnoteSessionTest {
             val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
             assertEquals("版权说明", assertNotNull(note).displayText)
             assertEquals(13f, note.displayContent?.paragraphs?.single()?.runs?.single()?.style?.fontSize)
+            val chapter = fixture.book.loadChapter(1)
+            val styled = dev.composeepub.demo.css.prepareChapterStyles(chapter)
+            assertEquals("普通正文", dev.composeepub.demo.position.ChapterTextCoordinates(chapter, styled.root).text)
             assertEquals(page, reader.currentPage)
         }
     }
