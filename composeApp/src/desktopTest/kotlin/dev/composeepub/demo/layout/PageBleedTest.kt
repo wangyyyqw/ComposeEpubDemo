@@ -231,6 +231,29 @@ class PageBleedTest {
     }
 
     @Test
+    fun 浮动章标与含清除块的双行章号并排且文字留在色块内() {
+        val body = """<p class="badge">剑来</p><div class="number"><p>第一章</p><p>Jian Lai</p>
+            <div style="clear:both"></div></div><div style="clear:both"></div><p>惊蛰</p>"""
+        val css = """
+            body{margin:0 1%}
+            .badge{float:left;background:red;color:white;width:3em;height:.8em;font-size:.4em;
+                line-height:130%;padding:3px 5px;margin-right:3px;text-align:right;duokan-bleed:left}
+            .number{float:left;width:40%;border-left:1px solid black}
+            .number p{font-size:.6em;line-height:100%;margin-left:3px}
+        """
+        val page = pages(body, css, reader = CssReaderStyle(fontSize = 20f)).single()
+        val badge = page.backgrounds.single().rect
+        val divider = page.borders.single().rect
+        val (name, number, english, title) = page.lines
+        assertEquals(badge.right + 3f, divider.left, .1f)
+        assertEquals(number.rect.left, english.rect.left, .1f)
+        assertTrue(number.rect.left > divider.left)
+        assertTrue(name.rect.top >= badge.top && name.rect.bottom <= badge.bottom + .01f)
+        assertTrue(title.rect.top >= divider.bottom)
+        pixels(page) { color -> assertEquals(Color.Red, color(1, 36)) }
+    }
+
+    @Test
     fun 单字宽浮动段落随字号缩放并按作者行距从右向左分列() {
         val css = "div p{float:right;width:1em;font-size:.975em;line-height:1.1em;margin:2em .3em 0 0}"
         val body = "<div><p>天地万物</p><p>光阴过客</p><p>古往今来</p></div>"

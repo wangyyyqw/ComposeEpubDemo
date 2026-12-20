@@ -997,19 +997,8 @@ internal class PageComposer(
         val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
         val owner = floatPaintGroup(style, borderRect)
         val groupId = owner.id
-        val decorationClip = if (style.transforms.isEmpty()) Rect(
-            minOf(0f, borderRect.left), borderRect.top, maxOf(width.toFloat(), borderRect.right), borderRect.bottom,
-        ) else null
-        addGroupDecoration(style, owner, decorationClip)
-        var lineTop = borderTop + insetTop
-        for (measured in float.paragraph?.lines.orEmpty()) {
-            checkCancellation()
-            placeLine(measured, borderLeft + insetLeft, lineTop, 0f, groupId)
-            lineTop += measured.box.height
-        }
-        float.blockPage?.let { page ->
-            placeSubPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId, reserveSubPage(page))
-        }
+        decorateFloat(float, owner, placement.left, outerWidth)
+        placeFloatContent(float, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
         val text = float.paragraph?.paragraph?.text?.text
         val glyphSize = if (style.width == null && float.node.tag == "span" && !text.isNullOrBlank() &&
             justifyGraphemeBoundaries(text, checkCancellation).size == 2) style.fontSize else 0f
@@ -1017,6 +1006,42 @@ internal class PageComposer(
             placement.top + outerHeight, side, glyphSize))
         draft.hasFloats = true
         publishStable()
+    }
+
+    private fun decorateFloat(float: PreparedFloatBox, owner: ReaderPaintGroup, left: Float, outerWidth: Float) {
+        val style = float.node.style
+        val box = float.containingBox
+        val bleed = if (style.bleed.left || style.bleed.right) {
+            CssBleed(left = style.bleed.left, right = style.bleed.right)
+                .atSides(left - box.bodyMarginLeft, left + outerWidth + box.bodyMarginRight, width)
+        } else noBleed
+        val rect = owner.borderBox
+        val clip = if (!bleed.any && style.transforms.isEmpty()) Rect(
+            minOf(0f, rect.left), rect.top, maxOf(width.toFloat(), rect.right), rect.bottom,
+        ) else null
+        addGroupDecoration(style, owner, clip, bleed)
+    }
+
+    private fun placeFloatContent(float: PreparedFloatBox, origin: Offset, groupId: Int) {
+        val style = float.node.style
+        var lineTop = origin.y
+        // 单行色标的行盒高于声明内容时，均分可用的上下内边距，避免白字落到色块外。
+        val line = float.paragraph?.lines?.singleOrNull()
+        if (line != null && style.backgroundColor != null && line.box.height > float.contentSize.height) {
+            val shift = (line.box.height - float.contentSize.height) / 2f
+            val available = float.containingBox.width
+            if (shift <= minOf(style.padding.top.resolve(available), style.padding.bottom.resolve(available))) {
+                lineTop -= shift
+            }
+        }
+        for (measured in float.paragraph?.lines.orEmpty()) {
+            checkCancellation()
+            placeLine(measured, origin.x, lineTop, 0f, groupId)
+            lineTop += measured.box.height
+        }
+        float.blockPage?.let { page ->
+            placeSubPage(page, origin, groupId, reserveSubPage(page))
+        }
     }
 
     private fun addFloat(float: FloatBand) {
@@ -1176,12 +1201,12 @@ internal class PageComposer(
             zIndex = style.zIndex, clipOverflow = style.clipOverflow,
         ).also { draft.floatPaintGroups += it }
 
-    private fun addGroupDecoration(style: CssStyle, owner: ReaderPaintGroup, clip: Rect? = null) {
+    private fun addGroupDecoration(style: CssStyle, owner: ReaderPaintGroup, clip: Rect? = null, bleed: CssBleed = noBleed) {
         style.readerBackground(owner.borderBox)?.let {
-            draft.tableBackgrounds += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip)
+            draft.tableBackgrounds += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip, bleed = bleed)
         }
         style.readerBorder(owner.borderBox)?.let {
-            draft.tableBorders += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip)
+            draft.tableBorders += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip, bleed = bleed)
         }
     }
 

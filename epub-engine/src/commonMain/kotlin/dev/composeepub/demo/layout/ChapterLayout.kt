@@ -1257,7 +1257,9 @@ private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation
             val css = child.style
             css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
                 css.display in setOf(CssDisplay.Block, CssDisplay.Inline) && css.float == CssFloat.None &&
-                css.clear == CssClear.None && css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
+                // 浮动子树独立排版，内部清除块不会清除外面的同级浮动。
+                (css.clear == CssClear.None || css.display == CssDisplay.Block && child.children.isEmpty()) &&
+                css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
                 css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
                 css.columnCount == null && css.columnWidth == null && css.initialLetterLines == null &&
                 !css.breakBefore && !css.breakAfter && !css.breakInsideAvoid && !css.breakAfterAvoid &&

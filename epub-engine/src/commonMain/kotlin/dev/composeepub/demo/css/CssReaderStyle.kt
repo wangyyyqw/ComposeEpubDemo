@@ -61,7 +61,8 @@ internal class CssReaderScope(
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
     private val structured = flow?.let {
         !it.hasImage && it.text.toString().cssFontValueTrim().length <= 40 &&
-            (narrowFloat || css.textAlign == CssTextAlign.Center ||
+            (narrowFloat || parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null ||
+                css.textAlign == CssTextAlign.Center ||
                 listOf(css.border.top, css.border.right, css.border.bottom, css.border.left)
                     .any { side -> side.style != CssBorderStyle.None && side.width > 0f } ||
                 css.padding.left.value + css.padding.right.value > 0f)
@@ -104,7 +105,7 @@ internal class CssReaderScope(
         if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-            .withFloatingTextWidth()
+            .withFloatingTextSize()
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
             if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
@@ -121,9 +122,13 @@ internal class CssReaderScope(
     }
 
     // 窄列文字放大后仍需容纳一个完整字形，否则最小内容宽度检查会让浮动退回普通块流。
-    private fun CssStyle.withFloatingTextWidth(): CssStyle {
-        if (floatingWidth == null || fontSize == css.fontSize || !heading && !narrowFloat) return this
-        return copy(width = floatingWidth.length(fontSize, rootFontSize))
+    private fun CssStyle.withFloatingTextSize(): CssStyle {
+        if (floatingWidth == null || fontSize == css.fontSize) return this
+        val label = structured && backgroundColor != null && height != null
+        if (!heading && !narrowFloat && !label) return this
+        val heightMeasure = if (label) cascade.winner(CssProperty.Height)?.value as? CssMeasure else null
+        return copy(width = floatingWidth.length(fontSize, rootFontSize),
+            height = if (heightMeasure?.unit == CssUnit.Em) heightMeasure.length(fontSize, rootFontSize) else height)
     }
 
     private fun titleTableStyle(): CssReaderTextStyle {
