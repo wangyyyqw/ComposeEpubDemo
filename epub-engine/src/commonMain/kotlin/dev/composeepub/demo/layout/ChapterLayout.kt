@@ -579,9 +579,28 @@ private class ChapterFlow(
                 val extent = (viewportHeight - activeBox.insetTop - activeBox.insetBottom).coerceAtLeast(0f)
                 content(node, activeBox.content.copy(height = extent, centerVerticalText = true))
             } else {
-                content(node, activeBox.content)
+                content(node, openingBannerBox(node, activeBox.content))
             }
         }
+    }
+
+    // 章首单图三边贴屏时，单侧自动外边距只负责对齐。对称缩进和正文仍按原盒排版。
+    private fun openingBannerBox(node: StyledElement, box: FlowBox): FlowBox {
+        val style = node.style
+        val bleed = box.imageBleed
+        if (prepared.offset != 0 || !style.hasDeclaredBleed || !bleed.left || !bleed.right || !bleed.top ||
+            bleed.bottom || style.width != null || style.maxWidth != null || style.border.horizontal != 0f ||
+            style.padding.left.resolve(box.width) != 0f || style.padding.right.resolve(box.width) != 0f
+        ) return box
+        val margin = style.margin
+        val aligned = margin.left == autoMargin && margin.right.resolve(box.width) > 0f ||
+            margin.right == autoMargin && margin.left.resolve(box.width) > 0f
+        if (!aligned) return box
+        val image = node.onlyFlowImage(checkCancellation) ?: return box
+        if (node.children.none { it === image } || image.imageBleed(bleed) != bleed ||
+            image.style.width != CssLength(100f, CssLengthUnit.Percent) || image.style.float != CssFloat.None
+        ) return box
+        return box.copy(left = paper.left, width = paper.width)
     }
 
     private suspend fun content(node: StyledElement, box: FlowBox) {

@@ -119,6 +119,25 @@ class PageBleedTest {
     }
 
     @Test
+    fun 章首满宽单图三边贴纸且正文保留内外边距() {
+        val style = "$css body{margin:0 1%;padding:3% 2%}div{margin:-.5em 1em 1.8em auto}"
+        val page = pages("$banner<p>TEXT</p>", style).single()
+        val image = page.images.single()
+        assertEquals(Rect(-12f, -32f, 228f, 88f), image.contentRect)
+        assertEquals(image.cfi, assertNotNull(page.hitTest(Offset(226f, -25f), index)).cfi)
+        assertEquals(6.48f, page.lines.first().rect.left, .01f)
+        assertTrue(page.lines.first().rect.top > image.contentRect.bottom)
+        pixels(page) { color ->
+            assertEquals(Color.Green, color(0, 0))
+            assertEquals(Color.Green, color(239, 0))
+        }
+        val middle = pages("<p>A</p>$banner", style).single()
+        assertEquals(6.48f, middle.images.single().contentRect.left, .01f)
+        val narrow = pages(banner, "$style img{width:80%}").single()
+        assertTrue(narrow.images.single().contentRect.left > 6.48f)
+    }
+
+    @Test
     fun 章首头图抵消祖先外边距且文字和命中共用实际位置() {
         for (margin in listOf("-30%", "40px", "0")) {
             val page = pages("$banner<p>TEXT</p>", "$css div{margin:$margin -30% 0}img{margin-top:6px}").single()
