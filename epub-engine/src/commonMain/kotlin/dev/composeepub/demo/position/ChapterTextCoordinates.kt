@@ -131,6 +131,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     val images = mutableListOf<List<Int>>()
+    private var backgroundPath: List<Int>? = null
     private val linksByPath = index.linksByPath
     private val hidden = index.hidden
     private var block = CoordinateBlock(checkCancellation)
@@ -147,6 +148,9 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         val previousCell = cellStart
         if (cell) cellStart = text.length
         val visible = node.style.visibility == CssVisibility.Visible
+        if (visible && node.tag == "body" && node.style.backgroundLayers.any { it.url != null }) {
+            backgroundPath = node.sourcePath
+        }
         val inlineBox = visible && node.style.display == CssDisplay.InlineBlock
         if (visible && (inlineBox || node.isImageLeaf())) block.openInlineMark()
         if (visible) node.sourcePath?.let { block.elements.getOrPut(it) { block.text.length } }
@@ -215,7 +219,8 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         checkCancellation()
         val copiedElements = elements.toMap()
         checkCancellation()
-        val copiedImages = images.toList()
+        // 无正文和前景图时，整页背景以真实 body 元素参与章内进度。
+        val copiedImages = if (value.isEmpty() && images.isEmpty()) listOfNotNull(backgroundPath) else images.toList()
         checkCancellation()
         val runBytes = copiedRuns.sumOf { checkCancellation(); 56L + it.path.size * 4L }
         val elementBytes = copiedElements.keys.sumOf { checkCancellation(); 40L + it.size * 4L }

@@ -73,14 +73,21 @@ class ChapterPageIndex(chapter: EpubChapter, pages: List<ReaderPage>) {
             checkCancellation()
             first.start.sourceOrder(last.start)
         }
+        val visibleCfis = ArrayList<String?>(batch.size)
         val additions = batch.flatMapIndexed { index, page ->
             checkCancellation()
             require(page.spineIndex == spineIndex && page.chapterPath == chapterPath) {
                 "分页结果必须属于同一章节"
             }
-            page.sourceAnchors(pageOffset + pages.size + index, checkCancellation)
+            val number = pageOffset + pages.size + index
+            val sources = page.sourceAnchors(number, checkCancellation)
+            val visible = page.visibleCfi(cfiIndex, checkCancellation)
+            val background = if (sources.isEmpty() && visible == null) {
+                page.backgroundPoint(number, cfiIndex, checkCancellation)
+            } else null
+            visibleCfis.add(visible ?: background?.let { cfiIndex.pointAt(it.sourcePath) })
+            if (background == null) sources else listOf(PageSourceAnchor(number, background, background))
         }.sortedWith(order)
-        val visibleCfis = batch.map { it.visibleCfi(cfiIndex, checkCancellation) }
         val previous = anchors.lastOrNull()
         // 正常 DOM 顺序只追加；别名来源等交错情况才合并排序，不能用聚合 offset 推断。
         val merged = if (previous != null && additions.firstOrNull()?.let { order.compare(previous, it) > 0 } == true) {
@@ -211,6 +218,15 @@ private fun ReaderPage.appendPlainAnchors(
         }
     }
     return true
+}
+
+/** 背景图只为没有正文来源的章首页提供定位，不覆盖普通文字、插图和画廊。 */
+internal fun ReaderPage.backgroundPoint(
+    pageIndex: Int, index: ChapterCfiIndex, checkCancellation: () -> Unit = {},
+): DocumentPoint? {
+    if (pageIndex != 0 || authorPageBackgroundImage == null || firstCfi != null || sourceText.isNotEmpty() ||
+        images.isNotEmpty() || galleries.isNotEmpty()) return null
+    return index.bodyPoint(checkCancellation)
 }
 
 private fun ReaderPage.visibleCfi(index: ChapterCfiIndex, checkCancellation: () -> Unit): String? = buildList {

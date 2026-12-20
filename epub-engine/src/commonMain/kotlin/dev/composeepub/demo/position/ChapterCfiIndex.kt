@@ -27,11 +27,15 @@ class ChapterCfiIndex(chapter: EpubChapter) {
         checkCancellation()
         val path = root.findFragmentPath(fragment, checkCancellation)
         if (path.isNotEmpty()) return pointAt(path)
+        return bodyPoint(checkCancellation)?.let { pointAt(it.sourcePath) }
+    }
+
+    internal fun bodyPoint(checkCancellation: () -> Unit): DocumentPoint? {
         val bodyIndex = root.children.indexOfFirst {
             checkCancellation()
             it is EpubElement && it.tag == "body"
         }
-        return if (bodyIndex >= 0) pointAt(listOf(bodyIndex)) else null
+        return if (bodyIndex >= 0) DocumentPoint(listOf(bodyIndex), null) else null
     }
 
     fun pointAt(sourcePath: List<Int>, offset: Int? = null): String? {

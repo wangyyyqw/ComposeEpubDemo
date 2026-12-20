@@ -37,6 +37,11 @@ internal class ChapterScrollIndex(
             val segment = layout.segments[i]
             val anchors = mutableListOf<ScrollSourceAnchor>()
             anchors.addPageAnchors(chapter, segment)
+            if (anchors.isEmpty()) {
+                segment.content.backgroundPoint(segment.pageIndex, cfiIndex)?.let { point ->
+                    anchors.add(ScrollSourceAnchor(segment.pageIndex, point, point, 0f, segment.extent))
+                }
+            }
             anchors.sortWith(order)
             byPage[segment.pageIndex] = anchors
         }

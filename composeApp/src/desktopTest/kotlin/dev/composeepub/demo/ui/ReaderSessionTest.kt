@@ -16,6 +16,8 @@ import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ScrollChapterLayout
+import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.position.ChapterPageIndex
@@ -977,6 +979,36 @@ class ReaderSessionTest {
             assertTrue(book.progressIndex.totalWeight > 0)
             assertEquals(note, reader.readingCfi)
             assertNull(reader.readingPercent)
+        }
+    }
+
+    @Test
+    fun 纯背景图章节可双向切换并按真实元素恢复位置() {
+        val picture = "<h2 style='display:none'>说明</h2><p>&#160;</p>"
+        withSession(listOf("<p>开篇</p>", picture, picture, "<p>正文</p>"),
+            css = "body{background:url(marker0.png) center/cover no-repeat}",
+            decodeImage = { ImageBitmap(80, 120) },
+        ) { reader, book, measurer ->
+            reader.setViewport(IntSize(180, 300), measurer)
+            awaitPage(reader)
+            val start = assertNotNull(reader.currentCfi)
+            for (index in listOf(1, 2, 1)) {
+                reader.jumpToChapter(index)
+                val page = reader.awaitPage()
+                assertEquals(index, reader.currentChapterIndex)
+                val anchor = assertNotNull(reader.currentCfi)
+                assertNotNull(reader.readingPercent)
+                val chapter = book.loadChapter(index)
+                assertTrue(anchor != start)
+                assertEquals(ChapterCfiIndex(chapter).cfiForFragment(null), anchor)
+                assertTrue(ChapterPageIndex(chapter, listOf(page)).containsCfi(0, anchor))
+                val scroll = ChapterScrollIndex(chapter, ScrollChapterLayout.fromPages(chapter.spineIndex, listOf(page)))
+                assertEquals(anchor, scroll.cfiAt(0, 0f))
+                assertEquals(0, scroll.positionForCfi(anchor)?.pageIndex)
+            }
+            reader.jumpToChapter(0)
+            assertEquals("开篇", reader.awaitPage().sourceText)
+            assertEquals(start, reader.currentCfi)
         }
     }
 
