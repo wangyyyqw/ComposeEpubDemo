@@ -1966,7 +1966,11 @@ internal class PageComposer(
         val bottom = line.rect.bottom + dy
         measured.isolatedPaint?.let { local ->
             val point = origin + Offset(line.rect.left - line.layoutOrigin.x, line.baseline - local.firstBaseline)
-            draft.slices += ReaderTextSlice(local, point, top, bottom, line.paintGroupId, line.paintOrder,
+            // 独绘布局只有本行文字，可保留超出原生行带的完整字形。
+            val natural = local.layoutInput.style.lineHeight != line.textLayout.layoutInput.style.lineHeight
+            val clipTop = if (natural) minOf(top, point.y + local.getLineTop(0)) else top
+            val clipBottom = if (natural) maxOf(bottom, point.y + local.getLineBottom(0)) else bottom
+            draft.slices += ReaderTextSlice(local, point, clipTop, clipBottom, line.paintGroupId, line.paintOrder,
                 paintShiftY = shift, sourceLayout = line.textLayout, paintBaseline = baseline, trimBaseline = draft.trimBaseline)
             return
         }

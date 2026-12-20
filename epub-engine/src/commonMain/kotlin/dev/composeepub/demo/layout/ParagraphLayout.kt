@@ -914,7 +914,7 @@ internal class ParagraphLayout(
                 autospaceOffsets(prepared), quotes), it, probes, checkCancellation).lines(result)
         }
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
-        return (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->
+        val lines = (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->
             val line = measured.line
             val start = plan.map?.sourceAt(measured.paragraphStart) ?: measured.paragraphStart
             val end = plan.map?.sourceAt(measured.paragraphEnd) ?: measured.paragraphEnd
@@ -944,7 +944,33 @@ internal class ParagraphLayout(
             if (measured.line.originalDisplayText != null || measured.line.spacing != null) measured
             else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
-        } to metrics
+        }
+        val paint = if (!changed && css.textAlign == CssTextAlign.Center && spaced == null) {
+            isolateLargeTitleLines(lines)
+        } else lines
+        return paint to metrics
+    }
+
+    /** 紧行高的章号和大字章名共用段落时，分行裁剪会把越界笔画拆到两个基线上。 */
+    private fun isolateLargeTitleLines(lines: List<MeasuredLine>): List<MeasuredLine> {
+        if (lines.size != 2 || !lines.first().line.hardBreak) return lines
+        val layout = lines.first().line.textLayout
+        val input = layout.layoutInput
+        if (lines.last().line.textLayout !== layout || input.placeholders.isNotEmpty() ||
+            lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
+        val height = input.style.lineHeight
+        if (!height.isSp || !input.text.spanStyles.any {
+            val size = it.item.fontSize
+            size.isEm && size.value * input.style.fontSize.value > height.value ||
+                size.isSp && size.value > height.value
+        }) return lines
+        // 显式换行本就分开塑形，避免平台行宽取整差异阻止独绘。
+        return lines.map { measured ->
+            val line = measured.line
+            val end = line.layoutEnd - if (line.hardBreak) 1 else 0
+            val local = isolatedLine(line, end, TextUnit.Unspecified) ?: return lines
+            measured.copy(isolatedPaint = local)
+        }
     }
 
     /** 软换行前的拉丁文可能触发字体 locl 替换，改变续行数字的字形。仅重画等宽末行，分页和命中沿用整段。 */
@@ -958,14 +984,22 @@ internal class ParagraphLayout(
             it.start == start && it.end == end && it.item.textDecoration == TextDecoration.Underline
         }
         if (!underline && !input.text[start].isDigit()) return null
-        if (line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
+        return isolatedLine(line, end, input.style.lineHeight)?.takeIf {
+            kotlin.math.abs(it.getLineRight(0) - line.rect.width) < .01f
+        }
+    }
+
+    private fun isolatedLine(line: ReaderLine, end: Int, height: TextUnit): TextLayoutResult? {
+        val input = line.textLayout.layoutInput
+        val start = line.layoutStart
+        if (start >= end || line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
         checkCancellation()
         val local = withTextStyleCache { measurer.measure(
             text = input.text.subSequence(start, end), softWrap = false,
-            style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left),
+            style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left, lineHeight = height),
             layoutDirection = input.layoutDirection, density = input.density,
         ) }
-        return local.takeIf { it.lineCount == 1 && kotlin.math.abs(it.getLineRight(0) - line.rect.width) < .01f }
+        return local.takeIf { it.lineCount == 1 }
     }
 
     /** Flutter 只将自动间距应用于同一行的相邻字符；被软换行拆开的边界不能留字距。 */

@@ -21,6 +21,22 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 章名大于行高时两行独绘并保留原段落基线() {
+        val body = "<h2>第1章<br/> <b>棺裂</b></h2>"
+        val css = "h2{font-size:.75em;line-height:130%;text-align:center}h2 b{font-size:149%;color:red}"
+        val page = layout(body, css).first
+        assertEquals(listOf("第1章", "棺裂"), page.textSlices.map { it.layout.layoutInput.text.text })
+        for ((line, slice) in page.lines.zip(page.textSlices)) {
+            assertTrue(slice.sourceLayout === line.textLayout)
+            assertEquals(line.baseline, slice.origin.y + slice.layout.firstBaseline, .01f)
+            assertTrue(slice.top <= slice.origin.y)
+            assertTrue(slice.bottom >= slice.origin.y + slice.layout.size.height)
+        }
+        val normal = layout(body, css + "h2 b{font-size:100%}").first
+        assertTrue(normal.textSlices.all { it.sourceLayout == null })
+    }
+
+    @Test
     fun 分行居中标题忽略正文继承缩进但保留自身缩进() {
         val body = "<h2>第一章<br/><b>压缩四千万</b></h2><p>正文</p>"
         val css = "body{text-indent:2em}h2{text-align:center;font-size:.9em}h2 b{font-size:1.3em}"
