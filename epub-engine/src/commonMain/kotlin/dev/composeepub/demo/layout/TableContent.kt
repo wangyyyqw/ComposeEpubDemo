@@ -89,10 +89,10 @@ internal class TableCellContentBuilder(
         contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
-        // 单元格底色只参与主题对比度计算，格内另行声明的背景才随文字绘制。
-        val isCell = cell.style.display == CssDisplay.TableCell
-        cellBackground = cell.style.backgroundColor.takeIf { isCell }
-        val inlineBackground = cell.style.backgroundColor.takeUnless { isCell }
+        // 单元格、弹性项和多栏容器已独立绘制底色，文字只用它计算主题对比度。
+        val separateBackground = !blockAtRoot || cell.style.display == CssDisplay.TableCell
+        cellBackground = cell.style.backgroundColor.takeIf { separateBackground }
+        val inlineBackground = cell.style.backgroundColor.takeUnless { separateBackground }
         decorations = layout.decorations(cell.style)
         if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style, layout, decorations))
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)

@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -161,6 +162,28 @@ class FlexPaginationTest {
         assertEquals("甲第一张卡片正文", page.sourceText)
         assertEquals(2, page.textSlices.size)
         assertTrue(page.textSlices[0].origin.y < page.textSlices[1].origin.y)
+    }
+
+    @Test
+    fun `弹性卡片的半透明底色只绘制一次并保留文字阴影和行内高亮`() {
+        val card = EpubElement("div", mapOf("class" to "card"), listOf(
+            EpubElement("div", emptyMap(), listOf(EpubText("书名"))),
+            EpubElement("div", emptyMap(), listOf(EpubText("作者"),
+                EpubElement("span", emptyMap(), listOf(EpubText("推荐"))))),
+        ))
+        val chapter = chapterWithItems(
+            ".row { display: flex; flex-direction: column; align-items: center }" +
+                " .card { background: rgba(0,0,0,.6); color: white; text-shadow: 0 1px 3px rgba(0,0,0,.8);" +
+                " border-radius: 8px; padding: 10px; width: 90%; text-align: center } span { background: yellow }",
+            card,
+        )
+        val page = pages(chapter).single()
+        val black = Color.Black.copy(alpha = .6f)
+        assertEquals(1, page.backgrounds.count { it.color == black })
+        val spans = page.textSlices.flatMap { it.layout.layoutInput.text.spanStyles }
+        assertTrue(spans.none { it.item.background == black })
+        assertTrue(spans.any { it.item.shadow != null })
+        assertTrue(page.backgrounds.any { it.color == Color.Yellow })
     }
 
     private fun pages(chapter: EpubChapter): List<ReaderPage> =
