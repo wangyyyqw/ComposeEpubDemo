@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssRatioBox
@@ -712,26 +713,33 @@ private class ChapterFlow(
 
     private suspend fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
+        val singleImage = !node.isImage() && node.onlyFlowImage(checkCancellation) != null
         if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
             style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
-            (style.columnCount == null && style.columnWidth == null &&
+            (!singleImage && style.columnCount == null && style.columnWidth == null &&
                 node.children.none { it is StyledElement && it.style.display == CssDisplay.Block }) ||
             (style.width ?: style.maxWidth)?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
         ) return false
-        val margins = listOf(style.margin.top, style.margin.right, style.margin.bottom, style.margin.left)
-            .map { it.resolve(parent.width) }
-        if (margins.any { it < 0f }) return false
+        val top = style.margin.top.resolve(parent.width)
+        val right = style.margin.right.resolve(parent.width)
+        val bottom = style.margin.bottom.resolve(parent.width)
+        val left = style.margin.left.resolve(parent.width)
+        if (top < 0f || right < 0f || left < 0f || !singleImage && bottom < 0f) return false
         val contentWidth = if (style.width != null) style.resolveBoxWidth(parent.width)
             else boundedFloatWidth(node, parent) ?: return false
         val box = BlockBox(node, parent.copy(left = 0f), null, false, contentWidth)
-        if (contentWidth <= 0f || margins[1] + margins[3] + box.borderWidth > parent.width + .01f ||
+        if (contentWidth <= 0f || right + left + box.borderWidth > parent.width + .01f ||
             !node.hasOrdinaryFloatBlocks(contentWidth, checkCancellation)
         ) return false
         val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f, allowsTextFloat = false)
         val page = measureFloatBlocks(node, localBox) ?: return false
-        val contentHeight = style.resolveBoxHeight(parent.width, page.flowExtent, parent.definiteHeight)
-        val outerHeight = margins[0] + box.insetTop + contentHeight + box.insetBottom + margins[2]
-        if (contentHeight + .01f < page.flowExtent || outerHeight > viewportHeight + .01f) return false
+        // 包含块高度不确定时，浮动图片容器的百分比高度由图片自然高度决定。
+        val sizing = if (singleImage && parent.definiteHeight == null && style.height?.unit == CssLengthUnit.Percent)
+            style.copy(height = null) else style
+        val contentHeight = sizing.resolveBoxHeight(parent.width, page.flowExtent, parent.definiteHeight)
+        val paintedHeight = top + box.insetTop + contentHeight + box.insetBottom
+        if (contentHeight + .01f < page.flowExtent || paintedHeight + maxOf(0f, bottom) > viewportHeight + .01f ||
+            singleImage && paintedHeight + bottom <= 0f) return false
         prepared.floatBox(node, null, parent, Size(contentWidth, contentHeight), page)
         return true
     }

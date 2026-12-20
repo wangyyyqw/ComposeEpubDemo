@@ -967,7 +967,8 @@ internal class PageComposer(
         var placement = floats.place(
             preferredTop, outerWidth, outerHeight, side, regionLeft, regionRight,
         )
-        if (placement.top + outerHeight > height + fitPolicy.tolerance && draft.hasContent) {
+        // 负下边距只缩短绕排范围，分页仍需容纳完整的可见图片。
+        if (placement.top + outerHeight - minOf(0f, marginBottom) > height + fitPolicy.tolerance && draft.hasContent) {
             writePage()
             preferredTop = flowTop(trimMargin = false)
             placement = floats.place(

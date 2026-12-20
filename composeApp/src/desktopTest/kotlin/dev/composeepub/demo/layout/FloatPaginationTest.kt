@@ -26,6 +26,46 @@ class FloatPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 章首负下边距插图与透明浮动占位共同环绕标题() {
+        val body = """<div style="float:right;width:100%;margin-bottom:-25%">
+            <img src="art.png" width="100%"/></div>
+            <div style="float:left;width:55%;height:35%;margin-right:.5em;text-align:center">
+            <img src="gap.png" width="30%"/></div>
+            <h1>船长给亲戚的一封信</h1><p>正文</p>"""
+        val css = "html,body,h1,p{margin:0;padding:0;font-size:16px;line-height:20px} h1{text-align:center}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 320, 600, measurer, trimTextEdges = false) {
+                ImageBitmap(200, 300)
+            }
+            val page = pages.first()
+            val (art, gap) = page.images
+            assertEquals(480f, art.contentRect.height, .1f)
+            assertEquals(400f, gap.contentRect.top, .1f)
+            assertEquals(52.8f, gap.contentRect.width, .1f)
+            val title = page.lines.first()
+            assertEquals(400f, title.rect.top, .1f)
+            assertTrue(title.rect.left >= 184f)
+            assertTrue(title.rect.bottom < art.contentRect.bottom)
+            assertEquals("船长给亲戚的一封信正文", pages.joinToString("") { it.sourceText })
+            val index = ChapterCfiIndex(chapter)
+            assertEquals(assertNotNull(art.cfi), page.hitTest(art.contentRect.center, index)?.cfi)
+            assertEquals(title.sourceRuns.first().domPath, page.hitTest(title.rect.center, index)?.point?.sourcePath)
+        }
+    }
+
+    @Test
+    fun 负下边距不能使浮动插图在页尾被截断() {
+        val art = EpubElement("div", mapOf("style" to "float:right;width:100%;margin-bottom:-25%"),
+            listOf(EpubElement("img", mapOf("width" to "100%", "src" to "art.png"), emptyList())))
+        val result = pages(chapter(listOf(paragraph(EpubText("前")), art, paragraph(EpubText("后"))), ""), 330)
+        assertEquals(2, result.size)
+        assertTrue(result.first().images.isEmpty())
+        assertEquals(320f, result.last().images.single().contentRect.bottom, .1f)
+        assertEquals("前后", result.joinToString("") { it.sourceText })
+    }
+
+    @Test
     fun `左浮图片后的文字按剩余宽度绕排且来源连续`() {
         val text = "浮动图片左侧绕排测试正文，后续文字必须避开图片矩形并保持原文顺序。".repeat(6)
         val page = pages(chapter(listOf(paragraph(img("float.png"), EpubText(text))), floatCss("left"))).single()
