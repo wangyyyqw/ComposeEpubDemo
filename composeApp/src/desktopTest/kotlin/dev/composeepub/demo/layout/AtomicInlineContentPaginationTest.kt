@@ -39,6 +39,20 @@ import javax.imageio.ImageIO
 
 class AtomicInlineContentPaginationTest {
     @Test
+    fun 右对齐底色标签在同级块前保留两侧内边距() {
+        val label = "<span style='padding:4px 6px 2px;background:brown;color:white'>1904年</span>"
+        render("<div style='text-align:right'>$label<div>诞生</div></div>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val rect = page.backgrounds.single().rect
+            val glyphs = page.boundsForRange(0, 5)
+            assertEquals(220f, rect.right, 1f)
+            assertEquals(6f, glyphs.first().left - rect.left, .1f)
+            assertEquals(6f, rect.right - glyphs.last().right, .1f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 独立行内标题保留上下边框和标签内边距() {
         val title = "padding:15px;border-top:1px solid white;border-bottom:1px solid white"
         val label = "padding:5px 18px;border:1.4px solid gold;border-radius:7px;background:green"
