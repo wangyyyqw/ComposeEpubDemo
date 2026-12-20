@@ -13,11 +13,26 @@ import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class AutoMarginLayoutTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val image = ImageBitmap(120, 160)
+
+    @Test
+    fun 超宽居中页面外框随屏宽重排且不按固定高度追加空页() {
+        val text = "制作说明中的文字应当完整显示在页面内。".repeat(3)
+        val body = "<div class='frame'><div class='panel'>$text</div></div>"
+        val css = ".frame{width:600px;height:800px;margin:auto}.panel{margin:12% 5%;background:blue}"
+        val page = layout(body, css, 320).first
+        assertEquals(text, page.sourceText)
+        assertEquals(16f, page.backgrounds.single().rect.left, .1f)
+        assertEquals(304f, page.backgrounds.single().rect.right, .1f)
+        assertEquals(38.4f, page.backgrounds.single().rect.top, .1f)
+        assertTrue(page.lines.size > 3)
+        assertTrue(page.lines.all { it.rect.right <= 305f })
+    }
 
     @Test
     fun 单字宽标题的相对列宽和内边距跟随阅读字号() {

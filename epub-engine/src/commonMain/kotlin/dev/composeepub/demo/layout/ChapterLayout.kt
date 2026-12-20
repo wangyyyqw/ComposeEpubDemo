@@ -33,6 +33,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.isRubyAnnotation
+import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.fitContentWidth
@@ -242,9 +243,10 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
+    val styledFlow = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
+    val flowRoot = if (chapter.layoutExtension.isFixedLike) styledFlow else styledFlow.fitPageFrame(viewportWidth.toFloat())
     val resumeOffset = if (resume == null) 0 else {
         (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
     }
@@ -289,6 +291,22 @@ internal suspend fun paginateChapterCooperatively(
     } finally {
         try { prepared.clear() } catch (error: Throwable) { if (failure == null) throw error }
     }
+}
+
+/** 在折叠外边距前重排独占正文的超宽居中页面框，让百分比按实际宽度计算，高度随内容变化。 */
+private fun StyledElement.fitPageFrame(viewport: Float): StyledElement {
+    val body = children.firstOrNull { it is StyledElement && it.tag == "body" } as? StyledElement ?: return this
+    val frame = body.children.singleOrNull { it !is StyledText || it.text.isNotBlank() } as? StyledElement ?: return this
+    val css = frame.style
+    val width = css.width ?: return this
+    if (css.display != CssDisplay.Block || css.position != CssPosition.Static || css.float != CssFloat.None ||
+        css.writingMode != CssWritingMode.HorizontalTb || frame.isImage() ||
+        css.margin.left != autoMargin || css.margin.right != autoMargin ||
+        width.unit != CssLengthUnit.Px || css.height?.unit != CssLengthUnit.Px ||
+        width.value <= body.style.resolveBoxWidth(style.resolveBoxWidth(viewport))) return this
+    val resized = frame.copy(style = css.copy(width = null, height = null))
+    val content = body.copy(children = body.children.map { if (it === frame) resized else it })
+    return copy(children = children.map { if (it === body) content else it })
 }
 
 private fun fullPageImageGeometry(
