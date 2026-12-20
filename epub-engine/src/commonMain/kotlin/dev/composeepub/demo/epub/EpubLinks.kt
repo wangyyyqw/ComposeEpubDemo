@@ -137,18 +137,35 @@ private fun EpubChapter.pairedNoteKind(
 ): EpubLinkKind? {
     if (!noteNumber.matches(reference.label)) return null
     val source = root.elementChain(reference.sourcePath, checkCancellation) ?: return null
-    val id = source.last().attributes["id"] ?: return null
-    val other = document.root.elementChain(target, checkCancellation) ?: return null
+    val destination = document.root.elementChain(target, checkCancellation) ?: return null
+    val other = destination.withNoteAnchor(checkCancellation) ?: return null
     val anchor = other.last()
-    if (anchor.tag != "a") return null
     val href = anchor.attributes["href"] ?: return null
     val back = resolveEpubDocumentReference(document.path, href) ?: return null
-    if (back.path != path || back.fragment != id || anchor.rawNoteText(checkCancellation) != reference.label) return null
+    val id = back.fragment ?: return null
+    if (back.path != path || anchor.rawNoteText(checkCancellation) != reference.label) return null
+    if (source.last().attributes["id"] != id) {
+        val parent = source.dropLast(1)
+        if (parent.lastOrNull()?.attributes?.get("id") != id ||
+            parent.withNoteAnchor(checkCancellation)?.last() !== source.last()) return null
+    }
     return when {
         source.isSuperscript() && other.startsNoteParagraph() -> EpubLinkKind.Footnote
         other.isSuperscript() && source.startsNoteParagraph() -> EpubLinkKind.Backlink
         else -> null
     }
+}
+
+/** 转换后的电子书可能把定位 ID 放在注号外层或注文段落，仍只接受首个非空节点为链接的结构。 */
+private fun List<EpubElement>.withNoteAnchor(checkCancellation: () -> Unit): List<EpubElement>? {
+    val node = last()
+    if (node.tag == "a") return this
+    if (node.tag !in setOf("p", "small", "sup", "span")) return null
+    val first = node.children.firstOrNull {
+        checkCancellation()
+        it !is EpubText || it.text.isNotBlank()
+    } as? EpubElement ?: return null
+    return if (first.tag == "a") this + first else null
 }
 
 private fun List<EpubElement>.isSuperscript() =

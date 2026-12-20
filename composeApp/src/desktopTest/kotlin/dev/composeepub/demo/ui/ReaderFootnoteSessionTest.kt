@@ -110,6 +110,35 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun 上标外层和注释段落持有编号时按同号双向链接弹注() {
+        val entries = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to """
+                <html><body><p>守夜人<sup><small id="r"><a href="chapter1.xhtml#d"><span>[2]</span></a></small></sup>
+                <sup><small id="other"><a href="chapter1.xhtml#ordinary">[3]</a></small></sup></p></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/chapter1.xhtml" to """
+                <html><body><p>保留正文</p><p id="d"><a href="chapter0.xhtml#r">[2]</a>守夜人释义</p>
+                <p id="ordinary"><a href="chapter0.xhtml#r">[3]</a>普通链接</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Link), links.map { it.kind })
+            val hit = hitFor(reader, page, links.first())
+            assertTrue(reader.isFootnoteHit(hit))
+            val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+            assertEquals("守夜人释义", assertNotNull(note).displayText)
+            assertEquals(page, reader.currentPage)
+            val chapter = fixture.book.loadChapter(1)
+            val styled = dev.composeepub.demo.css.prepareChapterStyles(chapter)
+            assertEquals("保留正文[3]普通链接", dev.composeepub.demo.position.ChapterTextCoordinates(chapter, styled.root).text)
+        }
+    }
+
+    @Test
     fun 跨章成对上标只在来源页弹出且目标章节保留普通正文() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """<html><body><p>正文<sup><a id="r" href="chapter1.xhtml#d">1</a></sup></p></body></html>""".encodeToByteArray(),
