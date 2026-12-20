@@ -647,4 +647,40 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 宿主绘制现代色彩的边框和渐变并单独绘制多看填色() = withFixture(
+        firstBody = """<style>body,p,div{margin:0}p{font:36px/48px monospace;duokan-text-fill:oklch(60% 25% .5turn)}
+            div{height:32px;border:4px solid lab(60 20% -20%);background:linear-gradient(to right,
+            color(display-p3 .7 .4 .2) 0% 50%,oklab(62% .08 -.06) 50% 100%)}</style>
+            <div></div><p>MMMM</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                for (d in listOf(1f, 1.5f, 2f, 3f)) {
+                    val page = book.layout(176, 160, devicePixelRatio = d)
+                    val data = page.data
+                    assertEquals(40f, data.lines.single().rect.top, .01f)
+                    val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                    val paper = frame(d) { paint.draw(this) }
+                    assertEquals(Color(0xFFAC81BD), paper[(2 * d).toInt(), (16 * d).toInt()])
+                    assertEquals(Color(0xFFBF6123), paper[(24 * d).toInt(), (16 * d).toInt()])
+                    assertEquals(Color(0xFFA371A9), paper[(120 * d).toInt(), (16 * d).toInt()])
+                    val text = frame(d) {
+                        drawRect(Color.White)
+                        scale(density, pivot = Offset.Zero) { paint.drawTextSlice(this, 0) }
+                    }
+                    var ink = 0
+                    for (y in (40 * d).toInt() until (88 * d).toInt()) for (x in 0 until (100 * d).toInt()) {
+                        if (text[x, y] == Color(0xFF239382)) {
+                            assertEquals(text[x, y], paper[x, y])
+                            ink++
+                        }
+                    }
+                    assertTrue(ink > 20)
+                    assertEquals(page.firstCfi, page.cfiAt(data.boundsForRange(0, 1).single().center))
+                }
+            }
+        }
+    }
 }

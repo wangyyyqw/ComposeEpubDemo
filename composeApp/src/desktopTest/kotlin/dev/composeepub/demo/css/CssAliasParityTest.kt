@@ -84,6 +84,15 @@ class CssAliasParityTest {
         assertEquals(parseCssDeclarations(transform), parseCssDeclarations("-webkit-" + transform.replace(";", ";-webkit-")))
     }
 
+    @Test
+    fun 多看填色和标准颜色共用色彩空间解析与无效值回退() {
+        val tone = "oklch(60% 25% .5turn)"
+        assertEquals(0xFF239382u, paragraph("color:red;--ink:$tone;duokan-text-fill:var(--ink)").color)
+        assertEquals(0xFF239382u, paragraph("color:$tone;color:rgb(12f 0 0)!important").color)
+        val fill = "linear-gradient(color(display-p3 .7 .4 .2), lab(60 25 -25))"
+        assertEquals(0xFFBF6123u, paragraph("-duokan-text-fill:$fill").color)
+    }
+
     private fun paragraph(declarations: String): CssStyle {
         val paragraph = EpubElement("p", emptyMap(), listOf(EpubText("正文")))
         val root = EpubElement("body", emptyMap(), listOf(paragraph))

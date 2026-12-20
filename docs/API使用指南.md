@@ -134,7 +134,9 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 横排文字带会保留各层文字装饰。例如，段落的红色波浪线经过带蓝色删除线的子元素时，两条线都会绘制。子元素的 `text-decoration:none` 只取消自身的装饰。直接绘制底层 `TextLayoutResult` 会绕过这些处理，见[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)。
 
-此入口保留宿主底图，不铺纸色。宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。需要底色时，先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
+此入口保留宿主底图，不铺纸色。在 Android 上，不透明整纸与单独绘制文字带使用不同的混合模式，字形边缘可能有一个通道值的舍入差。需要对照两种绘制结果时，可让宿主先铺相同底色，再使用透明纸色绘制整页。
+
+宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。需要底色时，先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
 
 ### 区分排版框和可见坐标
 
@@ -176,7 +178,9 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 桌面端和 iOS 使用 Compose 1.9.3 时，建议用 `data.preparePaint(palette)` 准备文字并在宿主画布调用 `paint.draw(this)` 或 `paint.drawTextSlice(this, index)`。引擎会协调后台分页和前台绘制对 Compose 文字样式缓存的访问。宿主直接对 `line.textLayout` 调用 Compose 的 `drawText`，自行创建 `TextMeasurer`，或由其他 Compose 组件绘字，都在这项保护之外。自绘翻页动画可以复用已绘制的页面位图，逐帧改变位置和裁剪。
 
-开发版将 `rgb()`、`hsl()`、`hwb()`、`color(srgb …)` 和 `color(srgb-linear …)` 转成八位 sRGB 通道。线性光 50% 对应约 188，普通 sRGB 50% 对应 128。现代语法里独立颜色的缺失通道 `none` 按零处理。超出画布范围的通道被截断，不保留广色域或渐变插值所需的缺失通道信息。
+开发版将书内颜色转成八位 sRGB。除 `rgb()`、`hsl()`、`hwb()` 外，还支持 `lab()`、`lch()`、`oklab()`、`oklch()`，以及 `color()` 的预定义空间 `srgb`、`srgb-linear`、`display-p3`、`display-p3-linear`、`a98-rgb`、`prophoto-rgb`、`rec2020`、`xyz`、`xyz-d50` 和 `xyz-d65`。例如 `oklch(60% 25% .5turn)` 在本库中输出 `#239382`，多看 `duokan-text-fill` 可使用同一写法。
+
+线性光 sRGB 的 50% 对应约 188，普通 sRGB 的 50% 对应 128。`rec2020` 采用 Chrome 159 的分段曲线，50% 灰输出 139，与 [CSS Color 4 中的 2.4 次幂曲线](https://www.w3.org/TR/css-color-4/#predefined-rec2020)有差异。独立颜色的缺失通道 `none` 按零处理。转换到 sRGB 后裁剪超出范围的通道。暂不支持相对颜色语法。输出不保留广色域或渐变插值所需的缺失通道信息。
 
 渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
 
@@ -572,7 +576,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-多看出血调整后，布局指纹升至 v41。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+带新色彩空间的边框简写生效后，正文可用宽高和分页可能变化，布局指纹升至 v42。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 

@@ -2,7 +2,7 @@
 
 **当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v41，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v42，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -818,3 +818,27 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 [布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)从 v40 升至 v41。[恢复逻辑](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1542)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
 
 隔离包 SHA-256 为 `f948c77e157dc048e0f738bc47d300832f5104a2541ec5632570a6649e43cb21`。主仓桌面通过 2,481 项，缺表格和脚注样书跳过 4 项，iOS 原生通过 3 项。独立引擎与带组件宿主分别通过 95 和 103 项，上一开发包预编译的 102 项测试直接加载新包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符未变。两套示例均通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档校验通过，本次未发布新版本。
+
+### CSS 颜色转换、绘制与边框分页
+
+[颜色解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L30)按 CSS Color 4 的 [Lab 和 Oklab](https://www.w3.org/TR/css-color-4/#lab-colors)、[预定义空间](https://www.w3.org/TR/css-color-4/#predefined)及[转换矩阵](https://www.w3.org/TR/css-color-4/#color-conversion-code)实现。D50 空间先做色适应，转到线性 sRGB 后才裁剪通道。`rec2020` 跟随 Chrome 159 的分段传递曲线，与规范的 2.4 次幂曲线不同。接口仍输出八位 sRGB。渐变先转换各色标，未实现指定空间的插值和广色域输出。
+
+- [声明测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L92)覆盖百分比、角度、负彩度、缺失通道、透明度和非法数值。[多看填色](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L88)覆盖变量、首色及无效声明回退。
+- Chrome 159.0.8154.108 使用 sRGB 画布，对照解压后的桌面包。用 `CSS.supports` 和 `getImageData` 检查 6,696 组输入，双方均拒绝 828 组。有效输入中 5,749 组完全一致，119 组最大通道差为 1。样本包括 12 种新写法各 250 组随机值、常用颜色及分隔符组合。浏览器对照使用不透明色，半透明通道另由单元测试验证。
+- [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L652)验证 32 像素高的渐变盒、四周 4 像素的 Lab 边框和下一行多看填色。将私有填色改为等价的标准 `color` 后，在 Chrome 的 1、2、3 倍密度截图中，正文同样从 40 CSS 像素开始。边框、右侧色带和字内取色一致，左侧红通道为 190，引擎为 191。
+- [边框简写](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
+- Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L499)与[文字带](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
+
+[通道读取](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L94)避免重复拆分和复制列表，常用短整数直接读取。桌面 JDK 17 对照上一开发包和隔离包，各用三个进程，每种输入预热 20 批，测量 31 批，每批 5,000 次，取各进程中位数的中位数。下表只测单个颜色解析，不代表整书提速。
+
+| 输入 | 旧版 → 新版，每次纳秒 | 旧版 → 新版，每次分配字节 |
+| --- | ---: | ---: |
+| `#abc` | 9 → 10 | 16 → 16 |
+| `rgb(1,2,3)` | 141 → 119 | 600 → 336 |
+| `rgba(255, 0, 0, 0.5)` | 221 → 174 | 848 → 511 |
+| `rgb(120 20% 0 / 50%)` | 255 → 145 | 1,096 → 416 |
+| `hsl(120 100% 50%)` | 310 → 169 | 1,160 → 344 |
+| `color(srgb-linear 0 .5 1)` | 260 → 231 | 1,152 → 904 |
+| `color(srgb none 50% 1 / none)` | 244 → 159 | 1,376 → 728 |
+
+隔离包 SHA-256 为 `ad5dd3c549323bfe807ec4807006b9d96fd94c65716f995a1e4f8363221b3f06`。主仓桌面通过 2,485 项，表格和脚注样书缺失跳过 4 项。iOS 原生通过 3 项。独立引擎和带组件宿主分别通过 96、104 项，上一开发包预编译的 103 项测试直接加载新包通过。六份 Kotlin 签名和推荐入口的 JVM 公开描述符不变。两套示例通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档未覆盖。

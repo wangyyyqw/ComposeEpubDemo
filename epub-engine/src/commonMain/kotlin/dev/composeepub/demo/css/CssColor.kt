@@ -3,7 +3,12 @@ package dev.composeepub.demo.css
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
 import kotlin.math.roundToInt
 
 /** 不透明底色的结果仍然不透明，八位通道按透明度加权并四舍五入。 */
@@ -32,6 +37,8 @@ internal fun cssColor(value: String): Any? {
         text.startsWith("hsl(") || text.startsWith("hsla(") -> functionalColor(text, "hsl")
         text.startsWith("hwb(") -> functionalColor(text, "hwb")
         text.startsWith("color(") -> functionalColor(text, "color")
+        text.startsWith("lab(") || text.startsWith("lch(") ||
+            text.startsWith("oklab(") || text.startsWith("oklch(") -> functionalColor(text, text.substringBefore('('))
         else -> NAMED_COLORS[text]
     }
 }
@@ -57,38 +64,59 @@ private fun functionalColor(value: String, function: String): UInt? {
     if (function != "color") return channelColor(body, function)
     val cursor = CssCursor(body)
     val profile = cursor.identifier() ?: return null
-    if ((profile != "srgb" && profile != "srgb-linear") || !cursor.skipSpace()) return null
-    return channelColor(cursor.remainder, profile)
+    if (!cursor.skipSpace()) return null
+    return channelColor(cursor.remainder, function, profile)
 }
 
-private fun channelColor(body: String, model: String): UInt? {
+private fun channelColor(body: String, model: String, profile: String? = null): UInt? {
     val legacy = ',' in body
     if (legacy && model != "rgb" && model != "hsl") return null
     val components = colorChannels(body, legacy) ?: return null
-    if (components.size !in 3..4) return null
-    val alpha = if (components.size == 4) component(components[3], 1f) ?: return null else 255u
+    val alpha = if (components.size == 4) component(components[3], 1.0) ?: return null else 255u
     val (red, green, blue) = when (model) {
         "hsl", "hwb" -> hueChannels(components, legacy, model == "hwb")
-        else -> rgbChannels(components, legacy, model)
+        "rgb" -> rgbChannels(components, legacy, model)
+        "color" -> when (profile) {
+            "srgb", "srgb-linear" -> rgbChannels(components, false, profile)
+            else -> profileChannels(components, profile ?: return null)
+        }
+        else -> labChannels(components, model)
     } ?: return null
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
 
+private fun String.skipColorSpace(from: Int): Int {
+    var i = from
+    while (i < length && this[i] in CSS_SPACE) i++
+    return i
+}
+
 private fun colorChannels(body: String, legacy: Boolean): List<String>? {
-    if (legacy) return body.cssSplit(",").map(String::cssTrim)
-    val parts = body.cssSplit("/")
-    if (parts.size > 2) return null
-    val channels = parts[0].cssWords()
-    if (channels.size != 3) return null
-    val result = if (parts.size == 1) channels else channels + parts[1].cssTrim()
-    // 独立绘制时缺失分量以零参与转换，旧式逗号语法不接受 none。
-    return if ("none" in result) result.map { if (it == "none") "0" else it } else result
+    val channels = ArrayList<String>(4)
+    var start = 0
+    while (channels.size < 4) {
+        start = body.skipColorSpace(start)
+        var end = start
+        while (end < body.length && body[end] !in (CSS_SPACE + ",/")) end++
+        if (end == start) return null
+        val token = body.substring(start, end)
+        channels.add(if (!legacy && token == "none") "0" else token)
+        end = body.skipColorSpace(end)
+        if (end == body.length) return channels.takeIf { it.size >= 3 }
+        if (legacy || channels.size == 3) {
+            val separator = if (legacy) ',' else '/'
+            if (body[end] != separator) return null
+            end++
+        }
+        start = end
+    }
+    return null
 }
 
 private fun rgbChannels(channels: List<String>, legacy: Boolean, model: String): Triple<UInt, UInt, UInt>? {
     val (x, y, z) = channels
     if (legacy && (x.endsWith('%') != y.endsWith('%') || x.endsWith('%') != z.endsWith('%'))) return null
-    val scale = if (model == "rgb") 255f else 1f
+    val scale = if (model == "rgb") 255.0 else 1.0
     val linear = model == "srgb-linear"
     return Triple(
         component(x, scale, linear) ?: return null,
@@ -113,11 +141,11 @@ private fun hueChannels(channels: List<String>, legacy: Boolean, hwb: Boolean): 
 }
 
 private fun cssHue(value: String): Float? =
-    cssAngleDegrees(value)?.let { ((it % 360f) + 360f) % 360f }
+    shortChannel(value, value.length)?.let { (it % 360).toFloat() }
+        ?: cssAngleDegrees(value)?.let { ((it % 360f) + 360f) % 360f }
 
 private fun colorFraction(value: String, hwb: Boolean): Double? {
-    val number = value.removeSuffix("%").toDoubleOrNull()?.takeIf(Double::isFinite) ?: return null
-    val fraction = number.coerceAtLeast(0.0) / 100.0
+    val fraction = (colorNumber(value, 100.0) ?: return null).coerceAtLeast(0.0) / 100.0
     return if (hwb) fraction else fraction.coerceAtMost(1.0)
 }
 
@@ -143,14 +171,133 @@ private fun hueToRgb(hue: Float, p: Double, q: Double): Triple<UInt, UInt, UInt>
     return Triple(channel(1.0 / 3.0), channel(0.0), channel(-1.0 / 3.0))
 }
 
-private fun component(value: String, scale: Float, linear: Boolean = false): UInt? {
+private fun colorNumber(value: String, percentBase: Double): Double? {
     val percent = value.endsWith('%')
-    val amount = value.removeSuffix("%").toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
-    val unit = (amount / if (percent) 100f else scale).coerceIn(0f, 1f)
-    if (!linear) return (unit * 255f).roundToInt().toUInt()
-    // CSS Color 4 的线性光 sRGB 必须经过传递函数才能写入八位 sRGB 画布。
-    val encoded = if (unit <= .0031308f) unit * 12.92 else 1.055 * unit.toDouble().pow(1.0 / 2.4) - .055
+    val end = if (percent) value.lastIndex else value.length
+    val amount = shortChannel(value, end)?.toDouble() ?: decimalChannel(value.substring(0, end)) ?: return null
+    return if (percent) amount * percentBase / 100.0 else amount
+}
+
+/** 常用八位通道、角度和百分数只读一次数字，不分配百分号前的子串。 */
+private fun shortChannel(value: String, end: Int): Int? {
+    if (end !in 1..3) return null
+    var result = 0
+    for (i in 0 until end) {
+        val digit = value[i] - '0'
+        if (digit !in 0..9) return null
+        result = result * 10 + digit
+    }
+    return result
+}
+
+private fun decimalChannel(number: String): Double? {
+    // 平台浮点解析还接受类型后缀、十六进制和末尾小数点，CSS 不接受这些写法。
+    if (number.isEmpty() || number.last() !in '0'..'9' || 'x' in number || ".e" in number) return null
+    return number.toDoubleOrNull()?.takeIf { it.toFloat().isFinite() }
+}
+
+private fun component(value: String, scale: Double, linear: Boolean = false): UInt? {
+    val amount = colorNumber(value, scale) ?: return null
+    return if (linear) encodeSrgb(amount) else ((amount / scale).coerceIn(0.0, 1.0) * 255).roundToInt().toUInt()
+}
+
+private fun encodeSrgb(linear: Double): UInt {
+    val unit = linear.coerceIn(0.0, 1.0)
+    val encoded = if (unit <= .0031308) unit * 12.92 else 1.055 * unit.pow(1.0 / 2.4) - .055
     return (encoded * 255).roundToInt().toUInt()
+}
+
+private fun linearRgb(r: Double, g: Double, b: Double) = Triple(encodeSrgb(r), encodeSrgb(g), encodeSrgb(b))
+
+private fun labChannels(channels: List<String>, model: String): Triple<UInt, UInt, UInt>? {
+    val ok = model.startsWith("ok")
+    val scale = if (ok) 1.0 else 100.0
+    val lightness = colorNumber(channels[0], scale)?.coerceIn(0.0, scale) ?: return null
+    val a: Double
+    val b: Double
+    if (model.endsWith("lch")) {
+        val chroma = colorNumber(channels[1], if (ok) .4 else 150.0)?.coerceAtLeast(0.0) ?: return null
+        val hue = cssHue(channels[2]) ?: return null
+        val angle = hue * PI / 180.0
+        a = chroma * cos(angle)
+        b = chroma * sin(angle)
+    } else {
+        val range = if (ok) .4 else 125.0
+        a = colorNumber(channels[1], range) ?: return null
+        b = colorNumber(channels[2], range) ?: return null
+    }
+    return if (ok) okLabToRgb(lightness, a, b) else labToRgb(lightness, a, b)
+}
+
+// CSS Color 4 的转换矩阵预先合并至线性 sRGB，避免逐色创建中间矩阵和向量。
+// https://www.w3.org/TR/css-color-4/#color-conversion-code
+private fun okLabToRgb(lightness: Double, a: Double, b: Double): Triple<UInt, UInt, UInt> {
+    fun cube(x: Double) = x * x * x
+    val l = cube(lightness + .396337777376 * a + .215803757310 * b)
+    val m = cube(lightness - .105561345816 * a - .063854172826 * b)
+    val s = cube(lightness - .089484177530 * a - 1.291485548019 * b)
+    return linearRgb(
+        4.076741636076 * l - 3.307711539258 * m + .230969903182 * s,
+        -1.268437973285 * l + 2.609757349288 * m - .341319376003 * s,
+        -.004196076139 * l - .703418617936 * m + 1.707614694075 * s,
+    )
+}
+
+private fun labToRgb(lightness: Double, a: Double, b: Double): Triple<UInt, UInt, UInt> {
+    fun inverse(t: Double) = if (t > 6.0 / 29) t * t * t else (116 * t - 16) * 27 / 24389
+    val y = (lightness + 16) / 116
+    return xyzD50ToRgb(inverse(y + a / 500) * (.3457 / .3585), inverse(y), inverse(y - b / 200) * (.2958 / .3585))
+}
+
+/** 已合并从 D50 到 D65 的 Bradford 色适应。 */
+private fun xyzD50ToRgb(x: Double, y: Double, z: Double) = linearRgb(
+    3.134135852900 * x - 1.617385998018 * y - .490662217911 * z,
+    -.978795476556 * x + 1.916254377396 * y + .033442873390 * z,
+    .071955392558 * x - .228976759815 * y + 1.405386035113 * z,
+)
+
+private fun linearChannel(token: String, model: String): Double? {
+    val value = colorNumber(token, 1.0) ?: return null
+    val v = abs(value)
+    val magnitude = when (model) {
+        "display-p3" -> if (v <= .04045) v / 12.92 else ((v + .055) / 1.055).pow(2.4)
+        "a98-rgb" -> v.pow(563.0 / 256)
+        "prophoto-rgb" -> if (v <= 1.0 / 32) v / 16 else v.pow(1.8)
+        // 对齐浏览器当前使用的 Rec. 2020 分段传递曲线。
+        "rec2020" -> if (v < .0812428583) v / 4.5 else ((v + .0992968268) / 1.0992968268).pow(1.0 / .45)
+        else -> return value
+    }
+    return value.sign * magnitude
+}
+
+private fun profileChannels(channels: List<String>, model: String): Triple<UInt, UInt, UInt>? {
+    val x = linearChannel(channels[0], model) ?: return null
+    val y = linearChannel(channels[1], model) ?: return null
+    val z = linearChannel(channels[2], model) ?: return null
+    return when (model) {
+        "xyz-d50" -> xyzD50ToRgb(x, y, z)
+        "xyz", "xyz-d65" -> linearRgb(
+            3.240969941905 * x - 1.537383177570 * y - .498610760293 * z,
+            -.969243636281 * x + 1.875967501508 * y + .041555057407 * z,
+            .055630079697 * x - .203976958889 * y + 1.056971514243 * z,
+        )
+        "display-p3", "display-p3-linear" -> linearRgb(
+            1.224940176281 * x - .224940176281 * y, -.042056954710 * x + 1.042056954710 * y,
+            -.019637554590 * x - .078636045551 * y + 1.098273600141 * z,
+        )
+        "a98-rgb" -> linearRgb(1.398355743961 * x - .398355743961 * y, y, -.042928989294 * y + 1.042928989294 * z)
+        "prophoto-rgb" -> linearRgb(
+            2.034380849517 * x - .727635789934 * y - .306745059583 * z,
+            -.228825731633 * x + 1.231742541190 * y - .002916809557 * z,
+            -.008558828784 * x - .153266702138 * y + 1.161825530922 * z,
+        )
+        "rec2020" -> linearRgb(
+            1.660491002108 * x - .587641138789 * y - .072849863320 * z,
+            -.124550474522 * x + 1.132899897126 * y - .008349422604 * z,
+            -.018150763355 * x - .100578898008 * y + 1.118729661363 * z,
+        )
+        else -> null
+    }
 }
 
 // CSS Color 4 的命名颜色表，包含 gray/grey 等别名。

@@ -87,4 +87,44 @@ class CssColorTest {
         assertNull(cssColor("rgb(100%,0,0)"))
         assertNull(cssColor("hwb(120,20%,30%)"))
     }
+
+    @Test
+    fun 感知色与极坐标按各自的百分比基准映射到画布() {
+        assertEquals(0xFFA371A9u, cssColor("oklab(62% .08 -.06)"))
+        assertEquals(0x80A371A9u, cssColor("OKLCH(.62 25% -36.86989765deg / 50%)"))
+        assertEquals(0xFFAC81BDu, cssColor("lab(60 20% -20%)"))
+        assertEquals(0xFF6D93D3u, cssColor("lch(60% 25% .75turn)"))
+        assertEquals(0xFF6D93D3u, cssColor("lch(60 37.5 300grad)"))
+        assertEquals(0xFF636363u, cssColor("oklch(50% -.2 1rad)"))
+        assertEquals(0x00636363u, cssColor("oklab(.5 none none / none)"))
+        assertEquals(0xFF777777u, cssColor("lab(50 0 0)"))
+        assertEquals(0xFF1B1B1Bu, cssColor("lab(1e1 0 0)"))
+        assertEquals(0xFF239382u, cssColor("oklch(60% 25% 540)"))
+        assertEquals(0x80FF0000u, cssColor("rgb( 255\t000  0/50% )"))
+        assertEquals(0x80FF0000u, cssColor("rgba( 255 ,0, 0 , .5 )"))
+    }
+
+    @Test
+    fun 预定义色彩空间在转换到线性光后才裁剪通道() {
+        assertEquals(0xFFBF6123u, cssColor("color(display-p3 70% 40% 20%)"))
+        assertEquals(0xFFE3A774u, cssColor("color(display-p3-linear .7 .4 .2)"))
+        assertEquals(0xFFC9662Bu, cssColor("color(a98-rgb .7 .4 .2)"))
+        assertEquals(0xFFF56031u, cssColor("color(prophoto-rgb .7 .4 .2)"))
+        // 红通道为 219.505，引擎按最近整数取 220，Chrome 159 输出 219。
+        assertEquals(0xFFDC6735u, cssColor("color(rec2020 .7 .4 .2)"))
+        assertEquals(0xFF8B8B8Bu, cssColor("color(rec2020 .5 .5 .5)"))
+        assertEquals(0xFFBA7875u, cssColor("color(xyz .3 .25 .2)"))
+        assertEquals(0xFFBA7875u, cssColor("color(xyz-d65 .3 .25 .2)"))
+        assertEquals(0x80B17988u, cssColor("color(xyz-d50 .3 .25 .2 / .5)"))
+    }
+
+    @Test
+    fun 无效数字或通道位置不能通过平台数值解析() {
+        for (invalid in listOf(
+            "rgb(12f 0 0)", "hsl(0 10d 50%)", "color(srgb 0x1p-1 0 0)", "lab(50. 0 0)",
+            "oklch(.6 .2 25%)", "oklab(1,0,0)", "lab(50 0 0 / 10f)", "lch(30 10 90 1)",
+            "rgb(0 1 2/3/4)", "rgb(0, 1, 2,)", "rgb(0, 1 2, 3)", "oklab(1/2 3)", "hsl(520% 10% 50%)",
+            "color(lab 0 0 0)", "color(rgb 0 0 0)", "color(hwb 0 0 0)", "color(display-p3 .5 .4 .3 /)",
+        )) assertNull(cssColor(invalid), invalid)
+    }
 }
