@@ -90,6 +90,46 @@ class SelectorParityTest {
         assertEquals(emptyList(), selected("[class~='a gallery']", nodes))
     }
 
+    @Test
+    fun 宽容列表允许空结果且不会使同组其他选择器失效() {
+        val nodes = listOf(element("p", "a"), element("h2", "b"))
+        for (q in listOf(":is()", ":where()", ":is(:unknown)", ":where(::before)")) {
+            assertEquals(CssSpecificity(), selector(q).specificity)
+            assertEquals(listOf("b"), selected("p$q, h2", nodes))
+            assertEquals(listOf("a"), selected("p:not($q)", nodes))
+        }
+        assertNull(parseCssSelectors("p:not()"))
+        assertNull(parseCssSelectors("p:not(::before)"))
+    }
+
+    @Test
+    fun 禁止嵌套关系选择器但保留宽容分支与并列条件() {
+        val nodes = listOf(element("p", "a", children = listOf(element("span", "s",
+            "data-rule" to ":has(em)", children = listOf(element("em", "e"))))))
+        for (part in listOf("span:has(em)", "span:not(:has(em))", "> :nth-child(1 of :has(em))", ":has(em), em")) {
+            assertNull(parseCssSelectors("p:has($part),h2"), part)
+        }
+        assertEquals(emptyList(), selected("p:has(:is(span:has(em)))", nodes))
+        assertEquals(listOf("a"), selected("p:has(> :nth-child(1 of :is(:has(em), span)))", nodes))
+        assertEquals(listOf("a"), selected("p:has([data-rule=':has(em)']):has(em)", nodes))
+        assertEquals(listOf("a"), selected("p:nth-child(1 of :has(em))", nodes))
+        assertEquals(CssSpecificity(types = 2), selector("p:has(:where(#a),:is(#b:has(i),span))").specificity)
+    }
+
+    @Test
+    fun 同类序号取消后重试且前后查询共享同一遍统计() {
+        val body = EpubElement("body", emptyMap(), List(500) { element(if (it % 2 == 0) "p" else "i", "p$it") })
+        var checks = 0
+        val root = CssElementContext(body, checkCancellation = { check(++checks != 100) })
+        val first = CssElementContext(body.children.first() as EpubElement, root, siblingCount = 500)
+        val rule = selector("p:nth-last-of-type(250)")
+        assertFailsWith<IllegalStateException> { rule.matches(first) }
+        assertTrue(rule.matches(first))
+        val after = checks
+        assertTrue(selector("p:first-of-type:not(:only-of-type)").matches(first))
+        assertEquals(after, checks)
+    }
+
     private fun selector(source: String) = assertNotNull(parseCssSelectors(source), source).single()
 
     private fun selected(selector: String, nodes: List<EpubNode>): List<String> {

@@ -32,6 +32,7 @@ internal class CssElementContext(
     val id: String? = element.attributes["id"]
     val classes: Set<String> = element.attributes["class"]?.cssClassSet().orEmpty()
     private var children: List<CssElementContext>? = null
+    private var types: TypePositions? = null
     private var positions: MutableMap<List<CssSelector>, IntArray>? = null
 
     /** 前向查询按需建立元素兄弟链，不让文本与伪元素参与索引。 */
@@ -46,6 +47,16 @@ internal class CssElementContext(
         children = result
         return result
     }
+
+    // 同类序号由父元素持有。普通正文和独生子节点无需建立索引。
+    private fun childTypes(count: Int): TypePositions =
+        types ?: TypePositions(this, count).also { types = it }
+
+    fun typeSiblingIndex(): Int =
+        if (siblingCount == 1 || parent == null) 1 else parent.childTypes(siblingCount).indices[siblingIndex - 1]
+
+    fun typeSiblingCount(): Int =
+        if (siblingCount == 1 || parent == null) 1 else parent.childTypes(siblingCount).countOf(tag)
 
     /** 同一父元素只筛选一次。首项存匹配总数，其余项按原始元素序号保存筛选后的序号。 */
     fun filteredIndex(filter: List<CssSelector>, reverse: Boolean): Int {
@@ -62,6 +73,27 @@ internal class CssElementContext(
         }
         val index = indices.getOrNull(siblingIndex) ?: 0
         return if (reverse && index != 0) indices[0] + 1 - index else index
+    }
+}
+
+/** 只遍历原始子元素，不额外构造兄弟上下文。取消时丢弃未完成的统计。 */
+private class TypePositions(owner: CssElementContext, count: Int) {
+    private class Counter(var total: Int = 0)
+
+    val indices = IntArray(count)
+    private val counts = mutableMapOf<String, Counter>()
+
+    fun countOf(tag: String): Int = counts.getValue(tag).total
+
+    init {
+        var index = 0
+        for (child in owner.element.children) {
+            owner.checkCancellation()
+            if (child is EpubElement) {
+                val counter = counts.getOrPut(child.tag.lowercase()) { Counter() }
+                indices[index++] = ++counter.total
+            }
+        }
     }
 }
 
@@ -109,12 +141,17 @@ internal class CssSelectorTest(
 )
 
 internal fun parseCssSelectors(source: String, checkCancellation: () -> Unit = {}): List<CssSelector>? =
-    source.cssSplit(",", checkCancellation).map {
-        checkCancellation()
-        CssSelectorParser(it, checkCancellation).parse() ?: return null
-    }
+    parseSelectorList(source, checkCancellation, insideHas = false)
 
-private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
+private fun parseSelectorList(
+    source: String, checkCancellation: () -> Unit, insideHas: Boolean, forgiving: Boolean = false,
+): List<CssSelector>? = source.cssSplit(",", checkCancellation).mapNotNull {
+    checkCancellation()
+    val selector = CssSelectorParser(it, checkCancellation, insideHas).parse()
+    if (forgiving) selector?.takeIf { it.source == StyledElementSource.Document } else selector ?: return null
+}
+
+private class CssSelectorParser(source: String, checkCancellation: () -> Unit, private val insideHas: Boolean) {
     private val cursor = CssCursor(source, checkCancellation)
     private var pseudoElement: StyledElementSource? = StyledElementSource.Document
 
@@ -194,7 +231,7 @@ private class CssSelectorParser(source: String, checkCancellation: () -> Unit) {
         if (doubleColon) return null
         return if (cursor.next == '(') {
             val arguments = cursor.group('(', ')') ?: return null
-            functionalPseudo(name, arguments, cursor.checkCancellation)
+            functionalPseudo(name, arguments, cursor.checkCancellation, insideHas)
         } else simplePseudo(name)
     }
 }
@@ -259,30 +296,30 @@ private fun simplePseudo(name: String): CssSelectorTest? = when (name) {
 private fun positionTest(matches: (CssElementContext) -> Boolean) =
     CssSelectorTest(CLASS, usesTreePosition = true) { it.isSiblingMember && matches(it) }
 
-private fun functionalPseudo(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+private fun functionalPseudo(
+    name: String, arguments: String, checkCancellation: () -> Unit, insideHas: Boolean,
+): CssSelectorTest? {
     checkCancellation()
     val test = when (name) {
-        "is", "not", "where" -> selectorListTest(name, arguments, checkCancellation)
+        "is", "not", "where" -> selectorListTest(name, arguments, checkCancellation, insideHas)
         "lang" -> languageTest(arguments, checkCancellation)
-        "has" -> relativeTest(arguments, checkCancellation)
+        "has" -> if (insideHas) null else relativeTest(arguments, checkCancellation)
         "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type" ->
-            nthChildTest(name, arguments, checkCancellation)
+            nthChildTest(name, arguments, checkCancellation, insideHas)
         else -> null
     }
     checkCancellation()
     return test
 }
 
-private fun selectorListTest(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
-    val selectors = if (name == "not") parseCssSelectors(arguments, checkCancellation) ?: return null else {
-        arguments.cssSplit(",", checkCancellation).mapNotNull {
-            checkCancellation()
-            CssSelectorParser(it, checkCancellation).parse()
-        }
-    }
-    val targets = selectors.filter { checkCancellation(); it.source == StyledElementSource.Document }
-    if (targets.isEmpty() || (name == "not" && targets.size != selectors.size)) return null
-    val specificity = if (name == "where") CssSpecificity() else targets.maxOf { checkCancellation(); it.specificity }
+private fun selectorListTest(
+    name: String, arguments: String, checkCancellation: () -> Unit, insideHas: Boolean,
+): CssSelectorTest? {
+    // :is 和 :where 丢弃无效项。全部丢弃时仍是有效选择器，匹配空集，权重为零。
+    val targets = parseSelectorList(arguments, checkCancellation, insideHas, forgiving = name != "not") ?: return null
+    if (name == "not" && targets.any { it.source != StyledElementSource.Document }) return null
+    if (targets.isEmpty()) return CssSelectorTest(UNIVERSAL) { false }
+    val specificity = if (name == "where") UNIVERSAL else targets.maxOf { checkCancellation(); it.specificity }
     checkCancellation()
     return CssSelectorTest(specificity, usesTreePosition = targets.any { it.usesTreePosition }) { element ->
         targets.any { it.matches(element) } != (name == "not")
@@ -326,7 +363,8 @@ private fun relativeTest(arguments: String, checkCancellation: () -> Unit): CssS
     val relatives = arguments.cssSplit(",", checkCancellation).map { raw ->
         val part = raw.cssTrim()
         val relation = part.firstOrNull()?.takeIf { it in ">+~" } ?: ' '
-        val selector = CssSelectorParser(if (relation == ' ') part else part.drop(1), checkCancellation).parse()
+        val selector = CssSelectorParser(if (relation == ' ') part else part.drop(1), checkCancellation, insideHas = true)
+            .parse()
             ?: return null
         if (selector.source != StyledElementSource.Document) return null
         relation to selector
@@ -359,13 +397,15 @@ private val NTH_EXPRESSION = Regex("([+-]?\\d*)n(?: *([+-]) *(\\d+))?")
 
 private val NTH_OF = Regex("[$CSS_SPACE][Oo][Ff][$CSS_SPACE]")
 
-private fun nthChildTest(name: String, arguments: String, checkCancellation: () -> Unit): CssSelectorTest? {
+private fun nthChildTest(
+    name: String, arguments: String, checkCancellation: () -> Unit, insideHas: Boolean,
+): CssSelectorTest? {
     val typed = name.endsWith("of-type")
     val reverse = name.startsWith("nth-last-")
     val of = NTH_OF.find(arguments)
     val filter = if (of == null) null else {
         if (typed) return null
-        val list = parseCssSelectors(arguments.substring(of.range.last + 1), checkCancellation) ?: return null
+        val list = parseSelectorList(arguments.substring(of.range.last + 1), checkCancellation, insideHas) ?: return null
         if (list.any { it.source != StyledElementSource.Document }) return null
         list
     }
@@ -403,13 +443,6 @@ private fun parseNthExpression(value: String): Pair<Int, Int>? {
     val offset = (parts[2] + parts[3]).ifEmpty { "0" }.toIntOrNull() ?: return null
     return factor to offset
 }
-
-private fun CssElementContext.typeSiblingIndex(): Int =
-    generateSequence(previous) { it.previous }.count { it.tag == tag } + 1
-
-private fun CssElementContext.typeSiblingCount(): Int = parent?.element?.children?.count {
-    it is EpubElement && it.tag.equals(tag, ignoreCase = true)
-} ?: 1
 
 private val cssSpaces = charArrayOf(' ', '\t', '\n', '\r', '\u000C')
 

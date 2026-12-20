@@ -623,6 +623,36 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 同类序号和嵌套选择器按浏览器级联绘制() = withFixture(
+        firstBody = """<style>body,section,div,aside{margin:0;padding:0}
+            section>div,aside{width:120px;height:24px;background:#888}
+            section>div:nth-of-type(odd){background:#c30}
+            section>div:nth-last-of-type(2){background:#603}
+            section>div.mark:has(>span>em):not(:has(b)){background:#390}
+            section>div:has(>span:has(em)),#a{background:#f00}
+            section>div:is(:unknown),#intro{background:#036}
+            section>div:not(:where(::before))#b{background:#639}
+            section>div:has(:is(:has(i),strong)){background:#093}
+            section>div:nth-child(2 of :is(.mark,:unknown)){background:#369}
+            #c:has(> :nth-child(1 of :has(em))),#d{background:#ff0}
+            </style><section><div id="a"></div><aside id="intro"></aside><div id="b"></div>
+            <div id="c" class="mark"><span><em></em></span></div><div id="d"><strong></strong></div>
+            <div id="e" class="mark"></div><div id="f"><span><i></i></span></div><div id="g"></div></section>""",
+    ) { file, cache ->
+        val colors = listOf(0xCC3300, 0x003366, 0x663399, 0x339900, 0x009933, 0x336699, 0x660033, 0xCC3300)
+            .map { Color(it or 0xFF000000.toInt()) }
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(120, 192)
+                val pixels = raster { page.draw(this) }.toPixelMap()
+                for (y in 0 until 192) for (x in 0 until 120) {
+                    assertEquals(colors[y / 24], pixels[x, y])
+                }
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

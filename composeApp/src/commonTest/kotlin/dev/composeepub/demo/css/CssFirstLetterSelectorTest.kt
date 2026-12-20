@@ -52,7 +52,10 @@ class CssFirstLetterSelectorTest {
             rules.map { it.selector.source },
         )
         assertNull(parseCssSelectors(":not(p::first-letter)"))
-        assertNull(parseCssSelectors(":is(p::first-letter)"))
+        val empty = assertNotNull(parseCssSelectors(":is(p::first-letter)")).single()
+        assertEquals(StyledElementSource.Document, empty.source)
+        assertEquals(CssSpecificity(), empty.specificity)
+        assertFalse(empty.matches(CssElementContext(EpubElement("p", emptyMap(), emptyList()))))
         assertEquals(StyledElementSource.Document, assertNotNull(parseCssSelectors(":is(p, span::first-letter)")).single().source)
     }
 }
