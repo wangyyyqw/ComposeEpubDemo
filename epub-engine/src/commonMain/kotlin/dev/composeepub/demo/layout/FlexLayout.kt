@@ -30,11 +30,13 @@ internal class FlexLayout(
     private val viewportHeight: Int,
     private val nestedContent: suspend (StyledElement, FlowBox, Int) -> ReaderPage?,
 ) {
-    suspend fun measure(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    suspend fun measure(
+        element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float = box.width,
+    ): MeasuredTable? {
         val style = element.style
         return when (style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, startOffset)
-            CssFlexDirection.Column -> measureColumn(element, box, startOffset)
+            CssFlexDirection.Column -> measureColumn(element, box, startOffset, containingWidth)
             // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
             CssFlexDirection.ColumnReverse -> null
         }
@@ -153,7 +155,9 @@ internal class FlexLayout(
         )
     }
 
-    private suspend fun measureColumn(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    private suspend fun measureColumn(
+        element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float,
+    ): MeasuredTable? {
         val style = element.style
         val items = measureItems(element, box, startOffset)
         if (items.isEmpty()) return null
@@ -174,9 +178,10 @@ internal class FlexLayout(
         }.toMutableList()
         if (items.any { it.page != null } && outerHeights.any { it > box.height + .01f }) return null
         val naturalHeight = outerHeights.sumOf { it.toDouble() }.toFloat() + gap * (items.size - 1).coerceAtLeast(0)
-        // 页面根 body 的纵向 flex 使用页高作为可用主轴，复刻封面类居中布局。
-        val declaredHeight = if (element.tag == "body" || element.tag == "html") box.height
-        else style.resolveBoxHeight(box.width, naturalHeight, box.height)
+        // 根盒显式高度已扣除内边距。仅声明最小高度时按包含块宽度换算百分比内边距。
+        val root = element.tag == "body" || element.tag == "html"
+        val declaredHeight = if (root && (style.height != null || style.minHeight == null)) box.height
+        else style.resolveBoxHeight(containingWidth, naturalHeight, box.height)
         val layoutHeight = maxOf(naturalHeight, declaredHeight)
         val free = layoutHeight - naturalHeight
         if (free > 0f) {

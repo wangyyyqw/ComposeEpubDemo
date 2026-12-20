@@ -480,7 +480,7 @@ private class ChapterFlow(
         }
         val table = if (gallery) null else when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
-            CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset)
+            CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
             else -> null
         }
         val activeBox = if (table != null) {

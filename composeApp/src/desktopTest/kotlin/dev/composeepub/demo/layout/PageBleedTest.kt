@@ -183,6 +183,24 @@ class PageBleedTest {
     }
 
     @Test
+    fun 纵向弹性信息页的顶部内边距计入整页最小高度() {
+        val css = "body{display:flex;flex-direction:column;align-items:center;min-height:100vh;" +
+            "box-sizing:border-box;padding-top:25%;background:url(banner.png) center/cover no-repeat}"
+        val rows = listOf("书名", "作者", "译者", "制作", "说明")
+        fun render(lines: List<String>) = pages(
+            lines.joinToString("", "<div>", "</div>") { "<div>$it</div>" }, "$css div { line-height: 24px }",
+        )
+        val page = render(rows).single()
+        assertEquals("书名作者译者制作说明", page.sourceText)
+        assertEquals(54f, page.tableLines.first().rect.top, .1f)
+
+        val long = render(rows + rows + rows)
+        assertEquals(2, long.size)
+        assertTrue(long.all { it.sourceText.isNotBlank() })
+        assertEquals(page.sourceText.repeat(3), long.joinToString("") { it.sourceText })
+    }
+
+    @Test
     fun 整页背景保留内部标题且卡片和多页不扩展() {
         val content = "<div><h1>TEXT</h1></div>"
         val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;" +
