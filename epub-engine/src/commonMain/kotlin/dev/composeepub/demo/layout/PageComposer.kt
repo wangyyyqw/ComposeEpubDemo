@@ -1066,7 +1066,8 @@ internal class PageComposer(
                 else -> band.paddingBounds(range.top, range.bottom)
             }
             val group = if (range == null) null else band?.ownerGroupId
-            placeSubPage(event.page, event.origin(bounds, placed.staticTop), group, placed.order)
+            placeSubPage(event.page, event.origin(bounds, placed.staticTop), group, placed.order,
+                fixedToPaper = event.style.position == CssPosition.Fixed)
         }
         draft.restoreLineOrder()
     }
@@ -1089,7 +1090,9 @@ internal class PageComposer(
     }
 
     /** 单页子块复用正式分页产物；只平移几何和绘制身份，不重建文字或来源。 */
-    private fun placeSubPage(page: ReaderPage, origin: Offset, parentGroup: Int?, firstOrder: Int) {
+    private fun placeSubPage(
+        page: ReaderPage, origin: Offset, parentGroup: Int?, firstOrder: Int, fixedToPaper: Boolean = false,
+    ) {
         val groupIds = page.paintGroups.associate { it.id to nextPaintGroupId++ }
         val groupFor: (Int?) -> Int? = { id -> id?.let(groupIds::getValue) ?: parentGroup }
         val orderFor: (Int) -> Int = { firstOrder + it }
@@ -1099,6 +1102,7 @@ internal class PageComposer(
                 id = groupIds.getValue(group.id), parentId = groupFor(group.parentId), order = orderFor(group.order),
                 borderBox = group.borderBox.translate(origin), contentClip = group.contentClip?.translate(origin),
                 scrollRect = group.scrollRect?.translate(origin),
+                fixedToPaper = fixedToPaper || group.fixedToPaper,
             )
         }
         placeFloatPageText(page, origin, groupFor, orderFor)

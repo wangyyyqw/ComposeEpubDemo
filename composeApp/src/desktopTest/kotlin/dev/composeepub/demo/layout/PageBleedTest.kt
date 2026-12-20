@@ -47,6 +47,25 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 纸面固定标题可绘入页眉而普通定位内容仍受正文裁剪() {
+        val body = "<c><h1>ABC</h1></c><div></div><p>正文</p>"
+        val style = """
+            body{background:white}
+            c{position:fixed;top:2px;left:20px;right:20px;display:inline-block;padding:2px}
+            h1{margin:0;position:relative;font-size:18px;line-height:22px;color:red;text-align:center}
+            div{position:absolute;top:-25px;left:0;width:25px;height:20px;background:blue}
+        """
+        val page = pages(body, style).single()
+        pixels(page) { color ->
+            assertTrue((4 until 30).any { y -> (75 until 165).any { x ->
+                val pixel = color(x, y)
+                pixel.red > .8f && pixel.green < .5f
+            } })
+            assertEquals(Color.White, color(19, 14))
+        }
+    }
+
+    @Test
     fun 自绘会话只改纸面也会重排图片并更新负坐标命中() {
         val entries = progressBookEntries(listOf("$banner<p>A</p>"), css) +
             ("OPS/banner.png" to displayBoxPng(480, 240))

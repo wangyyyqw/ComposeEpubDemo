@@ -86,7 +86,7 @@ class ReaderPage internal constructor(
 
     internal val hasBleed = extendsTo { it.any }
     internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
-        rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow }
+        rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow } || paintGroups.any { it.fixedToPaper }
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     /** 封面和没有正文的横向出血单图为图片让出页脚。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null } ||
@@ -194,6 +194,8 @@ internal data class ReaderPaintGroup(
     val scrollRect: Rect? = null,
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
+    /** 固定定位的子树按纸面测量，绘制时也使用纸面裁剪，仍服从祖先的局部裁剪。 */
+    val fixedToPaper: Boolean = false,
 ) {
     val descendantClip: Rect? = if (clipOverflow) {
         val padding = paddingBounds()
@@ -759,7 +761,7 @@ private fun DrawScope.drawReaderGroupContent(
             is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.bleed
             else -> null
         }
-        page.clipContent(this, paint?.bleedBounds, edges ?: noBleed) {
+        page.clipContent(this, paint?.bleedBounds, if (group?.fixedToPaper == true) allEdges else edges ?: noBleed) {
             if (clip != null && step.phase(group.order) != PaintPhase.OwnBox &&
                 !(step is ReaderPaintStep.Outline && step.order == group.order)) {
                 clipRect(clip.left, clip.top, clip.right, clip.bottom) {
