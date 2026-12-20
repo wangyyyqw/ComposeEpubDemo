@@ -21,6 +21,19 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 分行居中标题忽略正文继承缩进但保留自身缩进() {
+        val body = "<h2>第一章<br/><b>压缩四千万</b></h2><p>正文</p>"
+        val css = "body{text-indent:2em}h2{text-align:center;font-size:.9em}h2 b{font-size:1.3em}"
+        val lines = layout(body, css).first.lines
+        assertEquals(180f, lines[0].rect.center.x, .51f)
+        assertEquals(180f, lines[1].rect.center.x, .51f)
+        assertEquals(40f, lines[2].rect.left, .51f)
+        val explicit = layout(body, css + "h2{text-indent:12px}").first.lines
+        assertEquals(186f, explicit[0].rect.center.x, .51f)
+        assertEquals(180f, explicit[1].rect.center.x, .51f)
+    }
+
+    @Test
     fun 空标题的百分比上边距为背景书名留位且不累加正文段距() {
         val css = "h2{margin:70% auto auto}p{margin:1em 10%}"
         val page = layout("<h2 title='内容简介'></h2><p>简介</p>", css, 300).first

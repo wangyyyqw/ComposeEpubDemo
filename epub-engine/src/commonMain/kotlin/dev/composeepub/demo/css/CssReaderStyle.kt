@@ -108,8 +108,13 @@ internal class CssReaderScope(
         sizeDeclaration.inherits(CssProperty.FontSize) -> parent?.relativeSizePx?.takeIf { it.toFloat() == readingFontSize }
         else -> null
     }
-    private val readingIndent: CssLength = if (reader.fontSize == null || authoredTable) css.textIndentLength else {
-        resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent, readingFontSize, reader.fontSize)
+    private val readingIndent: CssLength = when {
+        reader.fontSize == null || authoredTable -> css.textIndentLength
+        // 分行居中的章号和章名共用中轴，标题自身指定的缩进仍优先。
+        heading && css.textAlign == CssTextAlign.Center && css.writingMode == CssWritingMode.HorizontalTb &&
+            cascade.winner(CssProperty.TextIndent) == null && flow?.text?.contains('\n') == true -> CssLength(0f)
+        else -> resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), parent?.readingIndent,
+            readingFontSize, reader.fontSize)
     }
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
