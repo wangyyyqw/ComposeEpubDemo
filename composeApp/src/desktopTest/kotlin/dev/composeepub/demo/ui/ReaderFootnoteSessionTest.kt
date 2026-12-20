@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.text.TextMeasurer
@@ -41,6 +42,44 @@ import org.jetbrains.skia.Image
 
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
+    @Test
+    fun `相邻背景注号保持作者尺寸并在间隙选中最近一条且弹窗仅保留字体字号和颜色`() {
+        val entries = Fixture.entries() + ("OPS/chapter0.xhtml" to """
+            <html><head><style>
+              body{display:flex;flex-direction:column}p{font-size:12px;margin:0}
+              span{display:inline-block;width:19px;height:19px;background:url(note.png) no-repeat}
+              span:hover:after{content:attr(data-wr-footernote);color:white;background:black;
+                padding:0.5em;border-radius:0.25em}
+            </style></head><body><div>
+              <p>甲<span data-wr-footernote="第一条"></span></p>
+              <p>乙<span data-wr-footernote="第二条"></span></p>
+            </div></body></html>
+        """.trimIndent().encodeToByteArray())
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val boxes = page.inlineBoxes.map { it.rect }
+            assertEquals(2, boxes.size)
+            assertEquals(19f, boxes.first().width, .01f)
+            val point = boxes.last().center + Offset(14f, -6f)
+            assertFalse(boxes.any { it.contains(point) })
+            val hit = assertNotNull(reader.hitTestNoteTap(page, 0, point, reader::hitTestCurrentPage))
+            val note = assertNotNull(reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote)
+            assertEquals("第二条", note.displayText)
+            val prepared = assertNotNull(reader.prepareFootnoteFromHit(hit, page, 0, reader.navigationVersion) {})
+            val fonts = assertNotNull(prepared.fonts)
+            val text = try { fonts.text.dialogText() } finally { fonts.close() }
+            val style = text.spanStyles.single().item
+            assertEquals(12f, style.fontSize.value)
+            assertEquals(Color.White, style.color)
+            assertEquals(Color.Unspecified, style.background)
+            assertTrue(text.paragraphStyles.isEmpty())
+            assertTrue(useInverseNoteSurface(text, Color.White, Color.DarkGray))
+            assertFalse(useInverseNoteSurface(text, Color.Black, Color.White))
+        }
+    }
+
     @Test
     fun `跨章数字注号只显示对应的隐藏注释段落并保留普通数字链接`() {
         val entries = Fixture.entries() + mapOf(

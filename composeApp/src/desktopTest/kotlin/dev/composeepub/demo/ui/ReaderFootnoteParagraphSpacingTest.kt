@@ -66,7 +66,7 @@ class ReaderFootnoteParagraphSpacingTest {
                 var start = 0
                 paragraphs.forEach { paragraph ->
                     val end = start + paragraph.layout.layoutInput.text.length
-                    assertEquals(source.subSequence(start, end), paragraph.layout.layoutInput.text)
+                    assertEquals(source.subSequence(start, end).dialogText(), paragraph.layout.layoutInput.text)
                     assertSame(f.resolver, paragraph.layout.layoutInput.fontFamilyResolver)
                     start = end + 1
                 }
@@ -78,16 +78,16 @@ class ReaderFootnoteParagraphSpacingTest {
     }
 
     @Test
-    fun `generated的pre与preWrap首尾连续newline仍由单个正式Text原样显示`() = withSpacingSession { f ->
+    fun `生成注释忽略作者空白样式并使用弹窗默认折叠规则`() = withSpacingSession { f ->
         for (id in listOf("pre", "prewrap")) {
             val popup = f.open(id)
             assertEquals(1, assertNotNull(popup.resolved.footnote?.displayContent).paragraphs.size)
-            assertEquals(preText, assertNotNull(popup.fonts).text.text)
+            assertEquals("甲alpha 甲beta", assertNotNull(popup.fonts).text.text)
             withSpacingDialog(popup, f.resolver, cssDensity) { body, paragraphs ->
                 assertEquals(1, paragraphs.size)
-                assertEquals(preText, paragraphs.single().layout.layoutInput.text.text)
-                assertEquals(5, paragraphs.single().layout.lineCount)
-                assertEquals(assertNotNull(popup.fonts).text, paragraphs.single().layout.layoutInput.text)
+                assertEquals("甲alpha 甲beta", paragraphs.single().layout.layoutInput.text.text)
+                assertEquals(1, paragraphs.single().layout.lineCount)
+                assertEquals(assertNotNull(popup.fonts).text.dialogText(), paragraphs.single().layout.layoutInput.text)
                 assertParagraphBoxes(body, paragraphs, 1f)
             }
             f.dismiss()
@@ -112,7 +112,6 @@ class ReaderFootnoteParagraphSpacingTest {
 }
 
 private val paragraphTexts = listOf("甲😀alpha", "甲beta", "甲gamma")
-private const val preText = "\n甲alpha\n\n甲beta\n"
 private data class SpacingParagraph(val node: SemanticsNode, val layout: TextLayoutResult)
 
 private fun assertParagraphBoxes(body: SemanticsNode, paragraphs: List<SpacingParagraph>, scale: Float) {

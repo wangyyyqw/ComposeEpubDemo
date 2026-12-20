@@ -407,8 +407,8 @@ class ReaderSession internal constructor(
         expectedPage: ReaderPage,
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
-    ): EpubResolvedLink? = withFootnoteDisplay(hit, expectedPage, expectedChapterIndex, expectedNavigationVersion) { prepared, _ ->
-        prepared.resolved
+    ): EpubResolvedLink? = withFootnoteLink(hit, expectedPage, expectedChapterIndex, expectedNavigationVersion) { link, checkTraversal, _ ->
+        prepareFootnoteDisplay(link, checkTraversal, dialog = false).resolved
     }
 
     suspend fun prepareFootnoteFromHit(
@@ -417,9 +417,11 @@ class ReaderSession internal constructor(
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
         acquired: (ReaderFootnoteFonts) -> Unit,
-    ): PreparedReaderFootnote? = withFootnoteDisplay(hit, expectedPage, expectedChapterIndex,
-        expectedNavigationVersion) { prepared, checkCancellation ->
-        prepareFootnoteFonts(prepared, checkCancellation, acquired)
+    ): PreparedReaderFootnote? = withFootnoteLink(hit, expectedPage, expectedChapterIndex,
+        expectedNavigationVersion) { link, checkTraversal, checkRequest ->
+        val prepared = prepareFootnoteDisplay(link, checkTraversal, dialog = true)
+        checkRequest()
+        prepareFootnoteFonts(prepared, checkRequest, acquired)
     }
 
     /** 与最后字体归还共用 worker；不等待仍持有不可变投影的组合。 */
@@ -432,12 +434,12 @@ class ReaderSession internal constructor(
         paragraphCache.clear()
     }
 
-    private suspend fun <T : Any> withFootnoteDisplay(
+    private suspend fun <T : Any> withFootnoteLink(
         hit: ReaderPageHit,
         expectedPage: ReaderPage,
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
-        consume: (FootnoteDisplayPreparation, () -> Unit) -> T,
+        consume: (EpubResolvedLink, () -> Unit, () -> Unit) -> T,
     ): T? = withContext(Dispatchers.IO) {
         val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext null
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) return@withContext null
@@ -464,9 +466,7 @@ class ReaderSession internal constructor(
             if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
             else {
                 val link = book.resolveLinkWithCancellation(ready.chapter, nearest, checkTraversal)
-                val prepared = prepareFootnoteDisplay(link, checkTraversal)
-                checkRequest()
-                if (prepared.resolved.footnote == null) null else consume(prepared, checkRequest)
+                if (link.footnote == null) null else consume(link, checkTraversal, checkRequest)
             }
         }
         context.ensureActive()
@@ -505,7 +505,7 @@ class ReaderSession internal constructor(
 
     /** 链接注释沿用当前视口的章节样式；未变时直接复用分页缓存，避免每次弹窗重算整章。 */
     private fun prepareFootnoteDisplay(
-        resolved: EpubResolvedLink, checkCancellation: () -> Unit,
+        resolved: EpubResolvedLink, checkCancellation: () -> Unit, dialog: Boolean,
     ): FootnoteDisplayPreparation {
         val note = resolved.footnote ?: return FootnoteDisplayPreparation(resolved, null)
         val loadResource: (String) -> ByteArray? = { path ->
@@ -524,7 +524,7 @@ class ReaderSession internal constructor(
             val generated = note.directNoteText?.takeIf(String::isNotEmpty)?.let { text ->
                 val popup = prepareFootnotePopupWithCancellation(chapter, resolved.reference.sourcePath,
                     styles, loadResource, checkCancellation)
-                readerGeneratedFootnoteDisplay(popup?.root, text, checkCancellation)?.let { display ->
+                readerGeneratedFootnoteDisplay(popup?.root, text, checkCancellation, dialog)?.let { display ->
                     FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display.text,
                         displayContent = display.content)), popup)
                 }
@@ -532,12 +532,12 @@ class ReaderSession internal constructor(
             if (generated != null) return generated
             val styled = prepareDirectFootnoteFallbackWithCancellation(chapter,
                 resolved.reference.sourcePath, styles, loadResource, checkCancellation)
-            val fallback = styled?.let { readerStyledFootnoteDisplay(it.root, resolved.reference.label, checkCancellation) }
+            val fallback = styled?.let { readerStyledFootnoteDisplay(it.root, resolved.reference.label, checkCancellation, dialog) }
             return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = fallback?.text,
                 displayContent = fallback?.content)), styled)
         }
         val styled = prepareFootnoteStyledChapter(chapter, note.definitionPath, styles, loadResource, checkCancellation)
-        val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation)
+        val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation, dialog)
         return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display?.text,
             displayContent = display?.content)), styled)
     }
@@ -1720,7 +1720,7 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v57;").append(request.layoutContract.name)
+            append("compose-epub-layout-v58;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)

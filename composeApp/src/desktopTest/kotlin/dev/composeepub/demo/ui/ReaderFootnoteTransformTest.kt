@@ -14,11 +14,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
@@ -153,24 +148,19 @@ class ReaderFootnoteTransformTest {
         assertDialogText(plain, displayCases.getValue("none")) { rendered ->
             assertEquals(Color.Unspecified, rendered.spanStyles.single().item.color)
             assertEquals(18.sp, rendered.spanStyles.single().item.fontSize)
-            assertEquals(TextAlign.Start, rendered.paragraphStyles.single().item.textAlign)
+            assertTrue(rendered.paragraphStyles.isEmpty())
         }
     }
 
     @Test
-    fun `不同脚注段落在实际弹窗保留各自对齐方向与换行边界`() = withSession { f ->
+    fun `弹窗保留原文段落边界并由宿主处理对齐和方向`() = withSession { f ->
         val note = assertNotNull(f.resolve("paragraphs", f.page()).footnote)
         val paragraphs = assertNotNull(note.displayContent).paragraphs
         assertEquals(2, paragraphs.size)
         assertEquals(dev.composeepub.demo.css.CssDirection.Rtl, paragraphs.first().style.direction)
         assertEquals("أول\nsecond", note.displayText)
         assertDialogParagraphs(note, listOf("أول", "second")) { rendered ->
-            assertEquals(1, rendered.first().paragraphStyles.size)
-            assertEquals(1, rendered.last().paragraphStyles.size)
-            assertEquals(TextAlign.Right, rendered.first().paragraphStyles.single().item.textAlign)
-            assertEquals(TextDirection.Rtl, rendered.first().paragraphStyles.single().item.textDirection)
-            assertEquals(TextAlign.Left, rendered.last().paragraphStyles.single().item.textAlign)
-            assertEquals(TextDirection.Ltr, rendered.last().paragraphStyles.single().item.textDirection)
+            assertTrue(rendered.all { it.paragraphStyles.isEmpty() })
         }
     }
 
@@ -333,14 +323,13 @@ class ReaderFootnoteTransformTest {
     }
 
     private suspend fun assertStyledDialog(note: EpubFootnote) = assertDialogText(note, "强调说明") { rendered ->
-        assertEquals(1, rendered.paragraphStyles.size)
-        assertEquals(TextAlign.Center, rendered.paragraphStyles.single().item.textAlign)
+        assertTrue(rendered.paragraphStyles.isEmpty())
         val emphasis = rendered.spanStyles.single { rendered.subSequence(it.start, it.end).text == "强调" }.item
         assertEquals(18.75.sp, emphasis.fontSize)
         assertEquals(Color(0xffc74331), emphasis.color)
-        assertEquals(FontWeight(700), emphasis.fontWeight)
-        assertEquals(FontStyle.Italic, emphasis.fontStyle)
-        assertEquals(TextDecoration.Underline, emphasis.textDecoration)
+        assertNull(emphasis.fontWeight)
+        assertNull(emphasis.fontStyle)
+        assertNull(emphasis.textDecoration)
         assertEquals(FontFamily.Default, emphasis.fontFamily, "纯数据调用未交付字体租约，命名族保留在模型中")
         val small = rendered.spanStyles.single { rendered.subSequence(it.start, it.end).text == "说明" }.item
         assertEquals(12.sp, small.fontSize)

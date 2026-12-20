@@ -21,6 +21,7 @@ internal fun readerGeneratedFootnoteDisplayText(
 /** 生成 after 与链接注释一样保留实际绘制样式；转换和空白合同仍按整段处理。 */
 internal fun readerGeneratedFootnoteDisplay(
     popup: StyledElement?, noteText: String, checkCancellation: () -> Unit,
+    dialog: Boolean = false,
 ): ReaderFootnoteDisplay? {
     checkCancellation()
     if (popup == null || noteText.isEmpty() || popup.style.display == CssDisplay.None ||
@@ -32,8 +33,9 @@ internal fun readerGeneratedFootnoteDisplay(
         }
     }
     if (!generated.contains(noteText)) return null
-    val text = transformText(generated, popup.style.textTransform, checkCancellation)
-    val normalized = when (popup.style.whiteSpace) {
+    val style = if (dialog) popup.style.dialogStyle() else popup.style
+    val text = transformText(generated, style.textTransform, checkCancellation)
+    val normalized = when (style.whiteSpace) {
         CssWhiteSpace.Pre, CssWhiteSpace.PreWrap -> text
         CssWhiteSpace.PreLine -> text.split('\n').joinToString("\n") {
             checkCancellation()
@@ -42,8 +44,8 @@ internal fun readerGeneratedFootnoteDisplay(
         else -> text.replace(footnoteWhitespace, " ").trim(::isFootnoteTrim)
     }
     checkCancellation()
-    val content = EpubFootnoteDisplayContent(listOf(EpubFootnoteParagraph(popup.style,
-        listOf(EpubFootnoteRun(normalized, popup.style)))))
+    val content = EpubFootnoteDisplayContent(listOf(EpubFootnoteParagraph(style,
+        listOf(EpubFootnoteRun(normalized, style)))))
     return ReaderFootnoteDisplay(normalized, content)
 }
 
@@ -65,6 +67,7 @@ internal fun readerFootnoteDisplay(
     styledRoot: StyledElement,
     label: String,
     checkCancellation: () -> Unit = {},
+    dialog: Boolean = false,
 ): ReaderFootnoteDisplay? {
     val path = footnote.definitionPath ?: return null
     var root = styledRoot
@@ -76,7 +79,7 @@ internal fun readerFootnoteDisplay(
             it.source == StyledElementSource.Document && it.sourcePath == target
         } ?: return null
     }
-    return readerStyledFootnoteDisplay(root, label, checkCancellation)
+    return readerStyledFootnoteDisplay(root, label, checkCancellation, dialog)
 }
 
 /** 链接定义与直接注释精简树共用同一逐 token 收集和标签剥离顺序。 */
@@ -86,8 +89,9 @@ internal fun readerStyledFootnoteDisplayText(
 
 internal fun readerStyledFootnoteDisplay(
     root: StyledElement, label: String, checkCancellation: () -> Unit,
+    dialog: Boolean = false,
 ): ReaderFootnoteDisplay? {
-    val collector = FootnoteTextCollector(root.style, checkCancellation)
+    val collector = FootnoteTextCollector(root.style, checkCancellation, dialog)
     // 定义根仍参加弹窗收集；正文隐藏的 display/visibility 只过滤其后代。
     collector.visit(root, isRoot = true)
     return collector.display(label)
@@ -95,22 +99,30 @@ internal fun readerStyledFootnoteDisplay(
 
 internal data class ReaderFootnoteDisplay(val text: String, val content: EpubFootnoteDisplayContent)
 
-private class FootnoteTextCollector(rootStyle: CssStyle, private val checkCancellation: () -> Unit) {
+// 弹窗只采用作者字体、字号和文字颜色。独立解析接口继续提供完整样式。
+private fun CssStyle.dialogStyle() = CssStyle(
+    fontFamilies = fontFamilies, fontSize = fontSize, color = color, hasExplicitTextColor = hasExplicitTextColor,
+)
+
+private class FootnoteTextCollector(
+    rootStyle: CssStyle, private val checkCancellation: () -> Unit, private val dialog: Boolean,
+) {
     private val lines = mutableListOf<FootnoteTextLine>()
     private var current = mutableListOf<FootnoteTextSegment>()
-    private var paragraphStyle = rootStyle
+    private var paragraphStyle = if (dialog) rootStyle.dialogStyle() else rootStyle
 
     fun visit(element: StyledElement, isRoot: Boolean) {
         checkCancellation()
+        val style = if (dialog) element.style.dialogStyle() else element.style
         val previousParagraphStyle = paragraphStyle
         if (!isRoot && element.tag in footnoteBlockTags) {
             lineBreak()
-            paragraphStyle = element.style
+            paragraphStyle = style
         }
         for (child in element.children) {
             checkCancellation()
             when (child) {
-                is StyledText -> append(child.text, element.style)
+                is StyledText -> append(child.text, style)
                 is StyledElement -> {
                     if (child.source != StyledElementSource.Document || child.tag in footnoteSkippedTags ||
                         child.isFootnoteBacklink() || child.style.display == CssDisplay.None ||

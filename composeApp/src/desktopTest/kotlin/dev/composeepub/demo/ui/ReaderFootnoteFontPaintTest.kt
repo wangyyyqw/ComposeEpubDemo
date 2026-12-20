@@ -72,7 +72,7 @@ class ReaderFootnoteFontPaintTest {
         assertEquals("甲炷", fonts.text.text)
         try {
             withFontDialog(popup, f.resolver) { actual ->
-                f.assertPaint(actual, heavy = false)
+                f.assertPaint(actual)
                 withFontDialog(popup, null) { wrong ->
                     assertFalse(footnoteGlyphPng(actual).contentEquals(footnoteGlyphPng(wrong)),
                         "默认 resolver 必须不能把本 backend 的自定义链画成相同字形")
@@ -82,19 +82,15 @@ class ReaderFootnoteFontPaintTest {
     }
 
     @Test
-    fun `隐藏定义粗斜体和direct生成回退均保留同次fontFaces并真实选face`() = withFontSession { f ->
+    fun `隐藏定义和直接注释都使用作者字体的常规字形`() = withFontSession { f ->
         for (id in listOf("heavy", "missing", "generated", "fallback")) {
             val popup = f.open(id)
             val note = assertNotNull(popup.resolved.footnote)
             assertTrue(assertNotNull(note.displayContent).text.contains("甲炷"), id)
-            val heavy = id == "heavy" || id == "generated"
             try {
                 withFontDialog(popup, f.resolver) { actual ->
-                    f.assertPaint(actual, heavy)
-                    if (heavy) {
-                        assertTrue(actual.layoutInput.text.spanStyles.all { it.item.fontWeight == FontWeight.Bold })
-                        assertTrue(actual.layoutInput.text.spanStyles.all { it.item.fontStyle == FontStyle.Italic })
-                    }
+                    f.assertPaint(actual)
+                    assertTrue(actual.layoutInput.text.spanStyles.all { it.item.fontWeight == null && it.item.fontStyle == null })
                 }
             } finally { f.controller.dismiss() }
         }
@@ -110,7 +106,7 @@ class ReaderFootnoteFontPaintTest {
         withFontDialog(first, f.resolver) { actual ->
             val replacement = f.open("heavy")
             assertNull(held.presentingLease(), "替换已归还前一弹窗的准备引用")
-            f.assertPaint(actual, heavy = false)
+            f.assertPaint(actual)
             f.controller.dismiss()
             assertNull(assertNotNull(replacement.fonts).presentingLease(), "dismiss归还新的准备引用")
         }
@@ -125,7 +121,7 @@ class ReaderFootnoteFontPaintTest {
             val first = f.openScroll("regular", controller)
             val held = assertNotNull(first.fonts)
             withFontDialog(first, f.resolver) { actual ->
-                f.assertPaint(actual, heavy = false)
+                f.assertPaint(actual)
                 val replacement = f.openScroll("generated", controller)
                 assertNull(held.presentingLease())
                 controller.dismiss()
@@ -227,14 +223,13 @@ private class FootnoteFontFixture(val book: EpubBook, val directory: File, val s
         }
     }
 
-    fun assertPaint(actual: TextLayoutResult, heavy: Boolean) {
+    fun assertPaint(actual: TextLayoutResult) {
         assertSame(resolver, actual.layoutInput.fontFamilyResolver)
         val reference = AnnotatedString.Builder(actual.layoutInput.text)
         actual.layoutInput.text.text.forEachIndexed { index, char ->
-            val name = if (heavy) "SourceHanSansSC-Bold.otf" else if (char == '炷') "SourceHanSansSC-Regular.otf"
+            val name = if (char == '炷') "SourceHanSansSC-Regular.otf"
                 else "SourceHanSerifSC-Regular.otf"
-            val family = FontFamily(Font(File(directory, name), if (heavy) FontWeight.Bold else FontWeight.Normal,
-                if (heavy) FontStyle.Italic else FontStyle.Normal))
+            val family = FontFamily(Font(File(directory, name)))
             reference.addStyle(SpanStyle(fontFamily = family), index, index + 1)
         }
         val expected = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr).measure(reference.toAnnotatedString(),

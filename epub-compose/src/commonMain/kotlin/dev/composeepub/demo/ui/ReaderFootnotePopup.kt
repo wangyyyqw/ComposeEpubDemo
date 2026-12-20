@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,12 +68,12 @@ import dev.composeepub.engine.hitTestGalleryPage
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ReaderPageHit
 
-// 只在轻点时扩大图片注标的热区，保留选字、定位和实际链接的精确命中。
-internal inline fun ReaderSession.hitTestNoteTap(
+// 只在轻点时扩大图片和背景注标的热区，保留选字、定位和实际链接的精确命中。
+internal fun ReaderSession.hitTestNoteTap(
     page: ReaderPage, chapter: Int, point: Offset, hitTest: (Offset) -> ReaderPageHit?,
 ): ReaderPageHit? {
     val direct = hitTest(point)
-    if (page.images.isEmpty() || direct != null &&
+    if (page.images.isEmpty() && page.inlineBoxes.isEmpty() || direct != null &&
         (isFootnoteHit(direct, chapter) || documentTargetFromHit(direct, chapter) != null)
     ) return direct
 
@@ -75,16 +81,17 @@ internal inline fun ReaderSession.hitTestNoteTap(
     val radius = 22f
     var nearest = direct
     var best = radius * radius
-    for (image in page.images) {
-        val rect = image.contentRect
-        if (rect.isEmpty || rect.width > radius * 2 || rect.height > radius * 2) continue
+    fun consider(rect: Rect, path: List<Int>?) {
+        if (path == null || rect.isEmpty || rect.width > radius * 2 || rect.height > radius * 2) return
         val distance = (point - rect.center).getDistanceSquared()
-        if (distance >= best) continue
-        val hit = hitTest(rect.center) ?: continue
-        if (hit.point.sourcePath != image.domPath || !isFootnoteHit(hit, chapter)) continue
+        if (distance >= best) return
+        val hit = hitTest(rect.center) ?: return
+        if (hit.point.sourcePath != path || !isFootnoteHit(hit, chapter)) return
         nearest = hit
         best = distance
     }
+    for (image in page.images) consider(image.contentRect, image.domPath)
+    for (box in page.inlineBoxes) if (!box.hasContent) consider(box.rect, box.domPath)
     return nearest
 }
 
@@ -266,6 +273,28 @@ internal suspend fun loadReaderFootnoteImages(
     } finally { owner?.close() }
 }
 
+/** 只把字体、字号和文字颜色交给弹窗，保留书内子集字体的嵌套范围。 */
+internal fun AnnotatedString.dialogText(): AnnotatedString = AnnotatedString(text, spanStyles.map { range ->
+    val style = range.item
+    AnnotatedString.Range(SpanStyle(color = style.color, fontSize = style.fontSize, fontFamily = style.fontFamily),
+        range.start, range.end)
+})
+
+// 书内可能指定白字。仅在常规表面难以辨认时改用主题反色表面，不覆盖作者文字颜色。
+internal fun useInverseNoteSurface(text: AnnotatedString?, surface: Color, inverse: Color): Boolean {
+    val colors = text?.spanStyles?.mapNotNull { it.item.color.takeIf { color -> color.isSpecified } }.orEmpty()
+    if (colors.isEmpty()) return false
+    fun contrast(background: Color): Float {
+        val base = background.luminance() + .05f
+        return colors.minOf { color ->
+            val ink = color.luminance() + .05f
+            maxOf(base, ink) / minOf(base, ink)
+        }
+    }
+    val normal = contrast(surface)
+    return normal < 4.5f && contrast(inverse) > normal
+}
+
 @Composable
 internal fun ReaderFootnoteDialog(
     footnote: EpubFootnote,
@@ -280,8 +309,9 @@ internal fun ReaderFootnoteDialog(
         EpubLinkKind.Endnote -> "尾注"
         else -> "脚注"
     }
-    val text = fonts?.text?.takeIf { presentingFonts != null }
+    val projected = fonts?.text?.takeIf { presentingFonts != null }
         ?: footnote.displayContent?.let { projectReaderFootnoteText(it, { null }, {}) }
+    val text = remember(projected) { projected?.dialogText() }
     Dialog(onDismissRequest = onClose) {
         CompositionLocalProvider(LocalFontFamilyResolver provides (fontResolver ?: LocalFontFamilyResolver.current)) {
             FootnoteDialogSurface(title, footnote, images, text, onClose)
@@ -293,16 +323,24 @@ internal fun ReaderFootnoteDialog(
 private fun FootnoteDialogSurface(
     title: String, footnote: EpubFootnote, images: ReaderFootnoteImages?, text: AnnotatedString?, onClose: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val inverse = remember(text, colors) { useInverseNoteSurface(text, colors.surface, colors.inverseSurface) }
     Surface(
         modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 640.dp).semantics { paneTitle = title },
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
+        color = if (inverse) colors.inverseSurface else colors.surface,
+        contentColor = if (inverse) colors.inverseOnSurface else colors.onSurface,
+        tonalElevation = if (inverse) 0.dp else 6.dp,
     ) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = onClose) { Text("关闭") }
+                TextButton(
+                    onClick = onClose,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (inverse) colors.inversePrimary else colors.primary,
+                    ),
+                ) { Text("关闭") }
             }
             HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 16.dp))
             FootnoteDialogBody(footnote, images, text)
@@ -327,12 +365,12 @@ private fun ColumnScope.FootnoteDialogBody(
         } else {
             val paragraphs = footnote.displayContent?.paragraphs.orEmpty()
             if (paragraphs.size <= 1) {
-                ReaderFootnoteStyledText(text)
+                FootnoteText(text)
             } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 var start = 0
                 for (paragraph in paragraphs) {
                     val end = start + paragraph.runs.sumOf { it.text.length }
-                    ReaderFootnoteStyledText(text.subSequence(start, end))
+                    FootnoteText(text.subSequence(start, end))
                     // 只越过投影添加的段间分隔符，run 内的首尾及连续换行保留原样。
                     start = end + 1
                 }
@@ -345,6 +383,11 @@ private fun ColumnScope.FootnoteDialogBody(
             ) { CircularProgressIndicator() }
         }
     }
+}
+
+@Composable
+private fun FootnoteText(text: AnnotatedString) {
+    Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
 }
 
 @Composable

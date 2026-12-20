@@ -2,8 +2,6 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.CssLengthUnit
-import dev.composeepub.demo.epub.directNoteAttributes
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
@@ -69,7 +67,6 @@ data class ReaderInlineBox(
 internal fun StyledElement.measureEmptyInlineBox(
     containing: FlowBox, alignment: InlineImageAlignment, anchorOffset: Int,
 ): InlineBox {
-    val style = markerStyle()
     val reference = containing.width
     val left = style.padding.left.resolve(reference) + style.border.left.effectiveWidth
     val right = style.padding.right.resolve(reference) + style.border.right.effectiveWidth
@@ -84,15 +81,4 @@ internal fun StyledElement.measureEmptyInlineBox(
     val marginBottom = style.margin.bottom.resolve(reference)
     return InlineBox(0, anchorOffset, sourcePath, style, width + left + right, height + top + bottom,
         marginLeft, marginRight, marginTop, marginBottom, alignment)
-}
-
-/** 只缩放固定背景注号，普通链接、百分比盒和直接图片保留原有排版路径。 */
-private fun StyledElement.markerStyle(): CssStyle {
-    val width = style.width ?: return style
-    val height = style.height ?: return style
-    if (isImage() || style.backgroundImageUrl == null ||
-        width.unit != CssLengthUnit.Px || height.unit != CssLengthUnit.Px ||
-        width.calculation != null || height.calculation != null || width.value <= 0f || height.value <= 0f ||
-        directNoteAttributes.none { !attributes[it].isNullOrBlank() }) return style
-    return style.copy(width = width.copy(value = width.value * 1.4f), height = height.copy(value = height.value * 1.4f))
 }

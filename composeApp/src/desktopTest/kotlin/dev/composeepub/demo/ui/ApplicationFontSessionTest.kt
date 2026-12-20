@@ -133,7 +133,7 @@ class ApplicationFontSessionTest {
                     val point = page.boundsForRange(0, 1).first().center
                     repeat(2) {
                         assertEquals(EpubLinkResult.Footnote, page.openLinkAt(point))
-                        assertEquals(if (dark) "夜 灯塔" else "MIXED", reader.reading.footnote.value?.text)
+                        assertEquals(if (dark) "夜 灯塔" else "灯塔", reader.reading.footnote.value?.text)
                         reader.reading.dismissFootnote()
                     }
                 }

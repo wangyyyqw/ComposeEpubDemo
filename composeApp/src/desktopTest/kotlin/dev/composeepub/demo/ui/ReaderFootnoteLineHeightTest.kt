@@ -54,7 +54,6 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 import org.junit.Assume.assumeTrue
-import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -65,11 +64,11 @@ import kotlin.test.assertTrue
 /** 冻结真实 Dialog r6：ZIP和字体均锁SHA；行metrics来自与真实RenderParagraph互证的公开TextPainter。 */
 class ReaderFootnoteLineHeightTest {
     @Test
-    fun `分页正式Dialog同宽在密度与文字缩放一和二消费统一H且保留混字号leading`() =
+    fun `分页弹窗在不同密度和缩放下均使用宿主行高`() =
         withLineHeightSession { checkLineHeightDialogs(it, scroll = false) }
 
     @Test
-    fun `连续滚动正式控制器进入同一Dialog并保留统一H与未支持行高行为`() =
+    fun `连续滚动弹窗不采用作者行高`() =
         withLineHeightSession { checkLineHeightDialogs(it, scroll = true) }
 
     @Test
@@ -162,33 +161,12 @@ private const val lineHeightInputSha = "501c51a6d9db8a9876a502cdb2410b407312396e
 private const val lineHeightFontSha = "76b935340fec14c95acd4ceada6e9cb21573984ca47f8410be979b6d7792da52"
 private const val lineHeightOracleSha = "52c2e26f64d01a1c81815504949871e053634d508ce3f22ba4099f2cc0efd7b4"
 private val lineHeightIds = listOf("h24", "h64", "uniformmixed", "mixedheight", "normal", "tight")
-private data class FootnoteHeightLine(val top: Float, val bottom: Float, val baseline: Float)
-private data class FootnoteHeightOracle(val height: Float, val lines: List<FootnoteHeightLine>)
 private data class FootnoteHeightParagraph(
     val layout: TextLayoutResult, val nodeSize: IntSize, val visibleHeight: Float,
 )
 private data class FootnoteHeightCapture(
     val id: String, val density: Density, val paragraphs: List<FootnoteHeightParagraph>,
 )
-
-// stage83/implementation-prep/oracle/r6；Flutter冻结9da4dc26870cc849df83b3e770aa829e7a96ba65。
-// 实际宽520、DefaultTextStyle height1.43；baseline取lineMetrics[]，不取RenderParagraph公开dryBaseline。
-// uniformmixed首行合并不同字号的ascent/descent后为71/142，不能把同H误当固定每行64/128。
-private fun lineHeightOracle(id: String, fontScale: Float): FootnoteHeightOracle = when (id to fontScale) {
-    "h24" to 1f -> regularLineHeightOracle(72f, 3, 24f, 20.650017f)
-    "h24" to 2f -> regularLineHeightOracle(288f, 6, 48f, 41.300034f)
-    "h64" to 1f -> regularLineHeightOracle(192f, 3, 64f, 40.650017f)
-    "h64" to 2f -> regularLineHeightOracle(768f, 6, 128f, 81.300034f)
-    "uniformmixed" to 1f -> FootnoteHeightOracle(135f, listOf(
-        FootnoteHeightLine(.079987f, 71f, 45.920013f), FootnoteHeightLine(71f, 135f, 111.650017f)))
-    "uniformmixed" to 2f -> FootnoteHeightOracle(526f, listOf(
-        FootnoteHeightLine(.159973f, 142f, 91.840027f), FootnoteHeightLine(142f, 270f, 223.300034f),
-        FootnoteHeightLine(270f, 398f, 351.300049f), FootnoteHeightLine(398f, 526f, 479.300049f)))
-    else -> error("只有统一H正控有本段Flutter行高准入：$id/$fontScale")
-}
-
-private fun regularLineHeightOracle(height: Float, count: Int, step: Float, firstBaseline: Float) =
-    FootnoteHeightOracle(height, List(count) { i -> FootnoteHeightLine(i * step, (i + 1) * step, firstBaseline + i * step) })
 
 private suspend fun checkLineHeightDialogs(fixture: FootnoteHeightFixture, scroll: Boolean) {
     if (scroll) fixture.setScroll()
@@ -210,18 +188,14 @@ private suspend fun checkLineHeightDialogs(fixture: FootnoteHeightFixture, scrol
                 var start = 0
                 capture.paragraphs.forEach {
                     val end = start + it.layout.layoutInput.text.length
-                    assertEquals(prepared.subSequence(start, end), it.layout.layoutInput.text, "只消费同次不可变字体投影")
+                    assertEquals(prepared.subSequence(start, end).dialogText(), it.layout.layoutInput.text, "只消费同次不可变字体投影")
                     assertSame(fixture.resolver, it.layout.layoutInput.fontFamilyResolver)
                     assertEquals(520f, it.layout.size.width / dpr, .01f, "必须实测正式Text内容宽")
                     assertEquals(it.layout.size.width, it.nodeSize.width)
                     assertEquals(it.layout.size.height, it.nodeSize.height, "使用未裁剪Text盒，长段可在弹窗内滚动")
                     start = end + 1
                 }
-                when (id) {
-                    "h24", "h64", "uniformmixed" -> assertUniformLineHeight(capture, source)
-                    "normal", "mixedheight", "tight" -> assertUnspecifiedLineHeight(capture, fixture.resolver)
-                    // H10/br拆三个Text仅硬验旧消费保留，不冒充冻结10/20高已等价。
-                }
+                assertUnspecifiedLineHeight(capture, fixture.resolver)
                 assertEquals(position, fixture.reader.currentPosition, "打开Dialog与改变宿主缩放不改变原文位置")
             }.exceptionOrNull()?.let { failures += "$id/d$dpr/f$fontScale：${it.message}" }
         }
@@ -229,30 +203,6 @@ private suspend fun checkLineHeightDialogs(fixture: FootnoteHeightFixture, scrol
     }
     writeLineHeightCaptures(captures, scroll)
     assertTrue(failures.isEmpty(), failures.joinToString("\n"))
-}
-
-private fun assertUniformLineHeight(capture: FootnoteHeightCapture, source: EpubFootnoteDisplayContent) {
-    val actual = capture.paragraphs.single().layout
-    val dpr = capture.density.density
-    val expected = lineHeightOracle(capture.id, capture.density.fontScale)
-    assertEquals(expected.lines.size, actual.lineCount, "真实Dialog软折行数量")
-    assertEquals(expected.height, actual.size.height / dpr, .01f, "真实Dialog文字盒逻辑高度")
-    expected.lines.forEachIndexed { index, line ->
-        // Compose1.9.3 SkiaParagraph:221–229 对公开行顶/底取floor；r6原始边界保持不变。
-        assertEquals(floor(line.top * dpr) / dpr, actual.getLineTop(index) / dpr, .01f, "第${index}行量化top")
-        assertEquals(floor(line.bottom * dpr) / dpr, actual.getLineBottom(index) / dpr, .01f, "第${index}行量化bottom")
-        // 同源:161–176 的公开选区路径使用原生MAX/TIGHT，不取整；与真实RenderParagraph boxesMax同类。
-        val selection = actual.lineHeightSelection(index)
-        assertEquals(line.top, selection.top / dpr, .01f, "第${index}行MAX选区top")
-        assertEquals(line.bottom, selection.bottom / dpr, .01f, "第${index}行MAX选区bottom")
-        assertEquals(line.baseline, actual.getLineBaseline(index) / dpr, .01f, "第${index}行baseline")
-    }
-    val paragraph = source.paragraphs.single()
-    val expectedSizes = if (capture.id == "uniformmixed") listOf(20f, 16f, 32f, 20f) else listOf(20f)
-    assertEquals(expectedSizes, paragraph.runs.map { it.style.fontSize })
-    assertEquals(if (capture.id == "h24") setOf(24f) else setOf(64f), paragraph.runs.map { it.style.lineHeight }.toSet())
-    assertEquals(if (capture.id == "uniformmixed") 80 else 139, actual.layoutInput.text.length)
-    assertEquals(paragraph.runs.map { it.style.fontSize.sp }, actual.layoutInput.text.spanStyles.map { it.item.fontSize })
 }
 
 private fun TextLayoutResult.lineHeightSelection(line: Int) =
