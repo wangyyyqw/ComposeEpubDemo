@@ -100,6 +100,26 @@ class OverlapPaintTest {
     }
 
     @Test
+    fun 椭圆说明框保留字号和宽度并让各行落在轮廓内() {
+        val text = "测试文字".repeat(8)
+        val body = "<div><p>$text</p><p>$text</p></div>"
+        val css = "div{width:80%;margin:auto;padding:6px;background:red;text-align:center}p{font-size:12px;line-height:16px}"
+        val plain = pages(body, css).single()
+        val page = pages(body, css + "div{border-radius:50%}").single()
+        val frame = page.backgrounds.single().rect
+        assertEquals(plain.backgrounds.single().rect.width, frame.width, .01f)
+        assertEquals(plain.sourceText, page.sourceText)
+        assertTrue(page.lines.size > plain.lines.size)
+        for (line in page.lines) {
+            assertEquals(plain.lines.first().textLayout.layoutInput.style.fontSize, line.textLayout.layoutInput.style.fontSize)
+            val r = line.rect
+            val x = maxOf(frame.center.x - r.left, r.right - frame.center.x) / (frame.width / 2f)
+            val y = maxOf(frame.center.y - r.top, r.bottom - frame.center.y) / (frame.height / 2f)
+            assertTrue(x * x + y * y <= 1.001f)
+        }
+    }
+
+    @Test
     fun 章首通栏纯色标题只补齐顶部背景且保留文字坐标() {
         val css = "h1,div{margin:-28px -28px 20px;padding:48px 0 16px;text-align:center;background:blue}"
         val page = pages("<h1>1</h1><p>正文</p>", css).single()

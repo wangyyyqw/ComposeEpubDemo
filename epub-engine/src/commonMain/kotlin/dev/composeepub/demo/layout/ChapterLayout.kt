@@ -531,6 +531,8 @@ private class ChapterFlow(
         val activeBox = if (table != null) {
             // 表格和弹性布局的测量结果已是内容宽，内边距由 BlockBox 统一计入。
             BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted, topMargin = collapsed)
+        } else if (node.isEllipsePanel()) {
+            fitEllipsePanel(node, box, parent) ?: box
         } else {
             box
         }
@@ -589,6 +591,36 @@ private class ChapterFlow(
             .also { if (it < 0) throw ChapterResumeRejected() }
         for (index in start until node.children.size) flow.visit(node.children[index], node, null)
         flow.flush()
+    }
+
+    /** 只处理单页内自动增高的椭圆文字框。先检查原排版，再按内接矩形宽度换行。 */
+    private suspend fun fitEllipsePanel(node: StyledElement, box: BlockBox, parent: FlowBox): BlockBox? {
+        val radius = box.borderWidth / 2f
+        if (radius <= 0f) return null
+        val center = box.borderLeft + radius
+        val original = measureFloatBlocks(node, box.content) ?: return null
+        val natural = original.flowExtent + box.insetTop + box.insetBottom
+        if (original.ellipseInsets(box, natural)?.first == box.insetTop) return null
+        val available = viewportHeight - parent.ancestorExtent
+        val style = node.style
+        val inscribed = radius * kotlin.math.sqrt(2f)
+        // 矮屏若放不下，尝试每行多排一个字，减少行数。
+        for (candidate in listOf(inscribed, inscribed + style.fontSize)) {
+            val width = minOf(box.content.width, candidate)
+            val content = box.content.copy(left = center - width / 2f, width = width)
+            val page = measureFloatBlocks(node, content) ?: continue
+            val (top, bottom) = page.ellipseInsets(box, available) ?: continue
+            val side = radius - width / 2f
+            val padding = style.padding.copy(
+                left = CssLength(side - style.border.left.effectiveWidth),
+                right = CssLength(side - style.border.right.effectiveWidth),
+                top = CssLength(top - style.border.top.effectiveWidth),
+                bottom = CssLength(bottom - style.border.bottom.effectiveWidth),
+            )
+            return BlockBox(node.copy(style = style.copy(padding = padding)), parent, null, false, width,
+                topMargin = box.margin.top.resolve(parent.width))
+        }
+        return null
     }
 
     private suspend fun measureFitWidth(node: StyledElement, parent: FlowBox): Float {
@@ -1358,6 +1390,42 @@ internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Uni
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
 }
 
+private fun StyledElement.isEllipsePanel(): Boolean {
+    val radius = style.borderRadiusClip ?: return false
+    if (tag != "div" || style.display != CssDisplay.Block || style.backgroundColor == null || style.height != null ||
+        style.maxHeight != null || style.aspectRatio != null || style.position != CssPosition.Static ||
+        style.writingMode != CssWritingMode.HorizontalTb || style.columnCount != null) return false
+    val half = CssLength(50f, CssLengthUnit.Percent)
+    return radius.insetRadiiX.all { it == half } && radius.insetRadiiY.all { it == half } &&
+        children.none { it is StyledElement && it.tag !in HEADINGS && it.tag != "p" && it.tag != "hr" } &&
+        children.count { it is StyledElement && it.tag == "p" } >= 2
+}
+
+/** 按每行最远角求椭圆所需高度。若超过页高，在可用高度内取所有行允许的顶部偏移交集。 */
+private fun ReaderPage.ellipseInsets(box: BlockBox, available: Float): Pair<Float, Float>? {
+    val radius = box.borderWidth / 2f
+    val center = box.borderLeft + radius
+    val halfHeight = (flowExtent + box.insetTop + box.insetBottom) / 2f
+    val mid = halfHeight - box.insetTop
+    var extra = 0f
+    var lower = box.border.top.effectiveWidth
+    var upper = available - flowExtent - box.border.bottom.effectiveWidth
+    for (line in lines) {
+        val rect = line.rect
+        val x = maxOf(center - rect.left, rect.right - center) / radius
+        if (x >= 1f) return null
+        val factor = kotlin.math.sqrt(1f - x * x)
+        val y = maxOf(mid - rect.top, rect.bottom - mid)
+        extra = maxOf(extra, y / factor - halfHeight)
+        lower = maxOf(lower, available * ((1f - factor) / 2f) - rect.top)
+        upper = minOf(upper, available * ((1f + factor) / 2f) - rect.bottom)
+    }
+    if (2f * (halfHeight + extra) <= available) return box.insetTop + extra to box.insetBottom + extra
+    if (lower > upper) return null
+    val top = (available / 2f - mid).coerceIn(lower, upper)
+    return top to available - flowExtent - top
+}
+
 private class BlockBox(
     node: StyledElement,
     parent: FlowBox,
@@ -1368,6 +1436,7 @@ private class BlockBox(
     topMargin: Float? = null,
 ) {
     private val style = node.style
+    val border get() = style.border
     private val containingWidth = parent.width
     private val containingHeight = parent.height
     private val replaced = image != null
