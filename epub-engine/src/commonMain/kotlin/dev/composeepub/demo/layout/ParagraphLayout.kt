@@ -504,7 +504,7 @@ internal class ParagraphLayout(
             // 刚好占满列宽时，原生首簇负字距会向左溢出半个字距。同步移动绘制、选区和命中。
             val shift = item.indent - item.line.rect.left
             if (shift > 0f && item.line.startsWithFloatEmoji()) item.shiftX(shift) else item
-        } else center(measured, css, box)
+        } else alignBlockLines(measured, css, box)
         checkCancellation()
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
         if (css.ellipsis && css.writingMode == CssWritingMode.HorizontalTb && restored.size == 1 &&
@@ -613,7 +613,7 @@ internal class ParagraphLayout(
         if (css.writingMode != CssWritingMode.HorizontalTb) {
             return shortened.copy(text = projectedText(text, css, shortened.styles)) to lines.single()
         }
-        val painted = positionLineGradients(center(lines, css, box), shortened, css, box.width)
+        val painted = positionLineGradients(alignBlockLines(lines, css, box), shortened, css, box.width)
         return shortened to HorizontalRubyLayout(measurer, metrics, checkCancellation)
             .apply(shortened, lines, painted, css.writingMode, null).single()
     }
@@ -637,8 +637,10 @@ internal class ParagraphLayout(
         return measured.copy(line = line.copy(rect = line.rect.copy(left = left)))
     }
 
-    private fun center(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
-        if (css.textAlign != CssTextAlign.Center || css.writingMode != CssWritingMode.HorizontalTb ||
+    private fun alignBlockLines(lines: List<MeasuredLine>, css: CssStyle, box: FlowBox): List<MeasuredLine> {
+        val right = css.direction == CssDirection.Ltr && (css.textAlign == CssTextAlign.Right || css.textAlign == CssTextAlign.End) &&
+            css.textIndentLength.resolve(box.width) != 0f
+        if ((!right && css.textAlign != CssTextAlign.Center) || css.writingMode != CssWritingMode.HorizontalTb ||
             css.display != CssDisplay.Block || css.float != CssFloat.None || css.initialLetterLines != null
         ) return lines
         // 表格和多栏以 Float.MAX_VALUE 试排，其图片放置路径不同，本次保留原行为。
@@ -647,6 +649,7 @@ internal class ParagraphLayout(
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         return lines.mapIndexed { index, measured ->
             checkCancellation()
+            if (right && index != 0) return@mapIndexed measured
             val line = measured.line
             val rect = line.textLayout.lineRect(
                 if (line.textLayout.lineCount == 1) 0 else index, line.layoutOrigin.x, checkCancellation,
@@ -655,8 +658,8 @@ internal class ParagraphLayout(
             val indent = if (index == 0 && wrapping) {
                 css.textIndentLength.resolve(width).coerceIn(-width, maxOf(0f, width - 1f))
             } else 0f
-            // 冻结居中目标是缩进后的可用区中点；只平移同一 TLR，不重测或修改原生对齐。
-            val dx = indent + (width - indent) / 2f - rect.center.x
+            // 从左侧缩进只改变可用区的起点，右对齐的终点仍是内容盒右边缘。
+            val dx = if (right) width - rect.right else indent + (width - indent) / 2f - rect.center.x
             // 行内图仍是原生局部坐标，PageComposer.placeLine 通过最终 origin.x 施加同一位移。
             measured.copy(line = line.copy(
                 rect = rect.translate(dx, 0f), layoutOrigin = line.layoutOrigin + Offset(dx, 0f),

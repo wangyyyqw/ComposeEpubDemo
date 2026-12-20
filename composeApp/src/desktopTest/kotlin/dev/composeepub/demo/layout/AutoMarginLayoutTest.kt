@@ -21,6 +21,21 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 空标题的百分比上边距为背景书名留位且不累加正文段距() {
+        val css = "h2{margin:70% auto auto}p{margin:1em 10%}"
+        val page = layout("<h2 title='内容简介'></h2><p>简介</p>", css, 300).first
+        assertEquals(210f, page.lines.single().rect.top, .1f)
+        assertEquals("简介", page.sourceText)
+    }
+
+    @Test
+    fun 右对齐段落的首行缩进只减少可用宽度() {
+        val css = "p{margin:0 10%;text-align:right;text-indent:2em}"
+        val page = layout("<p>—— Archer</p>", css, 300).first
+        assertEquals(270f, page.lines.single().rect.right, .1f)
+    }
+
+    @Test
     fun 单字列卷名和外框按各自字号计算宽度与边距() {
         val css = "body{font-size:97%}div{width:4em;margin:0 1em 0 auto;border:1px dashed black}" +
             "h1{width:1em;font-size:.9em;margin:1em .6em 0 auto;line-height:100%}" +

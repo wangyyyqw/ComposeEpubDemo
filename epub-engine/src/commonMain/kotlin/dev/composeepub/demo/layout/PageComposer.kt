@@ -229,6 +229,10 @@ internal class PageComposer(
         }
         // 未走整片分支的跨页盒保持逐行结果，不能倒回已完成页面。
         val trailing = blockTail(box, difference)
+        // 章节开头的空块可用百分比上边距给背景图留位。保留折叠结果，避免后续首行将其当作段距裁掉。
+        val margin = box.node.style.margin.top
+        if (pages.isEmpty() && !draft.hasContent && !box.hasContent &&
+            margin.unit == CssLengthUnit.Percent && margin.value > 0f) draft.keepOpeningMargin = true
         val chapterBanner = pages.isEmpty() && !draft.hasContent && !box.hasContent && trailing > 0f &&
             band.bleed.top && !band.bleed.bottom && (band.backgroundImage != null || band.gradient != null)
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
@@ -1712,7 +1716,7 @@ internal class PageComposer(
         val first = !draft.hasContent
         val trim = if (first) box.trimTop else 0f
         val extent = box.height - trim
-        var top = flowTop(trimMargin = first && box.trimMargin)
+        var top = flowTop(trimMargin = first && box.trimMargin && !draft.keepOpeningMargin)
         if (first && top > leading + cloneLeading) {
             val available = height + fitPolicy.tolerance - extent
             if (top > available - trailing) {
@@ -2115,6 +2119,7 @@ internal class PageComposer(
 }
 
 private class PageDraft(val firstOffset: Int) {
+    var keepOpeningMargin = false
     var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
     var paintOrder = 0
@@ -2170,6 +2175,7 @@ private class PageDraft(val firstOffset: Int) {
     }
 
     fun copy() = PageDraft(firstOffset).also { result ->
+        result.keepOpeningMargin = keepOpeningMargin
         result.positioned.addAll(positioned)
         result.sourceText.append(sourceText)
         result.paintOrder = paintOrder
