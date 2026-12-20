@@ -41,15 +41,37 @@ internal fun List<CssGradientStop>.stopDistances(extent: Float): FloatArray {
 internal fun List<CssGradientStop>.sameStops(other: List<CssGradientStop>): Boolean {
     if (this === other) return true
     if (this !is InterpolatedStops) return other !is InterpolatedStops && this == other
-    return other is InterpolatedStops && space == other.space && hints == other.hints && wide == other.wide && this == other
+    return other is InterpolatedStops && space == other.space && hints == other.hints &&
+        wide == other.wide && current == other.current && this == other
 }
 
-internal fun List<CssGradientStop>.gradientHash(): Int =
-    if (this is InterpolatedStops) ((hashCode() * 31 + space.hashCode()) * 31 + hints.hashCode()) * 31 + wide.hashCode() else hashCode()
+internal fun List<CssGradientStop>.gradientHash(): Int {
+    if (this !is InterpolatedStops) return hashCode()
+    val hash = ((hashCode() * 31 + space.hashCode()) * 31 + hints.hashCode()) * 31 + wide.hashCode()
+    return if (current == null) hash else hash * 31 + current.hashCode()
+}
+
+/** 显式继承保留关键字，不能把父元素的实际色值写回共享声明。 */
+internal data class CurrentColorStops(val indices: List<Int>, val autoSpace: Boolean)
+
+internal fun CssGradient.resolveCurrentColor(color: UInt?, modern: CssModernColor?): CssGradient {
+    val raw = stops as? InterpolatedStops ?: return this
+    val refs = raw.current ?: return this
+    val resolved = raw.toMutableList()
+    val argb = color ?: 0xFF000000u
+    for (i in refs.indices) resolved[i] = resolved[i].copy(color = argb)
+    val wide = modern?.wide?.let { ink ->
+        raw.wide.toMutableMap().also { colors -> for (i in refs.indices) colors[i] = ink }
+    } ?: raw.wide
+    val space = if (refs.autoSpace && modern != null) ColorSpaces.Oklab else raw.space
+    val result = if (space == ColorSpaces.Srgb && raw.hints.isEmpty() && wide.isEmpty()) resolved
+        else InterpolatedStops(resolved, space, raw.hints, wide)
+    return withStops(result)
+}
 
 /** 复制时沿用插值方式。数量变化后，旧提示和超域颜色的下标不再对应新色标。 */
 internal fun List<CssGradientStop>.withMixOf(source: List<CssGradientStop>): List<CssGradientStop> {
-    if (source !is InterpolatedStops || this is InterpolatedStops) return this
+    if (source !is InterpolatedStops || this is InterpolatedStops || source.current != null) return this
     if (size != source.size) return InterpolatedStops(this, source.space, emptyMap(), emptyMap())
     val retained = source.wide.filterKeys { this[it].color == source[it].color }
     return InterpolatedStops(this, source.space, source.hints, retained)
@@ -61,6 +83,7 @@ internal class InterpolatedStops(
     val space: ColorSpace,
     val hints: Map<Int, CssGradientStop>,
     val wide: Map<Int, Color>,
+    val current: CurrentColorStops? = null,
 ) : AbstractList<CssGradientStop>() {
     override val size: Int get() = source.size
     override fun get(index: Int): CssGradientStop = source[index]

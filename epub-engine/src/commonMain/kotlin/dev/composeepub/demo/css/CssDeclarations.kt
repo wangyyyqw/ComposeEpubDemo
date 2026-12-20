@@ -382,7 +382,8 @@ private fun parseLonghand(
     Transform -> cssTransforms(value)
     TransformOrigin -> cssTransformOrigin(value)
     Filter, BackdropFilter, WebkitBackdropFilter -> cssFilters(value)
-    Color, WebkitTextFillColor, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
+    Color -> cssColor(lower, preserveModern = true)
+    WebkitTextFillColor, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius ->
         parseCornerRadius(lower)
@@ -1036,7 +1037,7 @@ private fun parseGradient(value: String): CssGradient? {
     val repeating = match.groupValues[1].isNotEmpty()
     val kind = match.groupValues[2].lowercase()
     val parts = match.groupValues[3].cssSplit(",").map(String::cssTrim)
-    if (parts.size < 2 || parts.first().isEmpty()) return null
+    if (parts.firstOrNull().isNullOrEmpty()) return null
     val angular = kind == "conic"
     val parser = GradientStopParser(angular, parts.size)
     val prefix = if (parser.addColor(parts.first())) "" else parts.first().lowercase()
@@ -1070,30 +1071,38 @@ private fun gradientColorSpace(name: String?): ColorSpace? = when (name) {
     else -> null
 }
 
-/** 颜色与双位置在同一次解析中写入。仅有超域颜色或提示时才需要附加位置表。 */
-private class GradientStopParser(val angular: Boolean, count: Int) : (InkColor) -> Unit {
+/** 颜色与双位置在同一次解析中写入。仅为提示、超域色和 currentColor 记录附加位置。 */
+private class GradientStopParser(val angular: Boolean, count: Int) {
     private val stops = ArrayList<CssGradientStop>(count)
     private var hints: MutableMap<Int, CssGradientStop>? = null
     private var wide: MutableMap<Int, InkColor>? = null
     private var modern = false
-    private var extended: InkColor? = null
-
-    override fun invoke(color: InkColor) {
-        modern = true
-        if (color.red !in 0f..1f || color.green !in 0f..1f || color.blue !in 0f..1f) extended = color
-    }
+    private var current: MutableList<Int>? = null
 
     fun addColor(text: String): Boolean {
         val words = text.backgroundWords()
         if (words.size !in 1..3) return false
-        extended = null
-        val color = cssColor(words.first(), this) as? UInt ?: return false
+        val value = cssColor(words.first(), preserveModern = true)
+        val color = when (value) {
+            is UInt -> value
+            is CssModernColor -> value.argb
+            CssKeyword.CurrentColor -> 0xFF000000u
+            else -> return false
+        }
         val first = if (words.size == 1) CssGradientStop(color) else gradientStop(color, words[1], angular) ?: return false
         val second = if (words.size < 3) null else gradientStop(color, words[2], angular) ?: return false
-        extended?.let {
-            val colors = wide ?: mutableMapOf<Int, InkColor>().also { map -> wide = map }
-            colors[stops.size] = it
-            if (second != null) colors[stops.size + 1] = it
+        if (value == CssKeyword.CurrentColor) {
+            val indices = current ?: mutableListOf<Int>().also { current = it }
+            indices.add(stops.size)
+            if (second != null) indices.add(stops.size + 1)
+        }
+        if (value is CssModernColor) {
+            modern = true
+            value.wide?.let { ink ->
+                val colors = wide ?: mutableMapOf<Int, InkColor>().also { wide = it }
+                colors[stops.size] = ink
+                if (second != null) colors[stops.size + 1] = ink
+            }
         }
         stops.add(first)
         if (second != null) stops.add(second.after(first))
@@ -1115,10 +1124,11 @@ private class GradientStopParser(val angular: Boolean, count: Int) : (InkColor) 
             val positions = hints ?: mutableMapOf<Int, CssGradientStop>().also { hints = it }
             if (positions.put(stops.size, hint) != null) return null
         }
-        if (stops.size < 2) return null
+        if (stops.isEmpty()) return null
         val mode = space ?: if (modern) ColorSpaces.Oklab else ColorSpaces.Srgb
-        if (mode == ColorSpaces.Srgb && hints == null && wide == null) return stops
-        return InterpolatedStops(stops, mode, hints.orEmpty(), wide.orEmpty())
+        if (mode == ColorSpaces.Srgb && hints == null && wide == null && current == null) return stops
+        val references = current?.let { CurrentColorStops(it, space == null) }
+        return InterpolatedStops(stops, mode, hints.orEmpty(), wide.orEmpty(), references)
     }
 }
 

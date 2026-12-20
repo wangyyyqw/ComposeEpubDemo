@@ -178,6 +178,8 @@ internal data class ComputedCss(
     /** 背景长属性的计算列表可能比本元素图层多，供子元素显式继承时按自身层数循环。 */
     val backgroundLists: Map<CssProperty, List<*>> = emptyMap(),
     val pointerEvents: Boolean = true,
+    val modernColor: CssModernColor? = null,
+    val backgroundUsesCurrentColor: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -204,6 +206,13 @@ internal class CssStyleComputer(
     init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
 
     private val colorDeclaration = cascade.winner(Color)
+    private val inheritsColor = colorDeclaration.inherits(Color) || colorDeclaration?.value == CssKeyword.CurrentColor
+    private val modernColor = if (inheritsColor) parent.modernColor else colorDeclaration?.value as? CssModernColor
+    // 多看填色占用 color 的级联位置，其中的 currentColor 按 color 属性自身的规则取继承色。
+    private val fillGradient = (colorDeclaration?.value as? CssGradient)?.resolveCurrentColor(inherited.color, parent.modernColor)
+    private val backgroundInk = cascade.winner(BackgroundColor)?.value
+    private val backgroundUsesCurrentColor = backgroundInk == CssKeyword.CurrentColor ||
+        backgroundInk == CssKeyword.Inherit && parent.backgroundUsesCurrentColor
     private val decorationBreak = boxDecorationBreak(BoxDecorationBreak, inherited.boxDecorationBreak)
     private val webkitDecorationBreak = boxDecorationBreak(WebkitBoxDecorationBreak, inherited.webkitBoxDecorationBreak)
 
@@ -395,6 +404,8 @@ internal class CssStyleComputer(
             fontFeatureSettingsRaw = fontFeatureSettings?.raw,
             backgroundLists = backgroundLists.orEmpty(),
             pointerEvents = computed(PointerEvents, parent.pointerEvents, true),
+            modernColor = modernColor,
+            backgroundUsesCurrentColor = backgroundUsesCurrentColor,
         )
     }
 
@@ -614,19 +625,17 @@ internal class CssStyleComputer(
             else -> null
         }
 
-    private fun color(): UInt? {
-        val declaration = colorDeclaration
-        return if (declaration.inherits(Color) || declaration?.value == CssKeyword.CurrentColor) inherited.color
-        else when (val value = declaration?.value) {
-            is CssGradient -> value.stops.first().color
-            else -> value as? UInt
-        }
+    private fun color(): UInt? = when {
+        inheritsColor -> inherited.color
+        fillGradient != null -> fillGradient.stops.first().color
+        modernColor != null -> modernColor.argb
+        else -> colorDeclaration?.value as? UInt
     }
 
-    private fun backgroundColor(textColor: UInt?): UInt? = when (val value = cascade.winner(BackgroundColor)?.value) {
-        CssKeyword.Inherit -> inherited.backgroundColor
-        CssKeyword.CurrentColor -> textColor ?: 0xFF000000u
-        else -> value as? UInt
+    private fun backgroundColor(textColor: UInt?): UInt? = when {
+        backgroundUsesCurrentColor -> textColor ?: 0xFF000000u
+        backgroundInk == CssKeyword.Inherit -> inherited.backgroundColor
+        else -> backgroundInk as? UInt
     }
 
     private val CssBackgroundLayer.clipsGlyphs: Boolean
@@ -634,8 +643,7 @@ internal class CssStyleComputer(
 
     private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?, textColor: UInt?): CssTextFill? {
         val parent = inherited.backgroundPosition.area.textFill
-        val color = colorDeclaration
-        val gradient = color?.value as? CssGradient
+        val gradient = fillGradient
         val fill = cascade.winner(WebkitTextFillColor)
         if (gradient == null && fill == null && layer == null && parent?.duokan == null) {
             return parent?.inheritColor(textColor)
@@ -646,7 +654,7 @@ internal class CssStyleComputer(
         } else parent?.scope
         val duokan = when {
             gradient != null -> CssGlyphFill(gradient.stops.first().color, gradient, scope)
-            color.inherits(Color) || color?.value == CssKeyword.CurrentColor -> parent?.duokan
+            inheritsColor -> parent?.duokan
             else -> null
         }
         val clipped = if (layer == null) parent?.clipped else layer.glyphBackground(background, scope)
@@ -678,7 +686,7 @@ internal class CssStyleComputer(
             CssKeyword.Inherit -> 1 + inherited.backgroundPosition.area.following.size
             else -> 1
         }
-        val first = backgroundLayer(0)
+        val first = backgroundLayer(0, color)
         val clipped = first.takeIf { count == 1 && it.clipsGlyphs }
         val fill = textFill(display == CssDisplay.Inline, clipped, background, color)
         val radius = borderRadiusClip()
@@ -702,7 +710,7 @@ internal class CssStyleComputer(
         if (fill == null && aspect?.preferIntrinsic != true && thickness == null && underlineOffset == null &&
             shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip && fit == null && objectPosition == null) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1) }, radius, zIndex, clipOverflow, offsets,
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1, color) }, radius, zIndex, clipOverflow, offsets,
             hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
             underlineOffset = underlineOffset, textFill = fill, preferIntrinsicRatio = aspect?.preferIntrinsic == true,
             objectFit = fit, objectPosition = objectPosition)
@@ -740,22 +748,28 @@ internal class CssStyleComputer(
     }
 
     /** 每个长属性独立级联，按最终图像数量循环使用较短的声明。 */
-    private fun backgroundLayer(index: Int): CssBackgroundLayer {
+    private fun backgroundLayer(index: Int, color: UInt?): CssBackgroundLayer {
         fun value(property: CssProperty): Any? {
             val raw = cascade.winner(property)?.value
             val resolved = if (raw == CssKeyword.Inherit) {
                 parent.backgroundLists[property] ?: inheritedBackground(property)
             } else raw
-            if (resolved !is List<*>) return resolved
+            val values = when {
+                resolved is List<*> -> resolved
+                // 单层同样要对后代保留未解算的色标，普通单层继续直接返回。
+                resolved is CssBackgroundImage && (resolved.gradient?.stops as? InterpolatedStops)?.current != null ->
+                    listOf(resolved)
+                else -> return resolved
+            }
             if (index == 0) {
                 val lists = backgroundLists ?: mutableMapOf<CssProperty, List<*>>().also { backgroundLists = it }
-                lists[property] = resolved
+                lists[property] = values
             }
-            return resolved[index % resolved.size]
+            return values[index % values.size]
         }
         val image = value(BackgroundImage) as? CssBackgroundImage
         return CssBackgroundLayer(
-            image?.url, image?.gradient,
+            image?.url, image?.gradient?.resolveCurrentColor(color, modernColor),
             value(BackgroundRepeat) as? CssBackgroundRepeat ?: CssBackgroundRepeat.Repeat,
             value(BackgroundSize) as? CssBackgroundSize ?: CssBackgroundSize.Auto,
             CssBackgroundPosition(

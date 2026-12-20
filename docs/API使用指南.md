@@ -182,7 +182,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 线性光 sRGB 的 50% 对应约 188，普通 sRGB 的 50% 对应 128。`rec2020` 采用 Chrome 159 的分段曲线，50% 灰输出 139，与 [CSS Color 4 中的 2.4 次幂曲线](https://www.w3.org/TR/css-color-4/#predefined-rec2020)有差异。独立颜色的缺失通道 `none` 按零处理。转换到 sRGB 后裁剪超出范围的通道。暂不支持相对颜色语法。最终画布仍输出 sRGB，渐变色标之间不会相互借用缺失通道。
 
-`drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变色标暂不支持 `currentColor`。
+`drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。
 
 ### 渐变颜色与过渡提示
 
@@ -196,6 +196,10 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 | `linear-gradient(90deg, red, 25%, blue)` | 红蓝等量混合的位置移到宽度的四分之一 |
 
 `in` 可放在方向或形状参数之前或之后，支持上文列出的 `color()` 预定义空间以及 `lab`、`oklab`。透明度参与预乘插值。超出 sRGB 的现代色标尽量保留线性光分量，最后再转成八位 sRGB。暂不支持 `in hsl`、`in hwb`、`in lch`、`in oklch` 和指定色相路径。
+
+渐变中的 `currentColor` 取当前元素的文字色。例如父元素用红字和 `linear-gradient(currentColor, blue)`，子元素设置 `background-image: inherit; color: green`，子元素的渐变从绿到蓝。显式继承 `background-color: currentColor` 也按子元素取色。文字色来自 Display P3 等现代颜色时，默认插值空间仍为 Oklab。
+
+单个色标也有效。例如 `background: linear-gradient(currentColor) center / 50% 2px no-repeat` 在元素中央画一条半宽的细线。引擎按背景图的尺寸、定位、重复和裁剪规则绘制。
 
 两个相邻色标之间可以有一个独立的过渡提示。线性和径向渐变接受长度或百分比，圆锥渐变接受角度或百分比。提示采用与 Chrome 相同的九点近似，色彩空间转换和抖动仍可能带来像素差异。宿主调用 `paint.draw` 或 `paint.drawTextSlice` 即可沿用书内渐变，无需在每帧重算色带。
 
@@ -220,6 +224,8 @@ h2 {
     color: transparent;
 }
 ```
+
+如果渐变需要读取文字色，请保留 `color` 并用 `-webkit-text-fill-color: transparent` 露出字形背景。写成 `color: transparent` 会让 `currentColor` 也变透明。多看填色与 `color` 参与同一属性的级联，因此多看渐变内的 `currentColor` 取父元素传下来的文字色。
 
 也识别 `-webkit-background-clip: text` 和 `-webkit-text-fill-color`。单层渐变可叠在作者底色上，半透明文字再叠在渐变上。比如蓝色字形背景叠加 `color: rgba(255,0,0,.5)`，字形内部为紫色。子元素改为透明会露出原蓝色。剩余透明度由宿主纸色或下方图层决定。
 
@@ -595,7 +601,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化，布局指纹升至 v43。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化（v43）。当含 `currentColor` 或单个色标的渐变取代回退图片时，也可能改变绕排，布局指纹升至 v44。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 

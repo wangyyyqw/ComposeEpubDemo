@@ -353,6 +353,11 @@ internal fun DrawScope.drawReaderBackgroundGradient(background: ReaderBackground
 }
 
 internal fun CssGradient.prepareTile(rect: Rect): (DrawScope.() -> Unit)? {
+    // 单色标仍使用图像的尺寸、平铺和裁剪，瓦片内部无需着色器。
+    if (stops.size == 1) {
+        val color = Color(stops.first().color.toInt())
+        return { drawRect(color, rect.topLeft, rect.size) }
+    }
     val brush = gradientBrush(rect) ?: return null
     return { drawRect(brush, rect.topLeft, rect.size) }
 }

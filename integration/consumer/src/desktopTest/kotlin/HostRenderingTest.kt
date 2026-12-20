@@ -624,10 +624,24 @@ class HostRenderingTest {
         }
     }
 
-    private fun assertGradientLayers(gradient: String, center: Color? = null, checkBlue: (Float) -> Unit) {
-        val body = """<style>p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
+    @Test
+    fun 宿主按元素文字色绘制标准渐变字和多看填色() {
+        assertGradientLayers("linear-gradient(90deg,currentColor,blue)", Color(0xFF80007F), "red") {
+            assertEquals(.25f, it, .02f)
+        }
+        assertGradientLayers("conic-gradient(currentColor)", Color.Red, "red") { assertEquals(0f, it) }
+        assertGradientLayers("linear-gradient(90deg,currentColor,blue)", Color(0xFF9A51A0), "color(display-p3 1 0 0)") {
+            assertEquals(.4f, it, .02f)
+        }
+    }
+
+    private fun assertGradientLayers(
+        gradient: String, center: Color? = null, ink: String? = null, checkBlue: (Float) -> Unit,
+    ) {
+        val foreground = if (ink == null) "color" else "-webkit-text-fill-color"
+        val body = """<style>body{color:${ink ?: "black"}}p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
             <div style="background:$gradient"></div>
-            <p style="background:$gradient;background-clip:text;color:transparent">MMMMMMMM</p>
+            <p style="background:$gradient;background-clip:text;$foreground:transparent">MMMMMMMM</p>
             <p style="-duokan-text-fill:$gradient">MMMMMMMM</p>"""
         withFixture(firstBody = body) { file, cache ->
             runBlocking {
@@ -642,7 +656,6 @@ class HostRenderingTest {
                                 for (i in data.textSlices.indices) paint.drawTextSlice(this, i)
                             }
                         }
-                        val h = (40 * d).toInt()
                         checkBlue(page[(44 * d).toInt(), (32 * d).toInt()].blue)
                         if (center != null) {
                             val sample = page[(87 * d).toInt(), (20 * d).toInt()]
@@ -650,22 +663,29 @@ class HostRenderingTest {
                             assertEquals(center.green, sample.green, .012f)
                             assertEquals(center.blue, sample.blue, .012f)
                         }
-                        for (row in 1..2) {
-                            var checked = 0
-                            for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {
-                                val pixel = glyphs[x, row * h + y]
-                                assertEquals(page[x, row * h + y], pixel)
-                                val background = page[x, y]
-                                if (pixel.green != background.green) continue
-                                assertEquals(background.red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
-                                assertEquals(background.blue, pixel.blue, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
-                                checked++
-                            }
-                            assertTrue(checked > 100)
-                        }
+                        assertGradientPixels(page, glyphs, d)
                     }
                 }
             }
+        }
+    }
+
+    private fun assertGradientPixels(
+        page: androidx.compose.ui.graphics.PixelMap, glyphs: androidx.compose.ui.graphics.PixelMap, d: Float,
+    ) {
+        val h = (40 * d).toInt()
+        for (row in 1..2) {
+            var checked = 0
+            for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {
+                val pixel = glyphs[x, row * h + y]
+                assertEquals(page[x, row * h + y], pixel)
+                val background = page[x, y]
+                if (pixel.green != background.green) continue
+                assertEquals(background.red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                assertEquals(background.blue, pixel.blue, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                checked++
+            }
+            assertTrue(checked > 100)
         }
     }
 
@@ -709,9 +729,9 @@ class HostRenderingTest {
     fun 浮动文字的行内渐变保留正文绕排和原文位置() {
         for (side in listOf("left", "right")) {
             val body = """<style>body,div,p{margin:0;font:18px/20px monospace}div{float:$side;width:70px}
-                span{background:linear-gradient(90deg in oklab,red,blue)}</style>
+                span{color:red;background-image:url(cover.png);background-image:linear-gradient(90deg in oklab,currentColor,blue)}</style>
                 <div><span>ABC</span></div><p>Read text Read text Read text Read text Read text</p>"""
-            withFixture(firstBody = body) { file, cache ->
+            withFixture(cover = pngBytes(), firstBody = body) { file, cache ->
                 runBlocking {
                     desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
                         val page = book.layout(176, 160)

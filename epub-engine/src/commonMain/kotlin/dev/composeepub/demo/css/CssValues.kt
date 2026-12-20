@@ -1620,17 +1620,18 @@ internal data class CssBackgroundArea(
     val textFill: CssTextFill? = null,
 )
 
+internal fun CssGradient.withStops(stops: List<CssGradientStop>): CssGradient = when (this) {
+    is CssLinearGradient -> copy(stops = stops)
+    is CssRadialGradient -> copy(stops = stops)
+    is CssConicGradient -> copy(stops = stops)
+}
+
 /** 颜色保留给装饰及无画刷的排版路径。行内渐变按实际文字范围定位。 */
 internal data class CssGlyphFill(val color: UInt, val gradient: CssGradient?, val scope: CssGradientScope?) {
     inline fun mapColors(transform: (UInt) -> UInt): CssGlyphFill {
         if (gradient == null) return copy(color = transform(color))
         val stops = gradient.stops.map { it.copy(color = transform(it.color)) }
-        val mapped = when (gradient) {
-            is CssLinearGradient -> gradient.copy(stops = stops)
-            is CssRadialGradient -> gradient.copy(stops = stops)
-            is CssConicGradient -> gradient.copy(stops = stops)
-        }
-        return copy(color = stops.first().color, gradient = mapped)
+        return copy(color = stops.first().color, gradient = gradient.withStops(stops))
     }
 }
 

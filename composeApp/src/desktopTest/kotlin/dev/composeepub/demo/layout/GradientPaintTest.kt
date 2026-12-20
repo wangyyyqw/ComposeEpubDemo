@@ -276,6 +276,18 @@ class GradientPaintTest {
         near(Color(0xFF4B00B4), sample("conic-gradient(from 90deg at right center,red,90deg,blue)"))
     }
 
+    @Test
+    fun 当前色单色标按图像区域平铺并保留空隙中的背景色() {
+        for (type in listOf("linear", "radial", "conic", "repeating-conic")) {
+            val css = ".box{color:red;height:160px;background:blue $type-gradient(currentColor) center/80px 40px no-repeat}"
+            val row = paint(pages(css).single())
+            assertEquals(Color.Blue, Color(row.getRGB(79, 80)), type)
+            assertEquals(Color.Red, Color(row.getRGB(80, 80)), type)
+            assertEquals(Color.Red, Color(row.getRGB(159, 80)), type)
+            assertEquals(Color.Blue, Color(row.getRGB(160, 80)), type)
+        }
+    }
+
     private fun pages(css: String): List<ReaderPage> {
         val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("渐变块正文"))))
         return paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false)

@@ -199,9 +199,22 @@ class GradientCssTest {
         val kept = assertNotNull(multi.backgroundGradient as? CssLinearGradient)
         assertEquals(2, kept.stops.size)
         assertEquals(listOf(0xFFFF0000u, 0xFF0000FFu), multi.backgroundLayers.map { it.gradient?.stops?.first()?.color })
-        val invalid = styled(".box { background-image: linear-gradient(red, blue); background-image: linear-gradient(red) }")
+        val invalid = styled(".box { background-image: linear-gradient(red, blue); background-image: linear-gradient(red,) }")
             .find("div").style
-        assertNotNull(invalid.backgroundGradient)
+        assertEquals(2, assertNotNull(invalid.backgroundGradient).stops.size)
+    }
+
+    @Test
+    fun 单个色标可以带方向和位置但不能只含方向或空色标() {
+        for (value in listOf("linear-gradient(red)", "radial-gradient(circle,red 25%)",
+            "conic-gradient(in oklab,red 30deg)", "repeating-linear-gradient(to right,red)")) {
+            val style = styled(".box{background:$value}").find("div").style
+            assertEquals(0xffff0000u, assertNotNull(style.backgroundGradient, value).stops.single().color)
+        }
+        for (bad in listOf("", "to right", "red,", ",red", "25%", "90deg", "red,25%")) {
+            val style = styled(".box{background:lime;background:linear-gradient($bad)}").find("div").style
+            assertEquals(0xff00ff00u, style.backgroundColor, bad)
+        }
     }
 
     @Test
@@ -247,6 +260,43 @@ class GradientCssTest {
         assertNull(gradient("conic-gradient(red,20px,blue)"))
         assertNull(gradient("radial-gradient(red,10%,20%,blue)"))
         assertNull(gradient("linear-gradient(red,40%)"))
+    }
+
+    @Test
+    fun 当前颜色在级联后按元素解析且显式继承保留色标引用() {
+        val css = """
+            .box{background:linear-gradient(90deg,currentColor 20% 40%,blue),
+                radial-gradient(red,var(--ink)),conic-gradient(blue,CurrentColor);--ink:currentColor;color:red}
+            .item{background-image:inherit;color:lime!important;color:yellow}
+        """
+        val root = styled(css)
+        val parent = root.find("div").style.backgroundLayers
+        val child = root.find("span").style.backgroundLayers
+        assertEquals(3, child.size)
+        for ((layers, color) in listOf(parent to 0xFFFF0000u, child to 0xFF00FF00u)) {
+            val stops = assertNotNull(layers.first().gradient).stops
+            assertEquals(listOf(color, color, 0xFF0000FFu), stops.map { it.color })
+            assertEquals(listOf(.2f, .4f, null), stops.map { it.position })
+            for (layer in layers.drop(1)) assertEquals(color, assertNotNull(layer.gradient).stops.last().color)
+        }
+        val single = styled(".box{color:red;background:linear-gradient(currentColor,blue)}.item{color:lime;background:inherit}")
+        assertEquals(0xFF00FF00u, single.find("span").style.backgroundGradient?.stops?.first()?.color)
+        val inherited = styled(".box{color:red;background:currentColor}.item{color:blue;background-color:inherit}")
+        assertEquals(0xFF0000FFu, inherited.find("span").style.backgroundColor)
+    }
+
+    @Test
+    fun 当前颜色区分现代色彩空间与普通色且不覆盖有效回退() {
+        fun gradient(css: String) = assertNotNull(styled(".box{$css}").find("div").style.backgroundGradient)
+        val fill = "background:linear-gradient(currentColor,blue)"
+        val ordinary = gradient("color:red;$fill")
+        assertEquals(gradient("background:linear-gradient(red,blue)"), ordinary)
+        assertEquals(ordinary, gradient("color:red;$fill;background:linear-gradient(currentColor 20% bad,blue)"))
+        assertEquals(ordinary, gradient("color:red;$fill;background:linear-gradient(currentColorful,blue)"))
+        val p3 = gradient("color:color(display-p3 1 0 0);$fill")
+        assertEquals(gradient("background:linear-gradient(color(display-p3 1 0 0),blue)"), p3)
+        assertTrue(ordinary != p3)
+        assertEquals(ordinary, gradient("color:color(srgb 1 0 0);background:linear-gradient(in srgb,currentColor,blue)"))
     }
 
     private fun styled(css: String): StyledElement {

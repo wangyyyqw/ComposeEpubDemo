@@ -28,10 +28,12 @@ internal fun UInt.overColor(background: UInt): UInt {
 }
 
 /** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
-internal fun cssColor(value: String): Any? = cssColor(value, null)
+internal fun cssColor(value: String): Any? = cssColor(value, preserveModern = false)
 
-/** 现代颜色作为渐变色标时同时交付线性光分量，以免在插值前裁掉超出 sRGB 的颜色。 */
-internal fun cssColor(value: String, onModern: ((Color) -> Unit)?): Any? {
+/** 文字色也可能被渐变通过 currentColor 引用。保留插值方式以及超出 sRGB 的线性光分量。 */
+internal data class CssModernColor(val argb: UInt, val wide: Color?)
+
+internal fun cssColor(value: String, preserveModern: Boolean): Any? {
     val text = value.trim().lowercase()
     return when {
         text == "transparent" -> 0u
@@ -40,9 +42,9 @@ internal fun cssColor(value: String, onModern: ((Color) -> Unit)?): Any? {
         text.startsWith("rgb(") || text.startsWith("rgba(") -> functionalColor(text, "rgb")
         text.startsWith("hsl(") || text.startsWith("hsla(") -> functionalColor(text, "hsl")
         text.startsWith("hwb(") -> functionalColor(text, "hwb")
-        text.startsWith("color(") -> functionalColor(text, "color", onModern)
+        text.startsWith("color(") -> functionalColor(text, "color", preserveModern)
         text.startsWith("lab(") || text.startsWith("lch(") ||
-            text.startsWith("oklab(") || text.startsWith("oklch(") -> functionalColor(text, text.substringBefore('('), onModern)
+            text.startsWith("oklab(") || text.startsWith("oklch(") -> functionalColor(text, text.substringBefore('('), preserveModern)
         else -> NAMED_COLORS[text]
     }
 }
@@ -62,17 +64,17 @@ private fun hexColor(value: String): UInt? {
     return if (size == 3 || size == 6) 0xFF000000u or parsed else (parsed shr 8) or (parsed shl 24)
 }
 
-private fun functionalColor(value: String, function: String, onModern: ((Color) -> Unit)? = null): UInt? {
+private fun functionalColor(value: String, function: String, preserveModern: Boolean = false): Any? {
     if (!value.endsWith(')')) return null
     val body = value.substring(value.indexOf('(') + 1, value.lastIndex)
-    if (function != "color") return channelColor(body, function, null, onModern)
+    if (function != "color") return channelColor(body, function, null, preserveModern)
     val cursor = CssCursor(body)
     val profile = cursor.identifier() ?: return null
     if (!cursor.skipSpace()) return null
-    return channelColor(cursor.remainder, function, profile, onModern)
+    return channelColor(cursor.remainder, function, profile, preserveModern)
 }
 
-private fun channelColor(body: String, model: String, profile: String?, onModern: ((Color) -> Unit)?): UInt? {
+private fun channelColor(body: String, model: String, profile: String?, preserveModern: Boolean): Any? {
     val legacy = ',' in body
     if (legacy && model != "rgb" && model != "hsl") return null
     val components = colorChannels(body, legacy) ?: return null
@@ -80,10 +82,10 @@ private fun channelColor(body: String, model: String, profile: String?, onModern
     val (red, green, blue) = when (model) {
         "hsl", "hwb" -> hueChannels(components, legacy, model == "hwb")
         "rgb" -> rgbChannels(components, legacy, model)
-        "color" -> if (onModern == null && (profile == "srgb" || profile == "srgb-linear")) {
+        "color" -> if (!preserveModern && (profile == "srgb" || profile == "srgb-linear")) {
             rgbChannels(components, false, profile)
-        } else profileChannels(components, profile ?: return null)?.encode(alpha, onModern)
-        else -> labChannels(components, model)?.encode(alpha, onModern)
+        } else return profileChannels(components, profile ?: return null)?.encode(alpha, preserveModern)
+        else -> return labChannels(components, model)?.encode(alpha, preserveModern)
     } ?: return null
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
@@ -211,13 +213,14 @@ private fun encodeSrgb(linear: Double): UInt {
 }
 
 private class LinearRgb(val r: Double, val g: Double, val b: Double) {
-    fun encode(alpha: UInt, onModern: ((Color) -> Unit)?): Triple<UInt, UInt, UInt> {
-        if (onModern != null) {
-            val space = ColorSpaces.LinearExtendedSrgb
-            fun channel(value: Double) = value.toFloat().coerceIn(space.getMinValue(0), space.getMaxValue(0))
-            onModern(Color(channel(r), channel(g), channel(b), alpha.toFloat() / 255f, space))
-        }
-        return Triple(encodeSrgb(r), encodeSrgb(g), encodeSrgb(b))
+    fun encode(alpha: UInt, preserveModern: Boolean): Any {
+        val argb = (alpha shl 24) or (encodeSrgb(r) shl 16) or (encodeSrgb(g) shl 8) or encodeSrgb(b)
+        if (!preserveModern) return argb
+        if (r in 0.0..1.0 && g in 0.0..1.0 && b in 0.0..1.0) return CssModernColor(argb, null)
+        val space = ColorSpaces.LinearExtendedSrgb
+        fun channel(value: Double) = value.toFloat().coerceIn(space.getMinValue(0), space.getMaxValue(0))
+        val wide = Color(channel(r), channel(g), channel(b), alpha.toFloat() / 255f, space)
+        return CssModernColor(argb, wide)
     }
 }
 
