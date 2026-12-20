@@ -60,6 +60,7 @@ internal class PageBand(
     val relativeOffset: Offset = Offset.Zero,
 ) {
     var container: RetainedContainer? = null
+    var stretchBorders: List<CssStyle> = emptyList()
     /** 定位、合成效果和需要整体绘制的元素独立分组。 */
     var effectGroupId: Int? = null
     /** 最近效果组 id；非效果元素继承祖先组。 */
@@ -2021,6 +2022,15 @@ internal class PageComposer(
             }
         } + draft.tableBackgrounds.map { it.shifted(relative.of(it.paintGroupId)) }
         val borders = draft.bands.mapNotNull { (band, range) ->
+            for (style in band.stretchBorders) {
+                val clone = band.container?.clone == true
+                fun inset(rect: Rect) = band.stretchBorderRect(style, rect, range.starts || clone, range.ends || clone)
+                draft.tableBorders += ReaderBorder(
+                    style.border, inset(band.rect(range)), range.starts, range.ends, clone,
+                    paintGroupId = band.ownerGroupId, paintOrder = range.order,
+                    scrollRect = scrollRects[band]?.let(::inset), roundedBox = style.readerBackgroundBox(),
+                )
+            }
             val sides = band.border
             val hasSides = sides != null && sides.horizontal + sides.vertical > 0f
             if (!hasSides && band.borderImage == null) return@mapNotNull null

@@ -604,6 +604,10 @@ private class ChapterFlow(
     private suspend fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
         val style = node.style
         val owner = if (style.position == CssPosition.Fixed) null else prepared.positioningOwner()
+        if (owner != null && node.isStretchBorder()) {
+            owner.band.stretchBorders += style
+            return true
+        }
         val viewport = if (style.position == CssPosition.Fixed) paper else
             Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
         val bounds = owner?.band?.paddingBounds(0f, owner.insetTop + owner.insetBottom + owner.resolveHeight(0f))

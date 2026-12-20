@@ -12,7 +12,13 @@ import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.positionOffsets
+import dev.composeepub.demo.css.zIndex
 
 internal val CssStyle.outOfFlowPosition get() = position == CssPosition.Absolute || position == CssPosition.Fixed
 
@@ -100,4 +106,33 @@ internal fun PageBand.paddingBounds(top: Float, bottom: Float): Rect {
     val r = left + width - (border?.right?.effectiveWidth ?: 0f)
     val b = bottom - (border?.bottom?.effectiveWidth ?: 0f)
     return Rect(l, t, maxOf(l, r), maxOf(t, b))
+}
+
+/** 四边定位的空装饰框要等祖先分片闭合才能确定高度。含内容或独立合成效果的元素仍走子页。 */
+internal fun StyledElement.isStretchBorder(): Boolean {
+    if (source != StyledElementSource.Before && source != StyledElementSource.After) return false
+    if ((children.singleOrNull() as? StyledText)?.text != "") return false
+    val offsets = style.positionOffsets ?: return false
+    return with(style) {
+        position == CssPosition.Absolute && visibility == CssVisibility.Visible &&
+            offsets.left != null && offsets.right != null && offsets.top != null && offsets.bottom != null &&
+            width == null && height == null && minWidth == null && minHeight == null &&
+            maxWidth == null && maxHeight == null && border.horizontal + border.vertical > 0f &&
+            borderImage == null && backgroundColor == null && backgroundLayers.isEmpty() &&
+            backgroundPosition.area.decoration?.visible != true && opacity == 1f && zIndex == 0 &&
+            transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
+            clipPath == null && mixBlendMode == CssMixBlendMode.Normal
+    }
+}
+
+internal fun PageBand.stretchBorderRect(style: CssStyle, rect: Rect, starts: Boolean, ends: Boolean): Rect {
+    val bounds = paddingBounds(rect.top, rect.bottom)
+    val offsets = requireNotNull(style.positionOffsets)
+    val margin = style.margin
+    return Rect(
+        bounds.left + offsets.left!!.resolve(bounds.width) + margin.left.resolve(bounds.width),
+        if (starts) bounds.top + offsets.top!!.resolve(bounds.height) + margin.top.resolve(bounds.width) else rect.top,
+        bounds.right - offsets.right!!.resolve(bounds.width) - margin.right.resolve(bounds.width),
+        if (ends) bounds.bottom - offsets.bottom!!.resolve(bounds.height) - margin.bottom.resolve(bounds.width) else rect.bottom,
+    )
 }

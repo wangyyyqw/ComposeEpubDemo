@@ -20,6 +20,35 @@ class PositionedPaginationTest {
     private val picture = ImageBitmap(40, 20)
 
     @Test
+    fun 空伪元素内框跟随定位祖先分片且不改变正文分页() {
+        val css = """
+            .box{position:relative;border:2px solid blue;padding:5px}
+            .box::before{content:'';position:absolute;left:2px;right:2px;top:2px;bottom:2px;
+                border:2px solid red;border-radius:8px}
+        """
+        fun pages(count: Int, rules: String) = render("<div class='box'>" + "<p>文</p>".repeat(count) + "</div>", rules)
+        val single = pages(1, css).single().borders.last()
+        assertEquals(Rect(4f, 4f, 236f, 20f), single.rect)
+        assertNotNull(single.roundedBox?.radius)
+        assertEquals(14f, pages(1, css + ".box::before{height:6px}").single().borders.last().rect.bottom)
+        for (mode in listOf("clone", "slice")) {
+            val rules = ".box{box-decoration-break:$mode}" + css
+            val split = pages(14, rules)
+            assertEquals(2, split.size)
+            assertEquals(pages(14, rules.substringBefore(".box::before")).map { it.sourceText }, split.map { it.sourceText })
+            for (page in split) {
+                assertEquals(2, page.borders.size)
+                val (outer, inner) = page.borders
+                assertEquals(outer.clone, inner.clone)
+                assertEquals(outer.starts, inner.starts)
+                assertEquals(outer.ends, inner.ends)
+                assertEquals(outer.rect.top + if (outer.starts || outer.clone) 4f else 0f, inner.rect.top)
+                assertEquals(outer.rect.bottom - if (outer.ends || outer.clone) 4f else 0f, inner.rect.bottom)
+            }
+        }
+    }
+
+    @Test
     fun 最近定位祖先按内边距盒定位且不撑高正文() {
         val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
         val css = """
