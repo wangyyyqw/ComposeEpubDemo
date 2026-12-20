@@ -248,7 +248,7 @@ internal class ChapterStyleOptions(
 
 internal fun ChapterDocumentIndex.prepareStyles(
     options: ChapterStyleOptions, loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
-    popupContext: CssElementContext? = null,
+    popupContext: CssElementContext? = null, definitionPath: List<Int>? = null,
 ): StyledChapter {
     checkCancellation()
     val viewport = options.viewport
@@ -271,7 +271,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation, viewport)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation, viewport, definitionPath)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
@@ -338,6 +338,7 @@ private class ChapterStyler(
     private val popupContext: CssElementContext?,
     private val checkCancellation: () -> Unit,
     private val viewport: CssViewport? = null,
+    private val definitionPath: List<Int>? = null,
 ) {
     private val chapterPath = index.chapter.path
     private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
@@ -622,6 +623,18 @@ private class ChapterStyler(
         }
         checkCancellation()
         var previous: CssElementContext? = null
+        // 弹窗只计算定义路径和定义子树，保留真实兄弟上下文供相邻选择器和序号选择器使用。
+        val target = definitionPath?.getOrNull(path.size)
+        if (target != null) {
+            for (index in 0 until target) {
+                checkCancellation()
+                val sibling = raw[index] as? EpubElement ?: continue
+                previous = CssElementContext(sibling, context, previous, siblingCount)
+            }
+            val child = raw[target] as EpubElement
+            val selected = CssElementContext(child, context, previous, siblingCount)
+            return listOf(style(selected, path + target, parent, rootFont, countersActive))
+        }
         return raw.mapIndexed { index, child ->
             checkCancellation()
             val childPath = path + index

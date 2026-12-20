@@ -153,7 +153,7 @@ internal fun readEpubChapter(
     return if (kinds.isEmpty()) chapter else chapter.copy(noteReferenceKinds = kinds)
 }
 
-private fun readEpubChapterContent(
+internal fun readEpubChapterContent(
     zip: FileSystem, item: EpubSpineItem, text: String, resourcePaths: EpubResourcePaths, checkCancellation: () -> Unit,
 ): EpubChapter {
     val sourceMarkup = text.normalizeMarkupNewlines()

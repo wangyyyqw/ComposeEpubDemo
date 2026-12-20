@@ -12,6 +12,24 @@ import kotlin.test.assertTrue
 
 class EpubLinkCancellationTest {
     @Test
+    fun `跨章注释的解析工作量不随回链正文增长`() {
+        fun checks(extra: String): Int {
+            var count = 0
+            withBook(
+                "<a id='ref' href='notes.xhtml#note_1'>[1]</a>$extra",
+                "<p class='kindle-cn-note'><a id='note_1' href='main.xhtml#ref'>[1]</a>原版注</p>",
+            ) { book ->
+                val chapter = book.loadChapter(0)
+                val link = chapter.links.single()
+                val result = book.resolveLinkWithCancellation(chapter, link) { count++ }
+                assertEquals("原版注", result.footnote?.text)
+            }
+            return count
+        }
+        assertEquals(checks(""), checks("<p>正文</p>".repeat(256)))
+    }
+
+    @Test
     fun `已命中链接的取消入口与公开入口载荷等值且完成后不保留回调`() = withBook(
         "<p><a role='doc-noteref' href='notes.xhtml#n'>注</a></p>" +
             "<span data-wr-footernote='&lt;p&gt;直接注文&lt;/p&gt;'>直</span>" +

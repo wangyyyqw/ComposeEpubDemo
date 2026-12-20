@@ -11,7 +11,6 @@ import dev.composeepub.demo.css.prepareStyles
 import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.FootnoteStyleContext
-import dev.composeepub.demo.css.prepareStyledChapter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -453,11 +452,20 @@ class ReaderSession internal constructor(
                     throw CancellationException("脚注所属页面已改变")
                 }
             }
+            // 仅在 DOM 和样式遍历中分批读取页面状态，字体加载与交付仍逐次校验原页。
+            var checks = 0
+            val checkTraversal = {
+                if (++checks == 256) {
+                    checks = 0
+                    checkRequest()
+                } else context.ensureActive()
+            }
             context.ensureActive()
             if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
             else {
-                val link = book.resolveLinkWithCancellation(ready.chapter, nearest, checkRequest)
-                val prepared = prepareFootnoteDisplay(link, checkRequest)
+                val link = book.resolveLinkWithCancellation(ready.chapter, nearest, checkTraversal)
+                val prepared = prepareFootnoteDisplay(link, checkTraversal)
+                checkRequest()
                 if (prepared.resolved.footnote == null) null else consume(prepared, checkRequest)
             }
         }
@@ -528,14 +536,14 @@ class ReaderSession internal constructor(
             return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = fallback?.text,
                 displayContent = fallback?.content)), styled)
         }
-        val styled = prepareFootnoteStyledChapter(chapter, styles, loadResource, checkCancellation)
+        val styled = prepareFootnoteStyledChapter(chapter, note.definitionPath, styles, loadResource, checkCancellation)
         val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation)
         return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display?.text,
             displayContent = display?.content)), styled)
     }
 
     private fun prepareFootnoteStyledChapter(
-        chapter: EpubChapter, styles: FootnoteStyleContext?,
+        chapter: EpubChapter, definitionPath: List<Int>?, styles: FootnoteStyleContext?,
         loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
     ): StyledChapter {
         val readerStyle = styles?.readerStyle
@@ -547,8 +555,10 @@ class ReaderSession internal constructor(
         val viewport = styles.viewport
         return contentCache.prepared(chapter, styles.author, viewport.size.width, viewport.size.height, viewport.dark,
             baseFontSize, baseLineHeight, readerStyle)?.styled
-            ?: prepareStyledChapter(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, null,
-                checkCancellation, viewport, styles.author)
+            ?: ChapterDocumentIndex(chapter, checkCancellation).prepareStyles(
+                ChapterStyleOptions(readerStyle, viewport, styles.author), loadResource, checkCancellation,
+                definitionPath = definitionPath,
+            )
     }
 
     fun footnoteImageLease(): ReaderImageOwnership.Lease? =

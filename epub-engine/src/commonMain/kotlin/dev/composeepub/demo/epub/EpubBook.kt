@@ -84,7 +84,8 @@ class EpubBook private constructor(
         return@withLock try {
             val text = bytes.decodeEpubText()
             checkCancellation()
-            readEpubChapter(zip, item, text, resourcePaths, checkCancellation) to reference.fragment
+            // 定位目标只需原始 DOM 和样式，避免沿注释回链再次读取各章。正常打开章节时再分类出站链接。
+            readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation) to reference.fragment
         } catch (_: IOException) {
             null
         }

@@ -50,7 +50,7 @@ class ReaderFootnoteSessionTest {
                 <p><a href="chapter1.xhtml#target">[2]</a></p></body></html>
             """.trimIndent().encodeToByteArray(),
             "OPS/chapter1.xhtml" to """
-                <html><head><style>p.kindle-cn-note{display:none}</style></head><body>
+                <html><head><style>p.kindle-cn-note{display:none} #target + p:nth-child(2){font-size:13px}</style></head><body>
                 <p id="target">普通正文</p>
                 <p class="kindle-cn-note"><a id="note_1" href="chapter0.xhtml#noteBack_1">[1]</a>版权说明</p>
                 <p class="kindle-cn-note"><a id="note_2">[2]</a>另一条注释</p></body></html>
@@ -65,6 +65,7 @@ class ReaderFootnoteSessionTest {
             val hit = hitFor(reader, page, links.first())
             val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
             assertEquals("版权说明", assertNotNull(note).displayText)
+            assertEquals(13f, note.displayContent?.paragraphs?.single()?.runs?.single()?.style?.fontSize)
             assertEquals(page, reader.currentPage)
         }
     }
