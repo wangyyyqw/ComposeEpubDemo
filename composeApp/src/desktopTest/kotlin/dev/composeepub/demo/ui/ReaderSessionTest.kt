@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -369,6 +370,26 @@ class ReaderSessionTest {
             assertTrue(reader.turnPage(true))
             assertEquals(1, reader.currentChapterIndex)
         }
+    }
+
+    @Test
+    fun 无人等待时稳定页不查询优先级且有竞争时高优先级先运行() = runBlocking {
+        val scheduler = PaginationScheduler()
+        val current = Any()
+        val next = Any()
+        scheduler.acquire(current) { 1 }
+        scheduler.checkpoint(current) { error("没有其他排版任务") }
+        val order = mutableListOf<String>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            scheduler.acquire(next) { 3 }
+            order.add("目标章")
+            scheduler.release(next)
+        }
+        scheduler.checkpoint(current) { 1 }
+        order.add("原章节")
+        scheduler.release(current)
+        job.join()
+        assertEquals(listOf("目标章", "原章节"), order)
     }
 
     @Test

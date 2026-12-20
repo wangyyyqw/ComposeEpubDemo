@@ -316,6 +316,42 @@ class HostRenderingTest {
     }
 
     @Test
+    fun 从章首回翻长章只预览真实末页且回弹后可以再次提交() {
+        val body = (1..40).joinToString("") { "<p style='break-after:page'>正文第${it}页</p>" }
+        withFixture(firstBody = body) { file, cache ->
+            runBlocking {
+                val saved = mutableListOf<String>()
+                val request = EpubReadingRequest(file, "epubcfi(/6/4[b]!/4/2/1:0)")
+                desktopEpubEngine(cache).read(request, { saved.add(it) }) { book ->
+                    book.layout(220, 180)
+                    val before = saved.toList()
+                    var last: String? = null
+                    assertFalse(book.turnPageWithPreview(false) { target ->
+                        assertEquals(1, book.chapterIndex)
+                        assertEquals(0, target.chapterIndex)
+                        assertTrue("正文第40页" in target.sourceText)
+                        assertTrue(target.boundsForRange(target.visibleRange(book)).isNotEmpty())
+                        last = assertNotNull(target.firstCfi)
+                        false
+                    })
+                    assertEquals(before, saved)
+                    assertEquals(1, book.chapterIndex)
+                    assertTrue(book.turnPageWithPreview(false) { target ->
+                        assertEquals(last, target.firstCfi)
+                        assertEquals(before, saved)
+                        true
+                    })
+                    assertEquals(39, book.pageIndex)
+                    assertEquals(last, book.currentCfi)
+                    assertEquals(before.size + 1, saved.size)
+                    assertTrue(book.turnPage(true))
+                    assertEquals(1, book.chapterIndex)
+                }
+            }
+        }
+    }
+
+    @Test
     fun 同章预览取消重排和异常均不提交旧页() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {

@@ -139,6 +139,19 @@ internal class ReaderChapterCache(
         (state as? ChapterPages.Ready)?.let { index to it.estimate }
     }.toMap()
 
+    /** 先按各章独占全部字体和位图估算上界。只有可能超限时才按引用去重并计算淘汰顺序。 */
+    fun mayExceedBudget(): Boolean {
+        var remaining = chapterLimit - contentCache.estimatedBytes - paragraphCache.retainedBytes
+        for (state in states.values) {
+            if (state !is ChapterPages.Ready) continue
+            // 章节字节已含位图，字体单列。同一资源跨章重复计费只会使上界偏大。
+            if (remaining < state.estimate.bytes) return true
+            remaining -= state.estimate.bytes
+            remaining -= state.estimate.fontBytes.values.sum()
+        }
+        return remaining < 0L
+    }
+
     /** 返回本轮需淘汰的章节索引；当前章、显式目标和导航目标由 [fixed] 保护。 */
     fun rejectedChapters(fixed: Set<Int>, current: Int, preferred: Int): Set<Int> {
         val estimates = readyEstimates()

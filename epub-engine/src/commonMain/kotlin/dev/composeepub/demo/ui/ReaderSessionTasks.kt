@@ -78,9 +78,6 @@ internal class ReaderSessionTasks {
         }
     }
 
-    fun isUrgentTarget(index: Int, navigationChapter: Int?, explicitChapter: Int?): Boolean =
-        index == navigationChapter || index == explicitChapter
-
     suspend fun closeFontLease(worker: Mutex, lease: BookFonts.ChapterLease?) {
         if (lease == null) return
         withContext(NonCancellable + Dispatchers.IO) { worker.withLock { lease.close() } }

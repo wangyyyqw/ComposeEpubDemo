@@ -28,7 +28,7 @@ internal class PaginationScheduler {
     suspend fun checkpoint(owner: Any, priority: () -> Int) {
         var waiter: Waiter? = null
         monitor.withLock {
-            if (active !== owner) return@withLock
+            if (active !== owner || waiters.isEmpty()) return@withLock
             val level = priority()
             if (waiters.none { it.priority() >= level }) return@withLock
             waiter = Waiter(owner, priority, nextOrder++).also(waiters::add)

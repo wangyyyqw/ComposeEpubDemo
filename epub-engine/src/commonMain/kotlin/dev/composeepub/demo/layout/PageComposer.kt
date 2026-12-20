@@ -1638,7 +1638,12 @@ internal class PageComposer(
         val limit = rollbackFloors.minOrNull()?.coerceAtMost(pages.size) ?: pages.size
         if (limit > publishedCount || complete) {
             checkCancellation()
-            observer(pages.subList(publishedCount, limit).toList(), complete)
+            val added = when (limit - publishedCount) {
+                0 -> emptyList()
+                1 -> listOf(pages[publishedCount])
+                else -> pages.subList(publishedCount, limit).toList()
+            }
+            observer(added, complete)
             publishedCount = limit
         }
     }

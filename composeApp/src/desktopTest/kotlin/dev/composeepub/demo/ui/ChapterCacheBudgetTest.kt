@@ -14,6 +14,9 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.css.styleChapter
+import dev.composeepub.demo.layout.ParagraphLayoutCache
+import dev.composeepub.demo.navigation.ChapterTocIndex
+import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.layout.ReaderImage
@@ -61,6 +64,35 @@ class ChapterCacheBudgetTest {
         assertFalse(usage.overBudget)
         assertEquals(setOf(0, 1), budget.retained(chapters, setOf(0), 0))
     }
+
+    @Test
+    fun 交付时预算上界包含辅助缓存且共享字体按实际占用准入() =
+        withEpubBook(progressBookEntries(listOf("<p>甲</p>", "<p>乙</p>"))) { book ->
+            val content = ReaderContentCache()
+            val cache = ReaderChapterCache(ChapterCacheBudget(100), content, ParagraphLayoutCache(), null)
+            val font = FontSourceKey("OPS/book.otf", FontWeight.Normal, FontStyle.Normal, false)
+            fun publish(index: Int, bytes: Long) {
+                val chapter = book.loadChapter(index)
+                val estimate = ChapterPayloadEstimate(bytes, mapOf(font to 20L))
+                cache.putChapter(index, ChapterPages.Ready(
+                    emptyList(), chapter, ChapterPageIndex(chapter, emptyList()),
+                    ChapterTextCoordinates(chapter, styleChapter(chapter)), ChapterTocIndex(chapter, book.toc, index),
+                    estimate, complete = true, layoutFingerprint = null,
+                ))
+            }
+            publish(0, 40)
+            publish(1, 20)
+            assertFalse(cache.mayExceedBudget())
+            publish(1, 21)
+            assertTrue(cache.mayExceedBudget())
+            assertEquals(81L, cache.cacheUsage.estimatedBytes)
+            assertTrue(cache.rejectedChapters(setOf(0), 0, 1).isEmpty())
+            publish(1, 41)
+            assertEquals(setOf(1), cache.rejectedChapters(setOf(0), 0, 1))
+            publish(1, 20)
+            content.putChapter(book.loadChapter(0))
+            assertTrue(cache.mayExceedBudget())
+        }
 
     @Test
     fun `纯图页位图按真实引用去重独立同尺寸位图仍分别计费`() {

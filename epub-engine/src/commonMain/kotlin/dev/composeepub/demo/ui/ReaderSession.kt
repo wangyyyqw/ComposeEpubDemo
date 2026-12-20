@@ -1512,8 +1512,10 @@ class ReaderSession internal constructor(
     private fun acceptPages(index: Int, result: ChapterPages) {
         val firstBatch = chapters[index] == ChapterPages.Loading
         val notifyPosition = publish(index, result)
-        applyBudget()
-        chapterCache.trimAuxiliaryCaches()
+        if (chapterCache.mayExceedBudget()) {
+            applyBudget()
+            chapterCache.trimAuxiliaryCaches()
+        }
         if (navigation?.chapterIndex == index) finishNavigation(index, result)
         if (scrollRestorePending && index == chapterIndex && navigation == null) {
             anchorCfi?.let { setScrollRestoreForCfi(index, it) }
@@ -1798,7 +1800,9 @@ class ReaderSession internal constructor(
             })
     }
 
-    private fun isUrgentTarget(index: Int) = tasks.isUrgentTarget(index, navigation?.chapterIndex, explicitChapter)
+    // 分页跨章只需立即交付首页或完整末页。中间页仍按普通批次发送，排版优先级不变。
+    private fun needsImmediatePages(index: Int): Boolean = index == navigation?.chapterIndex ||
+        index == explicitChapter && readingLayoutMode == ReadingLayoutMode.ContinuousScroll
 
     private suspend fun producePages(
         hints: PaginationHints?, request: Pagination, preparation: ChapterPreparation,
@@ -1833,7 +1837,6 @@ class ReaderSession internal constructor(
                 request.readerStyle?.defaultFontFamilies.orEmpty().joinToString(",")
             var pending = mutableListOf<ReaderPage>()
             var lastDelivery = TimeSource.Monotonic.markNow()
-            var firstSent = false
             var sent = 0
             var published = false
             paginateChapterCooperatively(
@@ -1857,17 +1860,16 @@ class ReaderSession internal constructor(
                 onStablePages = { added, complete ->
                     published = !complete
                     pending.addAll(added)
+                    if (complete) return@paginateChapterCooperatively
                     val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
-                    val urgent = isUrgentTarget(index)
                     // 首屏和定位目标立即送出；慢章不必等满八页，快章仍合并通知。
-                    if (!complete && (!firstSent || urgent || atTarget || pending.size >= 8 ||
-                            lastDelivery.elapsedNow().inWholeMilliseconds >= 48)) {
+                    if (sent == 0 || atTarget || pending.size >= 8 || needsImmediatePages(index) ||
+                        lastDelivery.elapsedNow().inWholeMilliseconds >= 48) {
                         // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
                         val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
                         if (updates.trySend(batch).isSuccess) {
                             sent += pending.size
                             pending = mutableListOf()
-                            firstSent = true
                             lastDelivery = TimeSource.Monotonic.markNow()
                         }
                     }

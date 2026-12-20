@@ -96,7 +96,8 @@ internal class ChapterPayloadMeter(chapter: EpubChapter, coordinateBytes: Long =
         page.textSlices.forEach { addLayout(it.layout) }
         bytes += page.rubies.size * 64L
         page.rubies.forEach { addLayout(it.layout) }
-        for (line in page.lines + page.tableLines) addLine(line)
+        page.lines.forEach(::addLine)
+        page.tableLines.forEach(::addLine)
         for (image in page.images) {
             bytes += 144L + (image.domPath?.size ?: 0) * 4L + image.cfi.orEmpty().length * 2L
             image.bitmap?.let(::addBitmap)
