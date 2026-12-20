@@ -99,6 +99,7 @@ internal class CssReaderScope(
         if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
+            .withFloatingHeadingWidth()
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
             if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
@@ -112,6 +113,13 @@ internal class CssReaderScope(
         val applyHeight = if (heading) !componentLineHeight else !structured
         return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
+    }
+
+    // 窄列标题放大后仍需容纳一个完整字形，否则最小内容宽度检查会让浮动退回普通块流。
+    private fun CssStyle.withFloatingHeadingWidth(): CssStyle {
+        if (!heading || float == CssFloat.None || fontSize == css.fontSize) return this
+        val measure = cascade.winner(CssProperty.Width)?.value as? CssMeasure
+        return if (measure?.unit == CssUnit.Em) copy(width = measure.length(fontSize, rootFontSize)) else this
     }
 
     private fun titleTableStyle(): CssReaderTextStyle {

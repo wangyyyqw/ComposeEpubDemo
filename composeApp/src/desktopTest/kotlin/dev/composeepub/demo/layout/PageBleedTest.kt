@@ -12,6 +12,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.prepareStyledChapter
@@ -218,6 +219,18 @@ class PageBleedTest {
     }
 
     @Test
+    fun 放大阅读字号后单字宽卷名仍按百分比边距右浮动() {
+        val css = "h1{float:right;width:1em;margin-right:32%;font-size:1.2em;line-height:1.2em}"
+        val page = pages("<h1>第一卷<br/><br/>潮</h1>", css, reader = CssReaderStyle(fontSize = 20f)).single()
+        val glyphs = page.lines.filter { it.rect.width > 0f }
+        assertEquals(4, glyphs.size)
+        glyphs.forEach {
+            assertEquals(216f * .68f, it.rect.right, .1f)
+            assertEquals(24f, it.rect.width, .1f)
+        }
+    }
+
+    @Test
     fun 满页竖排卷标题居中且上下内边距不生成空白尾页() {
         val css = """
             html,body{height:100%}
@@ -337,13 +350,16 @@ class PageBleedTest {
         pixels(page) { assertEquals(Color.Green, it(238, 398)) }
     }
 
-    private fun pages(body: String, styles: String, bounds: Rect = paper): List<ReaderPage> {
+    private fun pages(
+        body: String, styles: String, bounds: Rect = paper,
+        reader: CssReaderStyle? = null,
+    ): List<ReaderPage> {
         val css = "html,body,div,h1,p,section,img{margin:0;padding:0} $styles"
         lateinit var result: List<ReaderPage>
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)
             index = ChapterCfiIndex(chapter)
-            val styled = prepareStyledChapter(chapter, 16f, null, null, book::readResource, null, {},
+            val styled = prepareStyledChapter(chapter, 16f, null, reader, book::readResource, null, {},
                 CssViewport(IntSize(216, 344)))
             result = paginateChapterWithImageMetadata(chapter, styled.root, 216, 344, measurer,
                 checkCancellation = {}, paperBounds = bounds, layoutContract = ChapterLayoutContract.FrozenPublication) { tile }
