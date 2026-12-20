@@ -54,11 +54,15 @@
 
 ## 兼容风险
 
-### 桌面端文字缓存
+### 桌面端与移动端文字缓存
 
 Compose Desktop 1.9.3 的 [文字实现源码](https://repo.maven.apache.org/maven2/org/jetbrains/compose/ui/ui-text-desktop/1.9.3/ui-text-desktop-1.9.3-sources.jar)中，`ParagraphBuilder.skiko.kt` 第 259、558 行的样式缓存被所有段落共用。`Cache.jvm.kt` 第 27 行通过未同步的 `WeakHashMap.getOrPut` 访问它。改色绘制可能重新构造段落，与后台分页同时读写缓存。
 
-[桌面引擎](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/layout/DesktopNaturalFontExtents.kt)对引擎内的文字测量和绘制使用同一把可重入锁，单次调用结束即释放。不同书籍也会竞争这把锁。锁的范围不包括整页绘制、图片回调或翻页预览。Android 和 iOS 直接执行原调用。宿主自己的 Compose 文字调用与其他库不会自动使用这把锁。桌面应用应按[宿主画布指南](API使用指南.md#书内颜色与宿主画布)验证实际界面与后台分页同时运行的情况。
+iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.org/maven2/org/jetbrains/compose/ui/ui-text/1.9.3/ui-text-1.9.3-sources.jar)。`Cache.native.kt` 第 24–36 行先遍历清理共享的 `HashMap`，再查找或写入样式。后台分页和前台改色绘制并发操作时，模拟器上出现过 `WeakKeysCache.clean` 抛出 `ConcurrentModificationException`，也出现过章节读取失败。
+
+[桌面引擎](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/layout/DesktopNaturalFontExtents.kt)和 [iOS 引擎](../epub-engine/src/iosMain/kotlin/dev/composeepub/demo/layout/IosNaturalFontExtents.kt)各使用一把可重入锁，协调引擎内的文字测量和绘制，单次调用结束即释放。不同书籍也会竞争这把锁。锁的范围不包括整页绘制、图片回调或翻页预览。Android 直接执行原调用。宿主自己的 Compose 文字调用与其他库不会自动使用这把锁。请按[宿主画布指南](API使用指南.md#书内颜色与宿主画布)验证实际界面与后台分页同时运行的情况。
+
+[iOS 并发回归](../epub-engine/src/iosTest/kotlin/dev/composeepub/demo/layout/TextStyleCacheTest.kt)在两条线程各执行 120 次文字操作，修复前检测到同时进入，修复后通过。iOS 27 模拟器上的独立宿主边翻页边改色绘制，`f184836` 启动 5 次均未完成，其中 1 次捕获上述缓存异常，其余为当前章或目标章加载失败。加入同步和下述对齐缓存优化后，单独启动 10 次，每次按 1、1.5、2、3、1 倍依次排版，每轮 8 页共 400 页，全部翻至下一章。完整宿主另跑一次，验证跨章回弹、点击定位、画布绘制和恢复。未覆盖真机及宿主其他 Compose 组件高频并发绘字。
 
 ### 公开签名超出了推荐入口
 
@@ -459,7 +463,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 桌面后台分页与前台绘制
 
-复用上节混排样书，分别启动独立 JVM，连续翻页、准备配色并绘制到宿主位图。单进程限制 12 秒。`81ea965` 的解包产物在 12 次中有 2 次超时，线程均停在 `WeakKeysCache.get`，其中一次前台绘制和后台测量同时停在该处。已按[桌面端文字缓存](#桌面端文字缓存)处理，加入[独立宿主连续翻页回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)。
+复用上节混排样书，分别启动独立 JVM，连续翻页、准备配色并绘制到宿主位图。单进程限制 12 秒。`81ea965` 的解包产物在 12 次中有 2 次超时，线程均停在 `WeakKeysCache.get`，其中一次前台绘制和后台测量同时停在该处。已按[桌面端与移动端文字缓存](#桌面端与移动端文字缓存)处理，加入[独立宿主连续翻页回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)。
 
 - 修复后在同时编译、跑测试和运行模拟器的条件下，30 次中完成 28 次。其余 2 次超过 12 秒，采样分别位于 Skia 行指标读取和脚注文本检查，未见原缓存调用栈。不同负载下的超时次数不能直接比较。
 - 停止其他构建和模拟器后，保持原时限，解包产物 30 次全部完成。用时中位数 1.23 秒，范围 1.19 至 1.33 秒，包含 JVM 启动。所有完成的对照与原 36 页的行数据、CFI 及像素摘要一致。未验证多窗口吞吐和宿主绕过引擎直接绘字的安全性。
