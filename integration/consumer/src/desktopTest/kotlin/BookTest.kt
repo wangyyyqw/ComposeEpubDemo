@@ -19,6 +19,7 @@ internal fun <T> withFixture(
     secondBody: String = "<p id='end'>书末的港湾</p>",
     navigation: String? = null,
     resources: Map<String, ByteArray> = emptyMap(),
+    firstProperties: String = "",
     block: (Path, Path) -> T,
 ): T {
     val dir = Files.createTempDirectory("epub-consumer").toFile()
@@ -55,7 +56,7 @@ internal fun <T> withFixture(
                 <dc:creator>林海</dc:creator><dc:language>zh-CN</dc:language></metadata>
                 <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
                 <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>$coverItem$navItem</manifest>
-                <spine><itemref idref="a"/><itemref idref="b"/></spine></package>""")
+                <spine><itemref idref="a" properties="$firstProperties"/><itemref idref="b"/></spine></package>""")
             val text = firstBody ?: (1..42).joinToString("") { "<p id='p$it'>第 $it 段，山海之间，灯塔照亮归程。</p>" }
             add("a.xhtml", "<html><body>$text</body></html>")
             add("b.xhtml", "<html><body>$secondBody</body></html>")

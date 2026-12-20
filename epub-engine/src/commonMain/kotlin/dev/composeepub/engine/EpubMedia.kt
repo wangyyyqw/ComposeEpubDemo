@@ -4,6 +4,7 @@ import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubText
+import dev.composeepub.demo.epub.hasEpubUriScheme
 import dev.composeepub.demo.epub.resolveEpubPath
 
 /** 仅提供书内资源键，播放、缩放及控制栏由宿主决定。 */
@@ -28,7 +29,7 @@ class EpubMediaSource internal constructor(val resourcePath: String, val mediaTy
 
 private val whitespace = Regex("\\s+")
 
-internal fun EpubChapter.mediaAt(sourcePath: List<Int>): EpubMedia? {
+internal fun EpubChapter.mediaAt(sourcePath: List<Int>, page: EpubPage): EpubMedia? {
     var node = root
     var container: EpubElement? = null
     for (index in sourcePath) {
@@ -39,11 +40,26 @@ internal fun EpubChapter.mediaAt(sourcePath: List<Int>): EpubMedia? {
         node = node.children.getOrNull(index) as? EpubElement ?: return null
     }
     return when (node.tag) {
-        "img" -> container?.let { imageDetails(it, node) }
+        "img", "image", "object" -> {
+            val fullPage = interactiveImagePath(page, sourcePath)
+            if (node.tag == "img" && container != null) {
+                val path = fullPage ?: resource(node.attributes["src"]) ?: return null
+                imageDetails(container, node, path)
+            } else fullPage?.let { EpubMedia.Image(it, null, null) }
+        }
         "video" -> playback(node)
         "audio" -> if (node.attributes["class"].hasCssToken("duokan-audio")) playback(node) else null
         else -> null
     }
+}
+
+/** 按实际绘制的归档键取图，保留横竖屏切换时选择的 ~slim 变体。 */
+private fun EpubChapter.interactiveImagePath(page: EpubPage, sourcePath: List<Int>): String? {
+    val image = page.images.singleOrNull() ?: return null
+    if (image.fullPagePaint == null || image.domPath != sourcePath) return null
+    if (!spineProperties.interactiveFullScreen && !spineProperties.spreadLeft && !spineProperties.spreadRight) return null
+    val key = image.resourcePath ?: return null
+    return key.takeIf { !hasEpubUriScheme(it) && resourcePaths?.containsExact(it) == true }
 }
 
 private fun EpubChapter.resource(href: String?): String? {
@@ -64,8 +80,7 @@ private fun EpubChapter.playback(node: EpubElement): EpubMedia.Playback {
     return EpubMedia.Playback(this, node, sources)
 }
 
-private fun EpubChapter.imageDetails(container: EpubElement, image: EpubElement): EpubMedia.Image? {
-    val path = resource(image.attributes["src"]) ?: return null
+private fun imageDetails(container: EpubElement, image: EpubElement, path: String): EpubMedia.Image {
     var last: EpubElement? = null
     var title: EpubElement? = null
     var subtitle: EpubElement? = null

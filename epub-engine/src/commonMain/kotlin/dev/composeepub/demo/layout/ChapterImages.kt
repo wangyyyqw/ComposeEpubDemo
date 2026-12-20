@@ -41,13 +41,10 @@ internal class ChapterImages(
         return ResolvedImage(path, bitmap, Size(width.toFloat(), height.toFloat()))
     }
 
-    fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage =
-        resolve(node, containingBox, resourcePath = null)
-
-    fun resolve(node: StyledElement, containingBox: FlowBox, resourcePath: String?): ResolvedImage {
+    fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
-        val path = resourcePath?.trim() ?: href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
+        val path = href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
         val bitmap = path?.let(::load)
         // HTML 尺寸已作为表现提示参与级联，不能在作者指定 auto 后重新读取属性。
         val style = node.style
@@ -138,7 +135,7 @@ internal class ChapterImages(
         return ReaderBorderImage(spec, background(spec.url))
     }
 
-    private fun load(path: String): ImageBitmap? {
+    fun load(path: String): ImageBitmap? {
         if (path !in resources) resources[path] = imageFor(path)
         return resources[path]
     }

@@ -177,22 +177,13 @@ internal suspend fun paginateChapterCooperatively(
             checkCancellation()
             imageMetadataFor(key)?.takeIf { it.matchesArchiveKey(key) }?.intrinsicSize
         }
-        val resolved = images.resolve(
-            fullPageDecision.image,
-            FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimTextEdges),
-            // 未取得原始元数据时沿用既有来源；替换只作用于图片资源，不改 DOM 叶及 CFI。
-            resourcePath = selected?.takeIf { originalFacts?.entryExists == true || it != variant?.originalPath },
-        )
+        // 整页几何由视口决定，复用来源键和位图缓存，跳过普通正文的尺寸计算。
+        val resourcePath = selected?.takeIf { originalFacts?.entryExists == true || it != variant?.originalPath }
+            ?.trim() ?: originalReference?.key
+        val bitmap = resourcePath?.let(images::load)?.takeIf { it.width > 0 && it.height > 0 }
         checkCancellation()
-        val bitmap = resolved.bitmap?.takeIf { it.width > 0 && it.height > 0 }
-        val resourcePath = resolved.path
-        val fixedArchiveImage = sequenceOf("src", "xlink:href", "href", "data")
-            .mapNotNull(fullPageDecision.image.attributes::get)
-            .firstOrNull()
-            ?.let { resolveEpubImageForDisplay(chapter.path, it, chapter.resourcePaths) is EpubImageReference.Archive }
-            ?: false
         val fixedImageMissing = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout &&
-            (!fixedArchiveImage || resourcePath == null || when (originalFacts?.entryExists) {
+            (originalReference !is EpubImageReference.Archive || resourcePath == null || when (originalFacts?.entryExists) {
                 true -> false
                 false -> true
                 null -> bitmap == null

@@ -378,6 +378,20 @@ class FullPageImageDecisionTest {
         assertEquals(true, decision?.contain)
         assertEquals(FullPageImageAlignment.Center, decision?.horizontalAlignment)
     }
+
+    @Test
+    fun `交互全屏仅接管可见单图并保留图集`() {
+        val chapter = chapter(EpubLayoutType.Reflow, listOf("duokan-page-fullscreen-interactive"))
+        val cover = image(style = CssStyle(width = CssLength(30f)))
+        val hidden = element("div", listOf(StyledText("备用"), image()), display = CssDisplay.None)
+        val gallery = element("div", listOf(cover), attributes = mapOf("class" to "duokan-image-gallery"))
+        val page = decision(chapter, root(hidden, cover))
+
+        assertSame(cover, page?.image)
+        assertEquals(false, page?.contain)
+        assertNull(decision(chapter, root(hidden)))
+        assertNull(decision(chapter, root(gallery)))
+    }
 }
 
 private fun chapter(

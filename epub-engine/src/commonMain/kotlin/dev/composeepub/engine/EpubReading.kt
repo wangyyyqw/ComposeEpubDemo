@@ -150,7 +150,7 @@ class EpubPageView internal constructor(
     fun mediaAt(point: Offset): EpubMedia? {
         val target = hit(point)?.point ?: return null
         if (target.offset != null) return null
-        return session.loadedChapter(page.spineIndex)?.mediaAt(target.sourcePath)
+        return session.loadedChapter(page.spineIndex)?.mediaAt(target.sourcePath, page)
     }
 
     fun hitTest(point: Offset): EpubSourceHit? = hit(point)?.let(::EpubSourceHit)

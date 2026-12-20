@@ -64,19 +64,13 @@ internal fun decideFullPageImage(
         else -> FullPageImageDecisionMode.AutomaticReflow
     }
 
-    // 首扫对应冻结解析树；CSS display/visibility 过滤仅在可见性复扫时应用。
-    val structural = analyzeFullPageImageTree(styledRoot, rendered = false, viewportWidth = viewportWidth)
-    val visible = if (structural.isFullBleed || fixedLayout) {
+    // 固定页和交互图只看可见内容。旧版显式标记和自动单图仍先按文档结构筛选。
+    val visibleOnly = fixedLayout || properties.interactiveFullScreen
+    val initial = analyzeFullPageImageTree(styledRoot, rendered = visibleOnly, viewportWidth = viewportWidth)
+    if (mode == FullPageImageDecisionMode.AutomaticReflow && !initial.isFullBleed) return null
+    val analysis = if (!visibleOnly && initial.isFullBleed) {
         analyzeFullPageImageTree(styledRoot, rendered = true, viewportWidth = viewportWidth)
-    } else {
-        structural
-    }
-    // FixedPageLayout 消费 fixedFullBleed；其他模式消费 fullBleed，后者只在结构门槛通过时替换为二扫。
-    val analysis = if (mode == FullPageImageDecisionMode.FixedLayout || structural.isFullBleed) {
-        visible
-    } else {
-        structural
-    }
+    } else initial
 
     val image = analysis.image?.takeIf {
         analysis.hasSingleImage && !analysis.imageSource.isNullOrEmpty()
@@ -85,10 +79,10 @@ internal fun decideFullPageImage(
     if (mode == FullPageImageDecisionMode.AutomaticReflow && image.isZhangyueNote()) return null
     when (mode) {
         FullPageImageDecisionMode.FixedLayout -> if (analysis.hasText) return null
-        FullPageImageDecisionMode.ExplicitOpfFlag -> Unit
-        FullPageImageDecisionMode.AutomaticReflow -> if (!structural.isFullBleed || !analysis.isFullBleed) {
-            return null
+        FullPageImageDecisionMode.ExplicitOpfFlag -> {
+            if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
         }
+        FullPageImageDecisionMode.AutomaticReflow -> if (!analysis.isFullBleed) return null
     }
 
     // fitwindow 优先于 fullscreen；普通自动单图始终完整 contain 居中。

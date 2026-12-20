@@ -129,4 +129,127 @@ class MediaTest {
             }
         }
     }
+
+    @Test
+    fun 全屏交互图在重排后返回实际变体并保留原文位置() {
+        val slim = ByteArrayOutputStream().use {
+            ImageIO.write(BufferedImage(24, 36, BufferedImage.TYPE_INT_RGB), "png", it)
+            it.toByteArray()
+        }
+        withFixture(
+            cover = png, resources = mapOf("cover~slim.png" to slim),
+            firstProperties = "page-spread-left duokan-page-fullscreen-interactive",
+            firstBody = """<img width="32" src="cover.png"/>""",
+        ) { file, cache ->
+            runBlocking {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val point = Offset(120f, 120f)
+                    val page = book.layout(360, 240)
+                    assertTrue(page.data.images.single().fullPage)
+                    val cfi = assertNotNull(page.cfiAt(point))
+                    val original = assertIs<EpubMedia.Image>(page.mediaAt(point))
+                    assertEquals("cover.png", original.resourcePath)
+                    assertContentEquals(png, book.readResource(original.resourcePath, 4096))
+                    val portrait = book.layout(240, 360)
+                    assertNull(page.mediaAt(point))
+                    assertEquals(cfi, portrait.cfiAt(point))
+                    val media = assertIs<EpubMedia.Image>(portrait.mediaAt(point))
+                    assertEquals("cover~slim.png", media.resourcePath)
+                    assertEquals(portrait.data.images.single().resourcePath, media.resourcePath)
+                    assertContentEquals(slim, book.readResource(media.resourcePath, 4096))
+                    book.scrolling.enabled = true
+                    val slice = book.scrolling.slices.first { it.chapterIndex == 0 }
+                    assertEquals(cfi, slice.cfiAt(point))
+                    assertEquals(media.resourcePath, assertIs<EpubMedia.Image>(slice.mediaAt(point)).resourcePath)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 全屏交互与左右跨页使用整图资源且保留裁切方向() {
+        for ((flag, left) in listOf("interactive" to -60f, "spread-left" to 0f, "spread-right" to -120f)) {
+            withFixture(
+                cover = png, firstProperties = "duokan-page-fullscreen-$flag",
+                firstBody = """<img src="cover.png"/>""",
+            ) { file, cache ->
+                runBlocking {
+                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                        val page = book.layout(240, 240)
+                        val image = page.data.images.single()
+                        assertEquals(left, assertNotNull(image.bitmapDestination()).left, flag)
+                        val hit = assertIs<EpubMedia.Image>(page.mediaAt(Offset(8f, 8f)), flag)
+                        assertContentEquals(png, book.readResource(hit.resourcePath, 4096))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 全屏交互与适窗并存时留白不接收点击() = withFixture(
+        cover = png, firstProperties = "duokan-page-fullscreen-interactive duokan-page-fitwindow",
+        firstBody = """<object data="cover.png" type="image/png"/>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(240, 240)
+                assertNull(page.mediaAt(Offset(8f, 8f)))
+                val hit = assertIs<EpubMedia.Image>(page.mediaAt(Offset(120f, 120f)))
+                assertEquals("cover.png", hit.resourcePath)
+            }
+        }
+    }
+
+    @Test
+    fun 全屏交互不吞正文也不为普通图和无效来源添加点击() {
+        val flag = "duokan-page-fullscreen-interactive"
+        val image = """<img src="cover.png"/>"""
+        for ((properties, body) in listOf(
+            "duokan-page-fullscreen" to image, "page-spread-left" to image, "$flag-extra" to image,
+            flag to "<p>正文</p>$image", flag to image + image,
+            flag to """<img src="data:image/png;base64,YQ=="/>""",
+            flag to """<img style="pointer-events:none" src="cover.png"/>""",
+            flag to """<img src="missing.png"/>""", flag to """<img src="https://example.org/cover.png"/>""",
+        )) {
+            withFixture(cover = png, firstProperties = properties, firstBody = body) { file, cache ->
+                runBlocking {
+                    val options = EpubImageOptions(sources = EpubImageSources(remote = EpubRemoteMode.Disabled))
+                    desktopEpubEngine(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
+                        val page = book.layout(240, 240)
+                        if ("正文" in body) assertTrue("正文" in page.sourceText)
+                        assertTrue(page.data.images.isNotEmpty())
+                        for (item in page.data.images) assertNull(page.mediaAt(item.contentRect.center), body)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 全屏交互的矢量图片按精确键读取且翻页预览不会提交位置() = withFixture(
+        firstProperties = "duokan-page-fullscreen-interactive",
+        resources = mapOf("图#片.png" to png),
+        firstBody = """<svg xmlns="http://www.w3.org/2000/svg"><image href="图%23片.png"/></svg>""",
+        secondBody = """<img src="图%23片.png"/>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val page = book.layout(240, 240)
+                val point = Offset(120f, 120f)
+                val cfi = assertNotNull(page.cfiAt(point))
+                val media = assertIs<EpubMedia.Image>(page.mediaAt(point))
+                assertEquals("图#片.png", media.resourcePath)
+                assertContentEquals(png, book.readResource(media.resourcePath, 4096))
+                assertFalse(book.turnPageWithPreview(true) { target ->
+                    assertEquals(media.resourcePath, target.images.single().resourcePath)
+                    false
+                })
+                assertEquals(cfi, page.cfiAt(point))
+                assertTrue(book.turnPage(true))
+                assertNull(page.mediaAt(point))
+                assertNull(assertNotNull(book.currentPage).mediaAt(point))
+            }
+        }
+    }
 }

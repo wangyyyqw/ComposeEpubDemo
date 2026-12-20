@@ -54,7 +54,10 @@ data class EpubSpineProperties(val tokens: List<String> = emptyList()) {
     private fun has(token: String): Boolean = token in tokens
 
     val fullScreen: Boolean
-        get() = has("duokan-page-fullscreen") || spreadLeft || spreadRight
+        get() = has("duokan-page-fullscreen") || interactiveFullScreen || spreadLeft || spreadRight
+
+    internal val interactiveFullScreen: Boolean
+        get() = has("duokan-page-fullscreen-interactive")
 
     val fitWindow: Boolean
         get() = has("duokan-page-fitwindow")

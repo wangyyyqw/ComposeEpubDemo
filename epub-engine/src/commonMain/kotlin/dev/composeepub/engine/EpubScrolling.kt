@@ -66,7 +66,7 @@ class EpubScrollSlice internal constructor(
     fun mediaAt(point: Offset): EpubMedia? {
         val target = hit(point)?.point ?: return null
         if (target.offset != null) return null
-        return session.loadedChapter(chapterIndex)?.mediaAt(target.sourcePath)
+        return session.loadedChapter(chapterIndex)?.mediaAt(target.sourcePath, content)
     }
 
     fun hitTest(point: Offset): EpubSourceHit? = hit(point)?.let(::EpubSourceHit)
