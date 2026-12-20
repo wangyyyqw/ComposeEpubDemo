@@ -45,12 +45,16 @@ data class CssBorders(
 }
 
 /** 自动外边距需要最终边框盒宽度。仅知道百分比基准时尚无确定值，预测宽度时贡献为零。 */
-private object AutoMargin : CssCalcExpression {
+private enum class DeferredLength : CssCalcExpression {
+    AutoMargin, FitContent;
+
     override val hasPercent = false
     override fun evaluate(font: Float, root: Float, percent: Float): Float? = null
 }
 
-internal val autoMargin = CssLength(0f, CssLengthUnit.Px, CssCalculation(AutoMargin, 0f, 0f))
+internal val autoMargin = CssLength(0f, CssLengthUnit.Px, CssCalculation(DeferredLength.AutoMargin, 0f, 0f))
+// 与自动外边距一样，内容宽度须等段落测量后才能确定。
+internal val fitContentWidth = CssLength(0f, CssLengthUnit.Px, CssCalculation(DeferredLength.FitContent, 0f, 0f))
 
 internal fun CssStyle.resolveBlockMargins(containingWidth: Float, borderWidth: Float, replaced: Boolean): CssInsets {
     val leftAuto = margin.left == autoMargin

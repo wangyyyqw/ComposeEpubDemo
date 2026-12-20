@@ -20,6 +20,21 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 内容宽度的节号按文字和内边距居中且受最大宽度约束() {
+        val css = "h2{display:block;width:fit-content;margin:2em auto 0;padding:2px 8px;" +
+            "text-indent:0;font-size:1.3em;background:#8B4513;color:white}"
+        val page = layout("<h2>一</h2>", css).first
+        val badge = page.backgrounds.single().rect
+        val line = page.lines.single().rect
+        assertEquals(180f, badge.center.x, .1f)
+        assertEquals(line.width + 16f, badge.width, 1f)
+        assertEquals(badge.left + 8f, line.left, .1f)
+        val limited = layout("<h2>一二三四五六</h2>", css + "h2{max-width:64px}").first
+        assertEquals(80f, limited.backgrounds.single().rect.width, .1f)
+        assertEquals("一二三四五六", limited.sourceText)
+    }
+
+    @Test
     fun `咸的玩笑单图按正文宽度居中且点击范围与绘制一致`() {
         val css = ".custom-image{width:80%;height:auto;display:block;margin:2em auto}"
         for (width in listOf(240, 360)) {

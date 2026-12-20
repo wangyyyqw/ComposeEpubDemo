@@ -867,6 +867,7 @@ internal class CssStyleComputer(
     ): CssLength? {
         val declaration = cascade.winner(property, logical)
         if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
+        if (declaration?.value === fitContentWidth) return fitContentWidth
         if (declaration?.value == CssKeyword.Auto && (property == MarginLeft || property == MarginRight)) {
             return autoMargin
         }

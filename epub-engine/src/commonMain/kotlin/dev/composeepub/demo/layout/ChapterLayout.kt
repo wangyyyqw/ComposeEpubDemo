@@ -35,6 +35,7 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.fitContentWidth
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
 import dev.composeepub.demo.css.clipOverflow
@@ -482,7 +483,10 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val collapsed = planTopMarginCollapse(node, parent.width)
-        val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted, topMargin = collapsed)
+        val fitWidth = if (style.width == fitContentWidth && image == null && style.display == CssDisplay.Block &&
+            style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
+        ) measureFitWidth(node, parent) else null
+        val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
             CssDisplay.Table, CssDisplay.Flex -> null
@@ -553,6 +557,18 @@ private class ChapterFlow(
             .also { if (it < 0) throw ChapterResumeRejected() }
         for (index in start until node.children.size) flow.visit(node.children[index], node, null)
         flow.flush()
+    }
+
+    private suspend fun measureFitWidth(node: StyledElement, parent: FlowBox): Float {
+        val style = node.style
+        val content = BlockContent(node, parent)
+        node.children.forEach { content.visit(it, node, null) }
+        val intrinsic = content.takeParagraph()?.let { paragraphs.intrinsicWidths(it, style) } ?: IntrinsicWidths(0f, 0f)
+        val extras = style.horizontalExtras(parent.width)
+        val available = parent.width - extras
+        val indent = style.textIndentLength.resolve(available).coerceAtLeast(0f)
+        val width = minOf(intrinsic.maximum + indent, maxOf(intrinsic.minimum, available))
+        return style.resolveBoxWidth(parent.width, width + extras)
     }
 
     private suspend fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
