@@ -43,7 +43,7 @@ internal class CssCascade {
                     customWinners[declaration.name] = checkNotNull(best(customWinners[declaration.name], candidate))
                 }
                 is CssDeclaration -> {
-                    if (declaration.value is CssPendingValue || declaration.value is CssContextualValue) {
+                    if (declaration.value is CssPendingValue || declaration.value is CssElementValue) {
                         val properties = deferred ?: ArrayList<CssProperty>(1).also { deferred = it }
                         if (declaration.property !in properties) properties.add(declaration.property)
                     }
@@ -89,12 +89,16 @@ internal class CssCascade {
         resolveDeferred<CssPendingValue>(checkCancellation) { it.resolveVariables(variables, checkCancellation) }
     }
 
-    fun resolveLengthContext(font: Float, rootFont: Float, checkCancellation: () -> Unit) {
+    fun resolveElementValues(font: Float, rootFont: Float, dark: Boolean, checkCancellation: () -> Unit) {
         checkCancellation()
-        resolveDeferred<CssContextualValue>(checkCancellation) { it.resolveLengthContext(font, rootFont, checkCancellation) }
+        resolveDeferred<CssElementValue>(checkCancellation) { declaration ->
+            val scheme = declaration.value as? CssSchemeValue
+            val selected = if (scheme == null) declaration else declaration.copy(value = if (dark) scheme.dark else scheme.light)
+            selected.resolveLengthContext(font, rootFont, checkCancellation)
+        }
     }
 
-    /** 变量展开后仍可能需要按字号求值，两次处理共用属性列表。 */
+    /** 变量展开后仍可能需要按元素配色或字号求值，两次处理共用属性列表。 */
     private inline fun <reified T> resolveDeferred(checkCancellation: () -> Unit, resolve: (CssDeclaration) -> CssDeclaration) {
         for (property in deferred ?: return) {
             checkCancellation()
@@ -180,6 +184,8 @@ internal data class ComputedCss(
     val pointerEvents: Boolean = true,
     val modernColor: CssModernColor? = null,
     val backgroundUsesCurrentColor: Boolean = false,
+    val prefersDark: Boolean = false,
+    val dark: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -203,7 +209,17 @@ internal class CssStyleComputer(
         else declaration.value as? CssAspectRatio
     }
 
-    init { cascade.resolveLengthContext(fontSize, rootFont, checkCancellation) }
+    // 媒体偏好固定于本次排版。元素可以继承父级方案，也可以重新选择跟随偏好。
+    private val dark = when (val scheme = cascade.winner(ColorScheme)) {
+        null -> parent.dark
+        else -> when (scheme.value) {
+            CssColorScheme.Both -> parent.prefersDark
+            CssColorScheme.Dark -> true
+            else -> scheme.inherits(ColorScheme) && parent.dark
+        }
+    }
+
+    init { cascade.resolveElementValues(fontSize, rootFont, dark, checkCancellation) }
 
     private val colorDeclaration = cascade.winner(Color)
     private val inheritsColor = colorDeclaration.inherits(Color) || colorDeclaration?.value == CssKeyword.CurrentColor
@@ -406,6 +422,8 @@ internal class CssStyleComputer(
             pointerEvents = computed(PointerEvents, parent.pointerEvents, true),
             modernColor = modernColor,
             backgroundUsesCurrentColor = backgroundUsesCurrentColor,
+            prefersDark = parent.prefersDark,
+            dark = dark,
         )
     }
 

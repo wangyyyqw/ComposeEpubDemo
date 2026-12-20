@@ -169,6 +169,53 @@ class ReadingMediaParityTest {
         assertEquals("320.0px 90.0px", landscape.resolve("50dvw 25svh"))
     }
 
+    @Test
+    fun 颜色方案按元素继承并在变量展开后选择分支() {
+        val css = """body{--tone:light-dark(#36c,#fc0);--scheme:dark light}
+            p{color:var(--tone);border:1px solid light-dark(blue,red);background:light-dark(white,black)}"""
+        val cases = listOf(
+            "" to false, "body{color-scheme:var(--scheme)}" to true,
+            "body{color-scheme:dark}p{color-scheme:normal}" to false,
+            "body{color-scheme:dark}p{color-scheme:initial}" to false,
+            "body{color-scheme:dark}p{color-scheme:unset}" to true,
+            "p{color-scheme:only dark}" to true, "p{color-scheme:light only}" to false,
+            "p{color-scheme:sepia dark}" to true, "p{color-scheme:dark only light}" to false,
+        )
+        for ((extra, night) in cases) withEpubBook(progressBookEntries(listOf("<p>正文</p>"), css + extra)) { book ->
+            val style = paragraph(book.loadChapter(0), dark)
+            assertEquals(if (night) 0xffffcc00u else 0xff3366ccu, style.color, extra)
+            assertEquals(if (night) 0xffff0000u else 0xff0000ffu, style.border.top.color, extra)
+            assertEquals(if (night) 0xff000000u else 0xffffffffu, style.backgroundColor, extra)
+        }
+    }
+
+    @Test
+    fun 双分支校验保留旧声明并在渐变中解析当前色和相对长度() {
+        val css = """body{color-scheme:dark}
+            p{font-size:20px;color:green;color:light-dark(red,invalid)!important;
+            background:linear-gradient(light-dark(red,currentColor) 1em,light-dark(white,LIGHT-DARK(red,rgb(1,2,3))) 2em)}"""
+        withEpubBook(progressBookEntries(listOf("<p>正文</p>"), css)) { book ->
+            val style = paragraph(book.loadChapter(0), portrait)
+            assertEquals(0xff008000u, style.color)
+            val stops = checkNotNull(style.backgroundGradient).stops
+            assertEquals(listOf(0xff008000u, 0xff010203u), stops.map { it.color })
+            assertEquals(listOf(20f, 40f), stops.map { it.positionPx })
+        }
+    }
+
+    @Test
+    fun 图片分支保留地址和渐变且无效混合类型不覆盖背景() {
+        val css = """p{color-scheme:light dark;
+            background-image:light-dark(url("light-dark(red,blue).png"),linear-gradient(red,blue));
+            background:light-dark(white,url(no.png))}"""
+        withEpubBook(progressBookEntries(listOf("<p>正文</p>"), css)) { book ->
+            val chapter = book.loadChapter(0)
+            assertTrue(paragraph(chapter, portrait).backgroundImageUrl.orEmpty().endsWith("light-dark(red,blue).png"))
+            val stops = checkNotNull(paragraph(chapter, dark).backgroundGradient).stops
+            assertEquals(listOf(0xffff0000u, 0xff0000ffu), stops.map { it.color })
+        }
+    }
+
     private fun paragraph(
         chapter: EpubChapter, viewport: CssViewport, load: (String) -> ByteArray? = { null },
     ): CssStyle {

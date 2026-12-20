@@ -108,6 +108,24 @@ suspend fun preparePage(book: EpubReadingSession, dark: Boolean, palette: EpubPa
 
 正文视口和可选纸面用 CSS 像素，纸面必须包含正文。将返回的绘制对象保留在阅读作用域内，按需在宿主画布上绘制。书内规则可能改变分页、命中区域和脚注。跟随系统主题时，由宿主在偏好变化后再次调用，按原文位置重排，并重新获取页、滚动切片和高亮矩形。`layout`、`layoutWithStyle`、`layoutPaper` 始终选择浅色。
 
+书内样式可以按元素选择配色方案。以下规则让正文跟随宿主，插图说明固定为浅色。
+
+```css
+body {
+    color-scheme: light dark;
+    --ink: light-dark(#16324a, #f7e4b1);
+    background-color: light-dark(white, #16202a);
+    color: var(--ink);
+}
+figcaption {
+    color-scheme: only light;
+    color: var(--ink);
+    background-color: white;
+}
+```
+
+`color-scheme` 默认值为 `normal`，当前引擎在此情况下选浅色。只写 `dark` 或 `light` 可固定方案。同时声明两者时按宿主偏好选择。子元素继承方案和父级已计算的文字色，所以示例在说明文字上重新使用 `var(--ink)`。书内 `@media` 仍匹配宿主偏好。引擎不会根据 `color-scheme` 自动反转图片、纸色或未指定的文字色。
+
 ### 读取行框和页面数据
 
 分页取 `page.data`，连续滚动取 `slice.data`。两者都返回 `EpubPageData`，几何相对本页或切片左上角，单位为 CSS 像素。以下示例按命中位置找到对应的行框，表格续页也能使用。

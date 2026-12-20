@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -648,6 +649,32 @@ class PageDataTest {
                 val pixels = raster { page.draw(this) }.toPixelMap()
                 for (y in 0 until 192) for (x in 0 until 120) {
                     assertEquals(colors[y / 24], pixels[x, y])
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 宿主日夜重排使用元素配色绘制背景边框和多看渐变字() = withFixture(
+        firstBody = """<style>
+            body,p{margin:0;padding:0}body{color-scheme:light dark;--ink:light-dark(red,blue)}
+            div{width:120px;height:24px;background:light-dark(#36c,#fc0);border:2px solid var(--ink)}
+            p{font:32px/40px monospace;duokan-text-fill:linear-gradient(to right,var(--ink),var(--ink))}
+            </style><div></div><div style="color-scheme:only light"></div><p>MMMM</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                for (dark in listOf(false, true, false)) {
+                    val page = book.layoutForColorScheme(IntSize(320, 360), dark)
+                    val ink = if (dark) Color.Blue else Color.Red
+                    val light = Color(0xFF3366CC)
+                    val pixels = raster { page.draw(this) }.toPixelMap()
+                    assertEquals(if (dark) Color(0xFFFFCC00) else light, pixels[10, 10])
+                    assertEquals(ink, pixels[10, 1])
+                    assertEquals(light, pixels[10, 38])
+                    assertEquals(Color.Red, pixels[10, 29])
+                    assertTrue((56 until 96).any { y -> (0 until 100).any { x -> pixels[x, y] == ink } })
+                    assertNotNull(page.hitTest(page.boundsForRange(0, 1).first().center))
                 }
             }
         }

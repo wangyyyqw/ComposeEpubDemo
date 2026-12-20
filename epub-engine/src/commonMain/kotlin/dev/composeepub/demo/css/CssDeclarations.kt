@@ -26,9 +26,10 @@ internal data class CssCustomDeclaration(
 internal data class CssPendingValue(
     val name: String, val text: String, val basePath: String?, val resourcePaths: EpubResourcePaths? = null,
 )
+internal sealed interface CssElementValue
 internal data class CssContextualValue(
     val name: String, val text: String, val basePath: String?, val resourcePaths: EpubResourcePaths? = null,
-)
+) : CssElementValue
 
 internal data class CssRawDeclaration(val name: String, val value: String, val important: Boolean)
 
@@ -136,6 +137,25 @@ private fun expandDeclaration(
     important: Boolean,
     basePath: String? = null,
     resourcePaths: EpubResourcePaths? = null,
+): List<CssDeclaration> {
+    if (value.hasSchemeFunction()) {
+        val (light, dark) = schemeBranches(value) ?: return emptyList()
+        val first = expandBranch(name, light, important, basePath, resourcePaths)
+        if (light == dark) return first
+        val second = expandBranch(name, dark, important, basePath, resourcePaths)
+        if (first.size != second.size) return emptyList()
+        return first.mapIndexed { index, declaration ->
+            val other = second[index]
+            if (other.property != declaration.property) return emptyList()
+            if (declaration == other) declaration
+            else declaration.copy(value = CssSchemeValue(declaration.value, other.value))
+        }
+    }
+    return expandBranch(name, value, important, basePath, resourcePaths)
+}
+
+private fun expandBranch(
+    name: String, value: String, important: Boolean, basePath: String?, resourcePaths: EpubResourcePaths?,
 ): List<CssDeclaration> {
     val declarations = expandPlainDeclaration(name, value, important, basePath, resourcePaths)
     if ("calc(" !in value.lowercase() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
@@ -380,6 +400,7 @@ private fun parseLonghand(
     Transform -> cssTransforms(value)
     TransformOrigin -> cssTransformOrigin(value)
     Filter, BackdropFilter, WebkitBackdropFilter -> cssFilters(value)
+    ColorScheme -> cssColorScheme(lower)
     Color -> cssColor(lower, preserveModern = true)
     WebkitTextFillColor, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
@@ -846,7 +867,7 @@ private val GRADIENT_PATTERN = Regex(
 /** 首次解析用初始字号校验语法，含相对单位的赢家在元素字号确定后重新解析。 */
 private const val GRADIENT_ROOT_FONT = 16f
 
-private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): CssBackgroundImage? {
+internal fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): CssBackgroundImage? {
     val text = value.cssTrim()
     if (text.lowercase() == "none") return CssBackgroundImage()
     parseGradient(text)?.let { return CssBackgroundImage(gradient = it) }

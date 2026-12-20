@@ -5,7 +5,7 @@ import kotlin.math.PI
 
 internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
-    Color(true), WebkitTextFillColor(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
+    Color(true), ColorScheme(true), WebkitTextFillColor(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
     BackgroundPositionX, BackgroundPositionY, BackgroundOrigin, BackgroundClip, DuokanBleed, FontSize(true), FontWeight(true), FontStyle(true),
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),

@@ -121,7 +121,8 @@ internal fun prepareDirectFootnoteFallbackWithCancellation(
     val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
     val lineHeight = readerStyle?.lineHeightMultiplier ?: DEFAULT_LINE_HEIGHT.takeIf { readerStyle == null }
     val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
-        fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) })
+        fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) },
+        prefersDark = styles?.viewport?.dark == true)
     val rules = UA_RULES + author.rules
     val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation, styles?.viewport)
     val html = chapter.root.takeIf { it.tag == "html" }
@@ -245,6 +246,7 @@ internal fun prepareStyledChapter(
             fontFamilies = readerStyle?.defaultFontFamilies.orEmpty(),
         ),
         cascadeLineHeight?.let { CssLineHeight(it, proportional = true) },
+        prefersDark = viewport?.dark == true,
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
