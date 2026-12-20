@@ -980,6 +980,39 @@ class ReaderSessionTest {
         }
     }
 
+    @Test
+    fun 前后切章跳过连续空文档并停在实际章节首页() {
+        val blank = "<p style='margin:1em 0 0'></p><div id='break'></div>"
+        withSession(listOf("<p>导读</p>", blank, blank, "<p>序幕</p>")) { reader, _, measurer ->
+            reader.setViewport(IntSize(220, 340), measurer)
+            awaitPage(reader)
+            reader.jumpToChapter(1)
+            awaitNavigation(reader)
+            assertEquals(ReaderNavigationState.Idle, reader.navigationState)
+            assertEquals(3, reader.currentChapterIndex)
+            assertEquals("序幕", reader.currentPage?.sourceText)
+            assertNotNull(reader.currentCfi)
+            reader.jumpToChapter(2)
+            awaitNavigation(reader)
+            assertEquals(0, reader.currentChapterIndex)
+            assertEquals("导读", reader.currentPage?.sourceText)
+        }
+    }
+
+    @Test
+    fun 跳过空文档到书尾时保留原位置和重试目标() {
+        withSession(listOf("<p>导读</p>", "<p/>", "<div/>")) { reader, _, measurer ->
+            reader.setViewport(IntSize(220, 340), measurer)
+            val previous = awaitPage(reader)
+            val anchor = assertNotNull(reader.currentCfi)
+            reader.jumpToChapter(1)
+            awaitNavigation(reader)
+            assertEquals(ReaderNavigationState.Failed(ReaderNavigationTarget.Chapter(1)), reader.navigationState)
+            assertSame(previous, reader.currentPage)
+            assertEquals(anchor, reader.currentCfi)
+        }
+    }
+
     private suspend fun awaitNavigation(reader: ReaderSession) {
         withTimeout(5_000) { while (reader.navigationState is ReaderNavigationState.Loading) delay(1) }
     }

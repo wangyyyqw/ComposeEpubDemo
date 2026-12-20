@@ -42,6 +42,7 @@ import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.hasPageContent
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ChapterResumePoint
 import dev.composeepub.demo.layout.ChapterResumeRejected
@@ -1151,6 +1152,10 @@ class ReaderSession internal constructor(
             }
             return
         }
+        prepareNavigation(request)
+    }
+
+    private fun prepareNavigation(request: NavigationRequest) {
         val state = chapters[request.chapterIndex]
         if (state !is ChapterPages.Ready || !state.complete) yieldPrefetchTo(request.chapterIndex)
         if (state is ChapterPages.Ready && !state.failed && state.firstPageIndex == 0) {
@@ -1676,7 +1681,7 @@ class ReaderSession internal constructor(
         }
         val page = cfi?.let(result::pageForCfi)
         if (page == null) {
-            if (result.complete) failNavigation(request)
+            if (result.complete && !skipEmptyChapter(request, result)) failNavigation(request)
             return
         }
         readingDirection = 1
@@ -1695,6 +1700,22 @@ class ReaderSession internal constructor(
         pendingSearchHighlight?.let { publishSearchHighlight(it) }
         retainNearbyChapters(retrySkipped = true)
         confirmPosition(notifyLegacy = true)
+    }
+
+    /** 只延续相邻切章，保持原请求版本和当前位置，直到找到可定位的章节。 */
+    private fun skipEmptyChapter(request: NavigationRequest, result: ChapterPages.Ready): Boolean {
+        val target = request.target as? ReaderNavigationTarget.Chapter ?: return false
+        val direction = target.chapterIndex - chapterIndex
+        if (direction != 1 && direction != -1) return false
+        val page = result.pages.singleOrNull() ?: return false
+        if (page.preserveScrollViewport || page.hasPageContent()) return false
+        val next = request.chapterIndex + direction
+        if (next !in book.chapters.indices) return false
+        val continued = request.copy(chapterIndex = next)
+        navigation = continued
+        retainNearbyChapters()
+        prepareNavigation(continued)
+        return true
     }
 
     private fun failNavigation(request: NavigationRequest) {

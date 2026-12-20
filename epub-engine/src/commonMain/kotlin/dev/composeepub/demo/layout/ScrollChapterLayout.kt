@@ -106,8 +106,12 @@ internal class ScrollChapterLayout private constructor(val spineIndex: Int) {
 }
 
 private fun ReaderPage.hasScrollContent(): Boolean =
+    (flowExtent.isFinite() && flowExtent > 0f) || hasPageContent()
+
+/** 空段落的外边距会占据滚动高度，但不提供可阅读或可定位的内容。 */
+internal fun ReaderPage.hasPageContent(): Boolean =
     authorPageBackgroundImage != null || authorPageGradient != null || authorPageBackground != null ||
-    (flowExtent.isFinite() && flowExtent > 0f) || lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
+    lines.isNotEmpty() || tableLines.isNotEmpty() || images.isNotEmpty() || textSlices.isNotEmpty() ||
         backgrounds.isNotEmpty() || borders.isNotEmpty() || rubies.isNotEmpty() ||
         paintGroups.isNotEmpty() || galleries.isNotEmpty() || sourceText.isNotEmpty() ||
         firstCfi != null || endCfi != null
