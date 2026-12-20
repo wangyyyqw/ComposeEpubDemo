@@ -58,6 +58,18 @@ class PageEndMarginTest {
     }
 
     @Test
+    fun `根元素补白不能把说明框的末行挤到下一页`() {
+        val body = """<div><p>制作说明</p><p>第一行<br/>第二行<br/>末行</p></div>"""
+        val css = "html,body{height:95%;padding:10px}body{padding:0;margin:0 1%}" +
+            "div{margin:20% auto 2px;padding:4px;border:2px solid red;border-radius:5px}"
+        val page = pages(body, css, 200).single()
+        assertTrue(page.sourceText.endsWith("末行"))
+        val frame = page.borders.single()
+        assertTrue(frame.ends)
+        assertEquals(page.lines.last().rect.bottom + 6f, frame.rect.bottom, .1f)
+    }
+
+    @Test
     fun `显式空白页和纯图片页不随末段外边距消失`() {
         val body = intro + "<div class='blank'></div><img src='pic.png'/>"
         val css = frame + ".blank{border:0;height:56px;break-before:page;break-after:page}img{display:block}"

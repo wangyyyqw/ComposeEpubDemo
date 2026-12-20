@@ -244,7 +244,7 @@ internal class PageComposer(
         publishStable()
     }
 
-    private fun blockTail(box: PreparedBox, difference: Float): Float {
+    private fun blockTail(box: PreparedBox, difference: Float, pendingExtent: Float = 0f): Float {
         val tail = difference.coerceAtLeast(0f) + box.insetBottom
         val style = box.node.style
         val declared = style.height ?: return tail
@@ -252,7 +252,7 @@ internal class PageComposer(
         if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body" ||
             declared.unit != CssLengthUnit.Percent || declared.value > 100f || style.minHeight != null
         ) return tail
-        return minOf(tail, (height - flowTop(trimMargin = false)).coerceAtLeast(0f))
+        return minOf(tail, (height - flowTop(trimMargin = false) - pendingExtent).coerceAtLeast(0f))
     }
 
     /** 只在新页确实容得下时搬移；超长组恢复原分页，强制断页及源索引随试排一起恢复。 */
@@ -1705,7 +1705,7 @@ internal class PageComposer(
             val active = activeBands.firstOrNull { it.box === box } ?: continue
             if (publicationSpecialAxis && active.sliceEnded) continue
             val measured = (after - active.start).toFloat().coerceAtLeast(0f)
-            after += (box.resolveHeight(measured) - measured).coerceAtLeast(0f) + box.insetBottom
+            after += blockTail(box, box.resolveHeight(measured) - measured, (after - position).toFloat())
         }
         return (after - before).toFloat()
     }
