@@ -402,6 +402,8 @@ suspend fun layoutWithMargins(book: EpubReadingSession, density: Float) =
 
 绘制时使用上例的 `inset`。命中测试先减去正文原点再除以密度，保留负坐标，以便命中左侧和顶部的出血图片。视口或边距变化时重新排版。原有 `layout` 和 `layoutWithStyle` 默认纸面与正文等大。
 
+多看出血可能改变图片宽度、后文位置和分页。用 `page.data.images` 中的 `image.contentRect` 读取排版后的普通图片位置。整页调用 `paint.draw`，要替换图片时用 `withImageRenderer` 回调提供的矩形，无需再次扩展。单独绘制背景仍使用原盒子范围。详见[多看出血规则](多看扩展兼容性.md)和[独立宿主示例](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)。
+
 ### 注册宿主字体
 
 ```kotlin
@@ -570,7 +572,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-混排行框按设备密度计算后，布局指纹升至 v40。旧页码提示和章节分页索引自动失效，已保存的原文 CFI 仍可用于恢复位置。
+多看出血调整后，布局指纹升至 v41。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 

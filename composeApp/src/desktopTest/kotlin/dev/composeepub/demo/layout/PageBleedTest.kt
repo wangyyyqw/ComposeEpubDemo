@@ -122,6 +122,67 @@ class PageBleedTest {
     }
 
     @Test
+    fun 下出血图片紧接后文且不被移到纸面底部() {
+        val page = pages("$banner<p>后文</p>", "img{width:80px;duokan-bleed:bottom}").single()
+        val image = page.images.single()
+        assertEquals(Rect(0f, 0f, 80f, 40f), image.contentRect)
+        assertEquals(image.contentRect.bottom, page.lines.single().rect.top, .01f)
+        assertEquals(image.cfi, assertNotNull(page.hitTest(Offset(40f, 10f), index)).cfi)
+        pixels(page) { color ->
+            assertEquals(Color.Green, color(20, 36))
+            assertEquals(Color.White, color(20, 390))
+        }
+    }
+
+    @Test
+    fun 页中上下出血背景与边框不覆盖前后内容() {
+        val body = "<section></section><div></div><section></section>"
+        val style = "section{height:40px;background:blue}div{height:40px;background:red;border:2px solid green;"
+        for (value in listOf("top", "bottom", "lefttopright")) {
+            val page = pages(body, style + "duokan-bleed:$value}").single()
+            pixels(page) { color ->
+                assertEquals(Color.White, color(50, 4), value)
+                assertEquals(Color.Blue, color(50, 50), value)
+                assertEquals(Color(0xff008000), color(50, 72), value)
+                assertEquals(Color.Red, color(50, 84), value)
+                assertEquals(Color(0xff008000), color(50, 115), value)
+                assertEquals(Color.White, color(50, 390), value)
+                if (value == "lefttopright") assertEquals(Color.Red, color(4, 84))
+            }
+        }
+    }
+
+    @Test
+    fun 小图只向实际贴近的边出血且双侧需要同时贴近() {
+        fun image(rule: String, align: String) = pages("$banner<p>A</p>",
+            "div{text-align:$align;duokan-bleed:$rule}img{width:80px}").single().images.single().contentRect
+        assertEquals(Rect(0f, 0f, 80f, 40f), image("leftright", "left"))
+        assertEquals(Rect(136f, 0f, 216f, 40f), image("leftright", "right"))
+        assertEquals(Rect(68f, 0f, 148f, 40f), image("right", "center"))
+        assertEquals(Rect(-12f, 0f, 68f, 40f), image("left", "left"))
+        assertEquals(Rect(148f, 0f, 228f, 40f), image("right", "right"))
+        assertEquals(Rect(0f, -32f, 80f, 8f), image("lefttopright", "left"))
+    }
+
+    @Test
+    fun 窄背景不能跨过正文空白且有顶部间距的头图保留高度() {
+        val narrow = pages("<div></div><p>A</p>", "div{width:80px;height:40px;background:red;duokan-bleed:leftright}").single()
+        assertFalse(narrow.hasBleed)
+        pixels(narrow) { color ->
+            assertEquals(Color.Red, color(20, 45))
+            assertEquals(Color.White, color(110, 45))
+            assertEquals(Color.White, color(4, 45))
+        }
+        val banner = pages("<div></div><p>A</p>",
+            "div{margin-top:16px;height:100px;duokan-bleed:top;background:url(banner.png) center/cover}").single()
+        assertEquals(116f, banner.lines.single().rect.top, .1f)
+        pixels(banner) { color ->
+            assertEquals(Color.White, color(50, 34))
+            assertEquals(Color.Green, color(50, 56))
+        }
+    }
+
+    @Test
     fun 整页背景保留内部标题且卡片和多页不扩展() {
         val content = "<div><h1>TEXT</h1></div>"
         val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;" +

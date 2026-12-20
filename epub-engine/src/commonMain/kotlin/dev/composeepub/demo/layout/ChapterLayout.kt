@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssDirection
@@ -320,7 +321,7 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true,
     /** 原最近扁平祖先背景；透明值仍有效，不与其它作者背景合成。 */
     val rootDecorationBackground: UInt? = null,
-    val imageBleed: dev.composeepub.demo.css.CssBleed = noBleed)
+    val imageBleed: CssBleed = noBleed)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -432,14 +433,39 @@ private class ChapterFlow(
         if (list != null) lists.removeAt(lists.lastIndex)
     }
 
+    private class BleedingImage(val parent: FlowBox, val image: ResolvedImage, val edges: CssBleed)
+
+    private fun projectImage(node: StyledElement, box: FlowBox, requested: CssBleed): BleedingImage {
+        var measured: ResolvedImage? = null
+        val edges = when {
+            requested == allEdges -> requested
+            // 明确占满正文的图沿用整纸约束计算 max-width。
+            node.style.width?.resolve(box.width) == box.width ->
+                requested.atSides(box.left, box.left + box.width, viewportWidth)
+            else -> {
+                measured = images.resolve(node, box)
+                val natural = BlockBox(node, box, measured, false)
+                requested.atSides(natural.borderLeft, natural.borderLeft + natural.borderWidth, viewportWidth)
+            }
+        }
+        val left = if (edges.left) paper.left else box.left
+        val right = if (edges.right) paper.right else box.left + box.width
+        val parent = if (edges.left || edges.right) box.copy(left = left, width = right - left) else box
+        val image = when {
+            measured == null -> images.resolve(node, parent)
+            parent.width == box.width -> measured
+            else -> measured.copy(size = images.imageSize(node.style, parent, measured.intrinsicSize))
+        }
+        return BleedingImage(parent, image, edges)
+    }
+
     private suspend fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
-        val bleed = if (node.isImage()) node.imageBleed(containing.imageBleed) else style.bleed
-        val parent = if (node.isImage() && (bleed.left || bleed.right)) {
-            val left = if (bleed.left) paper.left else 0f
-            val right = if (bleed.right) paper.right else viewportWidth.toFloat()
-            containing.copy(left = left, width = right - left)
-        } else containing
+        val isImage = node.isImage()
+        val requested = if (isImage) node.imageBleed(containing.imageBleed) else style.bleed
+        val projection = if (isImage && (requested.left || requested.right)) projectImage(node, containing, requested) else null
+        val parent = projection?.parent ?: containing
+        val bleed = projection?.edges ?: requested
         // 冻结竖排从 body 构流；html 只提供继承样式，不再叠加一层页面内缩。
         if (node.tag == "html" && node.sourcePath?.isEmpty() == true && style.writingMode != CssWritingMode.HorizontalTb) {
             val flow = BlockContent(node, parent)
@@ -447,15 +473,12 @@ private class ChapterFlow(
             flow.flush()
             return
         }
-        if (style.float != CssFloat.None && node.isImage()) {
-            val image = images.resolve(node, parent)
-            if (image.size.width > 0f && image.size.height > 0f) {
-                prepared.floatImage(node, image, parent)
-                return
-            }
+        val image = if (isImage) projection?.image ?: images.resolve(node, parent) else null
+        if (style.float != CssFloat.None && image != null && image.size.width > 0f && image.size.height > 0f) {
+            prepared.floatImage(node, image, parent)
+            return
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
-        val image = if (node.isImage()) images.resolve(node, parent) else null
         val collapsed = planTopMarginCollapse(node, parent.width)
         val box = BlockBox(node, parent, image, node === backgroundRoot, promoted = promoted, topMargin = collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)

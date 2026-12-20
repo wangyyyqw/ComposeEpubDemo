@@ -692,9 +692,26 @@ private val BACKGROUND_FIELDS = listOf(
     BackgroundOrigin, BackgroundClip,
 )
 
-private fun parseBleed(value: String): CssBleed {
-    val all = "all" in value || "both" in value
-    return CssBleed(all || "left" in value, all || "right" in value, all || "top" in value, all || "bottom" in value)
+private fun parseBleed(value: String): CssBleed? {
+    if (value == "none" || value == "auto") return defaultBleed
+    if (value == "all" || value == "both") return CssBleed(true, true, true, true)
+    // 方向允许连写或以 CSS 空白分隔，未知词不能覆盖前面的有效声明。
+    var index = 0
+    var left = false
+    var right = false
+    var top = false
+    var bottom = false
+    while (index < value.length) {
+        when {
+            value[index] in CSS_SPACE -> index++
+            !left && value.startsWith("left", index) -> { left = true; index += 4 }
+            !right && value.startsWith("right", index) -> { right = true; index += 5 }
+            !top && value.startsWith("top", index) -> { top = true; index += 3 }
+            !bottom && value.startsWith("bottom", index) -> { bottom = true; index += 6 }
+            else -> return null
+        }
+    }
+    return CssBleed(left, right, top, bottom).takeIf { it.any }
 }
 
 private fun backgroundOrigin(value: String): CssBackgroundOrigin? = when (value) {

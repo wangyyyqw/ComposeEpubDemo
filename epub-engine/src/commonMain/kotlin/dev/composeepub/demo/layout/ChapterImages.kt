@@ -54,16 +54,20 @@ internal class ChapterImages(
         // 优先使用图片头的原始尺寸，采样位图的宽高不参与作者比例的判断。
         val natural = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
             ?: bitmap?.let { IntSize(it.width, it.height) }
-        val authored = style.aspectRatio?.takeUnless { natural != null && style.preferIntrinsicRatio }
-        val ratio = authored ?: natural?.let { it.width.toFloat() / it.height }
-        val size = if (ratio == null) missingSize(style, containingBox)
-            else ratioSize(style, containingBox, natural?.width, ratio, authored != null)
-        return ResolvedImage(path, bitmap, size, style.objectFit, style.objectPosition,
-            natural?.let { Size(it.width.toFloat(), it.height.toFloat()) })
+        val intrinsic = natural?.let { Size(it.width.toFloat(), it.height.toFloat()) }
+        return ResolvedImage(path, bitmap, imageSize(style, containingBox, intrinsic), style.objectFit,
+            style.objectPosition, intrinsic)
+    }
+
+    /** 出血改变可用宽度时复用原有的资源路径、位图和原图尺寸。 */
+    fun imageSize(style: CssStyle, box: FlowBox, intrinsic: Size?): Size {
+        val authored = style.aspectRatio?.takeUnless { intrinsic != null && style.preferIntrinsicRatio }
+        val ratio = authored ?: intrinsic?.let { it.width / it.height } ?: return missingSize(style, box)
+        return ratioSize(style, box, intrinsic?.width, ratio, authored != null)
     }
 
     private fun ratioSize(
-        style: CssStyle, box: FlowBox, naturalWidth: Int?, ratio: Float, authored: Boolean,
+        style: CssStyle, box: FlowBox, naturalWidth: Float?, ratio: Float, authored: Boolean,
     ): Size {
         val horizontal = style.padding.left.resolve(box.width) + style.padding.right.resolve(box.width) + style.border.horizontal
         val vertical = style.padding.top.resolve(box.width) + style.padding.bottom.resolve(box.width) + style.border.vertical
@@ -73,7 +77,7 @@ internal class ChapterImages(
         val sizing = if (authored) style.boxSizing else CssBoxSizing.ContentBox
         val dimensions = CssRatioBox(ratio, sizing, horizontal, vertical)
         val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, box.height) }
-        val autoWidth = declaredHeight?.let(dimensions::widthFrom) ?: naturalWidth?.toFloat() ?: available
+        val autoWidth = declaredHeight?.let(dimensions::widthFrom) ?: naturalWidth ?: available
         var width = style.resolveContentWidth(box.width, horizontal, autoWidth)
         val autoHeight = dimensions.heightFrom(width)
         val height = declaredHeight ?: style.resolveBoxHeight(box.width, autoHeight, box.height)

@@ -2,7 +2,7 @@
 
 **当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v40，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v41，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -110,7 +110,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 | --- | --- | --- |
 | 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L12)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
 | 所有渠道，接口 | 历史签名仍外露，新版与首版的 ABI 不兼容。 | 明示受维护入口和旧入口迁移期，审查六份签名差异。验证新增重载不改变旧调用，并单独列出需要重编译的接口。 |
-| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L393)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
+| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L427)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
 | 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
 | 仅限 Maven Central | [发布任务](../build.gradle.kts#L28)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
 
@@ -278,7 +278,7 @@ Chrome 159 用 `elementFromPoint` 对照了九种叠放场景。两个同级定�
 
 相对 `22278e7`，三个引擎 Kotlin 签名文件各新增两个 `EpubPageData.boundsForRange` 重载，组件无变化。快照复用已就绪的章节 CFI 索引。Kotlin 的 `internal` 构造器不在这些签名文件内。桌面产物用 `javap` 对比可见该构造器增加了索引参数，直接调用旧内部构造器的 Java 二进制会失效。宿主从 `page.data`、`slice.data` 或翻页回调取数据。
 
-[独立宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)在双倍密度、带边距的画布上对照两页的标注像素，验证回弹时不保存进度、确认只保存一次。同章下一页使用非零章内偏移，跨章时原章范围在目标页返回空列表。另测滚动切片和多看图集切帧。
+[独立宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)在双倍密度、带边距的画布上对照两页的标注像素，验证回弹时不保存进度、确认只保存一次。同章下一页使用非零章内偏移，跨章时原章范围在目标页返回空列表。另测滚动切片和多看图集切帧。
 
 [纯引擎示例](../sdk/examples/engine/src/commonMain/kotlin/Read.kt)从解压包运行。双章样书的半程帧左半与原页左半、右半与目标页左半逐点相同，360 × 480 个像素全部吻合且两种高亮均可见。单页书只生成首帧，省略输出目录时仍可在终端阅读。两份示例和指南的翻页代码均通过桌面、Android、iOS 设备和模拟器 arm64 编译。
 
@@ -313,7 +313,7 @@ Chrome 使用 sRGB 输出，在 1、2、3 倍密度下对照[整纸渐变](../co
 
 [Compose 1.9.3 源码](https://repo.maven.apache.org/maven2/org/jetbrains/compose/ui/ui-text-desktop/1.9.3/ui-text-desktop-1.9.3-sources.jar)中，SkiaParagraph 按段尺寸定位画刷。引擎对行内渐变按实际文字范围重测，对独立重排的渐变行按段落原点校正。普通文字不会因此重测。复用上节的声明解析基准，比较 `4099e30` 与本次代码。三轮中位数显示，多看线性渐变由只取首色改为解析完整色带后，每次从 1,238 增至 1,721 纳秒，线程分配从 2,144 增至 3,760 字节。这组结果仅反映单条声明的解析成本。
 
-桌面 `monospace` 和 `DK-CODE` 使用 Compose 的等宽字体候选顺序，保留书内匹配和后续中文回退。见[字形对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/DesktopBookFontsTest.kt#L105)和[独立宿主取框](../integration/consumer/src/desktopTest/kotlin/FontTest.kt#L16)。换行位置可能改变，布局指纹升至 v36。升级后不复用旧页码提示和章节分页索引，按原文 CFI 恢复。
+桌面 `monospace` 和 `DK-CODE` 使用 Compose 的等宽字体候选顺序，保留书内匹配和后续中文回退。见[字形对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/DesktopBookFontsTest.kt#L105)和[独立宿主取框](../integration/consumer/src/desktopTest/kotlin/FontTest.kt#L16)。换行位置可能改变，布局指纹升至 v36。升级后不复用旧章节分页索引，按原文 CFI 恢复。
 
 隔离包 SHA-256 为 `66fbfbc7dede884d62427fdb28fc71363ce71c51f37227d2757dc365575392f4`。公开签名检查通过。便携桌面通过 2,430 项，另有 4 项缺少表格或脚注样书配置。独立引擎与组件宿主分别通过 64、72 项，两个示例均通过 Android、桌面、iOS 设备和模拟器目标编译。两个 AAR 分别检查 1,221 和 118 个类，未发现检查脚本所列的不兼容集合调用。
 
@@ -507,7 +507,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 桌面 JVM 17 复用配色绘制 12 段混合字重正文，每次预热 12 帧后采样 33 帧，新旧各三个进程，取进程中位数的中位数。实线重绘从 0.308 降至 0.114 毫秒，调用线程分配从 24,448 降到 3,808 字节。双线从 0.452 降至 0.127 毫秒，分配从 47,776 降到 4,960 字节。普通文字分配均为 736 字节。原生内存和 GPU 未计入。
 
-隔离包 SHA-256 为 `a3ad1e631f50f927464b6907702b0519b3fc18b567a4e17965794f11172408cf`。六份公开签名无变化，对照 `bf2c496` 桌面主包与组件的公开 JVM 描述符无变化。主仓桌面通过 2,455 项，跳过 4 项。独立引擎通过 85 项，带组件通过 93 项，上一开发包预编译的 92 项宿主测试通过。Android API 34 和 iOS 27 模拟器验证 [整页与文字带](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L457)在各自平台的红色像素行号一致。多看 0.5 像素双线的单线宽在三种密度下分别为 1、1、2 个设备像素。两平台的绝对基线仍随字体变化。
+隔离包 SHA-256 为 `a3ad1e631f50f927464b6907702b0519b3fc18b567a4e17965794f11172408cf`。六份公开签名无变化，对照 `bf2c496` 桌面主包与组件的公开 JVM 描述符无变化。主仓桌面通过 2,455 项，跳过 4 项。独立引擎通过 85 项，带组件通过 93 项，上一开发包预编译的 92 项宿主测试通过。Android API 34 和 iOS 27 模拟器验证 [整页与文字带](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L491)在各自平台的红色像素行号一致。多看 0.5 像素双线的单线宽在三种密度下分别为 1、1、2 个设备像素。两平台的绝对基线仍随字体变化。
 
 ### 标准与多看横排波浪线
 
@@ -515,7 +515,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 桌面独立宿主与 Chrome 159 使用 Menlo、36 像素字号、64 像素行高。每段连续九个 O，比较首行对齐后每段左上 210 × 52 CSS 像素。16 组波浪线含不同正负偏移和线宽，1、2、3 倍密度合计 2,446,080 个设备像素。与 `db9871c` 对照，差异由 206,784 降至 1,591 个。红、蓝通道的最大差值由 255 降到 49。前述 16 组实线和双线仍为零差异。另用 36 CSS 像素宽波浪线验证三种密度的矢量路径均可见，纯红像素未越过文字右边界。尚未验证跨不同字重片段的波形相位、竖排、非整数动画缩放和多看客户端。
 
-[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L487)验证私有红色和标准蓝色波浪线。Android API 34、iOS 27 模拟器额外对照整页和文字带，按 1、2、3、1 倍密度连续绘制。两端对各自样本检查红色像素是否按周期重复、是否超出文字右边界、对应位置是否出现蓝色，三项错误计数均为零。平台字体不同，未比较两端绝对像素数。
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L521)验证私有红色和标准蓝色波浪线。Android API 34、iOS 27 模拟器额外对照整页和文字带，按 1、2、3、1 倍密度连续绘制。两端对各自样本检查红色像素是否按周期重复、是否超出文字右边界、对应位置是否出现蓝色，三项错误计数均为零。平台字体不同，未比较两端绝对像素数。
 
 隔离包 SHA-256 为 `b7da2042aae79993620f87a17c2db49c03e1e759756bee21e15e5fa8021f6a78`。六份公开签名、桌面引擎主包和组件的公开 JVM 描述符均未变。独立引擎通过 86 项，带组件通过 94 项，上一开发版预编译宿主通过 93 项。内部 JVM 方法 `ReaderTextDecorationKt.cssDecorations` 增加了波形缓存参数，`ReaderUnderline` 的构造签名也有变化。直接使用这些内部类的 Java 调用方应迁移到 `EpubPagePaint.draw` 或 `drawTextSlice`。
 
@@ -608,7 +608,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 - 在同一份排版上切换画布密度时，宿主用 [EpubTextSlice.paintShiftYAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L203) 取得原生文字的纵向偏移，用 [EpubBackground.paintRectAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L226) 取得对齐后的背景范围。两者都返回正文局部 CSS 像素。整页和分层绘制已自动应用。旧属性 `paintShiftY` 表示 1 倍密度的偏移，`rect` 仍表示排版框。直接调用原始 `drawEpubPage` 保持旧绘制原点。
 - 横排显式行高、单一字体的正文按 [Chromium 字体上下沿取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc#L105-L131)与[半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)确定基线。复用段落已有度量，页首裁掉行距后以首行作参照。微调只影响绘制。混合字号、注音、原子盒、竖排和表格仍使用各自的合成度量。单独改变画布密度不触发重新分页。混合字号重排的变化见下节。
-- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L416)从实际字体测量上下沿，验证两行文字的基线和底色、下划线、原文选区及 CFI。在 Android API 34 和 iOS 27 模拟器上依次切换 1、1.5、2、3、1 倍，整页与宿主分别绘制背景和文字的像素差异均为零。Android 首次启动出现两次测试流程并发写入同名样书，一次打开时 ZIP 为零字节。停止后单实例冷启动完整通过。移动端未与浏览器逐像素比较。
+- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L450)从实际字体测量上下沿，验证两行文字的基线和底色、下划线、原文选区及 CFI。在 Android API 34 和 iOS 27 模拟器上依次切换 1、1.5、2、3、1 倍，整页与宿主分别绘制背景和文字的像素差异均为零。Android 首次启动出现两次测试流程并发写入同名样书，一次打开时 ZIP 为零字节。停止后单实例冷启动完整通过。移动端未与浏览器逐像素比较。
 
 桌面 Chrome 159 与独立 SDK 宿主使用 Menlo、白色段落底色、灰色行内背景、黑色字母 OO 和偏移 1px 的红色 1px 下划线。18 种字号从 12px 到 64px，各配 3 种行高，另有 4 组各 3 行的显式换行，共 66 行。浏览器另在屏幕外的相同排版中用零高行内块读取基线。比较 200 × 3,386 CSS 像素的整段图像，不平移。下表从 `b5dc49f` 对照到当前隔离包。
 
@@ -638,9 +638,9 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L57)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
 
-- 新排版的行高、基线、选区和断页可能改变。布局指纹升至 v40，旧页码提示与分页索引自动失效。原文 CFI 可继续使用。
+- 新排版的行高、基线、选区和断页可能改变。布局指纹升至 v40，旧分页索引自动失效。原文 CFI 可继续使用。
 - 仅切换绘制画布时仍复用现有几何。原始视口入口保持 1 倍度量。这里的混排规则不覆盖竖排、表格单元格与表题，未验证所有回退字体或注音组合。
-- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L519)按实际字体计算两行基线，核对下划线像素、选区中心的 CFI、翻到同字号不同显式行高的下一页，再按 CFI 返回。上版运行新增用例时，预期基线为 45，实际为 45.60547。
+- [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L553)按实际字体计算两行基线，核对下划线像素、选区中心的 CFI、翻到同字号不同显式行高的下一页，再按 CFI 返回。上版运行新增用例时，预期基线为 45，实际为 45.60547。
 
 macOS Chrome 159.0.8154.108 与独立桌面宿主在相同密度下分别排版。每档 44 行，Menlo 正文 36px，子字号 16 至 80px，含子元素在前、在后、独占整行、64.5px 小数行高、42px 子行高和显式换行。白色段落背景保留行距。浏览器另用零高行内块标记基线，截图在原坐标比较。行高和基线按 0.01 CSS 像素容差统计，表中各列从上版对照到本次隔离包。
 
@@ -723,7 +723,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 圆锥渐变字仍有边缘差异。以白底样本中两侧 RGB 最低通道都不超过 2 的像素近似表示实心字形，圆锥组 28,084 个此类像素的最大通道差为 1。这批样本的范围限于最远角半径、等分纯色圆锥和横排单层文字。未覆盖显式半径、其他尺寸关键字、竖排、复杂双向文字及只换画布密度而未重排的定位精度。
 
-[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L562)检查文字分层绘制、整页绘制和同尺寸背景。Android API 34 和 iOS 27 模拟器用解压包在 1、1.5、2、3 倍和切回 1 倍时绘制圆形、重复椭圆与圆锥渐变。分层与整页像素一致。标准写法和多看别名在相邻行的最大通道差为 1。标准字形内部与同尺寸背景的蓝色通道最大差为 1。Android 的原生文字原点曾偏离段落顶端约 0.6 CSS 像素，修复前重复椭圆在 1 倍下有 529 个实心像素超差，修复后为 0。
+[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L596)检查文字分层绘制、整页绘制和同尺寸背景。Android API 34 和 iOS 27 模拟器用解压包在 1、1.5、2、3 倍和切回 1 倍时绘制圆形、重复椭圆与圆锥渐变。分层与整页像素一致。标准写法和多看别名在相邻行的最大通道差为 1。标准字形内部与同尺寸背景的蓝色通道最大差为 1。Android 的原生文字原点曾偏离段落顶端约 0.6 CSS 像素，修复前重复椭圆在 1 倍下有 529 个实心像素超差，修复后为 0。
 
 本次隔离包 SHA-256 为 `c00be5846c8c8f05fe48e30c39ca5b0a62456c83c686bd8bc3471fcba7b647cb`。主仓桌面通过 2,464 项，缺表格和脚注冻结样书跳过 4 项。iOS 原生测试通过 2 项。独立引擎和带组件宿主分别通过 92 和 100 项，上一版预编译的 99 项测试直接加载新包通过。两个示例通过四目标编译，两份 AAR 检查未发现不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符与分页指纹 v40 保持不变，原分发包摘要未变。
 
@@ -740,7 +740,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 | 背景 | 5,376,000 | 4,288,069 → 0 | 1 |
 | 横排单层文字 | 5,376,000 | 1,212,755 → 0 | 1 |
 
-[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L562)以字号 28px、区域高度 40px 验证 `ellipse 2em 40%`，按 56px 和 16px 的半径检查着色。Android API 34 和 iOS 27 模拟器分别在 1、1.5、2、3 倍及切回 1 倍时验证最近边圆形、显式半径重复椭圆和最近角椭圆。宿主分层与整页绘制逐像素一致。标准字形内部与同尺寸背景的蓝色通道最大差为 1，标准与多看写法在相邻行的最大通道差也为 1。未在多看客户端实测，竖排和圆锥渐变的限制仍见上节。
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L596)以字号 28px、区域高度 40px 验证 `ellipse 2em 40%`，按 56px 和 16px 的半径检查着色。Android API 34 和 iOS 27 模拟器分别在 1、1.5、2、3 倍及切回 1 倍时验证最近边圆形、显式半径重复椭圆和最近角椭圆。宿主分层与整页绘制逐像素一致。标准字形内部与同尺寸背景的蓝色通道最大差为 1，标准与多看写法在相邻行的最大通道差也为 1。未在多看客户端实测，竖排和圆锥渐变的限制仍见上节。
 
 隔离包 SHA-256 为 `3d903b92047552d60525919257c2272c18bab17b0b6a314b12c5e7373d6a0e26`。主仓桌面通过 2,468 项，缺表格和脚注冻结样书跳过 4 项。iOS 原生测试通过 2 项。独立引擎和带组件宿主分别通过 92 和 100 项。上一版预编译的 100 项测试直接加载新包通过。两套示例通过四目标编译，两个 AAR 未检出不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符和分页指纹 v40 未变。反射变化见[历史径向渐变类型的兼容边界](#历史径向渐变类型的兼容边界)。旧分发包未改动。
 
@@ -752,7 +752,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 [调度器](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaginationScheduler.kt#L28)没有等待者时跳过优先级查询。[单页交付](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1636)省去临时子列表，正文和表格行分别计量。[预算上界](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L143)按各章独占资源估算，包含位图、字体、内容和段落缓存。只在可能超限时进入原去重及淘汰逻辑。见[调度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderSessionTest.kt#L376)和[共享字体与缓存边界](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterCacheBudgetTest.kt#L69)。
 
-[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L319)从第二章章首回翻到上一章第 40 页，验证原文、可见范围、回弹、再提交和持久化回调。Android API 34、iOS 27 模拟器使用同一隔离包，在 1、1.5、2、3 倍及再次 1 倍密度下重新开书。每轮都能在宿主画布绘出预览末页，回弹后提交至 `epubcfi(/6/2!/4/80/1:0)`，逐页回到书首再翻至第二章。尚未在真机测量帧率或峰值内存。
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)从第二章章首回翻到上一章第 40 页，验证原文、可见范围、回弹、再提交和持久化回调。Android API 34、iOS 27 模拟器使用同一隔离包，在 1、1.5、2、3 倍及再次 1 倍密度下重新开书。每轮都能在宿主画布绘出预览末页，回弹后提交至 `epubcfi(/6/2!/4/80/1:0)`，逐页回到书首再翻至第二章。尚未在真机测量帧率或峰值内存。
 
 与 `af5dafe` 的隔离包对照。桌面 JVM 17，最大堆 768 MiB，新旧进程交替运行。每次测量从发起回翻前开始，至预览返回真值并提交结束，不含动画。下表汇总各版全部有效样本，P95 用最近秩。通知为会话页面发布计数的增量，可能包含同期其他章节的交付。界面线程指桌面宿主的调用线程，分配量来自 JVM 线程计数器。
 
@@ -792,7 +792,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 [画刷](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L366)保留渐变区域，按一圈可见范围截取色带，跨越边界时补上插值颜色。重复渐变保留首色标的相位，零周期沿用 Chrome 实测的末色。重复展开超过 4,096 个色标时使用一周期的加权平均色。[绘制回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L133)覆盖偏心、逆序、负角度、整圈外色标、零周期和极短周期。
 
-[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L570)用同一渐变分别画背景、标准渐变字和多看文字。首次实现中，1 倍密度的像素 (51, 16) 正好落在 45° 接缝上，背景为红色，文字为蓝色。单纯重排色标在 1.5 倍密度仍有差异。现为斜向旋转预留 1/4096 度的舍入余量，优先取顺时针一侧。半径 2,048 像素处的位移小于 0.01 像素。宿主整页与分层绘制均通过 1、1.5、2、3 倍验证。
+[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L604)用同一渐变分别画背景、标准渐变字和多看文字。首次实现中，1 倍密度的像素 (51, 16) 正好落在 45° 接缝上，背景为红色，文字为蓝色。单纯重排色标在 1.5 倍密度仍有差异。现为斜向旋转预留 1/4096 度的舍入余量，优先取顺时针一侧。半径 2,048 像素处的位移小于 0.01 像素。宿主整页与分层绘制均通过 1、1.5、2、3 倍验证。
 
 桌面独立宿主用同一份程序加载 `3258ff2` 和新包。Chrome 159.0.8154.108 关闭 GPU，使用 240 × 40 CSS 像素区域、白底和 28px Menlo，覆盖 20 组背景及相同样式的文字，分别取 1、2、3 倍截图。任一 RGB 通道相差超过 2 计为超差。
 
@@ -808,3 +808,13 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 [底层类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1518)保留单参数构造、解构、默认复制和替换色标。用旧包编译的 Kotlin 程序直接加载新包，以上调用及默认实例的散列和字符串对照通过。`CssConicGradient::class.isData` 从 `true` 变为 `false`，依赖数据类反射的宿主需要适配。JVM 字节码可见内部四参数构造和带模块后缀的角度、中心读取方法，不承诺其 Java 调用兼容性。两个推荐包的 JVM 公开描述符与六份 Kotlin 签名未变。
 
 隔离包 SHA-256 为 `5d8d628a0d2c6df6fd983c48fc4290d60dca2590e05790c35bfca0ee7a7c6edf`。主仓桌面通过 2,476 项，缺冻结表格及脚注样书跳过 4 项。iOS 原生通过 3 项。解压后的纯引擎和带组件宿主分别通过 94 项和 102 项，旧开发包预编译的 101 项宿主测试可直接加载新包。两个示例均通过四目标编译。两份 Android AAR 未检出不兼容调用。首版归档与校验文件保持原样。
+
+### 多看出血与跨版本位置恢复
+
+[贴边判定](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageBleed.kt#L32)限制普通图文的扩展范围。[图片排版](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L438)仅为请求横向出血的图片判定可用宽度，宽度变化时复用已解析的路径、位图和固有尺寸。全向整纸扩展和满宽图的限宽规则见[兼容性说明](多看扩展兼容性.md)。
+
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)在 160 × 140 正文和四周留白的纸面上依次绘制三张 64 × 32 图片。第一张未同时贴近两侧，左边保留在 0。第二张右对齐至纸面 168，第三张下沿与后文起点同为 96。Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度验证图片框、宿主替换绘制、边缘像素和 CFI 命中。iOS 首次跑完整套宿主检查时在贴边检查通过后超时，同一程序单独重跑通过。未验证真机和多看客户端。
+
+[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)从 v40 升至 v41。[恢复逻辑](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1542)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
+
+隔离包 SHA-256 为 `f948c77e157dc048e0f738bc47d300832f5104a2541ec5632570a6649e43cb21`。主仓桌面通过 2,481 项，缺表格和脚注样书跳过 4 项，iOS 原生通过 3 项。独立引擎与带组件宿主分别通过 95 和 103 项，上一开发包预编译的 102 项测试直接加载新包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符未变。两套示例均通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档校验通过，本次未发布新版本。

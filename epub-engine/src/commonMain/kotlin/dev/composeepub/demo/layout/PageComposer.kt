@@ -231,9 +231,9 @@ internal class PageComposer(
         val chapterBanner = pages.isEmpty() && !draft.hasContent && !box.hasContent && trailing > 0f &&
             band.bleed.top && !band.bleed.bottom && (band.backgroundImage != null || band.gradient != null)
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
-        // 纯背景头图的高度包含纸面上边距，作者流仍按声明高度计算。
-        if (chapterBanner && pages.isEmpty()) used += band.paper.top
         draft.bands[band]?.let { range ->
+            // 仅实际贴到正文顶边的头图扣除纸面上边距。
+            if (chapterBanner && pages.isEmpty() && range.top <= .01f) used += band.paper.top
             val bottom = if (range.publication) beforeRange?.let { it.bottom + difference } ?: range.bottom else used
             draft.bands[band] = range.copy(bottom = maxOf(range.top, bottom), ends = true)
         }
@@ -844,11 +844,11 @@ internal class PageComposer(
         }
     }
 
-    private fun placeImage(block: PreparedBox?, height: Float, endings: List<PreparedBox>): Float {
-        val first = pages.isEmpty() && !draft.hasContent
+    private fun placeImage(
+        block: PreparedBox?, height: Float, endings: List<PreparedBox>, edges: CssBleed, first: Boolean,
+    ): Float {
         val (placed) = place(LineBox(0f, height), endings)
         if (block == null) return placed
-        val edges = block.band.bleed
         if (first && edges.top) {
             // 章首图抵消祖先间距，仅保留图片自己的上边距。作者盒的自然高度仍由原始流计算。
             val top = block.band.paper.top + block.marginTop + block.insetTop
@@ -864,8 +864,9 @@ internal class PageComposer(
         val previousDraft = draft
         val previousBottom = used
         val block = activeBands.lastOrNull()?.box
-        val edges = block?.band?.bleed ?: noBleed
-        val top = placeImage(block, image.size.height, endings)
+        val first = pages.isEmpty() && !draft.hasContent
+        val edges = block?.band?.bleed?.inFlow(first) ?: noBleed
+        val top = placeImage(block, image.size.height, endings, edges, first)
         draft.bottomEdge = null
         val free = box.width - image.size.width
         val rtl = node.style.direction == CssDirection.Rtl

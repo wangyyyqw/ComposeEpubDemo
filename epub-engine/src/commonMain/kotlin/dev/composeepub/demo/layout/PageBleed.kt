@@ -33,8 +33,22 @@ internal fun PageBand.decorationBleed(rect: Rect, width: Int, height: Int, whole
     if (cover && whole && margin == CssInsets() &&
         abs(rect.width - width) < .01f && abs(rect.height - height) < .01f
     ) return allEdges
-    return bleed
+    if (!bleed.any || bleed == allEdges) return bleed
+    // 页中装饰不得向上覆盖前文。下出血跟随正文流，不延伸到纸面底部。
+    val sides = bleed.atSides(rect.left - margin.left.resolve(width.toFloat()),
+        rect.right + margin.right.resolve(width.toFloat()), width)
+    return sides.inFlow(rect.top <= .01f)
 }
+
+/** 全向出血保留整纸行为。普通图文的底边跟随后文，不吸附页脚。 */
+internal fun CssBleed.inFlow(atTop: Boolean): CssBleed = when {
+    !bottom && (!top || atTop) || this == allEdges -> this
+    else -> copy(top = top && atTop, bottom = false)
+}
+
+/** 单向贴边要求已贴近对应的正文边界，双向贴边要求左右同时满足。 */
+internal fun CssBleed.atSides(start: Float, end: Float, width: Int): CssBleed =
+    if ((left && start > .01f) || (right && end < width - .01f)) copy(left = false, right = false) else this
 
 /** 负外边距仅放宽对应侧的裁剪，不拉伸背景，也不让续页重画首片顶边。 */
 internal fun PageBand.marginEdges(rect: Rect, width: Int): CssBleed {

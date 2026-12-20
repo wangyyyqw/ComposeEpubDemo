@@ -338,6 +338,17 @@ class BackgroundImageCssTest {
     }
 
     @Test
+    fun 多看出血只接受完整方向而不按子串误判() {
+        for (invalid in listOf("small", "bright", "leftover", "top-leftover", "left right unknown", "none top")) {
+            val style = styled(".box{duokan-bleed:bottom;-duokan-bleed:$invalid!important}").find("div").style
+            assertEquals(CssBleed(bottom = true), style.bleed, invalid)
+        }
+        assertEquals(false, styled(".box{duokan-bleed:bad}").find("div").style.hasDeclaredBleed)
+        val spaced = styled(".box{--s:top right;duokan-bleed:var(--s)}").find("div").style
+        assertEquals(CssBleed(right = true, top = true), spaced.bleed)
+    }
+
+    @Test
     fun `圆角保留独立双轴半径与单角覆盖`() {
         val style = styled(".box {font-size:20px; border-radius:1em 20% 3px/5% 8px; border-top-right-radius:0}")
             .find("div").style

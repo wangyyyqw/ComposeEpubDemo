@@ -277,6 +277,40 @@ class HostRenderingTest {
     }
 
     @Test
+    fun 多看出血以实际图片边界绘制且在相同位置命中原文() = withFixture(
+        cover = pngBytes(),
+        firstBody = """<style>body,div,p{margin:0}img{width:64px}p{font:16px/24px serif}</style>
+            <div style="duokan-bleed:leftright"><img src="cover.png"/></div>
+            <div style="-duokan-bleed:right;text-align:right"><img src="cover.png"/></div>
+            <div style="duokan-bleed:bottom"><img src="cover.png"/></div><p>后文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val bounds = listOf(Rect(0f, 0f, 64f, 32f), Rect(104f, 32f, 168f, 64f), Rect(0f, 64f, 64f, 96f))
+                for (d in listOf(1f, 1.5f, 2f, 3f)) {
+                    val page = book.layoutPaper(160, 140, Rect(-8f, -10f, 168f, 150f), devicePixelRatio = d)
+                    val data = page.data
+                    assertEquals(bounds, data.images.map { it.contentRect })
+                    assertEquals(96f, data.lines.single().rect.top, .01f)
+                    val calls = mutableListOf<Rect>()
+                    val custom = data.preparePaint(EpubPalette(Color.White, Color.Black)).withImageRenderer { _, target ->
+                        calls += target
+                        drawRect(Color.Green, target.topLeft, target.size)
+                        true
+                    }
+                    val pixels = frame(d) { custom.draw(this, Offset(8f, 10f) * d) }
+                    assertEquals(bounds, calls)
+                    assertEquals(Color.White, pixels[(4 * d).toInt(), (24 * d).toInt()])
+                    assertEquals(Color.Green, pixels[(172 * d).toInt(), (58 * d).toInt()])
+                    assertEquals(Color.White, pixels[(24 * d).toInt(), (154 * d).toInt()])
+                    assertEquals(assertNotNull(data.images[1].cfi), page.cfiAt(Offset(164f, 48f)))
+                    assertEquals(assertNotNull(data.images[2].cfi), page.cfiAt(bounds[2].center))
+                }
+            }
+        }
+    }
+
+    @Test
     fun 宿主在双倍密度画布分帧合成相邻页并控制高亮和回弹() = withFixture(firstBody = "<p>山海</p>") { file, cache ->
         runBlocking {
             withTimeout(30_000) {
