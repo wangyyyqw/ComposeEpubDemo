@@ -184,9 +184,13 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 方向关键字 `to top right` 等按渐变区域的实际宽高决定方向，相邻两角位于同一条等色线上。`45deg` 始终保持固定角度。平铺背景使用单块瓦片的宽高，横排标题和行内文字使用各自的填色范围。
 
-横排文字和背景均支持线性、径向、重复线性、重复径向及基础圆锥渐变。径向渐变支持圆形和椭圆，中心可用 `at top right`、`at 25% 60%` 或 `at right 12px bottom 8px`。默认半径为 `farthest-corner`，也可指定 `closest-side`、`farthest-side` 或 `closest-corner`。一个长度表示圆半径，两个长度或百分比分别指定椭圆的水平和垂直半径。例如 `radial-gradient(ellipse 2em 40% at 25% 60%, red, blue)` 的水平半径为两倍元素字号，垂直半径为渐变区域高度的 40%。
+横排文字和背景均支持线性、径向、圆锥渐变以及各自的重复写法。径向渐变支持圆形和椭圆，中心可用 `at top right`、`at 25% 60%` 或 `at right 12px bottom 8px`。默认半径为 `farthest-corner`，也可指定 `closest-side`、`farthest-side` 或 `closest-corner`。一个长度表示圆半径，两个长度或百分比分别指定椭圆的水平和垂直半径。例如 `radial-gradient(ellipse 2em 40% at 25% 60%, red, blue)` 的水平半径为两倍元素字号，垂直半径为渐变区域高度的 40%。
 
-圆半径不接受百分比。同一半径的 `calc()` 不支持把长度与百分比相加减。任一半径为零时，普通渐变使用末色，重复渐变在仍有相对色带宽度时按宽度合色。圆锥渐变仅支持从十二点顺时针等分的纯色列表，例如 `conic-gradient(red, lime, blue, red)`。
+圆半径不接受百分比。同一半径的 `calc()` 不支持把长度与百分比相加减。任一半径为零时，普通渐变使用末色，重复渐变在仍有相对色带宽度时按宽度合色。
+
+圆锥渐变默认从十二点顺时针着色。`from` 指定起始角，`at` 指定中心。色标接受百分比、角度和无单位的零，可以指定两个位置。例如 `repeating-conic-gradient(from 45deg at 25% 60%, red 0, blue 90deg)` 每 90 度重复一次。起始角和色标角度接受 `deg`、`grad`、`rad` 和 `turn`。可用同样的写法设置多看横排文字填色。
+
+重复周期为零时取末色。为限制绘制开销，重复展开超过 4,096 个色标时使用一个周期内的加权平均色。圆锥渐变暂不支持单独的过渡提示、角度计算表达式或指定插值色彩空间。斜向色带交界和字形的抗锯齿边缘可能与浏览器有像素差异。
 
 横排标题可以用多看 `duokan-text-fill: linear-gradient(to right, red, blue)`，也可以用以下 CSS。文字填色在文字排版结果中，宿主可直接调用 `page.draw` 或整页配色绘制。只读取行内的纯色属性会丢失画刷。墨水屏模式使用局部底色选择黑白文字。
 

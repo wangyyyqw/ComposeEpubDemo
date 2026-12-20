@@ -560,7 +560,24 @@ class HostRenderingTest {
 
     @Test
     fun 宿主单独绘制径向渐变字时色带与同尺寸背景对齐() {
-        val gradient = "repeating-radial-gradient(ellipse 2em 40% at 25% 60%,red 10px,blue 40px)"
+        assertGradientLayers("repeating-radial-gradient(ellipse 2em 40% at 25% 60%,red 10px,blue 40px)") { blue ->
+            // 竖直半径为 16px，距中心 8px 对应水平半径 56px 的一半。
+            assertEquals(.6f, blue, .07f)
+        }
+    }
+
+    @Test
+    fun 宿主绘制圆锥渐变字与多看填色保持偏心和旋转() {
+        assertGradientLayers("conic-gradient(from 45deg at 25% 60%,red 0,blue 360deg)") { blue ->
+            assertEquals(.375f, blue, .02f)
+        }
+        assertGradientLayers("repeating-conic-gradient(from 45deg at 25% 60%,red 0,blue 90deg)") { blue ->
+            // 正下方 180 度位于第二段色带中点，取样点有半像素偏移。
+            assertEquals(.5f, blue, .05f)
+        }
+    }
+
+    private fun assertGradientLayers(gradient: String, checkBlue: (Float) -> Unit) {
         val body = """<style>p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
             <div style="background:$gradient"></div>
             <p style="background:$gradient;background-clip:text;color:transparent">MMMMMMMM</p>
@@ -579,8 +596,7 @@ class HostRenderingTest {
                             }
                         }
                         val h = (40 * d).toInt()
-                        // 竖直半径为 16px，距中心 8px 对应水平半径 56px 的一半。
-                        assertEquals(.6f, page[(44 * d).toInt(), (32 * d).toInt()].blue, .07f)
+                        checkBlue(page[(44 * d).toInt(), (32 * d).toInt()].blue)
                         for (row in 1..2) {
                             var checked = 0
                             for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {

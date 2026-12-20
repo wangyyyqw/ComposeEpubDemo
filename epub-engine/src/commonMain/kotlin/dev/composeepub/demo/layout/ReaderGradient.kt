@@ -365,16 +365,73 @@ private fun CssGradient.gradientBrush(rect: Rect): ShaderBrush? {
 
 private fun CssConicGradient.conicBrush(rect: Rect): ShaderBrush? {
     if (stops.size < 2) return null
-    val center = rect.center
-    // 从三点旋转到十二点，只改变画刷坐标，保留原始字形和矩形。
-    val shader = SweepGradientShader(center, stops.map { Color(it.color.toInt()) })
+    val origin = rect.topLeft + Offset(center.x.resolve(rect.width), center.y.resolve(rect.height))
+    val shader = if (stops.all { it.position == null }) {
+        SweepGradientShader(origin, stops.map { Color(it.color.toInt()) })
+    } else {
+        val resolved = conicStops()
+        SweepGradientShader(origin, resolved.colors, resolved.positions)
+    }
+    // 画刷从三点开始，CSS 从十二点开始。旋转只作用于画刷坐标。
+    // 像素中心恰落在斜向接缝时取顺时针一侧，抵消矩阵平移和旋转的舍入差。
+    // 一圈的 8 个浮点间距，在半径 2048px 处小于 0.01px。
+    val rotation = angleDegrees % 360f - 90f
+    val angle = if (rotation % 90f == 0f) rotation else rotation - 1f / 4096f
+    if (angle == 0f) return ShaderBrush(shader)
     val matrix = Matrix().apply {
-        translate(center.x, center.y)
-        rotateZ(-90f)
-        translate(-center.x, -center.y)
+        translate(origin.x, origin.y)
+        rotateZ(angle)
+        translate(-origin.x, -origin.y)
     }
     return ShaderBrush(shader).apply { transform = matrix }
 }
+
+/** 扫描画刷仅覆盖一圈。把色带裁到可见区间，跨越接缝的部分在截点插值。 */
+private fun CssConicGradient.conicStops(): GradientStops {
+    val distances = stopDistances(1f)
+    val first = distances.first()
+    val period = distances.last() - first
+    if (repeating && period == 0f) return solidStops(Color(stops.last().color.toInt()))
+    val start = if (repeating) -positiveModulo(-first, period) else first
+    val count = if (repeating) ceil((1f - start) / period).toInt() else 1
+    // 避免极短周期引发无界展开。超过预算时以一周期的加权色代替。
+    if (count > 1 && count > DEFAULT_BACKGROUND_TILE_LIMIT / stops.size) {
+        return solidStops(averageColor(distances))
+    }
+    val colors = ArrayList<Color>(stops.size)
+    val positions = ArrayList<Float>(stops.size)
+    for (cycle in 0 until count) {
+        appendCycle(distances, start + cycle * period) { position, color ->
+            positions.add(position)
+            colors.add(color)
+        }
+    }
+    if (colors.isEmpty()) return solidStops(Color((if (first > 1f) stops.first() else stops.last()).color.toInt()))
+    if (colors.size == 1) return solidStops(colors.first())
+    return GradientStops(0f, 1f, colors, positions)
+}
+
+private inline fun CssConicGradient.appendCycle(
+    distances: FloatArray, shift: Float, append: (Float, Color) -> Unit,
+) {
+    val first = distances.first()
+    var previous = shift
+    var left = Color(stops.first().color.toInt())
+    for (i in stops.indices) {
+        val position = if (repeating) shift + (distances[i] - first) else distances[i]
+        val color = Color(stops[i].color.toInt())
+        if (previous < 0f && position > 0f) append(0f, mixStops(left, color, -previous / (position - previous)))
+        if (position > 1f) {
+            if (previous < 1f) append(1f, mixStops(left, color, (1f - previous) / (position - previous)))
+            break
+        }
+        if (position >= 0f) append(position, color)
+        previous = position
+        left = color
+    }
+}
+
+private fun solidStops(color: Color) = GradientStops(0f, 1f, listOf(color, color))
 
 /** 字形与背景共用渐变方向、色标位置和重复周期。画刷只作用于文字前景。 */
 internal data class ReaderTextGradient(
@@ -471,9 +528,12 @@ private fun CssRadialGradient.radii(rect: Rect, center: Offset): Size {
 private fun CssRadialGradient.degenerateColor(): Color {
     val last = Color(stops.last().color.toInt())
     if (!repeating) return last
-    val positions = stopDistances(0f)
+    return averageColor(stopDistances(0f))
+}
+
+private fun CssGradient.averageColor(positions: FloatArray): Color {
     val period = positions.last() - positions.first()
-    if (period <= 0f) return last
+    if (period <= 0f) return Color(stops.last().color.toInt())
     var red = 0f
     var green = 0f
     var blue = 0f
@@ -574,7 +634,7 @@ private fun CssRadialGradient.radialStops(distances: FloatArray, cut: Float, rad
     return GradientStops(0f, radius, colors, positions)
 }
 
-/** 径向渐变在圆心截断时，按预乘透明度的 sRGB 插值补上截点颜色。 */
+/** 渐变在边缘截断时，按预乘透明度的 sRGB 插值补上截点颜色。 */
 private fun mixStops(left: Color, right: Color, t: Float): Color {
     val a = left.alpha * (1f - t)
     val b = right.alpha * t

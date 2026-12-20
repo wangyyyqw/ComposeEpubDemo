@@ -1017,45 +1017,44 @@ private fun parseGradient(value: String): CssGradient? {
     val kind = match.groupValues[2].lowercase()
     val parts = match.groupValues[3].cssSplit(",").map(String::cssTrim)
     if (parts.size < 2 || parts.first().isEmpty()) return null
-    if (kind == "conic") {
-        if (repeating) return null
-        val colors = parts.map { cssColor(it) as? UInt ?: return null }
-        return CssConicGradient(colors.map(::CssGradientStop))
-    }
-    val first = parseGradientStops(parts.first())
+    val angular = kind == "conic"
+    val first = parseGradientStops(parts.first(), angular)
     val prelude = if (first == null) parts.first() else ""
-    val stops = gradientStops(parts, first) ?: return null
+    val stops = gradientStops(parts, first, angular) ?: return null
+    if (angular) return conicGradient(prelude, stops, repeating)
     if (kind == "linear") return linearGradient(prelude, stops, repeating)
     return radialGradient(prelude, stops, repeating)
 }
 
-private fun gradientStops(parts: List<String>, first: List<CssGradientStop>?): List<CssGradientStop>? {
+private fun gradientStops(
+    parts: List<String>, first: List<CssGradientStop>?, angular: Boolean,
+): List<CssGradientStop>? {
     val stops = mutableListOf<CssGradientStop>()
     if (first != null) stops += first
     var hint = false
     for (index in 1 until parts.size) {
         val part = parts[index]
-        val colors = parseGradientStops(part)
+        val colors = parseGradientStops(part, angular)
         if (colors != null) {
             stops += colors
             hint = false
         } else {
             // 保留既有插值近似，仅允许两个色标之间的单个过渡提示。
-            if (hint || stops.isEmpty() || index == parts.lastIndex || cssMeasure(part) == null) return null
+            if (angular || hint || stops.isEmpty() || index == parts.lastIndex || cssMeasure(part) == null) return null
             hint = true
         }
     }
     return stops.takeIf { it.size >= 2 }
 }
 
-private fun parseGradientStops(text: String): List<CssGradientStop>? {
+private fun parseGradientStops(text: String, angular: Boolean): List<CssGradientStop>? {
     val words = text.backgroundWords()
     if (words.size !in 1..3) return null
     val color = cssColor(words.first()) as? UInt ?: return null
     if (words.size == 1) return listOf(CssGradientStop(color))
-    val first = gradientStop(color, words[1]) ?: return null
+    val first = gradientStop(color, words[1], angular) ?: return null
     if (words.size == 2) return listOf(first)
-    var second = gradientStop(color, words[2]) ?: return null
+    var second = gradientStop(color, words[2], angular) ?: return null
     if (first.position != null && second.position != null && second.position < first.position) {
         second = second.copy(position = first.position)
     } else if (first.positionPx != null && second.positionPx != null && second.positionPx < first.positionPx) {
@@ -1064,7 +1063,14 @@ private fun parseGradientStops(text: String): List<CssGradientStop>? {
     return listOf(first, second)
 }
 
-private fun gradientStop(color: UInt, token: String): CssGradientStop? {
+private fun gradientAngle(token: String): Float? =
+    cssAngleDegrees(token)?.takeIf { it == 0f || token.last().isLetter() }
+
+private fun gradientStop(color: UInt, token: String, angular: Boolean): CssGradientStop? {
+    if (angular && !token.endsWith('%')) {
+        val degrees = gradientAngle(token.lowercase()) ?: return null
+        return CssGradientStop(color, position = degrees / 360f)
+    }
     val measure = cssMeasure(token) ?: return null
     if (measure.unit == CssUnit.Percent) return CssGradientStop(color, position = measure.value / 100f)
     val px = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value
@@ -1075,7 +1081,7 @@ private fun linearGradient(prelude: String, stops: List<CssGradientStop>, repeat
     if (prelude.isEmpty()) return CssLinearGradient(180f, stops, repeating)
     val text = prelude.lowercase()
     if (!text.startsWith("to")) {
-        val angle = cssAngleDegrees(text)?.takeIf { it == 0f || text.last().isLetter() } ?: return null
+        val angle = gradientAngle(text) ?: return null
         return CssLinearGradient(angle, stops, repeating)
     }
     val words = text.cssWords()
@@ -1100,12 +1106,23 @@ private fun cornerAngle(words: List<String>): Float? = when {
     else -> null
 }
 
-private val RADIAL_CENTER = CssBackgroundPosition(CssLength(50f, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent))
+private fun conicGradient(prelude: String, stops: List<CssGradientStop>, repeating: Boolean): CssConicGradient? {
+    val words = prelude.lowercase().cssWords()
+    val from = words.firstOrNull() == "from"
+    val angle = if (from) gradientAngle(words.getOrNull(1) ?: return null) ?: return null else 0f
+    val at = if (from) 2 else 0
+    val center = when {
+        words.size == at -> DEFAULT_GRADIENT_CENTER
+        words[at] == "at" -> parsePositionWords(words.subList(at + 1, words.size)) ?: return null
+        else -> return null
+    }
+    return CssConicGradient(stops, angle, center, repeating)
+}
 
 private fun radialGradient(prelude: String, stops: List<CssGradientStop>, repeating: Boolean): CssRadialGradient? {
     val words = prelude.lowercase().cssWords()
     val at = words.indexOf("at")
-    val center = if (at < 0) RADIAL_CENTER else parsePositionWords(words.subList(at + 1, words.size)) ?: return null
+    val center = if (at < 0) DEFAULT_GRADIENT_CENTER else parsePositionWords(words.subList(at + 1, words.size)) ?: return null
     if (at == 0 || words.isEmpty()) return CssRadialGradient(CssRadialShape.Ellipse, center.x, center.y, stops, repeating)
     val end = if (at < 0) words.size else at
     // 形状可放在尺寸前或后，不能插入两条半径之间。

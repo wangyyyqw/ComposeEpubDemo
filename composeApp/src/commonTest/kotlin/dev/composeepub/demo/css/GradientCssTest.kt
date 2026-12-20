@@ -127,7 +127,7 @@ class GradientCssTest {
     }
 
     @Test
-    fun `基础圆锥渐变只接受纯色并按序保留`() {
+    fun `基础圆锥渐变纯色按序保留`() {
         val style = styled(".box { background-image: conic-gradient(red, #00ff00, rgb(0, 0, 255)) }")
             .find("div").style
         val gradient = assertNotNull(style.backgroundGradient as? CssConicGradient)
@@ -137,11 +137,33 @@ class GradientCssTest {
     }
 
     @Test
-    fun `超出冻结范围的圆锥渐变不覆盖旧声明`() {
+    fun 圆锥渐变保留角度双位置色标与重复方式() {
+        fun gradient(prefix: String, kind: String = "repeating-conic") = assertNotNull(styled(
+            ".box{background-image:$kind-gradient($prefix,red -25% 0,lime 100grad,blue .5turn 270deg)}",
+        ).find("div").style.backgroundGradient as? CssConicGradient)
+        val rotated = gradient("from -90deg at right 24px top 30%")
+        assertTrue(rotated.repeating)
+        assertEquals(listOf(-.25f, 0f, .25f, .5f, .75f), rotated.stops.map { it.position })
+        assertEquals(rotated, rotated.copy())
+        assertEquals(rotated, gradient("FROM -.25turn AT TOP 30% RIGHT 24px"))
+        assertEquals(4, setOf(rotated, gradient("at right 24px top 30%"), gradient("from -90deg"),
+            gradient("from -90deg at right 24px top 30%", "conic")).size)
+        val (stops) = rotated
+        assertEquals(CssConicGradient(stops), gradient("from 0 at center", "conic"))
+    }
+
+    @Test
+    fun 非法圆锥渐变不覆盖旧声明() {
         val unsupported = listOf(
-            "repeating-conic-gradient(red, blue)",
-            "conic-gradient(from 45deg, red, blue)",
-            "conic-gradient(red 20%, blue)",
+            "repeating-conic-gradient(from 12, red, blue)",
+            "conic-gradient(from 45%, red, blue)",
+            "conic-gradient(at top left from 10deg,red,lime)",
+            "conic-gradient(at right 20px top,red,lime)",
+            "conic-gradient(at left right,red,lime)",
+            "conic-gradient(red 4px, lime)",
+            "conic-gradient(red 10, lime)",
+            "conic-gradient(red 0 10deg 20%, lime)",
+            "conic-gradient(red, lime,)",
             "conic-gradient(red, blue, linear-gradient(white, black))",
         )
         unsupported.forEach { value ->

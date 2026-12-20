@@ -676,6 +676,8 @@ class ReaderPagePaintTest {
             "radial-gradient(closest-corner ellipse at 25% 60%,red 55%,blue 58%)",
             "repeating-radial-gradient(ellipse at 25% 60%,red 0px 15px,blue 15px 30px)",
             "conic-gradient(red,red,blue,blue)",
+            "conic-gradient(from .25turn at 40% 50%,red 0 180deg,blue 0)",
+            "repeating-conic-gradient(at 3em 50%,red -15deg 30deg,blue 30deg 75deg)",
         )
         for (gradient in gradients) {
             val standard = "background:$gradient;background-clip:text;color:transparent"

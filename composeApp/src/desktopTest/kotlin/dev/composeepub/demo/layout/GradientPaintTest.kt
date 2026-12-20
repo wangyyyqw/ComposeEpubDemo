@@ -130,6 +130,35 @@ class GradientPaintTest {
     }
 
     @Test
+    fun 圆锥渐变按指定中心顺时针旋转且跨越整圈的色标在接缝处插值() {
+        fun background(value: String) = paint(pages(".box{height:160px;background:conic-gradient($value)}").single())
+        val sectors = background("from 90deg at 25% 50%,red 0 90deg,lime 0 180deg,blue 0")
+        assertEquals(Color.Red, Color(sectors.getRGB(90, 120)))
+        assertEquals(Color.Green, Color(sectors.getRGB(30, 120)))
+        assertEquals(Color.Blue, Color(sectors.getRGB(90, 40)))
+        val extended = background("red -90deg,blue 125%")
+        assertEquals(1f / 6f, Color(extended.getRGB(120, 30)).blue, .01f)
+        assertEquals(5f / 6f, Color(extended.getRGB(119, 30)).blue, .01f)
+        assertEquals(Color.Red, Color(background("red 110%,blue 120%").getRGB(120, 80)))
+        assertEquals(Color.Blue, Color(background("red -100%,blue -20%").getRGB(120, 80)))
+    }
+
+    @Test
+    fun 重复圆锥渐变保留首色标偏移并限制极短周期的展开() {
+        fun background(stops: String) = paint(pages(".box{height:160px;background:repeating-conic-gradient($stops)}").single())
+        val shifted = background("red -30deg,blue 60deg")
+        for ((x, y) in listOf(120 to 30, 170 to 80, 119 to 130, 70 to 79)) {
+            assertEquals(1f / 3f, Color(shifted.getRGB(x, y)).blue, .01f)
+        }
+        val zero = background("red 30deg,blue 20deg")
+        val dense = background("red 0 .0001deg,blue .0001deg .0004deg")
+        for (x in listOf(0, 120, 239)) {
+            assertEquals(Color.Blue, Color(zero.getRGB(x, 80)))
+            assertEquals(Color(0xff4000bf), Color(dense.getRGB(x, 80)))
+        }
+    }
+
+    @Test
     fun `圆锥渐变从十二点起顺时针分布且不影响正文分页`() {
         val css = ".box { height: 200px; background-image: conic-gradient(red, lime, blue) }"
         val chapter = chapter(

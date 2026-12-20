@@ -1514,11 +1514,31 @@ class CssRadialGradient(
         "CssRadialGradient(shape=$shape, centerX=$centerX, centerY=$centerY, stops=$stops, repeating=$repeating)"
 }
 
-/** 基础圆锥渐变；色标均分一周，起点为 12 点并顺时针绘制。 */
-data class CssConicGradient(
+/** 色标位置按整圈归一化。保留原构造、解构和复制入口，替换配色时沿用方向与中心。 */
+class CssConicGradient internal constructor(
     override val stops: List<CssGradientStop>,
+    internal val angleDegrees: Float,
+    internal val center: CssBackgroundPosition,
+    override val repeating: Boolean,
 ) : CssGradient {
-    override val repeating: Boolean = false
+    constructor(stops: List<CssGradientStop>) : this(stops, 0f, DEFAULT_GRADIENT_CENTER, false)
+
+    operator fun component1(): List<CssGradientStop> = stops
+
+    fun copy(stops: List<CssGradientStop> = this.stops): CssConicGradient =
+        CssConicGradient(stops, angleDegrees, center, repeating)
+
+    override fun equals(other: Any?): Boolean = this === other || other is CssConicGradient &&
+        angleDegrees.compareTo(other.angleDegrees) == 0 && center == other.center &&
+        repeating == other.repeating && stops == other.stops
+
+    override fun hashCode(): Int {
+        val hash = stops.hashCode()
+        if (angleDegrees == 0f && center == DEFAULT_GRADIENT_CENTER && !repeating) return hash
+        return ((hash * 31 + angleDegrees.hashCode()) * 31 + center.hashCode()) * 31 + repeating.hashCode()
+    }
+
+    override fun toString(): String = "CssConicGradient(stops=$stops)"
 }
 
 /** `background-image` 的图片层；url 与渐变互斥，同一层最多一个。 */
@@ -1670,6 +1690,9 @@ internal val CssStyle.clipOverflow get() = backgroundPosition.area.clipOverflow
 internal val CssStyle.zIndex get() = backgroundPosition.area.zIndex
 
 internal val defaultBackgroundArea = CssBackgroundArea()
+internal val DEFAULT_GRADIENT_CENTER =
+    CssBackgroundPosition(CssLength(50f, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent))
+
 internal val defaultBleed = CssBleed()
 
 /** 背景定位的百分比以定位区域减去图像尺寸后的余量为基准。 */
