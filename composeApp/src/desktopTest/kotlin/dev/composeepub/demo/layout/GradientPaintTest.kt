@@ -251,6 +251,31 @@ class GradientPaintTest {
         }
     }
 
+    @Test
+    fun 渐变空间和提示改变中间色且不改变两端() {
+        fun sample(value: String, x: Int = 119) = Color(paint(pages(".box{height:160px;background:$value}").single()).getRGB(x, 80))
+        fun near(expected: Color, actual: Color) {
+            assertEquals(expected.red, actual.red, .012f)
+            assertEquals(expected.green, actual.green, .012f)
+            assertEquals(expected.blue, actual.blue, .012f)
+        }
+        near(Color(0xFF80007F), sample("linear-gradient(90deg,red,blue)"))
+        near(Color(0xFF8D54A2), sample("linear-gradient(90deg in oklab,red,blue)"))
+        near(Color(0xFF8D54A2), sample("linear-gradient(90deg,color(srgb 1 0 0),blue)"))
+        near(Color(0xFFBC00BC), sample("linear-gradient(in srgb-linear 90deg,red,blue)"))
+        near(Color(0xFFC20088), sample("linear-gradient(to right in lab,red,blue)"))
+        near(Color(0xFF810A90), sample("linear-gradient(to right in display-p3,red,blue)"))
+        near(Color(0xFF9B53A4), sample("linear-gradient(90deg,color(display-p3 1 0 0),color(display-p3 0 0 1))"))
+        near(Color(0xFFAD71A4), sample("linear-gradient(90deg,oklch(.8 .3 45deg),blue)"))
+        near(Color(0xFFE2899B), sample("linear-gradient(90deg in oklab,red,#0000ff40)"))
+        near(Color(0xFF4B00B4), sample("linear-gradient(to right,red,25%,blue)"))
+        near(Color(0xFFEB0014), sample("linear-gradient(to right,red,25%,blue)", 5))
+        near(Color(0xFF4B00B4), sample("linear-gradient(to right,red,60px,blue)"))
+        near(Color(0xFF8D54A2), sample("radial-gradient(circle 240px at left center in oklab,red,blue)"))
+        near(Color(0xFFBC00BC), sample("conic-gradient(in srgb-linear from 90deg at right center,red,blue)"))
+        near(Color(0xFF4B00B4), sample("conic-gradient(from 90deg at right center,red,90deg,blue)"))
+    }
+
     private fun pages(css: String): List<ReaderPage> {
         val chapter = chapter(css, EpubElement("div", mapOf("class" to "box"), listOf(EpubText("渐变块正文"))))
         return paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false)

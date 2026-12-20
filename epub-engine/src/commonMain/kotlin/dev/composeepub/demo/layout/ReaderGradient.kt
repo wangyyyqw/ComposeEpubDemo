@@ -21,6 +21,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssGradient
 import dev.composeepub.demo.css.CssGradientScope
+import dev.composeepub.demo.css.CssGradientStop
+import dev.composeepub.demo.css.InterpolatedStops
+import dev.composeepub.demo.css.stopDistances
 import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBackgroundLayer
 import dev.composeepub.demo.css.CssBackgroundOrigin
@@ -363,10 +366,13 @@ private fun CssGradient.gradientBrush(rect: Rect): ShaderBrush? {
     }
 }
 
+private fun CssGradient.paintStops(extent: Float): List<CssGradientStop> =
+    (stops as? InterpolatedStops)?.sample(extent) ?: stops
+
 private fun CssConicGradient.conicBrush(rect: Rect): ShaderBrush? {
     if (stops.size < 2) return null
     val origin = rect.topLeft + Offset(center.x.resolve(rect.width), center.y.resolve(rect.height))
-    val shader = if (stops.all { it.position == null }) {
+    val shader = if (stops !is InterpolatedStops && stops.all { it.position == null }) {
         SweepGradientShader(origin, stops.map { Color(it.color.toInt()) })
     } else {
         val resolved = conicStops()
@@ -388,7 +394,8 @@ private fun CssConicGradient.conicBrush(rect: Rect): ShaderBrush? {
 
 /** 扫描画刷仅覆盖一圈。把色带裁到可见区间，跨越接缝的部分在截点插值。 */
 private fun CssConicGradient.conicStops(): GradientStops {
-    val distances = stopDistances(1f)
+    val stops = paintStops(1f)
+    val distances = stops.stopDistances(1f)
     val first = distances.first()
     val period = distances.last() - first
     if (repeating && period == 0f) return solidStops(Color(stops.last().color.toInt()))
@@ -396,12 +403,12 @@ private fun CssConicGradient.conicStops(): GradientStops {
     val count = if (repeating) ceil((1f - start) / period).toInt() else 1
     // 避免极短周期引发无界展开。超过预算时以一周期的加权色代替。
     if (count > 1 && count > DEFAULT_BACKGROUND_TILE_LIMIT / stops.size) {
-        return solidStops(averageColor(distances))
+        return solidStops(averageColor(stops, distances))
     }
     val colors = ArrayList<Color>(stops.size)
     val positions = ArrayList<Float>(stops.size)
     for (cycle in 0 until count) {
-        appendCycle(distances, start + cycle * period) { position, color ->
+        appendCycle(stops, distances, start + cycle * period) { position, color ->
             positions.add(position)
             colors.add(color)
         }
@@ -412,7 +419,7 @@ private fun CssConicGradient.conicStops(): GradientStops {
 }
 
 private inline fun CssConicGradient.appendCycle(
-    distances: FloatArray, shift: Float, append: (Float, Color) -> Unit,
+    stops: List<CssGradientStop>, distances: FloatArray, shift: Float, append: (Float, Color) -> Unit,
 ) {
     val first = distances.first()
     var previous = shift
@@ -528,10 +535,11 @@ private fun CssRadialGradient.radii(rect: Rect, center: Offset): Size {
 private fun CssRadialGradient.degenerateColor(): Color {
     val last = Color(stops.last().color.toInt())
     if (!repeating) return last
-    return averageColor(stopDistances(0f))
+    val colors = paintStops(0f)
+    return averageColor(colors, colors.stopDistances(0f))
 }
 
-private fun CssGradient.averageColor(positions: FloatArray): Color {
+private fun averageColor(stops: List<CssGradientStop>, positions: FloatArray): Color {
     val period = positions.last() - positions.first()
     if (period <= 0f) return Color(stops.last().color.toInt())
     var red = 0f
@@ -553,38 +561,14 @@ private class GradientStops(
     val start: Float, val end: Float, val colors: List<Color>, val positions: List<Float>? = null,
 )
 
-/** 先按渐变线上的实际距离修正倒序位置，再平分两侧已定位色标之间的空缺。 */
-private fun CssGradient.stopDistances(extent: Float): FloatArray {
-    val distances = FloatArray(stops.size)
-    // 半径退化时百分比保留相对间距，绝对长度在零半径上折叠到原点。
-    val scale = if (extent == 0f) 1f else extent
-    fun distance(index: Int): Float? {
-        val stop = stops[index]
-        return stop.positionPx?.let { if (extent == 0f) 0f else it } ?: stop.position?.times(scale)
-    }
-    distances[0] = distance(0) ?: 0f
-    var previous = 0
-    for (index in 1..stops.lastIndex) {
-        val distance = distance(index) ?: if (index == stops.lastIndex) scale else continue
-        val start = distances[previous]
-        val end = max(start, distance)
-        distances[index] = end
-        if (index > previous + 1) {
-            val step = (end - start) / (index - previous)
-            for (i in previous + 1 until index) distances[i] = start + step * (i - previous)
-        }
-        previous = index
-    }
-    return distances
-}
-
 /** 线性渐变可移动画刷起点。径向渐变固定从圆心开始，需要将色带切回非负半径。 */
 private fun CssGradient.resolveStops(extent: Float): GradientStops? {
     if (stops.size < 2 || extent <= 0f) return null
+    val stops = paintStops(extent)
     if (stops.all { it.position == null && it.positionPx == null }) {
         return GradientStops(0f, extent, stops.map { Color(it.color.toInt()) })
     }
-    val distances = stopDistances(extent)
+    val distances = stops.stopDistances(extent)
     val first = distances.first()
     val last = distances.last()
     val period = last - first
@@ -594,7 +578,7 @@ private fun CssGradient.resolveStops(extent: Float): GradientStops? {
         val color = Color(stops.last().color.toInt())
         return GradientStops(0f, extent, listOf(color, color))
     }
-    if (this is CssRadialGradient) centeredStops(distances, extent, period)?.let { return it }
+    if (this is CssRadialGradient) centeredStops(stops, distances, extent, period)?.let { return it }
     val from = if (repeating) first else min(0f, first)
     val length = if (repeating) period else max(extent, last) - from
     val start = if (repeating) first % period else from
@@ -602,17 +586,17 @@ private fun CssGradient.resolveStops(extent: Float): GradientStops? {
     return GradientStops(start, start + length, stops.map { Color(it.color.toInt()) }, distances.asList())
 }
 
-private fun CssRadialGradient.centeredStops(distances: FloatArray, extent: Float, period: Float): GradientStops? {
+private fun CssRadialGradient.centeredStops(stops: List<CssGradientStop>, distances: FloatArray, extent: Float, period: Float): GradientStops? {
     val first = distances.first()
-    if (!repeating) return if (first >= 0f) null else radialStops(distances, 0f, max(extent, distances.last()))
+    if (!repeating) return if (first >= 0f) null else radialStops(stops, distances, 0f, max(extent, distances.last()))
     val cut = positiveModulo(-first, period)
     if (cut == 0f) return null
     for (i in distances.indices) distances[i] -= first
-    return radialStops(distances, cut, period)
+    return radialStops(stops, distances, cut, period)
 }
 
 /** 从圆心对应的色标位置开始，重复时在末色之后接上前半段，保留交界处的突变。 */
-private fun CssRadialGradient.radialStops(distances: FloatArray, cut: Float, radius: Float): GradientStops {
+private fun CssRadialGradient.radialStops(stops: List<CssGradientStop>, distances: FloatArray, cut: Float, radius: Float): GradientStops {
     val split = distances.indexOfFirst { it >= cut }
     val colors = ArrayList<Color>(stops.size + 2)
     val positions = ArrayList<Float>(stops.size + 2)

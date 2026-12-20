@@ -180,9 +180,24 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 开发版将书内颜色转成八位 sRGB。除 `rgb()`、`hsl()`、`hwb()` 外，还支持 `lab()`、`lch()`、`oklab()`、`oklch()`，以及 `color()` 的预定义空间 `srgb`、`srgb-linear`、`display-p3`、`display-p3-linear`、`a98-rgb`、`prophoto-rgb`、`rec2020`、`xyz`、`xyz-d50` 和 `xyz-d65`。例如 `oklch(60% 25% .5turn)` 在本库中输出 `#239382`，多看 `duokan-text-fill` 可使用同一写法。
 
-线性光 sRGB 的 50% 对应约 188，普通 sRGB 的 50% 对应 128。`rec2020` 采用 Chrome 159 的分段曲线，50% 灰输出 139，与 [CSS Color 4 中的 2.4 次幂曲线](https://www.w3.org/TR/css-color-4/#predefined-rec2020)有差异。独立颜色的缺失通道 `none` 按零处理。转换到 sRGB 后裁剪超出范围的通道。暂不支持相对颜色语法。输出不保留广色域或渐变插值所需的缺失通道信息。
+线性光 sRGB 的 50% 对应约 188，普通 sRGB 的 50% 对应 128。`rec2020` 采用 Chrome 159 的分段曲线，50% 灰输出 139，与 [CSS Color 4 中的 2.4 次幂曲线](https://www.w3.org/TR/css-color-4/#predefined-rec2020)有差异。独立颜色的缺失通道 `none` 按零处理。转换到 sRGB 后裁剪超出范围的通道。暂不支持相对颜色语法。最终画布仍输出 sRGB，渐变色标之间不会相互借用缺失通道。
 
-渐变和 `drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变过渡提示、逐像素抖动与浏览器可能有差异。
+`drop-shadow()` 使用同一套颜色转换。省略投影颜色或写 `currentColor` 时使用元素的文字颜色。渐变色标暂不支持 `currentColor`。
+
+### 渐变颜色与过渡提示
+
+背景、横排 `background-clip: text` 和多看填色共用渐变规则。传统色标默认使用 sRGB。任一色标使用 `lab()`、`lch()`、`oklab()`、`oklch()` 或 `color()` 时，默认改用 Oklab。显式指定 `in` 可以覆盖默认值。下表以从红到蓝的水平渐变为例。
+
+| CSS 值 | 绘制效果 |
+| --- | --- |
+| `linear-gradient(90deg, red, blue)` | 中点约为 `#800080` |
+| `linear-gradient(90deg in oklab, red, blue)` | 中点约为 `#8C53A2` |
+| `linear-gradient(in srgb-linear 90deg, red, blue)` | 中点约为 `#BC00BC` |
+| `linear-gradient(90deg, red, 25%, blue)` | 红蓝等量混合的位置移到宽度的四分之一 |
+
+`in` 可放在方向或形状参数之前或之后，支持上文列出的 `color()` 预定义空间以及 `lab`、`oklab`。透明度参与预乘插值。超出 sRGB 的现代色标尽量保留线性光分量，最后再转成八位 sRGB。暂不支持 `in hsl`、`in hwb`、`in lch`、`in oklch` 和指定色相路径。
+
+两个相邻色标之间可以有一个独立的过渡提示。线性和径向渐变接受长度或百分比，圆锥渐变接受角度或百分比。提示采用与 Chrome 相同的九点近似，色彩空间转换和抖动仍可能带来像素差异。宿主调用 `paint.draw` 或 `paint.drawTextSlice` 即可沿用书内渐变，无需在每帧重算色带。
 
 重复渐变以首末色标的距离为周期，保留第一个色标的偏移。例如 `repeating-linear-gradient(to right, red 10px 30px, blue 30px 50px)` 的周期为 40 像素，左端先出现 10 像素蓝色。线性和径向渐变允许负位置及超过 100% 的色标，未定位的中间色标在相邻已定位色标间均分。周期为零时跟随 Chrome 159 使用末色，[CSS Images 3](https://www.w3.org/TR/css-images-3/#repeating-gradients) 对该情况规定使用平均色。
 
@@ -194,7 +209,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 圆锥渐变默认从十二点顺时针着色。`from` 指定起始角，`at` 指定中心。色标接受百分比、角度和无单位的零，可以指定两个位置。例如 `repeating-conic-gradient(from 45deg at 25% 60%, red 0, blue 90deg)` 每 90 度重复一次。起始角和色标角度接受 `deg`、`grad`、`rad` 和 `turn`。可用同样的写法设置多看横排文字填色。
 
-重复周期为零时取末色。为限制绘制开销，重复展开超过 4,096 个色标时使用一个周期内的加权平均色。圆锥渐变暂不支持单独的过渡提示、角度计算表达式或指定插值色彩空间。斜向色带交界和字形的抗锯齿边缘可能与浏览器有像素差异。
+重复周期为零时取末色。为限制绘制开销，重复展开超过 4,096 个色标时使用一个周期内的加权平均色。圆锥渐变暂不支持角度计算表达式。斜向色带交界和字形的抗锯齿边缘可能与浏览器有像素差异。
 
 横排标题可以用多看 `duokan-text-fill: linear-gradient(to right, red, blue)`，也可以用以下 CSS。文字填色在文字排版结果中，宿主可直接调用 `page.draw` 或整页配色绘制。只读取行内的纯色属性会丢失画刷。墨水屏模式使用局部底色选择黑白文字。
 
@@ -576,7 +591,7 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-带新色彩空间的边框简写生效后，正文可用宽高和分页可能变化，布局指纹升至 v42。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化，布局指纹升至 v43。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 

@@ -2,6 +2,7 @@ package dev.composeepub.demo.css
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.PI
 import kotlin.math.abs
@@ -27,7 +28,10 @@ internal fun UInt.overColor(background: UInt): UInt {
 }
 
 /** 将 CSS 颜色转换为绘制侧使用的 0xAARRGGBB；URL 与渐变内联颜色可能保留大写。 */
-internal fun cssColor(value: String): Any? {
+internal fun cssColor(value: String): Any? = cssColor(value, null)
+
+/** 现代颜色作为渐变色标时同时交付线性光分量，以免在插值前裁掉超出 sRGB 的颜色。 */
+internal fun cssColor(value: String, onModern: ((Color) -> Unit)?): Any? {
     val text = value.trim().lowercase()
     return when {
         text == "transparent" -> 0u
@@ -36,9 +40,9 @@ internal fun cssColor(value: String): Any? {
         text.startsWith("rgb(") || text.startsWith("rgba(") -> functionalColor(text, "rgb")
         text.startsWith("hsl(") || text.startsWith("hsla(") -> functionalColor(text, "hsl")
         text.startsWith("hwb(") -> functionalColor(text, "hwb")
-        text.startsWith("color(") -> functionalColor(text, "color")
+        text.startsWith("color(") -> functionalColor(text, "color", onModern)
         text.startsWith("lab(") || text.startsWith("lch(") ||
-            text.startsWith("oklab(") || text.startsWith("oklch(") -> functionalColor(text, text.substringBefore('('))
+            text.startsWith("oklab(") || text.startsWith("oklch(") -> functionalColor(text, text.substringBefore('('), onModern)
         else -> NAMED_COLORS[text]
     }
 }
@@ -58,17 +62,17 @@ private fun hexColor(value: String): UInt? {
     return if (size == 3 || size == 6) 0xFF000000u or parsed else (parsed shr 8) or (parsed shl 24)
 }
 
-private fun functionalColor(value: String, function: String): UInt? {
+private fun functionalColor(value: String, function: String, onModern: ((Color) -> Unit)? = null): UInt? {
     if (!value.endsWith(')')) return null
     val body = value.substring(value.indexOf('(') + 1, value.lastIndex)
-    if (function != "color") return channelColor(body, function)
+    if (function != "color") return channelColor(body, function, null, onModern)
     val cursor = CssCursor(body)
     val profile = cursor.identifier() ?: return null
     if (!cursor.skipSpace()) return null
-    return channelColor(cursor.remainder, function, profile)
+    return channelColor(cursor.remainder, function, profile, onModern)
 }
 
-private fun channelColor(body: String, model: String, profile: String? = null): UInt? {
+private fun channelColor(body: String, model: String, profile: String?, onModern: ((Color) -> Unit)?): UInt? {
     val legacy = ',' in body
     if (legacy && model != "rgb" && model != "hsl") return null
     val components = colorChannels(body, legacy) ?: return null
@@ -76,11 +80,10 @@ private fun channelColor(body: String, model: String, profile: String? = null): 
     val (red, green, blue) = when (model) {
         "hsl", "hwb" -> hueChannels(components, legacy, model == "hwb")
         "rgb" -> rgbChannels(components, legacy, model)
-        "color" -> when (profile) {
-            "srgb", "srgb-linear" -> rgbChannels(components, false, profile)
-            else -> profileChannels(components, profile ?: return null)
-        }
-        else -> labChannels(components, model)
+        "color" -> if (onModern == null && (profile == "srgb" || profile == "srgb-linear")) {
+            rgbChannels(components, false, profile)
+        } else profileChannels(components, profile ?: return null)?.encode(alpha, onModern)
+        else -> labChannels(components, model)?.encode(alpha, onModern)
     } ?: return null
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
@@ -207,9 +210,18 @@ private fun encodeSrgb(linear: Double): UInt {
     return (encoded * 255).roundToInt().toUInt()
 }
 
-private fun linearRgb(r: Double, g: Double, b: Double) = Triple(encodeSrgb(r), encodeSrgb(g), encodeSrgb(b))
+private class LinearRgb(val r: Double, val g: Double, val b: Double) {
+    fun encode(alpha: UInt, onModern: ((Color) -> Unit)?): Triple<UInt, UInt, UInt> {
+        if (onModern != null) {
+            val space = ColorSpaces.LinearExtendedSrgb
+            fun channel(value: Double) = value.toFloat().coerceIn(space.getMinValue(0), space.getMaxValue(0))
+            onModern(Color(channel(r), channel(g), channel(b), alpha.toFloat() / 255f, space))
+        }
+        return Triple(encodeSrgb(r), encodeSrgb(g), encodeSrgb(b))
+    }
+}
 
-private fun labChannels(channels: List<String>, model: String): Triple<UInt, UInt, UInt>? {
+private fun labChannels(channels: List<String>, model: String): LinearRgb? {
     val ok = model.startsWith("ok")
     val scale = if (ok) 1.0 else 100.0
     val lightness = colorNumber(channels[0], scale)?.coerceIn(0.0, scale) ?: return null
@@ -231,26 +243,26 @@ private fun labChannels(channels: List<String>, model: String): Triple<UInt, UIn
 
 // CSS Color 4 的转换矩阵预先合并至线性 sRGB，避免逐色创建中间矩阵和向量。
 // https://www.w3.org/TR/css-color-4/#color-conversion-code
-private fun okLabToRgb(lightness: Double, a: Double, b: Double): Triple<UInt, UInt, UInt> {
+private fun okLabToRgb(lightness: Double, a: Double, b: Double): LinearRgb {
     fun cube(x: Double) = x * x * x
     val l = cube(lightness + .396337777376 * a + .215803757310 * b)
     val m = cube(lightness - .105561345816 * a - .063854172826 * b)
     val s = cube(lightness - .089484177530 * a - 1.291485548019 * b)
-    return linearRgb(
+    return LinearRgb(
         4.076741636076 * l - 3.307711539258 * m + .230969903182 * s,
         -1.268437973285 * l + 2.609757349288 * m - .341319376003 * s,
         -.004196076139 * l - .703418617936 * m + 1.707614694075 * s,
     )
 }
 
-private fun labToRgb(lightness: Double, a: Double, b: Double): Triple<UInt, UInt, UInt> {
+private fun labToRgb(lightness: Double, a: Double, b: Double): LinearRgb {
     fun inverse(t: Double) = if (t > 6.0 / 29) t * t * t else (116 * t - 16) * 27 / 24389
     val y = (lightness + 16) / 116
     return xyzD50ToRgb(inverse(y + a / 500) * (.3457 / .3585), inverse(y), inverse(y - b / 200) * (.2958 / .3585))
 }
 
 /** 已合并从 D50 到 D65 的 Bradford 色适应。 */
-private fun xyzD50ToRgb(x: Double, y: Double, z: Double) = linearRgb(
+private fun xyzD50ToRgb(x: Double, y: Double, z: Double) = LinearRgb(
     3.134135852900 * x - 1.617385998018 * y - .490662217911 * z,
     -.978795476556 * x + 1.916254377396 * y + .033442873390 * z,
     .071955392558 * x - .228976759815 * y + 1.405386035113 * z,
@@ -260,7 +272,7 @@ private fun linearChannel(token: String, model: String): Double? {
     val value = colorNumber(token, 1.0) ?: return null
     val v = abs(value)
     val magnitude = when (model) {
-        "display-p3" -> if (v <= .04045) v / 12.92 else ((v + .055) / 1.055).pow(2.4)
+        "srgb", "display-p3" -> if (v <= .04045) v / 12.92 else ((v + .055) / 1.055).pow(2.4)
         "a98-rgb" -> v.pow(563.0 / 256)
         "prophoto-rgb" -> if (v <= 1.0 / 32) v / 16 else v.pow(1.8)
         // 对齐浏览器当前使用的 Rec. 2020 分段传递曲线。
@@ -270,28 +282,29 @@ private fun linearChannel(token: String, model: String): Double? {
     return value.sign * magnitude
 }
 
-private fun profileChannels(channels: List<String>, model: String): Triple<UInt, UInt, UInt>? {
+private fun profileChannels(channels: List<String>, model: String): LinearRgb? {
     val x = linearChannel(channels[0], model) ?: return null
     val y = linearChannel(channels[1], model) ?: return null
     val z = linearChannel(channels[2], model) ?: return null
     return when (model) {
+        "srgb", "srgb-linear" -> LinearRgb(x, y, z)
         "xyz-d50" -> xyzD50ToRgb(x, y, z)
-        "xyz", "xyz-d65" -> linearRgb(
+        "xyz", "xyz-d65" -> LinearRgb(
             3.240969941905 * x - 1.537383177570 * y - .498610760293 * z,
             -.969243636281 * x + 1.875967501508 * y + .041555057407 * z,
             .055630079697 * x - .203976958889 * y + 1.056971514243 * z,
         )
-        "display-p3", "display-p3-linear" -> linearRgb(
+        "display-p3", "display-p3-linear" -> LinearRgb(
             1.224940176281 * x - .224940176281 * y, -.042056954710 * x + 1.042056954710 * y,
             -.019637554590 * x - .078636045551 * y + 1.098273600141 * z,
         )
-        "a98-rgb" -> linearRgb(1.398355743961 * x - .398355743961 * y, y, -.042928989294 * y + 1.042928989294 * z)
-        "prophoto-rgb" -> linearRgb(
+        "a98-rgb" -> LinearRgb(1.398355743961 * x - .398355743961 * y, y, -.042928989294 * y + 1.042928989294 * z)
+        "prophoto-rgb" -> LinearRgb(
             2.034380849517 * x - .727635789934 * y - .306745059583 * z,
             -.228825731633 * x + 1.231742541190 * y - .002916809557 * z,
             -.008558828784 * x - .153266702138 * y + 1.161825530922 * z,
         )
-        "rec2020" -> linearRgb(
+        "rec2020" -> LinearRgb(
             1.660491002108 * x - .587641138789 * y - .072849863320 * z,
             -.124550474522 * x + 1.132899897126 * y - .008349422604 * z,
             -.018150763355 * x - .100578898008 * y + 1.118729661363 * z,

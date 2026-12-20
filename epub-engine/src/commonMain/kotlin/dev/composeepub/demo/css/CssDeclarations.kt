@@ -1,5 +1,8 @@
 package dev.composeepub.demo.css
 
+import androidx.compose.ui.graphics.Color as InkColor
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import dev.composeepub.demo.css.CssProperty.*
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.hasEpubUriScheme
@@ -1035,49 +1038,88 @@ private fun parseGradient(value: String): CssGradient? {
     val parts = match.groupValues[3].cssSplit(",").map(String::cssTrim)
     if (parts.size < 2 || parts.first().isEmpty()) return null
     val angular = kind == "conic"
-    val first = parseGradientStops(parts.first(), angular)
-    val prelude = if (first == null) parts.first() else ""
-    val stops = gradientStops(parts, first, angular) ?: return null
+    val parser = GradientStopParser(angular, parts.size)
+    val prefix = if (parser.addColor(parts.first())) "" else parts.first().lowercase()
+    var prelude = prefix
+    var space: ColorSpace? = null
+    if ("in" in prefix) {
+        val words = prefix.cssWords()
+        val index = words.indexOf("in")
+        if (index >= 0) {
+            if (index != 0 && index != words.size - 2) return null
+            space = gradientColorSpace(words.getOrNull(index + 1)) ?: return null
+            prelude = (if (index == 0) words.drop(2) else words.dropLast(2)).joinToString(" ")
+        }
+    }
+    val stops = parser.finish(parts, space) ?: return null
     if (angular) return conicGradient(prelude, stops, repeating)
     if (kind == "linear") return linearGradient(prelude, stops, repeating)
     return radialGradient(prelude, stops, repeating)
 }
 
-private fun gradientStops(
-    parts: List<String>, first: List<CssGradientStop>?, angular: Boolean,
-): List<CssGradientStop>? {
-    val stops = mutableListOf<CssGradientStop>()
-    if (first != null) stops += first
-    var hint = false
-    for (index in 1 until parts.size) {
-        val part = parts[index]
-        val colors = parseGradientStops(part, angular)
-        if (colors != null) {
-            stops += colors
-            hint = false
-        } else {
-            // 保留既有插值近似，仅允许两个色标之间的单个过渡提示。
-            if (angular || hint || stops.isEmpty() || index == parts.lastIndex || cssMeasure(part) == null) return null
-            hint = true
-        }
-    }
-    return stops.takeIf { it.size >= 2 }
+private fun gradientColorSpace(name: String?): ColorSpace? = when (name) {
+    "srgb" -> ColorSpaces.Srgb
+    // 不含缺失通道时，线性坐标之间的矩阵变换和颜色插值可交换次序。
+    "srgb-linear", "xyz", "xyz-d50", "xyz-d65", "display-p3-linear" -> ColorSpaces.LinearSrgb
+    "display-p3" -> ColorSpaces.DisplayP3
+    "a98-rgb" -> ColorSpaces.AdobeRgb
+    "prophoto-rgb" -> ColorSpaces.ProPhotoRgb
+    "rec2020" -> ColorSpaces.Bt2020
+    "lab" -> ColorSpaces.CieLab
+    "oklab" -> ColorSpaces.Oklab
+    else -> null
 }
 
-private fun parseGradientStops(text: String, angular: Boolean): List<CssGradientStop>? {
-    val words = text.backgroundWords()
-    if (words.size !in 1..3) return null
-    val color = cssColor(words.first()) as? UInt ?: return null
-    if (words.size == 1) return listOf(CssGradientStop(color))
-    val first = gradientStop(color, words[1], angular) ?: return null
-    if (words.size == 2) return listOf(first)
-    var second = gradientStop(color, words[2], angular) ?: return null
-    if (first.position != null && second.position != null && second.position < first.position) {
-        second = second.copy(position = first.position)
-    } else if (first.positionPx != null && second.positionPx != null && second.positionPx < first.positionPx) {
-        second = second.copy(positionPx = first.positionPx)
+/** 颜色与双位置在同一次解析中写入。仅有超域颜色或提示时才需要附加位置表。 */
+private class GradientStopParser(val angular: Boolean, count: Int) : (InkColor) -> Unit {
+    private val stops = ArrayList<CssGradientStop>(count)
+    private var hints: MutableMap<Int, CssGradientStop>? = null
+    private var wide: MutableMap<Int, InkColor>? = null
+    private var modern = false
+    private var extended: InkColor? = null
+
+    override fun invoke(color: InkColor) {
+        modern = true
+        if (color.red !in 0f..1f || color.green !in 0f..1f || color.blue !in 0f..1f) extended = color
     }
-    return listOf(first, second)
+
+    fun addColor(text: String): Boolean {
+        val words = text.backgroundWords()
+        if (words.size !in 1..3) return false
+        extended = null
+        val color = cssColor(words.first(), this) as? UInt ?: return false
+        val first = if (words.size == 1) CssGradientStop(color) else gradientStop(color, words[1], angular) ?: return false
+        val second = if (words.size < 3) null else gradientStop(color, words[2], angular) ?: return false
+        extended?.let {
+            val colors = wide ?: mutableMapOf<Int, InkColor>().also { map -> wide = map }
+            colors[stops.size] = it
+            if (second != null) colors[stops.size + 1] = it
+        }
+        stops.add(first)
+        if (second != null) stops.add(second.after(first))
+        return true
+    }
+
+    private fun CssGradientStop.after(first: CssGradientStop): CssGradientStop = when {
+        first.position != null && position != null && position < first.position -> first
+        first.positionPx != null && positionPx != null && positionPx < first.positionPx -> first
+        else -> this
+    }
+
+    fun finish(parts: List<String>, space: ColorSpace?): List<CssGradientStop>? {
+        for (index in 1 until parts.size) {
+            val part = parts[index]
+            if (addColor(part)) continue
+            if (stops.isEmpty() || index == parts.lastIndex) return null
+            val hint = gradientStop(0u, part, angular) ?: return null
+            val positions = hints ?: mutableMapOf<Int, CssGradientStop>().also { hints = it }
+            if (positions.put(stops.size, hint) != null) return null
+        }
+        if (stops.size < 2) return null
+        val mode = space ?: if (modern) ColorSpaces.Oklab else ColorSpaces.Srgb
+        if (mode == ColorSpaces.Srgb && hints == null && wide == null) return stops
+        return InterpolatedStops(stops, mode, hints.orEmpty(), wide.orEmpty())
+    }
 }
 
 private fun gradientAngle(token: String): Float? =

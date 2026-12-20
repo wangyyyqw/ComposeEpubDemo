@@ -1151,7 +1151,7 @@ private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit)
                 css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
                 css.opacity == 1f && css.mixBlendMode == CssMixBlendMode.Normal && css.clipPath == null &&
                 css.transforms.isEmpty() && css.filters.isEmpty() && css.backdropFilters.isEmpty() &&
-                css.backgroundLayers.isEmpty() && css.borderImage == null &&
+                css.backgroundLayers.all { it.gradient != null && it.url == null } && css.borderImage == null &&
                 css.border.horizontal + css.border.vertical == 0f &&
                 listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
                 !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&

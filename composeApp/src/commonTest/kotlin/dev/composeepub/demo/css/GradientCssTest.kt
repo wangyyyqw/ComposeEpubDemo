@@ -212,6 +212,43 @@ class GradientCssTest {
         assertNull(plain.find("span").style.backgroundGradient)
     }
 
+    @Test
+    fun 渐变插值空间保留原色标并参与样式比较() {
+        fun gradient(value: String) = assertNotNull(styled(
+            ".box{background:linear-gradient($value)}",
+        ).find("div").style.backgroundGradient as? CssLinearGradient)
+        val perceptual = gradient("to right in oklab,red,blue")
+        assertEquals(listOf(0xffff0000u, 0xff0000ffu), perceptual.stops.map { it.color })
+        assertEquals(perceptual, gradient("IN OKLAB TO RIGHT,red,blue"))
+        assertEquals(perceptual, gradient("to right,color(srgb 1 0 0),blue"))
+        assertEquals(perceptual, perceptual.copy())
+        assertEquals(perceptual, perceptual.copy(stops = perceptual.stops.toList()))
+        val p3 = gradient("to right,color(display-p3 1 0 0),blue")
+        assertEquals(perceptual.stops, p3.stops)
+        assertTrue(perceptual != p3)
+        assertEquals(p3, p3.copy(stops = p3.stops.toList()))
+        val ordinary = gradient("to right,red,blue")
+        assertEquals(ordinary, gradient("to right in srgb,color(srgb 1 0 0),blue"))
+        assertEquals(4, setOf(ordinary, perceptual, gradient("to right in lab,red,blue"),
+            gradient("in srgb-linear to right,red,blue")).size)
+        for (bad in listOf("to in oklab right", "in", "in unknown", "in lab in srgb", "in srgb longer hue")) {
+            val style = styled(".box{background:lime;background:linear-gradient($bad,red,blue)}").find("div").style
+            assertEquals(0xff00ff00u, style.backgroundColor, bad)
+        }
+    }
+
+    @Test
+    fun 过渡提示保留独立位置并拒绝连续提示和错误单位() {
+        fun gradient(value: String) = styled(".box{background:$value}").find("div").style.backgroundGradient
+        val hint = assertNotNull(gradient("linear-gradient(red,25%,blue)"))
+        assertEquals(2, hint.stops.size)
+        assertTrue(hint != gradient("linear-gradient(red,blue)"))
+        assertNotNull(gradient("conic-gradient(red,90deg,blue)"))
+        assertNull(gradient("conic-gradient(red,20px,blue)"))
+        assertNull(gradient("radial-gradient(red,10%,20%,blue)"))
+        assertNull(gradient("linear-gradient(red,40%)"))
+    }
+
     private fun styled(css: String): StyledElement {
         val box = EpubElement("div", mapOf("class" to "box"), listOf(
             EpubElement("span", mapOf("class" to "item"), listOf(EpubText("项"))),

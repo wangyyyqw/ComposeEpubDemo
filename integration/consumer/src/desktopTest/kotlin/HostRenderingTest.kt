@@ -611,7 +611,20 @@ class HostRenderingTest {
         }
     }
 
-    private fun assertGradientLayers(gradient: String, checkBlue: (Float) -> Unit) {
+    @Test
+    fun 宿主分层绘制时标准渐变字和多看填色沿用背景的插值空间与提示() {
+        assertGradientLayers("linear-gradient(to right in srgb-linear,red,blue)") { blue ->
+            assertEquals(.54f, blue, .02f)
+        }
+        assertGradientLayers("linear-gradient(90deg,red,25%,blue)") { blue ->
+            assertEquals(.5f, blue, .02f)
+        }
+        assertGradientLayers("linear-gradient(90deg in oklab,red,blue)", Color(0xFF8D54A2)) { blue ->
+            assertEquals(.428f, blue, .02f)
+        }
+    }
+
+    private fun assertGradientLayers(gradient: String, center: Color? = null, checkBlue: (Float) -> Unit) {
         val body = """<style>p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
             <div style="background:$gradient"></div>
             <p style="background:$gradient;background-clip:text;color:transparent">MMMMMMMM</p>
@@ -631,13 +644,21 @@ class HostRenderingTest {
                         }
                         val h = (40 * d).toInt()
                         checkBlue(page[(44 * d).toInt(), (32 * d).toInt()].blue)
+                        if (center != null) {
+                            val sample = page[(87 * d).toInt(), (20 * d).toInt()]
+                            assertEquals(center.red, sample.red, .012f)
+                            assertEquals(center.green, sample.green, .012f)
+                            assertEquals(center.blue, sample.blue, .012f)
+                        }
                         for (row in 1..2) {
                             var checked = 0
                             for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {
                                 val pixel = glyphs[x, row * h + y]
                                 assertEquals(page[x, row * h + y], pixel)
-                                if (pixel.green != 0f) continue
-                                assertEquals(page[x, y].red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                                val background = page[x, y]
+                                if (pixel.green != background.green) continue
+                                assertEquals(background.red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                                assertEquals(background.blue, pixel.blue, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
                                 checked++
                             }
                             assertTrue(checked > 100)
@@ -679,6 +700,35 @@ class HostRenderingTest {
                     }
                     assertTrue(ink > 20)
                     assertEquals(page.firstCfi, page.cfiAt(data.boundsForRange(0, 1).single().center))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 浮动文字的行内渐变保留正文绕排和原文位置() {
+        for (side in listOf("left", "right")) {
+            val body = """<style>body,div,p{margin:0;font:18px/20px monospace}div{float:$side;width:70px}
+                span{background:linear-gradient(90deg in oklab,red,blue)}</style>
+                <div><span>ABC</span></div><p>Read text Read text Read text Read text Read text</p>"""
+            withFixture(firstBody = body) { file, cache ->
+                runBlocking {
+                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                        val page = book.layout(176, 160)
+                        val data = page.data
+                        val (label, first, next) = data.lines
+                        assertEquals(label.baseline, first.baseline, .01f)
+                        if (side == "left") assertTrue(first.rect.left >= 70f) else assertTrue(first.rect.right <= 106f)
+                        assertEquals(0f, next.rect.left, .01f)
+                        assertEquals(first.firstCfi, page.cfiAt(data.boundsForRange(3, 4).single().center))
+                        val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                        val pixels = frame(1f) { paint.draw(this) }
+                        val ink = (0 until 20).flatMap { y ->
+                            (label.rect.left.toInt() until label.rect.right.toInt()).map { x -> pixels[x, y] }
+                        }
+                        assertTrue(ink.any { it.red > .8f && it.blue < .4f })
+                        assertTrue(ink.any { it.blue > .8f && it.red < .4f })
+                    }
                 }
             }
         }

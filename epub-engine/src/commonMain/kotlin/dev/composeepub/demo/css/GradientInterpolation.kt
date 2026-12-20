@@ -1,0 +1,187 @@
+package dev.composeepub.demo.css
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.toArgb
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.pow
+
+private const val MAX_SAMPLED_STOPS = 4096
+
+/** 先按渐变线上的实际距离修正倒序位置，再平分两侧已定位色标之间的空缺。 */
+internal fun List<CssGradientStop>.stopDistances(extent: Float): FloatArray {
+    val distances = FloatArray(size)
+    // 半径退化时百分比保留相对间距，绝对长度在零半径上折叠到原点。
+    val scale = if (extent == 0f) 1f else extent
+    fun distance(index: Int): Float? {
+        val stop = this[index]
+        return stop.positionPx?.let { if (extent == 0f) 0f else it } ?: stop.position?.times(scale)
+    }
+    distances[0] = distance(0) ?: 0f
+    var previous = 0
+    for (index in 1..lastIndex) {
+        val distance = distance(index) ?: if (index == lastIndex) scale else continue
+        val start = distances[previous]
+        val end = max(start, distance)
+        distances[index] = end
+        if (index > previous + 1) {
+            val step = (end - start) / (index - previous)
+            for (i in previous + 1 until index) distances[i] = start + step * (i - previous)
+        }
+        previous = index
+    }
+    return distances
+}
+
+/** 作者色标仍遵循 List 的相等语义。整个渐变还需比较插值空间和过渡提示。 */
+internal fun List<CssGradientStop>.sameStops(other: List<CssGradientStop>): Boolean {
+    if (this === other) return true
+    if (this !is InterpolatedStops) return other !is InterpolatedStops && this == other
+    return other is InterpolatedStops && space == other.space && hints == other.hints && wide == other.wide && this == other
+}
+
+internal fun List<CssGradientStop>.gradientHash(): Int =
+    if (this is InterpolatedStops) ((hashCode() * 31 + space.hashCode()) * 31 + hints.hashCode()) * 31 + wide.hashCode() else hashCode()
+
+/** 复制时沿用插值方式。数量变化后，旧提示和超域颜色的下标不再对应新色标。 */
+internal fun List<CssGradientStop>.withMixOf(source: List<CssGradientStop>): List<CssGradientStop> {
+    if (source !is InterpolatedStops || this is InterpolatedStops) return this
+    if (size != source.size) return InterpolatedStops(this, source.space, emptyMap(), emptyMap())
+    val retained = source.wide.filterKeys { this[it].color == source[it].color }
+    return InterpolatedStops(this, source.space, source.hints, retained)
+}
+
+/** 提示以下一个作者色标的下标为键。纯相对位置只需首次绘制时取样，混合长度依实际渐变线解析。 */
+internal class InterpolatedStops(
+    private val source: List<CssGradientStop>,
+    val space: ColorSpace,
+    val hints: Map<Int, CssGradientStop>,
+    val wide: Map<Int, Color>,
+) : AbstractList<CssGradientStop>() {
+    override val size: Int get() = source.size
+    override fun get(index: Int): CssGradientStop = source[index]
+
+    private val relative = none { it.positionPx != null } && hints.values.none { it.positionPx != null }
+    private class Sampled(val extent: Float, val stops: List<CssGradientStop>)
+
+    @Volatile
+    private var last: Sampled? = null
+
+    fun sample(extent: Float): List<CssGradientStop> {
+        val key = if (relative) 1f else extent
+        last?.let { if (it.extent == key) return it.stops }
+        return expand(key).also { last = Sampled(key, it) }
+    }
+
+    private fun expand(extent: Float): List<CssGradientStop> {
+        val entries = if (hints.isEmpty()) source else buildList {
+            for (i in source.indices) {
+                hints[i]?.let { add(it) }
+                add(source[i])
+            }
+        }
+        val distances = entries.stopDistances(extent)
+        val scale = if (extent == 0f) 1f else extent
+        val result = ArrayList<CssGradientStop>(size)
+        var index = 0
+        var start = distances[0] / scale
+        result.add(CssGradientStop(first().color, start))
+        for (i in 1 until size) {
+            val hint = if (i in hints) distances[++index] / scale else null
+            val end = distances[++index] / scale
+            if (end > start && result.size < MAX_SAMPLED_STOPS) {
+                val midpoint = if (hint == null) .5f else (hint - start) / (end - start)
+                appendInterval(i, start, end, midpoint, result)
+            }
+            result.add(CssGradientStop(source[i].color, end))
+            start = end
+        }
+        return result
+    }
+
+    private fun appendInterval(i: Int, start: Float, end: Float, midpoint: Float, result: MutableList<CssGradientStop>) {
+        val left = wide[i - 1] ?: Color(source[i - 1].color.toInt())
+        val right = wide[i] ?: Color(source[i].color.toInt())
+        if (left == right) return
+        val extended = left.colorSpace != ColorSpaces.Srgb || right.colorSpace != ColorSpaces.Srgb
+        val model = when {
+            extended && space == ColorSpaces.Srgb -> ColorSpaces.ExtendedSrgb
+            extended && space == ColorSpaces.LinearSrgb -> ColorSpaces.LinearExtendedSrgb
+            else -> space
+        }
+        if (midpoint != .5f || model != ColorSpaces.Srgb) {
+            GradientSegment(start, end, model, result).append(left, right, midpoint)
+        }
+    }
+}
+
+/** 着色器原生按 sRGB 插值。仅在曲线偏离直线时二分，限制细分深度和每条渐变的额外色标数。 */
+private class GradientSegment(
+    val start: Float, val end: Float, val space: ColorSpace, val output: MutableList<CssGradientStop>,
+) {
+    private var left = Color.Unspecified
+    private var right = Color.Unspecified
+    private class Sample(val position: Float, val weight: Float, val color: Color)
+
+    fun append(a: Color, b: Color, midpoint: Float) {
+        if (midpoint <= 0f) return add(0f, b)
+        if (midpoint >= 1f) return add(1f, a)
+        left = a.convert(space)
+        right = b.convert(space)
+        var previous = Sample(0f, 0f, a.convert(ColorSpaces.Srgb))
+        val last = Sample(1f, 1f, b.convert(ColorSpaces.Srgb))
+        if (midpoint == .5f) return split(previous, last, 0)
+        // 与浏览器相同，在提示点的短侧三等分，长侧从提示点起取十三等分的前六段。
+        val power = ln(.5f) / ln(midpoint)
+        val short = minOf(midpoint, 1f - midpoint)
+        for (i in if (midpoint < .5f) -2..6 else 6 downTo -2) {
+            val offset = if (i < 0) short * (3 + i) / 3 else short + (1 - short) * i / 13
+            val position = if (midpoint < .5f) offset else 1f - offset
+            val weight = position.pow(power)
+            val point = Sample(position, weight, mix(weight))
+            if (space != ColorSpaces.Srgb) split(previous, point, 2)
+            add(position, point.color)
+            previous = point
+        }
+        if (space != ColorSpaces.Srgb) split(previous, last, 2)
+    }
+
+    private fun split(a: Sample, b: Sample, depth: Int) {
+        if (depth == 12 || output.size >= MAX_SAMPLED_STOPS) return
+        val weight = (a.weight + b.weight) * .5f
+        val color = mix(weight)
+        if (depth >= 2 && closeToLine(a.color, b.color, color)) return
+        val middle = Sample((a.position + b.position) * .5f, weight, color)
+        split(a, middle, depth + 1)
+        add(middle.position, color)
+        split(middle, b, depth + 1)
+    }
+
+    private fun add(t: Float, color: Color) {
+        if (output.size >= MAX_SAMPLED_STOPS) return
+        output.add(CssGradientStop(color.toArgb().toUInt(), start + (end - start) * t))
+    }
+
+    private fun mix(t: Float): Color {
+        val a = left.alpha * (1f - t)
+        val b = right.alpha * t
+        val alpha = a + b
+        if (alpha == 0f) return Color.Transparent
+        return Color(
+            (left.red * a + right.red * b) / alpha,
+            (left.green * a + right.green * b) / alpha,
+            (left.blue * a + right.blue * b) / alpha,
+            alpha, space,
+        ).convert(ColorSpaces.Srgb)
+    }
+
+    private fun closeToLine(a: Color, b: Color, mid: Color): Boolean {
+        fun close(x: Float, y: Float, z: Float) = abs(x * a.alpha + y * b.alpha - 2f * z * mid.alpha) < 1.1f / 255f
+        return abs(a.alpha + b.alpha - 2f * mid.alpha) < 1.1f / 255f &&
+            close(a.red, b.red, mid.red) && close(a.green, b.green, mid.green) && close(a.blue, b.blue, mid.blue)
+    }
+}

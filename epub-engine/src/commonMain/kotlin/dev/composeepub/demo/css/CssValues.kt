@@ -1441,14 +1441,16 @@ class CssLinearGradient internal constructor(
         angleDegrees: Float = this.angleDegrees,
         stops: List<CssGradientStop> = this.stops,
         repeating: Boolean = this.repeating,
-    ): CssLinearGradient = CssLinearGradient(angleDegrees, stops, repeating, toCorner && angleDegrees == this.angleDegrees)
+    ): CssLinearGradient = CssLinearGradient(
+        angleDegrees, stops.withMixOf(this.stops), repeating, toCorner && angleDegrees == this.angleDegrees,
+    )
 
     override fun equals(other: Any?): Boolean = this === other || other is CssLinearGradient &&
         angleDegrees.compareTo(other.angleDegrees) == 0 && toCorner == other.toCorner &&
-        repeating == other.repeating && stops == other.stops
+        repeating == other.repeating && stops.sameStops(other.stops)
 
     override fun hashCode(): Int {
-        val hash = (31 * angleDegrees.hashCode() + stops.hashCode()) * 31 + repeating.hashCode()
+        val hash = (31 * angleDegrees.hashCode() + stops.gradientHash()) * 31 + repeating.hashCode()
         return if (toCorner) hash.inv() else hash
     }
 
@@ -1495,18 +1497,18 @@ class CssRadialGradient(
         centerY: CssLength = this.centerY,
         stops: List<CssGradientStop> = this.stops,
         repeating: Boolean = this.repeating,
-    ): CssRadialGradient = CssRadialGradient(shape, centerX, centerY, stops, repeating).also {
+    ): CssRadialGradient = CssRadialGradient(shape, centerX, centerY, stops.withMixOf(this.stops), repeating).also {
         // 圆形和椭圆的显式半径个数不同，更换形状时只沿用通用的尺寸关键字。
         if (shape == this.shape || size is CssRadialSize.Extent) it.size = size
     }
 
     override fun equals(other: Any?): Boolean = this === other || other is CssRadialGradient &&
         shape == other.shape && size == other.size && centerX == other.centerX && centerY == other.centerY &&
-        repeating == other.repeating && stops == other.stops
+        repeating == other.repeating && stops.sameStops(other.stops)
 
     override fun hashCode(): Int {
         val position = (shape.hashCode() * 31 + centerX.hashCode()) * 31 + centerY.hashCode()
-        val hash = (position * 31 + stops.hashCode()) * 31 + repeating.hashCode()
+        val hash = (position * 31 + stops.gradientHash()) * 31 + repeating.hashCode()
         return if (size == CssRadialSize.Extent.FarthestCorner) hash else hash * 31 + size.hashCode()
     }
 
@@ -1526,14 +1528,14 @@ class CssConicGradient internal constructor(
     operator fun component1(): List<CssGradientStop> = stops
 
     fun copy(stops: List<CssGradientStop> = this.stops): CssConicGradient =
-        CssConicGradient(stops, angleDegrees, center, repeating)
+        CssConicGradient(stops.withMixOf(this.stops), angleDegrees, center, repeating)
 
     override fun equals(other: Any?): Boolean = this === other || other is CssConicGradient &&
         angleDegrees.compareTo(other.angleDegrees) == 0 && center == other.center &&
-        repeating == other.repeating && stops == other.stops
+        repeating == other.repeating && stops.sameStops(other.stops)
 
     override fun hashCode(): Int {
-        val hash = stops.hashCode()
+        val hash = stops.gradientHash()
         if (angleDegrees == 0f && center == DEFAULT_GRADIENT_CENTER && !repeating) return hash
         return ((hash * 31 + angleDegrees.hashCode()) * 31 + center.hashCode()) * 31 + repeating.hashCode()
     }
