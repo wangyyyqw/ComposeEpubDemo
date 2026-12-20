@@ -155,6 +155,28 @@ class FloatCenterPaginationTest {
     }
 
     @Test
+    fun 旋转标题的多行切片即使横坐标相同也只绘制自身行带() {
+        val chapter = chapter(240, "margin-top:48px;text-align:right;line-height:130%;transform:rotate(-31deg)",
+            EpubText(multilineText))
+        val page = pages(chapter, height = 240).single()
+        val slices = page.textSlices
+        assertTrue(slices.size > 1)
+        assertTrue(slices.all { it.layout === slices.first().layout && it.origin.x == slices.first().origin.x })
+        val matrix = assertNotNull(ReaderPaintStep.Group(page.paintGroups.single()).matrix)
+        val expected = raster(page) {
+            withTransform({ transform(matrix) }) {
+                for (slice in slices) {
+                    clipRect(-320f, slice.top, 640f, slice.bottom) {
+                        drawText(slice.layout, topLeft = slice.origin.copy(y = slice.origin.y + slice.paintShiftY))
+                    }
+                }
+            }
+        }
+        assertTrue(expected.any { it != Color.White.toArgb() })
+        assertTrue(expected.contentEquals(raster(page) { drawReaderPage(page) }))
+    }
+
+    @Test
     fun `单切片transform保留原本越出行带的墨迹`() {
         val chapter = chapter(
             240, "text-align:center; margin-left:400px; line-height:8px; transform:translate(-360px,32px)",

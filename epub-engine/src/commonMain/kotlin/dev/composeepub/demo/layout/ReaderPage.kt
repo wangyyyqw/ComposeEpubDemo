@@ -680,8 +680,9 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         val direct = group?.matrix != null
         var ancestor = group
         while (ancestor != null && ancestor.matrix == null) ancestor = groups[ancestor.group.parentId]
+        // 共用布局的切片即使横坐标相同，也可能按行校正基线。整段重绘会让旋转文字出现重影。
         val bandOnly = ancestor != null && page.textSlices.any {
-            it.layout === slice.layout && it.paintGroupId == slice.paintGroupId && it.origin.x != slice.origin.x
+            it !== slice && it.layout === slice.layout && it.paintGroupId == slice.paintGroupId
         }
         val clip = when {
             bandOnly -> ReaderPaintStep.TextClip.Band
@@ -863,11 +864,12 @@ private fun DrawScope.drawReaderTextSlice(
     val clipped = step.clip != ReaderPaintStep.TextClip.None
     if (clipped) {
         val clipBandOnly = step.clip == ReaderPaintStep.TextClip.Band
-        // 多原点分片只画自身行带；变换前不按视口裁横向溢出，裁剪随当前组及祖先一起变换。
+        // 旋转超大裁剪矩形会丢失行带精度。横向覆盖布局和视口，并为移回页内的墨迹留出余量。
         clipRect(
-            left = if (clipBandOnly) -Float.MAX_VALUE else 0f,
+            left = if (clipBandOnly) minOf(0f, slice.origin.x) - viewportWidth else 0f,
             top = slice.top,
-            right = if (clipBandOnly) Float.MAX_VALUE else viewportWidth.toFloat(),
+            right = if (clipBandOnly) maxOf(viewportWidth.toFloat(), slice.origin.x + slice.layout.size.width) + viewportWidth
+                else viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {
             drawReaderTextInk(slice, paint, inkBlend, clipped, step.opaqueBase)
