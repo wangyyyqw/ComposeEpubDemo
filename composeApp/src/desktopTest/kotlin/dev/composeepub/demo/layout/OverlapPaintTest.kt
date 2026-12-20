@@ -100,6 +100,22 @@ class OverlapPaintTest {
     }
 
     @Test
+    fun 章首通栏纯色标题只补齐顶部背景且保留文字坐标() {
+        val css = "h1,div{margin:-28px -28px 20px;padding:48px 0 16px;text-align:center;background:blue}"
+        val page = pages("<h1>1</h1><p>正文</p>", css).single()
+        val plain = pages("<h1>1</h1><p>正文</p>", css + "h1{background:none}").single()
+        assertEquals(plain.lines.map { it.rect }, page.lines.map { it.rect })
+        pixels(page) { color ->
+            assertEquals(Color.Blue, color(4, 0))
+            assertEquals(Color.Blue, color(235, 0))
+        }
+        for (body in listOf("<div>卡片</div>", "<h1 style='margin-right:0'>窄标题</h1>",
+            "<h1 style='border:1px solid red'>边框</h1>")) {
+            pixels(pages(body, css).single()) { color -> assertEquals(Color.White, color(100, 0), body) }
+        }
+    }
+
+    @Test
     fun 负边距按作者盒延伸且续框不侵入页眉() {
         val pages = pages("<h1>标题</h1>", """
             h1{margin:-12px -6px 0;padding:20px;height:410px;border:3px solid red;background:blue}

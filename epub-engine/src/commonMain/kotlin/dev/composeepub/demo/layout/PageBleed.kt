@@ -29,6 +29,18 @@ internal fun StyledElement.coverSurface(): StyledElement? {
     return child
 }
 
+/** 章首通栏标题仅补齐纯色背景上方的纸面留白，不改变文字、命中范围和滚动片段。 */
+internal fun PageBand.backgroundRect(rect: Rect, whole: Boolean): Rect {
+    if (!openingHeading || !whole || rect.top >= 0f || rect.top <= paper.top ||
+        rect.left > paper.left || rect.right < paper.right || margin.top.resolve(paper.width) >= 0f ||
+        margin.left.resolve(paper.width) >= 0f || margin.right.resolve(paper.width) >= 0f) return rect
+    if (color?.alpha != 1f || gradient != null || backgroundImage != null || backgroundBox != null ||
+        borderImage != null || border != null && border.horizontal + border.vertical > 0f ||
+        opacity != 1f || transforms.isNotEmpty() || clipPath != null || filters.isNotEmpty() ||
+        backdropFilters.isNotEmpty() || stretchBorders.isNotEmpty()) return rect
+    return rect.copy(top = paper.top)
+}
+
 internal fun PageBand.decorationBleed(rect: Rect, width: Int, height: Int, whole: Boolean): CssBleed {
     if (cover && whole && margin == CssInsets() &&
         abs(rect.width - width) < .01f && abs(rect.height - height) < .01f

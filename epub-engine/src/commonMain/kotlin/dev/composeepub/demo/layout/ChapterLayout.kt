@@ -548,6 +548,8 @@ private class ChapterFlow(
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(),
             bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
+            openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
+                style.position == CssPosition.Static && style.float == CssFloat.None,
             clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
         )
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null

@@ -55,6 +55,7 @@ internal class PageBand(
     val backgroundBox: ReaderBackgroundBox? = null,
     val bleed: CssBleed = noBleed,
     val cover: Boolean = false,
+    val openingHeading: Boolean = false,
     val paper: Rect = Rect.Zero,
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
@@ -2042,7 +2043,8 @@ internal class PageComposer(
                 val base = band.rect(range)
                 val shift = relative.of(band.ownerGroupId)
                 ReaderBackground(
-                    band.color, base.translate(shift), band.gradient, band.backgroundImage,
+                    band.color, band.backgroundRect(base, range.starts && range.ends).translate(shift),
+                    band.gradient, band.backgroundImage,
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift), backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
                     bleed = band.decorationBleed(base, width, height, range.starts && range.ends),

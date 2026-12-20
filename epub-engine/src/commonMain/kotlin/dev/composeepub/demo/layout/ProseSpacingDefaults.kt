@@ -180,7 +180,7 @@ private val SEMANTIC_SPACE = Regex("\\s+")
 private val PROSE_TAGS = setOf("p", "div")
 private val OUT_OF_FLOW = setOf(CssPosition.Absolute, CssPosition.Fixed)
 private val GENERATED_BLOCK_DISPLAYS = setOf(CssDisplay.Block, CssDisplay.Flex, CssDisplay.ListItem)
-private val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+internal val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val EXCLUDED_TAGS = HEADINGS + setOf(
     "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
     "caption", "figcaption", "nav", "pre", "code", "samp", "kbd", "header", "footer", "svg", "math",
