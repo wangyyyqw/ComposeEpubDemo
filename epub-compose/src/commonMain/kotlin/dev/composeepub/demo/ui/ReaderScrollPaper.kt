@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
@@ -292,11 +291,7 @@ private fun ScrollPaperSegment(
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, paints) { paints.paint(content) }
-    val description = remember(content) {
-        AnnotatedString(content.lines.joinToString("\n") { line ->
-            line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
-        })
-    }
+    val description = remember(content) { content.paperDescription() }
     Canvas(
         Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
             .semantics { if (description.isNotEmpty()) text = description },

@@ -24,6 +24,7 @@ import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
 import dev.composeepub.demo.ui.ChapterPayloadMeter
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import dev.composeepub.demo.ui.paperDescription
 import java.io.File
 import java.util.concurrent.CancellationException
 import kotlin.test.Test
@@ -37,6 +38,44 @@ import org.jetbrains.skia.Surface
 import javax.imageio.ImageIO
 
 class AtomicInlineContentPaginationTest {
+    @Test
+    fun 相邻单字行内底色按内外边距分隔且居中保留原文命中() {
+        val style = "background:rgba(25,25,25,.6);padding:.2em .2em .1em;margin-left:.1em;color:white"
+        val title = "内容简介".map { "<span style='$style'>$it</span>" }.joinToString("")
+        render("<p style='text-align:center;font-size:20px'>$title</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals("内容简介", source)
+            assertEquals(source, page.sourceText)
+            assertEquals(source, page.paperDescription().text)
+            val boxes = page.backgrounds.map { it.rect }.sortedBy { it.left }
+            assertEquals(4, boxes.size)
+            for ((left, right) in boxes.zipWithNext()) assertEquals(2f, right.left - left.right, .1f)
+            assertEquals(222f, boxes.first().left + boxes.last().right, 1f)
+            for ((i, box) in boxes.withIndex()) {
+                val glyph = page.boundsForRange(i, i + 1).single()
+                assertEquals(4f, glyph.left - box.left, .1f)
+                assertEquals(4f, box.right - glyph.right, .1f)
+            }
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 单字底色在窄行换行且不影响后续正文位置() {
+        val title = "内容简介".map { "<span style='background:gray;padding:0 4px;margin-left:2px'>$it</span>" }.joinToString("")
+        render("<p style='font-size:20px'>$title</p><p>正文</p>", width = 65) { chapter, pages, source, _ ->
+            val page = pages.single()
+            val boxes = page.backgrounds.map { it.rect }
+            assertEquals("内容简介正文", page.sourceText)
+            assertEquals("内容\n简介\n正文", page.paperDescription().text)
+            assertEquals(4, boxes.size)
+            assertEquals(boxes[0].top, boxes[1].top)
+            assertTrue(boxes[2].top >= boxes[0].bottom)
+            assertEquals(boxes[2].top, boxes[3].top)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
     @Test
     fun `非空盒保留真实内部布局和背景边框且原文CFI逐字可命中`() {
         render("<p>前<span class='atom'>盒<b>内😀</b>文</span>后</p>") { chapter, pages, source, _ ->

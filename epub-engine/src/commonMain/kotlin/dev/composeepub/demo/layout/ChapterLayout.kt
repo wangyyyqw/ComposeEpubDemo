@@ -957,6 +957,15 @@ private class ChapterFlow(
                         }
                     }
                 }
+                rubyDepth == 0 && current.background?.css === style &&
+                    node.isSpacedGrapheme(box.width, checkCancellation) -> {
+                    val outer = inline()
+                    outer.openInlineMark()
+                    val alignment = current.objectAlignment { span(it, null).span }
+                    val measured = measureSpacedGrapheme(node, box, alignment, outer.sourceOffset)
+                    if (measured == null) visitChildren(node, background, inlineDepth)
+                    else outer.addBox(measured, span(style, null), sourceBoundary = false)
+                }
                 style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
                     (inlineBox && node.hasEmptyInlineBoxContent() || block.style.writingMode == CssWritingMode.HorizontalTb &&
                         !node.hasEmptyInlineBoxContent() && node.supportsInlineBoxContent(checkCancellation)) -> {
@@ -1011,6 +1020,34 @@ private class ChapterFlow(
         }
     }
 
+    private suspend fun measureSpacedGrapheme(
+        node: StyledElement, containing: FlowBox, alignment: InlineImageAlignment, offset: Int,
+    ): InlineBox? {
+        val style = node.style
+        val root = node.copy(style = style.copy(
+            textAlign = CssTextAlign.Start, textIndent = 0f, textIndentLength = CssLength(0f),
+            whiteSpace = CssWhiteSpace.NoWrap, verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null,
+        ))
+        val local = containing.copy(left = 0f, trimTextEdges = false,
+            paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor))
+        val flow = BlockContent(root, local, offset)
+        flow.visit(root.children.single(), root, null)
+        val paragraph = flow.takeParagraph() ?: return null
+        val line = paragraphs.measureInlineBox(paragraph, root.style, local).singleOrNull() ?: return null
+        val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
+        val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
+        val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
+        val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
+        // 上下内边距只扩展背景，不撑高父行。盒内文字与父行共享基线。
+        val metrics = line.box
+        val baseline = top + metrics.contentAscent
+        val height = baseline + metrics.contentDescent + bottom
+        return InlineBox(0, offset, node.sourcePath, style, left + line.line.rect.width + right, height,
+            style.margin.left.resolve(containing.width), style.margin.right.resolve(containing.width),
+            metrics.ascent - baseline, metrics.height - metrics.ascent + baseline - height, alignment,
+            InlineBoxContent(paragraph, listOf(line), left, baseline - metrics.ascent, baseline))
+    }
+
     private suspend fun measureInlineContent(node: StyledElement, containing: FlowBox,
         alignment: InlineImageAlignment, outer: InlineContent): InlineBox {
         checkCancellation()
@@ -1048,6 +1085,17 @@ private class ChapterFlow(
             content = InlineBoxContent(paragraph, lines, left, top, baseline,
                 Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
     }
+}
+
+/** 带底色的单字簇内部没有合法换行点，按实际字宽加左右内外边距参与父行排版。 */
+private fun StyledElement.isSpacedGrapheme(width: Float, checkCancellation: () -> Unit): Boolean {
+    if (style.visibility != CssVisibility.Visible || style.direction != CssDirection.Ltr ||
+        style.padding.left.resolve(width) + style.padding.right.resolve(width) +
+        style.margin.left.resolve(width) + style.margin.right.resolve(width) <= 0f) return false
+    val child = children.singleOrNull() as? StyledText ?: return false
+    val text = child.text
+    return child.sourcePath != null && text.isNotBlank() &&
+        (text.length == 1 || justifyGraphemeBoundaries(text, checkCancellation).size == 2)
 }
 
 /** 仅接入冻结的横排文字／图片／嵌套行内盒入口；复杂块流沿既有路径保留正文。 */

@@ -1229,7 +1229,7 @@ private class LineSources(
             paragraph.text.text.endsWith('\n')
         val count = if (trailingEmpty) last else layout.lineCount
         val continuationSafe = layout.supportsContinuationBands()
-        val starts = imageLineStarts(layout, count)
+        val starts = placeholderLineStarts(layout, count)
         return List(count) { index ->
             checkCancellation()
             val start = starts?.get(index) ?: layout.getLineStart(index)
@@ -1242,20 +1242,21 @@ private class LineSources(
         }
     }
 
-    /** Skia 对连续占位符可能返回重复行首。纯图片段落按占位框实际所在行划分，避免后行叠到前行。 */
-    private fun imageLineStarts(layout: TextLayoutResult, count: Int): IntArray? {
-        if (count < 2 || vertical || paragraph.images.size < count || paragraph.boxes.isNotEmpty() ||
+    /** Skia 对连续占位符可能返回重复行首。纯占位段落按占位框实际所在行划分，避免后行叠到前行。 */
+    private fun placeholderLineStarts(layout: TextLayoutResult, count: Int): IntArray? {
+        val placeholders = layout.layoutInput.placeholders
+        if (count < 2 || vertical || placeholders.size < count ||
             paragraph.text.text.any { it != '\uFFFC' && it != ' ' }) return null
         val starts = IntArray(count)
-        // 横排图片占位均按 AboveBaseline 对齐。同一行的下沿相同，即使原生行高误报为零。
+        // 横排图片与行内盒均按 AboveBaseline 对齐。同一行的下沿相同，即使原生行高误报为零。
         var line = 0
         var baseline = layout.placeholderRects.firstOrNull()?.bottom ?: return null
-        for (index in 1 until paragraph.images.size) {
+        for (index in 1 until placeholders.size) {
             checkCancellation()
             val bottom = layout.placeholderRects[index]?.bottom ?: return null
             if (bottom > baseline + .01f) {
                 if (++line >= count) return null
-                starts[line] = paragraph.images[index].layoutOffset
+                starts[line] = placeholders[index].start
                 baseline = bottom
             }
         }

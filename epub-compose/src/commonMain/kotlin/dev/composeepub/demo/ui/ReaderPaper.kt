@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
@@ -406,11 +407,7 @@ private fun ReaderPageCanvas(
     }
     SideEffect { paints.retain(current, previous, next) }
     val layers = rememberPaperLayers(reader, paints, capacity = 2)
-    val description = remember(current) {
-        AnnotatedString(current.lines.joinToString("\n") { line ->
-            line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
-        })
-    }
+    val description = remember(current) { current.paperDescription() }
     Box(Modifier.fillMaxSize().clipToBounds().semantics {
         if (description.isNotEmpty()) text = description
     }) {
@@ -576,3 +573,20 @@ internal fun DrawScope.drawPaperHighlights(page: ReaderPage, shift: Float, inset
         }
     }
 }
+
+/** 读屏沿用显示文字，带正文的行内盒用原文替换排版占位符。 */
+internal fun ReaderPage.paperDescription(): AnnotatedString = AnnotatedString(buildString {
+    for ((index, line) in lines.withIndex()) {
+        if (index > 0) append('\n')
+        val display = line.textLayout.layoutInput.text.text
+        var start = line.layoutStart
+        for (marker in line.sourceMarkers) {
+            if (marker.kind != ReaderSourceMarkerKind.InlineBox || marker.layoutOffset !in start until line.layoutEnd ||
+                marker.firstOffset < firstOffset || marker.endOffset > endOffset || marker.endOffset <= marker.firstOffset) continue
+            append(display, start, marker.layoutOffset)
+            append(sourceText, marker.firstOffset - firstOffset, marker.endOffset - firstOffset)
+            start = marker.layoutOffset + 1
+        }
+        append(display, start, line.layoutEnd)
+    }
+})
