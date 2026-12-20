@@ -652,11 +652,41 @@ private class ChapterFlow(
             val content = BlockContent(node, parent)
             node.children.forEach { content.visit(it, node, null) }
             content.takeParagraph()?.let { paragraphs.intrinsicWidths(it, style).maximum }
+        } else if (style.position == CssPosition.Absolute && style.width == null && node.tag in HEADINGS) {
+            positionedHeadingWidth(node, parent)
         } else null
         val local = node.copy(style = style.positionedRoot(parent, intrinsic, node.isImage()))
         val page = measurePositioned(local, parent) ?: return false
         prepared.positioned(PreparedPositioned(page, style, owner, viewport))
         return true
+    }
+
+    /** 绝对定位标题中的定宽块与前后匿名文本块分行，自动宽度取各块首选宽度的最大值。 */
+    private suspend fun positionedHeadingWidth(node: StyledElement, parent: FlowBox): Float? {
+        val text = BlockContent(node, parent)
+        var maximum = 0f
+        fun finishText() {
+            val paragraph = text.takeParagraph() ?: return
+            maximum = maxOf(maximum, paragraphs.intrinsicWidths(paragraph, node.style).maximum)
+        }
+        for (child in node.children) {
+            checkCancellation()
+            when (child) {
+                is StyledText -> text.visit(child, node, null)
+                is StyledElement -> {
+                    val css = child.style
+                    if (css.display == CssDisplay.None) continue
+                    val width = css.width ?: return null
+                    if (css.display != CssDisplay.Block || css.position != CssPosition.Static ||
+                        css.float != CssFloat.None || width.unit != CssLengthUnit.Px ||
+                        width.calculation != null || child.isImage()) return null
+                    finishText()
+                    maximum = maxOf(maximum, css.resolveBoxWidth(parent.width) + css.horizontalExtras(parent.width))
+                }
+            }
+        }
+        finishText()
+        return maximum.takeIf { it > 0f }
     }
 
     private suspend fun measurePositioned(node: StyledElement, parent: FlowBox): ReaderPage? {

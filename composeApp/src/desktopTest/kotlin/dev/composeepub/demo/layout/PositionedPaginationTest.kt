@@ -68,6 +68,24 @@ class PositionedPaginationTest {
     }
 
     @Test
+    fun 自动宽绝对定位卷标题按卷号和卷名中较宽者收窄() {
+        val body = "<h1><span>一</span>旧篇</h1>"
+        val css = """
+            h1{position:absolute;top:35%;padding:2px 5px;text-align:center;background:blue}
+            h1 span{display:block;width:40px;padding-right:2px;margin-right:auto;background:red}
+        """
+        val page = render(body, css).single()
+        val title = page.backgrounds.first().rect
+        assertEquals(35f, title.top, .01f)
+        assertEquals(52f, title.width, .01f)
+        assertEquals(title.center.x, page.line("旧篇").rect.center.x, .51f)
+        val small = render(body, css + "h1{font-size:24px;padding:2px 9.6px}h1 span{width:8px}").single()
+        assertEquals(small.line("旧篇").rect.width + 19.2f, small.backgrounds.first().rect.width, 1f)
+        val stretched = render(body, css + "h1{left:10px;right:10px}").single()
+        assertEquals(220f, stretched.backgrounds.first().rect.width, .01f)
+    }
+
+    @Test
     fun 最近定位祖先按内边距盒定位且不撑高正文() {
         val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
         val css = """

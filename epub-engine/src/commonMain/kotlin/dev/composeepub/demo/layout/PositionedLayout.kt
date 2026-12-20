@@ -88,9 +88,12 @@ internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: 
     val horizontal = padding.left.resolve(parent.width) + padding.right.resolve(parent.width) + border.horizontal
     val available = parent.width - (left ?: 0f) - (right ?: 0f) -
         margin.left.resolve(parent.width) - margin.right.resolve(parent.width)
-    val auto = if (intrinsic == null || left != null && right != null) available else minOf(available, intrinsic + horizontal)
-    val resolved = if (image || width != null) width else
-        CssLength((auto - if (boxSizing == CssBoxSizing.BorderBox) 0f else horizontal).coerceAtLeast(0f))
+    // 内容盒直接使用测得的宽度，避免小数内边距先加后减使整像素宽度向下取整时少一像素。
+    val borderBox = boxSizing == CssBoxSizing.BorderBox
+    val limit = if (borderBox) available else available - horizontal
+    val auto = if (intrinsic == null || left != null && right != null) limit
+        else minOf(limit, if (borderBox) intrinsic + horizontal else intrinsic)
+    val resolved = if (image || width != null) width else CssLength(auto.coerceAtLeast(0f))
     // 外边偏移已由 PreparedPositioned 消费，子页根不能再按普通相对定位平移一次。
     val positionArea = backgroundPosition.area.copy(offsets = null)
     return copy(

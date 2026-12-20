@@ -66,6 +66,17 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 绝对定位标题内的卷号块按自身阅读字号换算列宽() {
+        val css = "h1{position:absolute;top:35%;font-size:1.2em;text-align:center}" +
+            "h1 span{display:block;width:1.2em;padding-right:.1em;font-size:.8em;background:orange}"
+        val page = layout("<h1><span>第一卷</span>旧篇</h1>", css).first
+        val badge = page.backgrounds.single().rect
+        assertEquals(20f * 1.2f * .8f * 1.3f, badge.width, .01f)
+        assertEquals(4, page.lines.size)
+        assertEquals(badge.left, page.lines.last().rect.left, .51f)
+    }
+
+    @Test
     fun 单字宽标题的相对列宽和内边距跟随阅读字号() {
         val css = "h1{font-size:1em;width:1.1em;text-align:center;margin:0 auto;" +
             "padding:5em .1em 4em;background:black;color:white}"

@@ -146,7 +146,7 @@ internal class CssReaderScope(
 
     // 单字列和包围它们的外框各自按最终字号换算 em，避免列宽与外边距使用不同字号。
     private fun CssStyle.withTitleColumnSize(): CssStyle {
-        if (!heading && !titleFrame && parent?.titleFrame != true) return this
+        if (!heading && !titleFrame && parent?.titleFrame != true && parent?.heading != true) return this
         if (fontSize == css.fontSize || display != CssDisplay.Block || writingMode != CssWritingMode.HorizontalTb ||
             float != CssFloat.None) return this
         val column = cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure ?: return this
