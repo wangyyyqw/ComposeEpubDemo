@@ -231,6 +231,21 @@ class PageBleedTest {
     }
 
     @Test
+    fun 单字宽浮动段落随字号缩放并按作者行距从右向左分列() {
+        val css = "div p{float:right;width:1em;font-size:.975em;line-height:1.1em;margin:2em .3em 0 0}"
+        val body = "<div><p>天地万物</p><p>光阴过客</p><p>古往今来</p></div>"
+        val page = pages(body, css, reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)).single()
+        assertEquals("天地万物光阴过客古往今来", page.sourceText)
+        val columns = page.lines.groupBy { it.rect.left }.values.toList()
+        assertEquals(3, columns.size)
+        assertTrue(columns.zipWithNext().all { (a, b) -> a.first().rect.left > b.first().rect.left })
+        for (column in columns) {
+            assertEquals(4, column.size)
+            assertEquals(19.5f * 1.1f, column[1].rect.top - column[0].rect.top, .1f)
+        }
+    }
+
+    @Test
     fun 满页竖排卷标题居中且上下内边距不生成空白尾页() {
         val css = """
             html,body{height:100%}
