@@ -680,6 +680,25 @@ class PageDataTest {
         }
     }
 
+    @Test
+    fun 引用环中的变量不能用环内回退覆盖环外的宽度和配色() = withFixture(
+        firstBody = """<style>
+            body{--a:green;--tone:#abc}
+            div{height:24px;--a:var(--b,red);--b:var(--a,blue);--fill:var(--a,#369);
+                --x:var(--y,80px);--y:var(--x,80px);width:var(--x,155px);
+                background:var(--fill);border:2px solid var(--a,var(--tone))}
+            </style><div></div><p>正文</p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val data = book.layout(320, 360).data
+                val background = data.backgrounds.single { it.color == Color(0xFF336699) }
+                assertEquals(159f, background.rect.width)
+                assertEquals(Color(0xFFAABBCC), data.borders.single().top.color)
+            }
+        }
+    }
+
     private fun raster(paint: DrawScope.() -> Unit): ImageBitmap {
         val bitmap = ImageBitmap(336, 384)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(336f, 384f), paint)

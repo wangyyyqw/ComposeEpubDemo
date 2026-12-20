@@ -86,7 +86,7 @@ internal fun CssDeclaration.resolveVariables(
 ): CssDeclaration {
     val pending = value as? CssPendingValue ?: return this
     checkCancellation()
-    val text = substituteCssVariables(pending.text, variables, checkCancellation)
+    val text = substituteCssVariables(pending.text, checkCancellation, variables::get)
     val resolved = text?.takeIf(String::isNotEmpty)?.let {
         expandDeclaration(pending.name, it, important, pending.basePath, pending.resourcePaths).firstOrNull { value -> value.property == property }
     }

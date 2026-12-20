@@ -10,6 +10,7 @@ import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class CssVariablesTest {
     @Test
@@ -154,19 +155,57 @@ class CssVariablesTest {
 
     @Test
     fun `引号和转义里的变量字样保持字面含义且扫描可取消`() {
-        assertNull(substituteCssVariables("var(--literal)", mapOf("--literal" to "var(--missing)"), {}))
-        assertEquals("'var(--missing)'", substituteCssVariables("'var(--missing)'", emptyMap(), {}))
+        val variables = mutableMapOf("--literal" to "var(--missing)")
+        resolveCustomProperties(variables, mutableMapOf("--literal" to 0)) {}
+        assertNull(substituteCssVariables("var(--literal)", {}, variables::get))
+        assertEquals("'var(--missing)'", substituteCssVariables("'var(--missing)'", {}, variables::get))
         assertEquals("xvar(--missing) \\var(--missing)", substituteCssVariables(
-            "xvar(--missing) \\var(--missing)", emptyMap(), {},
+            "xvar(--missing) \\var(--missing)", {}, variables::get,
         ))
         val text = "'" + "x".repeat(32768) + "'"
+        fun expandLong(check: () -> Unit): String? {
+            val values = mutableMapOf("--long" to "var(--missing,$text)")
+            resolveCustomProperties(values, mutableMapOf("--long" to 0), check)
+            return substituteCssVariables("var(--long)", check, values::get)
+        }
         val failure = IllegalStateException("变量扫描取消")
         var checks = 0
         assertSame(failure, assertFails {
-            substituteCssVariables("var(--long)", mapOf("--long" to text), { if (++checks == 200) throw failure })
+            expandLong { if (++checks == 200) throw failure }
         })
         assertEquals(200, checks)
-        assertEquals(text, substituteCssVariables("var(--long)", mapOf("--long" to text), {}))
+        assertEquals(text, expandLong {})
+    }
+
+    @Test
+    fun 局部变量只展开自身引用且不重新扫描继承值() {
+        val parent = compute("--old:#123;--gone:#345;--alias:var(--old);--long:" + "x".repeat(32768))
+        val cascade = CssCascade()
+        cascade.add(parseCssDeclarations("""
+            --alias:inherit;--gone:var(--missing);--next:var(--later);--later:var(--old);--old:#abc;
+            --a:var(--b,red);--b:var(--a,blue);--d:var(--a,#369);--c:var(--old,var(--c))
+        """.trimIndent()), CssOrigin.Author)
+        var checks = 0
+        val child = cascade.resolveVariables(parent.customProperties) { checks++ }
+        assertEquals("#123", child["--alias"])
+        assertNull(child["--gone"])
+        assertEquals("#abc", child["--next"])
+        assertNull(child["--a"])
+        assertNull(child["--b"])
+        assertEquals("#369", child["--d"])
+        assertEquals("#abc", child["--c"])
+        assertEquals("#345", parent.customProperties["--gone"])
+        assertSame(parent.customProperties["--long"], child["--long"])
+        assertTrue(checks < child.getValue("--long").length)
+    }
+
+    @Test
+    fun 单个本地变量不能通过引用自身获取父级同名值() {
+        val parent = compute("--tone:red;--fallback:green")
+        val child = compute("--tone:var(--tone, blue);color:var(--tone,var(--fallback))", parent)
+        assertEquals(0xff008000u, child.style.color)
+        assertNull(child.customProperties["--tone"])
+        assertEquals("red", parent.customProperties["--tone"])
     }
 
     private fun compute(source: String, parent: ComputedCss = ComputedCss(CssStyle(), null)): ComputedCss {

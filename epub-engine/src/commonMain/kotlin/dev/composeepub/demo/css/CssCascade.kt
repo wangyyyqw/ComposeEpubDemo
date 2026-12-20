@@ -65,24 +65,37 @@ internal class CssCascade {
             resolveVariableValues(parent, checkCancellation)
             return parent
         }
-        val variables = parent.toMutableMap()
+        val resolved = buildMap {
+            putAll(parent)
+            val pending = applyCustomProperties(this, checkCancellation)
+            if (pending != null) resolveCustomProperties(this, pending, checkCancellation)
+        }
+        resolveVariableValues(resolved, checkCancellation)
+        return resolved
+    }
+
+    private fun applyCustomProperties(
+        values: MutableMap<String, String>, checkCancellation: () -> Unit,
+    ): MutableMap<String, Int>? {
+        var pending: MutableMap<String, Int>? = null
         for ((name, candidate) in customWinners) {
             checkCancellation()
             val value = candidate.declaration.value.cssTrim()
             when (value.lowercase()) {
-                "initial" -> variables.remove(name)
+                "initial" -> values.remove(name)
                 "inherit", "unset" -> Unit
-                else -> variables[name] = value
+                else -> when {
+                    "var(" !in value -> values[name] = value
+                    customWinners.size == 1 -> values.resolveSingleProperty(name, value, checkCancellation)
+                    else -> {
+                        values[name] = value
+                        val depths = pending ?: mutableMapOf<String, Int>().also { pending = it }
+                        depths[name] = 0
+                    }
+                }
             }
         }
-        val resolved = buildMap {
-            for ((name, value) in variables) {
-                checkCancellation()
-                substituteCssVariables(value, variables, checkCancellation, mutableSetOf(name))?.let { put(name, it) }
-            }
-        }
-        resolveVariableValues(resolved, checkCancellation)
-        return resolved
+        return pending
     }
 
     private fun resolveVariableValues(variables: Map<String, String>, checkCancellation: () -> Unit) {
