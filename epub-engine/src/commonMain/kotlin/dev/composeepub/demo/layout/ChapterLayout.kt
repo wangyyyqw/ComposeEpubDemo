@@ -183,9 +183,16 @@ internal suspend fun paginateChapterCooperatively(
             imageMetadataFor(key)?.takeIf { it.matchesArchiveKey(key) }?.intrinsicSize
         }
         // 整页几何由视口决定，复用来源键和位图缓存，跳过普通正文的尺寸计算。
-        val resourcePath = selected?.takeIf { originalFacts?.entryExists == true || it != variant?.originalPath }
+        val preferred = selected?.takeIf { originalFacts?.entryExists == true || it != variant?.originalPath }
             ?.trim() ?: originalReference?.key
-        val bitmap = resourcePath?.let(images::load)?.takeIf { it.width > 0 && it.height > 0 }
+        // 窄屏图可能只有文件头可读。只回退到已通过资源读取和解码的原图，路径与绘制位图同步切换。
+        fun usableBitmap(path: String) = images.load(path)?.takeIf { it.width > 0 && it.height > 0 }
+        val primary = preferred?.let(::usableBitmap)
+        val fallback = if (primary == null && variant != null && preferred == variant.slimPath &&
+            originalFacts?.entryExists == true
+        ) usableBitmap(variant.originalPath) else null
+        val resourcePath = if (fallback != null) variant?.originalPath else preferred
+        val bitmap = primary ?: fallback
         checkCancellation()
         val fixedImageMissing = fullPageDecision.mode == FullPageImageDecisionMode.FixedLayout &&
             (originalReference !is EpubImageReference.Archive || resourcePath == null || when (originalFacts?.entryExists) {
@@ -194,8 +201,12 @@ internal suspend fun paginateChapterCooperatively(
                 null -> bitmap == null
             })
         if (!fixedImageMissing) {
+            // 原图与窄屏图的宽高比不同，回退时完整展示，避免裁掉书名。
+            val display = if (fallback == null) fullPageDecision else fullPageDecision.copy(
+                contain = true, horizontalAlignment = FullPageImageAlignment.Center,
+            )
             val geometry = if (bitmap != null) {
-                fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, fullPageDecision)
+                fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, display)
             } else {
                 FullPageImageGeometry(Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()))
             }
@@ -221,7 +232,7 @@ internal suspend fun paginateChapterCooperatively(
                     bitmap = bitmap,
                     drawRect = geometry.drawRect,
                     drawMissingPlaceholder = false,
-                    fullPagePaint = ReaderFullPageImagePaint(fullPageDecision.contain, fullPageDecision.horizontalAlignment),
+                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment),
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),

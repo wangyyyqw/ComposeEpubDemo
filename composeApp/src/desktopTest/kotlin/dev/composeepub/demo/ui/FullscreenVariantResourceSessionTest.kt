@@ -230,7 +230,7 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun `候选头有尺寸但像素不可解码时保留选中键和空白整页`() {
+    fun `候选头有尺寸但像素不可解码时回退原图并绘制原图像素`() {
         val entries = bookEntries().toMutableMap()
         entries["OPS/cover~slim.png"] = entries.getValue("OPS/cover~slim.png").copyOf(24)
         fixture(entries) { book, resources ->
@@ -243,12 +243,14 @@ class FullscreenVariantResourceSessionTest {
             assertNull(prepared.bitmaps["OPS/cover~slim.png"])
             val page = pages(book, prepared).single()
             val image = page.images.single()
-            assertEquals("OPS/cover~slim.png", image.resourcePath)
-            assertNull(image.bitmap)
+            assertEquals("OPS/cover.png", image.resourcePath)
+            assertEquals(prepared.bitmaps["OPS/cover.png"], image.bitmap)
             assertFalse(image.drawMissingPlaceholder)
             assertEquals(100f, image.rect.width)
-            assertEquals(200f, image.rect.height)
-            assertEquals(0xffffffff.toInt(), paint(page).getRGB(50, 100))
+            assertEquals(100f * 8 / 12, image.rect.height, .01f)
+            assertEquals(100f, image.rect.center.y, .01f)
+            assertEquals(0xffffffff.toInt(), paint(page).getRGB(50, 10))
+            assertEquals(0xff386641.toInt(), paint(page).getRGB(50, 100))
         }
     }
 
