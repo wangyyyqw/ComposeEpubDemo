@@ -138,13 +138,21 @@ private fun EpubChapter.pairedNoteKind(
     if (!noteNumber.matches(reference.label)) return null
     val source = root.elementChain(reference.sourcePath, checkCancellation) ?: return null
     val destination = document.root.elementChain(target, checkCancellation) ?: return null
-    val other = destination.withNoteAnchor(checkCancellation) ?: return null
+    val other = if (destination.last().isEmptyAnchor()) {
+        val parent = destination.dropLast(1)
+        val link = parent.lastOrNull()?.children?.getOrNull(target.last() + 1) as? EpubElement ?: return null
+        if (link.tag != "a") return null
+        parent + link
+    } else destination.withNoteAnchor(checkCancellation) ?: return null
     val anchor = other.last()
     val href = anchor.attributes["href"] ?: return null
     val back = resolveEpubDocumentReference(document.path, href) ?: return null
     val id = back.fragment ?: return null
     if (back.path != path || anchor.rawNoteText(checkCancellation) != reference.label) return null
-    if (source.last().attributes["id"] != id) {
+    val previous = source.getOrNull(source.lastIndex - 1)?.children
+        ?.getOrNull(reference.sourcePath.last() - 1) as? EpubElement
+    val adjacentId = previous?.takeIf { it.isEmptyAnchor() }?.attributes?.get("id")
+    if (source.last().attributes["id"] != id && adjacentId != id) {
         val parent = source.dropLast(1)
         if (parent.lastOrNull()?.attributes?.get("id") != id ||
             parent.withNoteAnchor(checkCancellation)?.last() !== source.last()) return null
@@ -168,14 +176,22 @@ private fun List<EpubElement>.withNoteAnchor(checkCancellation: () -> Unit): Lis
     return if (first.tag == "a") this + first else null
 }
 
+// 部分书将定位锚点和可点击的注号拆成两个相邻的 a 元素。
+private fun EpubElement.isEmptyAnchor() =
+    tag == "a" && "id" in attributes && "href" !in attributes && children.isEmpty()
+
 private fun List<EpubElement>.isSuperscript() =
-    any { it.tag == "sup" } || last().children.any { it is EpubElement && it.tag == "sup" }
+    any { it.tag == "sup" } || last().children.any {
+        it is EpubElement && (it.tag == "sup" || it.tag == "span" && "super" in it.classTokens())
+    }
 
 private fun List<EpubElement>.startsNoteParagraph(): Boolean {
     val paragraph = getOrNull(lastIndex - 1) ?: return false
     if (paragraph.tag != "p") return false
     val first = paragraph.children.indexOfFirst { it !is EpubText || it.text.isNotBlank() }
-    return first >= 0 && paragraph.children[first] === last() && first < paragraph.children.lastIndex
+    if (first < 0) return false
+    val index = if ((paragraph.children[first] as? EpubElement)?.isEmptyAnchor() == true) first + 1 else first
+    return index < paragraph.children.lastIndex && paragraph.children[index] === last()
 }
 
 internal fun resolveEpubLink(

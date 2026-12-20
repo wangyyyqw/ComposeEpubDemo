@@ -110,6 +110,31 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun 上标与段首回链前各有空锚点时弹注并隐藏注文() {
+        val entries = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to """
+                <html><body><p>平地木<a id="w2"></a><a href="#m2"><span class="super">[2]</span></a></p>
+                <p>参见<a id="w3"></a><a href="#m3"><span class="super">[3]</span></a></p>
+                <p><a id="m3"></a><a href="#w2">[3]</a>普通链接</p>
+                <hr/><p class="note"><a id="m2"></a><a href="#w2">[2]</a> 平地木即紫金牛。</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Link, EpubLinkKind.Link, EpubLinkKind.Backlink),
+                links.map { it.kind })
+            assertEquals("平地木[2]参见[3][3]普通链接", page.sourceText)
+            val hit = hitFor(reader, page, links.first())
+            val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+            assertEquals("平地木即紫金牛。", assertNotNull(note).displayText)
+            assertEquals(page, reader.currentPage)
+        }
+    }
+
+    @Test
     fun 上标外层和注释段落持有编号时按同号双向链接弹注() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """
