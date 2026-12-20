@@ -21,6 +21,22 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 单字列卷名和外框按各自字号计算宽度与边距() {
+        val css = "body{font-size:97%}div{width:4em;margin:0 1em 0 auto;border:1px dashed black}" +
+            "h1{width:1em;font-size:.9em;margin:1em .6em 0 auto;line-height:100%}" +
+            "p{width:1em;font-size:1.5em;margin:-1em 1.5em .5em auto;line-height:100%;text-align:right}"
+        val page = layout("<div><h1>第一卷</h1><p>正文</p></div>", css).first
+        val frame = page.borders.single().rect
+        assertEquals(82f, frame.width, .01f)
+        assertEquals(340f, frame.right, .01f)
+        assertEquals(5, page.lines.size)
+        for (line in page.lines.takeLast(2)) {
+            assertEquals(frame.left + 6f, line.rect.left, 1f)
+            assertEquals(30f, line.rect.width, 1f)
+        }
+    }
+
+    @Test
     fun 超宽居中页面外框随屏宽重排且不按固定高度追加空页() {
         val text = "制作说明中的文字应当完整显示在页面内。".repeat(3)
         val body = "<div class='frame'><div class='panel'>$text</div></div>"

@@ -42,6 +42,10 @@ internal class CssReaderScope(
         (css.display == CssDisplay.Table && parent?.css?.position == CssPosition.Relative &&
             reader.fontSize != null && element.isNarrowTitleTable())
     private val heading = tag in HEADINGS
+    private val titleFrame = reader.fontSize != null && css.display == CssDisplay.Block &&
+        css.width != null && css.float == CssFloat.None && css.writingMode == CssWritingMode.HorizontalTb &&
+        (cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
+        element.hasNarrowTitleColumns()
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
     private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
     private val hasAuthorHeight: Boolean = lineHeightDeclaration != null || parent?.hasAuthorHeight == true
@@ -59,7 +63,7 @@ internal class CssReaderScope(
         (cascade.winner(CssProperty.Width)?.value as? CssMeasure)?.takeIf { it.unit == CssUnit.Em }
     private val narrowFloat = flow != null && !flow.hasImage &&
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
-    private val structured = flow?.let {
+    private val structured = parent?.titleFrame == true || flow?.let {
         !it.hasImage && it.text.toString().cssFontValueTrim().length <= 40 &&
             (narrowFloat || parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null ||
                 css.textAlign == CssTextAlign.Center ||
@@ -112,7 +116,8 @@ internal class CssReaderScope(
         if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-            .withFloatingTextSize().withNarrowHeadingSize()
+            .withFloatingTextSize().withTitleColumnSize()
+        if (titleFrame) return resolved(used.withReadingMargins())
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
             if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
@@ -139,12 +144,13 @@ internal class CssReaderScope(
             height = if (heightMeasure?.unit == CssUnit.Em) heightMeasure.length(fontSize, rootFontSize) else height)
     }
 
-    // 单字宽标题用换行形成竖列，列宽和内边距应与已缩放的文字、外边距使用同一字号。
-    private fun CssStyle.withNarrowHeadingSize(): CssStyle {
-        if (!heading || fontSize == css.fontSize || display != CssDisplay.Block ||
-            writingMode != CssWritingMode.HorizontalTb || float != CssFloat.None) return this
+    // 单字列和包围它们的外框各自按最终字号换算 em，避免列宽与外边距使用不同字号。
+    private fun CssStyle.withTitleColumnSize(): CssStyle {
+        if (!heading && !titleFrame && parent?.titleFrame != true) return this
+        if (fontSize == css.fontSize || display != CssDisplay.Block || writingMode != CssWritingMode.HorizontalTb ||
+            float != CssFloat.None) return this
         val column = cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure ?: return this
-        if (column.unit != CssUnit.Em || column.value < 1f || column.value >= 2f) return this
+        if (column.unit != CssUnit.Em || !titleFrame && (column.value < 1f || column.value >= 2f)) return this
         val axes = CssAxes(direction, writingMode)
         fun side(index: Int, original: CssLength): CssLength {
             val measure = cascade.paddingMeasure(axes, index)
@@ -274,6 +280,19 @@ internal class CssReaderScope(
         it.resolve(css.fontSize) <= css.fontSize * 1.05f
     } == true
 
+}
+
+private fun StyledElement.hasNarrowTitleColumns(): Boolean {
+    var hasHeading = false
+    for (child in children) {
+        if (child is StyledText && child.text.isBlank()) continue
+        if (child !is StyledElement || child.style.display != CssDisplay.Block) return false
+        val width = child.style.width ?: return false
+        val size = child.style.fontSize
+        if (width.unit != CssLengthUnit.Px || width.value < size || width.value >= 2f * size) return false
+        if (child.tag in HEADINGS) hasHeading = true
+    }
+    return hasHeading
 }
 
 /** 仅识别定位容器里单行、逐字居中且顶端对齐的文字列，普通数据表仍使用作者盒模型。 */
