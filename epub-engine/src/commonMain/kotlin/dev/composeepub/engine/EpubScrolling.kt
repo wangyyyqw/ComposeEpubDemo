@@ -21,7 +21,7 @@ class EpubScrolling internal constructor(private val session: EpubSession) {
     /** 当前章和已准备好的相邻章节。使用章节下标与页下标共同标识列表项。 */
     val slices: List<EpubScrollSlice> get() =
         if (!enabled || !session.isActive) emptyList()
-        else session.scrollPages.map { EpubScrollSlice(session, it) }
+        else session.scrollSlices
 
     /** 订阅时先返回当前窗口，随章节增量排版继续发布。请在会话的界面协程中收集。 */
     val updates: Flow<List<EpubScrollSlice>> = session.pagePublications.map { slices }
@@ -90,7 +90,7 @@ class EpubScrollSlice internal constructor(
 
     /** 用户滚动时暂存首个可见切片和已滚过的高度。忽略旧切片。 */
     fun stagePosition(offset: Float) {
-        if (current) session.stageScrollPosition(chapterIndex, pageIndex, offset, version)
+        session.stageScrollPosition(chapterIndex, pageIndex, offset, version, page.segment)
     }
 
     internal fun viewport(reader: EpubSession, offset: Float): ReaderScrollViewport? =

@@ -47,6 +47,7 @@ import dev.composeepub.demo.layout.ParagraphLayoutCache
 import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
+import dev.composeepub.demo.layout.ScrollPageSegment
 import dev.composeepub.demo.layout.paginateChapterCooperatively
 import dev.composeepub.demo.layout.ChapterLayoutContract
 import dev.composeepub.demo.layout.TextPageBreaks
@@ -158,6 +159,8 @@ class ReaderSession internal constructor(
     val links = EpubLinks(this, scope)
     /** 供完整会话与阅读组件共用，避免为目录和搜索另开一本书。 */
     val reading: EpubReadingSession by lazy { EpubReadingSession(this) }
+    internal fun pageView(page: ReaderPage) = chapterCache.published.view(this, page)
+    internal val scrollSlices get() = chapterCache.published.slices(this)
     val title: String = metadata.title
     val fontResolver by fontResolver
 
@@ -240,14 +243,22 @@ class ReaderSession internal constructor(
     /** 当前及邻章已发布的滚动片段；窗口范围与分页会话的章节缓存一致。 */
     val scrollPages: List<ReaderScrollPage>
         get() = buildList {
-            for (index in nearbyChapterIndices()) {
-                val ready = chapters[index] as? ChapterPages.Ready ?: continue
-                if (ready.firstPageIndex > 0) continue
-                for (segment in scrollState(index, ready).layout.segments) {
-                    add(ReaderScrollPage(index, segment.pageIndex, segment))
-                }
+            forEachScrollChapter { index, segments ->
+                for (segment in segments) add(ReaderScrollPage(index, segment.pageIndex, segment))
             }
         }
+
+    internal fun snapshotScrollSegments(): List<ScrollPageSegment> = buildList {
+        forEachScrollChapter { _, segments -> addAll(segments) }
+    }
+
+    private inline fun forEachScrollChapter(visit: (Int, List<ScrollPageSegment>) -> Unit) {
+        for (index in nearbyChapterIndices()) {
+            val ready = chapters[index] as? ChapterPages.Ready ?: continue
+            if (ready.firstPageIndex == 0) visit(index, scrollState(index, ready).layout.segments)
+        }
+    }
+
     /** 仅由程序化导航、重排和模式切换设置；用户 stage 不产生新的回位目标。 */
     val scrollRestorePosition: ReaderScrollViewport? get() = scrollRestore?.takeIf {
         readingLayoutMode == ReadingLayoutMode.ContinuousScroll && navigation == null && currentPage != null &&
@@ -824,21 +835,31 @@ class ReaderSession internal constructor(
     }
 
     /** 暂存滚动首可见片段；不会触发每帧持久化回调。 */
-    fun stageScrollPosition(chapterIndex: Int, pageIndex: Int, offset: Float, expectedNavigationVersion: Int) {
-        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady ||
-            scope.coroutineContext[Job]?.isActive == false) return
+    fun stageScrollPosition(chapterIndex: Int, pageIndex: Int, offset: Float, expectedNavigationVersion: Int) =
+        stageScrollPosition(chapterIndex, pageIndex, offset, expectedNavigationVersion, null)
+
+    /** 宿主持有的旧末页可能在增量分页后补回行距，连同导航代次一起校验片段身份。 */
+    internal fun stageScrollPosition(
+        chapterIndex: Int, pageIndex: Int, offset: Float, expectedNavigationVersion: Int, expected: ScrollPageSegment?,
+    ) {
+        if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady || !isActive) return
         if (expectedNavigationVersion != navigationVersion || navigation != null) return
         if (chapterIndex !in nearbyChapterIndices()) return
         if (!offset.isFinite() || offset < 0f) return
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
         val state = scrollState(chapterIndex, ready)
         val segment = state.layout.segmentAt(pageIndex) ?: return
-        if (offset > segment.extent) return
+        if (offset > segment.extent || expected != null && expected !== segment) return
         val viewport = ReaderScrollViewport(chapterIndex, pageIndex, offset, navigationVersion)
         stagedScroll = viewport
         scrollRestore = null
         scrollRestorePending = false
         val cfi = state.index.cfiAt(pageIndex, offset) ?: return
+        stageScrollAnchor(viewport, cfi, ready)
+    }
+
+    private fun stageScrollAnchor(viewport: ReaderScrollViewport, cfi: String, ready: ChapterPages.Ready) {
+        val (chapterIndex, pageIndex) = viewport
         val changedChapter = this.chapterIndex != chapterIndex
         if (changedChapter || this.pageIndex != pageIndex) links.dismissFootnote()
         val changedCfi = anchorCfi != cfi
@@ -943,6 +964,7 @@ class ReaderSession internal constructor(
     private fun advanceNavigation() {
         resetIdleRetry()
         chapterCache.turnWindow = Any()
+        chapterCache.published.clearWindow()
         events.advanceNavigation()
     }
 

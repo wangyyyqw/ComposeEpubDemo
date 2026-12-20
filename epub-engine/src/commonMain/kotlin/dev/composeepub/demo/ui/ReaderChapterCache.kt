@@ -11,6 +11,8 @@ import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.navigation.ChapterTocIndex
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.engine.EpubPageView
+import dev.composeepub.engine.EpubScrollSlice
 
 internal class ScrollChapterState(ready: ChapterPages.Ready) {
     val layout = ScrollChapterLayout.fromPages(ready.chapter.spineIndex, ready.pages)
@@ -40,6 +42,44 @@ internal fun ChapterPages?.hasFailed(): Boolean =
 internal fun ChapterPages.Ready.pageForCfi(cfi: String): Int? =
     if (complete) index.pageForCfi(cfi) else index.exactPageForCfi(cfi)
 
+/** 视图只跟随当前批次的章节，替换或淘汰章节时不再额外持有旧的排版和图片。 */
+internal data class PublishedChapters(val states: Map<Int, ChapterPages>) {
+    private var current: Pair<ReaderPage, EpubPageView>? = null
+    private var window: SliceWindow? = null
+
+    fun view(session: ReaderSession, page: ReaderPage): EpubPageView {
+        current?.let { if (it.first === page) return it.second }
+        return EpubPageView(session, page).also { current = page to it }
+    }
+
+    fun clearWindow() {
+        window = null
+    }
+
+    fun slices(session: ReaderSession): List<EpubScrollSlice> {
+        val center = session.currentChapterIndex
+        val version = session.navigationVersion
+        window?.let { if (it.center == center && it.version == version) return it }
+        return SliceWindow(session, center, version).also { window = it }
+    }
+}
+
+/** 列表在交付时固定片段和导航代次，宿主按下标访问时才创建切片。 */
+private class SliceWindow(
+    private val session: ReaderSession, val center: Int, val version: Int,
+) : AbstractList<EpubScrollSlice>() {
+    private val segments = session.snapshotScrollSegments()
+    private val slices = arrayOfNulls<EpubScrollSlice>(segments.size)
+    override val size: Int get() = segments.size
+
+    override fun get(index: Int): EpubScrollSlice {
+        slices[index]?.let { return it }
+        val segment = segments[index]
+        val page = ReaderScrollPage(segment.content.spineIndex, segment.pageIndex, segment)
+        return EpubScrollSlice(session, page, version = version).also { slices[index] = it }
+    }
+}
+
 /** 会话章节状态、滚动布局与受管缓存预算；淘汰先给出索引，由调度层取消任务。 */
 internal class ReaderChapterCache(
     private val budget: ChapterCacheBudget,
@@ -49,7 +89,11 @@ internal class ReaderChapterCache(
 ) {
     // 翻页提交与重绘可能相隔一帧。按窗口身份归属两张交接纸面，重排和外部导航另开窗口。
     var turnWindow = Any()
-    private var states by mutableStateOf<Map<Int, ChapterPages>>(emptyMap())
+    var published by mutableStateOf(PublishedChapters(emptyMap()))
+        private set
+    private var states: Map<Int, ChapterPages>
+        get() = published.states
+        set(value) { published = PublishedChapters(value) }
 
     val chapters: Map<Int, ChapterPages> get() = states
 

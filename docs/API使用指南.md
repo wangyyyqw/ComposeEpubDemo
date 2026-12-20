@@ -558,6 +558,10 @@ fun CoroutineScope.showContinuous(
 
 在 `read` 的界面协程作用域内启动收集。首屏交付时长章可能仍在分页，持续更新列表并用章节和页下标共同标识切片。一次性读取可用 `book.scrolling.slices`。退出滚动界面时取消收集任务并设置 `enabled = false`。
 
+开发版按访问需要创建切片。列表控件可以先读取 `slices.size`，再用 `slices[index]` 取得可见项。避免每帧对整份列表执行 `map { it.data }`。同一批排版结果内，重复读取可以复用切片和当前页的 `data`。章节交付、窗口移动或导航会更新列表，宿主应以最新结果为准，不能靠对象身份判断是否需要重绘。配色、图集帧和高亮也会影响画面。
+
+一次交付的列表保留当时的内容和顺序。长章追加页面时，旧末页可能补回行距。请从新列表取切片和高度，即使章节与页下标都没变。导航前的旧切片以及已经被替换的片段不能命中或提交位置。会话取消后，即使旧排版数据仍能取到矩形，页面的 `cfiAt` 和 `hitTest` 也会返回空值。退出 `read` 后释放这些引用。
+
 - 用切片的 `extent` 设置高度，调用 `draw(scope)` 绘制。切片内的 `cfiAt(point)`、`openLinkAt(point)` 接收相对切片的 CSS 像素坐标。接近边缘时可用 `prepareChapter(index)` 预取邻章。
 - 若 `book.scrolling.pendingRestore` 非空，按它的 `chapterIndex`、`pageIndex` 和 `offset` 定位。滚动完成后用 `restore.acknowledge(firstVisible, actualOffset)` 确认实际视口，避免列表边界钳制改变锚点。失败时重新读取最新切片和回位目标。
 - 仅在用户主动滚动时调用 `firstVisible.stagePosition(offset)`，停止时调用 `book.scrolling.flush()`。离开 `read` 时会提交未通知的最后一次位置。需要保存页号和滚动偏移时使用下方的 `readWithLocation`。

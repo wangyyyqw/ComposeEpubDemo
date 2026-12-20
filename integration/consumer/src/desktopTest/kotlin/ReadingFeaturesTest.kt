@@ -2,6 +2,8 @@ import androidx.compose.ui.geometry.Offset
 import dev.composeepub.engine.EpubContentsSource
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubReadingRequest
+import dev.composeepub.engine.EpubScrollSlice
+import dev.composeepub.engine.EpubScrolling
 import dev.composeepub.engine.EpubSearchUpdate
 import dev.composeepub.engine.EpubTextStyle
 import dev.composeepub.engine.desktopEpubEngine
@@ -14,6 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -182,5 +185,55 @@ class ReadingFeaturesTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun 重取排版结果时复用已访问的切片且导航后旧窗口不能参与命中() = withFixture { file, cache ->
+        runBlocking {
+            withTimeout(30_000) {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    val scroll = book.scrolling
+                    scroll.enabled = true
+                    book.layout(300, 320)
+                    scroll.prepareChapter(1)
+                    val window = scroll.updates.first { list -> list.lastOrNull()?.chapterIndex == 1 }
+                    val page = assertNotNull(book.currentPage)
+                    assertSame(page.data, assertNotNull(book.currentPage).data)
+                    val first = window.first()
+                    val point = first.data.boundsForRange(0, 1).first().center
+                    val cfi = assertNotNull(first.cfiAt(point))
+                    assertSame(first.data, scroll.slices.first().data)
+                    assertSame(window, scroll.slices)
+                    val originalSize = window.size
+                    book.goToCfi(cfi)
+                    assertNull(first.cfiAt(point))
+                    checkUnvisitedSlice(window[1], scroll)
+                    val fresh = scroll.slices.first()
+                    assertEquals(cfi, fresh.cfiAt(point))
+                    scroll.enabled = false
+                    assertTrue(scroll.slices.isEmpty())
+                    scroll.enabled = true
+                    assertNull(fresh.cfiAt(point))
+                    assertEquals(cfi, scroll.slices.first().cfiAt(point))
+                    val old = scroll.slices
+                    book.layout(220, 200)
+                    assertEquals(originalSize, window.size)
+                    assertEquals(300, old.last().data.width)
+                    assertEquals(220, scroll.slices.first().data.width)
+                    assertNull(old.first().cfiAt(point))
+                }
+            }
+        }
+    }
+
+    /** 导航后才首次访问的旧切片也必须保留交付时的代次。 */
+    private fun checkUnvisitedSlice(old: EpubScrollSlice, scroll: EpubScrolling) {
+        val offset = old.data.firstOffset
+        val point = old.data.boundsForRange(offset, offset + 1).first().center
+        assertNull(old.cfiAt(point))
+        assertNotNull(scroll.slices[1].cfiAt(point))
+        val restore = assertNotNull(scroll.pendingRestore)
+        old.stagePosition(0f)
+        assertTrue(restore.acknowledge(scroll.slices.first(), 0f))
     }
 }

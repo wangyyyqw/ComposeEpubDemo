@@ -746,11 +746,11 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 ### 回翻长章的等待和页面通知
 
-[翻页预览](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L980)在上一章完成前仍显示原页。[末页查询](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1174)要求整章完成，未排完时的最后一页可能继续变化。此前显式翻页会使目标章的每次稳定页交付都尝试唤醒宿主，接收方重复绑定图片、更新预算和刷新页面状态。
+[翻页预览](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1002)在上一章完成前仍显示原页。[末页查询](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1196)要求整章完成，未排完时的最后一页可能继续变化。此前显式翻页会使目标章的每次稳定页交付都尝试唤醒宿主，接收方重复绑定图片、更新预算和刷新页面状态。
 
-[交付策略](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1863)保留首页、定位页和完整末批的及时交付。分页跨章仍优先排版，中间页按原有的 8 页或 48 毫秒条件合并。普通导航和连续滚动的显式目标仍可立即交付。48 毫秒只在出现稳定页时检查，通道已满会继续合并，不能作为等待上限。未关闭取消、任务归属或完整性检查。
+[交付策略](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1885)保留首页、定位页和完整末批的及时交付。分页跨章仍优先排版，中间页按原有的 8 页或 48 毫秒条件合并。普通导航和连续滚动的显式目标仍可立即交付。48 毫秒只在出现稳定页时检查，通道已满会继续合并，不能作为等待上限。未关闭取消、任务归属或完整性检查。
 
-[调度器](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaginationScheduler.kt#L28)没有等待者时跳过优先级查询。[单页交付](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1636)省去临时子列表，正文和表格行分别计量。[预算上界](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L143)按各章独占资源估算，包含位图、字体、内容和段落缓存。只在可能超限时进入原去重及淘汰逻辑。见[调度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderSessionTest.kt#L376)和[共享字体与缓存边界](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterCacheBudgetTest.kt#L69)。
+[调度器](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaginationScheduler.kt#L28)没有等待者时跳过优先级查询。[单页交付](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1636)省去临时子列表，正文和表格行分别计量。[预算上界](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L187)按各章独占资源估算，包含位图、字体、内容和段落缓存。只在可能超限时进入原去重及淘汰逻辑。见[调度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderSessionTest.kt#L376)和[共享字体与缓存边界](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterCacheBudgetTest.kt#L69)。
 
 [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)从第二章章首回翻到上一章第 40 页，验证原文、可见范围、回弹、再提交和持久化回调。Android API 34、iOS 27 模拟器使用同一隔离包，在 1、1.5、2、3 倍及再次 1 倍密度下重新开书。每轮都能在宿主画布绘出预览末页，回弹后提交至 `epubcfi(/6/2!/4/80/1:0)`，逐页回到书首再翻至第二章。尚未在真机测量帧率或峰值内存。
 
@@ -815,7 +815,7 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 
 [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)在 160 × 140 正文和四周留白的纸面上依次绘制三张 64 × 32 图片。第一张未同时贴近两侧，左边保留在 0。第二张右对齐至纸面 168，第三张下沿与后文起点同为 96。Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度验证图片框、宿主替换绘制、边缘像素和 CFI 命中。iOS 首次跑完整套宿主检查时在贴边检查通过后超时，同一程序单独重跑通过。未验证真机和多看客户端。
 
-[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)从 v40 升至 v41。[恢复逻辑](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1542)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
+[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1705)从 v40 升至 v41。[恢复逻辑](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1564)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
 
 隔离包 SHA-256 为 `f948c77e157dc048e0f738bc47d300832f5104a2541ec5632570a6649e43cb21`。主仓桌面通过 2,481 项，缺表格和脚注样书跳过 4 项，iOS 原生通过 3 项。独立引擎与带组件宿主分别通过 95 和 103 项，上一开发包预编译的 102 项测试直接加载新包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符未变。两套示例均通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档校验通过，本次未发布新版本。
 
@@ -826,7 +826,7 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 - [声明测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L92)覆盖百分比、角度、负彩度、缺失通道、透明度和非法数值。[多看填色](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L88)覆盖变量、首色及无效声明回退。
 - Chrome 159.0.8154.108 使用 sRGB 画布，对照解压后的桌面包。用 `CSS.supports` 和 `getImageData` 检查 6,696 组输入，双方均拒绝 828 组。有效输入中 5,749 组完全一致，119 组最大通道差为 1。样本包括 12 种新写法各 250 组随机值、常用颜色及分隔符组合。浏览器对照使用不透明色，半透明通道另由单元测试验证。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L673)验证 32 像素高的渐变盒、四周 4 像素的 Lab 边框和下一行多看填色。将私有填色改为等价的标准 `color` 后，在 Chrome 的 1、2、3 倍密度截图中，正文同样从 40 CSS 像素开始。边框、右侧色带和字内取色一致，左侧红通道为 190，引擎为 191。
-- [边框简写](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
+- [边框简写](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1705)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
 - Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L499)与[文字带](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
 
 [通道读取](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L97)避免重复拆分和复制列表，常用短整数直接读取。桌面 JDK 17 对照上一开发包和隔离包，各用三个进程，每种输入预热 20 批，测量 31 批，每批 5,000 次，取各进程中位数的中位数。下表只测单个颜色解析，不代表整书提速。
@@ -851,8 +851,32 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 - [像素回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L255)覆盖三种渐变、透明度、超域色标和提示。仓外以 Chrome 159.0.8154.108 的 sRGB 截图对照隔离包，共 64 组背景，每组 176 × 40 CSS 像素，密度为 1、2、3。逐像素取 RGB 三通道最大绝对差，6,307,840 个像素中，差值超过 2 的数量从 `cdb74c1` 的 5,635,407 降至 100，峰值从 255 降至 3。剩余 100 个均来自 `in a98-rgb` 的红蓝渐变。此结果只覆盖所测样本。
 - 普通 sRGB 且无提示和超域分量时沿用原画刷。其他渐变按需细分，深度最多 12，累计色标达到 4,096 后停止补点，后续作者色标仍保留。上述 64 组里 57 组需要取样，展开后中位数 27 个，最多 75 个。57 组同宽重取均复用列表，48 组从 176 改到 264 仍复用。桌面 JDK 17 对 Oklab、25% 提示、Display P3 超域色标、带 5px 起点的 Oklab 分别预热并读取 10 万次，线程计数器测得同宽缓存命中各分配 0 字节。测量仅含取样入口，不含首次展开、画刷和整页绘制。
 - [浮动文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L1154)允许只含渐变的行内背景继续参与绕排。引入显式空间后，原先被忽略的背景会触发块流回退，176 × 100 的样例首屏原文末偏移从 88 降到 78，修复后回到 88。[左右浮动测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L709)核对同排基线、避让范围、两端颜色和原文命中。
-- 既有渐变也会改变绕排，[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1683)升至 v43。仓外以 32 组左浮动渐变标题和正文验证，上一开发包保存的末页 CFI 从页下标 18 恢复至 17，复用旧缓存和空缓存的结果一致。连续滚动保留原 CFI，偏移从 17.5 重新计算为 120。
+- 既有渐变也会改变绕排，[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1705)升至 v43。仓外以 32 组左浮动渐变标题和正文验证，上一开发包保存的末页 CFI 从页下标 18 恢复至 17，复用旧缓存和空缓存的结果一致。连续滚动保留原 CFI，偏移从 17.5 重新计算为 120。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L615)比较整页和单独文字带。仓外 Android API 34 与 iOS 27 模拟器按 1、1.5、2、3、1 倍依次重排，分别核对 Oklab 线性渐变、线性光径向渐变和带角度提示的圆锥渐变。两端各 15 组，整页与分层输出一致，标准裁字与多看文字逐像素一致。与相同背景的字内样本比较，Android 共 43,387 点，通道最大差 1，iOS 共 41,850 点，最大差 0。Chrome 不执行多看私有属性，未对照多看客户端或真机。
 - iOS 首次运行仓外组合测试时，两端对齐段落的首字中心 `cfiAt` 返回空值，发生在渐变检查之前。当时并行执行构建，测试设有 30 秒总时限，日志不足以确认原因。同一可执行文件随后两次完整通过。发布前应在独占设备复测，区分会话失效与实际命中失败。
 
 隔离包 SHA-256 为 `9be92ba189dafe3f91b98b318ae5200e5784eb89315587772dd7b9c78fd436f6`。桌面通过 2,488 项，缺表格和脚注样书跳过 4 项，iOS 原生通过 3 项。独立引擎与带组件宿主分别通过 98 和 106 项。上一开发包的 104 项预编译测试直接加载新包通过。六份 Kotlin 签名和推荐包的 JVM 公开描述符不变。两套示例均通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档校验通过，未发布新版本。
+
+### 重复读取排版结果与滚动窗口
+
+自建界面反复读取 [currentPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L57) 和 [slices](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt#L22) 时，先前会重新创建视图以及整个滚动窗口内的所有切片。现在[章节交付结果](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L46)只记录最近一次访问的分页视图和当前滚动窗口。窗口创建时固定片段引用，按访问的下标创建切片。导航时释放窗口，替换章节时同时释放两类缓存。已访问的切片及其延迟读取的行、图片等数据会留到窗口替换，宿主长期持有旧列表会延长这些对象的生命期。
+
+[位置暂存](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L838)合并了会话状态、导航代次、章节范围和片段查找，保留实际片段身份校验，避免已裁剪的旧末页覆盖新位置。[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/ReadingFeaturesTest.kt#L191)验证重取视图、导航前后首次访问旧列表、回位确认、切换模式与重排。对象复用属于实现细节。宿主仍以页面交付和自身绘制状态为准，见[连续滚动界面](API使用指南.md#自建连续滚动界面)。
+
+桌面 JDK 17 使用相同的仓外宿主对照 `d70ff05` 与本轮隔离包。首章每段强制换页，另有一页邻章，正文 320 × 320 CSS 像素。各启动三个 JVM，每进程取 31 轮的中位数，再取三进程中位数。首次读取通过切换模式重建窗口，计时仅包含获取列表和中间切片首行，预热 2,000 次。其他读取预热 12 轮，每轮 160 或 500 次。字节为调用线程分配量，不代表常驻内存或整帧开销。
+
+| 操作 | 窗口切片数 | 每次纳秒，旧 → 新 | 每次分配字节，旧 → 新 |
+| --- | ---: | ---: | ---: |
+| 新窗口首次取中间切片首行 | 17 | 584 → 1,542 | 2,752 → 1,352 |
+| 新窗口首次取中间切片首行 | 161 | 2,917 → 1,959 | 18,960 → 3,304 |
+| 新窗口首次取中间切片首行 | 641 | 10,208 → 3,458 | 74,960 → 10,024 |
+| 重取列表 | 641 | 9,741 → 14 | 74,224 → 0 |
+| 重取中间切片首行 | 641 | 9,850 → 33 | 74,960 → 0 |
+| 重取分页视图首行 | 641 | 89 → 33 | 808 → 0 |
+| 同一切片暂存偏移 | 641 | 102 → 95 | 72 → 72 |
+
+短窗口首次取行多约 1 微秒。重复读取三个窗口的列表与首行均未测到新增分配。暂存位置耗时在 161 个切片时从 198 增至 230 纳秒，结果随窗口和预热变化，不能断言所有场景均加速。
+
+Android API 34 和 iOS 27 模拟器使用同一隔离包，以 1、1.5、2、3、1 倍密度依次开书。各次窗口由 1 个切片增至 41 个，旧列表的大小与末页高度不变。每次重复取视图 200 次，验证导航、重排和旧位置拒绝。两端均验证了同一首字在会话活动时命中，主动取消后原排版数据仍有矩形，交互返回空值。仓外组合测试总时限从 30 秒调到 120 秒，包含构建并行时的运行。停止其他构建后 iOS 又独立运行三次，每次五组各 24 行中文均命中不同 CFI，用时约 3.0 至 3.8 秒。上轮偶发失败当时没有记录会话状态，仍不能确定原因。未在真机验证。
+
+隔离包 SHA-256 为 `de6a2fdf1be2a80040a6fb39066e6c1308942159459e47e5709a5e7f8d0856a9`。桌面通过 2,488 项，表格和脚注缺样书跳过 4 项，iOS 原生通过 3 项。独立引擎和带组件宿主分别通过 99 和 107 项。上轮预编译的 106 项测试直接加载本轮包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符不变，两个示例均通过四目标编译。两份 Android AAR 合计检查 1,365 个类，未发现已知不兼容集合调用。首版归档校验通过，未发布新版本。

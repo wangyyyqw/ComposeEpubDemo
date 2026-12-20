@@ -38,7 +38,7 @@ class EpubTextSearch internal constructor(private val session: EpubSession) {
         if (session.navigationVersion != version || session.currentPage !== page || session.readingCfi != position) return null
         session.jumpToCfi(cfi)
         session.highlightSearchHit(match.hit, cfi)
-        return EpubPageView(session, session.awaitPage())
+        return session.pageView(session.awaitPage())
     }
 
     /** 当前分页中命中范围的正文区矩形，供宿主绘制高亮。 */

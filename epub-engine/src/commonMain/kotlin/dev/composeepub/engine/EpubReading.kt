@@ -54,20 +54,20 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
     /** 全书进度，取值 0 到 1，尚无可靠进度时为空。 */
     val readingProgress: Double? get() = session.readingPercent
     val currentCfi: String? get() = session.currentPosition?.cfi
-    val currentPage: EpubPageView? get() = session.currentPage?.let { EpubPageView(session, it) }
+    val currentPage: EpubPageView? get() = session.currentPage?.let(session::pageView)
     val footnote: StateFlow<EpubFootnotePopup?> get() = session.links.footnote
 
     /** 正文尺寸和可选字号使用 CSS 像素。再次调用时保留已确认的原文位置。 */
     suspend fun layout(width: Int, height: Int, fontSize: Float? = null, devicePixelRatio: Float = 1f): EpubPageView {
         require(fontSize == null || fontSize.isFinite() && fontSize > 0f) { "字号必须为正数" }
         val style = fontSize?.let { EpubReaderStyle(fontSize = it) }
-        return EpubPageView(session, session.layout(width, height, style, devicePixelRatio))
+        return session.pageView(session.layout(width, height, style, devicePixelRatio))
     }
 
     /** 自定义字体、行高、段距及对齐。沿用原分页器的重排和 CFI 恢复。 */
     suspend fun layoutWithStyle(
         width: Int, height: Int, style: EpubTextStyle, devicePixelRatio: Float = 1f,
-    ): EpubPageView = EpubPageView(session, session.layout(width, height, style.style, devicePixelRatio))
+    ): EpubPageView = session.pageView(session.layout(width, height, style.style, devicePixelRatio))
 
     /** 纸面边界以正文左上角为原点，单位为 CSS 像素。绘制时使用同一正文偏移。 */
     suspend fun layoutPaper(
@@ -76,14 +76,14 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
         require(paper.isFinite && paper.left <= 0f && paper.top <= 0f && paper.right >= width && paper.bottom >= height) {
             "纸面必须包含正文区域"
         }
-        return EpubPageView(session, session.layoutPaper(width, height, style?.style, devicePixelRatio, paper))
+        return session.pageView(session.layoutPaper(width, height, style?.style, devicePixelRatio, paper))
     }
 
     /** 按目录中的真实锚点跳转。纯分组没有目标，返回空值且不移动阅读位置。 */
     suspend fun goToContents(item: EpubContentsEntry): EpubPageView? {
         if (item.chapterIndex == null) return null
         session.jumpToTocEntry(item.entry)
-        return EpubPageView(session, session.awaitPage())
+        return session.pageView(session.awaitPage())
     }
 
     /** 书首或书尾无法继续翻页时返回 false。 */
@@ -98,12 +98,12 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
 
     suspend fun goToChapter(index: Int): EpubPageView {
         session.jumpToChapter(index)
-        return EpubPageView(session, session.awaitPage())
+        return session.pageView(session.awaitPage())
     }
 
     suspend fun goToCfi(cfi: String): EpubPageView {
         session.jumpToCfi(cfi)
-        return EpubPageView(session, session.awaitPage())
+        return session.pageView(session.awaitPage())
     }
 
     /** 从同一已排版章节的两个点构造区间。反向、空区间及无效端点返回空值。 */
