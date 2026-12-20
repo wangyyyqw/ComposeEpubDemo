@@ -143,8 +143,20 @@ private fun fallbackPackage(zip: FileSystem): EpubPackage? {
 private fun FileSystem.hasExactEpubEntry(path: String): Boolean =
     metadataOrNull("/$path".toPath())?.isRegularFile == true
 
+private fun FileSystem.readOpfRoot(path: String): Element? {
+    val document = readEpubXml(path, requireClosedTree = true) ?: return null
+    document.childNamed("package")?.let { return it }
+
+    // 部分制作工具给 OPF 套了 HTML 外壳，只接受 body 中唯一且直接的包元素。
+    val html = document.childNamed("html") ?: return null
+    val body = html.children().singleOrNull { it.localName() == "body" } ?: return null
+    val opf = body.children().singleOrNull()?.takeIf { it.localName() == "package" } ?: return null
+    (this as? CheckedArchive)?.record("E_OPF_RECOVERED", path, "从 HTML 包装中恢复 OPF 包文档")
+    return opf
+}
+
 private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<String>): EpubPackage? {
-    val opf = zip.readEpubXml(path, requireClosedTree = true)?.childNamed("package")
+    val opf = zip.readOpfRoot(path)
         ?: return if (zip is CheckedArchive && zip.damaged(path)) fallbackPackage(zip) else null
     val manifest = readManifest(opf, path)
     val spineElement = opf.childNamed("spine")

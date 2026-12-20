@@ -115,10 +115,30 @@ class EpubPackageRecoveryTest {
     }
 
     @Test
+    fun HTML包裹的包文档保留书名和书脊并相对原路径解析章节() {
+        val opf = packageWithChapter("main", "大医", "../Text/b.xhtml")
+        withOpenedBook(mapOf(
+            "META-INF/container.xml" to container("OPS/book.opf"),
+            "OPS/book.opf" to "<html><head></head><body>$opf</body></html>",
+            "Text/a.xhtml" to chapter("未列入书脊"),
+            "Text/b.xhtml" to chapter("正文"),
+        )) { book ->
+            assertEquals("大医", book.title)
+            assertEquals(listOf("Text/b.xhtml"), book.chapters.map { it.path })
+        }
+    }
+
+    @Test
     fun malformedOrNonPackageDeclaredOpfDoesNotSelectAnotherOpf() {
         val container = container("OPS/book.opf")
         val chapters = mapOf("Text/chapter.xhtml" to chapter("Readable"))
-        for (declared in listOf("<package><manifest>", "<not-package/>") ) {
+        val opf = packageWithChapter("main", "大医", "../Text/chapter.xhtml")
+        for (declared in listOf(
+            "<package><manifest>", "<not-package/>",
+            "<html><body>$opf$opf</body></html>",
+            "<html><body><div>$opf</div></body></html>",
+            "<html><body>$opf</body>",
+        )) {
             withEpubArchiveFile(
                 (mapOf(
                     "META-INF/container.xml" to container,
