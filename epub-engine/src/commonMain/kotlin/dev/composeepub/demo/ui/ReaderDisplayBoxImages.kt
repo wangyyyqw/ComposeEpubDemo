@@ -129,6 +129,7 @@ internal fun displayBoxImageUsages(
 internal class ReaderDisplayBoxImages(
     sources: List<ReaderDisplayBoxSource>,
     private val availablePixelBytes: () -> Long,
+    private val nativeSampling: Boolean,
     private val decode: suspend (ReaderDisplayBoxSource, Int) -> ImageBitmap?,
 ) {
     private val sources = buildMap {
@@ -186,26 +187,29 @@ internal class ReaderDisplayBoxImages(
         return targets
     }
 
-    /** 各帧逐张解码、全部保留。先留出最大原图的临时开销，再按同一比例缩小整组输出。 */
+    /** 各帧逐张解码、全部保留。先为最大中间图预留空间，再按同一比例缩小整组输出。 */
     private fun gallerySamplingScale(widths: Map<String, Int>, context: CoroutineContext): Double {
         val budget = availablePixelBytes()
         var retained = 0L
         var fits = true
-        var largestSource = 0L
+        var largestTemporary = 0L
         var pixels = 0.0
         var rounding = 0L
         for ((key, width) in widths) {
             context.ensureActive()
             val size = sources.getValue(key).intrinsicSize
-            val request = readerImageDecodeRequest(size, width) ?: continue
+            val request = readerImageDecodeRequest(size, width, nativeSampling) ?: continue
             if (request.peakEstimatedPixelBytes > budget - retained) fits = false
-            if (fits) retained += readerRgbaEstimatedBytes(request.outputSize) ?: 0L
-            largestSource = maxOf(largestSource, size.width.toLong() * size.height)
+            val output = readerRgbaEstimatedBytes(request.outputSize) ?: continue
+            if (fits) retained += output
+            // 整组再缩小时，原本直接命中的位图也可能需要二次缩放。
+            val sampled = maxOf(output, request.peakEstimatedPixelBytes - output)
+            largestTemporary = maxOf(largestTemporary, sampled / 4)
             pixels += width.toDouble() * width * size.height / size.width
             // 高度四舍五入且至少为一行，预留每图一行像素。
             rounding += width
         }
-        val available = budget / 4 - largestSource
+        val available = budget / 4 - largestTemporary
         if (fits || available <= 0) return 1.0
         return sqrt((available - rounding).coerceAtLeast(0L) / pixels)
     }

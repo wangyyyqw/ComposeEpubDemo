@@ -6,6 +6,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntSize
 
+internal actual fun usesNativeImageSampling(planner: ((ByteArray, Int?) -> ReaderImageDecodePlan?)?): Boolean =
+    planner == ::planReaderImageDecode
+
 /** 目标来自封页显示盒；先原生采样，再收敛到精确宽度，兼容 minSdk 24。 */
 fun decodeReaderImageAtWidth(bytes: ByteArray, targetWidthPx: Int): ImageBitmap? {
     return planReaderImageDecode(bytes, targetWidthPx)?.decode(bytes)
@@ -16,7 +19,7 @@ fun planReaderImageDecode(bytes: ByteArray, targetWidthPx: Int?): ReaderImageDec
     if (bytes.isEmpty() || targetWidthPx != null && targetWidthPx <= 0) return null
     val bounds = readerBitmapOptions().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val request = readerImageDecodeRequest(IntSize(bounds.outWidth, bounds.outHeight), targetWidthPx) ?: return null
+    val request = readerImageDecodeRequest(IntSize(bounds.outWidth, bounds.outHeight), targetWidthPx, nativeSampling = true) ?: return null
     return object : ReaderImageDecodePlan {
         override val sourceSize = request.expectedSourceSize
         override val outputSize = request.outputSize

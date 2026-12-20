@@ -46,6 +46,33 @@ import kotlin.test.assertTrue
 /** common 假计划只验证准入、页面消费和真实任务生命周期，不代表 Android BitmapFactory 验收。 */
 class ReaderPixelDecodeAdmissionTest {
     @Test
+    fun 正文默认像素预算与原字节预算独立() {
+        val limits = dev.composeepub.engine.EpubImageLimits()
+        assertEquals(128L * 1024 * 1024, limits.maxEstimatedPixelBytes)
+        assertEquals(limits.maxEstimatedPixelBytes, ReaderImagePolicy().maxEstimatedPixelBytes)
+        assertEquals(64L * 1024 * 1024, limits.maxEncodedImageBytes)
+        assertEquals(64L * 1024 * 1024, BookshelfCoverPolicy().maxEstimatedPixelBytes)
+    }
+
+    @Test
+    fun 大图采样按向上取整的中间图与输出图预留且原图解码保持保守() {
+        val source = IntSize(3562, 5362)
+        val request = assertNotNull(readerImageDecodeRequest(source, 306, nativeSampling = true))
+        assertEquals(8, request.sampleSize)
+        assertEquals(IntSize(306, 461), request.outputSize)
+        assertEquals(4L * (446 * 671 + 306 * 461), request.peakEstimatedPixelBytes)
+        assertEquals(4L * (3562 * 5362 + 306 * 461), readerImageDecodeRequest(source, 306)?.peakEstimatedPixelBytes)
+        assertEquals(4L * 3562 * 5362, readerImageDecodeRequest(source, null, nativeSampling = true)?.peakEstimatedPixelBytes)
+    }
+
+    @Test
+    fun 原生采样直接命中目标时仅预留一张图() {
+        val exact = assertNotNull(readerImageDecodeRequest(IntSize(4096, 2048), 512, nativeSampling = true))
+        assertEquals(8, exact.sampleSize)
+        assertEquals(4L * 512 * 256, exact.peakEstimatedPixelBytes)
+    }
+
+    @Test
     fun `单帧画廊能容纳原图时不重复预留原图或缩小输出`() {
         val spec = DisplayBoxBookSpec("<div class='duokan-image-gallery'>" +
             "<div class='duokan-image-gallery-cell'><img src='picture.png'/></div></div>")

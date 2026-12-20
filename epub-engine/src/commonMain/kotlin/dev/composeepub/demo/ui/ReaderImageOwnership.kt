@@ -36,7 +36,7 @@ internal data class ReaderImageOwnershipUsage(
 )
 
 /** 每个ReaderImageResources独有，无空闲缓存；状态更新不执行IO或等待任务。 */
-class ReaderImageOwnership internal constructor(private val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024) {
+class ReaderImageOwnership internal constructor(private val maxEstimatedPixelBytes: Long = DEFAULT_READER_PIXEL_BYTES) {
     internal class PresentedLayer(val bytes: Long, val turnWindow: Any?)
 
     private data class Owner(

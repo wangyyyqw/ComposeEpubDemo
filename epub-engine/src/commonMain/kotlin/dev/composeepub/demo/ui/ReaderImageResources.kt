@@ -66,7 +66,7 @@ internal data class ReaderImagePolicy(
     /** Archive原字节/读取预留与受控data URI原字节分别以此值为聚合上限；两账本互不借额。 */
     val maxEncodedImageBytes: Long = 64L * 1024 * 1024,
     /** 仅有 owner、planner 的普通可靠 Archive 与 inline 新解码峰值估算；不是编码字节预算或 RSS 上限。 */
-    val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024,
+    val maxEstimatedPixelBytes: Long = DEFAULT_READER_PIXEL_BYTES,
 ) {
     var options: EpubImageOptions? = null
         private set
@@ -128,6 +128,7 @@ internal class ReaderImageResources(
     private val sources = policy.options?.sources ?: EpubImageSources()
     private val cache = if (policy.maxCacheBytes > 0 && policy.maxCacheEntries > 0)
         ReaderImageDiskCache(directory, files, policy) else null
+    private val nativeSampling = usesNativeImageSampling(planImageDecode)
     private val ownership = ReaderImageOwnership(policy.maxEstimatedPixelBytes)
     private val archiveEncodedBudget = ReaderEncodedImageBudget(policy.maxEncodedImageBytes)
     /** 同资源实例普通data URI retained及在途原字节总额；不含至多一个256KiB头部探测暂存。 */
@@ -292,9 +293,9 @@ internal class ReaderImageResources(
             for (source in prepared) for (key in source.keys) source.bitmap?.let { originals[key] = it }
             context.ensureActive()
             scope.coroutineContext.ensureActive()
-            val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }, ownership::availablePixelBytes) { source, width ->
+            val binding = ReaderDisplayBoxImages(prepared.mapNotNull { it.body }, ownership::availablePixelBytes, nativeSampling) { source, width ->
                 val controlled = owner != null && planImageDecode != null
-                val request = if (controlled) readerImageDecodeRequest(source.intrinsicSize, width) else null
+                val request = if (controlled) readerImageDecodeRequest(source.intrinsicSize, width, nativeSampling) else null
                 if (source.encoded == null || controlled && request == null) null else {
                     sharedImage(ImageDecodeKey(source.key, width, controlled), owner, source.encoded,
                         decodeRequest = request) { pin, task ->

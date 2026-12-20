@@ -2,6 +2,7 @@ package dev.composeepub.engine
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
+import dev.composeepub.demo.ui.DEFAULT_READER_PIXEL_BYTES
 import dev.composeepub.demo.ui.ReaderImageDecodePlan
 import dev.composeepub.demo.ui.readerImageDecodeRequest
 import okio.Path
@@ -32,7 +33,7 @@ data class EpubImageCache(
 data class EpubImageLimits(
     val maxImageBytes: Int = 20 * 1024 * 1024,
     val maxEncodedImageBytes: Long = 64L * 1024 * 1024,
-    val maxEstimatedPixelBytes: Long = 64L * 1024 * 1024,
+    val maxEstimatedPixelBytes: Long = DEFAULT_READER_PIXEL_BYTES,
     val timeoutMillis: Long = 15_000,
     val maxRedirects: Int = 5,
 ) {

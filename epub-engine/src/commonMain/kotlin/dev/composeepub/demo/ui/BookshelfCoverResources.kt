@@ -29,6 +29,7 @@ class BookshelfCoverResources(
     private val planner: (ByteArray, Int?) -> ReaderImageDecodePlan?,
     private val policy: BookshelfCoverPolicy = BookshelfCoverPolicy(),
 ) {
+    private val nativeSampling = usesNativeImageSampling(planner)
     private data class Cover(val bitmap: ImageBitmap, val lease: ReaderImageOwnership.Lease)
     private data class LibraryState(
         val covers: Map<String, Cover> = emptyMap(),
@@ -151,12 +152,12 @@ class BookshelfCoverResources(
         val first = planner(bytes, policy.maxSize.width) ?: return null
         if (!mayLoad(owner)) return null
         val source = first.sourceSize
-        val initial = readerImageDecodeRequest(source, policy.maxSize.width) ?: return null
+        val initial = readerImageDecodeRequest(source, policy.maxSize.width, nativeSampling) ?: return null
         if (!matches(first, initial)) return null
         val width = minOf(source.width.toLong(), policy.maxSize.width.toLong(),
             source.width.toLong() * policy.maxSize.height / source.height).toInt()
         if (width < 1) return null
-        val request = readerImageDecodeRequest(source, width) ?: return null
+        val request = readerImageDecodeRequest(source, width, nativeSampling) ?: return null
         if (request.outputSize.width > policy.maxSize.width || request.outputSize.height > policy.maxSize.height) return null
         val selected = if (request.outputSize == first.outputSize) first else {
             if (!mayLoad(owner)) return null
