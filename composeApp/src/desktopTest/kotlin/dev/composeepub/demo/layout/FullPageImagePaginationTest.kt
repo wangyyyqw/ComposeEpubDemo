@@ -32,6 +32,23 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 全尺寸容器内显式填充的单图铺满整纸且不裁切() {
+        val cover = EpubElement("div", emptyMap(), listOf(img()))
+        val css = "html,body,div,img{width:100%;height:100%}div{position:relative;display:flex;" +
+            "justify-content:center;align-items:center}img{object-fit:fill}"
+        val page = paginate(chapter(listOf(cover), stylesheet = css)) { bitmap }.single()
+        val image = page.images.single()
+        assertTrue(page.fullPageArtwork)
+        assertEquals(Rect(0f, 0f, 200f, 200f), image.rect)
+        val paper = Rect(-12f, -30f, 212f, 240f)
+        assertEquals(paper, image.bitmapDestination(bitmap, paper))
+        for (extra in listOf("div{height:50%}", "div{padding:8px}", "img{object-fit:contain}")) {
+            val inset = paginate(chapter(listOf(cover), stylesheet = css + extra)) { bitmap }.first()
+            assertFalse(inset.fullPageArtwork)
+        }
+    }
+
+    @Test
     fun `fixedPage单图默认contain忽略作者尺寸并保留有效图片CFI命中`() {
         val chapter = chapter(
             listOf(img(width = "0", height = "0")),

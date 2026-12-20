@@ -233,7 +233,7 @@ internal suspend fun paginateChapterCooperatively(
                     bitmap = bitmap,
                     drawRect = geometry.drawRect,
                     drawMissingPlaceholder = false,
-                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment),
+                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill),
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),
@@ -317,6 +317,7 @@ private fun fullPageImageGeometry(
     decision: FullPageImageDecision,
 ): FullPageImageGeometry {
     val viewport = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+    if (decision.fill) return FullPageImageGeometry(viewport)
     if (!decision.contain) {
         val scale = maxOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
         val width = imageWidth * scale

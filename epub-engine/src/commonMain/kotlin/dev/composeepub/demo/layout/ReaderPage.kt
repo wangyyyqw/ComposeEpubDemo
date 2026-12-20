@@ -421,6 +421,7 @@ internal data class ReaderBlockImageClip(
 internal data class ReaderFullPageImagePaint(
     val contain: Boolean,
     val horizontalAlignment: FullPageImageAlignment,
+    val fill: Boolean = false,
 )
 
 internal data class ReaderBackground(
@@ -1102,6 +1103,7 @@ private fun DrawScope.drawReaderVerticalDecoration(
 
 // 保留双精度直到四条纸面边界分别落到画布，避免先舍入宽度再平分余量。
 private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Rect): Rect {
+    if (fill) return bounds
     val sx = bounds.width.toDouble() / bitmap.width
     val sy = bounds.height.toDouble() / bitmap.height
     val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)

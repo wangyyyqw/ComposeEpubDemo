@@ -1,8 +1,11 @@
 package dev.composeepub.demo.layout
 
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssObjectFit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
@@ -18,6 +21,7 @@ internal data class FullPageImageDecision(
     val contain: Boolean,
     val horizontalAlignment: FullPageImageAlignment,
     val mode: FullPageImageDecisionMode,
+    val fill: Boolean = false,
 )
 
 internal enum class FullPageImageDecisionMode { FixedLayout, ExplicitOpfFlag, AutomaticReflow }
@@ -82,7 +86,11 @@ internal fun decideFullPageImage(
         FullPageImageDecisionMode.ExplicitOpfFlag -> {
             if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
         }
-        FullPageImageDecisionMode.AutomaticReflow -> if (!analysis.isFullBleed) return null
+        FullPageImageDecisionMode.AutomaticReflow -> if (!analysis.isFullBleed) {
+            if (image.style.backgroundPosition.area.objectFit != CssObjectFit.Fill ||
+                !styledRoot.fillsPaperThrough(image)) return null
+            return FullPageImageDecision(image, false, FullPageImageAlignment.Center, mode, fill = true)
+        }
     }
 
     // fitwindow 优先于 fullscreen；普通自动单图始终完整 contain 居中。
@@ -96,6 +104,25 @@ internal fun decideFullPageImage(
         FullPageImageAlignment.Right
     }
     return FullPageImageDecision(image, contain, alignment, mode)
+}
+
+/** 只有从页面根到单图的每一层都要求铺满时，才让 fill 覆盖阅读器页边距。 */
+private fun StyledElement.fillsPaperThrough(image: StyledElement): Boolean {
+    val full = CssLength(100f, CssLengthUnit.Percent)
+    val zero = CssInsets()
+    var node = this
+    while (true) {
+        val css = node.style
+        if (css.width != full || css.height != full || css.margin != zero || css.padding != zero ||
+            css.minWidth != null || css.minHeight != null || css.maxWidth != null || css.maxHeight != null ||
+            css.border.horizontal + css.border.vertical > 0f || css.hasBorderRadius || css.clipPath != null ||
+            css.transforms.isNotEmpty() || css.filters.isNotEmpty() || css.opacity != 1f || css.float != CssFloat.None ||
+            css.position != CssPosition.Static && css.position != CssPosition.Relative) return false
+        if (node === image) return true
+        node = node.children.singleOrNull {
+            it is StyledElement && it.style.display != CssDisplay.None && it.tag !in FULL_BLEED_NO_DISPLAY_TAGS
+        } as? StyledElement ?: return false
+    }
 }
 
 internal fun analyzeFullPageImageTree(
