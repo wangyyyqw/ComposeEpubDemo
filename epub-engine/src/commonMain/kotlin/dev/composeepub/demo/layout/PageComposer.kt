@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFilter
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
@@ -227,7 +228,7 @@ internal class PageComposer(
             draft.bottomEdge = null
         }
         // 未走整片分支的跨页盒保持逐行结果，不能倒回已完成页面。
-        val trailing = difference.coerceAtLeast(0f) + box.insetBottom
+        val trailing = blockTail(box, difference)
         val chapterBanner = pages.isEmpty() && !draft.hasContent && !box.hasContent && trailing > 0f &&
             band.bleed.top && !band.bleed.bottom && (band.backgroundImage != null || band.gradient != null)
         if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
@@ -241,6 +242,17 @@ internal class PageComposer(
         activeBands.removeAt(activeBands.lastIndex)
         acceptedEnds = acceptedEnds - box
         publishStable()
+    }
+
+    private fun blockTail(box: PreparedBox, difference: Float): Float {
+        val tail = difference.coerceAtLeast(0f) + box.insetBottom
+        val style = box.node.style
+        val declared = style.height ?: return tail
+        // 单页文档的百分比高度补白可能叠加折叠外边距和根内边距，仅收短页末补白。
+        if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body" ||
+            declared.unit != CssLengthUnit.Percent || declared.value > 100f || style.minHeight != null
+        ) return tail
+        return minOf(tail, (height - flowTop(trimMargin = false)).coerceAtLeast(0f))
     }
 
     /** 只在新页确实容得下时搬移；超长组恢复原分页，强制断页及源索引随试排一起恢复。 */

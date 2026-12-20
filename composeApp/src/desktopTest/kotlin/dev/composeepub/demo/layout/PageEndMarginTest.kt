@@ -47,6 +47,17 @@ class PageEndMarginTest {
     }
 
     @Test
+    fun `卷首图后的根元素百分比高度和内边距不单独生成尾页`() {
+        val body = """<h1 style="display:none">第一卷</h1>
+            <div style="margin:20% auto 8px"><img src="pic.png" width="100%"/></div>"""
+        val css = "html,body{height:95%;padding:10px}body{padding:0;margin:0 1%;background:white}"
+        val result = pages(body, css, 200)
+        assertEquals(1, result.size, result.map { it.flowExtent }.toString())
+        assertEquals(1, result.single().images.size)
+        assertEquals(200f, result.single().flowExtent)
+    }
+
+    @Test
     fun `显式空白页和纯图片页不随末段外边距消失`() {
         val body = intro + "<div class='blank'></div><img src='pic.png'/>"
         val css = frame + ".blank{border:0;height:56px;break-before:page;break-after:page}img{display:block}"
