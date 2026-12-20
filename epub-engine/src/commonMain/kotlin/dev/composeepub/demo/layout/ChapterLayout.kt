@@ -313,7 +313,8 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val definiteHeight: Float? = null, val allowsTextFloat: Boolean = true,
     /** 原最近扁平祖先背景；透明值仍有效，不与其它作者背景合成。 */
     val rootDecorationBackground: UInt? = null,
-    val imageBleed: CssBleed = noBleed)
+    val imageBleed: CssBleed = noBleed,
+    val bodyMarginLeft: Float = 0f, val bodyMarginRight: Float = 0f)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -428,16 +429,21 @@ private class ChapterFlow(
     private class BleedingImage(val parent: FlowBox, val image: ResolvedImage, val edges: CssBleed)
 
     private fun projectImage(node: StyledElement, box: FlowBox, requested: CssBleed): BleedingImage {
+        // 图片贴满正文即可向纸边出血。只抵消 body 的正外边距，保留局部容器的缩进。
+        fun imageEdges(start: Float, width: Float) = requested.atSides(
+            start - box.bodyMarginLeft.coerceAtLeast(0f),
+            start + width + box.bodyMarginRight.coerceAtLeast(0f), viewportWidth,
+        )
         var measured: ResolvedImage? = null
         val edges = when {
             requested == allEdges -> requested
             // 明确占满正文的图沿用整纸约束计算 max-width。
             node.style.width?.resolve(box.width) == box.width ->
-                requested.atSides(box.left, box.left + box.width, viewportWidth)
+                imageEdges(box.left, box.width)
             else -> {
                 measured = images.resolve(node, box)
                 val natural = BlockBox(node, box, measured, false)
-                requested.atSides(natural.borderLeft, natural.borderLeft + natural.borderWidth, viewportWidth)
+                imageEdges(natural.borderLeft, natural.borderWidth)
             }
         }
         val left = if (edges.left) paper.left else box.left
@@ -1328,6 +1334,8 @@ private class BlockBox(
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
         imageBleed = node.imageBleed(parent.imageBleed),
+        bodyMarginLeft = if (node.tag == "body") style.margin.left.resolve(parent.width) else parent.bodyMarginLeft,
+        bodyMarginRight = if (node.tag == "body") style.margin.right.resolve(parent.width) else parent.bodyMarginRight,
     )
 
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {

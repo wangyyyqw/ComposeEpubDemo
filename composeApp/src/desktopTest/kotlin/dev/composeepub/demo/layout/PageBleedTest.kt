@@ -70,6 +70,21 @@ class PageBleedTest {
     }
 
     @Test
+    fun 整宽头图跨过正文外边距但局部缩进仍限制出血() {
+        val style = "$css body{margin:0 1%}"
+        val page = pages("$banner<p>TEXT</p>", style).single()
+        assertEquals(Rect(-12f, -32f, 228f, 88f), page.images.single().contentRect)
+        assertEquals(88f, page.lines.first().rect.top, .1f)
+        assertTrue(page.lines.first().rect.left >= 2f)
+        pixels(page) { color ->
+            assertEquals(Color.Green, color(0, 0))
+            assertEquals(Color.Green, color(239, 0))
+        }
+        val inset = pages("$banner<p>TEXT</p>", "$style div{margin:0 4px}").single()
+        assertEquals(6.16f, inset.images.single().contentRect.left, .01f)
+    }
+
+    @Test
     fun 章首头图抵消祖先外边距且文字和命中共用实际位置() {
         for (margin in listOf("-30%", "40px", "0")) {
             val page = pages("$banner<p>TEXT</p>", "$css div{margin:$margin -30% 0}img{margin-top:6px}").single()
