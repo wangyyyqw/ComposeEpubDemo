@@ -72,6 +72,28 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun `翻页区点小图标下方优先打开脚注且不改变精确命中`() =
+        withFootnoteSession("""<img src="note.png" style="width:10px;height:10px"/>""") { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val point = page.images.single().contentRect.center + Offset(0f, 14f)
+            assertFalse(reader.hitTestCurrentPage(point)?.let { reader.isFootnoteHit(it) } == true)
+            val scope = CoroutineScope(currentCoroutineContext())
+            val controller = ReaderFootnoteController(reader, PageTurn(reader, scope), scope)
+            val version = reader.navigationVersion
+            controller.tap(point * 2f, IntSize(720, 1000), Offset.Zero, 2f,
+                fullScreenNext = true, enabled = true, openMenu = { error("误开菜单") })
+            withTimeout(5_000) { while (controller.popup == null) delay(1) }
+            assertEquals("真实脚注正文。", controller.popup?.resolved?.footnote?.text)
+            assertEquals(version, reader.navigationVersion)
+            controller.dismiss()
+            val outside = point + Offset(0f, 12f)
+            assertEquals(reader.hitTestCurrentPage(outside),
+                reader.hitTestNoteTap(page, 0, outside, reader::hitTestCurrentPage))
+        }
+
+    @Test
     fun `正式脚注尾注载荷显示文字和包内图片且正文与普通链接不识别`() = withFootnoteSession { fixture ->
         fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
         val page = awaitCurrentPage(fixture.reader)
@@ -347,8 +369,8 @@ class ReaderFootnoteSessionTest {
         error("正文文字没有出现在当前阅读页：$value")
     }
 
-    private fun withFootnoteSession(test: suspend (Fixture) -> Unit) =
-        withEpubBook(Fixture.entries()) { book ->
+    private fun withFootnoteSession(marker: String = "[1]", test: suspend (Fixture) -> Unit) =
+        withEpubBook(Fixture.entries(marker)) { book ->
             runBlocking {
                 val resolver = createFontFamilyResolver()
                 val fonts = BookFonts(loadFont = { null })
@@ -386,7 +408,7 @@ class ReaderFootnoteSessionTest {
         val measurer: TextMeasurer,
     ) {
         companion object {
-            fun entries(): Map<String, ByteArray> = mapOf(
+            fun entries(marker: String = "[1]"): Map<String, ByteArray> = mapOf(
                 "mimetype" to "application/epub+zip".encodeToByteArray(),
                 "META-INF/container.xml" to """
                     <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
@@ -408,7 +430,7 @@ class ReaderFootnoteSessionTest {
                 "OPS/chapter0.xhtml" to """
                     <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
                       <head><style>html,body,p{margin:0;padding:0}p{font-size:16px;line-height:22px;text-align:left}</style></head>
-                      <body><p>正文文字 <a epub:type="noteref" href="notes.xhtml#fn">[1]</a> 普通正文。
+                      <body><p>正文文字 <a epub:type="noteref" href="notes.xhtml#fn">$marker</a> 普通正文。
                         <a epub:type="noteref" href="notes.xhtml#en">[2]</a>
                         <a href="notes.xhtml#ordinary">普通链接</a>
                         <a href="chapter1.xhtml#target">站内链接</a>

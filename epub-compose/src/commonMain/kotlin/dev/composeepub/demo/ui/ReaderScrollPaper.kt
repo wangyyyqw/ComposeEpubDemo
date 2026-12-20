@@ -183,10 +183,12 @@ internal fun ReaderScrollPaper(
                 point.y >= it.offset && point.y < it.offset + it.size
         }
         val page = item?.let { pages.getOrNull(it.index) }
-        val hit = if (item != null && page != null) reader.hitTestScrollPage(
-            page.chapterIndex, page.pageIndex,
-            Offset(point.x / density.density, (point.y - item.offset) / density.density),
-        ) else null
+        val hit = if (item != null && page != null) {
+            val local = Offset(point.x / density.density, (point.y - item.offset) / density.density)
+            reader.hitTestNoteTap(page.segment.content, page.chapterIndex, local) {
+                reader.hitTestScrollPage(page.chapterIndex, page.pageIndex, it)
+            }
+        } else null
         val xFraction = if (paperSize.width > 0) position.x / paperSize.width else .5f
         val yFraction = if (paperSize.height > 0) position.y / paperSize.height else .5f
         val action = preferences.tapZones?.actionAt(xFraction, yFraction)

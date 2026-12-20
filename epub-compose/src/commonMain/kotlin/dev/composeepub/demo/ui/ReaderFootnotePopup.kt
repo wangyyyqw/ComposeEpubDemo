@@ -61,6 +61,32 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ReaderPageHit
 
+// 只在轻点时扩大图片注标的热区，保留选字、定位和实际链接的精确命中。
+internal inline fun ReaderSession.hitTestNoteTap(
+    page: ReaderPage, chapter: Int, point: Offset, hitTest: (Offset) -> ReaderPageHit?,
+): ReaderPageHit? {
+    val direct = hitTest(point)
+    if (page.images.isEmpty() || direct != null &&
+        (isFootnoteHit(direct, chapter) || documentTargetFromHit(direct, chapter) != null)
+    ) return direct
+
+    // 正文坐标已除以屏幕密度。相邻小图标热区重叠时取最近的可见注标。
+    val radius = 22f
+    var nearest = direct
+    var best = radius * radius
+    for (image in page.images) {
+        val rect = image.contentRect
+        if (rect.isEmpty || rect.width > radius * 2 || rect.height > radius * 2) continue
+        val distance = (point - rect.center).getDistanceSquared()
+        if (distance >= best) continue
+        val hit = hitTest(rect.center) ?: continue
+        if (hit.point.sourcePath != image.domPath || !isFootnoteHit(hit, chapter)) continue
+        nearest = hit
+        best = distance
+    }
+    return nearest
+}
+
 internal data class ReaderFootnotePopup(
     val requestId: Int,
     val page: ReaderPage,
@@ -109,8 +135,10 @@ internal class ReaderFootnoteController(
         val chapter = reader.currentChapterIndex
         val version = reader.navigationVersion
         val point = Offset((position.x - contentOrigin.x) / density, (position.y - contentOrigin.y) / density)
-        val hit = if (turn.offset == 0f && page != null) reader.hitTestCurrentPage(point) else null
-        if (!enabled || hit == null || page == null) {
+        val hit = if (enabled && turn.offset == 0f && page != null) {
+            reader.hitTestNoteTap(page, chapter, point, reader::hitTestCurrentPage)
+        } else null
+        if (hit == null || page == null) {
             defaultTap(position, size, fullScreenNext, tapZones, openMenu)
             return
         }
