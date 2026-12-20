@@ -110,6 +110,35 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun 字形映射的括号注号按上标和同编号双向回链弹注() {
+        val entries = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to """
+                <html><body><p>序<sup><a href="#jiaoji_1" id="jiaobiao_1">〔耀〕</a></sup>。
+                <sup><a href="#d10" id="r10">〔耀〇〕</a></sup><sup><a href="#d3" id="r2">〔图〕</a></sup></p>
+                <p class="nt0"><a href="#jiaobiao_1" id="jiaoji_1">〔耀〕</a> 此据词话本。</p>
+                <p><a href="#r10" id="d10">〔耀〇〕</a> 第二条。</p>
+                <p><a href="#r2" id="d3">〔图〕</a>保留图文</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Footnote, EpubLinkKind.Link,
+                EpubLinkKind.Backlink, EpubLinkKind.Backlink, EpubLinkKind.Link), links.map { it.kind })
+            assertTrue("保留图文" in page.sourceText)
+            for ((index, text) in listOf("此据词话本。", "第二条。").withIndex()) {
+                assertFalse(text in page.sourceText)
+                val hit = hitFor(reader, page, links[index])
+                val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+                assertEquals(text, assertNotNull(note).displayText)
+                assertEquals(page, reader.currentPage)
+            }
+        }
+    }
+
+    @Test
     fun 上标与段首回链前各有空锚点时弹注并隐藏注文() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """

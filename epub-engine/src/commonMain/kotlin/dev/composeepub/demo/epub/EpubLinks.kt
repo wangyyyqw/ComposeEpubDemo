@@ -135,7 +135,8 @@ internal fun linkedEpubNoteKinds(
 private fun EpubChapter.pairedNoteKind(
     reference: EpubLink, document: EpubChapter, target: List<Int>, checkCancellation: () -> Unit,
 ): EpubLinkKind? {
-    if (!noteNumber.matches(reference.label)) return null
+    val mapped = !noteNumber.matches(reference.label)
+    if (mapped && !mappedNoteLabel.matches(reference.label)) return null
     val source = root.elementChain(reference.sourcePath, checkCancellation) ?: return null
     val destination = document.root.elementChain(target, checkCancellation) ?: return null
     val other = if (destination.last().isEmptyAnchor()) {
@@ -148,6 +149,10 @@ private fun EpubChapter.pairedNoteKind(
     val href = anchor.attributes["href"] ?: return null
     val back = resolveEpubDocumentReference(document.path, href) ?: return null
     val id = back.fragment ?: return null
+    if (mapped) {
+        val number = anchorNumber.find(id)?.value ?: return null
+        if (anchorNumber.find(anchor.attributes["id"].orEmpty())?.value != number) return null
+    }
     if (back.path != path || anchor.rawNoteText(checkCancellation) != reference.label) return null
     val previous = source.getOrNull(source.lastIndex - 1)?.children
         ?.getOrNull(reference.sourcePath.last() - 1) as? EpubElement
@@ -339,6 +344,10 @@ private fun EpubChapter.noteReferenceId(path: List<Int>, checkCancellation: () -
     }
     return null
 }
+
+// 字形映射可能把〔一〕写成〔耀〕。仅在双向校验路径放宽注号，且两端锚点须带相同编号。
+private val mappedNoteLabel = Regex("〔[〇\u4E00-\u9FFF]{1,3}〕")
+private val anchorNumber = Regex("[0-9]+$")
 
 private val noteNumber = Regex("^(?:[*＊†‡]|[\\[\\(（〔［【]?\\d+[\\]\\)）〕］】]?)$")
 
