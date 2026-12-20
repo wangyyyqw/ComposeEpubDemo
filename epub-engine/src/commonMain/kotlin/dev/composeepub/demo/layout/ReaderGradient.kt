@@ -3,12 +3,13 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.RadialGradientShader
+import androidx.compose.ui.graphics.SweepGradientShader
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Paint
@@ -347,36 +348,49 @@ internal fun DrawScope.drawReaderBackgroundGradient(background: ReaderBackground
 }
 
 internal fun CssGradient.prepareTile(rect: Rect): (DrawScope.() -> Unit)? {
+    val brush = gradientBrush(rect) ?: return null
+    return { drawRect(brush, rect.topLeft, rect.size) }
+}
+
+private fun CssGradient.gradientBrush(rect: Rect): ShaderBrush? {
     if (rect.isEmpty) return null
     return when (this) {
-        is CssLinearGradient -> ShaderBrush(linearShader(this, rect) ?: return null).tile(rect)
-        is CssRadialGradient -> radialTile(rect)
-        is CssConicGradient -> conicTile(rect)
+        is CssLinearGradient -> ShaderBrush(linearShader(this, rect) ?: return null)
+        is CssRadialGradient -> radialBrush(rect)
+        is CssConicGradient -> conicBrush(rect)
     }
 }
 
-private fun Brush.tile(rect: Rect): DrawScope.() -> Unit = { drawRect(this@tile, rect.topLeft, rect.size) }
-
-private fun CssConicGradient.conicTile(rect: Rect): (DrawScope.() -> Unit)? {
+private fun CssConicGradient.conicBrush(rect: Rect): ShaderBrush? {
     if (stops.size < 2) return null
-    val brush = Brush.sweepGradient(colors = stops.map { Color(it.color.toInt()) }, center = rect.center)
-    // Compose 的 sweep 从三点开始，旋转画布并交换局部矩形宽高，让首色落在十二点。
-    val origin = Offset(rect.center.x - rect.height / 2f, rect.center.y - rect.width / 2f)
-    val size = Size(rect.height, rect.width)
-    return {
-        withTransform({ rotate(-90f, rect.center) }) { drawRect(brush, origin, size) }
+    val center = rect.center
+    // 从三点旋转到十二点，只改变画刷坐标，保留原始字形和矩形。
+    val shader = SweepGradientShader(center, stops.map { Color(it.color.toInt()) })
+    val matrix = Matrix().apply {
+        translate(center.x, center.y)
+        rotateZ(-90f)
+        translate(-center.x, -center.y)
     }
+    return ShaderBrush(shader).apply { transform = matrix }
 }
 
 /** 字形与背景共用渐变方向、色标位置和重复周期。画刷只作用于文字前景。 */
 internal data class ReaderTextGradient(
-    val gradient: CssLinearGradient,
+    val gradient: CssGradient,
     val scope: CssGradientScope?,
     val bounds: Rect? = null,
 ) : ShaderBrush() {
     override fun createShader(size: Size): Shader {
         val area = bounds ?: Rect(Offset.Zero, size)
-        linearShader(gradient, area)?.let { return it }
+        if (gradient is CssLinearGradient) {
+            linearShader(gradient, area)?.let { return it }
+        } else gradient.gradientBrush(area)?.let { brush ->
+            // 文字布局直接请求着色器，需先应用椭圆缩放或圆锥旋转。
+            if (brush.transform == null) return brush.createShader(area.size)
+            val paint = Paint()
+            brush.applyTo(area.size, paint, 1f)
+            return checkNotNull(paint.shader)
+        }
         val color = Color(gradient.stops.first().color.toInt())
         return LinearGradientShader(Offset.Zero, Offset(1f, 0f), listOf(color, color))
     }
@@ -410,7 +424,7 @@ private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
     )
 }
 
-private fun CssRadialGradient.radialTile(rect: Rect): (DrawScope.() -> Unit)? {
+private fun CssRadialGradient.radialBrush(rect: Rect): ShaderBrush? {
     val cx = rect.left + centerX.resolve(rect.width)
     val cy = rect.top + centerY.resolve(rect.height)
     val dx = max(cx - rect.left, rect.right - cx)
@@ -418,20 +432,17 @@ private fun CssRadialGradient.radialTile(rect: Rect): (DrawScope.() -> Unit)? {
     val radius = if (shape == CssRadialShape.Circle) sqrt(dx * dx + dy * dy) else dx * sqrt(2f)
     val resolved = resolveStops(radius) ?: return null
     val center = Offset(cx, cy)
-    val brush = ShaderBrush(RadialGradientShader(
+    val shader = RadialGradientShader(
         center, resolved.end, resolved.colors, resolved.positions,
         if (repeating) TileMode.Repeated else TileMode.Clamp,
-    ))
-    if (shape == CssRadialShape.Circle) return brush.tile(rect)
-    // 以中心为轴缩放圆形画刷，得到椭圆。
-    val scaleY = dy / dx
-    val origin = Offset(rect.left, cy + (rect.top - cy) / scaleY)
-    val size = Size(rect.width, rect.height / scaleY)
-    return {
-        clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-            withTransform({ scale(1f, scaleY, pivot = center) }) { drawRect(brush, origin, size) }
-        }
+    )
+    if (shape == CssRadialShape.Circle || dx == dy) return ShaderBrush(shader)
+    val matrix = Matrix().apply {
+        translate(0f, cy)
+        scale(1f, dy / dx)
+        translate(0f, -cy)
     }
+    return ShaderBrush(shader).apply { transform = matrix }
 }
 
 private class GradientStops(

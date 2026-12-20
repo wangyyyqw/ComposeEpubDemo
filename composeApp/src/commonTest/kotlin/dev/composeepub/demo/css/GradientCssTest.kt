@@ -73,6 +73,23 @@ class GradientCssTest {
     }
 
     @Test
+    fun 径向中心按轴解析关键词与四值边距且非法位置不覆盖旧声明() {
+        fun radial(position: String) = assertNotNull(styled(
+            ".box{background:radial-gradient(circle at top right,red,blue);" +
+                "background-image:radial-gradient(at $position,blue,red)}",
+        ).find("div").style.backgroundGradient as? CssRadialGradient)
+        fun center(position: String) = radial(position).let { it.centerX.resolve(240f) to it.centerY.resolve(40f) }
+        assertEquals(240f to 0f, center("top right"))
+        assertEquals(0f to 40f, center("bottom left"))
+        assertEquals(120f to 40f, center("bottom center"))
+        assertEquals(204f to 12f, center("right 36px top 12px"))
+        assertEquals(60f to 35f, center("bottom 5px left 25%"))
+        for (invalid in listOf("", "top bottom", "right 5px top", "top 10px", "left 5px right 10px")) {
+            assertEquals(CssRadialShape.Circle, radial(invalid).shape, invalid)
+        }
+    }
+
+    @Test
     fun `基础圆锥渐变只接受纯色并按序保留`() {
         val style = styled(".box { background-image: conic-gradient(red, #00ff00, rgb(0, 0, 255)) }")
             .find("div").style

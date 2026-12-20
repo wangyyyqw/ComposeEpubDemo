@@ -42,6 +42,7 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextAutospace
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
+import dev.composeepub.demo.css.CssLinearGradient
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.CssFontKerning
@@ -525,10 +526,13 @@ internal class ParagraphLayout(
     private fun positionLineGradients(
         lines: List<MeasuredLine>, paragraph: InlineParagraph, css: CssStyle, width: Float,
     ): List<MeasuredLine> {
-        val blockGradient = css.glyphFill?.gradient != null
-        if (!paragraph.hasInlineGradient && !blockGradient) return lines
+        val blockGradient = css.glyphFill?.gradient
+        if (!paragraph.hasInlineGradient && blockGradient == null) return lines
         val gradients = if (paragraph.hasInlineGradient) paragraph.inlineGradients(lines, checkCancellation) else emptyMap()
-        val height = if (blockGradient) lines.fold(0f) { sum, line -> sum + line.box.height } else 0f
+        val height = if (blockGradient != null) lines.fold(0f) { sum, line -> sum + line.box.height } else 0f
+        val horizontal = blockGradient is CssLinearGradient && !blockGradient.toCorner &&
+            (blockGradient.angleDegrees == 90f || blockGradient.angleDegrees == 270f)
+        val alignBlock = projectRuns && blockGradient != null && !horizontal
         var top = 0f
         var shared: TextLayoutResult? = null
         return lines.map { measured ->
@@ -538,19 +542,29 @@ internal class ParagraphLayout(
             val baseline = top + measured.box.ascent
             top += measured.box.height
             val colored = if (input.constraints.minWidth > 0) {
-                if (gradients.isEmpty()) return@map measured
-                shared ?: measurer.restyle(input, layout.positionGradients(gradients, 0, null)).also { shared = it }
+                shared ?: run {
+                    val y = if (alignBlock) baseline - line.baseline + line.layoutOrigin.y + measured.gradientShift() else 0f
+                    if (gradients.isEmpty() && y == 0f) return@map measured
+                    val bounds = if (y == 0f) null else Rect(0f, -y, width, height - y)
+                    measurer.restyle(input, layout.positionGradients(gradients, 0, bounds)).also { shared = it }
+                }
             } else {
                 if (input.text.spanStyles.none { it.item.brush is ReaderTextGradient }) return@map measured
                 checkCancellation()
                 val x = if (measured.isolatedPaint == null) line.layoutOrigin.x else line.rect.left
-                val y = baseline - layout.firstBaseline
+                val y = baseline - layout.firstBaseline + if (alignBlock) measured.gradientShift() else 0f
                 val area = Rect(-x, -y, width - x, height - y)
                 measurer.restyle(input, layout.positionGradients(gradients, measured.gradientStart, area))
             }
             if (measured.isolatedPaint == null) measured.copy(line = line.copy(textLayout = colored))
             else measured.copy(isolatedPaint = colored)
         }
+    }
+
+    /** 块级渐变固定在段落边缘，抵消原生文字原点之外的设备像素基线校正。 */
+    private fun MeasuredLine.gradientShift(): Float {
+        val density = metricsCache.devicePixelRatio
+        return (box.paintBaseline?.shiftPx(density, null) ?: 0f) / density
     }
 
     private fun ellipsize(

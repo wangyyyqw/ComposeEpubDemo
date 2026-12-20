@@ -521,4 +521,42 @@ class HostRenderingTest {
             }
         }
     }
+
+    @Test
+    fun 宿主单独绘制径向渐变字时色带与同尺寸背景对齐() {
+        val gradient = "repeating-radial-gradient(ellipse at 25% 60%,red 10px,blue 40px)"
+        val body = """<style>p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
+            <div style="background:$gradient"></div>
+            <p style="background:$gradient;background-clip:text;color:transparent">MMMMMMMM</p>
+            <p style="-duokan-text-fill:$gradient">MMMMMMMM</p>"""
+        withFixture(firstBody = body) { file, cache ->
+            runBlocking {
+                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    for (d in listOf(1f, 1.5f, 2f, 3f)) {
+                        val data = book.layout(176, 160, devicePixelRatio = d).data
+                        val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+                        val page = frame(d) { paint.draw(this) }
+                        val glyphs = frame(d) {
+                            drawRect(Color.White)
+                            scale(density, pivot = Offset.Zero) {
+                                for (i in data.textSlices.indices) paint.drawTextSlice(this, i)
+                            }
+                        }
+                        val h = (40 * d).toInt()
+                        for (row in 1..2) {
+                            var checked = 0
+                            for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {
+                                val pixel = glyphs[x, row * h + y]
+                                assertEquals(page[x, row * h + y], pixel)
+                                if (pixel.green != 0f) continue
+                                assertEquals(page[x, y].red, pixel.red, 2f / 255f, "密度 $d 第 $row 行 ($x,$y)")
+                                checked++
+                            }
+                            assertTrue(checked > 100)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

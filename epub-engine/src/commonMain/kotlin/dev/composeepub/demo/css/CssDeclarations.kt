@@ -172,7 +172,7 @@ private fun expandPlainDeclaration(
     val longhand = PROPERTIES[name]
     if (longhand != null) {
         if ((rawName == "duokan-text-fill" || rawName == "-duokan-text-fill") && "-gradient(" in lower) {
-            val fill = parseGradient(lower) as? CssLinearGradient ?: firstFillColor(lower) ?: return emptyList()
+            val fill = parseGradient(lower) ?: firstFillColor(lower) ?: return emptyList()
             return listOf(CssDeclaration(Color, fill, important))
         }
         if (longhand == FontFeatureSettings) {
@@ -911,12 +911,12 @@ private fun parseBackgroundPosition(value: String): CssBackgroundPosition? =
     parseBackgroundPositionWords(value.cssWords())
 
 private fun parseObjectPosition(value: String): CssObjectPosition? {
-    val words = value.cssWords()
-    // 三值边缘偏移只适用于 background-position。
-    if (words.size == 3) return null
-    val position = parseBackgroundPositionWords(words) ?: return null
+    val position = parsePositionWords(value.cssWords()) ?: return null
     return CssObjectPosition(position.x, position.y)
 }
+
+private fun parsePositionWords(words: List<String>): CssBackgroundPosition? =
+    if (words.size == 3) null else parseBackgroundPositionWords(words)
 
 private fun parseBackgroundPositionAxis(value: String, horizontal: Boolean): CssLength? {
     val words = value.cssWords()
@@ -997,7 +997,7 @@ private fun backgroundAxis(value: String, horizontal: Boolean): CssLength? = whe
     else -> positionLength(value)
 }
 
-/** 非线性或不支持的多看渐变字按首色回退，跳过可选形状，保留颜色函数内的逗号。 */
+/** 不支持的多看渐变字按首色回退，跳过可选形状，保留颜色函数内的逗号。 */
 private fun firstFillColor(value: String): Any? {
     val cursor = CssCursor(value.substringAfter("-gradient(").removeSuffix(")"))
     repeat(2) {
@@ -1026,7 +1026,7 @@ private fun parseGradient(value: String): CssGradient? {
     val stops = gradientStops(parts, first) ?: return null
     if (kind == "linear") return linearGradient(prelude, stops, repeating)
     if ("gradient(" in prelude.lowercase()) return null
-    val (shape, centerX, centerY) = parseRadialPrelude(prelude)
+    val (shape, centerX, centerY) = parseRadialPrelude(prelude) ?: return null
     return CssRadialGradient(shape, centerX, centerY, stops, repeating)
 }
 
@@ -1101,38 +1101,15 @@ private fun cornerAngle(words: List<String>): Float? = when {
     else -> null
 }
 
-private fun parseRadialPrelude(prelude: String): Triple<CssRadialShape, CssLength, CssLength> {
-    var shape = CssRadialShape.Ellipse
-    var x = CssLength(50f, CssLengthUnit.Percent)
-    var y = CssLength(50f, CssLengthUnit.Percent)
-    val tokens = prelude.trim().lowercase().cssWords()
-    if (tokens.isEmpty()) return Triple(shape, x, y)
-    if ("circle" in tokens) shape = CssRadialShape.Circle
-    val at = tokens.indexOf("at")
-    if (at < 0) return Triple(shape, x, y)
-    val positions = mutableListOf<CssLength>()
-    for (token in tokens.drop(at + 1)) {
-        gradientPosition(token)?.let { positions += it }
+private fun parseRadialPrelude(prelude: String): Triple<CssRadialShape, CssLength, CssLength>? {
+    val words = prelude.lowercase().cssWords()
+    val at = words.indexOf("at")
+    val shape = if ("circle" in words) CssRadialShape.Circle else CssRadialShape.Ellipse
+    if (at < 0) {
+        val center = CssLength(50f, CssLengthUnit.Percent)
+        return Triple(shape, center, center)
     }
-    if (positions.isEmpty()) return Triple(shape, x, y)
-    if (positions.size == 1) {
-        if (tokens.getOrNull(at + 1) in setOf("top", "bottom")) y = positions[0] else x = positions[0]
-    } else {
-        x = positions[0]
-        y = positions[1]
-    }
-    return Triple(shape, x, y)
-}
-
-private fun gradientPosition(token: String): CssLength? = when (token) {
-    "left", "top" -> CssLength(0f, CssLengthUnit.Percent)
-    "center" -> CssLength(50f, CssLengthUnit.Percent)
-    "right", "bottom" -> CssLength(100f, CssLengthUnit.Percent)
-    else -> {
-        val measure = cssMeasure(token) ?: return null
-        when (measure.unit) {
-            CssUnit.Percent -> CssLength(measure.value, CssLengthUnit.Percent)
-            else -> CssLength(measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value)
-        }
-    }
+    // 渐变中心和 object-position 使用相同的 <position> 语法，不接受背景专用的三值偏移。
+    val position = parsePositionWords(words.subList(at + 1, words.size)) ?: return null
+    return Triple(shape, position.x, position.y)
 }

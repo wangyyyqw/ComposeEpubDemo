@@ -340,7 +340,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 重复渐变、色标越界与平铺开销
 
-[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L333)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
+[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L334)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
 
 在 Chrome 159.0.8154.108 和解包后桌面引擎中绘制同一组 16 个 240 × 20 CSS 像素的背景，覆盖首色标正负偏移、重复边界、负值与超过 100% 的位置、缺省位置、零周期以及圆形径向渐变。逐像素比较 RGB 通道，任一通道差值超过 2 记一次。与 `e5917a0` 的开发包对比如下。
 
@@ -695,3 +695,24 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 | 中文，含变色小字和粗体，分页阅读 | 30.66 → 27.44 | -10.5% | 8,896,896 → 8,352,732 | -6.1% |
 
 中文短句和注音样本耗时分别增加 0.45% 和 1.64%，这两组未观察到提速。JVM 飞行记录器对三组拉丁文共 138 次重排抽样，调用栈含页尾文字测量或其准备步骤的分配权重从约 105 MiB 降至 3.5 MiB。该数字只用于定位分配来源。短页中临界行所占比例更高，注音等不参与裁边的正文也不会直接受益。桌面 JVM 分配量不代表移动端峰值内存。
+
+### 径向中心与横排渐变字
+
+径向渐变的中心按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 和 [CSS Values 4 的位置语法](https://www.w3.org/TR/css-values-4/#typedef-position) 分轴解析。修正 `at top right`、`at bottom center` 与 `at bottom 5px left 25%` 等位置。轴冲突、缺少位置及三值写法不覆盖已有声明，见[位置回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L76)。
+
+[背景和文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L355)共用径向色标和基础圆锥渐变的方向。局部矩阵只缩放或旋转画刷。[块级定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L526)补偿原生文字原点和设备基线偏移。普通横向线性色带无需为垂直偏移重测。多看两种前缀按 [标准单层文字裁剪的效果](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L669)适配，墨水屏保留纯色字形。未在多看客户端验证这些扩展值。
+
+桌面独立宿主与 macOS Chrome 159.0.8154.108 使用相同的 240 × 40 CSS 像素区域，分别绘制 10 个背景及对应的 10 个文字样本，正文为 Menlo 28px、行高 40px、14 个 M。排版与画布均使用 1、2、3 倍密度。表中计数包含抗锯齿边缘，任一 RGB 通道相差超过 2 即计入。旧版取 `1e5e61b` 的隔离包。
+
+| 样本 | 比对像素 | 超差像素，旧版 → 本次 | 本次最大通道差 |
+| --- | --- | --- | --- |
+| 全部背景 | 1,344,000 | 593,427 → 0 | 1 |
+| 8 种径向渐变字，含重复椭圆 | 1,075,200 | 287,256 → 0 | 1 |
+| 圆锥渐变字 | 134,400 | 38,036 → 9,602 | 24 |
+| 对角线性渐变字 | 134,400 | 2,081 → 0 | 1 |
+
+圆锥渐变字仍有边缘差异。以白底样本中两侧 RGB 最低通道都不超过 2 的像素近似表示实心字形，圆锥组 28,084 个此类像素的最大通道差为 1。范围仍限于最远角半径、等分纯色圆锥和横排单层文字。未覆盖显式半径、其他尺寸关键字、竖排、复杂双向文字及只换画布密度而未重排的定位精度。
+
+[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L526)检查文字分层绘制、整页绘制和同尺寸背景。Android API 34 和 iOS 27 模拟器用解压包在 1、1.5、2、3 倍和切回 1 倍时绘制圆形、重复椭圆与圆锥渐变。分层与整页像素一致。标准写法和多看别名在相邻行的最大通道差为 1。标准字形内部与同尺寸背景的蓝色通道最大差为 1。Android 的原生文字原点曾偏离段落顶端约 0.6 CSS 像素，修复前重复椭圆在 1 倍下有 529 个实心像素超差，修复后为 0。
+
+本次隔离包 SHA-256 为 `c00be5846c8c8f05fe48e30c39ca5b0a62456c83c686bd8bc3471fcba7b647cb`。主仓桌面通过 2,464 项，缺表格和脚注冻结样书跳过 4 项。iOS 原生测试通过 2 项。独立引擎和带组件宿主分别通过 92 和 100 项，上一版预编译的 99 项测试直接加载新包通过。两个示例通过四目标编译，两份 AAR 检查未发现不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符与分页指纹 v40 保持不变，原分发包摘要未变。

@@ -618,7 +618,7 @@ internal class CssStyleComputer(
         val declaration = colorDeclaration
         return if (declaration.inherits(Color) || declaration?.value == CssKeyword.CurrentColor) inherited.color
         else when (val value = declaration?.value) {
-            is CssLinearGradient -> value.stops.first().color
+            is CssGradient -> value.stops.first().color
             else -> value as? UInt
         }
     }
@@ -635,13 +635,13 @@ internal class CssStyleComputer(
     private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?, textColor: UInt?): CssTextFill? {
         val parent = inherited.backgroundPosition.area.textFill
         val color = colorDeclaration
-        val gradient = color?.value as? CssLinearGradient
+        val gradient = color?.value as? CssGradient
         val fill = cascade.winner(WebkitTextFillColor)
         if (gradient == null && fill == null && layer == null && parent?.duokan == null) {
             return parent?.inheritColor(textColor)
         }
         val webkit = if (fill.inherits(WebkitTextFillColor)) parent?.webkitColor else fill?.value as? UInt
-        val scope = if (inline && (gradient != null || layer?.gradient is CssLinearGradient)) {
+        val scope = if (inline && (gradient != null || layer?.gradient != null)) {
             inlineGradientScope(parent?.scope)
         } else parent?.scope
         val duokan = when {
@@ -661,7 +661,7 @@ internal class CssStyleComputer(
 
     private fun CssBackgroundLayer.glyphBackground(background: UInt?, scope: CssGradientScope?): CssGlyphFill? {
         val first = gradient?.stops?.firstOrNull()?.color ?: background ?: return null
-        val fill = CssGlyphFill(first, gradient as? CssLinearGradient, scope)
+        val fill = CssGlyphFill(first, gradient, scope)
         if (gradient == null || background == null || background shr 24 == 0u) return fill
         return fill.mapColors { it.overColor(background) }
     }

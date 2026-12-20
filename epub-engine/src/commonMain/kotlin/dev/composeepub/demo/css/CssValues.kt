@@ -1551,11 +1551,16 @@ internal data class CssBackgroundArea(
 )
 
 /** 颜色保留给装饰及无画刷的排版路径。行内渐变按实际文字范围定位。 */
-internal data class CssGlyphFill(val color: UInt, val gradient: CssLinearGradient?, val scope: CssGradientScope?) {
+internal data class CssGlyphFill(val color: UInt, val gradient: CssGradient?, val scope: CssGradientScope?) {
     inline fun mapColors(transform: (UInt) -> UInt): CssGlyphFill {
         if (gradient == null) return copy(color = transform(color))
         val stops = gradient.stops.map { it.copy(color = transform(it.color)) }
-        return copy(color = stops.first().color, gradient = gradient.copy(stops = stops))
+        val mapped = when (gradient) {
+            is CssLinearGradient -> gradient.copy(stops = stops)
+            is CssRadialGradient -> gradient.copy(stops = stops)
+            is CssConicGradient -> gradient.copy(stops = stops)
+        }
+        return copy(color = stops.first().color, gradient = mapped)
     }
 }
 

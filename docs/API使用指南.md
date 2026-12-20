@@ -184,6 +184,8 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 方向关键字 `to top right` 等按渐变区域的实际宽高决定方向，相邻两角位于同一条等色线上。`45deg` 始终保持固定角度。平铺背景使用单块瓦片的宽高，横排标题和行内文字使用各自的填色范围。
 
+横排文字和背景均支持线性、径向、重复线性、重复径向及基础圆锥渐变。径向渐变支持圆形和椭圆，中心可用 `at top right`、`at 25% 60%` 或 `at right 12px bottom 8px`。半径按最远角计算，暂未按其他尺寸关键字或显式半径调整。圆锥渐变仅支持从十二点顺时针等分的纯色列表，例如 `conic-gradient(red, lime, blue, red)`。
+
 横排标题可以用多看 `duokan-text-fill: linear-gradient(to right, red, blue)`，也可以用以下 CSS。文字填色在文字排版结果中，宿主可直接调用 `page.draw` 或整页配色绘制。只读取行内的纯色属性会丢失画刷。墨水屏模式使用局部底色选择黑白文字。
 
 ```css
@@ -194,13 +196,13 @@ h2 {
 }
 ```
 
-也识别 `-webkit-background-clip: text` 和 `-webkit-text-fill-color`。单层线性渐变可叠在作者底色上，半透明文字再叠在渐变上。比如蓝色字形背景叠加 `color: rgba(255,0,0,.5)`，字形内部为紫色。子元素改为透明会露出原蓝色。剩余透明度由宿主纸色或下方图层决定。
+也识别 `-webkit-background-clip: text` 和 `-webkit-text-fill-color`。单层渐变可叠在作者底色上，半透明文字再叠在渐变上。比如蓝色字形背景叠加 `color: rgba(255,0,0,.5)`，字形内部为紫色。子元素改为透明会露出原蓝色。剩余透明度由宿主纸色或下方图层决定。
 
 段落按排版区域定位。横排行内渐变按声明所在元素的实际文字范围定位。加粗或改色的子元素占用原色带的宽度，相邻元素即使用相同的渐变声明也各自起算。
 
-行内元素默认按 `box-decoration-break: slice` 连续着色，换行处按父元素的文字方向拼接色带。指定 `box-decoration-break: clone` 或 `-webkit-box-decoration-break: clone` 后，每行按自身宽度重新着色。多看线性渐变字沿用这套规则。翻页预览可以直接使用目标页的 `preparePaint`，无需按页重建渐变。
+行内元素默认按 `box-decoration-break: slice` 连续着色，换行处按父元素的文字方向拼接色带。指定 `box-decoration-break: clone` 或 `-webkit-box-decoration-break: clone` 后，每行按自身宽度重新着色。多看渐变字沿用这套规则。翻页预览可以直接使用目标页的 `preparePaint`，无需按页重建渐变。
 
-字形前景和裁剪背景先合成后绘制，边缘抗锯齿可能与浏览器分次绘制有差异。图片、多层背景、复杂双向文字、首字下沉绕排和独立装饰的遮罩效果尚未与浏览器逐一对齐。多看非线性渐变字和竖排渐变字保留首色。
+字形前景和裁剪背景先合成后绘制，边缘抗锯齿可能与浏览器分次绘制有差异。图片、多层背景、复杂双向文字、首字下沉绕排和独立装饰的遮罩效果尚未与浏览器逐一对齐。竖排渐变字保留首色。
 
 ### 单独绘制一个盒子的装饰
 

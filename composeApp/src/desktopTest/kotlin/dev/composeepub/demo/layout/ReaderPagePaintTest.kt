@@ -666,6 +666,36 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 径向和圆锥渐变仅改变字形填色且多看与标准写法一致() {
+        val text = "M".repeat(14)
+        val plain = pages(chapter("", paragraph(EpubText(text)))).single()
+        val gradients = listOf(
+            "radial-gradient(circle at top right,red 50px,blue 55px)",
+            "radial-gradient(ellipse,red 42%,blue 48%)",
+            "repeating-radial-gradient(ellipse at 25% 60%,red 0px 15px,blue 15px 30px)",
+            "conic-gradient(red,red,blue,blue)",
+        )
+        for (gradient in gradients) {
+            val standard = "background:$gradient;background-clip:text;color:transparent"
+            var reference: IntArray? = null
+            for (rule in listOf(standard, "duokan-text-fill:$gradient", "-duokan-text-fill:$gradient")) {
+                val page = pages(chapter("p{$rule}", paragraph(EpubText(text)))).single()
+                val image = paint(page, prepareReaderPagePaint(page, night))
+                assertTrue(pixels(image, Color.Red) > 10, rule)
+                assertTrue(pixels(image, Color.Blue) > 10, rule)
+                assertEquals(Color.Black.toArgb(), image.getRGB(237, 6), rule)
+                assertEquals(plain.boundsForRange(0, text.length), page.boundsForRange(0, text.length))
+                assertEquals(plain.firstCfi, page.firstCfi)
+                val colors = image.getRGB(0, 0, 240, 32, null, 0, 240)
+                if (reference == null) reference = colors else assertTrue(reference.contentEquals(colors), rule)
+                val ink = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, true)))
+                assertEquals(0, pixels(ink, Color.Red) + pixels(ink, Color.Blue))
+                assertTrue(pixels(ink, Color.Black) > 80)
+            }
+        }
+    }
+
+    @Test
     fun 半透明文字在字形内覆盖纯色背景且子元素保留原底色() {
         val content = paragraph(
             EpubText("MMMM"), span("color:transparent", "MMMM"), span("color:lime", "MMMM"),
