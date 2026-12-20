@@ -13,6 +13,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
@@ -135,4 +136,23 @@ internal fun PageBand.stretchBorderRect(style: CssStyle, rect: Rect, starts: Boo
         bounds.right - offsets.right!!.resolve(bounds.width) - margin.right.resolve(bounds.width),
         if (ends) bounds.bottom - offsets.bottom!!.resolve(bounds.height) - margin.bottom.resolve(bounds.width) else rect.bottom,
     )
+}
+
+/** 全局固定定位误用于双层框唯一的居中文字时，保留文字盒，让它在原文处撑开外框。 */
+internal fun StyledElement.isFramedCaption(parent: StyledElement): Boolean {
+    if (style.position != CssPosition.Fixed || style.display != CssDisplay.Block ||
+        style.textAlign != CssTextAlign.Center || style.width != null || style.height != null ||
+        (children.singleOrNull() as? StyledText)?.text.isNullOrBlank()) return false
+    val offsets = style.positionOffsets ?: return false
+    if (offsets.top == null || offsets.bottom != null || offsets.left == null || offsets.right == null ||
+        parent.style.position != CssPosition.Relative || parent.style.height != null ||
+        parent.style.border.horizontal == 0f || parent.style.border.vertical == 0f) return false
+    var framed = false
+    for (child in parent.children) {
+        if (child === this) continue
+        if (child is StyledText && child.text.isBlank()) continue
+        if (child !is StyledElement || !child.isStretchBorder()) return false
+        framed = true
+    }
+    return framed
 }

@@ -894,7 +894,12 @@ private class ChapterFlow(
                     owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
                     scope = scope,
                 )
-                is StyledElement -> visitElement(node, background, inlineDepth)
+                is StyledElement -> {
+                    val element = if (node.isFramedCaption(owner)) {
+                        node.copy(style = node.style.copy(position = CssPosition.Static))
+                    } else node
+                    visitElement(element, background, inlineDepth)
+                }
             }
             checkCancellation()
         }

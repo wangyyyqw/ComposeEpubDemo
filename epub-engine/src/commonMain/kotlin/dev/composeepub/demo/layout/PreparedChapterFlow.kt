@@ -587,7 +587,8 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         checkCancellation()
         if (node.style.display == CssDisplay.None || node.tag == "br" ||
             node.isRubyAnnotation && node.style.display != CssDisplay.Block) return
-        if (node !== root && node.style.position == CssPosition.Fixed) result.pendingFixed++
+        if (node !== root && node.style.position == CssPosition.Fixed &&
+            (parent == null || !node.isFramedCaption(parent))) result.pendingFixed++
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)

@@ -49,6 +49,25 @@ class PositionedPaginationTest {
     }
 
     @Test
+    fun 双层框唯一固定题字只在原文位置出现一次() {
+        val css = """
+            .box{position:relative;border:2px solid blue;padding:5px}
+            .box::before{content:'';position:absolute;left:2px;right:2px;top:2px;bottom:2px;border:2px solid red}
+            c{display:block;position:fixed;top:60px;left:10px;right:10px;text-align:center;padding:5px}
+        """
+        val lead = "<p>前</p>".repeat(10)
+        val pages = render(lead + "<div class='box'> <c>题</c> </div><p>后</p>", css)
+        assertEquals(2, pages.size)
+        assertEquals(1, pages.flatMap { it.lines }.count { it.textLayout.layoutInput.text.text == "题" })
+        val last = pages.last()
+        assertEquals(12f, last.line("题").rect.top, .01f)
+        assertEquals(34f, last.borders.first().rect.bottom, .01f)
+        assertEquals(34f, last.line("后").rect.top, .01f)
+        val mixed = render("<div class='box'><p>文</p><c>题</c></div>", css).single()
+        assertEquals(65f, mixed.line("题").rect.top, .01f)
+    }
+
+    @Test
     fun 最近定位祖先按内边距盒定位且不撑高正文() {
         val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
         val css = """
