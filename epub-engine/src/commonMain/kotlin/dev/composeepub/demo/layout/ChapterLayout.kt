@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBleed
+import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
@@ -1309,10 +1310,15 @@ private class BlockBox(
     private val replaced = image != null
     private val paddingLeft = style.padding.left.resolve(parent.width)
     private val paddingRight = style.padding.right.resolve(parent.width)
-    private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
-
     val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth
     val insetBottom = style.padding.bottom.resolve(parent.width) + style.border.bottom.effectiveWidth
+    // 整页弹性根盒的上下内缩计入页高，横向仍按作者的盒模型计算。
+    private val sizing = if (node.tag == "body" && style.display == CssDisplay.Flex &&
+        style.boxSizing == CssBoxSizing.ContentBox && style.height?.resolve(parent.height) == parent.height &&
+        insetTop + insetBottom > 0f
+    ) style.copy(boxSizing = CssBoxSizing.BorderBox) else style
+    private val specifiedHeight = sizing.height?.let { sizing.resolveBoxHeight(parent.width, 0f, parent.height) }
+
     private val ratio = style.aspectRatio?.takeIf { !replaced && style.display == CssDisplay.Block }?.let {
         CssRatioBox(it, style.boxSizing, paddingLeft + paddingRight + style.border.horizontal, insetTop + insetBottom)
     }
@@ -1355,7 +1361,7 @@ private class BlockBox(
         parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
         } else 0f,
-        definiteHeight = ratioHeight ?: style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
+        definiteHeight = ratioHeight ?: sizing.height?.let { sizing.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
         imageBleed = node.imageBleed(parent.imageBleed),
@@ -1369,7 +1375,7 @@ private class BlockBox(
         if (ratioHeight != null && (style.clipOverflow || style.minHeight != null || measured <= ratioHeight)) {
             return ratioHeight
         }
-        val heightStyle = if (verticalHeightResolved) style.copy(height = null) else style
+        val heightStyle = if (verticalHeightResolved) sizing.copy(height = null) else sizing
         return heightStyle.resolveBoxHeight(containingWidth, measured, containingHeight)
     }
 }

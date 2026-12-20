@@ -89,7 +89,8 @@ internal class FlexLayout(
         if (items.any { it.page != null } && rowHeights.any { it > box.height + .01f }) return null
         val naturalHeight = rowHeights.sumOf { it.toDouble() }.toFloat() +
             rowGap * (rows.size - 1).coerceAtLeast(0)
-        val declaredHeight = style.resolveBoxHeight(box.width, naturalHeight, box.height)
+        val declaredHeight = if (element.tag == "body" && style.height != null) box.height
+        else style.resolveBoxHeight(box.width, naturalHeight, box.height)
         val layoutHeight = maxOf(naturalHeight, declaredHeight)
         var contentOffset = 0f
         var lineGap = rowGap

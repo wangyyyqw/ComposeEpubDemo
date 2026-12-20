@@ -251,6 +251,20 @@ class PageBleedTest {
     }
 
     @Test
+    fun 满页弹性版权页的内边距不把背景挤到下一页() {
+        val css = "body{display:flex;height:100vh;padding:20px;align-items:center;justify-content:center;" +
+            "background:url(banner.png) center/cover no-repeat} div{padding:8px;background:white}"
+        val card = "<div>版权信息</div>"
+        val result = pages(card, css)
+        assertEquals(1, result.size)
+        val page = result.single()
+        assertEquals("版权信息", page.sourceText)
+        val reference = pages(card, "$css body{box-sizing:border-box}").single()
+        assertEquals(reference.tableLines.single().rect, page.tableLines.single().rect)
+        assertEquals(2, pages(card, "$css body{height:150vh}").size)
+    }
+
+    @Test
     fun 纵向弹性信息页的顶部内边距计入整页最小高度() {
         val css = "body{display:flex;flex-direction:column;align-items:center;min-height:100vh;" +
             "box-sizing:border-box;padding-top:25%;background:url(banner.png) center/cover no-repeat}"
