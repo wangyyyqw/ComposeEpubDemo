@@ -8,26 +8,29 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 | [epub-compose](epub-compose) | 可选阅读组件。提供左右覆盖翻页、连续滚动和脚注交互，传递依赖引擎。 |
 | [composeApp](composeApp) | 示例宿主。管理文件导入、书架、偏好、菜单、书签和进度存储。 |
 
-自建阅读器时，只接入 `epub-engine` 即可取得分页结果。开发版支持在翻页提交前同时绘制两页，宿主决定何时画、画在哪个画布上、各页配色与标注，以及松手后提交还是回弹。见[纯引擎离屏示例](sdk/examples/engine/src/commonMain/kotlin/Read.kt)和[预览回调说明](docs/API使用指南.md#宿主自行绘制翻页过程)。引擎仍依赖 Compose UI 排版。
+自建阅读器时，只接入 `epub-engine` 即可取得分页结果。本版支持在翻页提交前同时绘制两页，宿主决定何时画、画在哪个画布上、各页配色与标注，以及松手后提交还是回弹。见[纯引擎离屏示例](sdk/examples/engine/src/commonMain/kotlin/Read.kt)和[预览回调说明](docs/API使用指南.md#宿主自行绘制翻页过程)。引擎仍依赖 Compose UI 排版。
 
-## 安装 0.1.0
+## 安装候选版 0.2.0-rc.1
 
-下文安装的是首版归档。开发版的预览和自定义高亮接口尚未发布，翻页组件接口也有变更，见[版本记录](CHANGELOG.md)。
+本地[从源码打包](#从源码打包)即可试用。翻页接口与首版不兼容，升级前请阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
 
-将 `compose-epub-0.1.0.zip` 解压到宿主项目的 `libs/compose-epub/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
+将 `compose-epub-0.2.0-rc.1.zip` 解压到宿主项目的 `libs/compose-epub-0.2.0-rc.1/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
 
 ```kotlin
-maven { url = uri("libs/compose-epub/repository") }
+exclusiveContent {
+    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.1/repository") } }
+    filter { includeGroup("dev.composeepub") }
+}
 ```
 
 在 `commonMain.dependencies` 中选择一个入口。
 
 ```kotlin
-implementation("dev.composeepub:epub-compose:0.1.0")
-// 自建界面时改用 implementation("dev.composeepub:epub-engine:0.1.0")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.1")
+// 自建界面时改用 implementation("dev.composeepub:epub-engine:0.2.0-rc.1")
 ```
 
-在 Compose 界面中传入平台引擎和本地 EPUB 路径。宿主按书保存位置，阅读区域退出时自动释放会话。
+使用阅读组件时，先启用 Compose Multiplatform 和 Kotlin Compose 编译插件。在 Compose 界面中传入平台引擎和本地 EPUB 路径。宿主按书保存位置，阅读区域退出时自动释放会话。
 
 ```kotlin
 import androidx.compose.runtime.Composable
@@ -52,13 +55,13 @@ fun ReaderScreen(
 
 ## 从源码打包
 
-当前构建仍使用首版文件名与依赖坐标。在独立工作目录验收，避免覆盖旧归档。公开分发前需给两个库分配一致的新版本。
+两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分，打包保留已有的首版 ZIP 和校验文件。
 
 在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
 
 ```sh
 ./gradlew --offline packageEpubSdk
-(cd build/distributions && shasum -a 256 -c compose-epub-0.1.0.zip.sha256)
+(cd build/distributions && shasum -a 256 -c compose-epub-0.2.0-rc.1.zip.sha256)
 ```
 
 ZIP 和同名 `.sha256` 在 `build/distributions/`。任务先检查公开签名，再用独立文件仓库打包。开发快照继续使用下方命令，分开执行。
@@ -74,7 +77,10 @@ ZIP 和同名 `.sha256` 在 `build/distributions/`。任务先检查公开签名
 ```kotlin
 dependencyResolutionManagement {
     repositories {
-        mavenLocal { content { includeGroup("dev.composeepub") } }
+        exclusiveContent {
+            forRepository { mavenLocal() }
+            filter { includeGroup("dev.composeepub") }
+        }
         google()
         mavenCentral()
     }
@@ -87,9 +93,9 @@ dependencyResolutionManagement {
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.composeepub:epub-compose:0.1.0-SNAPSHOT")
+            implementation("dev.composeepub:epub-compose:0.2.0-rc.1-SNAPSHOT")
             // 自建界面时，将上一行替换为以下依赖
-            // implementation("dev.composeepub:epub-engine:0.1.0-SNAPSHOT")
+            // implementation("dev.composeepub:epub-engine:0.2.0-rc.1-SNAPSHOT")
         }
     }
 }
@@ -106,13 +112,13 @@ kotlin {
 
 第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
-针对解压包，在上述两条测试命令中追加 `-PepubSdk=/解压目录的绝对路径`。此时只从该目录的 `repository/` 解析 `dev.composeepub` 的正式版本。开发版 ZIP 也附带独立工程，可直接在[解压包内运行验收](docs/快速接入.md#验证解压包)，无需克隆源码仓库。
+针对解压包，在上述两条测试命令中追加 `-PepubSdk=/解压目录的绝对路径`。此时按解压根目录的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。候选版 ZIP 也附带独立工程，可直接在[解压包内运行验收](docs/快速接入.md#验证解压包)，无需克隆源码仓库。
 
 ### 检查版本兼容性
 
 在已配置 Android SDK 与 Xcode 的 macOS 上运行 `./gradlew --offline checkPublicApi`。首次缺少 Kotlin 校验工具时去掉 `--offline`。检查覆盖两个库的桌面、Android 和 iOS 签名，只读取已审核的版本基线。普通模块 `check` 也会执行对应校验。源码示例和类型别名另用上面的独立工程验证。
 
-提交公开接口变更前，按[兼容性检查与基线更新说明](docs/引擎能力与公共API审计.md#版本兼容性检查)审核签名差异。发布到 Maven 本地仓库后请确认宿主解析到当前候选版本，避免同名快照干扰结果。
+提交公开接口变更前，按[兼容性检查与基线更新说明](docs/引擎能力与公共API审计.md#版本兼容性检查)审核签名差异。使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
 
 ## 运行阅读器 Demo
 

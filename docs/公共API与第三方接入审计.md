@@ -1,8 +1,8 @@
 # Compose EPUB 公共 API 与第三方接入审计
 
-**当前源码不应沿用旧分发包的 `0.1.0` 坐标。** 翻页接口已有二进制不兼容变更，新接口也超出了旧包能力。建议保留旧包，以新版本交付引擎和阅读组件，给宿主提供迁移示例，并在解压后的实际产物上验收。
+**两个库已统一到本地候选版 `0.2.0-rc.1`，尚未公开发布。** 首版 `0.1.0` 已保留。翻页组件存在二进制不兼容变更，旧项目需要[迁移调用并重新编译](快速接入.md#从首版迁移)。见[候选包实测](#候选包实测)和[发布前必须解决的问题](#发布前必须解决的问题)。
 
-本文以 `e3f4ec5` 为审计基线，与首个独立包提交 `c779355` 对比。历史接口统计以基线为准。最新隔离验收覆盖排版缓存 v44，移动端仅验证下文列出的模拟器场景。早期快照的结论见[历史审计](引擎能力与公共API审计.md)。
+首版对应 `c779355`，首次审计基线为 `e3f4ec5`。本次候选包的库源码和六份签名与 `3485be6` 一致，分页缓存使用 v44。移动端运行仅覆盖文中列出的模拟器场景。早期快照见[历史审计](引擎能力与公共API审计.md)。
 
 ## 第三方应依赖什么
 
@@ -66,11 +66,11 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 ### 公开签名超出了推荐入口
 
-下表按 `e3f4ec5` 的六份 ABI 文件统计。JVM 按公开类头统计，包含文件门面和嵌套类。KLIB 按顶层类、接口、对象统计，两个 iOS 目标共用一份基线。计数仅用于定位历史包暴露范围，不作跨平台功能数量比较。
+下表按候选版的六份 ABI 文件统计。JVM 按公开类头统计，包含文件门面和嵌套类。KLIB 按顶层类、接口、对象统计，两个 iOS 目标共用一份基线。计数仅用于定位历史包暴露范围，不作跨平台功能数量比较。
 
 | 库 | Android 主包 / 历史包 | 桌面主包 / 历史包 | iOS 主包 / 历史包 |
 | --- | ---: | ---: | ---: |
-| `epub-engine` | 70 / 218 | 70 / 218 | 62 / 170 |
+| `epub-engine` | 77 / 218 | 77 / 218 | 67 / 170 |
 | `epub-compose` | 8 / 23 | 8 / 22 | 3 / 13 |
 
 - `dev.composeepub.demo.*` 在库内有真实公开声明。引擎主包中有 14 个 `typealias`，分布在 EpubEngine.kt、EpubLinks.kt、EpubMetadata.kt、EpubPage.kt。移动原类型会改变二进制名称。已有调用方应保留旧入口并逐步迁移，新增接口优先返回主包实际类型。
@@ -95,29 +95,29 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 实查本地 `compose-epub-0.1.0.zip`，SHA-256 为 `662c8d48edc6fcb9bbe87d99dc3cff7bdc471681262d9b6b9a4e68db0dd340e3`，与同名校验文件一致。包内有 10 份 POM、10 份模块元数据、2 份 AAR、4 份 KLIB，以及桌面、公共产物、源码、许可和两套示例。该结果仅对应这个归档。
 
-| 旧包与基线差异 | 影响与迁移 |
+| 首版与候选版差异 | 影响与迁移 |
 | --- | --- |
 | 旧包有 `EpubPageTurnMode` 和带模式参数的控制器入口。旧 `startDrag`、`dragBy` 可传触点参数。 | 移除模式与仿真触点参数，使用 `rememberEpubPageTurn(state)`、`startDrag()`、`dragBy(delta)`。连续滚动由 `EpubReaderOptions(continuousScroll = true)` 启用。含旧方法引用的宿主及中间库需重新编译。 |
 | 历史包中的 `ReaderLine` 构造和 `copy` 签名改变，`PageTurnContinuationGeometry`、`PageTurnContinuationPart` 等类型移除。 | 使用 `EpubLine` 读取行数据，翻页几何由宿主管理。不要跨版本序列化布局对象。 |
 | 旧包的源码归档缺少 EpubInspection.kt、EpubRevision.kt、EpubPaginationCacheOptions.kt，亦无 `layoutPaper` 新入口。 | 旧包使用同包文档。新宿主按实际解析到的版本调用，切勿直接复制开发分支的新示例到旧包工程。 |
 | 历史审计称整书上限为 512 MiB。 | [EpubArchive.kt:14–32](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubArchive.kt#L14)按文件打开 ZIP，512 MiB 仅保留给旧整包内存构造。元数据、章节、普通资源解压限制分别为 2、16、32 MiB。 |
 
-可用 `git diff c779355..e3f4ec5 -- epub-engine/api epub-compose/api` 复核。与仓内最新基线一致只能说明没有未审核的签名变化。源码类型别名、命名参数、默认行为、取消时序和旧二进制的链接仍需要独立验证。
+可用 `git diff c779355..3485be6 -- epub-engine/api epub-compose/api` 复核。与仓内最新基线一致只能说明没有未审核的签名变化。源码类型别名、命名参数、默认行为、取消时序和旧二进制的链接仍需要独立验证。
 
 ## 发布前必须解决的问题
 
 | 范围 | 证据与缺口 | 通过条件 |
 | --- | --- | --- |
-| 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L13)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
-| 所有渠道，接口 | 历史签名仍外露，新版与首版的 ABI 不兼容。 | 明示受维护入口和旧入口迁移期，审查六份签名差异。验证新增重载不改变旧调用，并单独列出需要重编译的接口。 |
-| 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L427)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
+| 所有渠道，版本 | 候选版已解决同坐标冲突。[根构建](../build.gradle.kts#L13)读取 [sdk/version.txt](../sdk/version.txt)，[独立宿主](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L11)使用解压目录的版本。 | 正式发布前确定正式版号，同步安装说明和[版本记录](../CHANGELOG.md#L3)，重新打包并验收。保留已分发归档和校验文件，避免同一坐标对应不同字节。 |
+| 所有渠道，接口 | 历史签名仍外露，首版翻页 ABI 已改变。[迁移说明](快速接入.md#从首版迁移)列出必须重编译的调用。 | 确定旧入口的维护期限，审查正式版相对首版和候选版的六份签名差异，复测旧调用及新增重载。 |
+| 所有渠道，实际消费 | [随包验收工程](../integration/consumer/build.gradle.kts#L19)只有桌面目标。候选版已覆盖 [双页自绘](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L427)。移动端运行记录来自仓外模拟器工程。 | 用正式版同一归档重跑下方验证，区分编译、链接和实际运行。移动端需单独验收阅读组件及真机表现。 |
 | 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
-| 仅限 Maven Central | [发布任务](../build.gradle.kts#L30)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
+| 仅限 Maven Central | [发布任务](../build.gradle.kts#L37)仅配置文件仓库。候选包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。候选包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
 
 ## 候选包验收
 
-1. 记录候选提交、版本和构建环境。先解决版本冲突，再执行 `./gradlew --offline checkPublicApi` 和 `./gradlew --offline packageEpubSdk`。对比上次正式版与本次签名，不以自动重写基线代替审查。验证 SHA-256 后解到新目录。
-2. 先按[解压包验收](快速接入.md#验证解压包)运行随包的独立宿主测试。需要在源码侧复核同一候选包时，将环境变量 `EPUB_SDK_DIR` 指向含 `repository/` 的解压根目录，在源码根目录运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
+1. 记录候选提交、版本和构建环境。核对 `sdk/version.txt` 与接入文档中的坐标后，执行 `./gradlew --offline checkPublicApi` 和 `./gradlew --offline packageEpubSdk`。对比上次正式版与本次签名，不以自动重写基线代替审查。验证 SHA-256 后解到新目录。
+2. 先按[解压包验收](快速接入.md#验证解压包)运行随包的独立宿主测试。需要在源码侧复核同一候选包时，将环境变量 `EPUB_SDK_DIR` 指向含 `version.txt` 和 `repository/` 的解压根目录，在源码根目录运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
 
    ```sh
    python3 tools/check_android_sdk.py "$EPUB_SDK_DIR"
@@ -129,7 +129,23 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 4. 从解压包的 `examples/engine` 和 `examples/compose-reader` 分别运行 `./gradlew --offline compileKotlinDesktop compileReleaseKotlinAndroid compileKotlinIosArm64 compileKotlinIosSimulatorArm64`。在 Android 和 iOS 的独立宿主中再完成链接、启动、开书、绘制、跨章、旋转重排、恢复位置与关闭资源。记录平台、设备、样书和失败结果。
 5. 验证损坏章节隔离、版本迁移、缓存失效、禁止联网、超限资源和取消路径。保留本轮测试报告与实际候选包摘要，选择发布渠道后再按对应条件放行。
 
-## 本轮隔离验收结果
+## 候选包实测
+
+在 macOS arm64 上用 JDK 17 和 Gradle 8.14 离线构建。候选包 `compose-epub-0.2.0-rc.1.zip` 的 SHA-256 为 `2de3cbe08f73096d7cb5e2cd28df3204452998202852e53965e238ffd854f134`。首版 ZIP 与打包前逐字节相同，两份校验文件均通过。此次只做本地验收。
+
+- 10 份 POM 和 10 份 Gradle 模块元数据的版本、平台引用和库间依赖一致。50 份仓库文件的 SHA-256 均匹配。解压后核对了 48 个本地文档链接。对两版桌面 JAR 运行 `javap`，确认候选版移除了 `getMode()` 及带触点的拖动方法和默认参数桥接方法，`rememberEpubPageTurn` 的描述符也已改变。用首版 JAR 编译的最小调用程序直接换用候选版，调用旧 `getMode()` 时复现 `NoSuchMethodError`。
+- 将最终包解压到含中文和空格的独立目录，清除专用字体环境变量。包内工程使用随包配置，源码工程显式指定解压目录，两者均通过纯引擎 101 项、含组件 109 项。桌面运行时依赖报告中，前者只解析候选版引擎，后者额外解析同版本组件。另以隔离的 Maven 本地仓库验证 `0.2.0-rc.1-SNAPSHOT`，两种模式分别通过 101 和 109 项。
+- 仓外纯引擎宿主只启用 Kotlin Multiplatform 和 Android Library 插件，桌面测试运行时提供 `skiko-awt-runtime-macos-arm64:0.9.22.2`。四目标编译和 101 项桌面测试通过。这个用法仍依赖引擎传递引入的 Compose UI。
+- 两套示例分别通过桌面、Android Release、iOS 真机 arm64 和模拟器 arm64 编译。纯引擎示例导出三张带高亮的浮动渐变样书预览图。半程帧与首尾页按预期裁剪合成的结果逐像素一致，共 172,800 个像素。
+- 两份 AAR 共检查 1,368 个类，未发现检查脚本所列的不兼容集合调用。仓外纯引擎宿主使用与最终 ZIP 逐文件相同的文件仓库，在 Android API 34 arm64 模拟器和 iPhone 18 Pro 模拟器运行通过。覆盖多密度盒阴影、文字阴影继承、渐变、多看装饰色、图层接管、选区、翻页预览与回弹、跨章、横竖屏重排、关闭与恢复。未在移动真机或多看原客户端对照。
+
+### 源码回归与缺失输入
+
+`checkPublicApi` 通过。iOS 模拟器原生测试通过 3 项。桌面使用 `-PportableDesktopTests=true` 时通过 2,497 项，跳过 4 项。该配置排除依赖特定环境和样书的测试。将源码验收工程指向首版归档时，构建会提示缺少 `version.txt`，不会退回本地快照。
+
+完整桌面任务执行 2,675 项，2,615 项通过、4 项跳过、56 项因缺少指定输入而失败。按测试报告和对应源码核对，5 项需要 `B24_FIXED_FONT` 指定的 `synthetic.ttf`，其余 51 项需要脚注、混排、背景或竖排等冻结样书。详见[桌面测试所需的仓外输入](../README.md#验证与复现)。发布前应补齐原始文件，重新运行完整任务。
+
+## 历次隔离验收结果
 
 建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
 
@@ -933,7 +949,7 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 - [打包校验](../build.gradle.kts#L56)逐个检查 Markdown 内联链接的本地文件或目录。人为加入指向缺失文件的链接后任务失败，错误包含文档和目标路径，未留下旧摘要。恢复后重打两次有效包的 SHA-256 均为 `744faac1287605cec9b7bb50411bb6d270df5999a649bd2698a709981700ac87`。另在解压后核对全部 43 个本地链接，包括标题和 Kotlin 行号。构建任务不检查锚点语义或外部链接。
 - 在 macOS arm64 的中文带空格目录解压，清除专用字体环境变量，从包内三个工程各自的 `./gradlew` 离线运行。两套示例各通过桌面、Android Release 和两个 iOS arm64 目标编译。纯引擎通过 101 项，含组件通过 109 项。依赖报告显示纯引擎只取 `epub-engine-desktop`，组件模式还取 `epub-compose-desktop`。仅复制验收工程、缺少包内文件仓库时，Gradle 在该目录查找引擎失败，未使用本地快照。
 - 另用仓外 KMP 宿主移除两个 Compose 插件，仅启用 Kotlin Multiplatform 和 Android Library 插件，保留同一引擎坐标。桌面测试运行时单独提供 `org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.9.22.2`，沿用原依赖图中的版本。首次编译 iOS 时 Gradle 报元空间不足，改用 `-Dorg.gradle.jvmargs="-Xmx1g -XX:MaxMetaspaceSize=768m"` 后四目标编译通过，桌面 101 项通过。该结果只覆盖非组合函数的用法，引擎仍传递依赖 Compose UI。其他操作系统和处理器需要匹配的运行时。
-- 文件仓库与上一轮隔离包逐文件相同。两份 Android AAR 的 1,368 个类通过集合调用检查。首版归档未改动。当前候选包仍使用旧坐标，不能作为新版公开发布。
+- 文件仓库与上一轮隔离包逐文件相同。两份 Android AAR 的 1,368 个类通过集合调用检查。首版归档未改动。当时的隔离包仍使用旧坐标，仅供内部验证。
 
 ### 纯引擎示例的翻页快照
 

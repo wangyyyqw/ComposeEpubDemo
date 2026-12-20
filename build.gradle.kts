@@ -10,9 +10,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
 }
 
-val sdkVersion = "0.1.0"
+val sdkVersion = file("sdk/version.txt").readText().trim()
+// 版本号也是清理临时仓库时的目录名。
+require(sdkVersion.matches(Regex("""[0-9][A-Za-z0-9.-]*"""))) { "无效的 SDK 版本号：$sdkVersion" }
 val sdkBuild = gradle.startParameter.taskNames.any { it.removePrefix(":") == "packageEpubSdk" }
-val sdkRepository = layout.buildDirectory.dir("sdk/repository")
+val sdkRepository = layout.buildDirectory.dir("sdk/$sdkVersion/repository")
 val libraries = listOf(project(":epub-engine"), project(":epub-compose"))
 
 subprojects {
@@ -53,10 +55,15 @@ if (sdkBuild) {
 val sdkProjects = listOf("examples/engine", "examples/compose-reader", "integration/consumer")
 
 // 按解压后的相对路径检查文档，不能用源码仓库中恰好存在的文件代替。
-fun ZipFile.verifySdkLinks() {
+fun ZipFile.verifySdkGuides(version: String) {
     val link = Regex("""\]\(([^)\r\n]+)\)""")
     for (doc in entries().asSequence().filter { it.name.endsWith(".md") }) {
         val text = getInputStream(doc).bufferedReader().use { it.readText() }
+        if (doc.name == "README.md" || doc.name == "docs/快速接入.md") {
+            for (module in listOf("epub-engine", "epub-compose")) {
+                check("dev.composeepub:$module:$version\"" in text) { "${doc.name} 缺少 $module 的 $version 接入坐标" }
+            }
+        }
         for (match in link.findAll(text)) {
             val path = match.groupValues[1].substringBefore('#')
             if (path.isEmpty() || "://" in path) continue
@@ -71,7 +78,7 @@ fun ZipFile.verifySdk(version: String) {
     fun requireFile(path: String) {
         check((getEntry(path)?.size ?: 0) > 0) { "接入包缺少 $path" }
     }
-    for (path in listOf("LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/hyph_en_US.txt",
+    for (path in listOf("version.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/hyph_en_US.txt",
         "README.md", "CHANGELOG.md", "docs/快速接入.md", "docs/API使用指南.md", "docs/多看扩展兼容性.md")) {
         requireFile(path)
     }
@@ -85,7 +92,7 @@ fun ZipFile.verifySdk(version: String) {
     requireFile("examples/compose-reader/src/desktopMain/kotlin/Main.kt")
     requireFile("integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt")
     requireFile("integration/consumer/src/readerTest/kotlin/ReaderTest.kt")
-    verifySdkLinks()
+    verifySdkGuides(version)
     val targets = mapOf("" to "jar", "-android" to "aar", "-desktop" to "jar",
         "-iosarm64" to "klib", "-iossimulatorarm64" to "klib")
     for (library in listOf("epub-engine", "epub-compose")) {
@@ -151,7 +158,7 @@ tasks.register<Zip>("packageEpubSdk") {
         include("dev/composeepub/*/$sdkVersion/**")
         into("repository")
     }
-    from("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "sdk/README.md")
+    from("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "sdk/README.md", "sdk/version.txt")
     from("epub-engine/src/commonMain/resources/hyphenation/LICENSE.txt") {
         into("licenses")
         rename { "hyph_en_US.txt" }

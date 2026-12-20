@@ -8,6 +8,7 @@ plugins {
 }
 
 val epubLibrary: String by project
+val epubVersion = file("../../version.txt").readText().trim()
 
 kotlin {
     androidTarget { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
@@ -16,7 +17,7 @@ kotlin {
     iosSimulatorArm64()
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.composeepub:$epubLibrary:0.1.0")
+            implementation("dev.composeepub:$epubLibrary:$epubVersion")
             if (epubLibrary == "epub-compose") implementation(compose.foundation)
         }
         val desktopMain by getting {

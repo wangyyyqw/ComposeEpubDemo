@@ -2,6 +2,8 @@
 
 [快速接入](快速接入.md) · [返回首页](../README.md)
 
+本文适用于 `0.2.0-rc.1`。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
+
 ## 新接入推荐入口
 
 自建界面和 Compose 组件共用 `EpubReadingRequest`，宿主按书籍保存原文 CFI 字符串即可。以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
@@ -180,7 +182,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 桌面端和 iOS 使用 Compose 1.9.3 时，建议用 `data.preparePaint(palette)` 准备文字并在宿主画布调用 `paint.draw(this)` 或 `paint.drawTextSlice(this, index)`。引擎会协调后台分页和前台绘制对 Compose 文字样式缓存的访问。宿主直接对 `line.textLayout` 调用 Compose 的 `drawText`，自行创建 `TextMeasurer`，或由其他 Compose 组件绘字，都在这项保护之外。自绘翻页动画可以复用已绘制的页面位图，逐帧改变位置和裁剪。
 
-开发版将书内颜色转成八位 sRGB。除 `rgb()`、`hsl()`、`hwb()` 外，还支持 `lab()`、`lch()`、`oklab()`、`oklch()`，以及 `color()` 的预定义空间 `srgb`、`srgb-linear`、`display-p3`、`display-p3-linear`、`a98-rgb`、`prophoto-rgb`、`rec2020`、`xyz`、`xyz-d50` 和 `xyz-d65`。例如 `oklch(60% 25% .5turn)` 在本库中输出 `#239382`，多看 `duokan-text-fill` 可使用同一写法。
+本版将书内颜色转成八位 sRGB。除 `rgb()`、`hsl()`、`hwb()` 外，还支持 `lab()`、`lch()`、`oklab()`、`oklch()`，以及 `color()` 的预定义空间 `srgb`、`srgb-linear`、`display-p3`、`display-p3-linear`、`a98-rgb`、`prophoto-rgb`、`rec2020`、`xyz`、`xyz-d50` 和 `xyz-d65`。例如 `oklch(60% 25% .5turn)` 在本库中输出 `#239382`，多看 `duokan-text-fill` 可使用同一写法。
 
 线性光 sRGB 的 50% 对应约 188，普通 sRGB 的 50% 对应 128。`rec2020` 采用 Chrome 159 的分段曲线，50% 灰输出 139，与 [CSS Color 4 中的 2.4 次幂曲线](https://www.w3.org/TR/css-color-4/#predefined-rec2020)有差异。独立颜色的缺失通道 `none` 按零处理。转换到 sRGB 后裁剪超出范围的通道。暂不支持相对颜色语法。最终画布仍输出 sRGB，渐变色标之间不会相互借用缺失通道。
 
@@ -260,7 +262,7 @@ fun DrawScope.drawBox(
 
 背景绘制包括作者底色、渐变、图片和阴影。边框绘制沿用分页分片与边框图片规则。宿主可跳过任一步，或在自己的离屏画布上复用该步骤。单独绘制使用原始盒子范围，不扩展到纸面出血区，也不应用祖先变换、组透明度或整页配色。需要完整叠放顺序时，直接使用 `EpubPagePaint.draw`，避免重复叠加装饰。
 
-开发版支持多层 `box-shadow`。例如 `box-shadow: 0 0 0 2px red, 0 0 0 6px blue, inset 4px 0 currentColor` 在边框外绘制 2px 红圈和 4px 蓝圈，并在左侧边框内沿绘制 4px 的文字色阴影。外阴影在背景下方，内阴影在背景上方、边框下方。同类阴影中第一层在最前。阴影可超出 `background.rect`，离屏绘制时需要留出空间。
+本版支持多层 `box-shadow`。例如 `box-shadow: 0 0 0 2px red, 0 0 0 6px blue, inset 4px 0 currentColor` 在边框外绘制 2px 红圈和 4px 蓝圈，并在左侧边框内沿绘制 4px 的文字色阴影。外阴影在背景下方，内阴影在背景上方、边框下方。同类阴影中第一层在最前。阴影可超出 `background.rect`，离屏绘制时需要留出空间。
 
 盒阴影默认不继承。显式使用 `box-shadow: inherit` 时，颜色与长度按上述文字阴影的规则处理。只要一层声明无效，整组回退。例如模糊半径不能是负长度，扩张距离可以为负。跨页拆开的盒子沿用原来的处理，只有同时包含起始和结束边的片段绘制阴影。模糊和圆角抗锯齿可能存在平台差异。
 
@@ -338,7 +340,7 @@ private fun EpubPageData.prepareFrame(palette: EpubPalette) =
 
 ### 在宿主画布上单独绘制图片
 
-当前开发版的 `image.bitmapDestination()` 返回应用 `object-fit` 和 `object-position` 后、裁剪前的位图矩形。单位为正文 CSS 像素，缺图返回 `null`。宿主把整张 `image.bitmap` 缩放到该矩形，按 `image.contentRect` 裁剪。比如宽高比 2 的原图以 `cover` 右对齐填入 40 × 40 的内容框，目标宽 80，左侧 40 会被裁掉。
+本版的 `image.bitmapDestination()` 返回应用 `object-fit` 和 `object-position` 后、裁剪前的位图矩形。单位为正文 CSS 像素，缺图返回 `null`。宿主把整张 `image.bitmap` 缩放到该矩形，按 `image.contentRect` 裁剪。比如宽高比 2 的原图以 `cover` 右对齐填入 40 × 40 的内容框，目标宽 80，左侧 40 会被裁掉。
 
 `object-fit: fill` 是图片默认值。位图拉伸后与内容框等大，百分比可用的剩余空间为零，但长度偏移仍生效。比如 `object-position: right 10px bottom 6px` 将位图往左上移动 10 和 6 个 CSS 像素。空出的部分露出背景，点击仍按内容框命中。`object-position` 不接受背景图专用的三值写法。
 
@@ -369,7 +371,7 @@ fun DrawScope.drawNightPage(paint: EpubPagePaint, marks: List<Rect>) {
 
 ### 宿主自行绘制翻页过程
 
-以下接口从当前开发版开始提供，旧 `0.1.0` 包仅支持直接翻页与默认高亮。先完成排版，再按顺序调用 `turnPageWithPreview`。目标页准备好后，宿主在挂起回调中按自己的帧时钟绘制。返回 `true` 提交一次，返回 `false` 保留原页。书首或书尾没有目标时不进入回调，直接返回 `false`。
+以下接口从本版开始提供，旧 `0.1.0` 包仅支持直接翻页与默认高亮。先完成排版，再按顺序调用 `turnPageWithPreview`。目标页准备好后，宿主在挂起回调中按自己的帧时钟绘制。返回 `true` 提交一次，返回 `false` 保留原页。书首或书尾没有目标时不进入回调，直接返回 `false`。
 
 从章首调用 `turnPageWithPreview(false)` 时，引擎等待上一章排完才把真实末页交给回调。等待期间可继续绘制原页。若用户提前松手并决定回弹，可取消这次调用所在的协程。进入回调后再决定回弹时，直接返回 `false`。见[跨章回翻示例](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)。
 
@@ -570,7 +572,7 @@ fun CoroutineScope.showContinuous(
 
 在 `read` 的界面协程作用域内启动收集。首屏交付时长章可能仍在分页，持续更新列表并用章节和页下标共同标识切片。一次性读取可用 `book.scrolling.slices`。退出滚动界面时取消收集任务并设置 `enabled = false`。
 
-开发版按访问需要创建切片。列表控件可以先读取 `slices.size`，再用 `slices[index]` 取得可见项。避免每帧对整份列表执行 `map { it.data }`。同一批排版结果内，重复读取可以复用切片和当前页的 `data`。章节交付、窗口移动或导航会更新列表，宿主应以最新结果为准，不能靠对象身份判断是否需要重绘。配色、图集帧和高亮也会影响画面。
+本版按访问需要创建切片。列表控件可以先读取 `slices.size`，再用 `slices[index]` 取得可见项。避免每帧对整份列表执行 `map { it.data }`。同一批排版结果内，重复读取可以复用切片和当前页的 `data`。章节交付、窗口移动或导航会更新列表，宿主应以最新结果为准，不能靠对象身份判断是否需要重绘。配色、图集帧和高亮也会影响画面。
 
 一次交付的列表保留当时的内容和顺序。长章追加页面时，旧末页可能补回行距。请从新列表取切片和高度，即使章节与页下标都没变。导航前的旧切片以及已经被替换的片段不能命中或提交位置。会话取消后，即使旧排版数据仍能取到矩形，页面的 `cfiAt` 和 `hitTest` 也会返回空值。退出 `read` 后释放这些引用。
 

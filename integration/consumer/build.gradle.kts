@@ -6,7 +6,14 @@ plugins {
 
 val withReader = providers.gradleProperty("withReader").isPresent
 
-val epubVersion = if (providers.gradleProperty("epubSdk").isPresent) "0.1.0" else "0.1.0-SNAPSHOT"
+val sdk = providers.gradleProperty("epubSdk").orNull
+val epubVersion = if (sdk == null) {
+    file("../../sdk/version.txt").readText().trim() + "-SNAPSHOT"
+} else {
+    val versionFile = file(sdk).resolve("version.txt")
+    require(versionFile.isFile) { "请指定包含 version.txt 和 repository/ 的候选包解压根目录。0.1.0 首版不支持当前验收工程。" }
+    versionFile.readText().trim()
+}
 
 kotlin {
     jvm("desktop")

@@ -1,10 +1,12 @@
-# Compose EPUB 0.1.0
+# Compose EPUB 0.2.0-rc.1
+
+本候选版仅供本地验收。旧项目请先阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
 
 将 EPUB 阅读区域嵌入现有应用，或者用引擎自己绘制阅读界面。支持 Android、桌面 JVM 和 iOS KMP 真机与模拟器 arm64。
 
-1. 将整个解压目录放到宿主项目的 `libs/compose-epub/`。
+1. 将整个解压目录放到宿主项目的 `libs/compose-epub-0.2.0-rc.1/`。
 2. 按[仓库配置](docs/快速接入.md#添加到现有工程)将 `dev.composeepub` 限定到本包的文件仓库，保留 `google()` 和 `mavenCentral()`。
-3. 在 `commonMain.dependencies` 里添加 `implementation("dev.composeepub:epub-compose:0.1.0")`。自建界面时只需 `implementation("dev.composeepub:epub-engine:0.1.0")`。
+3. 在 `commonMain.dependencies` 里添加 `implementation("dev.composeepub:epub-compose:0.2.0-rc.1")`。自建界面时只需 `implementation("dev.composeepub:epub-engine:0.2.0-rc.1")`。
 
 [快速接入](docs/快速接入.md)包含最小阅读界面和运行命令。[API 使用指南](docs/API使用指南.md)介绍目录、搜索、位置恢复、自绘、字体与图片。[多看扩展兼容性](docs/多看扩展兼容性.md)列出已适配的写法和限制。
 
@@ -12,6 +14,6 @@
 - [Compose 示例](examples/compose-reader)打开阅读窗口并记住进度。
 - [独立宿主测试](integration/consumer)自行生成样书，可分别验证纯引擎和阅读组件。见[运行命令](docs/快速接入.md#验证解压包)。
 
-首次构建需要下载 Gradle 和外部依赖。示例和测试均从本包的 `repository/` 读取 EPUB 库，请保留目录结构。
+首次构建需要下载 Gradle 和外部依赖。示例和测试均按根目录的 `version.txt` 选择版本，从本包的 `repository/` 读取 EPUB 库，请保留目录结构。
 
 [版本记录](CHANGELOG.md) · [Apache-2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
