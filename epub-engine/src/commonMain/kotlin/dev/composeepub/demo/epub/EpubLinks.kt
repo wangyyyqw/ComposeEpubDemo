@@ -246,7 +246,9 @@ private fun noteContainerDepth(chain: List<EpubElement>, checkCancellation: () -
         if (node.tag == "body") break
         val semantics = node.hasSemantics("footnote", "footnotes", "endnote", "endnotes", "rearnote",
             "doc-footnote", "doc-endnote", "doc-endnotes") || node.classTokens().any {
-            "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref"
+            "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref" ||
+                // 数字注号可指向注释段内的回链锚点，正文在锚点之后。
+                (node.tag == "p" && it == "kindle-cn-note")
         }
         if (semantics || node.classTokens().any { "footnote-content" in it || "footnote-item" in it }) return depth
         if (node.tag in setOf("aside", "li", "p", "dd", "td", "blockquote", "section") &&

@@ -42,6 +42,34 @@ import org.jetbrains.skia.Image
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
     @Test
+    fun `跨章数字注号只显示对应的隐藏注释段落并保留普通数字链接`() {
+        val entries = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to """
+                <html><body><h2>标题<span style="vertical-align:super">
+                <a id="noteBack_1" href="chapter1.xhtml#note_1">[1]</a></span></h2>
+                <p><a href="chapter1.xhtml#target">[2]</a></p></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/chapter1.xhtml" to """
+                <html><head><style>p.kindle-cn-note{display:none}</style></head><body>
+                <p id="target">普通正文</p>
+                <p class="kindle-cn-note"><a id="note_1" href="chapter0.xhtml#noteBack_1">[1]</a>版权说明</p>
+                <p class="kindle-cn-note"><a id="note_2">[2]</a>另一条注释</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Link), links.map { it.kind })
+            val hit = hitFor(reader, page, links.first())
+            val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+            assertEquals("版权说明", assertNotNull(note).displayText)
+            assertEquals(page, reader.currentPage)
+        }
+    }
+
+    @Test
     fun `同章脚注复用分页样式缓存并沿用当前视口样式`() = withEpubBook(sameChapterEntries()) { book ->
         runBlocking {
             val resolver = createFontFamilyResolver()
@@ -369,8 +397,10 @@ class ReaderFootnoteSessionTest {
         error("正文文字没有出现在当前阅读页：$value")
     }
 
-    private fun withFootnoteSession(marker: String = "[1]", test: suspend (Fixture) -> Unit) =
-        withEpubBook(Fixture.entries(marker)) { book ->
+    private fun withFootnoteSession(
+        marker: String = "[1]", entries: Map<String, ByteArray> = Fixture.entries(marker), test: suspend (Fixture) -> Unit,
+    ) =
+        withEpubBook(entries) { book ->
             runBlocking {
                 val resolver = createFontFamilyResolver()
                 val fonts = BookFonts(loadFont = { null })
