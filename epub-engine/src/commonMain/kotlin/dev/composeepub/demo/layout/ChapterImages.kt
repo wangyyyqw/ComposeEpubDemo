@@ -85,7 +85,7 @@ internal class ChapterImages(
     }
 
     private fun missingSize(style: CssStyle, box: FlowBox): Size {
-        val widthLimit = minOf(box.width, style.maxWidth?.resolve(box.width) ?: box.width).coerceAtLeast(0f)
+        val widthLimit = minOf(box.width, style.maxWidth?.resolveOrNull(box.width) ?: box.width).coerceAtLeast(0f)
         val heightLimit = minOf(viewportHeight, style.maxHeight?.resolve(viewportHeight) ?: viewportHeight).coerceAtLeast(0f)
         val declaredWidth = style.width?.let { style.resolveBoxWidth(box.width) }?.coerceAtMost(widthLimit)
         val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, viewportHeight) }?.coerceAtMost(heightLimit)

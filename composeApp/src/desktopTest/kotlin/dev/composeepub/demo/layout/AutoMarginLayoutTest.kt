@@ -103,6 +103,25 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 节号最大宽度按内容收紧且保留显式宽度和最小宽度() {
+        val css = "h4{text-align:center;color:white;background:#7a5012;padding:8px 10px;" +
+            "border-radius:5px;margin:0 auto;max-width:fit-content}"
+        val body = "<h4>二</h4>"
+        val page = layout(body, css).first
+        val badge = page.backgrounds.single().rect
+        assertEquals(180f, badge.center.x, .1f)
+        assertEquals(page.lines.single().rect.width + 20f, badge.width, 1f)
+        for (prefix in listOf("-moz-", "-webkit-")) {
+            val style = css.replace("fit-content", "${prefix}fit-content") + "h4{box-sizing:border-box;width:100%}"
+            assertEquals(badge, layout(body, style).first.backgrounds.single().rect)
+        }
+        fun width(rule: String) = layout(body, css + "h4{$rule}").first.backgrounds.single().rect.width
+        assertEquals(32f, width("width:12px"), .1f)
+        assertEquals(100f, width("min-width:80px"), .1f)
+        assertEquals(360f, width("max-width:none"), .1f)
+    }
+
+    @Test
     fun 内容宽度的节号按文字和内边距居中且受最大宽度约束() {
         val css = "h2{display:block;width:fit-content;margin:2em auto 0;padding:2px 8px;" +
             "text-indent:0;font-size:1.3em;background:#8B4513;color:white}"

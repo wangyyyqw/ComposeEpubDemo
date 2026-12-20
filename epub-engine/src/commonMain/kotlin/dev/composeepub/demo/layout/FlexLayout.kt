@@ -300,7 +300,7 @@ internal class FlexLayout(
             else -> item.maxWidth
         }
         val minimum = css.minWidth?.resolve(container) ?: 0f
-        val maximum = css.maxWidth?.resolve(container) ?: Float.MAX_VALUE
+        val maximum = css.maxWidth?.resolveOrNull(container) ?: Float.MAX_VALUE
         return width.coerceIn(minimum, maximum)
     }
 
@@ -390,7 +390,7 @@ internal class FlexLayout(
             else -> item.maxWidth
         }
         val minimum = css.minWidth?.resolve(container) ?: 0f
-        val maximum = css.maxWidth?.resolve(container) ?: Float.MAX_VALUE
+        val maximum = css.maxWidth?.resolveOrNull(container) ?: Float.MAX_VALUE
         return content.coerceIn(minimum, maximum)
     }
 

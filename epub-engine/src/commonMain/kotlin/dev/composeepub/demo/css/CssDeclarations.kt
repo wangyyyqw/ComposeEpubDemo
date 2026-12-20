@@ -618,7 +618,11 @@ internal enum class CssBreakAfter { Auto, Force, Avoid }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
     if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal
-    if (property == Width && value == "fit-content") return fitContentWidth
+    if (property == Width || property == MaxWidth) {
+        when (value) {
+            "fit-content", "-moz-fit-content", "-webkit-fit-content" -> return fitContentWidth
+        }
+    }
     val signed = property in MarginTop..MarginInlineEnd || property in Top..InsetInlineEnd
     val size = property in Width..BlockSize || property in MinWidth..MaxBlockSize
     val maximum = property in setOf(MaxWidth, MaxHeight, MaxInlineSize, MaxBlockSize)

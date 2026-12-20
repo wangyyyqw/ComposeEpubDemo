@@ -513,7 +513,8 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val collapsed = planTopMarginCollapse(node, parent.width)
-        val fitWidth = if (style.width == fitContentWidth && image == null && style.display == CssDisplay.Block &&
+        val fitWidth = if ((style.width == fitContentWidth || style.maxWidth == fitContentWidth) &&
+            image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
         ) measureFitWidth(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
@@ -651,7 +652,12 @@ private class ChapterFlow(
         val available = parent.width - extras
         val indent = style.textIndentLength.resolve(available).coerceAtLeast(0f)
         val width = minOf(intrinsic.maximum + indent, maxOf(intrinsic.minimum, available))
-        return style.resolveBoxWidth(parent.width, width + extras)
+        if (style.maxWidth != fitContentWidth) return style.resolveBoxWidth(parent.width, width + extras)
+        // 最大宽度只限制上界，保留更小的指定宽度和优先级更高的最小宽度。
+        val inset = if (style.boxSizing == CssBoxSizing.BorderBox) {
+            extras - style.margin.left.resolve(parent.width) - style.margin.right.resolve(parent.width)
+        } else 0f
+        return style.copy(maxWidth = CssLength(width + inset)).resolveBoxWidth(parent.width, width + extras)
     }
 
     private suspend fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {

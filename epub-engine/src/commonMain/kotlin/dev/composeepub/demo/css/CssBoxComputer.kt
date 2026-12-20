@@ -88,6 +88,7 @@ internal class CssBoxComputer(
 
     private fun dimension(physical: CssProperty, logical: CssProperty): CssLength? {
         val declaration = cascade.winner(physical, logical)
+        if (declaration?.value === fitContentWidth) return fitContentWidth
         if (declaration.inherits(physical)) return parentDimension(declaration?.property ?: physical)
         return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
     }
