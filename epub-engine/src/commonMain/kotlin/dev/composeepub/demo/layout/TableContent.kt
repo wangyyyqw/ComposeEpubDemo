@@ -243,7 +243,7 @@ internal class TableCellContentBuilder(
         ) relativeImages = true
         else fixedImageWidth = maxOf(fixedImageWidth, image.size.width)
         inline(paragraphStyle).addImage(
-            image, span(node.style, background), node.sourcePath, current.objectAlignment { span(it, null).span },
+            image, span(node.style, background), node.sourcePath, current.objectAlignment(image.size.height) { span(it, null).span },
         )
     }
 
@@ -502,7 +502,7 @@ private class TableInlineBoxContentBuilder(
                 span(style, null), sourceBoundary = false)
             return
         }
-        content.addImage(image, span(style, background), node.sourcePath, current.objectAlignment { span(it, null).span }, margins)
+        content.addImage(image, span(style, background), node.sourcePath, current.objectAlignment(image.size.height) { span(it, null).span }, margins)
     }
 
     private fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {

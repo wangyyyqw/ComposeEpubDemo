@@ -134,6 +134,21 @@ class InlineBaselineParityTest {
     }
 
     @Test
+    fun 顶对齐的多看上标图贴近正文字顶且不撑高行距() {
+        val token = "<sup><a class='duokan-footnote' href='#m2'><img src='note.png'/></a></sup>"
+        val css = ".duokan-footnote img{height:1em;width:auto;line-height:100%;vertical-align:top}"
+        val icon = assertNotNull(decodeDisplayBoxOriginal(displayBoxPng(64, 85)))
+        render("<p>平地木$token，……</p>", css, image = icon) { chapter, page ->
+            val line = page.lines.single()
+            val image = page.images.single()
+            assertEquals(18f, line.baseline - image.rect.top, .01f)
+            assertEquals(18f * .83f, image.rect.height, .01f)
+            assertEquals(28.8f, line.rect.height, .01f)
+            assertEquals(image.cfi, page.hitTest(image.rect.center, ChapterCfiIndex(chapter))?.cfi)
+        }
+    }
+
+    @Test
     fun 多看图按上标父字号居中且百分比行高保留小数() {
         val token = "<sup><a class='duokan-footnote' href='#note_1'><img src='note.png'/></a></sup>"
         val css = "p{line-height:130%;font-family:sans-serif}a{color:#696969}.duokan-footnote img{width:1.3em;vertical-align:middle}"

@@ -47,9 +47,18 @@ internal class InlineScope(
         node.style.copy(verticalAlignOffset = CssLength(-baselineOffset))
 
     /** 替换盒以直接父元素的基线定位，普通链接等无位移包装不重复计入上标偏移。 */
-    fun objectAlignment(span: (CssStyle) -> SpanStyle): InlineImageAlignment {
+    fun objectAlignment(imageHeight: Float? = null, span: (CssStyle) -> SpanStyle): InlineImageAlignment {
         val css = node.style
         val align = if (css.verticalAlignOffset != null) CssVerticalAlign.Baseline else css.verticalAlign
+        // 多看上标图若再贴行框顶部，会悬到上一行。以正文一字高为顶沿，保留外层文字位移。
+        val sup = parent?.parent
+        if (align == CssVerticalAlign.Top && imageHeight != null && paragraph.writingMode == CssWritingMode.HorizontalTb &&
+            sup?.node?.tag == "sup" && parent.node.tag == "a" &&
+            "duokan-footnote" in parent.node.attributes["class"].orEmpty().split(' ', '\t', '\n', '\r')
+        ) {
+            val outer = sup.parent?.wrapper(span)
+            return InlineImageAlignment(CssVerticalAlign.Baseline, imageHeight - noteFontSize() + (outer?.offset ?: 0f), outer)
+        }
         val shift = if (align == CssVerticalAlign.Middle) {
             -parentStyle.fontSize * (parentStyle.fontSizeAdjust ?: .5f) / 2f
         } else localShift
@@ -65,7 +74,7 @@ internal class InlineScope(
         return InlineWrapper(font, css.lineHeight, baselineOffset, outer)
     }
 
-    /** 掌阅注号只跳过直接包裹图片的链接和上标，保留外层正文的实际阅读字号。 */
+    /** 注号只跳过直接包裹图片的链接和上标，保留外层正文的实际阅读字号。 */
     fun noteFontSize(): Float {
         var wrapper = parent
         if (wrapper?.node?.tag == "a") wrapper = wrapper.parent

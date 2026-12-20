@@ -992,7 +992,7 @@ private class ChapterFlow(
                                 span(style, null), sourceBoundary = false)
                         } else {
                             inline().addImage(image, span(style, background), node.sourcePath,
-                                current.objectAlignment { span(it, null).span }, margins)
+                                current.objectAlignment(image.size.height) { span(it, null).span }, margins)
                         }
                     }
                 }
