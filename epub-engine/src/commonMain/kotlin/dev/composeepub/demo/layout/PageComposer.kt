@@ -518,9 +518,10 @@ internal class PageComposer(
 
     private fun blockedParagraphBottom(paragraph: PreparedParagraph, top: Float, bottom: Float, available: Float): Float? {
         val css = paragraph.css
-        // 冻结断行默认保留 3em；作者明确宽度和 inline-block 不设下限，缩进仍由首行测量消费。
+        // 普通浮动保留三字宽；大首字与插图并排时，允许正文用剩余的两字宽绕排。
         val minimum = if (css.width == null && css.display != CssDisplay.InlineBlock) {
-            minOf(paragraph.box.width, css.fontSize * 3f)
+            val columns = if (available < css.fontSize * 3f && floats.hasLargeGlyphAt(top, bottom, css.fontSize)) 2 else 3
+            minOf(paragraph.box.width, css.fontSize * columns)
         } else 0f
         if (available > .5f && available + .5f >= minimum) return null
         return floats.firstCollisionBottom(top, bottom, paragraph.box.left, paragraph.box.left + paragraph.box.width)
@@ -1005,7 +1006,11 @@ internal class PageComposer(
         float.blockPage?.let { page ->
             placeSubPage(page, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId, reserveSubPage(page))
         }
-        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        val text = float.paragraph?.paragraph?.text?.text
+        val glyphSize = if (style.width == null && float.node.tag == "span" && !text.isNullOrBlank() &&
+            justifyGraphemeBoundaries(text, checkCancellation).size == 2) style.fontSize else 0f
+        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth,
+            placement.top + outerHeight, side, glyphSize))
         draft.hasFloats = true
         publishStable()
     }

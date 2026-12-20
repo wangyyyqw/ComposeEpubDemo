@@ -11,6 +11,7 @@ internal data class FloatBand(
     val right: Float,
     val bottom: Float,
     val side: FloatSide,
+    val singleGlyphSize: Float = 0f,
 ) {
     val rect: Rect get() = Rect(left, top, right, bottom)
 }
@@ -64,6 +65,9 @@ internal class FloatOccupancy {
 
     fun hasBandIn(top: Float, bottom: Float): Boolean =
         bands.any { it.bottom > top + 0.01f && it.top < bottom - 0.01f }
+
+    fun hasLargeGlyphAt(top: Float, bottom: Float, fontSize: Float): Boolean =
+        bands.any { it.singleGlyphSize > fontSize && it.top < bottom && it.bottom > top }
 
     fun nextTopAbove(top: Float): Float? =
         bands.mapNotNull { it.top.takeIf { candidate -> candidate > top + 0.01f } }.minOrNull()

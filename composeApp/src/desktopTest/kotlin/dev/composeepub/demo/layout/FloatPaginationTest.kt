@@ -26,6 +26,27 @@ class FloatPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 插图与浮动大首字并排时两字宽的正文与首字齐顶() {
+        val text = "愿望还能变成现实的古代有过一位国王。".repeat(5)
+        val body = """<div style="float:left;width:70%;margin-right:.5em"><img src="art.png" width="100%"/></div>
+            <p><span style="float:left;font-size:2em;margin-right:3px">在</span>$text</p>"""
+        val css = "html,body,p,div{margin:0;padding:0}body{font-size:20px}p{line-height:1.5;text-align:justify}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val pages = paginateChapter(chapter, styleChapter(chapter), 340, 700, measurer, trimTextEdges = false) {
+                ImageBitmap(200, 240)
+            }
+            val page = pages.first()
+            val cap = page.lines.first()
+            val prose = page.lines.drop(1)
+            assertEquals(cap.rect.top, prose.first().rect.top, .1f)
+            assertTrue(prose.take(2).all { it.rect.left >= cap.rect.right + 2.9f })
+            assertTrue(prose.any { it.rect.top >= cap.rect.bottom && it.rect.left < cap.rect.right })
+            assertEquals("在$text", pages.joinToString("") { it.sourceText })
+        }
+    }
+
+    @Test
     fun 章首负下边距插图与透明浮动占位共同环绕标题() {
         val body = """<div style="float:right;width:100%;margin-bottom:-25%">
             <img src="art.png" width="100%"/></div>
