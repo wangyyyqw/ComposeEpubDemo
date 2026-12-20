@@ -34,6 +34,28 @@ class FlexColumnParityTest {
     }
 
     @Test
+    fun 弹性卡片内的块级封面按卡片内容宽度居中且不丢正文() {
+        val css = "body{display:flex;justify-content:center}.card{width:80%;padding:4px}" +
+            "img{display:block;width:40%;height:auto;margin:0 auto 5px}"
+        val body = "<div class='card'><div><img src='cover.png'/></div><p>书名</p></div>"
+        val page = render(body, css).single()
+        assertEquals("书名", page.sourceText)
+        val cover = page.images.single().contentRect
+        assertEquals(76.8f, cover.width, .1f)
+        assertEquals(120f, cover.center.x, .1f)
+        assertTrue(page.lines.single().rect.top >= cover.bottom + 4.9f)
+    }
+
+    @Test
+    fun 自动宽度弹性项内只有百分比块图时仍能显示() {
+        val css = "body{display:flex;justify-content:center}img{display:block;width:50%;margin:auto}"
+        val page = render("<div><img src='cover.png'/></div>", css).single()
+        val cover = page.images.single().contentRect
+        assertEquals(32f, cover.width, .1f)
+        assertEquals(120f, cover.center.x, .1f)
+    }
+
+    @Test
     fun 嵌套弹性卡片的标签分列且空伪元素保留居中短线() {
         val css = "body{display:flex;justify-content:center}.card{width:180px;padding:8px}" +
             ".row{display:flex;justify-content:space-between;padding:4px 0}.row::before{content:attr(data-label)}" +

@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssFlexWrap
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssJustifyContent
+import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
@@ -66,9 +67,24 @@ internal class FlexLayout(
             val width = content.paragraphs.maxOfOrNull {
                 paragraphs.intrinsicWidths(it.paragraph, it.style).maximum
             } ?: 0f
-            FlexItem(item, content, width, measureInsets(item.style, box.width), box.width, box.height)
+            val imageWidth = if (item.style.width == null) item.blockImageWidth(box) else 0f
+            FlexItem(item, content, maxOf(width, imageWidth), measureInsets(item.style, box.width), box.width, box.height)
         }
     }
+
+    // 自动宽度不能只看文字。父宽尚未确定时，百分比图片先以固有宽度参与测量。
+    private fun StyledElement.blockImageWidth(box: FlowBox): Float = children.maxOfOrNull { child ->
+        checkCancellation()
+        when {
+            child !is StyledElement || child.style.display == CssDisplay.None -> 0f
+            child.style.display == CssDisplay.Block && child.isImage() -> {
+                val image = images.resolve(child, box)
+                if (child.style.width?.unit == CssLengthUnit.Percent) image.intrinsicSize?.width ?: image.size.width
+                else image.size.width
+            }
+            else -> child.blockImageWidth(box)
+        }
+    } ?: 0f
 
     private suspend fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
         val style = element.style
@@ -406,7 +422,11 @@ internal class FlexLayout(
         checkCancellation()
         if (style.display == CssDisplay.Flex) return true
         if (style.display == CssDisplay.Block && source != StyledElementSource.Document && !isImage()) return true
-        return children.any { it is StyledElement && it.style.display != CssDisplay.None && it.needsNestedLayout() }
+        // 块级图片没有文字子节点，须在卡片终宽下按块排版，保留百分比宽度和自动外边距。
+        return children.any {
+            it is StyledElement && it.style.display != CssDisplay.None &&
+                (it.style.display == CssDisplay.Block && it.isImage() || it.needsNestedLayout())
+        }
     }
 
     private suspend fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
