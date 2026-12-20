@@ -1229,11 +1229,37 @@ private class LineSources(
             paragraph.text.text.endsWith('\n')
         val count = if (trailingEmpty) last else layout.lineCount
         val continuationSafe = layout.supportsContinuationBands()
+        val starts = imageLineStarts(layout, count)
         return List(count) { index ->
             checkCancellation()
-            val end = if (index + 1 < count) layout.getLineStart(index + 1) else paragraph.text.length
-            line(layout, index, end, left, index == count - 1, continuationSafe)
+            val start = starts?.get(index) ?: layout.getLineStart(index)
+            val end = if (index + 1 == count) paragraph.text.length else starts?.get(index + 1) ?: layout.getLineStart(index + 1)
+            val indent = if (index == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
+                layout.layoutInput.style.textIndent?.firstLine?.value ?: 0f
+            } else 0f
+            lineRange(layout, index, start, end, left, index == count - 1, continuationSafe, null,
+                false, end, indent = indent, offsetX = left + layout.getLineLeft(index))
         }
+    }
+
+    /** Skia 对连续占位符可能返回重复行首。纯图片段落按占位框实际所在行划分，避免后行叠到前行。 */
+    private fun imageLineStarts(layout: TextLayoutResult, count: Int): IntArray? {
+        if (count < 2 || vertical || paragraph.images.size < count || paragraph.boxes.isNotEmpty() ||
+            paragraph.text.text.any { it != '\uFFFC' && it != ' ' }) return null
+        val starts = IntArray(count)
+        // 横排图片占位均按 AboveBaseline 对齐。同一行的下沿相同，即使原生行高误报为零。
+        var line = 0
+        var baseline = layout.placeholderRects.firstOrNull()?.bottom ?: return null
+        for (index in 1 until paragraph.images.size) {
+            checkCancellation()
+            val bottom = layout.placeholderRects[index]?.bottom ?: return null
+            if (bottom > baseline + .01f) {
+                if (++line >= count) return null
+                starts[line] = paragraph.images[index].layoutOffset
+                baseline = bottom
+            }
+        }
+        return starts.takeIf { line == count - 1 }
     }
 
     fun spacedLines(lines: List<SpacedLine>, width: Float): List<MeasuredLine> {
@@ -1248,22 +1274,6 @@ private class LineSources(
                 spaced.layout.supportsContinuationBands(), spaced.spacing, true, localEnd,
                 indent = spaced.indent, offsetX = left)
         }
-    }
-
-    private fun line(
-        layout: TextLayoutResult,
-        index: Int,
-        end: Int,
-        left: Float,
-        last: Boolean,
-        continuationSafe: Boolean,
-    ): MeasuredLine {
-        val start = layout.getLineStart(index)
-        val indent = if (index == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
-            layout.layoutInput.style.textIndent?.firstLine?.value ?: 0f
-        } else 0f
-        return lineRange(layout, index, start, end, left, last, continuationSafe, null,
-            false, end, indent = indent, offsetX = left + layout.getLineLeft(index))
     }
 
     private fun lineRange(
@@ -1300,7 +1310,10 @@ private class LineSources(
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
-            rect = layout.lineRect(index, left, checkCancellation, trimWhitespace = false,
+            rect = if (!vertical && images.isNotEmpty() && boxes.isEmpty() && paragraph.sourceText.isEmpty()) {
+                Rect(left + images.minOf { it.left }, layout.getLineTop(index),
+                    left + images.maxOf { it.left + it.item.outerWidth }, layout.getLineBottom(index))
+            } else layout.lineRect(index, left, checkCancellation, trimWhitespace = false,
                 usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()).withContentBoxes(boxes, left),
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,

@@ -1100,22 +1100,31 @@ private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledEl
     return image
 }
 
-/** 块兄弟之间的独立图片不生成字体行盒；正文行内图仍保留在同一段落中。 */
+/** 块元素分隔行内内容。仅提升各段的单图，相邻图片和它们之间的折叠空格一起参与换行。 */
 private fun StyledElement.standaloneFlowImages(checkCancellation: () -> Unit): Set<StyledElement> {
-    onlyFlowImage(checkCancellation)?.let { return setOf(it) }
     if (source != StyledElementSource.Document || style.position != CssPosition.Static ||
         style.whiteSpace !in collapsibleSpaces) return emptySet()
     val result = mutableSetOf<StyledElement>()
+    var candidate: StyledElement? = null
+    var multiple = false
     for (child in children) {
         checkCancellation()
         when (child) {
             is StyledText -> if (child.text.any { it !in " \t\r\n\u000c" }) return emptySet()
             is StyledElement -> {
-                if (child.style.display == CssDisplay.None || child.flowRole(0) != FlowRole.Inline) continue
-                result += child.onlyFlowImage(checkCancellation) ?: return emptySet()
+                if (child.style.display == CssDisplay.None) continue
+                if (child.flowRole(0) != FlowRole.Inline) {
+                    if (!multiple) candidate?.let(result::add)
+                    candidate = null
+                    multiple = false
+                } else {
+                    if (candidate != null) multiple = true
+                    candidate = child.onlyFlowImage(checkCancellation) ?: return emptySet()
+                }
             }
         }
     }
+    if (!multiple) candidate?.let(result::add)
     return result
 }
 

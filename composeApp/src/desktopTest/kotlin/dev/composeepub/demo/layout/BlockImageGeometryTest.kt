@@ -39,6 +39,43 @@ import org.jetbrains.skia.Surface
 
 class BlockImageGeometryTest {
     @Test
+    fun 两组百分比行内图片分别居中且保留边距与独立命中() {
+        val image = "<img src='known.png' style='width:20%;margin:3px'/>"
+        val row = "<div style='text-align:center'>" + List(4) { image }.joinToString(" ") + "</div>"
+        render(row + row) { chapter, pages, source ->
+            val page = pages.single()
+            assertEquals(8, page.images.size)
+            assertEquals("", source)
+            assertEquals(source, page.sourceText)
+            val cfi = ChapterCfiIndex(chapter)
+            val rows = page.images.chunked(4)
+            for (images in rows) {
+                val boxes = images.map { it.contentRect }
+                assertEquals(1, boxes.map { it.top }.distinct().size)
+                assertEquals(220f, boxes.first().left + boxes.last().right, 1f)
+                assertTrue(boxes.zipWithNext().all { (a, b) -> b.left - a.right > 6f })
+                for (item in images) {
+                    assertEquals(44f, item.contentRect.width, .01f)
+                    assertEquals(assertNotNull(item.cfi), page.hitTest(item.contentRect.center, cfi)?.cfi)
+                }
+            }
+            assertTrue(rows.last().first().contentRect.top >= rows.first().first().contentRect.bottom + 6f)
+        }
+    }
+
+    @Test
+    fun 连续图片按可用宽度换行且块间单图仍独立() {
+        val image = "<img src='known.png' style='width:40%;height:24px'/>"
+        render("<div>$image$image$image<p>注</p>$image</div>") { _, pages, _ ->
+            val images = pages.single().images
+            assertEquals(4, images.size)
+            assertEquals(images[0].rect.top, images[1].rect.top)
+            assertTrue(images[2].rect.top >= images[0].rect.bottom)
+            assertEquals(220f, images[3].rect.width)
+        }
+    }
+
+    @Test
     fun `figure独立图片不产生字体行盒而caption直接接实际图片高度`() {
         render("<p>前</p><figure><img width='64' height='64' src='missing.png'/>" +
             "<figcaption>图注</figcaption></figure><p>后</p>") { chapter, pages, source ->
