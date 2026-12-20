@@ -371,7 +371,7 @@ fun DrawScope.drawNightPage(paint: EpubPagePaint, marks: List<Rect>) {
 
 以下接口从当前开发版开始提供，旧 `0.1.0` 包仅支持直接翻页与默认高亮。先完成排版，再按顺序调用 `turnPageWithPreview`。目标页准备好后，宿主在挂起回调中按自己的帧时钟绘制。返回 `true` 提交一次，返回 `false` 保留原页。书首或书尾没有目标时不进入回调，直接返回 `false`。
 
-从章首调用 `turnPageWithPreview(false)` 时，引擎等待上一章排完才把真实末页交给回调。等待期间可继续绘制原页。若用户提前松手并决定回弹，可取消这次调用所在的协程。进入回调后再决定回弹时，直接返回 `false`。见[跨章回翻示例](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L319)。
+从章首调用 `turnPageWithPreview(false)` 时，引擎等待上一章排完才把真实末页交给回调。等待期间可继续绘制原页。若用户提前松手并决定回弹，可取消这次调用所在的协程。进入回调后再决定回弹时，直接返回 `false`。见[跨章回翻示例](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)。
 
 ```kotlin
 import androidx.compose.ui.geometry.Offset

@@ -108,16 +108,16 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 | 范围 | 证据与缺口 | 通过条件 |
 | --- | --- | --- |
-| 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L12)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
+| 所有渠道，版本 | [根构建脚本](../build.gradle.kts#L13)、[独立消费工程](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L19)各自写入 `0.1.0`，而[版本记录](../CHANGELOG.md#L3)已有破坏性变更。 | 分配新版本并统一两个库、示例、消费工程、安装说明和变更记录。保留旧包及其校验文件，避免同一坐标对应不同字节。 |
 | 所有渠道，接口 | 历史签名仍外露，新版与首版的 ABI 不兼容。 | 明示受维护入口和旧入口迁移期，审查六份签名差异。验证新增重载不改变旧调用，并单独列出需要重编译的接口。 |
 | 所有渠道，实际消费 | [独立工程](../integration/consumer/build.gradle.kts#L11)只有桌面目标。开发版已覆盖 [`layoutPaper`](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L427)。移动端运行记录来自仓外模拟器工程。 | 用最终版本的同一候选包重跑下方验证，区分编译、链接和实际运行，保留各平台结果。 |
 | 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
-| 仅限 Maven Central | [发布任务](../build.gradle.kts#L28)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
+| 仅限 Maven Central | [发布任务](../build.gradle.kts#L30)仅配置文件仓库。旧包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。旧包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
 
 ## 候选包验收
 
 1. 记录候选提交、版本和构建环境。先解决版本冲突，再执行 `./gradlew --offline checkPublicApi` 和 `./gradlew --offline packageEpubSdk`。对比上次正式版与本次签名，不以自动重写基线代替审查。验证 SHA-256 后解到新目录。
-2. 将环境变量 `EPUB_SDK_DIR` 指向含 `repository/` 的解压根目录，运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
+2. 先按[解压包验收](快速接入.md#验证解压包)运行随包的独立宿主测试。需要在源码侧复核同一候选包时，将环境变量 `EPUB_SDK_DIR` 指向含 `repository/` 的解压根目录，在源码根目录运行下列命令。检查解析出的模块版本，排除本地快照干扰。两种模式都要跑，因为组件依赖可能掩盖引擎缺少的依赖。
 
    ```sh
    python3 tools/check_android_sdk.py "$EPUB_SDK_DIR"
@@ -925,3 +925,12 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L758)按设备密度对照背景单独绘制和整页绘制的中心行。Android API 34 和 iOS 27 模拟器以 1、1.5、2、3、1 倍密度分别绘制四个盒子和三行文字。两端各五次，整页与分层绘制的完整位图逐像素相同。标准写法与两种多看别名在各自平台的蓝色继承层和红色固定层命中数一致。未在真机验证。
 
 隔离包 SHA-256 为 `832804e35d02f428337eaea8c645a2bd40102609bf78e6962ea7da4f70f35ad4`。桌面全量首次与移动端构建并行时，脚注字体用例在[等待首屏](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderFootnoteFontPaintTest.kt#L191)时超过 5 秒。保持原超时限制，单独重跑全量通过 2,497 项，缺样书跳过 4 项，前述用例耗时 1.417 秒。尚不能确定首次超时原因。iOS 原生通过 3 项。纯引擎和带组件宿主分别通过 101 和 109 项。上轮预编译的 108 项测试直接加载本轮包通过，六份 Kotlin 签名与两个推荐包的 JVM 公开描述符不变。两套示例各通过四目标编译。Android AAR 共检查 1,368 个类，未发现已知不兼容集合调用。首版归档校验通过，未发布新版本。
+
+### 独立接入工程和包内文档
+
+`58ad7fc` 的隔离包里，[API 使用指南](API使用指南.md)有四个本地链接指向未随包分发的文件。开发版 ZIP 现包含[多看兼容说明](多看扩展兼容性.md)和[独立消费工程](../integration/consumer)。文档中只有源码仓库才提供的多看测试及内部实现，在 ZIP 中按文件名与行号标出。指向独立宿主的链接可直接打开。[跨章回翻](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)改为指向实际等待上章末页的用例。
+
+- [打包校验](../build.gradle.kts#L56)逐个检查 Markdown 内联链接的本地文件或目录。人为加入指向缺失文件的链接后任务失败，错误包含文档和目标路径，未留下旧摘要。恢复后重打两次有效包的 SHA-256 均为 `744faac1287605cec9b7bb50411bb6d270df5999a649bd2698a709981700ac87`。另在解压后核对全部 43 个本地链接，包括标题和 Kotlin 行号。构建任务不检查锚点语义或外部链接。
+- 在 macOS arm64 的中文带空格目录解压，清除专用字体环境变量，从包内三个工程各自的 `./gradlew` 离线运行。两套示例各通过桌面、Android Release 和两个 iOS arm64 目标编译。纯引擎通过 101 项，含组件通过 109 项。依赖报告显示纯引擎只取 `epub-engine-desktop`，组件模式还取 `epub-compose-desktop`。仅复制验收工程、缺少包内文件仓库时，Gradle 在该目录查找引擎失败，未使用本地快照。
+- 另用仓外 KMP 宿主移除两个 Compose 插件，仅启用 Kotlin Multiplatform 和 Android Library 插件，保留同一引擎坐标。桌面测试运行时单独提供 `org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.9.22.2`，沿用原依赖图中的版本。首次编译 iOS 时 Gradle 报元空间不足，改用 `-Dorg.gradle.jvmargs="-Xmx1g -XX:MaxMetaspaceSize=768m"` 后四目标编译通过，桌面 101 项通过。该结果只覆盖非组合函数的用法，引擎仍传递依赖 Compose UI。其他操作系统和处理器需要匹配的运行时。
+- 文件仓库与上一轮隔离包逐文件相同。两份 Android AAR 的 1,368 个类通过集合调用检查。首版归档未改动。当前候选包仍使用旧坐标，不能作为新版公开发布。
