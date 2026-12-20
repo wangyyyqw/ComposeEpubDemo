@@ -12,6 +12,7 @@ import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.engine.EpubLinkResult
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -109,6 +110,34 @@ class ApplicationFontSessionTest {
                 reader.layout(530, 340)
                 assertEquals(1, document.get())
                 assertEquals(2, sheet.get())
+            } finally { job.cancelAndJoin(); fonts.close() }
+        } }
+    }
+
+    @Test
+    fun 日夜切换和连续打开直接脚注复用正文已读取的导入规则() {
+        val body = """<p id="p"><a reader_footer_note="灯塔">MiXeD</a></p>"""
+        val css = """@media(prefers-color-scheme:dark){a:hover::after{content:'夜 ' attr(reader_footer_note)}}
+            @media(prefers-color-scheme:light){a{text-transform:uppercase}}"""
+        val entries = progressBookEntries(listOf(body), "@import 'media.css';") +
+            ("OPS/media.css" to css.encodeToByteArray())
+        withEpubBook(entries) { book -> runBlocking {
+            val reads = countLocalUrlReads(book, "OPS/media.css")
+            val fixture = ApplicationSessionFonts()
+            val job = Job(coroutineContext[Job])
+            val fonts = fixture.platform.bookFonts(lazyOf(fixture.resolver))
+            val reader = ReaderSession(book, { null }, fonts, lazyOf(fixture.resolver), CoroutineScope(coroutineContext + job))
+            try {
+                for (dark in listOf(false, true, false)) {
+                    val page = reader.reading.layoutForColorScheme(IntSize(340, 530), dark)
+                    val point = page.boundsForRange(0, 1).first().center
+                    repeat(2) {
+                        assertEquals(EpubLinkResult.Footnote, page.openLinkAt(point))
+                        assertEquals(if (dark) "夜 灯塔" else "MIXED", reader.reading.footnote.value?.text)
+                        reader.reading.dismissFootnote()
+                    }
+                }
+                assertEquals(2, reads.get())
             } finally { job.cancelAndJoin(); fonts.close() }
         } }
     }

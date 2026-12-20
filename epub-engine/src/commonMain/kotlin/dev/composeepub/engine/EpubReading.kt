@@ -2,6 +2,7 @@ package dev.composeepub.engine
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -72,11 +73,20 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
     /** 纸面边界以正文左上角为原点，单位为 CSS 像素。绘制时使用同一正文偏移。 */
     suspend fun layoutPaper(
         width: Int, height: Int, paper: Rect, style: EpubTextStyle? = null, devicePixelRatio: Float = 1f,
+    ): EpubPageView = layoutForColorScheme(IntSize(width, height), false, style, devicePixelRatio, paper)
+
+    /**
+     * 用 [dark] 匹配书内 prefers-color-scheme，切换时按原文位置重排。绘制配色仍由宿主选择。
+     * [viewport] 和可选的 [paper] 都以正文左上角为原点，使用 CSS 像素。
+     */
+    suspend fun layoutForColorScheme(
+        viewport: IntSize, dark: Boolean, style: EpubTextStyle? = null, devicePixelRatio: Float = 1f, paper: Rect? = null,
     ): EpubPageView {
-        require(paper.isFinite && paper.left <= 0f && paper.top <= 0f && paper.right >= width && paper.bottom >= height) {
-            "纸面必须包含正文区域"
+        if (paper != null) {
+            require(paper.isFinite && paper.left <= 0f && paper.top <= 0f &&
+                paper.right >= viewport.width && paper.bottom >= viewport.height) { "纸面必须包含正文区域" }
         }
-        return session.pageView(session.layoutPaper(width, height, style?.style, devicePixelRatio, paper))
+        return session.pageView(session.layoutPaper(viewport, style?.style, devicePixelRatio, paper, dark))
     }
 
     /** 按目录中的真实锚点跳转。纯分组没有目标，返回空值且不移动阅读位置。 */

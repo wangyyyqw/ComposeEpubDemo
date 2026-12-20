@@ -57,14 +57,21 @@ internal fun prepareChapterStylesWithCancellation(
     checkCancellation: () -> Unit,
 ): StyledChapter = prepareStyledChapter(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, null, checkCancellation)
 
+/** 一次点击的生成内容和回退内容复用相同的媒体条件与作者规则。 */
+internal class FootnoteStyleContext(
+    val readerStyle: CssReaderStyle?, val viewport: CssViewport, val author: CssAuthorStyles,
+)
+
 /** 弹窗只让真实引用链参加 after 的 hover 匹配；正文及其父级仍按普通样式计算。 */
 internal fun prepareFootnotePopupWithCancellation(
-    chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
+    chapter: EpubChapter, referencePath: List<Int>, styles: FootnoteStyleContext?,
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
 ): StyledChapter? {
     val context = elementContextAt(chapter.root, referencePath, true, checkCancellation) ?: return null
+    val readerStyle = styles?.readerStyle
     val styled = prepareStyledChapter(chapter, if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
-        if (readerStyle == null) DEFAULT_LINE_HEIGHT else null, readerStyle, loadResource, context, checkCancellation)
+        if (readerStyle == null) DEFAULT_LINE_HEIGHT else null, readerStyle, loadResource, context, checkCancellation,
+        styles?.viewport, styles?.author)
     var root = styled.root
     for (depth in referencePath.indices) {
         checkCancellation()
@@ -104,17 +111,19 @@ private fun elementContextAt(
 
 /** 生成失败后，按冻结最近 id 精简树收集引用可见内容；不把属性中的原注文套引用样式。 */
 internal fun prepareDirectFootnoteFallbackWithCancellation(
-    chapter: EpubChapter, referencePath: List<Int>, readerStyle: CssReaderStyle?,
+    chapter: EpubChapter, referencePath: List<Int>, styles: FootnoteStyleContext?,
     loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
 ): StyledChapter? {
     val context = footnoteTreeContext(chapter, referencePath, checkCancellation) ?: return null
-    val author = CssStyleSheets(chapter.resourcePaths, loadResource = loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+    val readerStyle = styles?.readerStyle
+    val author = styles?.author ?: CssStyleSheets(chapter.resourcePaths, loadResource = loadResource)
+        .readAuthor(chapter.styleSheets, checkCancellation)
     val baseSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
     val lineHeight = readerStyle?.lineHeightMultiplier ?: DEFAULT_LINE_HEIGHT.takeIf { readerStyle == null }
     val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
         fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) })
     val rules = UA_RULES + author.rules
-    val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation)
+    val styler = ChapterStyler(rules, baseSize, readerStyle, chapter, null, checkCancellation, styles?.viewport)
     val html = chapter.root.takeIf { it.tag == "html" }
     val styled = styler.styleFootnote(context, defaults, html)
     return StyledChapter(FootnoteStyleIdentities(rules, checkCancellation).restore(styled, context),

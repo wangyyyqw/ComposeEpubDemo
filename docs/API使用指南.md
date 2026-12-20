@@ -82,6 +82,32 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。扫描会逐章回调累计结果，界面可用 `scanned`、`total` 显示进度。只需最终列表时调用 `book.search.scan(query)`。请在用户选择后再定位，隐藏内容、其他会话的命中或失效结果返回空值。分页高亮矩形通过 `book.search.highlightRects` 读取，宿主可用 `clearHighlight()` 清除。切换查询时取消上一次扫描。
 
+### 按书内日夜样式排版
+
+仅适用于开发快照。宿主决定何时切换书内 `@media (prefers-color-scheme: dark)` 与 `light`。如果只调整纸色、文字颜色或墨水屏模式，用原有的 `page.data.preparePaint(palette)` 即可复用排版。
+
+```kotlin
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
+import dev.composeepub.engine.EpubPagePaint
+import dev.composeepub.engine.EpubPalette
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubTextStyle
+
+suspend fun preparePage(book: EpubReadingSession, dark: Boolean, palette: EpubPalette): EpubPagePaint {
+    val page = book.layoutForColorScheme(
+        viewport = IntSize(360, 480),
+        dark = dark,
+        style = EpubTextStyle(fontSize = 18f),
+        devicePixelRatio = 2f,
+        paper = Rect(-12f, -16f, 372f, 496f),
+    )
+    return page.data.preparePaint(palette)
+}
+```
+
+正文视口和可选纸面用 CSS 像素，纸面必须包含正文。将返回的绘制对象保留在阅读作用域内，按需在宿主画布上绘制。书内规则可能改变分页、命中区域和脚注。跟随系统主题时，由宿主在偏好变化后再次调用，按原文位置重排，并重新获取页、滚动切片和高亮矩形。`layout`、`layoutWithStyle`、`layoutPaper` 始终选择浅色。
+
 ### 读取行框和页面数据
 
 分页取 `page.data`，连续滚动取 `slice.data`。两者都返回 `EpubPageData`，几何相对本页或切片左上角，单位为 CSS 像素。以下示例按命中位置找到对应的行框，表格续页也能使用。

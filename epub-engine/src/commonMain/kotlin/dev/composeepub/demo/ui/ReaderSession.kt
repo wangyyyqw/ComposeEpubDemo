@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.AuthorRules
 import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.FootnoteStyleContext
 import dev.composeepub.demo.css.prepareStyledChapter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
@@ -452,8 +453,8 @@ class ReaderSession internal constructor(
             context.ensureActive()
             if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
             else {
-                val prepared = prepareFootnoteDisplay(book.resolveLinkWithCancellation(ready.chapter, nearest, checkRequest),
-                    pagination?.readerStyle, checkRequest)
+                val link = book.resolveLinkWithCancellation(ready.chapter, nearest, checkRequest)
+                val prepared = prepareFootnoteDisplay(link, checkRequest)
                 if (prepared.resolved.footnote == null) null else consume(prepared, checkRequest)
             }
         }
@@ -493,17 +494,25 @@ class ReaderSession internal constructor(
 
     /** 链接注释沿用当前视口的章节样式；未变时直接复用分页缓存，避免每次弹窗重算整章。 */
     private fun prepareFootnoteDisplay(
-        resolved: EpubResolvedLink, readerStyle: CssReaderStyle?, checkCancellation: () -> Unit,
+        resolved: EpubResolvedLink, checkCancellation: () -> Unit,
     ): FootnoteDisplayPreparation {
         val note = resolved.footnote ?: return FootnoteDisplayPreparation(resolved, null)
         val loadResource: (String) -> ByteArray? = { path ->
             checkCancellation()
             book.readResource(path).also { checkCancellation() }
         }
-        note.directReferenceChapter?.let { chapter ->
+        val chapter = note.directReferenceChapter ?: note.sourceChapter ?: return FootnoteDisplayPreparation(resolved, null)
+        val styles = pagination?.let { request ->
+            val viewport = CssViewport(request.viewport, request.dark)
+            val author = authorRules.read(chapter.styleSheets, viewport) {
+                CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
+            }
+            FootnoteStyleContext(request.readerStyle, viewport, author)
+        }
+        if (note.directReferenceChapter != null) {
             val generated = note.directNoteText?.takeIf(String::isNotEmpty)?.let { text ->
                 val popup = prepareFootnotePopupWithCancellation(chapter, resolved.reference.sourcePath,
-                    readerStyle, loadResource, checkCancellation)
+                    styles, loadResource, checkCancellation)
                 readerGeneratedFootnoteDisplay(popup?.root, text, checkCancellation)?.let { display ->
                     FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display.text,
                         displayContent = display.content)), popup)
@@ -511,35 +520,32 @@ class ReaderSession internal constructor(
             }
             if (generated != null) return generated
             val styled = prepareDirectFootnoteFallbackWithCancellation(chapter,
-                resolved.reference.sourcePath, readerStyle, loadResource, checkCancellation)
+                resolved.reference.sourcePath, styles, loadResource, checkCancellation)
             val fallback = styled?.let { readerStyledFootnoteDisplay(it.root, resolved.reference.label, checkCancellation) }
             return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = fallback?.text,
                 displayContent = fallback?.content)), styled)
         }
-        val chapter = note.sourceChapter ?: return FootnoteDisplayPreparation(resolved, null)
-        val styled = prepareFootnoteStyledChapter(chapter, readerStyle, loadResource, checkCancellation)
+        val styled = prepareFootnoteStyledChapter(chapter, styles, loadResource, checkCancellation)
         val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation)
         return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display?.text,
             displayContent = display?.content)), styled)
     }
 
     private fun prepareFootnoteStyledChapter(
-        chapter: EpubChapter, readerStyle: CssReaderStyle?,
+        chapter: EpubChapter, styles: FootnoteStyleContext?,
         loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
     ): StyledChapter {
+        val readerStyle = styles?.readerStyle
         val baseFontSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
         val baseLineHeight = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null
-        val request = pagination ?: return prepareChapterStylesWithCancellation(
-            chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, checkCancellation,
+        if (styles == null) return prepareChapterStylesWithCancellation(
+            chapter, baseFontSize, baseLineHeight, null, loadResource, checkCancellation,
         )
-        val viewport = CssViewport(request.viewport, request.dark)
-        val author = authorRules.read(chapter.styleSheets, viewport) {
-            CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
-        }
-        return contentCache.prepared(chapter, author, request.viewport.width, request.viewport.height, request.dark,
+        val viewport = styles.viewport
+        return contentCache.prepared(chapter, styles.author, viewport.size.width, viewport.size.height, viewport.dark,
             baseFontSize, baseLineHeight, readerStyle)?.styled
             ?: prepareStyledChapter(chapter, baseFontSize, baseLineHeight, readerStyle, loadResource, null,
-                checkCancellation, viewport, author)
+                checkCancellation, viewport, styles.author)
     }
 
     fun footnoteImageLease(): ReaderImageOwnership.Lease? =
@@ -971,15 +977,15 @@ class ReaderSession internal constructor(
     /** 按正文区域的 CSS 像素尺寸排版并等待当前页。重排时保留原文锚点。 */
     suspend fun layout(
         width: Int, height: Int, style: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
-    ): ReaderPage = layoutPaper(width, height, style, devicePixelRatio, null)
+    ): ReaderPage = layoutPaper(IntSize(width, height), style, devicePixelRatio, null, dark = false)
 
     internal suspend fun layoutPaper(
-        width: Int, height: Int, style: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?,
+        viewport: IntSize, style: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?, dark: Boolean,
     ): ReaderPage {
         check(isActive) { "阅读会话已关闭" }
-        require(width > 0 && height > 0) { "正文区域必须为正尺寸" }
+        require(viewport.width > 0 && viewport.height > 0) { "正文区域必须为正尺寸" }
         if (navigationState is ReaderNavigationState.Failed) cancelNavigation()
-        setEpubContentSize(IntSize(width, height), textMeasurer, style, devicePixelRatio, paper)
+        setEpubContentSize(viewport, textMeasurer, style, devicePixelRatio, paper, dark)
         return awaitPage()
     }
 
