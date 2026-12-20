@@ -38,9 +38,13 @@ internal class CssReaderScope(
     private var resolvedStyle = css
     // 冻结表格入口直接使用作者链样式，表题与格内后代沿用同一字体排版。
     private val authoredTable: Boolean = parent?.authoredTable == true || css.display in TABLE_DISPLAYS
+    private val titleTable: Boolean = parent?.titleTable == true ||
+        (css.display == CssDisplay.Table && parent?.css?.position == CssPosition.Relative &&
+            reader.fontSize != null && element.isNarrowTitleTable())
     private val heading = tag in HEADINGS
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
     private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
+    private val hasAuthorHeight: Boolean = lineHeightDeclaration != null || parent?.hasAuthorHeight == true
     private val componentLineHeight: Boolean = parent?.componentLineHeight == true ||
         (tag != "html" && tag != "body" && lineHeightDeclaration != null)
     private val tightAncestor: Boolean = parent?.let { it.tightAncestor || it.hasTightLineHeight() } == true
@@ -69,7 +73,7 @@ internal class CssReaderScope(
         fontMeasure.unit == CssUnit.Px -> false
         else -> !proseBase || tag == "p" && parent?.hasLocalRelativeSize == true
     }
-    private val readingFontSize: Float = if (authoredTable) css.fontSize else reader.fontSize?.let { target ->
+    private val readingFontSize: Float = if (authoredTable && !titleTable) css.fontSize else reader.fontSize?.let { target ->
         when {
             // 绝对块字号不产生相对比例豁免；结构和组件则保留作者的绝对字号。
             flow != null && fontMeasure?.unit == CssUnit.Px ->
@@ -92,6 +96,7 @@ internal class CssReaderScope(
     }
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
+        if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
@@ -107,6 +112,16 @@ internal class CssReaderScope(
         val applyHeight = if (heading) !componentLineHeight else !structured
         return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
+    }
+
+    private fun titleTableStyle(): CssReaderTextStyle {
+        val measure = cascade.winner(CssProperty.Width)?.value as? CssMeasure
+        val width = if (measure?.unit == CssUnit.Em) measure.length(readingFontSize, rootFontSize) else css.width
+        val text = resolved(css.copy(fontSize = readingFontSize, width = width))
+        // 窄列每字占一行。作者未指定行高时，沿用 em 列宽形成方格，避免正文行距拉开卷名。
+        return if (css.display == CssDisplay.TableCell && !hasAuthorHeight && measure?.unit == CssUnit.Em) {
+            text.copy(localLineHeight = CssLocalLineHeight(CssLineHeight(measure.value, proportional = true)))
+        } else text
     }
 
     private fun CssStyle.withParagraphSpacing(flow: InlineFlow, structured: Boolean): CssStyle {
@@ -218,6 +233,21 @@ internal class CssReaderScope(
         it.resolve(css.fontSize) <= css.fontSize * 1.05f
     } == true
 
+}
+
+/** 仅识别定位容器里单行、逐字居中且顶端对齐的文字列，普通数据表仍使用作者盒模型。 */
+private fun StyledElement.isNarrowTitleTable(): Boolean {
+    val child = children.filterIsInstance<StyledElement>().singleOrNull() ?: return false
+    val row = if (child.tag == "tbody") child.children.filterIsInstance<StyledElement>().singleOrNull() else child
+    if (row?.tag != "tr") return false
+    val cells = row.children.filterIsInstance<StyledElement>()
+    return cells.isNotEmpty() && cells.all { cell ->
+        val style = cell.style
+        val width = style.width
+        cell.tag == "td" && style.textAlign == CssTextAlign.Center && style.verticalAlign == CssVerticalAlign.Top &&
+            width?.unit == CssLengthUnit.Px && width.value >= style.fontSize && width.value < 2f * style.fontSize &&
+            cell.children.singleOrNull() is StyledText
+    }
 }
 
 private fun resolveReadingIndent(

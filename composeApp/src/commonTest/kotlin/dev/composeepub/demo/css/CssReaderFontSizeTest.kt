@@ -10,6 +10,31 @@ import kotlin.test.assertEquals
 
 class CssReaderFontSizeTest {
     @Test
+    fun 相对定位的单行窄列卷名按阅读字号重算字宽且不套用正文行距() {
+        val title = node("div", node("table", node("tbody", node("tr",
+            node("td", EpubText("卷名")), node("td", EpubText("第一卷")),
+        ))))
+        val css = """
+            div { position:relative; top:30%; left:60% }
+            table { font-size:1.2em }
+            td { width:1.2em; text-align:center; vertical-align:top }
+            td:last-child { font-size:.7em }
+        """
+        fun row(extra: String) = reading(chapter(css + extra, title)).element(0).element(0).element(0).element(0)
+        val cells = row("")
+        val main = cells.element(0).style
+        val number = cells.element(1).style
+        assertEquals(21.6f, main.fontSize, .01f)
+        assertEquals(15.12f, number.fontSize, .01f)
+        assertEquals(25.92f, main.width!!.value, .01f)
+        assertEquals(18.144f, number.width!!.value, .01f)
+        assertEquals(main.width!!.value, main.lineHeight!!, .01f)
+        assertEquals(number.width!!.value, number.lineHeight!!, .01f)
+        assertEquals(27f, row("body{line-height:1.25}").element(0).style.lineHeight!!, .01f)
+        assertEquals(19.2f, row("div{position:static}").element(0).style.fontSize, .01f)
+    }
+
+    @Test
     fun relativeHeadingSizeRoundsOnlyAfterScaling() {
         val chapter = chapter(
             "h1 { font-size:1.35em } h2 { font:bold 1.35em serif }",
