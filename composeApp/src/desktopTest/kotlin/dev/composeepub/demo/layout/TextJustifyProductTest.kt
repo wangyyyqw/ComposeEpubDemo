@@ -240,6 +240,44 @@ class TextJustifyProductTest {
         assertNotSame(auto, justification.measureLine(input.text, input, CssTextJustify.InterWord))
     }
 
+    @Test
+    fun 多段重复的对齐行复用排版结果并保留独立来源() {
+        val repeated = "明月照在江面上风吹过树林"
+        val body = (1..24).joinToString("") { "<p>$repeated</p><p>第${it}段在岸边看日出</p>" }
+        val lines = render(body, "p{text-align-last:justify}", width = 279).lines.filter { display(it) == repeated }
+        assertEquals(24, lines.size)
+        val first = lines.first()
+        assertTrue(addedGaps(first).isNotEmpty())
+        for (line in lines.drop(1)) {
+            assertSame(first.textLayout, line.textLayout)
+            assertTrue(first.firstCfi != line.firstCfi)
+            assertTrue(first.firstOffset < line.firstOffset)
+        }
+    }
+
+    @Test
+    fun 同章同字不同版心余量不能复用拉伸后的字距() {
+        val body = "<p>明月照在江面上</p><p style='width:172px'>明月照在江面上</p>"
+        val result = render(body, "p{text-align-last:justify}", width = 201)
+        assertEquals(2, result.lines.size)
+        val (wide, narrow) = result.lines
+        assertEquals(201f, wide.rect.width, .01f)
+        assertEquals(172f, narrow.rect.width, .01f)
+        assertNotSame(wide.textLayout, narrow.textLayout)
+        assertGeometry(result)
+    }
+
+    @Test
+    fun 同字同宽含注音时单独保留不可拉伸的间隙() {
+        val body = "<p>山海江河月明</p><p>山海<ruby>江河<rt>川</rt></ruby>月明</p>"
+        val result = render(body, "p{text-align-last:justify}", width = 144)
+        val (plain, ruby) = result.lines
+        assertEquals(display(plain), display(ruby))
+        assertEquals(listOf(0, 1, 2, 3, 4), addedGaps(plain))
+        assertEquals(listOf(0, 4), addedGaps(ruby))
+        assertGeometry(result)
+    }
+
     private data class Rendered(val chapter: EpubChapter, val pages: List<ReaderPage>) {
         val lines get() = pages.flatMap { it.lines }
     }

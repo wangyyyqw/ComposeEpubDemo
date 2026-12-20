@@ -24,7 +24,10 @@ internal class CjkJustification(
     private val measurer: TextMeasurer,
     private val checkCancellation: () -> Unit = {},
 ) {
-    private data class MeasureKey(val text: AnnotatedString, val input: TextLayoutInput, val mode: CssTextJustify)
+    private data class MeasureKey(
+        val text: AnnotatedString, val input: TextLayoutInput, val mode: CssTextJustify,
+        val gaps: List<Int> = emptyList(), val extra: Float = 0f,
+    )
     private val layouts = linkedMapOf<MeasureKey, TextLayoutResult>()
 
     fun apply(lines: List<MeasuredLine>, css: CssStyle, width: Float, paragraph: InlineParagraph): List<MeasuredLine> {
@@ -84,7 +87,7 @@ internal class CjkJustification(
         val singleInput = input.copyForJustification(text, emptyList())
         val natural = measureLine(text, singleInput)
         val naturalWidth = natural.justifyBounds(checkCancellation).width
-        val layout = stretch(text, singleInput, naturalWidth, slack, gaps, CssTextJustify.Auto)
+        val layout = stretch(singleInput, naturalWidth, slack, gaps, CssTextJustify.Auto)
         val bounds = layout.justifyBounds(checkCancellation)
         val origin = Offset(measured.offsetX - bounds.left, line.baseline - layout.firstBaseline)
         return measured.copy(line = line.withLayout(layout, origin, bounds, checkCancellation).copy(
@@ -121,7 +124,7 @@ internal class CjkJustification(
             val end = text.text.indexOfLast { !it.isWhitespace() }
             if (end >= 0 && text[end] in "，。、；：？！…") slack + natural.getBoundingBox(end).width else slack
         } else slack
-        val layout = if (extra > 0f && gaps.isNotEmpty()) stretch(text, singleInput, naturalWidth, extra, gaps, css.textJustify)
+        val layout = if (extra > 0f && gaps.isNotEmpty()) stretch(singleInput, naturalWidth, extra, gaps, css.textJustify)
             else natural
         val bounds = layout.justifyBounds(checkCancellation)
         // 冻结居中/靠右的起点由自然宽计算；justify-all 不会抹掉这个偏移。
@@ -168,26 +171,39 @@ internal class CjkJustification(
     }
 
     private fun stretch(
-        text: AnnotatedString, input: TextLayoutInput, naturalWidth: Float, extra: Float, gaps: List<Int>, mode: CssTextJustify,
-    ): TextLayoutResult {
+        input: TextLayoutInput, naturalWidth: Float, extra: Float, gaps: List<Int>, mode: CssTextJustify,
+    ): TextLayoutResult = cached(MeasureKey(input.text, input, mode, gaps, extra)) {
+        val text = input.text
         val styles = text.gapStyles(gaps, input.style.toSpanStyle())
-        // 零增量与采样使用完全相同的跨度和连字状态，避免跨越平台的正字距塑形分支。
-        val zero = measureLine(text.withGapSpacing(0f, styles), input, mode)
+        // 两次采样都保留逐间隙的跨度和连字状态，只缓存最终用于排版的结果。
+        val zero = measure(text.withGapSpacing(0f, styles), input)
         val zeroWidth = zero.justifyBounds(checkCancellation).width
-        // 至少采样一单位字距，避免平台把极小字距视作零；斜率来自完整单行 TLR。
         val spacing = maxOf(extra / gaps.size, 1f)
-        val sample = measureLine(text.withGapSpacing(spacing, styles), input, mode)
+        val sample = measure(text.withGapSpacing(spacing, styles), input)
         val growth = sample.justifyBounds(checkCancellation).width - zeroWidth
-        if (growth <= 0f) return zero
-        val target = naturalWidth + extra
-        val corrected = spacing * (target - zeroWidth) / growth
-        return measureLine(text.withGapSpacing(corrected, styles), input, mode)
+        if (growth <= 0f) return@cached zero
+        val corrected = spacing * (naturalWidth + extra - zeroWidth) / growth
+        when (corrected) {
+            0f -> zero
+            spacing -> sample
+            else -> measure(text.withGapSpacing(corrected, styles), input)
+        }
     }
 
-    internal fun measureLine(text: AnnotatedString, input: TextLayoutInput, mode: CssTextJustify = CssTextJustify.Auto): TextLayoutResult {
+    internal fun measureLine(
+        text: AnnotatedString, input: TextLayoutInput, mode: CssTextJustify = CssTextJustify.Auto,
+    ): TextLayoutResult = cached(MeasureKey(text, input, mode)) { measure(text, input) }
+
+    /** 自然行与拉伸行共用章内上限。命中时移到末尾，避免高频重复行按首次插入顺序被淘汰。 */
+    private inline fun cached(key: MeasureKey, compute: () -> TextLayoutResult): TextLayoutResult {
         checkCancellation()
-        val key = MeasureKey(text, input, mode)
-        layouts[key]?.let { return it }
+        val layout = layouts.remove(key) ?: compute()
+        if (layouts.size >= 32) layouts.remove(layouts.keys.first())
+        layouts[key] = layout
+        return layout
+    }
+
+    private fun measure(text: AnnotatedString, input: TextLayoutInput): TextLayoutResult {
         val layout = withTextStyleCache { measurer.measure(
             text = text, style = input.style.copy(textAlign = TextAlign.Left, textIndent = TextIndent.None),
             placeholders = input.placeholders, overflow = TextOverflow.Visible, softWrap = false,
@@ -195,8 +211,6 @@ internal class CjkJustification(
             fontFamilyResolver = input.fontFamilyResolver, skipCache = true,
         ) }
         checkCancellation()
-        if (layouts.size >= 32) layouts.remove(layouts.keys.first())
-        layouts[key] = layout
         return layout
     }
 
