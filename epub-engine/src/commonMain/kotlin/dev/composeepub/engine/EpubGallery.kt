@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.layout.ReaderGallery
 import dev.composeepub.demo.layout.ReaderGalleryFrame
 import dev.composeepub.demo.layout.withImages
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.mapFrameRect
 import dev.composeepub.demo.position.visualBounds
 
@@ -49,7 +50,15 @@ class EpubGalleryFrame internal constructor(frame: ReaderGalleryFrame) {
     val sourceText: String by lazy { frame.pages.joinToString("") { it.sourceText } }
 }
 
-internal fun EpubPage.selectGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPage {
+/** 原始分页或滚动片段的图集，按原文顺序排列。 */
+fun EpubPage.galleryItems(): List<EpubGallery> = galleries.map(::EpubGallery)
+
+/** 对当前会话正在展示的选帧页执行精确命中，坐标相对正文区域。 */
+fun EpubSession.hitTestGalleryPage(page: EpubPage, point: Offset): EpubPageHit? =
+    sourceIndex(page.spineIndex)?.let { page.hitTest(point, it) }
+
+/** 返回选中指定帧的页面，不改变原始页面和阅读进度。 */
+fun EpubPage.selectGalleryFrame(galleryIndex: Int, frameIndex: Int): EpubPage {
     val gallery = galleries.getOrNull(galleryIndex) ?: throw IllegalArgumentException("画廊下标越界")
     require(frameIndex in gallery.frames.indices) { "画廊帧下标越界" }
     if (gallery.selectedFrameIndex == frameIndex) return this

@@ -58,6 +58,7 @@ import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.engine.hitTestGalleryPage
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ReaderPageHit
 
@@ -127,6 +128,7 @@ internal class ReaderFootnoteController(
         tapZones: ReaderTapZones? = null,
         enabled: Boolean,
         openMenu: () -> Unit,
+        displayed: ReaderPage? = null,
     ) {
         job?.cancel()
         val request = ++sequence
@@ -136,7 +138,8 @@ internal class ReaderFootnoteController(
         val version = reader.navigationVersion
         val point = Offset((position.x - contentOrigin.x) / density, (position.y - contentOrigin.y) / density)
         val hit = if (enabled && turn.offset == 0f && page != null) {
-            reader.hitTestNoteTap(page, chapter, point, reader::hitTestCurrentPage)
+            if (displayed == null || displayed === page) reader.hitTestNoteTap(page, chapter, point, reader::hitTestCurrentPage)
+            else reader.hitTestNoteTap(displayed, chapter, point) { reader.hitTestGalleryPage(displayed, it) }
         } else null
         if (hit == null || page == null) {
             defaultTap(position, size, fullScreenNext, tapZones, openMenu)

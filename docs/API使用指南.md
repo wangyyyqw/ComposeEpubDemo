@@ -323,6 +323,10 @@ fun DrawScope.drawBox(
 
 ### 切换多看图集与读取媒体
 
+开发快照的 Compose 阅读器在多帧画廊下方提供循环切换按钮，点中间序号也可前进。当前选图只在阅读窗口中保留，切图不修改书籍进度。
+
+使用原始页面绘制时，开发快照可通过 `EpubPage.galleryItems()` 取得图集，用 `page.selectGalleryFrame(galleryIndex, frameIndex)` 返回选帧后的页面。重新准备该页配色，用 `session.hitTestGalleryPage(selectedPage, point)` 命中正在显示的帧。传入本会话当前分页或滚动片段及其局部坐标，重排后重新取页。这三个扩展位于 `dev.composeepub.engine`，归档候选包仍使用下面的视图接口。
+
 多看图集和媒体的类名按 CSS 空白分隔，包括空格、制表符、换行、回车和换页符。不换行空格和全角空格属于类名的一部分。
 
 分页视图和滚动切片默认显示第一帧。以下示例供宿主在滑动结束时选帧，并在点击时按需读取资源。

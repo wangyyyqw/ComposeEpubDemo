@@ -3114,6 +3114,12 @@ public final class dev/composeepub/engine/EpubGalleryFrame {
 	public final fun getSourceText ()Ljava/lang/String;
 }
 
+public final class dev/composeepub/engine/EpubGalleryKt {
+	public static final fun galleryItems (Ldev/composeepub/demo/layout/ReaderPage;)Ljava/util/List;
+	public static final fun hitTestGalleryPage-0AR0LA0 (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/layout/ReaderPage;J)Ldev/composeepub/demo/position/ReaderPageHit;
+	public static final fun selectGalleryFrame (Ldev/composeepub/demo/layout/ReaderPage;II)Ldev/composeepub/demo/layout/ReaderPage;
+}
+
 public final class dev/composeepub/engine/EpubGalleryPage {
 	public static final field $stable I
 	public final fun boundsInPage (Landroidx/compose/ui/geometry/Rect;)Landroidx/compose/ui/geometry/Rect;

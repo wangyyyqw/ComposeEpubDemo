@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.engine.galleryItems
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ReaderPagePaint
 import dev.composeepub.demo.layout.ReaderPaintPalette
@@ -142,10 +143,11 @@ internal fun ReaderPaper(
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
+    val galleries = remember(reader.currentPage) { ReaderGallerySelection() }
     val tapHandler = rememberUpdatedState<(Offset) -> Unit> { position ->
         footnotes.tap(position - safeOrigin, safeSize, geometry.contentOrigin, density.density, preferences.fullScreenTapNext,
             preferences.tapZones,
-            interaction.enabled, menuCallback.value)
+            interaction.enabled, menuCallback.value, reader.currentPage?.let(galleries::displayed))
     }
     LaunchedEffect(reader.currentPage, reader.currentChapterIndex, reader.navigationVersion, interaction.enabled) {
         footnotes.dismiss()
@@ -159,7 +161,10 @@ internal fun ReaderPaper(
             tapHandler) { menuCallback.value() }
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     Box(paperModifier.fillMaxSize().background(palette.background)) {
-        ReaderPageCanvas(reader, turn, geometry.contentOrigin + safeOrigin, palette, Rect(safeOrigin, safeSize.toSize()))
+        val origin = geometry.contentOrigin + safeOrigin
+        ReaderPageCanvas(reader, turn, origin, palette, Rect(safeOrigin, safeSize.toSize()), galleries)
+        val stationary by remember(turn) { derivedStateOf { turn.offset == 0f } }
+        if (interaction.enabled && stationary) reader.currentPage?.let { galleries.Controls(it, origin) }
         Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { safeSize = it }) {
             PaperOverlays(reader, turn, preferences, palette)
         }
@@ -391,8 +396,9 @@ internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache,
 @Composable
 private fun ReaderPageCanvas(
     reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
+    galleries: ReaderGallerySelection,
 ) {
-    val current = reader.currentPage ?: return
+    val current = reader.currentPage?.let(galleries::displayed) ?: return
     val nextTarget = reader.adjacent(1)
     val previousTarget = reader.adjacent(-1)
     val next = nextTarget?.let(reader::pageAt)
@@ -576,6 +582,10 @@ internal fun DrawScope.drawPaperHighlights(page: ReaderPage, shift: Float, inset
 
 /** 读屏沿用显示文字，带正文的行内盒用原文替换排版占位符。 */
 internal fun ReaderPage.paperDescription(): AnnotatedString = AnnotatedString(buildString {
+    for (gallery in galleryItems()) {
+        val caption = gallery.frames[gallery.selectedFrameIndex].sourceText.trim()
+        if (caption.isNotEmpty()) appendLine(caption)
+    }
     for ((index, line) in lines.withIndex()) {
         if (index > 0) append('\n')
         val display = line.textLayout.layoutInput.text.text

@@ -5,6 +5,7 @@ import dev.composeepub.demo.css.CssBleed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -85,7 +86,7 @@ class ReaderPage internal constructor(
 
     internal val hasBleed = extendsTo { it.any }
     internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
-        rubies.any { it.marginEdges.any }
+        rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow }
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     /** 封面和没有正文的横向出血单图为图片让出页脚。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null } ||
@@ -160,6 +161,7 @@ internal data class ReaderGallery(
     val paintOrder: Int = 0,
 ) {
     val visibleFrame: ReaderGalleryFrame? get() = frames.getOrNull(selectedFrameIndex)
+    val hasOuterShadow = visibleFrame?.pages?.any { page -> page.backgrounds.any { it.hasGalleryShadow } } == true
     val contentHeight: Float get() = (rect.height - indicatorExtent).coerceAtLeast(0f)
     val contentClip: Rect get() = rect.copy(bottom = rect.top + contentHeight)
     val frameLeft: Float get() = rect.left + rect.width * (1f - scale) / 2f
@@ -753,6 +755,7 @@ private fun DrawScope.drawReaderGroupContent(
             is ReaderPaintStep.Border -> step.item.bleed.withMargins(step.item.marginEdges)
             is ReaderPaintStep.Ruby -> step.ruby.marginEdges
             is ReaderPaintStep.Group -> allEdges
+            is ReaderPaintStep.Gallery -> if (step.gallery.hasOuterShadow) allEdges else noBleed
             is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.bleed
             else -> null
         }
@@ -797,28 +800,41 @@ private fun DrawScope.drawReaderStep(
         }
         is ReaderPaintStep.Ruby -> withTextStyleCache { drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin) }
         is ReaderPaintStep.Image -> drawReaderImage(step.image, paint, page.blockImageClips[step.order])
-        is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint)
+        is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint, page.contentBounds)
         is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step, paint)
     }
 }
 
-private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPagePaint?) {
+private val ReaderBackground.hasGalleryShadow: Boolean
+    get() = paintGroupId == null && decorationClip == null &&
+        backgroundBox?.decoration?.shadows?.any { !it.inset } == true
+
+private fun DrawScope.drawReaderGallery(gallery: ReaderGallery, paint: ReaderPagePaint?, viewport: Rect) {
     val frame = gallery.visibleFrame ?: return
     if (gallery.scale <= 0f || gallery.contentHeight <= 0f) return
-    val left = gallery.frameLeft
-    clipRect(
-        left = gallery.rect.left,
-        top = gallery.rect.top,
-        right = gallery.rect.right,
-        bottom = gallery.rect.top + gallery.contentHeight,
-    ) {
-        for ((index, page) in frame.pages.withIndex()) {
-            val top = frame.pageTops.getOrElse(index) { 0f }
-            withTransform({
-                translate(left, gallery.rect.top)
-                scale(gallery.scale, gallery.scale, pivot = Offset.Zero)
-                translate(-gallery.rect.left, top)
-            }) {
+    val clip = if (gallery.paintGroupId == null) gallery.contentClip.intersect(viewport) else gallery.contentClip
+    if (clip.isEmpty) return
+    for ((index, page) in frame.pages.withIndex()) {
+        val top = frame.pageTops[index]
+        val origin = Offset(gallery.frameLeft, gallery.rect.top)
+        val offset = Offset(-gallery.rect.left, top)
+        val visible = Rect((clip.topLeft - origin) / gallery.scale - offset,
+            (clip.bottomRight - origin) / gallery.scale - offset).intersect(page.contentBounds)
+        if (visible.isEmpty) continue
+        withTransform({
+            translate(origin.x, origin.y)
+            scale(gallery.scale, gallery.scale, pivot = Offset.Zero)
+            translate(offset.x, offset.y)
+        }) {
+            // 只补绘完整可见框在裁剪区外的阴影。正文和图片仍受画廊与页面双重裁剪。
+            if (gallery.hasOuterShadow) clipRect(visible.left, visible.top, visible.right, visible.bottom, ClipOp.Difference) {
+                for (background in page.backgrounds) {
+                    if (!background.hasGalleryShadow) continue
+                    val rect = background.paintRect(density, paint != null)
+                    if (rect.intersect(visible) == rect) drawBoxShadows(background.backgroundBox ?: continue, rect, inset = false)
+                }
+            }
+            clipRect(visible.left, visible.top, visible.right, visible.bottom) {
                 drawReaderPage(page, paint, paintAuthorBackground = false)
             }
         }

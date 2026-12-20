@@ -33,7 +33,7 @@
 | 在原图层替换图片 | [`EpubPagePaint.withImageRenderer`](API使用指南.md#在原图层替换图片) | 按正文图片内容框或整页纸面裁剪，缺图也可接管。可与装饰回调组合。图集仅处理当前帧，CSS 背景图和列表标记图不进入此回调。 |
 | 单独绘制文字 | [文字带](API使用指南.md#在宿主画布上单独绘制文字)与 [EpubPagePaint.drawTextSlice](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L137) | 下标来自同一快照的 `textSlices`。使用正文局部 CSS 像素，保留画布底图。包含横排字形、阴影和装饰线。自行定位字形可用 `EpubTextSlice.paintShiftYAt(density)`。宿主负责密度、边距、祖先变换及其他独立图层。 |
 | 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L217)的 `EpubBackground.paintRectAt`、`draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
-| 图集 | `data.galleries`、`withGalleryFrame`、[galleryPages](API使用指南.md#取得图集当前帧的排版)，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图，宿主管理手势与帧下标。 |
+| 图集 | `data.galleries`、`withGalleryFrame`、[galleryPages](API使用指南.md#取得图集当前帧的排版)，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图。开发快照的 Compose 阅读器提供[画廊切换按钮](API使用指南.md#切换多看图集与读取媒体)，自绘宿主自行管理帧下标。 |
 | 媒体 | `mediaAt`、`readResource`，[媒体类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
 | 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:120–182、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。[排版框和点击坐标](API使用指南.md#区分排版框和可见坐标)在书内变换后可能不同。 |
 | 导航和翻页 | `goToContents`、`goToChapter`、`goToCfi`、`turnPage`、`turnPageWithPreview`，EpubReading.kt:92–117 | 顺序调用。目录纯分组返回空值，书首或书尾返回 `false`。严格跳转失败时保留已提交位置，导航被替换时处理取消，成功后重取 `currentPage`。 |
@@ -1113,3 +1113,9 @@ Android API 34、iOS 27 模拟器在上一节日夜色块的基础上，为宽�
 判断末行能否放入当前页时，先为正文和说明框的内边距、边框留位，再按剩余空间估算根元素的补白。预估与实际排版使用相同的上限。布局指纹由 v54 升至 v55。
 
 [说明框回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageEndMarginTest.kt#L61)验证末行留在第一页且下边框在内容后闭合。魅族 20 上《格林童话》的制作说明全文位于同一页，下一页为图书在版编目数据。
+
+## 画廊切换与阴影
+
+开发快照在引擎的 Android、桌面和 iOS 签名中新增 `galleryItems`、`selectGalleryFrame` 和 `hitTestGalleryPage`，供使用原始页的阅读界面切换图集。Compose 库公开签名不变，归档包未更新。切图不修改分页缓存或书籍进度。
+
+[画廊回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)覆盖可见帧标题、循环切换和外阴影像素。完整可见且没有独立合成组或装饰裁剪的画框可向纸面边距绘制外阴影。魅族 20 分页模式实测《格林童话》三张插图，前后切换时进度保持在 0.42%。

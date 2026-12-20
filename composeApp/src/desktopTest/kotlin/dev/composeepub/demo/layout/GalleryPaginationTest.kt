@@ -16,6 +16,9 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.ReaderGallerySelection
+import dev.composeepub.demo.ui.paperDescription
+import dev.composeepub.demo.ui.drawPaperPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,6 +36,64 @@ import javax.imageio.ImageIO
 class GalleryPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val baseCss = "html,body { margin:0; padding:0 } body { font-size:16px; line-height:20px } p { margin:0; padding:0 } img { display:block }"
+
+    @Test
+    fun 切换画廊时读屏跟随当前插图并能循环且不改原页() = withGalleryBook(
+        """<div class="duokan-image-gallery">
+            <div class="duokan-image-gallery-cell"><p>灰姑娘</p></div>
+            <div class="duokan-image-gallery-cell"><p>白雪公主</p></div>
+            <div class="duokan-image-gallery-cell"><p>睡美人</p></div>
+        </div>""",
+    ) { chapter ->
+        val page = paginateChapter(chapter, styleChapter(chapter), 120, 120, measurer).single()
+        val selection = ReaderGallerySelection()
+        assertSame(page, selection.displayed(page))
+        for ((direction, title) in listOf(1 to "白雪公主", 1 to "睡美人", 1 to "灰姑娘", -1 to "睡美人")) {
+            selection.move(page, 0, direction)
+            assertEquals(title, selection.displayed(page).paperDescription().text.trim())
+            assertEquals(0, page.galleries.single().selectedFrameIndex)
+        }
+    }
+
+    @Test
+    fun 画框贴到正文右边时外阴影可绘入纸面边距() = withGalleryBook(
+        """<div class="duokan-image-gallery">
+            <div class="duokan-image-gallery-cell" style="border:1px solid;box-shadow:5px 5px red"><p>甲</p></div>
+        </div>""",
+    ) { chapter ->
+        val page = paginateChapter(chapter, styleChapter(chapter), 100, 100, measurer).single()
+        val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        Surface.makeRasterN32Premul(120, 100).use { surface ->
+            CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(120f, 100f)) {
+                drawPaperPage(page, 0f, Offset(10f, 0f), paint)
+            }
+            surface.makeImageSnapshot().use { image ->
+                val pixels = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use {
+                    ImageIO.read(ByteArrayInputStream(it.bytes))
+                }
+                assertEquals(Color.Red.toArgb(), pixels.getRGB(112, 12))
+                assertEquals(Color.White.toArgb(), pixels.getRGB(116, 12))
+            }
+        }
+    }
+
+    @Test
+    fun 画廊可见帧的外阴影延伸到右侧和底部且不混入其他帧() = withGalleryBook(
+        """<div class="duokan-image-gallery" style="margin:10px">
+            <div class="duokan-image-gallery-cell" style="border:1px solid;box-shadow:5px 5px red"><p>甲</p></div>
+            <div class="duokan-image-gallery-cell" style="border:1px solid;box-shadow:5px 5px blue"><p>乙</p></div>
+        </div>""",
+    ) { chapter ->
+        val page = paginateChapter(chapter, styleChapter(chapter), 120, 120, measurer).single()
+        val gallery = page.galleries.single()
+        for ((index, color) in listOf(Color.Red, Color.Blue).withIndex()) {
+            val selected = page.withImages(page.images, listOf(gallery.copy(selectedFrameIndex = index)))
+            val pixels = paint(selected)
+            val clip = gallery.contentClip
+            assertEquals(color.toArgb(), pixels.getRGB(clip.right.toInt() + 2, clip.center.y.toInt()))
+            assertEquals(color.toArgb(), pixels.getRGB(clip.center.x.toInt(), clip.bottom.toInt() + 2))
+        }
+    }
 
     @Test
     fun `逐帧普通构流保留源序和独立CFI并在分页源文本只累计一次`() = withGalleryBook(

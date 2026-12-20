@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.engine.hitTestGalleryPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import kotlinx.coroutines.delay
@@ -91,6 +92,7 @@ internal fun ReaderScrollPaper(
         )
     }
     val pages by remember(reader) { derivedStateOf { reader.scrollPages } }
+    val galleries = remember(pages, interaction.enabled) { ReaderGallerySelection() }
     val latestPages = rememberUpdatedState(pages)
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
@@ -185,8 +187,10 @@ internal fun ReaderScrollPaper(
         val page = item?.let { pages.getOrNull(it.index) }
         val hit = if (item != null && page != null) {
             val local = Offset(point.x / density.density, (point.y - item.offset) / density.density)
-            reader.hitTestNoteTap(page.segment.content, page.chapterIndex, local) {
-                reader.hitTestScrollPage(page.chapterIndex, page.pageIndex, it)
+            val content = galleries.displayed(page.segment.content)
+            reader.hitTestNoteTap(content, page.chapterIndex, local) {
+                if (content === page.segment.content) reader.hitTestScrollPage(page.chapterIndex, page.pageIndex, it)
+                else reader.hitTestGalleryPage(content, it)
             }
         } else null
         val xFraction = if (paperSize.width > 0) position.x / paperSize.width else .5f
@@ -217,6 +221,7 @@ internal fun ReaderScrollPaper(
         ScrollPaperList(
             reader = reader,
             pages = pages,
+            galleries = galleries.takeIf { interaction.enabled },
             list = list,
             palette = palette,
             originX = geometry.contentOrigin.x,
@@ -256,6 +261,7 @@ internal fun continuousContentBottomDp(
 private fun ScrollPaperList(
     reader: ReaderSession,
     pages: List<ReaderScrollPage>,
+    galleries: ReaderGallerySelection?,
     list: LazyListState,
     palette: ReaderPaintPalette,
     originX: Float,
@@ -276,7 +282,11 @@ private fun ScrollPaperList(
     val layers = rememberPaperLayers(reader, paints)
     LazyColumn(modifier, state = list) {
         items(pages, key = ::scrollPageKey) { page ->
-            ScrollPaperSegment(reader, page, layers, paints, originX)
+            Box {
+                val source = page.segment.content
+                ScrollPaperSegment(reader, page, layers, paints, originX, galleries?.displayed(source) ?: source)
+                galleries?.Controls(source, Offset(originX, 0f))
+            }
         }
     }
 }
@@ -288,8 +298,8 @@ private fun ScrollPaperSegment(
     layers: PaperLayers,
     paints: PaperPaintCache,
     originX: Float,
+    content: ReaderPage,
 ) {
-    val content = page.segment.content
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, paints) { paints.paint(content) }
