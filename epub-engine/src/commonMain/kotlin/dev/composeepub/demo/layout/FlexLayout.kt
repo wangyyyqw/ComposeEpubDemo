@@ -422,10 +422,12 @@ internal class FlexLayout(
         checkCancellation()
         if (style.display == CssDisplay.Flex) return true
         if (style.display == CssDisplay.Block && source != StyledElementSource.Document && !isImage()) return true
-        // 块级图片没有文字子节点，须在卡片终宽下按块排版，保留百分比宽度和自动外边距。
-        return children.any {
-            it is StyledElement && it.style.display != CssDisplay.None &&
-                (it.style.display == CssDisplay.Block && it.isImage() || it.needsNestedLayout())
+        // 子块的背景和边框需要完整盒子，按文字行测量会把背景拆成逐行色块。
+        return children.any { child ->
+            if (child !is StyledElement || child.style.display == CssDisplay.None) return@any false
+            val css = child.style
+            val decorated = css.backgroundColor != null || css.border.horizontal > 0f || css.border.vertical > 0f
+            css.display == CssDisplay.Block && (child.isImage() || decorated) || child.needsNestedLayout()
         }
     }
 

@@ -19,6 +19,24 @@ class FlexColumnParityTest {
     private val image = ImageBitmap(64, 32)
 
     @Test
+    fun 弹性项内的半透明卡片保留整块背景与标题分隔线() {
+        val css = "body{display:flex;justify-content:center;align-items:center;min-height:100px}" +
+            "*{box-sizing:border-box}.container{width:80%;padding:10px}" +
+            ".card{width:100%;background:rgba(128,128,128,.3);border-radius:8px;padding:5px}" +
+            "h2{border-bottom:2px solid gray}"
+        val body = "<div class='container'><div class='card'><h2>标题</h2><p>书名</p></div></div>"
+        val page = render(body, css).single()
+        assertEquals("标题书名", page.sourceText)
+        val card = page.backgrounds.single().rect
+        assertEquals(172f, card.width, .1f)
+        assertEquals(120f, card.center.x, .1f)
+        assertEquals(50f, card.center.y, .1f)
+        assertEquals(162f, page.borders.single().rect.width, .1f)
+        assertEquals(2, page.lines.size)
+        assertTrue(page.lines.all { card.contains(it.rect.center) })
+    }
+
+    @Test
     fun 生成计数器与匿名正文是独立弹性项且只给正文分配锚点() {
         val css = "body{counter-reset:n}.row{display:flex;justify-content:space-between;counter-increment:n}" +
             ".row::before{content:counter(n) ':'}.row::after{content:attr(data-tail)}"
