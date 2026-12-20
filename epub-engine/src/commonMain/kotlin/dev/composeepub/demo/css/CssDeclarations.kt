@@ -139,8 +139,9 @@ private fun expandDeclaration(
     val declarations = expandPlainDeclaration(name, value, important, basePath, resourcePaths)
     if ("calc(" !in value.lowercase() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
     return declarations.map { declaration ->
-        if (declaration.property in CONTEXTUAL_LENGTHS) declaration.copy(value = CssContextualValue(name, value, basePath, resourcePaths))
-        else declaration
+        if (declaration.property in CONTEXTUAL_LENGTHS || declaration.value is CssGradient) {
+            declaration.copy(value = CssContextualValue(name, value, basePath, resourcePaths))
+        } else declaration
     }
 }
 
@@ -823,7 +824,7 @@ private val GRADIENT_PATTERN = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-/** 渐变位置在声明解析期用 CSS 初始字号换算 em/rem，元素字号差异留作已知缺口。 */
+/** 首次解析用初始字号校验语法，含相对单位的赢家在元素字号确定后重新解析。 */
 private const val GRADIENT_ROOT_FONT = 16f
 
 private fun parseBackgroundImage(value: String, basePath: String?, resourcePaths: EpubResourcePaths?): CssBackgroundImage? {
@@ -1025,9 +1026,7 @@ private fun parseGradient(value: String): CssGradient? {
     val prelude = if (first == null) parts.first() else ""
     val stops = gradientStops(parts, first) ?: return null
     if (kind == "linear") return linearGradient(prelude, stops, repeating)
-    if ("gradient(" in prelude.lowercase()) return null
-    val (shape, centerX, centerY) = parseRadialPrelude(prelude) ?: return null
-    return CssRadialGradient(shape, centerX, centerY, stops, repeating)
+    return radialGradient(prelude, stops, repeating)
 }
 
 private fun gradientStops(parts: List<String>, first: List<CssGradientStop>?): List<CssGradientStop>? {
@@ -1101,15 +1100,67 @@ private fun cornerAngle(words: List<String>): Float? = when {
     else -> null
 }
 
-private fun parseRadialPrelude(prelude: String): Triple<CssRadialShape, CssLength, CssLength>? {
+private val RADIAL_CENTER = CssBackgroundPosition(CssLength(50f, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent))
+
+private fun radialGradient(prelude: String, stops: List<CssGradientStop>, repeating: Boolean): CssRadialGradient? {
     val words = prelude.lowercase().cssWords()
     val at = words.indexOf("at")
-    val shape = if ("circle" in words) CssRadialShape.Circle else CssRadialShape.Ellipse
-    if (at < 0) {
-        val center = CssLength(50f, CssLengthUnit.Percent)
-        return Triple(shape, center, center)
-    }
-    // 渐变中心和 object-position 使用相同的 <position> 语法，不接受背景专用的三值偏移。
-    val position = parsePositionWords(words.subList(at + 1, words.size)) ?: return null
-    return Triple(shape, position.x, position.y)
+    val center = if (at < 0) RADIAL_CENTER else parsePositionWords(words.subList(at + 1, words.size)) ?: return null
+    if (at == 0 || words.isEmpty()) return CssRadialGradient(CssRadialShape.Ellipse, center.x, center.y, stops, repeating)
+    val end = if (at < 0) words.size else at
+    // 形状可放在尺寸前或后，不能插入两条半径之间。
+    val first = radialShape(words.first())
+    val last = if (first == null) radialShape(words[end - 1]) else null
+    val shape = first ?: last
+    val dimensions = words.subList(if (first == null) 0 else 1, if (last == null) end else end - 1)
+    val size = radialSize(dimensions) ?: return null
+    val resolved = size.resolveShape(shape, dimensions.size) ?: return null
+    return CssRadialGradient(resolved, center, stops, repeating, size)
 }
+
+private fun CssRadialSize.resolveShape(shape: CssRadialShape?, count: Int): CssRadialShape? {
+    if (this is CssRadialSize.Extent) return shape ?: CssRadialShape.Ellipse
+    val inferred = if (count == 1) CssRadialShape.Circle else CssRadialShape.Ellipse
+    return inferred.takeIf { shape == null || shape == inferred }
+}
+
+private fun radialSize(words: List<String>): CssRadialSize? {
+    return when (words.size) {
+        0 -> CssRadialSize.Extent.FarthestCorner
+        1 -> when (val word = words.first()) {
+            "closest-side" -> CssRadialSize.Extent.ClosestSide
+            "farthest-side" -> CssRadialSize.Extent.FarthestSide
+            "closest-corner" -> CssRadialSize.Extent.ClosestCorner
+            "farthest-corner" -> CssRadialSize.Extent.FarthestCorner
+            else -> radialLength(word)?.takeIf { it.unit == CssLengthUnit.Px }?.let { CssRadialRadii(it, it) }
+        }
+        2 -> {
+            val x = radialLength(words[0]) ?: return null
+            val y = radialLength(words[1]) ?: return null
+            CssRadialRadii(x, y)
+        }
+        else -> null
+    }
+}
+
+private fun radialShape(word: String): CssRadialShape? = when (word) {
+    "circle" -> CssRadialShape.Circle
+    "ellipse" -> CssRadialShape.Ellipse
+    else -> null
+}
+
+private fun radialLength(word: String): CssLength? {
+    val measure = cssMeasure(word) ?: return null
+    if (measure.value < 0f) return null
+    if (measure.calculation?.hasPercent == true) {
+        // Chrome 接受纯百分比计算，拒绝在同一半径中相加的百分比与长度。
+        if (measure.calculation.mixesRadialUnits()) return null
+        return CssLength(measure.value, CssLengthUnit.Percent)
+    }
+    val length = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
+    return if (length.value < 0f) CssLength(0f) else length
+}
+
+private fun CssCalcExpression.mixesRadialUnits(): Boolean = this is CssCalcExpression.Operation &&
+    ((operator == '+' || operator == '-') && left.hasPercent != right.hasPercent ||
+        left.mixesRadialUnits() || right.mixesRadialUnits())

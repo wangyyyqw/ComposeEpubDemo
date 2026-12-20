@@ -75,7 +75,8 @@ internal fun resolveCssLengthTokens(
     source: String, font: Float, rootFont: Float, checkCancellation: () -> Unit, deferPercentage: Boolean,
 ): String = buildString {
     val cursor = CssCursor(source, checkCancellation)
-    val preserveCalc = deferPercentage && '%' in source
+    // 半径的负计算值要在使用时钳到零，不能提前变成语法无效的负长度字面量。
+    val preserveCalc = deferPercentage && ('%' in source || source.contains("radial-gradient(", ignoreCase = true))
     while (cursor.next != null) {
         checkCancellation()
         val start = cursor.position

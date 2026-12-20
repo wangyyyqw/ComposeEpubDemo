@@ -90,6 +90,43 @@ class GradientCssTest {
     }
 
     @Test
+    fun 径向尺寸参与样式比较并随复制保留且省略形状时按半径个数推断() {
+        fun radial(size: String) = assertNotNull(styled(
+            ".box{font-size:24px;background:radial-gradient($size,red,blue)}",
+        ).find("div").style.backgroundGradient as? CssRadialGradient)
+        val circle = radial("2em")
+        assertEquals(CssRadialShape.Circle, circle.shape)
+        assertEquals(circle, radial("circle 48px"))
+        assertEquals(circle, radial("calc(1em * 2)"))
+        assertEquals(radial("circle 0"), radial("circle calc(10px - 20px)"))
+        assertEquals(radial("30% 25px"), radial("calc(10% * 3) 25px"))
+        assertEquals(circle, radial("48px circle").copy())
+        assertTrue(circle != radial("circle 47px"))
+        val ellipse = radial("25% 36px")
+        assertEquals(CssRadialShape.Ellipse, ellipse.shape)
+        assertEquals(ellipse, radial("ellipse 25% 36px").copy(stops = ellipse.stops))
+        assertEquals(radial("circle"), ellipse.copy(shape = CssRadialShape.Circle))
+        assertEquals(radial("ellipse"), radial("farthest-corner"))
+        val extents = listOf("closest-side", "closest-corner", "farthest-side", "farthest-corner")
+        assertEquals(4, extents.map { radial(it).copy(repeating = true) }.toSet().size)
+    }
+
+    @Test
+    fun 非法径向尺寸不覆盖已有背景() {
+        val invalid = listOf(
+            "circle 10%", "25%", "ellipse 20px", "circle 10px 12px", "-4px", "10% -20%",
+            "ellipse circle", "circle circle", "unknown", "closest-side farthest-corner", "20px ellipse 5px",
+            "closest-side 20px", "circle calc(10% + 2px)", "10px 20px 30px", "calc(10% + 2px) 40px",
+        )
+        for (size in invalid) {
+            val css = ".box{background:lime;background:radial-gradient($size,red,blue)}"
+            val style = styled(css).find("div").style
+            assertNull(style.backgroundGradient, size)
+            assertEquals(0xff00ff00u, style.backgroundColor, size)
+        }
+    }
+
+    @Test
     fun `基础圆锥渐变只接受纯色并按序保留`() {
         val style = styled(".box { background-image: conic-gradient(red, #00ff00, rgb(0, 0, 255)) }")
             .find("div").style

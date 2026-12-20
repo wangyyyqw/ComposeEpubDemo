@@ -81,6 +81,12 @@ Compose Desktop 1.9.3 的 [文字实现源码](https://repo.maven.apache.org/mav
 
 六份 Kotlin 公开签名未变。使用 `4e02a6f` 隔离包预编译的桌面程序在新旧引擎中均可构造、复制、解构和比较渐变对象。反射仍有差异，`KClass.isData` 变为 `false`，主构造器转为内部四参数形式。依赖数据类反射、主构造器或自动序列化的宿主需单独迁移。建议保存作者 CSS，使用引擎提供的背景或整页绘制接口。
 
+### 历史径向渐变类型的兼容边界
+
+[CssRadialGradient](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1469) 保留五参数公开主构造器、默认值、解构、`copy` 和原字符串格式。用 `60b61e4` 包编译的桌面程序在新旧包上均能调用这些接口。Kotlin 反射的 `isData` 从 `true` 变为 `false`。依赖数据类反射或自动序列化的宿主需单独核对。
+
+新尺寸参与相等性和哈希计算。复制时修改颜色、中心或重复方式仍保留尺寸。切换圆与椭圆时保留尺寸关键字，显式半径回到默认的最远角。五个解构值与字符串均不含尺寸，无法据此还原带尺寸的渐变。需要重绘时优先复用页面提供的画刷，跨会话保存作者 CSS。
+
 ### 从旧包升级
 
 实查本地 `compose-epub-0.1.0.zip`，SHA-256 为 `662c8d48edc6fcb9bbe87d99dc3cff7bdc471681262d9b6b9a4e68db0dd340e3`，与同名校验文件一致。包内有 10 份 POM、10 份模块元数据、2 份 AAR、4 份 KLIB，以及桌面、公共产物、源码、许可和两套示例。该结果仅对应这个归档。
@@ -340,7 +346,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 重复渐变、色标越界与平铺开销
 
-[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L334)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
+[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L336)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
 
 在 Chrome 159.0.8154.108 和解包后桌面引擎中绘制同一组 16 个 240 × 20 CSS 像素的背景，覆盖首色标正负偏移、重复边界、负值与超过 100% 的位置、缺省位置、零周期以及圆形径向渐变。逐像素比较 RGB 通道，任一通道差值超过 2 记一次。与 `e5917a0` 的开发包对比如下。
 
@@ -367,7 +373,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 对角方向与半透明字形背景
 
-[对角方向](https://www.w3.org/TR/css-images-3/#linear-gradient-syntax)要求渐变线垂直于相邻两角的连线。引擎保留关键字语义，在绘制时使用实际渐变区域的高度和宽度作为方向向量两个分量的绝对值。见[宽矩形与固定角度对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L187)和[标准与多看渐变字](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L579)。
+[对角方向](https://www.w3.org/TR/css-images-3/#linear-gradient-syntax)要求渐变线垂直于相邻两角的连线。引擎保留关键字语义，在绘制时使用实际渐变区域的高度和宽度作为方向向量两个分量的绝对值。见[宽矩形与固定角度对照](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L211)和[标准与多看渐变字](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L579)。
 
 Chrome 159.0.8154.108 和解包后的桌面引擎绘制同一组 16 条 240 × 20 CSS 像素的背景，包括四个对角方向、45 度和 135 度、突变色标、重复色带、透明与半透明色标。以任一 RGB 通道相差超过 2 计为超差。与 `4e02a6f` 的隔离包相比，1、2、3 倍密度分别从 28,831、115,175、259,223 个超差像素降至零。总计 1,075,200 个像素，最大通道差值为 1。固定角度和独立的半透明背景在旧版已有正确结果。
 
@@ -489,7 +495,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 横排下划线的偏移、线宽和叠放顺序
 
-[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L710)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
+[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L785)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
 
 参考 [CSS 文字装饰第 4 级](https://www.w3.org/TR/css-text-decor-4/#underline-offset)、[Skia 字形基线](https://github.com/google/skia/blob/main/modules/skparagraph/src/TextLine.cpp#L445-L452)、Chromium 的[线宽与位置取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L27-L51)、[双线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/text_decoration_info.cc#L440-L465)及[塑形宽度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/shaping/shape_result.h#L173)使用的[坐标精度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/geometry/layout_unit.h#L473)。
 
@@ -700,7 +706,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 径向渐变的中心按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 和 [CSS Values 4 的位置语法](https://www.w3.org/TR/css-values-4/#typedef-position) 分轴解析。修正 `at top right`、`at bottom center` 与 `at bottom 5px left 25%` 等位置。轴冲突、缺少位置及三值写法不覆盖已有声明，见[位置回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L76)。
 
-[背景和文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L355)共用径向色标和基础圆锥渐变的方向。局部矩阵只缩放或旋转画刷。[块级定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L526)补偿原生文字原点和设备基线偏移。普通横向线性色带无需为垂直偏移重测。多看两种前缀按 [标准单层文字裁剪的效果](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L669)适配，墨水屏保留纯色字形。未在多看客户端验证这些扩展值。
+[背景和文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L357)共用径向色标和基础圆锥渐变的方向。局部矩阵只缩放或旋转画刷。[块级定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L526)补偿原生文字原点和设备基线偏移。普通横向线性色带无需为垂直偏移重测。多看两种前缀按 [标准单层文字裁剪的效果](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L669)适配，墨水屏保留纯色字形。未在多看客户端验证这些扩展值。
 
 桌面独立宿主与 macOS Chrome 159.0.8154.108 使用相同的 240 × 40 CSS 像素区域，分别绘制 10 个背景及对应的 10 个文字样本，正文为 Menlo 28px、行高 40px、14 个 M。排版与画布均使用 1、2、3 倍密度。表中计数包含抗锯齿边缘，任一 RGB 通道相差超过 2 即计入。旧版取 `1e5e61b` 的隔离包。
 
@@ -711,8 +717,25 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 | 圆锥渐变字 | 134,400 | 38,036 → 9,602 | 24 |
 | 对角线性渐变字 | 134,400 | 2,081 → 0 | 1 |
 
-圆锥渐变字仍有边缘差异。以白底样本中两侧 RGB 最低通道都不超过 2 的像素近似表示实心字形，圆锥组 28,084 个此类像素的最大通道差为 1。范围仍限于最远角半径、等分纯色圆锥和横排单层文字。未覆盖显式半径、其他尺寸关键字、竖排、复杂双向文字及只换画布密度而未重排的定位精度。
+圆锥渐变字仍有边缘差异。以白底样本中两侧 RGB 最低通道都不超过 2 的像素近似表示实心字形，圆锥组 28,084 个此类像素的最大通道差为 1。这批样本的范围限于最远角半径、等分纯色圆锥和横排单层文字。未覆盖显式半径、其他尺寸关键字、竖排、复杂双向文字及只换画布密度而未重排的定位精度。
 
 [独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L526)检查文字分层绘制、整页绘制和同尺寸背景。Android API 34 和 iOS 27 模拟器用解压包在 1、1.5、2、3 倍和切回 1 倍时绘制圆形、重复椭圆与圆锥渐变。分层与整页像素一致。标准写法和多看别名在相邻行的最大通道差为 1。标准字形内部与同尺寸背景的蓝色通道最大差为 1。Android 的原生文字原点曾偏离段落顶端约 0.6 CSS 像素，修复前重复椭圆在 1 倍下有 529 个实心像素超差，修复后为 0。
 
 本次隔离包 SHA-256 为 `c00be5846c8c8f05fe48e30c39ca5b0a62456c83c686bd8bc3471fcba7b647cb`。主仓桌面通过 2,464 项，缺表格和脚注冻结样书跳过 4 项。iOS 原生测试通过 2 项。独立引擎和带组件宿主分别通过 92 和 100 项，上一版预编译的 99 项测试直接加载新包通过。两个示例通过四目标编译，两份 AAR 检查未发现不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符与分页指纹 v40 保持不变，原分发包摘要未变。
+
+### 径向渐变尺寸与零半径
+
+[尺寸解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1105)按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 处理四个尺寸关键字和显式半径。[绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L453)以中心到两侧的绝对距离计算半径，允许中心在区域外。椭圆百分比分别按宽、高计算，长度色标仍沿水平半径定位。[声明回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L93)检查推断形状、复制和无效声明回退。Chrome 159 拒绝同一半径内的 `calc(30% + 6px)`，接受两轴分别使用百分比和长度。测试与此行为对齐。
+
+[零半径样本](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L78)按 Chrome 159 的可见结果处理。任一半径为零时，普通渐变取末色，重复渐变将绝对长度折叠到原点，剩余相对周期为正时按色带宽度对各颜色通道加权。例如红色占前 25%、蓝色占后 75% 得到 `#4000bf`。透明色采用浏览器实测的分通道平均，与规范的[退化形状处理](https://www.w3.org/TR/css-images-3/#degenerate-radials)和[预乘平均色](https://www.w3.org/TR/css-images-3/#gradient-average-color)存在差异。
+
+沿用上节桌面浏览器、字号和绘制区域，在 1、2、3 倍密度逐像素对照 40 组背景与相同声明的 40 组横排字形。样本含外部中心、显式半径、重复与退化渐变及一组被浏览器拒绝的混合单位声明。比较白底 RGB，任一通道相差超过 2 计为超差。
+
+| 样本 | 比对像素 | 超差像素，`60b61e4` → 本次 | 本次最大通道差 |
+| --- | --- | --- | --- |
+| 背景 | 5,376,000 | 4,288,069 → 0 | 1 |
+| 横排单层文字 | 5,376,000 | 1,212,755 → 0 | 1 |
+
+[独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L526)以字号 28px、区域高度 40px 验证 `ellipse 2em 40%`，按 56px 和 16px 的半径检查着色。Android API 34 和 iOS 27 模拟器分别在 1、1.5、2、3 倍及切回 1 倍时验证最近边圆形、显式半径重复椭圆和最近角椭圆。宿主分层与整页绘制逐像素一致。标准字形内部与同尺寸背景的蓝色通道最大差为 1，标准与多看写法在相邻行的最大通道差也为 1。未在多看客户端实测，竖排和圆锥渐变的限制仍见上节。
+
+隔离包 SHA-256 为 `3d903b92047552d60525919257c2272c18bab17b0b6a314b12c5e7373d6a0e26`。主仓桌面通过 2,468 项，缺表格和脚注冻结样书跳过 4 项。iOS 原生测试通过 2 项。独立引擎和带组件宿主分别通过 92 和 100 项。上一版预编译的 100 项测试直接加载新包通过。两套示例通过四目标编译，两个 AAR 未检出不兼容调用。六份公开签名、两个推荐包的 JVM 公开描述符和分页指纹 v40 未变。反射变化见[历史径向渐变类型的兼容边界](#历史径向渐变类型的兼容边界)。旧分发包未改动。

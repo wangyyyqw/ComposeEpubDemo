@@ -35,7 +35,9 @@ import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssConicGradient
 import dev.composeepub.demo.css.CssLinearGradient
 import dev.composeepub.demo.css.CssRadialGradient
+import dev.composeepub.demo.css.CssRadialRadii
 import dev.composeepub.demo.css.CssRadialShape
+import dev.composeepub.demo.css.CssRadialSize
 import dev.composeepub.demo.css.CssStyle
 import kotlin.math.abs
 import kotlin.math.cos
@@ -427,22 +429,64 @@ private fun linearShader(gradient: CssLinearGradient, rect: Rect): Shader? {
 private fun CssRadialGradient.radialBrush(rect: Rect): ShaderBrush? {
     val cx = rect.left + centerX.resolve(rect.width)
     val cy = rect.top + centerY.resolve(rect.height)
-    val dx = max(cx - rect.left, rect.right - cx)
-    val dy = max(cy - rect.top, rect.bottom - cy)
-    val radius = if (shape == CssRadialShape.Circle) sqrt(dx * dx + dy * dy) else dx * sqrt(2f)
-    val resolved = resolveStops(radius) ?: return null
     val center = Offset(cx, cy)
+    val radii = radii(rect, center)
+    if (radii.isEmpty()) {
+        val color = degenerateColor()
+        return ShaderBrush(LinearGradientShader(Offset.Zero, Offset(1f, 0f), listOf(color, color)))
+    }
+    val resolved = resolveStops(radii.width) ?: return null
     val shader = RadialGradientShader(
         center, resolved.end, resolved.colors, resolved.positions,
         if (repeating) TileMode.Repeated else TileMode.Clamp,
     )
-    if (shape == CssRadialShape.Circle || dx == dy) return ShaderBrush(shader)
+    if (radii.width == radii.height) return ShaderBrush(shader)
     val matrix = Matrix().apply {
         translate(0f, cy)
-        scale(1f, dy / dx)
+        scale(1f, radii.height / radii.width)
         translate(0f, -cy)
     }
     return ShaderBrush(shader).apply { transform = matrix }
+}
+
+/** 百分比半径分别以渐变盒宽高为准，色标距离始终沿水平半径计算。 */
+private fun CssRadialGradient.radii(rect: Rect, center: Offset): Size {
+    val dimensions = size
+    if (dimensions is CssRadialRadii) {
+        return Size(dimensions.x.resolve(rect.width), dimensions.y.resolve(rect.height))
+    }
+    dimensions as CssRadialSize.Extent
+    fun edge(a: Float, b: Float) = if (dimensions.closest) min(abs(a), abs(b)) else max(abs(a), abs(b))
+    val dx = edge(center.x - rect.left, rect.right - center.x)
+    val dy = edge(center.y - rect.top, rect.bottom - center.y)
+    if (shape == CssRadialShape.Circle) {
+        val radius = if (dimensions.corner) sqrt(dx * dx + dy * dy) else edge(dx, dy)
+        return Size(radius, radius)
+    }
+    // 角点椭圆与对应的边缘椭圆相似，同时放大两轴使角点落在椭圆上。
+    return if (dimensions.corner) Size(dx * sqrt(2f), dy * sqrt(2f)) else Size(dx, dy)
+}
+
+/** 零半径按 Chrome 的实测结果绘制。重复渐变用归一化色带宽度分别加权各颜色通道。 */
+private fun CssRadialGradient.degenerateColor(): Color {
+    val last = Color(stops.last().color.toInt())
+    if (!repeating) return last
+    val positions = stopDistances(0f)
+    val period = positions.last() - positions.first()
+    if (period <= 0f) return last
+    var red = 0f
+    var green = 0f
+    var blue = 0f
+    var alpha = 0f
+    for (i in stops.indices) {
+        val weight = (positions[min(i + 1, stops.lastIndex)] - positions[max(i - 1, 0)]) / (2f * period)
+        val color = Color(stops[i].color.toInt())
+        red += color.red * weight
+        green += color.green * weight
+        blue += color.blue * weight
+        alpha += color.alpha * weight
+    }
+    return Color(red, green, blue, alpha)
 }
 
 private class GradientStops(
@@ -452,12 +496,16 @@ private class GradientStops(
 /** 先按渐变线上的实际距离修正倒序位置，再平分两侧已定位色标之间的空缺。 */
 private fun CssGradient.stopDistances(extent: Float): FloatArray {
     val distances = FloatArray(stops.size)
-    val first = stops.first()
-    distances[0] = first.positionPx ?: first.position?.times(extent) ?: 0f
+    // 半径退化时百分比保留相对间距，绝对长度在零半径上折叠到原点。
+    val scale = if (extent == 0f) 1f else extent
+    fun distance(index: Int): Float? {
+        val stop = stops[index]
+        return stop.positionPx?.let { if (extent == 0f) 0f else it } ?: stop.position?.times(scale)
+    }
+    distances[0] = distance(0) ?: 0f
     var previous = 0
     for (index in 1..stops.lastIndex) {
-        val stop = stops[index]
-        val distance = stop.positionPx ?: stop.position?.times(extent) ?: if (index == stops.lastIndex) extent else continue
+        val distance = distance(index) ?: if (index == stops.lastIndex) scale else continue
         val start = distances[previous]
         val end = max(start, distance)
         distances[index] = end

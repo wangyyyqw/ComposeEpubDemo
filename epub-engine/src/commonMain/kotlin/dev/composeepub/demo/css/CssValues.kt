@@ -1457,14 +1457,62 @@ class CssLinearGradient internal constructor(
 
 enum class CssRadialShape { Circle, Ellipse }
 
-/** 径向渐变中心默认 50%／50%；形状默认 ellipse。 */
-data class CssRadialGradient(
+internal sealed interface CssRadialSize {
+    enum class Extent(val closest: Boolean, val corner: Boolean) : CssRadialSize {
+        ClosestSide(true, false), FarthestSide(false, false), ClosestCorner(true, true), FarthestCorner(false, true),
+    }
+}
+
+internal data class CssRadialRadii(val x: CssLength, val y: CssLength) : CssRadialSize
+
+/** 保留原五参数构造、解构和复制入口。未指定尺寸时按最远角绘制。 */
+class CssRadialGradient(
     val shape: CssRadialShape = CssRadialShape.Ellipse,
     val centerX: CssLength = CssLength(50f, CssLengthUnit.Percent),
     val centerY: CssLength = CssLength(50f, CssLengthUnit.Percent),
     override val stops: List<CssGradientStop>,
     override val repeating: Boolean = false,
-) : CssGradient
+) : CssGradient {
+    internal var size: CssRadialSize = CssRadialSize.Extent.FarthestCorner
+        private set
+
+    internal constructor(
+        shape: CssRadialShape, center: CssBackgroundPosition, stops: List<CssGradientStop>,
+        repeating: Boolean, size: CssRadialSize,
+    ) : this(shape, center.x, center.y, stops, repeating) {
+        this.size = size
+    }
+
+    operator fun component1(): CssRadialShape = shape
+    operator fun component2(): CssLength = centerX
+    operator fun component3(): CssLength = centerY
+    operator fun component4(): List<CssGradientStop> = stops
+    operator fun component5(): Boolean = repeating
+
+    fun copy(
+        shape: CssRadialShape = this.shape,
+        centerX: CssLength = this.centerX,
+        centerY: CssLength = this.centerY,
+        stops: List<CssGradientStop> = this.stops,
+        repeating: Boolean = this.repeating,
+    ): CssRadialGradient = CssRadialGradient(shape, centerX, centerY, stops, repeating).also {
+        // 圆形和椭圆的显式半径个数不同，更换形状时只沿用通用的尺寸关键字。
+        if (shape == this.shape || size is CssRadialSize.Extent) it.size = size
+    }
+
+    override fun equals(other: Any?): Boolean = this === other || other is CssRadialGradient &&
+        shape == other.shape && size == other.size && centerX == other.centerX && centerY == other.centerY &&
+        repeating == other.repeating && stops == other.stops
+
+    override fun hashCode(): Int {
+        val position = (shape.hashCode() * 31 + centerX.hashCode()) * 31 + centerY.hashCode()
+        val hash = (position * 31 + stops.hashCode()) * 31 + repeating.hashCode()
+        return if (size == CssRadialSize.Extent.FarthestCorner) hash else hash * 31 + size.hashCode()
+    }
+
+    override fun toString(): String =
+        "CssRadialGradient(shape=$shape, centerX=$centerX, centerY=$centerY, stops=$stops, repeating=$repeating)"
+}
 
 /** 基础圆锥渐变；色标均分一周，起点为 12 点并顺时针绘制。 */
 data class CssConicGradient(

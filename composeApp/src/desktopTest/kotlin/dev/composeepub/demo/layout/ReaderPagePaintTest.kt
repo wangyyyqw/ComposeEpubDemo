@@ -672,6 +672,8 @@ class ReaderPagePaintTest {
         val gradients = listOf(
             "radial-gradient(circle at top right,red 50px,blue 55px)",
             "radial-gradient(ellipse,red 42%,blue 48%)",
+            "radial-gradient(ellipse 3em 36%,red 60%,blue 68%)",
+            "radial-gradient(closest-corner ellipse at 25% 60%,red 55%,blue 58%)",
             "repeating-radial-gradient(ellipse at 25% 60%,red 0px 15px,blue 15px 30px)",
             "conic-gradient(red,red,blue,blue)",
         )

@@ -75,6 +75,30 @@ class GradientPaintTest {
     }
 
     @Test
+    fun 径向尺寸分别以两轴边距和盒子尺寸计算() {
+        fun sample(size: String, x: Int, y: Int) = Color(paint(pages(
+            ".box{height:160px;background:radial-gradient($size at 60px 40px,red,blue)}",
+        ).single()).getRGB(x, y)).blue
+        assertEquals(.5f, sample("circle closest-side", 80, 40), .02f)
+        assertEquals(.5f, sample("farthest-side circle", 150, 40), .02f)
+        assertEquals(.5f, sample("circle closest-corner", 90, 60), .02f)
+        assertEquals(.5f, sample("closest-corner", 90, 60), .02f)
+        assertEquals(.5f, sample("ellipse farthest-side", 60, 100), .02f)
+        assertEquals(.5f, sample("ellipse 50% 25%", 60, 60), .02f)
+        assertEquals(.5f, sample("calc(60px + 20px) 30px", 100, 40), .02f)
+        assertEquals(1f, sample("18px", 80, 40))
+        assertEquals(1f, sample("0 30px", 60, 40))
+    }
+
+    @Test
+    fun 退化的重复径向渐变按色带宽度合色() {
+        val page = pages(".box{height:120px;background:repeating-radial-gradient(" +
+            "closest-side at left center,red 0% 25%,blue 25% 100%)}").single()
+        val image = paint(page)
+        for (x in listOf(0, 120, 239)) assertEquals(Color(0xff4000bf), Color(image.getRGB(x, 80)))
+    }
+
+    @Test
     fun `块背景线性渐变进入页面并保留几何`() {
         val page = pages(
             ".box { height: 200px; background-image: linear-gradient(to right, #ff0000, #0000ff) }",

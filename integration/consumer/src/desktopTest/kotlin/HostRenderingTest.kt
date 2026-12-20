@@ -524,7 +524,7 @@ class HostRenderingTest {
 
     @Test
     fun 宿主单独绘制径向渐变字时色带与同尺寸背景对齐() {
-        val gradient = "repeating-radial-gradient(ellipse at 25% 60%,red 10px,blue 40px)"
+        val gradient = "repeating-radial-gradient(ellipse 2em 40% at 25% 60%,red 10px,blue 40px)"
         val body = """<style>p,div{margin:0;width:176px;height:40px;font:28px/40px Menlo,monospace}</style>
             <div style="background:$gradient"></div>
             <p style="background:$gradient;background-clip:text;color:transparent">MMMMMMMM</p>
@@ -543,6 +543,8 @@ class HostRenderingTest {
                             }
                         }
                         val h = (40 * d).toInt()
+                        // 竖直半径为 16px，距中心 8px 对应水平半径 56px 的一半。
+                        assertEquals(.6f, page[(44 * d).toInt(), (32 * d).toInt()].blue, .07f)
                         for (row in 1..2) {
                             var checked = 0
                             for (y in 0 until h) for (x in 0 until (176 * d).toInt()) {
