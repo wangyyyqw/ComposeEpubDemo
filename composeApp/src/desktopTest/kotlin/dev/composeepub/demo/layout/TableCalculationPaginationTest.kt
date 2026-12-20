@@ -22,6 +22,33 @@ import okio.ByteString.Companion.toByteString
 
 class TableCalculationPaginationTest {
     @Test
+    fun 满宽表格默认包含左右边框并尊重作者显式盒模型() {
+        val body = "<table><tr><td>甲</td><td>乙</td></tr></table>"
+        for ((sizing, right) in listOf("" to 320f, "box-sizing:content-box" to 322f)) {
+            val css = "table{width:100%;margin:0 auto;border-collapse:collapse;border:1px solid black;$sizing}"
+            render(body, css, "甲乙") { _, pages ->
+                val frame = pages.single().borders.single { !it.tableCell }
+                assertEquals(0f, frame.rect.left, .01f)
+                assertEquals(right, frame.rect.right, .01f)
+                assertEquals(right - 1f, cells(pages).maxOf { it.right }, .01f)
+            }
+        }
+    }
+
+    @Test
+    fun 折叠表格末列与外框共用右边线且保留列间线() {
+        val body = "<table><tr><td>甲</td><td>乙</td></tr></table>"
+        val css = "table{width:100%;border-collapse:collapse;border:1px solid #333;border-top-width:2px}" +
+            "td{border-right:1px solid #555;border-top:1px solid #555}"
+        render(body, css, "甲乙") { _, pages ->
+            val borders = pages.single().borders.filter { it.tableCell }
+            assertEquals(320f, borders.last().rect.right, .01f)
+            assertEquals(borders.last().rect.left, borders.first().rect.right, .01f)
+            assertEquals(0f, borders.first().sides.top.effectiveWidth)
+        }
+    }
+
+    @Test
     fun `表宽calc及百分比只按真实父盒求值一次`() {
         for ((width, expected) in listOf("calc(75% - 20px)" to 220f, "75%" to 240f)) {
             render("<table><tr><td>甲😀</td><td>乙</td></tr></table>", "table {width:$width}", "甲😀乙") { _, pages ->

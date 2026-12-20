@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssBorderCollapse
+import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssClear
@@ -1601,10 +1602,38 @@ internal class PageComposer(
         val tableCell = table.element.style.display != CssDisplay.Flex
         val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
         addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
-        addBorder(style.readerBorder(decoration, area.starts(cell), area.ends(cell))?.copy(
+        val border = style.readerBorder(decoration, area.starts(cell), area.ends(cell)) ?: return
+        addBorder(border.mergeTableFrame(table, cell).copy(
             tableCell = tableCell,
             clipBottom = area.bottom.takeIf { table.element.style.transforms.isEmpty() },
         ))
+    }
+
+    /** 折叠表格最外一圈的实线与表框共用位置，避免两条相邻实线叠加宽度。 */
+    private fun ReaderBorder.mergeTableFrame(table: MeasuredTable, cell: MeasuredTableCell): ReaderBorder {
+        val style = table.element.style
+        val frame = style.border
+        if (style.display != CssDisplay.Table || style.borderCollapse != CssBorderCollapse.Collapse ||
+            frame.horizontal + frame.vertical == 0f || style.borderImage != null || borderImage != null ||
+            style.visibility != CssVisibility.Visible) return this
+        val padding = style.padding
+        fun shared(edge: Boolean, outer: CssBorderSide, inner: CssBorderSide): Float =
+            if (edge && outer.style == CssBorderStyle.Solid && inner.style == CssBorderStyle.Solid &&
+                outer.color?.shr(24) == 255u && inner.color?.shr(24) == 255u) outer.effectiveWidth else 0f
+        val left = shared(cell.rect.left == 0f && padding.left.resolve(table.width) == 0f, frame.left, sides.left)
+        val right = shared(abs(cell.rect.right - table.width) < .01f && padding.right.resolve(table.width) == 0f,
+            frame.right, sides.right)
+        val top = shared(starts && cell.row == 0 && table.caption?.bottom != false &&
+            padding.top.resolve(table.width) == 0f, frame.top, sides.top)
+        val bottom = shared(ends && cell.row + cell.rowspan == table.rows.size && table.caption?.bottom != true &&
+            padding.bottom.resolve(table.width) == 0f, frame.bottom, sides.bottom)
+        if (left + right + top + bottom == 0f) return this
+        fun CssBorderSide.winner(width: Float) = if (width > effectiveWidth) CssBorderSide() else this
+        return copy(
+            rect = Rect(rect.left - left, rect.top - top, rect.right + right, rect.bottom + bottom),
+            sides = CssBorders(sides.top.winner(top), sides.right.winner(right),
+                sides.bottom.winner(bottom), sides.left.winner(left)),
+        )
     }
 
     private fun addTableCellLines(area: TableArea, cell: MeasuredTableCell, visible: Rect) {

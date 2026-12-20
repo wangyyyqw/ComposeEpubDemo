@@ -174,7 +174,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         ol[type=lower-alpha] { list-style-type: lower-alpha }
         ol[type=upper-alpha] { list-style-type: upper-alpha }
         dd { margin-inline-start: 40px }
-        table { display: table; border-spacing: 2px; border-collapse: separate }
+        table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate }
         thead { display: table-header-group }
         tbody { display: table-row-group }
         tfoot { display: table-footer-group }
