@@ -327,7 +327,11 @@ internal class TableCellContentBuilder(
         val first = text.indexOfFirst { !it.isWhitespace() }
         if (first < 0) return paragraph.takeIf { it.boxes.isNotEmpty() }
         val last = text.indexOfLast { !it.isWhitespace() } + 1
-        val trimmed = if (paragraph.boxes.isEmpty()) paragraph.slice(first, last) else paragraph
+        // 格首 br 只占行高，不占原文偏移。保留它，仍裁掉普通首尾空白。
+        val start = paragraph.sourceMarkers.firstOrNull {
+            it.layoutOffset < first && it.kind == ReaderSourceMarkerKind.HardBreak && it.firstOffset == it.endOffset
+        }?.layoutOffset ?: first
+        val trimmed = if (paragraph.boxes.isEmpty()) paragraph.slice(start, last) else paragraph
         val delta = offset - trimmed.firstOffset
         return trimmed.copy(
             firstOffset = offset,

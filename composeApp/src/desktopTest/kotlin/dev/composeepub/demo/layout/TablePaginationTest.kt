@@ -30,6 +30,18 @@ class TablePaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun `格首显式换行下移一行且不增加原文偏移`() {
+        val title = EpubElement("td", emptyMap(), listOf(
+            EpubText("  "), EpubElement("br", emptyMap(), emptyList()), EpubText("  卷"),
+        ))
+        val chapter = chapter(table(row(title, cell("部"))), css = "td { vertical-align: text-top }")
+        val pages = pages(chapter)
+        assertSource(chapter, pages, "卷部")
+        val lines = pages.single().tableLines.filter { it.sourceRuns.isNotEmpty() }
+        assertClose(20f, lines.first().rect.top - lines.last().rect.top)
+    }
+
+    @Test
     fun `两列两行表格按格流排并保持 DOM 原文顺序`() {
         val chapter = chapter(
             table(
