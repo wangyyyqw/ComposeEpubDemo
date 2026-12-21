@@ -36,6 +36,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.ellipsis
 import dev.composeepub.demo.css.CssTextAlign
@@ -86,10 +87,11 @@ internal class ParagraphLayout(
         val outer = parent.takeUnless { css.display == CssDisplay.InlineBlock || css.outOfFlowPosition ||
             css.float != CssFloat.None }
         if (css.textDecorationLines.isEmpty()) return outer
-        val ascent = if (css.writingMode == CssWritingMode.HorizontalTb &&
+        val needsMetrics = css.textDecorationStyle == CssTextDecorationStyle.Wavy ||
             css.textDecorationLines.any { it != CssTextDecorationLine.Underline }
-        ) backgroundFont(css).fontAscent() else 0f
-        return InlineDecoration(css, outer, ascent, offset)
+        val metrics = if (needsMetrics && css.writingMode == CssWritingMode.HorizontalTb)
+            backgroundFont(css).fontExtents() else null
+        return InlineDecoration(css, outer, metrics, offset)
     }
 
     fun span(
@@ -129,18 +131,18 @@ internal class ParagraphLayout(
 
     /** Compose 的倍率相对字体 ascent，CSS 偏移则以像素计，不能用字号代替 ascent。 */
     private fun SpanStyle.withBaselineOffset(offset: Float): SpanStyle {
-        val ascent = fontAscent()
+        val ascent = fontExtents().ascent
         return copy(baselineShift = if (ascent > 0f) BaselineShift(-offset / ascent) else null)
     }
 
-    private fun SpanStyle.fontAscent(): Float {
+    private fun SpanStyle.fontExtents(): NaturalFontExtents {
         val style = TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontStyle = fontStyle,
             fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
         val text = AnnotatedString("x")
         return metricsCache.natural(text, style, LayoutDirection.Ltr) {
             withTextStyleCache { measurer.measure(text, style, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity) }.naturalFontExtents()
-        }.ascent
+        }
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */

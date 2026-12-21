@@ -507,6 +507,18 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 汉字波浪线默认避开基线下方笔画并保留作者偏移() {
+        val wave = "text-decoration:duokan-wavyline;duokan-text-decoration-width:1px"
+        val page = pages(chapter("", paragraph(span(wave, "四部叢刊"),
+            span("$wave;text-underline-offset:1px", "音釋"), span(wave, "AB")))).single()
+        val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        val lines = prepared.underlines.values.flatten()
+        assertTrue((lines[0].underlineOffset ?: 0f) > 1f)
+        assertEquals(1f, lines[1].underlineOffset)
+        assertEquals(null, lines[2].underlineOffset)
+    }
+
+    @Test
     fun `横排波浪下划线按作者颜色跨行绘制且保留原文坐标`() {
         val content = paragraph(span("font-weight:bold", "abcdefghij".repeat(5)))
         val base = pages(chapter("", content)).single()

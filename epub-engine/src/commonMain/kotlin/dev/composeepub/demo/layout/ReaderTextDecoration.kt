@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
 
 /** 每个发起装饰的元素独立保留绘制参数。合并线种只供原生排版和竖排使用。 */
 internal class InlineDecoration(
-    val style: CssStyle, val outer: InlineDecoration?, val ascent: Float, val baselineOffset: Float,
+    val style: CssStyle, val outer: InlineDecoration?, val metrics: NaturalFontExtents?, val baselineOffset: Float,
 ) {
     val lines: Set<CssTextDecorationLine> = outer?.let { it.lines + style.textDecorationLines } ?: style.textDecorationLines
 }
@@ -62,7 +62,7 @@ private class DecorationSpan(
         ).encode()
         for (line in css.textDecorationLines) {
             val value = "$line|${css.textDecorationStyle}|$ink|${css.fontSize}|${area.decorationThickness}|$offset|" +
-                "${owner.ascent}|${owner.baselineOffset}"
+                "${owner.metrics?.ascent ?: 0f}|${owner.baselineOffset}|${owner.metrics?.descent ?: 0f}"
             builder.addStringAnnotation(DECORATION, value, start, end)
         }
     }
@@ -126,8 +126,13 @@ internal fun TextLayoutResult.cssDecorations(
             // 原生字形在线内取整基线，再叠加段落原点。下划线间距留到绘制时按设备密度计算。
             val baseline = getLineBaseline(index)
             val top = baseline - bounds.glyphBaselineShift(baseline - bounds.top) + shift
+            // 汉字笔画可能低于基线。波峰避开字体下沿，同时为紧凑行框内的波谷留出空间。
+            val gap = if (wave != null && offset == null && kind == CssTextDecorationLine.Underline &&
+                (start until end).any { text[it].isAutospaceCjk() }
+            ) minOf(fields[8].toFloat(), getLineBottom(index) - top - width * 2.5f)
+                .takeIf { it > width / 2f } else offset
             add(ReaderUnderline(start, end, Rect(bounds.left, top, bounds.right, top + width), color, style,
-                kind, specified == null, offset, wave, ascent))
+                kind, specified == null, gap, wave, ascent))
         }
     }
 }
