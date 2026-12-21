@@ -168,7 +168,7 @@ private fun EpubChapter.pairedFileNotes(
 
 /** 弱注号只在真实目标也具有冻结注释特征时分类，正文手势可直接使用该结果。 */
 internal fun linkedEpubNoteKinds(
-    chapter: EpubChapter, checkCancellation: () -> Unit, loadDocument: (String) -> EpubChapter?,
+    chapter: EpubChapter, adjacent: (Int) -> String?, checkCancellation: () -> Unit, loadDocument: (String) -> EpubChapter?,
 ): Map<List<Int>, EpubLinkKind> {
     val documents = mutableMapOf<String, EpubChapter?>(chapter.path to chapter)
     val fragments = if (chapter.path.substringAfterLast('/').startsWith('x')) mutableSetOf<String>() else null
@@ -176,6 +176,9 @@ internal fun linkedEpubNoteKinds(
     val groups = fragments?.let { chapter.fileNoteGroups(links, it, checkCancellation) }.orEmpty()
     val kinds = chapter.pairedFileNotes(groups, checkCancellation) { path ->
         documents.getOrPut(path) { loadDocument(path) }
+    }
+    chapter.pairSplitNotes(links, kinds, checkCancellation) { step ->
+        adjacent(step)?.let { path -> documents.getOrPut(path) { loadDocument(path) } }
     }
     for (reference in links) {
         checkCancellation()
@@ -195,6 +198,116 @@ internal fun linkedEpubNoteKinds(
     }
     checkCancellation()
     return kinds
+}
+
+// 部分转换器拆章后把整组注号和回链分别重定向到本章同一插图和注释标题。
+private fun EpubChapter.splitMarkers(
+    links: List<EpubLink>, definitions: Boolean, check: () -> Unit,
+): Map<String, List<Int>> {
+    val prefix = if (definitions) "note_" else "noteBack_"
+    val markers = mutableMapOf<String, List<Int>>()
+    var shared: String? = null
+    for (link in links) {
+        check()
+        if (link.kind != EpubLinkKind.Link || !link.label.startsWith('[')) continue
+        val chain = root.elementChain(link.sourcePath, check) ?: continue
+        val id = chain.last().attributes["id"] ?: continue
+        if (!id.startsWith(prefix)) continue
+        val number = id.removePrefix(prefix)
+        if (number.isEmpty() || !number.all(Char::isDigit) || link.label != "[$number]") return emptyMap()
+        if (definitions) {
+            if (!chain.startsNoteParagraph() || chain.none { it.attributes["data-chapter-title"] == "注释" }) return emptyMap()
+        } else if (chain.none { it.tag == "sup" || "super" in it.classTokens() }) return emptyMap()
+        val href = link.href ?: return emptyMap()
+        if (shared != null && shared != href || markers.put(number, link.sourcePath) != null) return emptyMap()
+        shared = href
+    }
+    if (markers.size < 2) return emptyMap()
+    val target = resolveEpubDocumentReference(path, shared ?: return emptyMap()) ?: return emptyMap()
+    if (target.path != path || target.fragment.isNullOrEmpty()) return emptyMap()
+    val anchor = root.elementChain(root.findFragmentPath(target.fragment, check), check)?.last() ?: return emptyMap()
+    val valid = if (definitions) anchor.rawNoteText(check) == "注释"
+        else anchor.tag == "img" || anchor.children.any { it is EpubElement && it.tag == "img" }
+    return if (valid) markers else emptyMap()
+}
+
+private fun EpubChapter.pairSplitNotes(
+    links: List<EpubLink>, kinds: MutableMap<List<Int>, EpubLinkKind>, check: () -> Unit,
+    adjacent: (Int) -> EpubChapter?,
+) {
+    for (definitions in listOf(false, true)) {
+        val local = splitMarkers(links, definitions, check)
+        if (local.isEmpty()) continue
+        val other = adjacent(if (definitions) -1 else 1) ?: continue
+        if (other.path.substringBeforeLast('/', "") != path.substringBeforeLast('/', "")) continue
+        val remote = other.splitMarkers(readEpubLinks(other, check), !definitions, check)
+        if (local.keys != remote.keys) continue
+        for (marker in local.values) kinds[marker] = if (definitions) EpubLinkKind.Backlink else EpubLinkKind.Footnote
+    }
+}
+
+internal fun EpubChapter.splitNoteParagraphs(check: () -> Unit): MutableSet<List<Int>> {
+    val hidden = mutableSetOf<List<Int>>()
+    for ((path, kind) in noteReferenceKinds) {
+        check()
+        if (kind != EpubLinkKind.Backlink) continue
+        val chain = root.elementChain(path, check) ?: continue
+        if (chain.last().attributes["id"]?.startsWith("note_") != true || !chain.startsNoteParagraph() ||
+            chain.none { it.attributes["data-chapter-title"] == "注释" }) continue
+        val parent = path.dropLast(2)
+        val start = path[parent.size]
+        for (index in chain[parent.size].noteParagraphs(start, check)) hidden += parent + index
+    }
+    return hidden
+}
+
+/** 仅合并紧邻、同类且没有新锚点的续段，插图和下一条注释都是边界。 */
+private fun EpubElement.noteParagraphs(start: Int, check: () -> Unit): IntRange {
+    val first = children[start] as EpubElement
+    val name = first.attributes["class"] ?: return start..start
+    var end = start
+    for (index in start + 1 until children.size) {
+        check()
+        val child = children[index]
+        if (child is EpubText && child.text.isBlank()) continue
+        if (child !is EpubElement || child.tag != "p" || child.attributes["class"] != name ||
+            child.children.any { it is EpubElement && it.tag == "a" }) break
+        end = index
+    }
+    return start..end
+}
+
+/** 仅在弹窗副本中把多段注文组成一组。导航和正文继续使用原始 DOM 路径。 */
+private fun EpubChapter.splitFootnote(path: List<Int>, marker: EpubLink, check: () -> Unit): EpubFootnote? {
+    val chain = root.elementChain(path, check) ?: return null
+    if (!chain.startsNoteParagraph()) return null
+    val parent = chain[chain.lastIndex - 2]
+    val start = path[path.lastIndex - 1]
+    val range = parent.noteParagraphs(start, check)
+    if (range.last == start) return linkedFootnote(this, path, marker, false, check)
+    val group = EpubElement("div", mapOf("role" to "doc-footnote"), parent.children.slice(range))
+    val definition = path.dropLast(1)
+    var node = group
+    for (depth in definition.indices.reversed()) {
+        check()
+        val owner = chain[depth]
+        val children = owner.children.toMutableList()
+        children[definition[depth]] = node
+        node = owner.copy(children = children)
+    }
+    return linkedFootnote(copy(root = node), definition, marker, false, check)
+}
+
+private fun EpubBook.splitNoteHref(source: EpubChapter, link: EpubLink, check: () -> Unit): String? {
+    if (source.noteReferenceKinds[link.sourcePath] != EpubLinkKind.Footnote) return null
+    val id = source.noteReferenceId(link.sourcePath, check) ?: return null
+    if (!id.startsWith("noteBack_") || link.label != "[${id.removePrefix("noteBack_")}]") return null
+    val target = resolveEpubDocumentReference(source.path, link.href ?: return null) ?: return null
+    if (target.path != source.path) return null
+    val anchor = source.root.elementChain(source.root.findFragmentPath(target.fragment, check), check)?.last() ?: return null
+    if (anchor.tag != "img" && anchor.children.none { it is EpubElement && it.tag == "img" }) return null
+    val next = chapters.getOrNull(chapters.indexOfFirst { it.path == source.path } + 1) ?: return null
+    return next.path.substringAfterLast('/') + "#note_" + id.removePrefix("noteBack_")
 }
 
 /** 无语义类名时，要求上标、段首同号回链和双向目标同时成立，避免普通数字跳转被吞。 */
@@ -273,7 +386,8 @@ internal fun resolveEpubLink(
         source.noteReferenceKinds[reference.sourcePath] == EpubLinkKind.Footnote &&
             source.root.findFragmentPath(reference.href?.drop(1), checkCancellation).isEmpty()
     }
-    val linked = (fileNote?.destination ?: reference.href)?.let { book.linkedDocument(source, it, checkCancellation) }
+    val split = book.splitNoteHref(source, reference, checkCancellation)
+    val linked = (fileNote?.destination ?: split ?: reference.href)?.let { book.linkedDocument(source, it, checkCancellation) }
     val marker = fileNote?.let { reference.copy(label = "[${it.number}]") } ?: reference
     val target = linked?.let { (chapter, fragment) ->
         fragment?.takeIf(String::isNotEmpty)?.let { resolveNoteTarget(source, chapter, reference, it, checkCancellation) }
@@ -284,6 +398,7 @@ internal fun resolveEpubLink(
         target == null && reference.kind == EpubLinkKind.Footnote && reference.inlineNote == null ->
             source.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.duokanAltNote()
         reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
+        split != null && linked != null && target != null -> linked.first.splitFootnote(target.path, marker, checkCancellation)
         linked != null && target != null -> linkedFootnote(linked.first, target.path, marker,
             source.isHeuristicNoteReference(reference, checkCancellation), checkCancellation)
         else -> null

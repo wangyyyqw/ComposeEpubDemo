@@ -135,10 +135,11 @@ internal fun readEpubChapter(
     item: EpubSpineItem,
     text: String,
     resourcePaths: EpubResourcePaths,
-    checkCancellation: () -> Unit = {},
+    checkCancellation: () -> Unit,
+    adjacent: (Int) -> String?,
 ): EpubChapter {
     val chapter = readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation)
-    val kinds = linkedEpubNoteKinds(chapter, checkCancellation) { path ->
+    val kinds = linkedEpubNoteKinds(chapter, adjacent, checkCancellation) { path ->
         val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_CHAPTER_BYTES)
         checkCancellation()
         bytes?.let {

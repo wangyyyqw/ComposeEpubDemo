@@ -105,7 +105,9 @@ class EpubBook private constructor(
         val text = zip.readEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES, checkCancellation)?.decodeEpubText()
             ?: throw IOException("找不到 EPUB 章节「${item.path}」")
         checkCancellation()
-        readEpubChapter(zip, item, text, resourcePaths, checkCancellation).copy(layoutExtension = layoutExtension)
+        readEpubChapter(zip, item, text, resourcePaths, checkCancellation) { direction ->
+            spine.getOrNull(index + direction)?.path
+        }.copy(layoutExtension = layoutExtension)
     }
 
     /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */

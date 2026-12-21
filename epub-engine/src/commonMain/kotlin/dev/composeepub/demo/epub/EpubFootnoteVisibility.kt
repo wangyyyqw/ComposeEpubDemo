@@ -30,7 +30,7 @@ private fun hiddenEpubNoteDefinitions(
     chapter: EpubChapter, links: Map<List<Int>, EpubLink>, checkCancellation: () -> Unit,
     onMeta: (EpubElement) -> Unit,
 ): Set<List<Int>> {
-    val hidden = mutableSetOf<List<Int>>()
+    val hidden = chapter.splitNoteParagraphs(checkCancellation)
     val targets = localNoteTargets(chapter, links.values, checkCancellation)
     // 遍历时只保留当前路径。确认要隐藏后才复制对应定义容器的路径。
     val path = mutableListOf<Int>()

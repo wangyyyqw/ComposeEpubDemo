@@ -250,6 +250,39 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun `拆章后误指插图的注号仅在相邻注释章完整配对时弹出同号连续段落`() {
+        val source = """<html><body><div id="pic"><img src="cover.jpg"/></div>
+            <p>正文<span class="super"><a href="#pic" id="noteBack_1">[1]</a></span>
+            松明<span class="super"><a href="#pic" id="noteBack_2">[2]</a></span>
+            <a href="#pic">[3]</a></p></body></html>"""
+        val notes = """<html><body><div data-chapter-title="注释"><h1 id="title">注释</h1>
+            <p class="desc"><a href="#title" id="note_1">[1]</a>首段</p>
+            <p class="desc">续段</p><div>插图说明</div>
+            <p class="desc"><a href="#title" id="note_2">[2]</a>松明释义</p></div></body></html>"""
+        fun entries(text: String) = Fixture.entries() + mapOf(
+            "OPS/chapter0.xhtml" to source.encodeToByteArray(), "OPS/chapter1.xhtml" to text.encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries(notes)) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 700), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val links = fixture.book.loadChapter(0).links
+            assertEquals(listOf(EpubLinkKind.Footnote, EpubLinkKind.Footnote, EpubLinkKind.Link), links.map { it.kind })
+            for ((index, expected) in listOf("首段\n续段", "松明释义").withIndex()) {
+                val hit = hitFor(reader, page, links[index])
+                val note = reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion)?.footnote
+                assertEquals(expected, assertNotNull(note).displayText)
+            }
+            val chapter = fixture.book.loadChapter(1)
+            val styled = dev.composeepub.demo.css.prepareChapterStyles(chapter)
+            assertEquals("注释插图说明", dev.composeepub.demo.position.ChapterTextCoordinates(chapter, styled.root).text)
+        }
+        withEpubBook(entries(notes.replace("[2]", "[9]"))) { book ->
+            assertTrue(book.loadChapter(0).links.all { it.kind == EpubLinkKind.Link })
+        }
+    }
+
+    @Test
     fun `跨章数字注号只显示对应的隐藏注释段落并保留普通数字链接`() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """
