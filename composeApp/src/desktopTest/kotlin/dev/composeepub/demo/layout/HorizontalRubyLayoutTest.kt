@@ -41,6 +41,29 @@ class HorizontalRubyLayoutTest {
     private val base = "html,body,p,div { margin:0;padding:0 } p { font-size:20px;line-height:40px;font-family:monospace } "
 
     @Test
+    fun 紧行高下多组上方注音不压前行且同一行只补一次间距() {
+        val body = "<p>春夏秋冬<br/>山川日月<br/><ruby>东海<rt>云</rt></ruby><ruby>西山<rt>云</rt></ruby></p>"
+        val css = "p{line-height:130%;text-align:center}rt{font-size:.5em}"
+        val f = fixture(body, Options(css = css))
+        val page = f.pages.single()
+        val (first, previous) = page.lines
+        assertEquals(26f, previous.baseline - first.baseline, .01f)
+        assertEquals(2, page.rubies.size)
+        val input = previous.textLayout.layoutInput
+        val raw = measurer.measure(input.text.subSequence(previous.layoutStart, previous.layoutEnd - 1),
+            style = input.style.copy(lineHeight = TextUnit.Unspecified), softWrap = false)
+        val previousBottom = previous.baseline + raw.naturalFontExtents().descent
+        for (ruby in page.rubies) {
+            val top = ruby.origin.y + ruby.layout.firstBaseline - ruby.layout.naturalFontExtents().ascent
+            assertEquals(previousBottom, top, .01f)
+            assertEquals(10.sp, ruby.layout.layoutInput.style.fontSize)
+        }
+        val loose = fixture(body, Options(css = "p{line-height:60px}rt{font-size:.5em}")).pages.single()
+        assertEquals(60f, loose.lines[2].baseline - loose.lines[1].baseline, .01f)
+        assertSources(f)
+    }
+
+    @Test
     fun `独立多rt用空格合并且首个非空最终样式统领整串`() {
         val f = fixture("<p><ruby>山<rt> </rt><rt class='first'>shan</rt>水<rt class='last'>shui</rt></ruby></p>",
             Options(css = "rt.first { font-size:9px;color:red } rt.last { font-size:12.75px;color:blue }"))

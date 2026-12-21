@@ -16,13 +16,14 @@ import dev.composeepub.demo.css.CssRubyPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 
-/** 基文范围属于最终宿主 TLR；注音不占正文码元、宽度或行高。 */
+/** 基文范围属于最终宿主 TLR；注音不占正文码元或宽度。 */
 internal data class MeasuredRuby(
     val layout: TextLayoutResult,
     val origin: Offset,
     val baseStart: Int,
     val baseEnd: Int,
     val style: CssStyle?,
+    val top: Float,
 )
 
 internal class HorizontalRubyLayout(
@@ -48,8 +49,23 @@ internal class HorizontalRubyLayout(
             }
                 .mapNotNull { place(it, paragraph, host, measured.line,
                     hostMeasured.paragraphStart, hostMeasured.paragraphEnd, measuredMap) }
-            measured.copy(rubies = rubies)
+            if (rubies.isEmpty()) return@mapIndexed measured
+            val previous = final.getOrNull(index - 1)
+            val box = if (previous == null) measured.box else measured.clearPreviousLine(previous, rubies)
+            measured.copy(rubies = rubies, box = box)
         }
+    }
+
+    /** 同一行只补足最高注音缺少的空间，基文和注音一起下移，不改变后续行的间距。 */
+    private fun MeasuredLine.clearPreviousLine(previous: MeasuredLine, notes: List<MeasuredRuby>): LineBox {
+        val bounds = previous.line.rect
+        val top = notes.asSequence().filter {
+            it.top < line.baseline && it.origin.x < bounds.right && it.origin.x + it.layout.multiParagraph.width > bounds.left
+        }.minOfOrNull { it.top } ?: return box
+        val previousBottom = previous.box.ascent + previous.box.contentDescent - previous.box.height
+        val extra = previousBottom - (box.ascent + top - line.baseline)
+        if (extra <= 0f) return box
+        return box.copy(ascent = box.ascent + extra, height = box.height + extra)
     }
 
     private fun place(ruby: InlineRuby, paragraph: InlineParagraph, host: ReaderLine, final: ReaderLine,
@@ -79,7 +95,7 @@ internal class HorizontalRubyLayout(
         val dx = if (ruby.style.align != CssRubyAlign.Start) slack / 2f
             else if (ruby.style.direction == CssDirection.Rtl) slack else 0f
         val y = if (ruby.style.position == CssRubyPosition.Under) base.bottom - top else base.top - bottom
-        return MeasuredRuby(layout, Offset(base.left + dx, y), from, until, ruby.style.inline.spacingCss)
+        return MeasuredRuby(layout, Offset(base.left + dx, y), from, until, ruby.style.inline.spacingCss, y + top)
     }
 
     private fun measure(ruby: InlineRuby, input: TextLayoutInput): TextLayoutResult {
