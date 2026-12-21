@@ -16,14 +16,14 @@ class CssReaderAuthorLineHeightC17Test {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun 阅读行距开启时作者百分比优先并按最终字号换算() {
+    fun 阅读行距开启时正文按阅读倍数覆盖作者声明和继承的百分比() {
         for (css in listOf("p{line-height:130%}", "body{line-height:130%}", ".local{line-height:130%;font-size:1em}")) {
             chapter(css, paragraphClass = "local") { chapter ->
                 val root = styleChapter(chapter, reader(1.6f), 16f, null)
                 val lineHeight = assertNotNull(paragraph(root).style.lineHeight)
-                assertEquals(23.4f, lineHeight, .01f, css)
+                assertEquals(28.8f, lineHeight, .01f, css)
                 val lines = paginateChapter(chapter, root, 300, 300, measurer, trimTextEdges = false).single().lines
-                assertEquals(23.4f, lines[1].baseline - lines[0].baseline, .5f, css)
+                assertEquals(28.8f, lines[1].baseline - lines[0].baseline, .5f, css)
             }
         }
     }

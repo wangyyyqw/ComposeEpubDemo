@@ -94,13 +94,6 @@ internal class CssReaderScope(
             else -> resolveReadingFontSize(sizeDeclaration, css.fontSize, parent?.readingFontSize ?: target, target)
         }
     } ?: css.fontSize
-    // 百分比在声明处按阅读字号换算，后代继承已计算的长度，不随子级字号重复缩放。
-    private val authorPercentHeight: CssLineHeight? = when {
-        reader.overrideHeight == null -> null
-        lineHeightDeclaration.inherits(CssProperty.LineHeight) -> parent?.authorPercentHeight
-        else -> (lineHeightDeclaration?.value as? CssMeasure)?.takeIf { it.unit == CssUnit.Percent }
-            ?.let { CssLineHeight(it.value / 100f * readingFontSize, proportional = false) }
-    }
     private val relativeSizePx: Double? = when {
         fontMeasure?.unit == CssUnit.Em -> {
             val reference = parent?.relativeSizePx
@@ -136,8 +129,7 @@ internal class CssReaderScope(
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
-        val height = if (heading) reader.overrideHeight else authorPercentHeight ?: reader.overrideHeight
-        return resolved(blockStyle.withParagraphSpacing(flow, structured), height.takeIf { applyHeight },
+        return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
     }
 
