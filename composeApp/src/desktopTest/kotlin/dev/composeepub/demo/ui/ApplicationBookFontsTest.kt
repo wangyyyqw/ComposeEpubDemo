@@ -254,6 +254,16 @@ class ApplicationBookFontsTest {
     }
 
     @Test
+    fun `正文首选字体缺失时通用黑体优先于应用追加的宋体`() {
+        val fixture = ApplicationFontTracker()
+        val lease = fixture.fonts.chapterLease(applicationChapter()) { null }
+        try {
+            assertSame(FontFamily.SansSerif, lease.resolve(listOf("缺少的黑体", "PingFang SC", "sans-serif")))
+            assertEquals(0, fixture.loads)
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
     fun `黑体不误加载宋体而未知名称如实记录并使用默认回退`() {
         val fixture = ApplicationFontTracker()
         val lease = fixture.fonts.chapterLease(applicationChapter()) { null }
