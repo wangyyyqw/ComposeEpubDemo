@@ -1,11 +1,13 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssTextEmphasisPosition
@@ -17,6 +19,7 @@ import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
@@ -54,6 +57,22 @@ class TextEmphasisLayoutTest {
             val paint = prepareReaderPagePaint(page, night)
             assertTrue(redBounds(page, paint).first > line.baseline, "under 标记应在基线下方")
         }
+    }
+
+    @Test
+    fun 横排下方实心圆贴近基文字框且不重复计算字体留白() {
+        val css = "p{line-height:130%}span{text-emphasis:filled circle red;text-emphasis-position:under}"
+        val page = pages("<p>一条<span>线索</span>。</p>", css).single()
+        val line = page.lines.single()
+        val mark = checkNotNull(line.emphasisRuns.single().item.mark)
+        val layout = mark.layout
+        val emBottom = (mark.baseFontSize + mark.baseDescent - mark.baseAscent) / 2f
+        val baseline = line.baseline + ceil(emBottom + layout.firstBaseline)
+        val expected = redBounds(page, null) {
+            drawText(layout, topLeft = Offset(40f, baseline - layout.firstBaseline))
+        }
+        assertTrue(expected.first > line.baseline && expected.first <= expected.second)
+        assertEquals(expected, redBounds(page, null))
     }
 
     @Test

@@ -83,12 +83,14 @@ private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: Reader
                 val mark = emphasis.mark
                 val markLayout = paint?.layoutFor(mark.layout) ?: mark.layout
                 val markBaseline = markLayout.getLineBaseline(0)
+                // 上下着重号都以基文的 em 框为准，排除字体自然高度多出的半行距。
                 val halfLeading = (mark.baseAscent + mark.baseDescent - mark.baseFontSize) / 2f
                 val emAscent = mark.baseAscent - halfLeading
+                val emDescent = mark.baseDescent - halfLeading
                 val markAscent = markBaseline
                 val markDescent = markLayout.size.height - markBaseline
                 val baselineOffset = if (emphasis.position.isUnder) {
-                    ceil(mark.baseDescent + markAscent)
+                    ceil(emDescent + markAscent)
                 } else {
                     floor(-emAscent - markDescent)
                 }
