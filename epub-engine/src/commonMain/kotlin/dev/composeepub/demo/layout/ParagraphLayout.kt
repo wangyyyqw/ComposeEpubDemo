@@ -1265,8 +1265,9 @@ private class LineSources(
 
     fun lines(layout: TextLayoutResult, left: Float): List<MeasuredLine> {
         val last = layout.lineCount - 1
-        val trailingEmpty = last > 0 && layout.getLineStart(last) == paragraph.text.length &&
-            paragraph.text.text.endsWith('\n')
+        // 末尾换行后的空行，原生行首可能落在换行符上或其后。换行仍归上一行持有。
+        val trailingEmpty = last > 0 && paragraph.text.text.endsWith('\n') &&
+            layout.getLineStart(last) >= paragraph.text.lastIndex
         // 部分平台对纯 br 段落重复返回行首 0，按实际换行标记分行，避免多出无来源的空行。
         val breaksOnly = paragraph.sourceText.isEmpty() && paragraph.text.length > 0 &&
             paragraph.text.length <= layout.lineCount && paragraph.text.text.all { it == '\n' }

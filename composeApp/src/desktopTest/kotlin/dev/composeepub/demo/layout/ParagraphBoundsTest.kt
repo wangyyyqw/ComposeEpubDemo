@@ -27,6 +27,18 @@ class ParagraphBoundsTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun `文字末尾换行不在后续块标题前增加空行`() {
+        val title = EpubElement("b", emptyMap(), listOf(EpubText("章名")))
+        for (count in 1..3) {
+            val breaks = Array(count) { EpubElement("br", emptyMap(), emptyList()) }
+            val page = pages(chapter("b {display:block}", EpubText("第01章"), *breaks, title)).single()
+            assertEquals(count + 1, page.lines.size)
+            assertEquals("第01章" + "\n".repeat(count) + "章名", page.sourceText)
+            assertTrue(page.lines.take(count).all { it.hardBreak && it.sourceMarkers.size == 1 })
+        }
+    }
+
+    @Test
     fun `纯换行段落每个换行只占一行并保留来源`() {
         for (count in 1..3) {
             val breaks = Array(count) { EpubElement("br", emptyMap(), emptyList()) }
