@@ -658,7 +658,8 @@ internal class PageComposer(
                 atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
                 contentCfi = atomic.content?.lines?.firstOrNull()?.line?.firstCfi, paintOrder = draft.paintOrder,
             )
-            addGroupDecoration(atomic.style, owner, clip)
+            val margins = activeBands.lastOrNull()?.band?.marginEdges(bounds, width) ?: noBleed
+            addGroupDecoration(atomic.style, owner, clip, marginEdges = margins)
             val content = atomic.content ?: continue
             val contentGroup = content.clip?.let { contentClip ->
                 val id = nextPaintGroupId++
@@ -1218,12 +1219,24 @@ internal class PageComposer(
             zIndex = style.zIndex, clipOverflow = style.clipOverflow,
         ).also { draft.floatPaintGroups += it }
 
-    private fun addGroupDecoration(style: CssStyle, owner: ReaderPaintGroup, clip: Rect? = null, bleed: CssBleed = noBleed) {
+    private fun addGroupDecoration(
+        style: CssStyle,
+        owner: ReaderPaintGroup,
+        clip: Rect? = null,
+        bleed: CssBleed = noBleed,
+        marginEdges: CssBleed = noBleed,
+    ) {
         style.readerBackground(owner.borderBox)?.let {
-            draft.tableBackgrounds += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip, bleed = bleed)
+            draft.tableBackgrounds += it.copy(
+                paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip,
+                bleed = bleed, marginEdges = marginEdges,
+            )
         }
         style.readerBorder(owner.borderBox)?.let {
-            draft.tableBorders += it.copy(paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip, bleed = bleed)
+            draft.tableBorders += it.copy(
+                paintGroupId = owner.id, paintOrder = owner.order, decorationClip = clip,
+                bleed = bleed, marginEdges = marginEdges,
+            )
         }
     }
 

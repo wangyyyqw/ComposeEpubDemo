@@ -49,6 +49,25 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 负外边距段落的行内标签在正文外保留底色和圆角边框() {
+        val body = "<div><p><b>沙拉语</b></p><p>正文</p></div>"
+        val css = "div{margin:30px 10px;padding:10px;background:red}" +
+            "p:first-child{margin:-15px 0 10px -28px}" +
+            "b{color:white;background:black;padding:5px 18px;border:2px solid blue;border-radius:7px}"
+        val page = pages(body, css).single()
+        val label = page.borders.single()
+        assertEquals(-8f, label.rect.left, .01f)
+        assertEquals("沙拉语正文", page.sourceText)
+        val y = (label.rect.center.y - paper.top).toInt()
+        pixels(page) { color ->
+            assertEquals(Color.White, color(3, y))
+            assertEquals(Color.Blue, color(4, y))
+            assertEquals(Color.Black, color(8, y))
+            assertEquals(Color.White, color(4, (label.rect.top - paper.top).toInt()))
+        }
+    }
+
+    @Test
     fun 上下三边框拼接时保留外侧圆角且接缝没有横线() {
         val body = "<div class='top'>上</div><div class='bottom'>下</div>"
         val css = "div{border:2px solid black;padding:12px}" +
