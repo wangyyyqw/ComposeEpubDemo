@@ -26,6 +26,25 @@ class MissingImagePaginationTest {
         "body {font-family:monospace;font-size:16px;line-height:24px;text-align:left}"
 
     @Test
+    fun `仅收起归档中缺失且没有高度和比例的空替代文本装饰图`() {
+        val html = "<div><img alt='' src='missing.png' style='width:100%'/></div><p>正文</p>"
+        withChapter(html) { book, chapter ->
+            val page = paginate(book, chapter).single()
+            assertTrue(page.images.isEmpty())
+            assertEquals(0f, page.lines.single().rect.top, .5f)
+            assertSource(chapter, listOf(page), "正文")
+        }
+        for (css in listOf("img{height:36px}", "img{aspect-ratio:3/1}")) {
+            withChapter(html, css) { book, chapter ->
+                assertTrue(paginate(book, chapter).single().images.single().rect.height > 0f)
+            }
+        }
+        withChapter(html, bytes = byteArrayOf(0, 1, 2)) { book, chapter ->
+            assertTrue(paginate(book, chapter).flatMap { it.images }.single().rect.height > 0f)
+        }
+    }
+
+    @Test
     fun `缺失空资源和损坏资源的纯图父块保留图片占高与叶CFI而不生成文本行`() {
         for (tag in listOf("p", "div", "figure")) for (bytes in listOf(null, byteArrayOf(), byteArrayOf(0, 1, 2))) {
             withChapter("<p>前😀</p><$tag class='image'><img src='missing.png'/></$tag><p>后</p>",

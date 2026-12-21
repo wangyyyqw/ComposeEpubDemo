@@ -27,6 +27,17 @@ class ParagraphBoundsTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun `纯换行段落每个换行只占一行并保留来源`() {
+        for (count in 1..3) {
+            val breaks = Array(count) { EpubElement("br", emptyMap(), emptyList()) }
+            val page = pages(chapter("p { text-indent: 2em }", *breaks)).single()
+            assertEquals(count, page.lines.size)
+            assertTrue(page.lines.all { it.hardBreak && it.sourceMarkers.size == 1 })
+            assertEquals("", page.sourceText)
+        }
+    }
+
+    @Test
     fun `正负首行缩进只应用一次并保留后续行起点`() {
         val text = "ABCD ".repeat(8).trimEnd()
         for (indent in listOf(32, -20)) {

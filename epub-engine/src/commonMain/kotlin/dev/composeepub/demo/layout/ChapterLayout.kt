@@ -486,7 +486,7 @@ private class ChapterFlow(
         val parent = if (edges.left || edges.right) box.copy(left = left, width = right - left) else box
         val image = when {
             measured == null -> images.resolve(node, parent)
-            parent.width == box.width -> measured
+            parent.width == box.width || measured.size == Size.Zero -> measured
             else -> measured.copy(size = images.imageSize(node.style, parent, measured.intrinsicSize))
         }
         return BleedingImage(parent, image, edges)

@@ -1267,9 +1267,16 @@ private class LineSources(
         val last = layout.lineCount - 1
         val trailingEmpty = last > 0 && layout.getLineStart(last) == paragraph.text.length &&
             paragraph.text.text.endsWith('\n')
-        val count = if (trailingEmpty) last else layout.lineCount
+        // 部分平台对纯 br 段落重复返回行首 0，按实际换行标记分行，避免多出无来源的空行。
+        val breaksOnly = paragraph.sourceText.isEmpty() && paragraph.text.length > 0 &&
+            paragraph.text.length <= layout.lineCount && paragraph.text.text.all { it == '\n' }
+        val count = when {
+            breaksOnly -> paragraph.text.length
+            trailingEmpty -> last
+            else -> layout.lineCount
+        }
         val continuationSafe = layout.supportsContinuationBands()
-        val starts = placeholderLineStarts(layout, count)
+        val starts = if (breaksOnly) IntArray(count) { it } else placeholderLineStarts(layout, count)
         return List(count) { index ->
             checkCancellation()
             val start = starts?.get(index) ?: layout.getLineStart(index)

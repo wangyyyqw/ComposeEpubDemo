@@ -13,6 +13,7 @@ import dev.composeepub.demo.css.preferIntrinsicRatio
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
+import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.EpubResourcePaths
 
@@ -44,7 +45,8 @@ internal class ChapterImages(
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
-        val path = href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
+        val reference = href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths) }
+        val path = reference?.key
         val bitmap = path?.let(::load)
         // HTML 尺寸已作为表现提示参与级联，不能在作者指定 auto 后重新读取属性。
         val style = node.style
@@ -52,7 +54,12 @@ internal class ChapterImages(
         val natural = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
             ?: bitmap?.let { IntSize(it.width, it.height) }
         val intrinsic = natural?.let { Size(it.width.toFloat(), it.height.toFloat()) }
-        return ResolvedImage(path, bitmap, imageSize(style, containingBox, intrinsic), style.objectFit,
+        // 仅在归档确认缺失时收起装饰图。资源存在但解码失败时仍保留原占位。
+        val missingDecoration = intrinsic == null && node.tag == "img" && node.attributes["alt"] == "" &&
+            style.height == null && style.minHeight == null && style.aspectRatio == null &&
+            reference is EpubImageReference.Archive && resourcePaths?.containsExact(reference.key) == false
+        val size = if (missingDecoration) Size.Zero else imageSize(style, containingBox, intrinsic)
+        return ResolvedImage(path, bitmap, size, style.objectFit,
             style.objectPosition, intrinsic)
     }
 
