@@ -1032,7 +1032,11 @@ private class ChapterFlow(
             repeat(rubyDepth) { content?.closeRuby() }
             val paragraph = content?.takeUnless(InlineContent::isEmpty)?.finish(preserveObjectSources = atomicOffset != null)
                 ?.let { paragraph ->
-                    val owned = if (block.allowsProseLineFill) paragraph.copy(proseLineFillOwner = ProseLineFillOwner(true)) else paragraph
+                    val owned = when {
+                        block.tag in HEADINGS -> paragraph.copy(isHeading = true)
+                        block.allowsProseLineFill -> paragraph.copy(proseLineFillOwner = ProseLineFillOwner(true))
+                        else -> paragraph
+                    }
                     if (firstLetterConsumed) owned else {
                         firstLetterConsumed = true
                         paragraphs.withFirstLetter(owned, block, box)

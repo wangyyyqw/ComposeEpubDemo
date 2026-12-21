@@ -517,7 +517,7 @@ internal class ParagraphLayout(
             css.whiteSpace == CssWhiteSpace.Normal
         ) filled.map(::alignRtlWrap) else filled
         checkCancellation()
-        val painted = positionLineGradients(isolateLabelLines(aligned, alignedParagraph), alignedParagraph, css, box.width)
+        val painted = positionLineGradients(isolateParagraphLines(aligned, alignedParagraph), alignedParagraph, css, box.width)
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
             .apply(paragraph, original, painted, css.writingMode, plan.map)
     }
@@ -945,41 +945,27 @@ internal class ParagraphLayout(
             else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
         }
-        val paint = if (!changed && css.textAlign == CssTextAlign.Center && spaced == null) {
-            isolateLargeTitleLines(lines)
-        } else lines
-        return paint to metrics
+        return lines to metrics
     }
 
-    /** 行首标签抬高首行后，续行再平移整个段落会带出上一行的笔画。保留两端对齐已生成的单行。 */
-    private fun isolateLabelLines(lines: List<MeasuredLine>, paragraph: InlineParagraph): List<MeasuredLine> {
-        val label = paragraph.boxes.singleOrNull() ?: return lines
-        if (lines.size < 2 || label.layoutOffset != 0 || label.content == null || paragraph.images.isNotEmpty() ||
+    /** 混合字号、行高或行首标签会改变相邻基线间距，平移整段再裁剪会带出邻行笔画。
+     * 在断行和对齐完成后独绘各行，保留原段落的分页、命中与选区坐标。
+     */
+    private fun isolateParagraphLines(lines: List<MeasuredLine>, paragraph: InlineParagraph): List<MeasuredLine> {
+        if (lines.size < 2 || paragraph.images.isNotEmpty() ||
             lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
-        return isolateParagraphLines(lines)
-    }
-
-    /** 紧行高的章号和大字章名共用段落时，分行裁剪会把越界笔画拆到两个基线上。 */
-    private fun isolateLargeTitleLines(lines: List<MeasuredLine>): List<MeasuredLine> {
-        if (lines.size != 2 || !lines.first().line.hardBreak) return lines
-        val layout = lines.first().line.textLayout
-        val input = layout.layoutInput
-        if (lines.last().line.textLayout !== layout || input.placeholders.isNotEmpty() ||
-            lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
-        val height = input.style.lineHeight
-        if (!height.isSp || !input.text.spanStyles.any {
-            val size = it.item.fontSize
-            size.isEm && size.value * input.style.fontSize.value > height.value ||
-                size.isSp && size.value > height.value
-        }) return lines
-        return isolateParagraphLines(lines)
-    }
-
-    private fun isolateParagraphLines(lines: List<MeasuredLine>): List<MeasuredLine> {
+        if (paragraph.boxes.isEmpty()) {
+            if (!paragraph.isHeading && lines.none { it.line.hardBreak }) return lines
+            if (lines.none { it.box.mixedMetrics }) return lines
+        } else {
+            val label = paragraph.boxes.singleOrNull() ?: return lines
+            if (label.layoutOffset != 0 || label.content == null) return lines
+        }
         return lines.map { measured ->
             val line = measured.line
             if (line.textLayout.lineCount == 1) return@map measured
             val end = line.layoutEnd - if (line.hardBreak) 1 else 0
+            if (end <= line.layoutStart) return@map measured
             val local = isolatedLine(line, end, TextUnit.Unspecified) ?: return lines
             measured.copy(isolatedPaint = local)
         }

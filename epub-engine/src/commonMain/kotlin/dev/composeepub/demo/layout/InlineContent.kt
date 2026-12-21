@@ -174,6 +174,7 @@ internal data class InlineParagraph(
     /** 仅原始块首段携带，绕排续片不再套用。 */
     val firstLineStyle: CssStyle? = null,
     val hasInlineGradient: Boolean = false,
+    val isHeading: Boolean = false,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -223,6 +224,7 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         proseLineFillOwner,
         rootDecorationPaint,
         hasInlineGradient = hasInlineGradient,
+        isHeading = isHeading,
     )
 }
 

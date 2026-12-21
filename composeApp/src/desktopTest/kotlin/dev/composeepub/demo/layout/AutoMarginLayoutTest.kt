@@ -62,6 +62,33 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 混合字号的分行标题不按对齐方式或行数裁切字形() {
+        val css = "h2{font-size:1em;line-height:130%;font-weight:900}h2 b{font-size:1.2em;color:#8a1111}"
+        for (align in listOf("left", "right", "center")) {
+            for (suffix in listOf("", "<br/>下篇")) {
+                val page = layout("<h2>第1章<br/><b>野画眉</b>$suffix</h2>", css + "h2{text-align:$align}").first
+                val names = if (suffix.isEmpty()) listOf("第1章", "野画眉") else listOf("第1章", "野画眉", "下篇")
+                assertEquals(names, page.textSlices.map { it.layout.layoutInput.text.text })
+                for ((line, slice) in page.lines.zip(page.textSlices)) {
+                    assertEquals(line.rect.left, slice.origin.x, .01f)
+                    assertEquals(line.baseline, slice.origin.y + slice.layout.firstBaseline, .01f)
+                    assertTrue(slice.top <= slice.origin.y + slice.layout.getLineTop(0))
+                    assertTrue(slice.bottom >= slice.origin.y + slice.layout.getLineBottom(0))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 混合字号标题自动换行也只绘制本行文字() {
+        val page = layout("<h3>第一章<b>春天里的野画眉</b></h3>",
+            "h3{font-size:1em;line-height:130%;text-align:left}b{font-size:1.2em}", 110).first
+        assertTrue(page.lines.size > 1)
+        assertTrue(page.textSlices.all { it.layout.lineCount == 1 })
+        assertEquals(page.sourceText, page.textSlices.joinToString("") { it.layout.layoutInput.text.text })
+    }
+
+    @Test
     fun 章名大于行高时两行独绘并保留原段落基线() {
         val body = "<h2>第1章<br/> <b>棺裂</b></h2>"
         val css = "h2{font-size:.75em;line-height:130%;text-align:center}h2 b{font-size:149%;color:red}"
