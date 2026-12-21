@@ -61,13 +61,19 @@ data class EpubResolvedLink(
     val footnote: EpubFootnote?,
 )
 
-internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> = buildList {
+internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> =
+    collectLinks(chapter, null, checkCancellation)
+
+private fun collectLinks(
+    chapter: EpubChapter, localFragments: MutableSet<String>?, checkCancellation: () -> Unit,
+): List<EpubLink> = buildList {
     val ids = mutableMapOf<String, EpubElement>()
     val path = mutableListOf<Int>()
     fun visit(element: EpubElement) {
         checkCancellation()
         element.attributes["id"]?.let { ids.getOrPut(it) { element } }
         element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
+        if (localFragments != null && element.tag == "a") element.attributes["name"]?.let(localFragments::add)
         val href = if (element.tag == "a" || element.tag == "area") {
             element.attributes["href"] ?: element.attributes["xlink:href"]
         } else null
@@ -89,6 +95,7 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
         }
     }
     visit(chapter.root)
+    localFragments?.addAll(ids.keys)
     for (index in indices) {
         checkCancellation()
         val link = this[index]
@@ -105,15 +112,74 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
     checkCancellation()
 }
 
+/** 部分转换器把文件名写进片段，漏掉文件名前缀，并在两端分别重复 note 和 noteBack。 */
+private val fileNoteFragment = Regex("""#([A-Za-z0-9_-]+\.xhtml)_(note|noteBack)_([0-9]+)""")
+
+private data class FileNote(val file: String, val type: String, val number: String) {
+    val opposite get() = if (type == "note") "noteBack" else "note"
+    val destination get() = "x$file#x${file}_${opposite}_$number"
+}
+
+private fun EpubLink.fileNote(): FileNote? {
+    val (file, type, number) = fileNoteFragment.matchEntire(href ?: return null)?.destructured ?: return null
+    return FileNote(file, type, number)
+}
+
+private fun EpubChapter.fileNoteGroups(
+    links: List<EpubLink>, localFragments: Set<String>, checkCancellation: () -> Unit,
+): Map<FileNote, List<EpubLink>> {
+    val name = path.substringAfterLast('/')
+    val groups = mutableMapOf<FileNote, MutableList<EpubLink>>()
+    for (link in links) {
+        checkCancellation()
+        if (link.kind != EpubLinkKind.Link || link.href?.drop(1) in localFragments) continue
+        val key = link.fileNote() ?: continue
+        if (noteReferenceId(link.sourcePath, checkCancellation) != "${name}_${key.type}_${key.number}") continue
+        groups.getOrPut(key) { mutableListOf() }.add(link)
+    }
+    return groups.filter { (key, parts) ->
+        checkCancellation()
+        parts.joinToString("") { it.label } == "[${key.number}]"
+    }
+}
+
+/** 仅接受两端文件、锚点编号和完整可见注号都互相对应的链接。 */
+private fun EpubChapter.pairedFileNotes(
+    groups: Map<FileNote, List<EpubLink>>, checkCancellation: () -> Unit, load: (String) -> EpubChapter?,
+): MutableMap<List<Int>, EpubLinkKind> {
+    val kinds = mutableMapOf<List<Int>, EpubLinkKind>()
+    for ((file, keys) in groups.keys.groupBy { it.file }) {
+        checkCancellation()
+        val target = resolveEpubDocumentReference(path, "x$file") ?: continue
+        if (target.path == path) continue
+        val other = load(target.path) ?: continue
+        val fragments = mutableSetOf<String>()
+        val reverse = other.fileNoteGroups(collectLinks(other, fragments, checkCancellation), fragments, checkCancellation)
+        for (key in keys) {
+            checkCancellation()
+            val back = FileNote(path.substringAfterLast('/').drop(1), key.opposite, key.number)
+            if (back !in reverse) continue
+            val kind = if (key.type == "note") EpubLinkKind.Footnote else EpubLinkKind.Backlink
+            for (part in groups.getValue(key)) kinds[part.sourcePath] = kind
+        }
+    }
+    return kinds
+}
+
 /** 弱注号只在真实目标也具有冻结注释特征时分类，正文手势可直接使用该结果。 */
 internal fun linkedEpubNoteKinds(
     chapter: EpubChapter, checkCancellation: () -> Unit, loadDocument: (String) -> EpubChapter?,
 ): Map<List<Int>, EpubLinkKind> {
     val documents = mutableMapOf<String, EpubChapter?>(chapter.path to chapter)
-    val kinds = mutableMapOf<List<Int>, EpubLinkKind>()
-    for (reference in readEpubLinks(chapter, checkCancellation)) {
+    val fragments = if (chapter.path.substringAfterLast('/').startsWith('x')) mutableSetOf<String>() else null
+    val links = collectLinks(chapter, fragments, checkCancellation)
+    val groups = fragments?.let { chapter.fileNoteGroups(links, it, checkCancellation) }.orEmpty()
+    val kinds = chapter.pairedFileNotes(groups, checkCancellation) { path ->
+        documents.getOrPut(path) { loadDocument(path) }
+    }
+    for (reference in links) {
         checkCancellation()
-        if (reference.kind != EpubLinkKind.Link) continue
+        if (reference.kind != EpubLinkKind.Link || reference.sourcePath in kinds) continue
         val target = reference.href?.let { resolveEpubDocumentReference(chapter.path, it) } ?: continue
         val fragment = target.fragment?.takeIf(String::isNotEmpty) ?: continue
         val document = documents.getOrPut(target.path) { loadDocument(target.path) } ?: continue
@@ -203,7 +269,12 @@ internal fun resolveEpubLink(
     book: EpubBook, source: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit = {},
 ): EpubResolvedLink {
     checkCancellation()
-    val linked = reference.href?.let { book.linkedDocument(source, it, checkCancellation) }
+    val fileNote = reference.fileNote()?.takeIf {
+        source.noteReferenceKinds[reference.sourcePath] == EpubLinkKind.Footnote &&
+            source.root.findFragmentPath(reference.href?.drop(1), checkCancellation).isEmpty()
+    }
+    val linked = (fileNote?.destination ?: reference.href)?.let { book.linkedDocument(source, it, checkCancellation) }
+    val marker = fileNote?.let { reference.copy(label = "[${it.number}]") } ?: reference
     val target = linked?.let { (chapter, fragment) ->
         fragment?.takeIf(String::isNotEmpty)?.let { resolveNoteTarget(source, chapter, reference, it, checkCancellation) }
     }
@@ -213,7 +284,7 @@ internal fun resolveEpubLink(
         target == null && reference.kind == EpubLinkKind.Footnote && reference.inlineNote == null ->
             source.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.duokanAltNote()
         reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
-        linked != null && target != null -> linkedFootnote(linked.first, target.path, reference,
+        linked != null && target != null -> linkedFootnote(linked.first, target.path, marker,
             source.isHeuristicNoteReference(reference, checkCancellation), checkCancellation)
         else -> null
     }
@@ -228,7 +299,7 @@ internal fun resolveEpubLink(
             })
     }
     checkCancellation()
-    return EpubResolvedLink(reference, destination, footnote)
+    return EpubResolvedLink(marker, destination, footnote)
 }
 
 private fun linkedFootnote(

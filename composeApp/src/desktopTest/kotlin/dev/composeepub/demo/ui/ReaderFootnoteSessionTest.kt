@@ -216,6 +216,40 @@ class ReaderFootnoteSessionTest {
     }
 
     @Test
+    fun `跨文件伪片段按双向同号链接恢复逐字符注号并保留普通跳转`() {
+        fun marker(file: String, target: String, number: Int, type: String) =
+            "[$number]".map { "<a id='x$file.xhtml_${type}_$number' href='#$target.xhtml_${type}_$number'>$it</a>" }
+                .joinToString("")
+        val entries = Fixture.entries().mapValues { (path, bytes) ->
+            if (path == "OPS/book.opf") bytes.decodeToString().replace("chapter", "xchapter").encodeToByteArray() else bytes
+        } + mapOf(
+            "OPS/xchapter0.xhtml" to ("""<html><body><p>大学<sup>${marker("chapter0", "chapter1", 12, "note")}</sup>"""
+                + """${marker("chapter0", "chapter1", 3, "note")}</p></body></html>""").encodeToByteArray(),
+            "OPS/xchapter1.xhtml" to ("""<html><body><p><span id="xchapter1.xhtml_noteBack_12"><span>"""
+                + marker("chapter1", "chapter0", 12, "noteBack") + "</span>伦敦大学</span></p><p>"
+                + marker("chapter1", "other", 3, "noteBack") + "普通链接</p></body></html>").encodeToByteArray(),
+        )
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(360, 500), fixture.measurer)
+            val page = awaitCurrentPage(reader)
+            val chapter = fixture.book.loadChapter(0)
+            assertEquals("大学[12][3]", page.sourceText)
+            assertEquals(List(4) { EpubLinkKind.Footnote } + List(3) { EpubLinkKind.Link }, chapter.links.map { it.kind })
+            for (link in chapter.links.take(4)) {
+                val hit = hitFor(reader, page, link)
+                val resolved = assertNotNull(reader.resolveFootnoteFromHit(hit, page, 0, reader.navigationVersion))
+                assertEquals("伦敦大学", resolved.footnote?.text)
+                assertEquals("伦敦大学", resolved.footnote?.displayText)
+                assertEquals(1, resolved.destination?.chapterIndex)
+            }
+            val notes = fixture.book.loadChapter(1)
+            val styled = dev.composeepub.demo.css.prepareChapterStyles(notes)
+            assertEquals("[3]普通链接", dev.composeepub.demo.position.ChapterTextCoordinates(notes, styled.root).text)
+        }
+    }
+
+    @Test
     fun `跨章数字注号只显示对应的隐藏注释段落并保留普通数字链接`() {
         val entries = Fixture.entries() + mapOf(
             "OPS/chapter0.xhtml" to """

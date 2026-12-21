@@ -79,7 +79,11 @@ internal fun readerFootnoteDisplay(
             it.source == StyledElementSource.Document && it.sourcePath == target
         } ?: return null
     }
-    return readerStyledFootnoteDisplay(root, label, checkCancellation, dialog)
+    // 逐字回链可能跨越多个样式片段，只跳过当前注释文件中同号的回链锚点。
+    val file = footnote.sourceChapter?.path?.substringAfterLast('/')
+    val returnId = if (file != null && label.startsWith('[') && label.endsWith(']'))
+        "${file}_noteBack_${label.drop(1).dropLast(1)}" else null
+    return readerStyledFootnoteDisplay(root, label, checkCancellation, dialog, returnId)
 }
 
 /** 链接定义与直接注释精简树共用同一逐 token 收集和标签剥离顺序。 */
@@ -89,9 +93,9 @@ internal fun readerStyledFootnoteDisplayText(
 
 internal fun readerStyledFootnoteDisplay(
     root: StyledElement, label: String, checkCancellation: () -> Unit,
-    dialog: Boolean = false,
+    dialog: Boolean = false, returnId: String? = null,
 ): ReaderFootnoteDisplay? {
-    val collector = FootnoteTextCollector(root.style, checkCancellation, dialog)
+    val collector = FootnoteTextCollector(root.style, checkCancellation, dialog, returnId)
     // 定义根仍参加弹窗收集；正文隐藏的 display/visibility 只过滤其后代。
     collector.visit(root, isRoot = true)
     return collector.display(label)
@@ -106,6 +110,7 @@ private fun CssStyle.dialogStyle() = CssStyle(
 
 private class FootnoteTextCollector(
     rootStyle: CssStyle, private val checkCancellation: () -> Unit, private val dialog: Boolean,
+    private val returnId: String?,
 ) {
     private val lines = mutableListOf<FootnoteTextLine>()
     private var current = mutableListOf<FootnoteTextSegment>()
@@ -125,7 +130,8 @@ private class FootnoteTextCollector(
                 is StyledText -> append(child.text, style)
                 is StyledElement -> {
                     if (child.source != StyledElementSource.Document || child.tag in footnoteSkippedTags ||
-                        child.isFootnoteBacklink() || child.style.display == CssDisplay.None ||
+                        child.isFootnoteBacklink() ||
+                        (returnId != null && child.tag == "a" && child.attributes["id"] == returnId && "href" in child.attributes) || child.style.display == CssDisplay.None ||
                         child.style.visibility != CssVisibility.Visible) continue
                     if (child.tag == "br") lineBreak() else visit(child, isRoot = false)
                 }
