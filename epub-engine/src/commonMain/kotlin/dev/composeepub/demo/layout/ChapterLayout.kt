@@ -453,7 +453,7 @@ private class ChapterFlow(
         if (node.tag == "li") lists.lastOrNull()?.let { pendingMarker = PendingMarker(it, node) }
         decorations = paragraphs.decorations(style, previousDecorations)
         if (style.breakBefore) prepared.breakPage()
-        placeBlock(node, parent, promoted, allowTextFloat)
+        placeBlock(node.fitPageHeading(parent), parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         checkpoint?.invoke()
         decorations = previousDecorations
@@ -490,6 +490,17 @@ private class ChapterFlow(
             else -> measured.copy(size = images.imageSize(node.style, parent, measured.intrinsicSize))
         }
         return BleedingImage(parent, image, edges)
+    }
+
+    /** 整屏弹性卷名的上下内缩计入页高。块盒与弹性布局共用内容高度，横向盒模型保持不变。 */
+    private fun StyledElement.fitPageHeading(parent: FlowBox): StyledElement {
+        if (style.display != CssDisplay.Flex || tag !in HEADINGS || style.writingMode != CssWritingMode.HorizontalTb ||
+            style.boxSizing != CssBoxSizing.ContentBox ||
+            parent.height != viewportHeight.toFloat() || style.height?.resolve(parent.height) != parent.height
+        ) return this
+        val inset = style.padding.top.resolve(parent.width) + style.padding.bottom.resolve(parent.width) + style.border.vertical
+        if (inset <= 0f) return this
+        return copy(style = style.copy(height = CssLength((parent.height - inset).coerceAtLeast(0f))))
     }
 
     private suspend fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {

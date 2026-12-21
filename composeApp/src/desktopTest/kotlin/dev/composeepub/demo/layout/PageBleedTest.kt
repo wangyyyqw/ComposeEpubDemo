@@ -334,6 +334,24 @@ class PageBleedTest {
     }
 
     @Test
+    fun 整屏卷名的上下内边距计入页高且不产生纯背景尾页() {
+        val title = "<h1>第一卷 乌子行</h1>"
+        val css = "body{background:url(banner.png) center/cover no-repeat}" +
+            "h1{display:flex;align-items:center;justify-content:center;height:100vh;padding:10px;font-size:28px}"
+        val page = pages(title, css).single()
+        assertEquals("第一卷 乌子行", page.sourceText)
+        assertEquals(344f, page.flowExtent, .01f)
+        val line = page.tableLines.single()
+        assertEquals(172f, line.rect.center.y, .1f)
+        assertNotNull(page.hitTest(line.rect.center, index))
+        val asymmetric = "h1{padding:20px 10px 4px;border:2px solid red;flex-direction:column}"
+        val reference = pages(title, "$css $asymmetric h1{box-sizing:border-box}").single()
+        assertEquals(reference.tableLines.single().rect, pages(title, css + asymmetric).single().tableLines.single().rect)
+        assertEquals(listOf("第一卷 乌子行", "正文"), pages("$title<p>正文</p>", css).map { it.sourceText })
+        assertEquals(2, pages(title, "$css h1{height:150vh}").size)
+    }
+
+    @Test
     fun 满页弹性版权页的内边距不把背景挤到下一页() {
         val css = "body{display:flex;height:100vh;padding:20px;align-items:center;justify-content:center;" +
             "background:url(banner.png) center/cover no-repeat} div{padding:8px;background:white}"
