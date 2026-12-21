@@ -19,6 +19,23 @@ class FlexColumnParityTest {
     private val image = ImageBitmap(64, 32)
 
     @Test
+    fun 绝对定位的整层遮罩位于卡片下方且不单独分页() {
+        val css = "body{display:flex;flex-direction:column;min-height:100vh;align-items:center;" +
+            "justify-content:center;position:relative;overflow:hidden}" +
+            "body::before{content:'';position:absolute;top:0;left:0;width:100%;height:100%;" +
+            "background:rgba(128,128,128,.7);z-index:1}" +
+            "body>*{position:relative;z-index:2;width:80%;background:#321;padding:5px}"
+        val page = render("<div><p>书名</p><p>简介</p></div>", css).single()
+        assertEquals("书名简介", page.sourceText)
+        val (mask, card) = page.backgrounds
+        assertEquals(240f, mask.rect.width, .01f)
+        assertEquals(100f, mask.rect.height, .01f)
+        assertEquals(mask.rect.center, card.rect.center)
+        assertTrue(mask.paintOrder < card.paintOrder)
+        assertTrue(page.lines.all { card.rect.contains(it.rect.center) })
+    }
+
+    @Test
     fun 弹性项内的半透明卡片保留整块背景与标题分隔线() {
         val css = "body{display:flex;justify-content:center;align-items:center;min-height:100px}" +
             "*{box-sizing:border-box}.container{width:80%;padding:10px}" +

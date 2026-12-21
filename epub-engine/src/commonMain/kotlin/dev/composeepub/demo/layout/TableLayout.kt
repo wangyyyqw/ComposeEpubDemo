@@ -51,6 +51,7 @@ internal data class MeasuredTable(
     val headerHeight: Float,
     val startOffset: Int,
     val endOffset: Int,
+    val flexBackdrop: CssStyle? = null,
 )
 
 internal data class MeasuredTableCaption(

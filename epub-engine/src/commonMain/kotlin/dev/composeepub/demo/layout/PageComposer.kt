@@ -1503,6 +1503,7 @@ internal class PageComposer(
         val table = piece.table
         val rect = Rect(box.left, top, box.left + table.width, top + piece.height)
         val caption = table.caption
+        table.flexBackdrop?.let { addBackground(it.readerBackground(rect)) }
         val bodyTop = top + piece.topCaption
         val body = rect.copy(top = bodyTop + piece.headerOffset, bottom = rect.bottom - piece.bottomCaption)
         if (caption != null && !caption.bottom) {

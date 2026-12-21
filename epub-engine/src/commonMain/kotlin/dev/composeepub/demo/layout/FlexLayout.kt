@@ -10,12 +10,16 @@ import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssFlexWrap
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssJustifyContent
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.autoMargin
+import dev.composeepub.demo.css.positionOffsets
+import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.max
@@ -35,12 +39,39 @@ internal class FlexLayout(
         element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float = box.width,
     ): MeasuredTable? {
         val style = element.style
-        return when (style.flexDirection) {
-            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, startOffset)
-            CssFlexDirection.Column -> measureColumn(element, box, startOffset, containingWidth)
+        val backdrop = element.flexBackdrop()
+        val flow = if (backdrop == null) element else element.copy(children = element.children.drop(1))
+        val table = when (style.flexDirection) {
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, startOffset)
+            CssFlexDirection.Column -> measureColumn(flow, box, startOffset, containingWidth)
             // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
             CssFlexDirection.ColumnReverse -> null
         }
+        return if (backdrop == null) table else table?.copy(flexBackdrop = backdrop)
+    }
+
+    /** 铺满定位容器且位于所有内容下方的空遮罩只参与绘制，不参与弹性分配或分页。 */
+    private fun StyledElement.flexBackdrop(): CssStyle? {
+        if (style.position == CssPosition.Static || style.padding != CssInsets()) return null
+        val before = children.firstOrNull() as? StyledElement ?: return null
+        if (before.source != StyledElementSource.Before || (before.children.singleOrNull() as? StyledText)?.text != "") return null
+        val layer = before.style
+        val offsets = layer.positionOffsets ?: return null
+        val full = CssLength(100f, CssLengthUnit.Percent)
+        if (layer.display == CssDisplay.None || layer.position != CssPosition.Absolute ||
+            offsets.left?.value != 0f || offsets.top?.value != 0f || layer.width != full || layer.height != full ||
+            layer.maxWidth != null || layer.maxHeight != null || layer.minWidth != null || layer.minHeight != null ||
+            layer.margin != CssInsets() || layer.padding != CssInsets() || layer.border.horizontal + layer.border.vertical != 0f ||
+            layer.backdropFilters.isNotEmpty() ||
+            layer.opacity != 1f || layer.transforms.isNotEmpty() || layer.filters.isNotEmpty() || layer.clipPath != null
+        ) return null
+        for (child in children) {
+            checkCancellation()
+            if (child === before || child is StyledText && child.text.isBlank()) continue
+            if (child !is StyledElement) return null
+            if (child.style.display != CssDisplay.None && child.style.zIndex <= layer.zIndex) return null
+        }
+        return layer
     }
 
     /** 生成节点已在样式阶段求值。匿名文本只继承文字样式，不复制父盒尺寸、间距和装饰。 */
