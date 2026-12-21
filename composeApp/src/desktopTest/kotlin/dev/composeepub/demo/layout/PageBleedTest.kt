@@ -49,6 +49,19 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 整页背景图上的居中引文保留按版心宽度计算的百分比上边距() {
+        val body = "<p>第一行<br/>第二行<br/>第三行</p>"
+        val background = "body{margin:0 1%;background:url(banner.png) top center/cover no-repeat fixed}"
+        val quote = "p{margin:80% 0;text-align:center;font-size:75%;line-height:130%}"
+        val page = pages(body, background + quote, reader = CssReaderStyle(fontSize = 20f)).single()
+        assertNotNull(page.authorPageBackgroundImage)
+        assertEquals(3, page.lines.size)
+        assertEquals(216f * .98f * .8f, page.lines.first().rect.top, .1f)
+        assertTrue(page.lines.all { it.rect.bottom <= 344f })
+        assertEquals(0f, pages(body, quote).single().lines.first().rect.top, .1f)
+    }
+
+    @Test
     fun 标题负上边距可进入安全区但不拉伸背景() {
         for (margin in listOf(28, 40)) {
             val page = pages("<h1>简介</h1>", "h1{margin:-${margin}px auto 0;padding-top:45px;" +

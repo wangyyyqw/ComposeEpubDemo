@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
+import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderSide
@@ -188,6 +189,13 @@ internal class PageComposer(
     fun beginBlock(box: PreparedBox) {
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
+        // 整页背景上的居中文字用百分比上边距避开装饰，保留已折叠的留白，不再叠加。
+        if (pages.isEmpty() && !draft.hasContent && authorPageBackgroundImage?.size == CssBackgroundSize.Cover &&
+            box.node.style.textAlign == CssTextAlign.Center
+        ) {
+            val margin = box.node.style.margin.top
+            if (margin.unit == CssLengthUnit.Percent && margin.value > 0f) draft.keepOpeningMargin = true
+        }
         val startLeading = leading + pendingMargin
         if (!publicationSpecialAxis && box.insetTop > 0f) {
             leading += pendingMargin + box.insetTop
