@@ -94,6 +94,26 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 纵向居中的自动宽度引文框按可用宽度换行并保留右对齐出处() {
+        val quote = "引文正文".repeat(12)
+        val card = EpubElement("div", mapOf("class" to "card"), listOf(
+            EpubElement("p", emptyMap(), listOf(EpubText(quote))),
+            EpubElement("cite", emptyMap(), listOf(EpubText("出处"))),
+        ))
+        val css = ".row{display:flex;flex-direction:column;align-items:center}" +
+            ".card{margin:0 16px;padding:8px;border:2px solid black}" +
+            "p{margin:0;text-indent:2em}cite{display:block;text-align:right}"
+        val page = pages(chapterWithItems(css, card)).single()
+        val frame = page.borders.single().rect
+        assertEquals(16f, frame.left, .01f)
+        assertEquals(304f, frame.right, .01f)
+        assertEquals(quote + "出处", page.sourceText)
+        assertTrue(page.tableLines.size >= 4)
+        assertTrue(page.tableLines.all { it.rect.left >= 26f && it.rect.right <= 294.01f })
+        assertEquals(294f, page.tableLines.last().rect.right, .01f)
+    }
+
+    @Test
     fun `页面根纵向 flex 按页高居中`() {
         val path = "OPS/flex.xhtml"
         val items = listOf(

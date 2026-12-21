@@ -297,7 +297,8 @@ internal class FlexLayout(
         val width = when {
             style.alignItems == CssAlignItems.Stretch && item.autoSides == 0 -> available
             css.width != null -> css.resolveBoxWidth(container)
-            else -> item.maxWidth
+            // 自动宽度的短内容保持自然宽度，长内容在扣除边距和边框后换行。
+            else -> minOf(item.maxWidth, available)
         }
         val minimum = css.minWidth?.resolve(container) ?: 0f
         val maximum = css.maxWidth?.resolveOrNull(container) ?: Float.MAX_VALUE
