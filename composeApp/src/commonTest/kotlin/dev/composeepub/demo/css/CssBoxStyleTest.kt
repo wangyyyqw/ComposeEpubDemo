@@ -9,6 +9,25 @@ import kotlin.test.assertTrue
 
 class CssBoxStyleTest {
     @Test
+    fun 四边零一写法只关闭零值边并保留其他边的原有样式() = withBody(
+        """
+        p { border: 3px dashed #123; border-right-width: 2px }
+        .up { border-width: 1 1 0 1 }
+        .down { border-width: 0 1 1 1 !important; border-top-width: 4px }
+        .invalid { border-width: 1 2 0 1 }
+        """.trimIndent(),
+        "<p class='up'>上</p><p class='down'>下</p><p class='invalid'>普通</p>",
+    ) { body ->
+        val up = body.element().style.border
+        val down = body.element(1).style.border
+        val original = body.element(2).style.border
+        assertEquals(3f, original.bottom.width)
+        assertEquals(2f, original.right.width)
+        assertEquals(original.copy(bottom = original.bottom.copy(width = 0f)), up)
+        assertEquals(original.copy(top = original.top.copy(width = 0f)), down)
+    }
+
+    @Test
     fun borderShorthandsResetComponentsAndInvalidDeclarationsDoNotWin() = withBody(
         """
         p { color: #345; border: 2px dashed red; border-left: solid; border-top-width: 1em;

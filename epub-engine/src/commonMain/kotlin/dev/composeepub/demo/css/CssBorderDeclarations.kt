@@ -133,6 +133,12 @@ internal fun expandBorderDeclaration(
     val values = if (groups.size == 1) {
         val words = value.cssWords()
         if (words.isEmpty() || words.size > groups.single().size) return emptyList()
+        // 部分 EPUB 用四个无单位的 0/1 表示边框开关。只覆盖关闭的边，保留其他边的级联线宽。
+        if (name == "border-width" && words.size == 4 && words.all { it == "0" || it == "1" }) {
+            return BORDER_WIDTHS.mapIndexedNotNull { index, side ->
+                if (words[index] == "0") CssDeclaration(side, CssMeasure(0f, CssUnit.Px), important) else null
+            }
+        }
         val sides = fourSides(words, groups.single().size)
         return groups.single().zip(sides).map { (property, word) ->
             CssDeclaration(property, parseBorderLonghand(property, word) ?: return emptyList(), important)
