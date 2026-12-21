@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxShadow
@@ -118,6 +119,15 @@ internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Bo
     else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawOutlineStroke(background, prepared) }
 }
 
+internal fun CssBorderSide.dashIntervals(): FloatArray {
+    val width = effectiveWidth
+    return when {
+        style == CssBorderStyle.Dotted -> floatArrayOf(width, width)
+        width < 3f -> floatArrayOf(width * 3f, width * 2f)
+        else -> floatArrayOf(width * 2f, width)
+    }
+}
+
 private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: Boolean) {
     val box = background.backgroundBox ?: return
     val decoration = box.decoration ?: return
@@ -128,8 +138,7 @@ private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: 
     if (width <= 0f || rect.isEmpty) return
     val dash = when (line.style) {
         CssBorderStyle.Solid -> null
-        CssBorderStyle.Dashed -> if (width < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
-        CssBorderStyle.Dotted -> floatArrayOf(width, width)
+        CssBorderStyle.Dashed, CssBorderStyle.Dotted -> line.dashIntervals()
         else -> {
             val border = ReaderBorder(CssBorders(line, line, line, line), rect.inflate(width / 2f), true, true)
             return drawReaderBorder(border, BlendMode.SrcOver)

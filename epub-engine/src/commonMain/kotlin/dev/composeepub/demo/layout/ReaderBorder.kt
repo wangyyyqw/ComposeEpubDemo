@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -102,13 +103,22 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     val side = sides.left
     val width = side.effectiveWidth
     if (width <= 0f || side != sides.right || side != sides.top || side != sides.bottom) return false
-    if (side.style != CssBorderStyle.Solid && side.style != CssBorderStyle.Double) return false
     val start = border.starts || border.clone
     val end = border.ends || border.clone
     val shape = box.slice(start, end)
     val rect = border.rect
     val outer = rect.copy(top = if (start) rect.top else rect.top - width, bottom = if (end) rect.bottom else rect.bottom + width)
     val color = Color((side.color ?: 0xFF000000u).toInt())
+    if (side.style == CssBorderStyle.Dashed || side.style == CssBorderStyle.Dotted) {
+        val center = outer.deflate(width / 2f)
+        if (center.isEmpty) return false
+        val stroke = Stroke(width, pathEffect = PathEffect.dashPathEffect(side.dashIntervals()))
+        clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+            drawPath(shape.shape(center, -width / 2f), color, style = stroke, blendMode = blend)
+        }
+        return true
+    }
+    if (side.style != CssBorderStyle.Solid && side.style != CssBorderStyle.Double) return false
     fun ring(inset: Float, stripe: Float) {
         val bounds = outer.deflate(inset)
         if (bounds.isEmpty) return

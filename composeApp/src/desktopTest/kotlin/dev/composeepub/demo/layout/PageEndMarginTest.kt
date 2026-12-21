@@ -1,6 +1,10 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -16,6 +20,26 @@ class PageEndMarginTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val intro = "<div><p>甲</p><p>乙</p></div>"
     private val frame = "div{border:1px solid transparent}p{margin-bottom:10px}"
+
+    @Test
+    fun 单页最小高度补白不挤走信息框末行且圆角虚线沿轮廓绘制() {
+        val css = "body{min-height:160px}div{margin:18px 0;padding:6px;border:1px dashed black;border-radius:10px}"
+        val page = pages("<div><p>制作信息</p><p>进行阅<br/>读。</p></div>", css, 160).single()
+        assertTrue(page.sourceText.endsWith("读。"))
+        val frame = page.borders.single()
+        assertTrue(frame.ends)
+        assertEquals(page.lines.last().rect.bottom + 7f, frame.rect.bottom, .1f)
+        val image = ImageBitmap(100, 160)
+        CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, Canvas(image), Size(100f, 160f)) {
+            drawReaderPage(page)
+        }
+        val pixels = image.toPixelMap()
+        val top = frame.rect.top.toInt()
+        assertEquals(0f, pixels[0, top].alpha)
+        assertTrue((1..5).any { x -> (1..5).any { y -> pixels[x, top + y].alpha > 0f } })
+        val edge = (12..87).map { pixels[it, top].alpha }
+        assertTrue(edge.any { it > 0f } && edge.any { it == 0f })
+    }
 
     @Test
     fun `末段正外边距只占页内余量且透明底框不另起背景页`() {

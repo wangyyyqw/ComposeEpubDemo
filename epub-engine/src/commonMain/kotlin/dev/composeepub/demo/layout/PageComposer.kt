@@ -262,11 +262,13 @@ internal class PageComposer(
     private fun blockTail(box: PreparedBox, difference: Float, pendingExtent: Float = 0f): Float {
         val tail = difference.coerceAtLeast(0f) + box.insetBottom
         val style = box.node.style
-        val declared = style.height ?: return tail
-        // 单页文档的百分比高度补白可能叠加折叠外边距和根内边距，仅收短页末补白。
-        if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body" ||
-            declared.unit != CssLengthUnit.Percent || declared.value > 100f || style.minHeight != null
-        ) return tail
+        if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body") return tail
+        // 根元素的单页补白与折叠外边距合计可能超高，不能因此把末行挤到下一页。
+        val declared = style.height
+        if (declared == null) {
+            val minimum = style.minHeight ?: return tail
+            if (difference <= 0f || minimum.resolve(height.toFloat()) > height) return tail
+        } else if (declared.unit != CssLengthUnit.Percent || declared.value > 100f || style.minHeight != null) return tail
         return minOf(tail, (height - flowTop(trimMargin = false) - pendingExtent).coerceAtLeast(0f))
     }
 
