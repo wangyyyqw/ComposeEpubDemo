@@ -20,6 +20,22 @@ class PositionedPaginationTest {
     private val picture = ImageBitmap(40, 20)
 
     @Test
+    fun 负层级虚线伪元素跟随父框高度与圆角且不占用正文空间() {
+        val base = ".box{position:relative;border:2px solid black;border-radius:10px;padding:5px}"
+        val overlay = ".box::after{content:'';position:absolute;top:-2px;bottom:-2px;left:-2px;right:-2px;" +
+            "border:2px dashed black;border-radius:inherit;box-sizing:border-box;z-index:-1}"
+        val body = "<div class='box'><p>版权信息</p><p>译者</p></div>"
+        val page = render(body, base + overlay).single()
+        val (outer, dashed) = page.borders
+        assertEquals(outer.rect, dashed.rect)
+        assertEquals(assertNotNull(outer.roundedBox?.radius), dashed.roundedBox?.radius)
+        val group = page.paintGroups.single { it.id == dashed.paintGroupId }
+        assertEquals(-1, group.zIndex)
+        assertEquals(outer.paintGroupId, group.parentId)
+        assertEquals(render(body, base).single().lines.map { it.rect }, page.lines.map { it.rect })
+    }
+
+    @Test
     fun 空伪元素内框跟随定位祖先分片且不改变正文分页() {
         val css = """
             .box{position:relative;border:2px solid blue;padding:5px}

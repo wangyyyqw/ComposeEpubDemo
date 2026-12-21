@@ -123,7 +123,7 @@ internal fun StyledElement.isStretchBorder(): Boolean {
             width == null && height == null && minWidth == null && minHeight == null &&
             maxWidth == null && maxHeight == null && border.horizontal + border.vertical > 0f &&
             borderImage == null && backgroundColor == null && backgroundLayers.isEmpty() &&
-            backgroundPosition.area.decoration?.visible != true && opacity == 1f && zIndex == 0 &&
+            backgroundPosition.area.decoration?.visible != true && opacity == 1f && zIndex <= 0 &&
             transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
             clipPath == null && mixBlendMode == CssMixBlendMode.Normal
     }

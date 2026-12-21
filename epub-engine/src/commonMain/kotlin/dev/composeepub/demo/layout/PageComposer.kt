@@ -2041,6 +2041,30 @@ internal class PageComposer(
         return extent to rects
     }
 
+    /** 四边定位的空框在父框分片确定后测量，负层级保留在独立绘制组中。 */
+    private fun placeStretchBorders(scrollRects: Map<PageBand, Rect>) {
+        for ((band, range) in draft.bands) {
+            for (style in band.stretchBorders) {
+                val clone = band.container?.clone == true
+                fun inset(rect: Rect) = band.stretchBorderRect(style, rect, range.starts || clone, range.ends || clone)
+                val rect = inset(band.rect(range))
+                val scrollRect = scrollRects[band]?.let(::inset)
+                val group = if (style.zIndex < 0) {
+                    val id = nextPaintGroupId++
+                    draft.floatPaintGroups += ReaderPaintGroup(
+                        id, band.ownerGroupId, 1f, range.order, borderBox = rect, scrollRect = scrollRect, zIndex = style.zIndex,
+                    )
+                    id
+                } else band.ownerGroupId
+                draft.tableBorders += ReaderBorder(
+                    style.border, rect, range.starts, range.ends, clone,
+                    paintGroupId = group, paintOrder = range.order,
+                    scrollRect = scrollRect, roundedBox = style.readerBackgroundBox(),
+                )
+            }
+        }
+    }
+
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
         val (flowExtent, scrollRects) = scrollDecorationRects(repeatDecoration)
@@ -2063,6 +2087,7 @@ internal class PageComposer(
             }
         }
         placePositioned()
+        placeStretchBorders(scrollRects)
         val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
@@ -2081,15 +2106,6 @@ internal class PageComposer(
             }
         } + draft.tableBackgrounds.map { it.shifted(relative.of(it.paintGroupId)) }
         val borders = draft.bands.mapNotNull { (band, range) ->
-            for (style in band.stretchBorders) {
-                val clone = band.container?.clone == true
-                fun inset(rect: Rect) = band.stretchBorderRect(style, rect, range.starts || clone, range.ends || clone)
-                draft.tableBorders += ReaderBorder(
-                    style.border, inset(band.rect(range)), range.starts, range.ends, clone,
-                    paintGroupId = band.ownerGroupId, paintOrder = range.order,
-                    scrollRect = scrollRects[band]?.let(::inset), roundedBox = style.readerBackgroundBox(),
-                )
-            }
             val sides = band.border
             val hasSides = sides != null && sides.horizontal + sides.vertical > 0f
             if (!hasSides && band.borderImage == null) return@mapNotNull null
