@@ -21,6 +21,27 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 行首标签后的文字换行时续行不重复绘制首行笔画() {
+        val value = " 美国 / 英国 - 剧情 / 科幻 / 悬疑"
+        val css = "p{margin:0;line-height:1.6}span{display:inline-block;background:blue;color:white;" +
+            "font-size:.9em;padding:.2em .6em;margin-right:.5em;border-radius:.4em}"
+        for (align in listOf("left", "justify")) {
+            val page = layout("<p><span>地区</span>$value</p>", css + "p{text-align:$align}", 256).first
+            val slices = page.textSlices.filterNot { it.layout.layoutInput.text.text == "地区" }
+            assertEquals(2, slices.size)
+            assertEquals(1, slices.first().layout.placeholderRects.size)
+            assertTrue(slices.last().layout.placeholderRects.isEmpty())
+            assertEquals("地区$value", page.sourceText)
+            for ((line, slice) in page.lines.zip(slices)) {
+                assertEquals(1, slice.layout.lineCount)
+                val original = line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+                assertEquals(original, slice.layout.layoutInput.text.text)
+                assertEquals(line.baseline, slice.origin.y + slice.layout.firstBaseline, .01f)
+            }
+        }
+    }
+
+    @Test
     fun 弹性卡片和行内标签按各自阅读字号换算内边距() {
         val body = "<div><section><h2>电影</h2><p><span>年份</span> 2010</p></section></div>"
         val css = "body,div{display:flex}div{width:100%;padding:1.5em}" +

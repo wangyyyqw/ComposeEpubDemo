@@ -517,7 +517,7 @@ internal class ParagraphLayout(
             css.whiteSpace == CssWhiteSpace.Normal
         ) filled.map(::alignRtlWrap) else filled
         checkCancellation()
-        val painted = positionLineGradients(aligned, alignedParagraph, css, box.width)
+        val painted = positionLineGradients(isolateLabelLines(aligned, alignedParagraph), alignedParagraph, css, box.width)
         return HorizontalRubyLayout(measurer, metrics, checkCancellation)
             .apply(paragraph, original, painted, css.writingMode, plan.map)
     }
@@ -951,6 +951,14 @@ internal class ParagraphLayout(
         return paint to metrics
     }
 
+    /** 行首标签抬高首行后，续行再平移整个段落会带出上一行的笔画。保留两端对齐已生成的单行。 */
+    private fun isolateLabelLines(lines: List<MeasuredLine>, paragraph: InlineParagraph): List<MeasuredLine> {
+        val label = paragraph.boxes.singleOrNull() ?: return lines
+        if (lines.size < 2 || label.layoutOffset != 0 || label.content == null || paragraph.images.isNotEmpty() ||
+            lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
+        return isolateParagraphLines(lines)
+    }
+
     /** 紧行高的章号和大字章名共用段落时，分行裁剪会把越界笔画拆到两个基线上。 */
     private fun isolateLargeTitleLines(lines: List<MeasuredLine>): List<MeasuredLine> {
         if (lines.size != 2 || !lines.first().line.hardBreak) return lines
@@ -964,9 +972,13 @@ internal class ParagraphLayout(
             size.isEm && size.value * input.style.fontSize.value > height.value ||
                 size.isSp && size.value > height.value
         }) return lines
-        // 显式换行本就分开塑形，避免平台行宽取整差异阻止独绘。
+        return isolateParagraphLines(lines)
+    }
+
+    private fun isolateParagraphLines(lines: List<MeasuredLine>): List<MeasuredLine> {
         return lines.map { measured ->
             val line = measured.line
+            if (line.textLayout.lineCount == 1) return@map measured
             val end = line.layoutEnd - if (line.hardBreak) 1 else 0
             val local = isolatedLine(line, end, TextUnit.Unspecified) ?: return lines
             measured.copy(isolatedPaint = local)
@@ -996,6 +1008,7 @@ internal class ParagraphLayout(
         checkCancellation()
         val local = withTextStyleCache { measurer.measure(
             text = input.text.subSequence(start, end), softWrap = false,
+            placeholders = if (start == 0) input.placeholders else emptyList(),
             style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left, lineHeight = height),
             layoutDirection = input.layoutDirection, density = input.density,
         ) }
