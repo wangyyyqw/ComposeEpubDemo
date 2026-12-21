@@ -467,7 +467,7 @@ private class ChapterFlow(
         if (node.tag == "li") lists.lastOrNull()?.let { pendingMarker = PendingMarker(it, node) }
         decorations = paragraphs.decorations(style, previousDecorations)
         if (style.breakBefore) prepared.breakPage()
-        placeBlock(node.fitPageHeading(parent), parent, promoted, allowTextFloat)
+        placeBlock(node.fitPageHeading(parent).fitDecorativeFrame(parent.width), parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         checkpoint?.invoke()
         decorations = previousDecorations
@@ -504,6 +504,29 @@ private class ChapterFlow(
             else -> measured.copy(size = images.imageSize(node.style, parent, measured.intrinsicSize))
         }
         return BleedingImage(parent, image, edges)
+    }
+
+    private fun StyledElement.fitDecorativeFrame(available: Float): StyledElement {
+        if (style.borderImage == null || this === backgroundRoot || style.display != CssDisplay.Block ||
+            style.position != CssPosition.Static || style.float != CssFloat.None || isImage() ||
+            style.writingMode != CssWritingMode.HorizontalTb || style.boxSizing != CssBoxSizing.ContentBox ||
+            style.width?.unit != CssLengthUnit.Px || style.margin.left != autoMargin || style.margin.right != autoMargin
+        ) return this
+        val border = style.border
+        val room = available - style.padding.left.resolve(available) - style.padding.right.resolve(available)
+        val remaining = room - style.resolveBoxWidth(available)
+        if (border.horizontal <= 0f || remaining >= border.horizontal) return this
+
+        // 四边同比收窄以保持九宫格角图比例。连正文都放不下时，保留一像素边线并让文字换行。
+        val target = if (remaining > 0f) remaining else minOf(2f, border.horizontal, room.coerceAtLeast(0f))
+        val scale = target / border.horizontal
+        val fitted = border.copy(
+            top = border.top.copy(width = border.top.width * scale),
+            right = border.right.copy(width = border.right.width * scale),
+            bottom = border.bottom.copy(width = border.bottom.width * scale),
+            left = border.left.copy(width = border.left.width * scale),
+        )
+        return copy(style = style.copy(border = fitted, width = style.width.takeIf { remaining > 0f }))
     }
 
     /** 整屏弹性卷名的上下内缩计入页高。块盒与弹性布局共用内容高度，横向盒模型保持不变。 */
