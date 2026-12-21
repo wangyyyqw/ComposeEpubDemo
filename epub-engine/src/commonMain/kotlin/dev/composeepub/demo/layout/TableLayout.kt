@@ -246,6 +246,12 @@ internal class TableLayout(
         var maximum = 0f
         for (paragraph in content.paragraphs) {
             checkCancellation()
+            // 纯换行没有字形宽度，沿用单元格测高的最小宽度，避免零宽表格被整块跳过。
+            if (paragraph.paragraph.text.text.let { it.isNotEmpty() && it.all { ch -> ch == '\n' } }) {
+                minimum = max(minimum, 1f)
+                maximum = max(maximum, 1f)
+                continue
+            }
             val widths = paragraphs.intrinsicWidths(paragraph.paragraph,
                 paragraph.style.copy(textTransform = content.cell.style.textTransform, hyphens = content.cell.style.hyphens), table = true)
             minimum = max(minimum, widths.minimum)

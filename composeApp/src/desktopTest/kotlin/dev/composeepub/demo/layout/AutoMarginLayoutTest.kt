@@ -207,6 +207,24 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 页首空格保留留白且居中扉页的空表格保留换行高度() {
+        val body = "<p>  </p><div><table><tr><td><br/><br/><br/></td></tr></table>" +
+            "<p>POLICE ACADEMY<br/>警校风云</p><table><tr><td>吕<br/>铮<br/>◎<br/>著</td></tr></table></div>"
+        val css = "div{width:600px;height:800px;margin:auto}p{margin:0;text-align:center;text-indent:0}" +
+            "table{margin:0 auto;border:1px solid black;border-collapse:collapse}td{padding:0;line-height:20px}"
+        for (width in listOf(320, 640)) {
+            val page = layout(body, css, width).first
+            val (top, bottom) = page.borders
+            assertTrue(top.rect.top > 0f)
+            assertTrue(top.rect.height >= 60f)
+            assertEquals(width / 2f, top.rect.center.x, .1f)
+            assertEquals(width / 2f, bottom.rect.center.x, .1f)
+            assertTrue(page.lines.all { it.rect.left >= 0f && it.rect.right <= width })
+            assertEquals("POLICE ACADEMY\n警校风云吕\n铮\n◎\n著", page.sourceText.trim())
+        }
+    }
+
+    @Test
     fun 超宽居中页面外框随屏宽重排且不按固定高度追加空页() {
         val text = "制作说明中的文字应当完整显示在页面内。".repeat(3)
         val body = "<div class='frame'><div class='panel'>$text</div></div>"

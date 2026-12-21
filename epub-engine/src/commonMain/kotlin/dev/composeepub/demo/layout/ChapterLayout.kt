@@ -246,7 +246,8 @@ internal suspend fun paginateChapterCooperatively(
     val styledFlow = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
-    val flowRoot = if (chapter.layoutExtension.isFixedLike) styledFlow else styledFlow.fitPageFrame(viewportWidth.toFloat())
+    val flowRoot = if (chapter.layoutExtension.isFixedLike) styledFlow else
+        styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
     val resumeOffset = if (resume == null) 0 else {
         (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
     }
@@ -294,17 +295,30 @@ internal suspend fun paginateChapterCooperatively(
 }
 
 /** 在折叠外边距前重排独占正文的超宽居中页面框，让百分比按实际宽度计算，高度随内容变化。 */
-private fun StyledElement.fitPageFrame(viewport: Float): StyledElement {
+private fun StyledElement.fitPageFrame(viewport: Float, height: Float): StyledElement {
     val body = children.firstOrNull { it is StyledElement && it.tag == "body" } as? StyledElement ?: return this
-    val frame = body.children.singleOrNull { it !is StyledText || it.text.isNotBlank() } as? StyledElement ?: return this
+    // 扉页常用纯空格段落作留白，只在判断外框是否独占正文时跳过它。
+    var hasSpacer = false
+    val frame = body.children.singleOrNull { child ->
+        when {
+            child is StyledText -> child.text.isNotBlank()
+            child is StyledElement && child.tag == "p" &&
+                (child.children.singleOrNull() as? StyledText)?.text?.isBlank() == true -> {
+                hasSpacer = true
+                false
+            }
+            else -> true
+        }
+    } as? StyledElement ?: return this
     val css = frame.style
     val width = css.width ?: return this
     if (css.display != CssDisplay.Block || css.position != CssPosition.Static || css.float != CssFloat.None ||
         css.writingMode != CssWritingMode.HorizontalTb || frame.isImage() ||
         css.margin.left != autoMargin || css.margin.right != autoMargin ||
-        width.unit != CssLengthUnit.Px || css.height?.unit != CssLengthUnit.Px ||
-        width.value <= body.style.resolveBoxWidth(style.resolveBoxWidth(viewport))) return this
-    val resized = frame.copy(style = css.copy(width = null, height = null))
+        width.unit != CssLengthUnit.Px || css.height?.unit != CssLengthUnit.Px) return this
+    val tooWide = width.value > body.style.resolveBoxWidth(style.resolveBoxWidth(viewport))
+    if (!tooWide && (!hasSpacer || css.height.value < height)) return this
+    val resized = frame.copy(style = css.copy(width = width.takeUnless { tooWide }, height = null))
     val content = body.copy(children = body.children.map { if (it === frame) resized else it })
     return copy(children = children.map { if (it === body) content else it })
 }

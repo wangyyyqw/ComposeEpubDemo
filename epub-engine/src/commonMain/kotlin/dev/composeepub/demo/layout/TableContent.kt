@@ -325,7 +325,11 @@ internal class TableCellContentBuilder(
         if (!cellSource) return paragraph
         val text = paragraph.text.text
         val first = text.indexOfFirst { !it.isWhitespace() }
-        if (first < 0) return paragraph.takeIf { it.boxes.isNotEmpty() }
+        if (first < 0) return paragraph.takeIf {
+            it.boxes.isNotEmpty() || it.sourceText.isEmpty() && it.sourceMarkers.any { marker ->
+                marker.kind == ReaderSourceMarkerKind.HardBreak
+            }
+        }
         val last = text.indexOfLast { !it.isWhitespace() } + 1
         // 格首 br 只占行高，不占原文偏移。保留它，仍裁掉普通首尾空白。
         val start = paragraph.sourceMarkers.firstOrNull {
