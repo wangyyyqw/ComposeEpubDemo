@@ -21,6 +21,26 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 弹性卡片和行内标签按各自阅读字号换算内边距() {
+        val body = "<div><section><h2>电影</h2><p><span>年份</span> 2010</p></section></div>"
+        val css = "body,div{display:flex}div{width:100%;padding:1.5em}" +
+            "section{background:white;padding:1.2em;border-radius:.8em;max-width:25em}p{margin:0}" +
+            "h2{border-bottom:2px solid green;padding-bottom:.3em;font-size:1.4em}" +
+            "span{display:inline-block;font-size:.9em;padding:.2em .6em;background:red;border-radius:.4em}"
+        val page = layout(body, css).first
+        val (card, label) = page.backgrounds.sortedBy { it.rect.left }
+        assertEquals(30f, card.rect.left, .1f)
+        assertEquals(24f, label.rect.left - card.rect.left, .1f)
+        assertEquals(16f, card.backgroundBox?.radius?.insetRadiiX?.first()?.value)
+        assertEquals(7.2f, checkNotNull(label.backgroundBox?.radius).insetRadiiX.first().value, .1f)
+        val heading = page.lines.first()
+        assertEquals(10.4f, page.borders.single().rect.bottom - heading.rect.bottom, .1f)
+        val text = page.tableLines.single { it.textLayout.layoutInput.text.text == "年份" }
+        assertEquals(10.8f, text.rect.left - label.rect.left, .1f)
+        assertEquals(3.6f, text.rect.top - label.rect.top, .1f)
+    }
+
+    @Test
     fun 章名大于行高时两行独绘并保留原段落基线() {
         val body = "<h2>第1章<br/> <b>棺裂</b></h2>"
         val css = "h2{font-size:.75em;line-height:130%;text-align:center}h2 b{font-size:149%;color:red}"

@@ -5,7 +5,7 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 正文目标字号，单位为 CSS px。相对文本块缩放 em/rem 外边距，行内后缀从最终父字号解算边距，其余作者盒尺寸不变。 */
+    /** 正文目标字号，单位为 CSS px。相对文本块缩放 em/rem 外边距，行内后缀从最终父字号解算边距，自适应卡片和标签的 em 内边距及圆角随字号换算。 */
     val fontSize: Float? = null,
     /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
     val paragraphSpacing: Float? = null,
@@ -42,6 +42,8 @@ internal class CssReaderScope(
         (css.display == CssDisplay.Table && parent?.css?.position == CssPosition.Relative &&
             reader.fontSize != null && element.isNarrowTitleTable())
     private val heading = tag in HEADINGS
+    private val flexCard = parent?.css?.display == CssDisplay.Flex && css.height == null &&
+        css.display == CssDisplay.Block && css.hasBorderRadius && css.writingMode == CssWritingMode.HorizontalTb
     private val titleFrame = reader.fontSize != null && css.display == CssDisplay.Block &&
         css.width != null && css.float == CssFloat.None && css.writingMode == CssWritingMode.HorizontalTb &&
         (cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
@@ -121,7 +123,7 @@ internal class CssReaderScope(
         if (titleTable) return titleTableStyle()
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
-            .withFloatingTextSize().withTitleColumnSize()
+            .withFloatingTextSize().withTitleColumnSize().withCardSpacing()
         if (titleFrame) return resolved(used.withReadingMargins())
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
@@ -129,7 +131,7 @@ internal class CssReaderScope(
         )
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
-        if (flow.text.toString().cssFontValueTrim().isEmpty()) return resolved(css)
+        if (flow.text.toString().cssFontValueTrim().isEmpty()) return resolved(if (flexCard && flow.hasBlock) used else css)
         if (preserveLayout || compact) return resolved(used.withReadingMargins())
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
@@ -156,14 +158,43 @@ internal class CssReaderScope(
             float != CssFloat.None) return this
         val column = cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure ?: return this
         if (column.unit != CssUnit.Em || !titleFrame && (column.value < 1f || column.value >= 2f)) return this
+        return copy(width = column.length(fontSize, rootFontSize), padding = readingPadding())
+    }
+
+    // 自适应弹性容器、卡片及行内标签按实际字号留白，固定尺寸组件沿用作者盒。
+    private fun CssStyle.withCardSpacing(): CssStyle {
+        if (fontSize == css.fontSize || height != null || image || writingMode != CssWritingMode.HorizontalTb) return this
+        val container = parent?.css?.display == CssDisplay.Flex && display == CssDisplay.Flex
+        val label = display == CssDisplay.InlineBlock && width == null && hasBorderRadius
+        if (heading && parent?.flexCard == true) return copy(padding = readingPadding())
+        if (!flexCard && !container && !label) return this
+        val limit = cascade.winner(CssProperty.MaxWidth, CssProperty.MaxInlineSize)?.value as? CssMeasure
+        val maximum = if (limit?.unit == CssUnit.Em) limit.length(fontSize, rootFontSize) else maxWidth
+        return copy(padding = readingPadding(), maxWidth = maximum, backgroundPosition = readingCorners())
+    }
+
+    private fun CssStyle.readingCorners(): CssBackgroundPosition {
+        val clip = borderRadiusClip ?: return backgroundPosition
+        val corners = radiusProperties.map { cascade.winner(it)?.value as? CssCornerRadius }
+        fun resolve(original: CssLength, measure: CssMeasure?) =
+            if (measure?.unit == CssUnit.Em) measure.length(fontSize, rootFontSize) else original
+        val updated = clip.copy(
+            insetRadiiX = clip.insetRadiiX.mapIndexed { i, value -> resolve(value, corners[i]?.x) },
+            insetRadiiY = clip.insetRadiiY.mapIndexed { i, value -> resolve(value, corners[i]?.y) },
+        )
+        return CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y,
+            backgroundPosition.area.copy(borderRadiusClip = updated))
+    }
+
+    private fun CssStyle.readingPadding(): CssInsets {
         val axes = CssAxes(direction, writingMode)
         fun side(index: Int, original: CssLength): CssLength {
             val measure = cascade.paddingMeasure(axes, index)
             return if (measure?.unit == CssUnit.Em) measure.length(fontSize, rootFontSize) else original
         }
-        return copy(width = column.length(fontSize, rootFontSize), padding = CssInsets(
+        return CssInsets(
             side(0, padding.top), side(1, padding.right), side(2, padding.bottom), side(3, padding.left),
-        ))
+        )
     }
 
     private fun titleTableStyle(): CssReaderTextStyle {
