@@ -38,8 +38,8 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
     return clipPathFor(adjusted, rect, starts, ends) ?: Path()
 }
 
-/** 内阴影以边框内沿为准，百分比半径先按原边框盒解算，再扣除对应边宽。 */
-private fun ReaderBackgroundBox.paddingShape(bounds: Rect): ReaderBackgroundBox {
+/** 实线边框和内阴影共用边框内沿，百分比半径先按原边框盒解算，再扣除对应边宽。 */
+internal fun ReaderBackgroundBox.paddingShape(bounds: Rect): ReaderBackgroundBox {
     val rounded = radius ?: return this
     fun inner(length: CssLength, extent: Float, width: Float) =
         CssLength((length.resolve(extent) - width).coerceAtLeast(0f))

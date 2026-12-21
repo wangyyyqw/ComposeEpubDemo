@@ -102,11 +102,14 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     val sides = border.sides
     val side = sides.left
     val width = side.effectiveWidth
-    if (width <= 0f || side != sides.right || side != sides.top || side != sides.bottom) return false
     val start = border.starts || border.clone
     val end = border.ends || border.clone
     val shape = box.slice(start, end)
     val rect = border.rect
+    if (side != sides.right || side != sides.top || side != sides.bottom) {
+        return drawRoundedSolidSides(shape, rect, blend)
+    }
+    if (width <= 0f) return false
     val outer = rect.copy(top = if (start) rect.top else rect.top - width, bottom = if (end) rect.bottom else rect.bottom + width)
     val color = Color((side.color ?: 0xFF000000u).toInt())
     if (side.style == CssBorderStyle.Dashed || side.style == CssBorderStyle.Dotted) {
@@ -133,6 +136,26 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
             ring(0f, width / 3f)
             ring(width * 2f / 3f, width / 3f)
         } else ring(0f, width)
+    }
+    return true
+}
+
+/** 同色实线按每条边的实际宽度扣除内圈，缺边处内外轮廓重合，不补画接缝。 */
+private fun DrawScope.drawRoundedSolidSides(box: ReaderBackgroundBox, rect: Rect, blend: BlendMode): Boolean {
+    val sides = box.border
+    val visible = listOf(sides.top, sides.right, sides.bottom, sides.left).filter { it.effectiveWidth > 0f }
+    val ink = visible.firstOrNull()?.color ?: return false
+    if (visible.any { it.style != CssBorderStyle.Solid || it.color != ink }) return false
+    val outer = rect.copy(
+        top = if (box.starts) rect.top else rect.top - sides.top.effectiveWidth,
+        bottom = if (box.ends) rect.bottom else rect.bottom + sides.bottom.effectiveWidth,
+    )
+    val path = box.shape(outer)
+    path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+    val inner = box.paddingBox(outer)
+    if (!inner.isEmpty) path.addPath(box.paddingShape(outer).shape(inner))
+    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+        drawPath(path, Color(ink.toInt()), blendMode = blend)
     }
     return true
 }

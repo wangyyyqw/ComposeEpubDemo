@@ -49,6 +49,34 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 上下三边框拼接时保留外侧圆角且接缝没有横线() {
+        val body = "<div class='top'>上</div><div class='bottom'>下</div>"
+        val css = "div{border:2px solid black;padding:12px}" +
+            ".top{border-bottom:none;border-radius:15px 15px 0 0}" +
+            ".bottom{border-top:none;border-radius:0 0 15px 15px}"
+        val page = pages(body, css).single()
+        val (upper, lower) = page.borders.map { it.rect.translate(-paper.topLeft) }
+        assertEquals(upper.bottom, lower.top)
+        val left = upper.left.toInt()
+        val right = upper.right.toInt() - 1
+        val top = upper.top.toInt()
+        val bottom = lower.bottom.toInt() - 1
+        val seam = lower.top.toInt()
+        pixels(page) { color ->
+            for (x in listOf(left, right)) {
+                assertEquals(Color.White, color(x, top))
+                assertEquals(Color.White, color(x, bottom))
+                assertEquals(Color.Black, color(x, seam))
+            }
+            assertEquals(Color.Black, color(120, top))
+            assertEquals(Color.Black, color(120, bottom))
+            assertTrue(color(left + 4, top + 4).red < .5f)
+            assertTrue(color(right - 4, bottom - 4).red < .5f)
+            for (y in seam - 2..seam + 1) assertEquals(Color.White, color(120, y))
+        }
+    }
+
+    @Test
     fun 整页背景图上的居中引文保留按版心宽度计算的百分比上边距() {
         val body = "<p>第一行<br/>第二行<br/>第三行</p>"
         val background = "body{margin:0 1%;background:url(banner.png) top center/cover no-repeat fixed}"
