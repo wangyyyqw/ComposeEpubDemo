@@ -1,9 +1,16 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
@@ -11,6 +18,8 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -19,6 +28,55 @@ import kotlin.test.assertNull
 class AutoMarginLayoutTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val image = ImageBitmap(120, 160)
+
+    @Test
+    fun 多行标题和文字标签在不同屏幕密度下与完整单行字形逐像素一致() {
+        val css = "h2,p{margin:16px 0 0;font-size:1em;line-height:130%;text-align:left}" +
+            "b{font-size:1.2em}span{display:inline-block;padding:.2em .6em;font-size:.9em}"
+        val cases = listOf(
+            "<h2>第1章<br/><b>野画眉</b></h2>",
+            "<h2>第1章<b>山林中的野画眉和春天的故事</b></h2>",
+            "<h2>第1章<br/><br/><b>野画眉</b></h2>",
+            "<h2 style='line-height:95%'>第1章<br/>野画眉</h2>",
+            "<h2 style='text-align:center'>第1章<br/><b style='font-size:149%'>棺裂</b></h2>",
+            "<p><span>地区</span> 美国 / 英国 - 剧情 / 科幻 / 悬疑</p>",
+            "<p>电影 <span>地区</span> 美国 / 英国<br/>分类 <span>类型</span> 剧情 / 科幻</p>",
+        )
+        for (body in cases) {
+            val page = layout(body, css, 256).first
+            assertTrue(page.lines.size >= 2, body)
+            assertTrue(page.textSlices.all { it.layout.lineCount == 1 }, body)
+            assertEquals(page.lines.size + page.tableLines.size, page.textSlices.size, body)
+            assertEquals(page.tableLines.size, page.textSlices.sumOf { it.layout.placeholderRects.size }, body)
+            val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            for (density in listOf(1f, 1.875f, 3f)) {
+                val expected = ink(page, paint, density, true)
+                assertTrue(expected.any { it != 0.toByte() })
+                assertTrue(expected.contentEquals(ink(page, paint, density, false)), "$body 密度 $density")
+            }
+        }
+    }
+
+    private fun ink(page: ReaderPage, paint: ReaderPagePaint, factor: Float, reference: Boolean): ByteArray {
+        val width = (page.viewportWidth * factor).toInt()
+        val height = (page.viewportHeight * factor).toInt()
+        return Surface.makeRasterN32Premul(width, height).use { surface ->
+            CanvasDrawScope().draw(Density(factor), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(width.toFloat(), height.toFloat())) {
+                scale(factor, pivot = Offset.Zero) {
+                    // 参考图直接绘制完整单行，不经过引擎的行带裁剪。
+                    if (reference) for (slice in page.textSlices) {
+                        drawText(paint.layoutFor(slice.layout), topLeft = slice.origin + Offset(0f, slice.paintShiftYAt(density)))
+                    } else drawReaderPage(page, paint)
+                }
+            }
+            Bitmap().use { bitmap ->
+                check(bitmap.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(bitmap)) }
+                checkNotNull(bitmap.readPixels())
+            }
+        }
+    }
 
     @Test
     fun 行首标签后的文字换行时续行不重复绘制首行笔画() {

@@ -948,7 +948,7 @@ internal class ParagraphLayout(
         return lines to metrics
     }
 
-    /** 混合字号、行高或行首标签会改变相邻基线间距，平移整段再裁剪会带出邻行笔画。
+    /** 混合字号、行高或行内标签会改变相邻基线间距，平移整段再裁剪会带出邻行笔画。
      * 在断行和对齐完成后独绘各行，保留原段落的分页、命中与选区坐标。
      */
     private fun isolateParagraphLines(lines: List<MeasuredLine>, paragraph: InlineParagraph): List<MeasuredLine> {
@@ -956,16 +956,17 @@ internal class ParagraphLayout(
             lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
         if (paragraph.boxes.isEmpty()) {
             if (!paragraph.isHeading && lines.none { it.line.hardBreak }) return lines
-            if (lines.none { it.box.mixedMetrics }) return lines
-        } else {
-            val label = paragraph.boxes.singleOrNull() ?: return lines
-            if (label.layoutOffset != 0 || label.content == null) return lines
-        }
+            // 同字号也可能因排版行高小于实际字号而跨越行带。
+            val needsIsolation = lines.any {
+                it.box.mixedMetrics || it.box.height < it.line.textLayout.layoutInput.style.fontSize.value
+            }
+            if (!needsIsolation) return lines
+        } else if (paragraph.boxes.any { it.content == null }) return lines
         return lines.map { measured ->
             val line = measured.line
             if (line.textLayout.lineCount == 1) return@map measured
             val end = line.layoutEnd - if (line.hardBreak) 1 else 0
-            if (end <= line.layoutStart) return@map measured
+            // 空行也生成独立的空布局，保留来源和基线，避免回退到整段重画。
             val local = isolatedLine(line, end, TextUnit.Unspecified) ?: return lines
             measured.copy(isolatedPaint = local)
         }
@@ -987,14 +988,20 @@ internal class ParagraphLayout(
         }
     }
 
+    private fun TextLayoutInput.linePlaceholders(start: Int, end: Int): List<AnnotatedString.Range<Placeholder>> =
+        placeholders.mapNotNull {
+            if (it.start < start || it.end > end) null
+            else AnnotatedString.Range(it.item, it.start - start, it.end - start)
+        }
+
     private fun isolatedLine(line: ReaderLine, end: Int, height: TextUnit): TextLayoutResult? {
         val input = line.textLayout.layoutInput
         val start = line.layoutStart
-        if (start >= end || line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
+        if (start < end && line.textLayout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
         checkCancellation()
         val local = withTextStyleCache { measurer.measure(
             text = input.text.subSequence(start, end), softWrap = false,
-            placeholders = if (start == 0) input.placeholders else emptyList(),
+            placeholders = input.linePlaceholders(start, end),
             style = input.style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left, lineHeight = height),
             layoutDirection = input.layoutDirection, density = input.density,
         ) }
@@ -1030,10 +1037,7 @@ internal class ParagraphLayout(
             addStyle(SpanStyle(letterSpacing = spacing.sp), localOffset, localOffset + 1)
         }.toAnnotatedString()
         val input = line.textLayout.layoutInput
-        val linePlaceholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
-        val placeholders = linePlaceholders.map {
-            AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart)
-        }
+        val placeholders = input.linePlaceholders(line.layoutStart, line.layoutEnd)
         val layout = justification.measureLine(adjusted, input.copy(
             text = adjusted,
             placeholders = placeholders,
