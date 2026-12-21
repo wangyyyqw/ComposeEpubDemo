@@ -552,11 +552,16 @@ internal class RubyTextBuffer {
 
 private class RubyCapture(val start: Int)
 
+// 专名线按每行的文字范围绘制，不把整段行内文字提升成不可断行的标签。
+internal fun CssStyle.hasInlineBottomBorder(): Boolean =
+    border.bottom.effectiveWidth > 0f && border.horizontal == 0f && border.top.effectiveWidth == 0f &&
+        borderImage == null && border.bottom.color?.shr(24) != 0u
+
 /** 正文底色按字体框绘制。表格的普通底色保留原生跨度，自绘装饰仍须先分离底色。 */
 private fun CssStyle.hasInlineBackgroundBox(
     paragraph: CssStyle, decoration: CssStyle?, outer: InlineBackgroundStyle?,
 ): Boolean {
-    if (backgroundLayers.isNotEmpty()) return true
+    if (backgroundLayers.isNotEmpty() || hasInlineBottomBorder()) return true
     if (backgroundColor == null || backgroundColor shr 24 == 0u) return false
     return outer != null || paragraph.display != CssDisplay.TableCell && paragraph.display != CssDisplay.TableCaption ||
         hasBorderRadius || padding != dev.composeepub.demo.css.CssInsets() || decoration?.needsCssDecoration() == true

@@ -19,6 +19,22 @@ class TextDecorationPropagationTest {
     private val baseCss = "html,body,div,p { margin:0;padding:0 } p { font-size:20px;line-height:30px } "
 
     @Test
+    fun `行内专名下边框随文字断行且不覆盖前后正文和透明波浪线占位`() {
+        val name = "鐵琴銅劍樓南宋建安虞氏刊本"
+        val body = "<p>前<span class='name'>$name</span>后<span class='wave'>四部叢刊</span></p>"
+        val css = ".name {border-bottom:1px solid #000} .wave {border-bottom:2px solid transparent}"
+        fixture(body, css) { _, pages ->
+            val page = pages.single()
+            assertEquals("前${name}后四部叢刊", page.sourceText)
+            val borders = page.borders.sortedBy { it.rect.top }
+            assertEquals(2, borders.size)
+            assertTrue(borders.all { it.sides.bottom.effectiveWidth == 1f && it.sides.bottom.color == 0xff000000u })
+            assertTrue(borders.first().rect.left > page.lines.first().rect.left)
+            assertTrue(borders.last().rect.right < page.lines.last().rect.right)
+        }
+    }
+
+    @Test
     fun `竖排合并字形保留跨块祖先装饰且none不撤销也不泄漏到兄弟`() {
         for (mode in listOf("vertical-rl", "vertical-lr")) {
             val body = "<div class='ancestor'><p class='v lead'>甲<span id='combine'>1234</span>" +

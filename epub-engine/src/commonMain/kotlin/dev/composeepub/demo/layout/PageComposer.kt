@@ -1976,6 +1976,11 @@ internal class PageComposer(
                 paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
                 inlineMetrics = run.metrics(paintBaseline, draft.trimBaseline),
             ))
+            if (run.style.hasInlineBottomBorder()) {
+                addBorder(run.style.readerBorder(rect)?.copy(
+                    paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
+                ))
+            }
         }
     }
 
