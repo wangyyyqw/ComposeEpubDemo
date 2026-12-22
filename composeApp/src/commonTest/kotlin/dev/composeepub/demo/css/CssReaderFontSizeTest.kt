@@ -47,6 +47,21 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun 体积较小的行内装饰图不阻止竖排列按自身列宽分格() {
+        val chapter = chapter(
+            ".poetry-author{float:right;width:1em;margin:0;font-size:.85em} img{height:1em}",
+            node("p", EpubText("观弈道人自题"), node("img", attributes = mapOf("src" to "seal.png")),
+                attributes = mapOf("class" to "poetry-author")),
+        )
+        val body = styleChapter(
+            chapter, CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f), baseFontSize = 16f, baseLineHeight = null,
+        ).element(0)
+        val author = body.element(0)
+        assertEquals(17f, author.style.fontSize, .001f)
+        assertEquals(17f, checkNotNull(author.style.lineHeight), .001f)
+    }
+
+    @Test
     fun relativeHeadingSizeRoundsOnlyAfterScaling() {
         val chapter = chapter(
             "h1 { font-size:1.35em } h2 { font:bold 1.35em serif }",

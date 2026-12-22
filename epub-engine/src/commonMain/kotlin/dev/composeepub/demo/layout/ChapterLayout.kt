@@ -919,7 +919,8 @@ private class ChapterFlow(
         if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
             style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
             (!singleImage && style.columnCount == null && style.columnWidth == null &&
-                node.children.none { it is StyledElement && it.style.display == CssDisplay.Block }) ||
+                node.children.none { it is StyledElement && it.style.display == CssDisplay.Block } &&
+                !node.hasInlineImage(checkCancellation)) ||
             (style.width ?: style.maxWidth)?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
         ) return false
         val top = style.margin.top.resolve(parent.width)
@@ -1446,6 +1447,15 @@ private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit)
                 child.hasOnlyTextFloatInlines(checkCancellation)
         }
     }
+}
+
+/** 带行内装饰图的窄文字浮动交由完整子页测量，避免退回普通块流后压住同排浮动列。 */
+private fun StyledElement.hasInlineImage(checkCancellation: () -> Unit): Boolean = children.any { child ->
+    checkCancellation()
+    child is StyledElement && child.style.display != CssDisplay.None &&
+        (child.isImage() || child.source == StyledElementSource.Document &&
+            child.style.display == CssDisplay.Inline && child.style.float == CssFloat.None &&
+            child.hasInlineImage(checkCancellation))
 }
 
 /** 只开放普通横排块与其行内后代；特殊轴、嵌套浮动和分页指令保留原回退。 */

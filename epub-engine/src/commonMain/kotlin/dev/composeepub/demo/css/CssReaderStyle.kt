@@ -63,7 +63,8 @@ internal class CssReaderScope(
     // 单字宽的浮动文字用逐字换行模拟竖排，列宽和行距都应跟随该列字号。
     private val floatingWidth = if (css.float == CssFloat.None) null else
         (cascade.winner(CssProperty.Width)?.value as? CssMeasure)?.takeIf { it.unit == CssUnit.Em }
-    private val narrowFloat = flow != null && !flow.hasImage &&
+    private val narrowFloat = flow != null &&
+        (!flow.hasImage || flow.text.toString().cssFontValueTrim().isNotEmpty()) &&
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
     private val structured = parent?.titleFrame == true || flow?.let {
         !it.hasImage && it.text.toString().cssFontValueTrim().length <= 40 &&
@@ -124,7 +125,10 @@ internal class CssReaderScope(
         )
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
-        if (flow.text.toString().cssFontValueTrim().isEmpty()) return resolved(if (flexCard && flow.hasBlock) used else css)
+        if (flow.text.toString().cssFontValueTrim().isEmpty()) {
+            val frame = if (flow.hasBlock) css.withReadingEmFrame(readingFontSize) else css
+            return resolved(if (flexCard && flow.hasBlock) used else frame)
+        }
         if (preserveLayout || compact) return resolved(used.withReadingMargins())
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
@@ -133,7 +137,26 @@ internal class CssReaderScope(
             preserveLineHeight = !heading && !structured && !relativeSize)
         // 单字宽浮动列没有作者行高时沿用列宽形成字格，不能让正文行高倍数拉长竖排标签。
         if (!narrowFloat || hasAuthorHeight) return result
-        return result.copy(localLineHeight = CssLocalLineHeight(CssLineHeight(checkNotNull(floatingWidth).value, true)))
+        return result.copy(
+            localLineHeight = CssLocalLineHeight(CssLineHeight(checkNotNull(floatingWidth).value, true)),
+            overrideHeight = null,
+        )
+    }
+
+    // 只有块级内容的定高外框没有自身文字，随正文放大的子列仍要按同一字号换算 em 高度与内边距。
+    private fun CssStyle.withReadingEmFrame(size: Float): CssStyle {
+        val measure = cascade.winner(CssProperty.Height)?.value as? CssMeasure ?: return this
+        if (measure.unit != CssUnit.Em || size == css.fontSize) return this
+        val expand = size > css.fontSize && width?.unit == CssLengthUnit.Percent
+        val padding = readingPadding(size)
+        val height = measure.length(size, rootFontSize)
+        return copy(
+            height = if (expand) CssLength(height.value +
+                padding.top.resolve(0f) + padding.bottom.resolve(0f) + border.vertical) else height,
+            padding = padding,
+            width = if (expand) CssLength(100f, CssLengthUnit.Percent) else width,
+            boxSizing = if (expand) CssBoxSizing.BorderBox else boxSizing,
+        )
     }
 
     // 窄列文字放大后仍需容纳一个完整字形，否则最小内容宽度检查会让浮动退回普通块流。
@@ -181,11 +204,11 @@ internal class CssReaderScope(
             backgroundPosition.area.copy(borderRadiusClip = updated))
     }
 
-    private fun CssStyle.readingPadding(): CssInsets {
+    private fun CssStyle.readingPadding(font: Float = fontSize): CssInsets {
         val axes = CssAxes(direction, writingMode)
         fun side(index: Int, original: CssLength): CssLength {
             val measure = cascade.paddingMeasure(axes, index)
-            return if (measure?.unit == CssUnit.Em) measure.length(fontSize, rootFontSize) else original
+            return if (measure?.unit == CssUnit.Em) measure.length(font, rootFontSize) else original
         }
         return CssInsets(
             side(0, padding.top), side(1, padding.right), side(2, padding.bottom), side(3, padding.left),

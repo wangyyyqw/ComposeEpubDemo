@@ -50,6 +50,49 @@ class FloatPaginationTest {
     }
 
     @Test
+    fun 放大正文字号后印章落款仍与其他竖排列同处百分宽外框() {
+        val poems = listOf("千生心力坐销磨", "纸上烟云过眼多", "拟筑书仓今老矣", "只应说鬼以东坡",
+            "前因后果验无差", "琐记搜罗鬼一车", "传语洛闽门弟子", "稗官原不入儒家")
+        val body = "<div class='border'><h2 class='poetry-title'>诗二首</h2>" +
+            poems.joinToString("") { "<p class='poetry-text'>$it</p>" } +
+            "<p class='poetry-author'>观弈道人自题<img src='seal.png'/></p></div>"
+        val css = "html,body{margin:0;padding:0} body{font-size:16px}" +
+            ".border{width:80%;height:10em;margin:30% auto 0;padding:1em;border:1px dashed #f5d793;background:#f5ecd7}" +
+            ".poetry-title{float:right;width:1em;margin:.5em .85em .25em .5em;font-size:1.15em;text-align:center}" +
+            ".poetry-text{float:right;width:1em;margin:.5em .25em 0 0;font-size:1em;line-height:1.3em;text-align:center}" +
+            ".poetry-author{float:right;width:1em;margin:2.35em .85em 1em 0;padding-bottom:1em;font-size:.85em;text-align:center}" +
+            "img{height:1em}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+            val styled = styleChapter(chapter, reader, baseFontSize = 16f, baseLineHeight = null)
+            val page = paginateChapter(chapter, styled, 364, 718, measurer, trimTextEdges = false) {
+                ImageBitmap(18, 18)
+            }.single()
+            val frame = page.backgrounds.single().rect
+            assertEquals(364f, frame.width, .05f)
+            assertEquals(242f, frame.height, .05f)
+            val title = page.lines.filter { it.textLayout.layoutInput.text.text == "诗二首" }
+            val author = page.lines.filter { it.textLayout.layoutInput.text.text.startsWith("观弈道人自题") }
+            val poem = page.lines.filter { it.textLayout.layoutInput.text.text in poems }
+            assertEquals(3, title.size)
+            assertEquals(7, author.size)
+            assertEquals(56, poem.size)
+            title.zipWithNext().forEach { (a, b) -> assertEquals(23f, b.rect.top - a.rect.top, .05f) }
+            author.zipWithNext().forEach { (a, b) -> assertEquals(17f, b.rect.top - a.rect.top, .05f) }
+            assertEquals(1, author.dropLast(1).map { it.rect.left }.distinct().size)
+            assertEquals(10, (title + poem + author.dropLast(1)).map { it.rect.left }.distinct().size)
+            assertTrue(author.maxOf { it.rect.right } < poem.minOf { it.rect.left })
+            val innerLeft = frame.left + 21f
+            val innerRight = frame.right - 21f
+            val innerBottom = frame.bottom - 21f
+            assertTrue(page.lines.all { it.rect.left >= innerLeft && it.rect.right <= innerRight && it.rect.bottom <= innerBottom })
+            assertTrue(page.images.single().contentRect.bottom <= innerBottom)
+            assertEquals("诗二首" + poems.joinToString("") + "观弈道人自题\uFFFC", page.sourceText)
+        }
+    }
+
+    @Test
     fun 插图与浮动大首字并排时两字宽的正文与首字齐顶() {
         val text = "愿望还能变成现实的古代有过一位国王。".repeat(5)
         val body = """<div style="float:left;width:70%;margin-right:.5em"><img src="art.png" width="100%"/></div>
