@@ -22,6 +22,7 @@ import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFootnoteDisplayContent
+import dev.composeepub.demo.epub.EpubFootnoteRun
 import dev.composeepub.demo.layout.FontRunResolver
 import dev.composeepub.demo.layout.FontSubsetResolver
 import dev.composeepub.demo.layout.composeFamily
@@ -76,17 +77,83 @@ fun projectReaderFootnoteText(
         withStyle(paragraphStyle) {
             paragraph.runs.forEachIndexed { runIndex, run ->
                 checkCancellation()
-                val start = length
-                val projected = (resolver as? FontSubsetResolver)?.project(run.text, run.style, checkCancellation)
-                withStyle(spans[runIndex]) { if (projected == null) append(run.text) else append(projected) }
-                if (run.text.isNotEmpty() && run.style.textDecorationLines == setOf(CssTextDecorationLine.Overline) &&
-                    run.style.textDecorationStyle == CssTextDecorationStyle.Solid) {
-                    addStringAnnotation(ReaderFootnoteOverlineTag,
-                        (run.style.textDecorationColor ?: run.style.color)?.toString().orEmpty(), start, length)
-                }
+                appendProjectedFootnoteRun(run, spans[runIndex], resolver, checkCancellation)
             }
             if (index < content.paragraphs.lastIndex) append('\n')
         }
+    }
+}
+
+/** 会话内弹窗专用投影，保留行内注图的作者尺寸与原位置，并标记段落边界。 */
+internal fun projectReaderFootnoteDisplay(
+    lines: List<ReaderFootnoteProjectedLine>,
+    fontFamilyFor: (List<String>) -> FontFamily?,
+    checkCancellation: () -> Unit,
+): AnnotatedString = buildAnnotatedString {
+    val resolver = fontFamilyFor as? FontRunResolver
+    val rendered = lines.filter { line ->
+        line.items.any { it is ReaderFootnoteProjectedImage || (it is ReaderFootnoteProjectedText && it.text.isNotEmpty()) }
+    }
+    rendered.forEachIndexed { index, line ->
+        checkCancellation()
+        val runs = line.items.filterIsInstance<ReaderFootnoteProjectedText>()
+            .filter { it.text.isNotEmpty() }.map { EpubFootnoteRun(it.text, it.style) }
+        val spans = runs.map { run ->
+            checkCancellation()
+            run.style.toFootnoteSpanStyle(fontFamilyFor, resolver)
+        }
+        val lineHeight = runs.asSequence()
+            .onEach { checkCancellation() }
+            .filter { it.text.isNotEmpty() }
+            .map { it.style.lineHeight }
+            .distinct().singleOrNull()
+            ?.takeIf { height -> runs.indices.all { i -> runs[i].text.isEmpty() || height > spans[i].fontSize.value } }
+        val paragraphStyle = line.style.toFootnoteParagraphStyle().let { base ->
+            if (lineHeight == null) base else base.copy(lineHeight = lineHeight.sp,
+                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+        }
+        val paragraphStart = length
+        withStyle(paragraphStyle) {
+            var runIndex = 0
+            for (item in line.items) {
+                checkCancellation()
+                when (item) {
+                    is ReaderFootnoteProjectedText -> {
+                        if (item.text.isNotEmpty()) {
+                            appendProjectedFootnoteRun(runs[runIndex], spans[runIndex], resolver, checkCancellation)
+                            runIndex++
+                        }
+                    }
+                    is ReaderFootnoteProjectedImage -> {
+                        val start = length
+                        val id = "reader-footnote-inline-$start"
+                        append('\uFFFC')
+                        val image = item.image
+                        addStringAnnotation(ReaderFootnoteInlineImageTag,
+                            "${image.width},${image.height},${image.alignment.name},${image.path}", start, length)
+                        addStringAnnotation(ComposeInlineContentTag, id, start, length)
+                    }
+                }
+            }
+            addStringAnnotation(ReaderFootnoteParagraphTag, index.toString(), paragraphStart, length)
+            if (index < rendered.lastIndex) append('\n')
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendProjectedFootnoteRun(
+    run: EpubFootnoteRun,
+    span: SpanStyle,
+    resolver: FontRunResolver?,
+    checkCancellation: () -> Unit,
+) {
+    val start = length
+    val projected = (resolver as? FontSubsetResolver)?.project(run.text, run.style, checkCancellation)
+    withStyle(span) { if (projected == null) append(run.text) else append(projected) }
+    if (run.text.isNotEmpty() && run.style.textDecorationLines == setOf(CssTextDecorationLine.Overline) &&
+        run.style.textDecorationStyle == CssTextDecorationStyle.Solid) {
+        addStringAnnotation(ReaderFootnoteOverlineTag,
+            (run.style.textDecorationColor ?: run.style.color)?.toString().orEmpty(), start, length)
     }
 }
 

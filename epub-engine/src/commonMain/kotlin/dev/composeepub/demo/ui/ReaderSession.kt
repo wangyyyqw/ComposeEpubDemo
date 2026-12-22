@@ -114,7 +114,12 @@ private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
 )
-private data class FootnoteDisplayPreparation(val resolved: EpubResolvedLink, val styled: StyledChapter?)
+private data class FootnoteDisplayPreparation(
+    val resolved: EpubResolvedLink,
+    val styled: StyledChapter?,
+    val display: ReaderFootnoteDisplay? = null,
+    val chapter: EpubChapter? = null,
+)
 private class PaginationHints(val priorityPage: Int?, val cached: CachedPageBoundaries)
 private data class ChapterPageContent(
     val chapter: EpubChapter, val index: ChapterPageIndex,
@@ -478,23 +483,56 @@ class ReaderSession internal constructor(
     private fun prepareFootnoteFonts(
         prepared: FootnoteDisplayPreparation, checkCancellation: () -> Unit, acquired: (ReaderFootnoteFonts) -> Unit,
     ): PreparedReaderFootnote {
-        val content = prepared.resolved.footnote?.displayContent ?: return PreparedReaderFootnote(prepared.resolved, null)
-        val root = readerFootnoteFontRoot(content, checkCancellation) ?: return PreparedReaderFootnote(prepared.resolved, null)
-        val styled = checkNotNull(prepared.styled).copy(root = root)
-        val lease = fonts.chapterLease(styled) { path ->
-            checkCancellation()
-            book.readFont(path).also { checkCancellation() }
+        val note = prepared.resolved.footnote ?: return PreparedReaderFootnote(prepared.resolved, null)
+        val inlineLines = prepared.display?.let { display ->
+            val chapter = prepared.chapter
+            if (chapter == null) emptyList() else {
+                val width = pagination?.let { minOf(it.viewport.width / it.devicePixelRatio, 520f) } ?: 360f
+                resolveFootnoteInlineImages(display, chapter, book, width, checkCancellation)
+            }
+        }.orEmpty()
+        val hasInlineImages = inlineLines.any { line ->
+            line.items.any { it is ReaderFootnoteProjectedImage }
+        }
+        if (!hasInlineImages) {
+            val content = note.displayContent ?: return PreparedReaderFootnote(prepared.resolved, null)
+            val root = readerFootnoteFontRoot(content, checkCancellation) ?: return PreparedReaderFootnote(prepared.resolved, null)
+            val styled = checkNotNull(prepared.styled).copy(root = root)
+            val lease = fonts.chapterLease(styled) { path ->
+                checkCancellation()
+                book.readFont(path).also { checkCancellation() }
+            }
+            var transferred = false
+            try {
+                val text = projectReaderFootnoteText(content, lease.resolve, checkCancellation)
+                checkCancellation()
+                val holder = ReaderFootnoteFonts(text) { releaseFootnoteFonts(lease) }
+                acquired(holder)
+                transferred = true
+                return PreparedReaderFootnote(prepared.resolved, holder)
+            } finally {
+                if (!transferred) lease.close()
+            }
+        }
+        val content = note.displayContent
+        val root = content?.let { readerFootnoteFontRoot(it, checkCancellation) }
+        val lease = root?.let { fontRoot ->
+            val styled = checkNotNull(prepared.styled).copy(root = fontRoot)
+            fonts.chapterLease(styled) { path ->
+                checkCancellation()
+                book.readFont(path).also { checkCancellation() }
+            }
         }
         var transferred = false
         try {
-            val text = projectReaderFootnoteText(content, lease.resolve, checkCancellation)
+            val text = projectReaderFootnoteDisplay(inlineLines, lease?.resolve ?: { null }, checkCancellation)
             checkCancellation()
-            val holder = ReaderFootnoteFonts(text) { releaseFootnoteFonts(lease) }
+            val holder = ReaderFootnoteFonts(text) { lease?.let(::releaseFootnoteFonts) }
             acquired(holder)
             transferred = true
             return PreparedReaderFootnote(prepared.resolved, holder)
         } finally {
-            if (!transferred) lease.close()
+            if (!transferred) lease?.close()
         }
     }
 
@@ -527,20 +565,24 @@ class ReaderSession internal constructor(
                     styles, loadResource, checkCancellation)
                 readerGeneratedFootnoteDisplay(popup?.root, text, checkCancellation, dialog)?.let { display ->
                     FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display.text,
-                        displayContent = display.content)), popup)
+                        displayContent = display.content)), popup, display, chapter)
                 }
             }
             if (generated != null) return generated
             val styled = prepareDirectFootnoteFallbackWithCancellation(chapter,
                 resolved.reference.sourcePath, styles, loadResource, checkCancellation)
             val fallback = styled?.let { readerStyledFootnoteDisplay(it.root, resolved.reference.label, checkCancellation, dialog) }
-            return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = fallback?.text,
-                displayContent = fallback?.content)), styled)
+            return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(
+                displayText = fallback?.text?.takeIf(String::isNotEmpty),
+                displayContent = fallback?.content?.takeIf { it.text.isNotEmpty() },
+            )), styled, fallback, chapter)
         }
         val styled = prepareFootnoteStyledChapter(chapter, note.definitionPath, styles, loadResource, checkCancellation)
         val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation, dialog)
-        return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display?.text,
-            displayContent = display?.content)), styled)
+        return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(
+            displayText = display?.text?.takeIf(String::isNotEmpty),
+            displayContent = display?.content?.takeIf { it.text.isNotEmpty() },
+        )), styled, display, chapter)
     }
 
     private fun prepareFootnoteStyledChapter(

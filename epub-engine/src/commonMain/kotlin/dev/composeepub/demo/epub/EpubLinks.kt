@@ -710,7 +710,7 @@ private fun EpubElement.noteImages(path: String, checkCancellation: () -> Unit):
 }.distinct()
 
 /** 脚注导出保留 query/# 的词法身份；资源索引只在随后读图时参与恢复。 */
-private fun resolveFootnoteImagePath(basePath: String, href: String): String {
+internal fun resolveFootnoteImagePath(basePath: String, href: String): String {
     val decoded = decodeFootnoteImageUri(href)
     val directory = basePath.replace('\\', '/').substringBeforeLast('/', "")
     val joined = if (decoded.startsWith('/') || directory.isEmpty()) decoded else "$directory/$decoded"

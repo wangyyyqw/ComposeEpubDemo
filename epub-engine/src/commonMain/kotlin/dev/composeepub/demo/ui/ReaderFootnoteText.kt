@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
@@ -46,7 +47,8 @@ internal fun readerGeneratedFootnoteDisplay(
     checkCancellation()
     val content = EpubFootnoteDisplayContent(listOf(EpubFootnoteParagraph(style,
         listOf(EpubFootnoteRun(normalized, style)))))
-    return ReaderFootnoteDisplay(normalized, content)
+    val lines = listOf(ReaderFootnoteDisplayLine(style, listOf(ReaderFootnoteDisplayText(normalized, style))))
+    return ReaderFootnoteDisplay(normalized, content, lines)
 }
 
 private val generatedHorizontalSpace = Regex("[\\t\\u000C ]+")
@@ -59,7 +61,7 @@ internal fun readerFootnoteDisplayText(
     label: String,
     checkCancellation: () -> Unit = {},
 ): String? {
-    return readerFootnoteDisplay(footnote, styledRoot, label, checkCancellation)?.text
+    return readerFootnoteDisplay(footnote, styledRoot, label, checkCancellation)?.text?.takeIf(String::isNotEmpty)
 }
 
 internal fun readerFootnoteDisplay(
@@ -89,7 +91,7 @@ internal fun readerFootnoteDisplay(
 /** 链接定义与直接注释精简树共用同一逐 token 收集和标签剥离顺序。 */
 internal fun readerStyledFootnoteDisplayText(
     root: StyledElement, label: String, checkCancellation: () -> Unit,
-): String? = readerStyledFootnoteDisplay(root, label, checkCancellation)?.text
+): String? = readerStyledFootnoteDisplay(root, label, checkCancellation)?.text?.takeIf(String::isNotEmpty)
 
 internal fun readerStyledFootnoteDisplay(
     root: StyledElement, label: String, checkCancellation: () -> Unit,
@@ -101,7 +103,19 @@ internal fun readerStyledFootnoteDisplay(
     return collector.display(label)
 }
 
-internal data class ReaderFootnoteDisplay(val text: String, val content: EpubFootnoteDisplayContent)
+internal data class ReaderFootnoteDisplay(
+    val text: String,
+    val content: EpubFootnoteDisplayContent,
+    val lines: List<ReaderFootnoteDisplayLine>,
+)
+
+internal data class ReaderFootnoteDisplayLine(val style: CssStyle, val items: List<ReaderFootnoteDisplayItem>)
+
+internal sealed interface ReaderFootnoteDisplayItem
+internal data class ReaderFootnoteDisplayText(val text: String, val style: CssStyle) : ReaderFootnoteDisplayItem
+internal data class ReaderFootnoteDisplayImage(
+    val src: String, val style: CssStyle, val alignment: CssVerticalAlign,
+) : ReaderFootnoteDisplayItem
 
 // 弹窗只采用作者字体、字号和文字颜色。独立解析接口继续提供完整样式。
 private fun CssStyle.dialogStyle() = CssStyle(
@@ -113,7 +127,7 @@ private class FootnoteTextCollector(
     private val returnId: String?,
 ) {
     private val lines = mutableListOf<FootnoteTextLine>()
-    private var current = mutableListOf<FootnoteTextSegment>()
+    private var current = mutableListOf<FootnoteFlowItem>()
     private var paragraphStyle = if (dialog) rootStyle.dialogStyle() else rootStyle
 
     fun visit(element: StyledElement, isRoot: Boolean) {
@@ -129,10 +143,15 @@ private class FootnoteTextCollector(
             when (child) {
                 is StyledText -> append(child.text, style)
                 is StyledElement -> {
-                    if (child.source != StyledElementSource.Document || child.tag in footnoteSkippedTags ||
-                        child.isFootnoteBacklink() ||
+                    if (child.source != StyledElementSource.Document || child.isFootnoteBacklink() ||
                         (returnId != null && child.tag == "a" && child.attributes["id"] == returnId && "href" in child.attributes) || child.style.display == CssDisplay.None ||
                         child.style.visibility != CssVisibility.Visible) continue
+                    if (child.tag == "img" || child.tag == "image") {
+                        val src = child.attributes["src"] ?: child.attributes["href"] ?: child.attributes["xlink:href"]
+                        if (!src.isNullOrBlank()) current += FootnoteFlowImage(src.trim(), child.style, child.style.verticalAlign)
+                        continue
+                    }
+                    if (child.tag in footnoteSkippedTags) continue
                     if (child.tag == "br") lineBreak() else visit(child, isRoot = false)
                 }
             }
@@ -145,59 +164,91 @@ private class FootnoteTextCollector(
 
     private fun append(text: String, style: CssStyle) {
         var display = transformText(text, style.textTransform, checkCancellation).replace(footnoteWhitespace, " ")
-        if ((current.isEmpty() && display.startsWith(' ')) || current.lastOrNull()?.text?.endsWith(' ') == true) {
+        val lastText = current.lastOrNull { it is FootnoteFlowText } as? FootnoteFlowText
+        if ((lastText == null && display.startsWith(' ')) || lastText?.text?.endsWith(' ') == true) {
             display = display.trimStart(::isFootnoteTrim)
         }
         if (display.isEmpty()) return
-        val last = current.lastOrNull()
-        if (last?.style === style) last.text += display else current += FootnoteTextSegment(display, style)
+        val last = current.lastOrNull() as? FootnoteFlowText
+        if (last?.style === style) last.text += display else current += FootnoteFlowText(display, style)
     }
 
     private fun lineBreak() {
-        while (current.isNotEmpty()) {
-            val last = current.last()
-            last.text = last.text.trimEnd(::isFootnoteTrim)
-            if (last.text.isNotEmpty()) break
-            current.removeAt(current.lastIndex)
+        for (index in current.indices.reversed()) {
+            val item = current[index] as? FootnoteFlowText ?: continue
+            item.text = item.text.trimEnd(::isFootnoteTrim)
+            if (item.text.isNotEmpty()) break
         }
-        if (current.isNotEmpty()) lines += FootnoteTextLine(paragraphStyle, current)
+        current.removeAll { it is FootnoteFlowText && it.text.isEmpty() }
+        if (current.isNotEmpty()) lines += FootnoteTextLine(paragraphStyle, current.toMutableList())
         current = mutableListOf()
     }
 
     fun display(label: String): ReaderFootnoteDisplay? {
         lineBreak()
-        lines.firstOrNull()?.let { first ->
+        lines.firstOrNull { line -> line.items.any { it is FootnoteFlowText } }?.let { line ->
+            val first = line.items.first { it is FootnoteFlowText } as FootnoteFlowText
             // 冻结 removePrefix 要求剩余前缀完整出现在首个样式 run，不跨样式拼接。
-            val prefix = footnoteLabelPrefixes(label).firstOrNull { first.runs.first().text.startsWith(it) }
+            val prefix = footnoteLabelPrefixes(label).firstOrNull { first.text.startsWith(it) }
             if (prefix != null) {
-                first.runs.first().text = first.runs.first().text.removePrefix(prefix)
-                first.runs.trimFootnoteStart()
+                first.text = first.text.removePrefix(prefix)
+                line.items.trimFootnoteStart()
             } else {
-                first.runs.trimFootnoteStart()
-                first.runs.firstOrNull()?.let { it.text = it.text.trimStart(']', ')', '）', ':', '：', '、', '.') }
-                first.runs.trimFootnoteStart()
+                line.items.trimFootnoteStart()
+                (line.items.firstOrNull { it is FootnoteFlowText } as? FootnoteFlowText)?.let {
+                    it.text = it.text.trimStart(']', ')', '）', ':', '：', '、', '.')
+                }
+                line.items.trimFootnoteStart()
             }
         }
         checkCancellation()
-        val paragraphs = lines.filter { it.runs.isNotEmpty() }.map { line ->
-            checkCancellation()
-            EpubFootnoteParagraph(line.style, line.runs.map { segment ->
-                EpubFootnoteRun(segment.text, segment.style)
-            })
+        val paragraphs = mutableListOf<EpubFootnoteParagraph>()
+        val displayLines = mutableListOf<ReaderFootnoteDisplayLine>()
+        for (line in lines) {
+            val items = line.items.mapNotNull { item ->
+                when (item) {
+                    is FootnoteFlowText -> item.text.takeIf(String::isNotEmpty)?.let {
+                        ReaderFootnoteDisplayText(it, item.style)
+                    }
+                    is FootnoteFlowImage -> ReaderFootnoteDisplayImage(item.src, item.style, item.alignment)
+                }
+            }
+            if (items.isEmpty()) continue
+            displayLines += ReaderFootnoteDisplayLine(line.style, items)
+            val runs = mutableListOf<EpubFootnoteRun>()
+            for (item in items) if (item is ReaderFootnoteDisplayText) {
+                val last = runs.lastOrNull()
+                if (last != null && last.style === item.style) {
+                    runs[runs.lastIndex] = EpubFootnoteRun(last.text + item.text, last.style)
+                } else runs += EpubFootnoteRun(item.text, item.style)
+            }
+            if (runs.isNotEmpty()) paragraphs += EpubFootnoteParagraph(line.style, runs)
         }
         val content = EpubFootnoteDisplayContent(paragraphs)
-        return content.text.takeIf(String::isNotEmpty)?.let { ReaderFootnoteDisplay(it, content) }
+        val text = content.text
+        if (text.isEmpty() && displayLines.none { line -> line.items.any { it is ReaderFootnoteDisplayImage } }) return null
+        return ReaderFootnoteDisplay(text, content, displayLines)
     }
 }
 
-private data class FootnoteTextLine(val style: CssStyle, val runs: MutableList<FootnoteTextSegment>)
-private data class FootnoteTextSegment(var text: String, val style: CssStyle)
+private data class FootnoteTextLine(val style: CssStyle, val items: MutableList<FootnoteFlowItem>)
+private sealed interface FootnoteFlowItem
+private data class FootnoteFlowText(var text: String, val style: CssStyle) : FootnoteFlowItem
+private data class FootnoteFlowImage(
+    val src: String, val style: CssStyle, val alignment: CssVerticalAlign,
+) : FootnoteFlowItem
 
-private fun MutableList<FootnoteTextSegment>.trimFootnoteStart() {
-    while (isNotEmpty()) {
-        first().text = first().text.trimStart(::isFootnoteTrim)
-        if (first().text.isNotEmpty()) return
-        removeAt(0)
+private fun MutableList<FootnoteFlowItem>.trimFootnoteStart() {
+    var index = 0
+    while (index < size) {
+        when (val item = this[index]) {
+            is FootnoteFlowImage -> index++
+            is FootnoteFlowText -> {
+                item.text = item.text.trimStart(::isFootnoteTrim)
+                if (item.text.isNotEmpty()) return
+                removeAt(index)
+            }
+        }
     }
 }
 

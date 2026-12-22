@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +69,7 @@ import kotlinx.coroutines.launch
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.engine.hitTestGalleryPage
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
@@ -274,11 +281,28 @@ internal suspend fun loadReaderFootnoteImages(
 }
 
 /** 只把字体、字号和文字颜色交给弹窗，保留书内子集字体的嵌套范围。 */
-internal fun AnnotatedString.dialogText(): AnnotatedString = AnnotatedString(text, spanStyles.map { range ->
-    val style = range.item
-    AnnotatedString.Range(SpanStyle(color = style.color, fontSize = style.fontSize, fontFamily = style.fontFamily),
-        range.start, range.end)
-})
+internal fun AnnotatedString.dialogText(): AnnotatedString {
+    val stringAnnotations = getStringAnnotations(0, length)
+    if (stringAnnotations.isEmpty()) return AnnotatedString(text, spanStyles.map { range ->
+        val style = range.item
+        AnnotatedString.Range(SpanStyle(color = style.color, fontSize = style.fontSize, fontFamily = style.fontFamily),
+            range.start, range.end)
+    })
+    return buildAnnotatedString {
+        append(text)
+        spanStyles.forEach { range ->
+            val style = range.item
+            addStyle(SpanStyle(color = style.color, fontSize = style.fontSize, fontFamily = style.fontFamily),
+                range.start, range.end)
+        }
+        stringAnnotations.forEach { range ->
+            addStringAnnotation(range.tag, range.item, range.start, range.end)
+        }
+    }
+}
+
+private const val FootnoteInlineImageTag = "dev.composeepub.footnote.inline-image"
+private const val FootnoteParagraphTag = "dev.composeepub.footnote.paragraph"
 
 // 书内可能指定白字。仅在常规表面难以辨认时改用主题反色表面，不覆盖作者文字颜色。
 internal fun useInverseNoteSurface(text: AnnotatedString?, surface: Color, inverse: Color): Boolean {
@@ -352,6 +376,9 @@ private fun FootnoteDialogSurface(
 private fun ColumnScope.FootnoteDialogBody(
     footnote: EpubFootnote, images: ReaderFootnoteImages?, text: AnnotatedString?,
 ) {
+    val paragraphRanges = text?.getStringAnnotations(FootnoteParagraphTag, 0, text.length).orEmpty()
+    val inlinePaths = text?.getStringAnnotations(FootnoteInlineImageTag, 0, text.length).orEmpty()
+        .mapNotNull { it.item.split(',', limit = 4).getOrNull(3) }.toSet()
     Column(
         Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -364,19 +391,26 @@ private fun ColumnScope.FootnoteDialogBody(
             }
         } else {
             val paragraphs = footnote.displayContent?.paragraphs.orEmpty()
-            if (paragraphs.size <= 1) {
-                FootnoteText(text)
+            if (paragraphRanges.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    paragraphRanges.sortedBy { it.start }.forEach { range ->
+                        FootnoteText(text.subSequence(range.start, range.end), images)
+                    }
+                }
+            } else if (paragraphRanges.size == 1 || paragraphs.size <= 1) {
+                FootnoteText(text, images)
             } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 var start = 0
                 for (paragraph in paragraphs) {
                     val end = start + paragraph.runs.sumOf { it.text.length }
-                    FootnoteText(text.subSequence(start, end))
+                    FootnoteText(text.subSequence(start, end), images)
                     // 只越过投影添加的段间分隔符，run 内的首尾及连续换行保留原样。
                     start = end + 1
                 }
             }
         }
         for (path in footnote.imagePaths.distinct()) {
+            if (path in inlinePaths) continue
             val image = images?.values?.firstOrNull { it.path == path }
             if (image != null) FootnoteImage(image) else Box(
                 Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center,
@@ -386,8 +420,52 @@ private fun ColumnScope.FootnoteDialogBody(
 }
 
 @Composable
-private fun FootnoteText(text: AnnotatedString) {
-    Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+private fun FootnoteText(text: AnnotatedString, images: ReaderFootnoteImages?) {
+    val inlineContent = remember(text, images) { footnoteInlineContent(text, images) }
+    Text(text, Modifier.fillMaxWidth(), inlineContent = inlineContent, style = MaterialTheme.typography.bodyLarge)
+}
+
+private fun footnoteInlineContent(
+    text: AnnotatedString, images: ReaderFootnoteImages?,
+): Map<String, InlineTextContent> {
+    val annotations = text.getStringAnnotations(FootnoteInlineImageTag, 0, text.length)
+    if (annotations.isEmpty()) return emptyMap()
+    return annotations.mapNotNull { range ->
+        val parts = range.item.split(',', limit = 4)
+        if (parts.size < 4) return@mapNotNull null
+        val width = parts[0].toFloatOrNull()?.takeIf { it > 0f } ?: return@mapNotNull null
+        val height = parts[1].toFloatOrNull()?.takeIf { it > 0f } ?: return@mapNotNull null
+        val alignment = runCatching { CssVerticalAlign.valueOf(parts[2]) }.getOrDefault(CssVerticalAlign.Baseline)
+        val path = parts[3]
+        val id = "reader-footnote-inline-${range.start}"
+        id to InlineTextContent(
+            Placeholder(width = width.sp, height = height.sp,
+                placeholderVerticalAlign = alignment.placeholderVerticalAlign()),
+        ) { FootnoteInlineImage(path, images) }
+    }.toMap()
+}
+
+@Composable
+private fun FootnoteInlineImage(path: String, images: ReaderFootnoteImages?) {
+    val image = images?.values?.firstOrNull { it.path == path }
+    val bitmap = image?.bitmap
+    if (bitmap != null) {
+        Image(bitmap, contentDescription = "注释图片：${path.substringAfterLast('/')}",
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
+    } else if (image != null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("!", style = MaterialTheme.typography.labelSmall)
+        }
+    } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.fillMaxSize(0.75f), strokeWidth = 1.5.dp)
+    }
+}
+
+private fun CssVerticalAlign.placeholderVerticalAlign(): PlaceholderVerticalAlign = when (this) {
+    CssVerticalAlign.Middle -> PlaceholderVerticalAlign.TextCenter
+    CssVerticalAlign.Top -> PlaceholderVerticalAlign.TextTop
+    CssVerticalAlign.Bottom -> PlaceholderVerticalAlign.TextBottom
+    else -> PlaceholderVerticalAlign.AboveBaseline
 }
 
 @Composable
