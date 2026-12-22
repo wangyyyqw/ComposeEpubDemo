@@ -35,6 +35,18 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun 单字宽浮动列未写作者行高时按列宽分格并保留作者行高() {
+        val chapter = chapter(
+            "p{float:right;width:1em;font-size:.8em} .fixed{line-height:1.3}",
+            node("p", EpubText("滦阳消夏录")),
+            node("p", EpubText("滦阳消夏录"), attributes = mapOf("class" to "fixed")),
+        )
+        val body = reading(chapter)
+        assertEquals(14.4f, checkNotNull(body.element(0).style.lineHeight), .001f)
+        assertEquals(18.72f, checkNotNull(body.element(1).style.lineHeight), .001f)
+    }
+
+    @Test
     fun relativeHeadingSizeRoundsOnlyAfterScaling() {
         val chapter = chapter(
             "h1 { font-size:1.35em } h2 { font:bold 1.35em serif }",

@@ -55,11 +55,14 @@ class BookFontsTest {
     }
 
     @Test
-    fun `known local终止src而unknown和读取阶段失败按序继续`() {
+    fun `可用local终止src而近似别名和缺失字体继续读取后续来源`() {
         val cases = listOf(
             listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("1")) to emptyList(),
             listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to emptyList(),
-            listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("1")) to emptyList(),
+            listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Local("DK-FANGSONG"), CssFontSource.Local("仿宋"),
+                CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Local("DK-XIAOBIAOSONG"), CssFontSource.Resource("missing")) to listOf("missing"),
             listOf(CssFontSource.Local("UnknownLocalFace"), CssFontSource.Resource("1")) to listOf("1"),
             listOf(CssFontSource.Local("builtin_song"), CssFontSource.Resource("1")) to listOf("1"),
             listOf(CssFontSource.Resource("1"), CssFontSource.Local("宋体")) to listOf("1"),
@@ -85,7 +88,7 @@ class BookFontsTest {
                 val local = lease.resolutions.single().locals.singleOrNull()
                 if (expected.lastOrNull() != "1") {
                     assertEquals("声明身份", assertNotNull(local).family)
-                    assertEquals(sources.filterIsInstance<CssFontSource.Local>().last().name != "楷体", local.defaultCovered)
+                    assertTrue(local.defaultCovered)
                 } else assertNull(local)
             } finally { lease.close(); fonts.close() }
         }
@@ -96,10 +99,9 @@ class BookFontsTest {
         val tracker = FontTracker()
         var chain: BookFontChain? = null
         val fonts = BookFonts({ chain = it; FontFamily.Cursive }, tracker::load)
-        val local = { alias: String -> listOf(CssFontSource.Local(alias), CssFontSource.Resource("9")) }
-        val styled = chapter(CssFontFace("楷声明", local("楷体")),
-            CssFontFace("混合", local("黑体")), face("混合", 7, 700..700),
-            CssFontFace("混合", local("黑体"), style = CssFontFaceStyle.Italic), face("下一族", 2))
+        val styled = chapter(CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"))),
+            CssFontFace("混合", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("9"))), face("混合", 7, 700..700),
+            CssFontFace("混合", listOf(CssFontSource.Local("黑体")), style = CssFontFaceStyle.Italic), face("下一族", 2))
         val reads = mutableListOf<String>()
         val lease = fonts.chapterLease(styled) { reads += it; readFont(it) }
         try {

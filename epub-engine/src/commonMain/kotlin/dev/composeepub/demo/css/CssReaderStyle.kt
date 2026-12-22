@@ -129,8 +129,11 @@ internal class CssReaderScope(
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
         val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
         val applyHeight = if (heading) !componentLineHeight else !structured
-        return resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
+        val result = resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
+        // 单字宽浮动列没有作者行高时沿用列宽形成字格，不能让正文行高倍数拉长竖排标签。
+        if (!narrowFloat || hasAuthorHeight) return result
+        return result.copy(localLineHeight = CssLocalLineHeight(CssLineHeight(checkNotNull(floatingWidth).value, true)))
     }
 
     // 窄列文字放大后仍需容纳一个完整字形，否则最小内容宽度检查会让浮动退回普通块流。

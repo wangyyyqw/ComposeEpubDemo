@@ -143,12 +143,13 @@ class ApplicationFontSessionTest {
     }
 
     @Test
-    fun `真实EPUB经Session与TLR已知宋黑楷local不读URL而unknown读一次不同字体`() {
+    fun `真实EPUB经Session与TLR不可用或近似local回退URL而可用宋黑沿用应用字体`() {
         val url = localUrlFont()
-        val lineEnds = listOf("宋体", "黑体", "楷体", "UnknownLocalFace").associateWith { alias ->
+        val lineEnds = listOf("宋体", "黑体", "楷体", "仿宋", "DK-XIAOBIAOSONG", "UnknownLocalFace").associateWith { alias ->
             localSessionLineEnds(alias, url)
         }
         assertTrue(lineEnds.getValue("宋体") != lineEnds.getValue("UnknownLocalFace"), "不同来源字节必须实际改变正式TLR断行")
+        assertTrue(lineEnds.getValue("楷体") != lineEnds.getValue("宋体"), "楷体缺字体时应消费书内URL字节")
     }
 
     @Test
@@ -266,23 +267,23 @@ private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
             assertEquals(0, book.chapterIndexForCfi(cfi))
             val styled = prepareChapterStyles(book.loadChapter(0), loadResource = book::readResource)
             val lease = fonts.chapterLease(styled, book::readFont)
+            val urlSelected = alias in setOf("楷体", "仿宋", "DK-XIAOBIAOSONG", "UnknownLocalFace")
             try {
                 assertNotNull(lease.resolve(listOf("LocalCase", "monospace")))
-                val unknown = alias == "UnknownLocalFace"
-                assertEquals(if (unknown) 1 else 0, urlReads.get(), alias)
+                assertEquals(if (urlSelected) 1 else 0, urlReads.get(), alias)
                 assertEquals(if (alias == "宋体") 1 else 0, fixture.reads.get(), alias)
-                if (alias == "宋体" || unknown) {
-                    assertEquals(if (unknown) FontSourceDomain.Book else FontSourceDomain.Application, lease.sourceBytes.keys.single().domain)
-                    assertEquals(listOf((if (unknown) url else syntheticTrueTypeFont()).toByteString().sha256().hex()), fixture.loadedSha256.toList())
+                if (alias == "宋体" || urlSelected) {
+                    assertEquals(if (urlSelected) FontSourceDomain.Book else FontSourceDomain.Application, lease.sourceBytes.keys.single().domain)
+                    assertEquals(listOf((if (urlSelected) url else syntheticTrueTypeFont()).toByteString().sha256().hex()), fixture.loadedSha256.toList())
                 } else assertTrue(lease.sourceBytes.isEmpty())
-                assertEquals(if (unknown) emptyList() else listOf(FrozenFontRequest.localAlias(alias)), lease.resolutions.single().locals.map { it.alias })
+                assertEquals(if (urlSelected) emptyList() else listOf(FrozenFontRequest.localAlias(alias)), lease.resolutions.single().locals.map { it.alias })
                 println("local字体回归：输入=$alias；URL读取=${urlReads.get()}；应用读取=${fixture.reads.get()}；" +
                     "来源字节=${lease.sourceBytes}；加载SHA256=${fixture.loadedSha256}；TLR行末=$ends")
             } finally { lease.close() }
             reader.setViewport(IntSize(200, 4000), fixture.measurer())
             awaitApplicationPage { reader.currentPage != null && reader.currentPage !== page }
             assertEquals(cfi, reader.currentCfi)
-            assertEquals(if (alias == "UnknownLocalFace") 2 else 0, urlReads.get(), "重排释放最后lease后允许重新读取，known local仍为零")
+            assertEquals(if (urlSelected) 2 else 0, urlReads.get(), "重排释放最后lease后允许重新读取，可用本地别名仍为零")
         } finally { job.cancelAndJoin(); fonts.close() }
         assertEquals(0, fixture.active.get())
         assertEquals(fixture.loads.get(), fixture.releases.get())

@@ -102,12 +102,12 @@ class ApplicationBookFontsTest {
     }
 
     @Test
-    fun `local黑不读应用宋且local楷停止src后使用下一书内族`() {
+    fun `local黑不读应用宋且缺失字体local楷继续下一书内族`() {
         val fixture = ApplicationFontTracker()
         var bookReads = 0
         val chapter = applicationChapter("下一族").copy(fontFaces = listOf(
             CssFontFace("黑声明", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("unused.ttf"))),
-            CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("unused.ttf"))),
+            CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"))),
         ) + applicationChapter("下一族").fontFaces)
         val lease = fixture.fonts.chapterLease(chapter) {
             assertEquals("shared.ttf", it); bookReads++; EpubFont(it, "font/ttf", applicationSfnt(2))

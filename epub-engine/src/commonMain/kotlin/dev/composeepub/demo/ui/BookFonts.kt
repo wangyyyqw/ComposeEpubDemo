@@ -692,6 +692,7 @@ internal class BookFonts(
         face: CssFontFace, request: FontSourceKey,
         applicationFaces: Map<String, List<CssFontFace>>, resolve: (FontSourceKey) -> Font?,
     ): Font? {
+        var pendingAlias: String? = null
         for (source in face.sources) when (source) {
             is CssFontSource.Resource -> {
                 if (source.isUnsupportedFormat) continue
@@ -701,19 +702,28 @@ internal class BookFonts(
             }
             is CssFontSource.Local -> {
                 val alias = FrozenFontRequest.localAlias(source.name) ?: continue
-                val sources = linkedMapOf<FontSourceKey, Font>()
-                if (alias == "builtin_song" || systemFont != null) for (asset in applicationFaces[alias].orEmpty()) {
-                    val assetStyle = if (asset.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
-                    for (resource in asset.sources.filterIsInstance<CssFontSource.Resource>()) {
-                        val key = FontSourceKey(resource.path, FontWeight(asset.weight.first), assetStyle, false, FontSourceDomain.Application)
-                        resolve(key)?.let { sources[key] = it; break }
-                    }
-                }
-                return LocalBookFont(BookFontLocalResolution(face.family, alias, face.weight, face.style,
-                    sources.keys.toList(), alias != "builtin_kai"), sources.values.toList(), request.weight, request.style)
+                if (FrozenFontRequest.approximateLocalAlias(source.name) || alias == "builtin_kai") {
+                    if (pendingAlias == null) pendingAlias = alias
+                } else return localFont(face, alias, request, applicationFaces, resolve)
             }
         }
-        return null
+        return pendingAlias?.let { localFont(face, it, request, applicationFaces, resolve) }
+    }
+
+    private fun localFont(
+        face: CssFontFace, alias: String, request: FontSourceKey,
+        applicationFaces: Map<String, List<CssFontFace>>, resolve: (FontSourceKey) -> Font?,
+    ): LocalBookFont {
+        val sources = linkedMapOf<FontSourceKey, Font>()
+        if (alias == "builtin_song" || systemFont != null) for (asset in applicationFaces[alias].orEmpty()) {
+            val assetStyle = if (asset.style == CssFontFaceStyle.Normal) FontStyle.Normal else FontStyle.Italic
+            for (resource in asset.sources.filterIsInstance<CssFontSource.Resource>()) {
+                val key = FontSourceKey(resource.path, FontWeight(asset.weight.first), assetStyle, false, FontSourceDomain.Application)
+                resolve(key)?.let { sources[key] = it; break }
+            }
+        }
+        return LocalBookFont(BookFontLocalResolution(face.family, alias, face.weight, face.style,
+            sources.keys.toList(), alias != "builtin_kai"), sources.values.toList(), request.weight, request.style)
     }
 
     private fun acquire(key: FontSourceKey, owner: MutableSet<FontSourceKey>, readFont: (String) -> EpubFont?): Font? {

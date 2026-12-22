@@ -236,22 +236,27 @@ class DesktopBookFontsTest {
     }
 
     @Test
-    fun `未知local继续URL而已知黑和楷终止src且保留各自覆盖语义`() {
+    fun `未知及缺少字体的楷和仿宋local继续URL而可用黑体沿用本地来源`() {
         val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
-        val faces = listOf("未知" to "Definitely Missing Local", "黑" to "黑体", "楷" to "楷体").map { (name, local) ->
+        val faces = listOf(
+            "未知" to "Definitely Missing Local", "黑" to "黑体", "楷" to "楷体",
+            "仿宋" to "DK-FANGSONG",
+        ).map { (name, local) ->
             CssFontFace(name, listOf(CssFontSource.Local(local), CssFontSource.Resource("SourceHanSansSC-Regular.otf")))
         }
         val reads = mutableListOf<String>()
         val lease = fixture.fonts.chapterLease(fixture.chapter.copy(fontFaces = faces)) { path -> reads += path; fixture.read(path) }
         try {
-            for (name in listOf("黑", "楷")) {
-                val family = assertNotNull(lease.resolve(listOf(name)))
-                fixture.assertPaint(family, if (name == "黑") "书黑" else "书宋", "甲", FontWeight.Normal, FontStyle.Normal)
-                assertTrue(reads.isEmpty(), "冻结已知local立即终止src")
-            }
+            val black = assertNotNull(lease.resolve(listOf("黑")))
+            fixture.assertPaint(black, "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
+            assertTrue(reads.isEmpty(), "可用黑体local不读取书内URL")
+            fixture.assertPaint(assertNotNull(lease.resolve(listOf("楷"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
+            fixture.assertPaint(assertNotNull(lease.resolve(listOf("仿宋"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
+            assertEquals(listOf("SourceHanSansSC-Regular.otf"), reads)
             fixture.assertPaint(assertNotNull(lease.resolve(listOf("未知"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
             assertEquals(listOf("SourceHanSansSC-Regular.otf"), reads)
-            assertTrue(lease.resolutions.first { it.declared == listOf("楷") }.variants.all { "builtin_kai" in it.unresolved })
+            assertTrue(lease.resolutions.first { it.declared == listOf("楷") }.variants.all { "楷" in it.loaded })
+            assertTrue(lease.resolutions.first { it.declared == listOf("仿宋") }.variants.all { "仿宋" in it.loaded })
         } finally { lease.close(); fixture.fonts.close() }
     }
 }

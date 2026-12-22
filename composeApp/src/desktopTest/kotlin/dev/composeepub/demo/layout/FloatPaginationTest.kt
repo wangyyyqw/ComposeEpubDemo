@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -24,6 +25,29 @@ import kotlin.test.assertTrue
 
 class FloatPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 固定高框内单字宽浮动列不随正文行高溢出底框() {
+        val body = "<div class='frame'>" +
+            "<p>甲乙丙丁戊己</p><p>庚辛壬癸子丑</p><p>寅卯辰巳午未</p><p>申酉戌亥</p></div>"
+        val css = "html,body{margin:0;padding:0;font-size:16px}" +
+            ".frame{width:200px;height:7em;margin:20px auto 0;padding-top:1em;border:1px solid #000;background:#eee}" +
+            "p{float:right;width:1em;margin:1em 4px 0 0;padding-left:4px;border-left:1px solid #da251d}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val reader = CssReaderStyle(fontSize = 16f, lineHeightMultiplier = 1.6f)
+            val styled = styleChapter(chapter, reader, baseFontSize = 16f, baseLineHeight = null)
+            val page = paginateChapter(chapter, styled, 320, 400, measurer, trimTextEdges = false).single()
+            val frame = page.backgrounds.single().rect
+            assertEquals(22, page.lines.size)
+            page.lines.forEach {
+                assertEquals(16f, it.rect.height, .01f)
+                assertTrue(it.rect.bottom <= frame.bottom)
+            }
+            assertEquals(4, page.lines.map { it.rect.left }.distinct().size)
+            assertEquals("甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥", page.sourceText)
+        }
+    }
 
     @Test
     fun 插图与浮动大首字并排时两字宽的正文与首字齐顶() {
