@@ -110,7 +110,7 @@ fun CssStyle.resolveBoxHeight(containingWidth: Float, measuredHeight: Float, con
     return CssBoxAxis(containingHeight ?: containingWidth, inset, boxSizing).resolve(height, measuredHeight, minHeight, maxHeight)
 }
 
-private class CssBoxAxis(
+internal class CssBoxAxis(
     private val reference: Float, private val inset: Float, private val sizing: CssBoxSizing,
 ) {
     fun resolve(declared: CssLength?, auto: Float, minimum: CssLength?, maximum: CssLength?): Float {
@@ -120,7 +120,7 @@ private class CssBoxAxis(
         return result
     }
 
-    private fun bound(length: CssLength): Float? = length.resolveOrNull(reference)?.let { value ->
+    fun bound(length: CssLength): Float? = length.resolveOrNull(reference)?.let { value ->
         (value - if (sizing == CssBoxSizing.BorderBox) inset else 0f).coerceAtLeast(0f)
     }
 }

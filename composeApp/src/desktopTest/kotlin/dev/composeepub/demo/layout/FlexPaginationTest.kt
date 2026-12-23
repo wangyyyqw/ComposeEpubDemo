@@ -20,6 +20,38 @@ class FlexPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 窄屏下弹性项的最小宽度优先于百分比上限() {
+        for (direction in listOf("row", "column")) {
+            val css = ".row{display:flex;flex-direction:$direction}" +
+                ".item{min-width:22em;max-width:100%;text-align:center;background:red}"
+            val page = pages(chapter(css, "A")).single()
+            assertEquals("A", page.sourceText)
+            // 内容按最小宽度居中，底色按容器可见范围裁剪。
+            assertEquals(176f, page.tableLines.single().rect.center.x, 1f)
+            assertEquals(320f, page.backgrounds.single().rect.width, .01f)
+        }
+    }
+
+    @Test
+    fun 横向伸缩达到边框盒上下限后向其他项分配余量() {
+        val css = ".row{display:flex;gap:10px}.item{background:red;box-sizing:border-box;padding:0 5px}"
+        val grow = pages(chapter(css + ".item{flex:1 1 0}.item:first-child{max-width:40px}", "A", "B")).single()
+        assertEquals(listOf(40f, 270f), grow.backgrounds.map { it.rect.width })
+        val shrink = pages(chapter(css + ".item{flex:0 1 200px}.item:first-child{min-width:190px}", "A", "B")).single()
+        assertEquals(listOf(190f, 120f), shrink.backgrounds.map { it.rect.width })
+    }
+
+    @Test
+    fun 纵向定高容器扣除间隙并按最小高度收缩() {
+        val css = ".row{display:flex;flex-direction:column;height:100px;gap:10px;justify-content:center}" +
+            ".item{flex:0 1 80px;min-height:0;background:red}.item:first-child{min-height:60px}"
+        val page = pages(chapter(css, "A", "B")).single()
+        assertEquals("AB", page.sourceText)
+        assertEquals(listOf(60f, 30f), page.backgrounds.map { it.rect.height })
+        assertEquals(listOf(0f, 70f), page.backgrounds.map { it.rect.top })
+    }
+
+    @Test
     fun `横向 flex 三个等分项并排且原文连续`() {
         val chapter = chapter(
             ".row { display: flex; gap: 10px } .item { flex: 1 1 0; min-width: 0 }",
