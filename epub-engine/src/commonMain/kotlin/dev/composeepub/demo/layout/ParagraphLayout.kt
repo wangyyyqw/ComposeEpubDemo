@@ -71,6 +71,7 @@ internal class ParagraphLayout(
 
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
+    private val metricSamples = mutableMapOf<MetricFontKey, String>()
     private val metricsCache = ChapterTextMetrics(devicePixelRatio)
     private val punctuationWidths = linkedMapOf<Pair<String, TextStyle>, Float>()
     private var lineMeasurer: TextMeasurer? = null
@@ -138,11 +139,66 @@ internal class ParagraphLayout(
     private fun SpanStyle.fontExtents(): NaturalFontExtents {
         val style = TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontStyle = fontStyle,
             fontFamily = fontFamily, fontFeatureSettings = fontFeatureSettings)
-        val text = AnnotatedString("x")
+        val text = AnnotatedString(metricSample(this))
         return metricsCache.natural(text, style, LayoutDirection.Ltr) {
             withTextStyleCache { measurer.measure(text, style, softWrap = false,
                 layoutDirection = LayoutDirection.Ltr, density = cssDensity) }.naturalFontExtents()
         }
+    }
+
+    private data class MetricFontKey(val family: FontFamily, val weight: FontWeight, val style: FontStyle)
+
+    /** 取首选 face 真正覆盖的字形作为字体度量探针，避免无 x 字体把行盒交给回退字体。 */
+    internal fun metricSample(font: SpanStyle, actual: CharSequence? = null): String {
+        val family = font.fontFamily ?: return "x"
+        val weight = font.fontWeight ?: FontWeight.Normal
+        val style = font.fontStyle ?: FontStyle.Normal
+        val key = MetricFontKey(family, weight, style)
+        metricSamples[key]?.let { return it }
+        val faces = fontResolver?.facesFor(family, weight, style).orEmpty()
+        for (face in faces) {
+            val sample = metricSample(face, actual) ?: continue
+            metricSamples[key] = sample
+            return sample
+        }
+        return "x"
+    }
+
+    private fun metricSample(face: FontRunFace, actual: CharSequence?): String? {
+        if (face.covers('x'.code)) return "x"
+        for (char in metricProbeText) {
+            if (face.covers(char.code)) return char.toString()
+        }
+        if (actual != null) {
+            var offset = 0
+            var inspected = 0
+            while (offset < actual.length && inspected < 256) {
+                val first = actual[offset]
+                val paired = first.isHighSurrogate() && offset + 1 < actual.length && actual[offset + 1].isLowSurrogate()
+                val code = if (paired) 0x10000 + ((first.code - 0xD800) shl 10) +
+                    (actual[offset + 1].code - 0xDC00) else first.code
+                offset += if (paired) 2 else 1
+                if (!isMetricProbePoint(code)) continue
+                inspected++
+                if (face.covers(code)) return code.metricProbeText()
+            }
+        }
+        return null
+    }
+
+    private fun isMetricProbePoint(code: Int): Boolean =
+        code >= 0x21 && code != 0x7F && code != 0xFFFC &&
+            code !in 0x80..0x9F && code !in 0x300..0x36F &&
+            code !in 0x200B..0x200F && code !in 0x202A..0x202E && code !in 0x2060..0x206F &&
+            code !in 0xFE00..0xFE0F && code != 0xFEFF
+
+    private fun Int.metricProbeText(): String = if (this <= 0xFFFF) toChar().toString() else {
+        val value = this - 0x10000
+        charArrayOf((0xD800 + (value shr 10)).toChar(), (0xDC00 + (value and 0x3FF)).toChar()).concatToString()
+    }
+
+    private companion object {
+        const val metricProbeText = "国中文字一…，。！？：；（）【】《》、0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     }
 
     /** 将作者 ::first-letter 计算值投影到段首首个 grapheme；原文与 CFI 保持不变。 */
@@ -213,8 +269,12 @@ internal class ParagraphLayout(
                 fontFeatureSettings = features,
                 color = Color(markPaint.color.toInt()),
             )
+            val probeText = AnnotatedString(metricSample(SpanStyle(
+                fontFamily = family, fontWeight = FontWeight(css.fontWeight),
+                fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
+            )))
             val probe = withTextStyleCache { measurer.measure(
-                text = AnnotatedString("国Hg"),
+                text = probeText,
                 style = baseStyle.copy(
                     lineHeight = css.lineHeight?.sp ?: TextUnit.Unspecified,
                     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
@@ -224,7 +284,7 @@ internal class ParagraphLayout(
             ) }
             val baseBaseline = probe.getLineBaseline(0)
             val natural = withTextStyleCache { measurer.measure(
-                text = AnnotatedString("国Hg"), style = baseStyle, overflow = TextOverflow.Visible,
+                text = probeText, style = baseStyle, overflow = TextOverflow.Visible,
                 softWrap = false, layoutDirection = LayoutDirection.Ltr, density = cssDensity,
             ) }
             val extents = natural.naturalFontExtents()
@@ -902,7 +962,7 @@ internal class ParagraphLayout(
         val changed = plan.quoteBreaks || plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
         val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
-            if (changed) plan.map else null, metricsCache)
+            if (changed) plan.map else null, metricsCache) { font, text -> metricSample(font, text) }
         val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         val quotes = if (result.lineCount > 1 && result.layoutInput.placeholders.isNotEmpty()) {
             chineseQuoteBreaks(resolved.text, css, checkCancellation)

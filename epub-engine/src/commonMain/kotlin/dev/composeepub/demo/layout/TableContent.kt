@@ -631,7 +631,8 @@ private fun TableCellContent.measureBlock(
     }?.item ?: return measured
     // 分隔字体以同一正式入口测量；探针不进入原文、绘制或命中载荷。
     val probe = InlineContent(0).apply {
-        addText("x", boundaryStyle, dev.composeepub.demo.css.CssWhiteSpace.Normal, null)
+        addText(layout.metricSample(boundaryStyle.span), boundaryStyle,
+            dev.composeepub.demo.css.CssWhiteSpace.Normal, null)
     }.finish()
     val boundary = layout.measure(probe, style, box).first().box
     val last = measured.lastOrNull() ?: return measured

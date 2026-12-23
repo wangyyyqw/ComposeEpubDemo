@@ -97,24 +97,30 @@ internal class TextLineMetrics(
     private val checkCancellation: () -> Unit = {},
     private val measuredMap: Utf16TextMap? = null,
     private val metrics: ChapterTextMetrics = ChapterTextMetrics(),
+    private val fontSample: (SpanStyle, CharSequence?) -> String = { _, _ -> "x" },
 ) {
     private val input = layout.layoutInput
     private val text = (if (css.float == CssFloat.None) input.text else input.text.floatMetricText()).unshifted()
     private val naturalStyle = input.style.copy(
         lineHeight = TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Start,
     )
+    private val baseFont = naturalStyle.toSpanStyle()
+    private val strutSample by lazy { AnnotatedString(fontSample(baseFont, text.text)) }
     private class Strut(val extents: FontExtents, val baseline: LinePaintBaseline?)
 
     private val strut by lazy {
-        val sample = AnnotatedString("x")
+        val sample = strutSample
         val font = natural(sample)
         val extents = leading(sample, css.lineHeight, font)
         val baseline = css.lineHeight?.let { LinePaintBaseline(it, font.ascent, font.descent, extents.ascent.roundToInt()) }
         Strut(extents, baseline)
     }
     private val mixedStrut by lazy {
-        natural(AnnotatedString("x")).inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
+        natural(strutSample).inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
     }
+
+    private fun sample(font: SpanStyle, actual: CharSequence? = text.text): AnnotatedString =
+        AnnotatedString(fontSample(baseFont.merge(font), actual), font)
 
     /** 只取选中基文自身的自然框；不混入段落 strut、其他大字号或作者行高。 */
     fun contentExtents(start: Int, end: Int, runs: List<AnnotatedString.Range<InlineStyle>>): NaturalFontExtents? {
@@ -225,14 +231,14 @@ internal class TextLineMetrics(
         if (css.lineHeight != null && item.spacingCss?.sameLineFont(css) == true) return base
         if (!mixed || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
         val font = if (item.baselineOffset == 0f) item.span else item.span.copy(baselineShift = null)
-        return natural(AnnotatedString("x", font)).inlineHeight(item.lineHeight, metrics.devicePixelRatio)
+        return natural(sample(font, fragment.text)).inlineHeight(item.lineHeight, metrics.devicePixelRatio)
     }
 
     fun inlineBackgroundRuns(
         styles: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int, ascent: Float,
     ): List<InlineBackgroundRun> {
         fun run(owner: InlineBackgroundStyle, from: Int, until: Int): InlineBackgroundRun {
-            val font = natural(AnnotatedString("x", owner.font))
+            val font = natural(sample(owner.font))
             return InlineBackgroundRun(owner.css, maxOf(start, from) - start, minOf(end, until) - start,
                 from >= start, until <= end, owner.offset, ascent, font.ascent, font.descent)
         }
@@ -256,7 +262,7 @@ internal class TextLineMetrics(
     private fun InlineExtents.mergeWrappers(wrapper: InlineWrapper?) {
         var current = wrapper
         while (current != null) {
-            val probe = AnnotatedString("x", current.font)
+            val probe = sample(current.font)
             val metrics = natural(probe)
             include(metrics.withLeading(current.lineHeight).shifted(current.offset))
             current = current.outer
@@ -276,7 +282,7 @@ internal class TextLineMetrics(
             checkCancellation()
             result.append(text.subSequence(cursor, placeholder.start))
             // 段落 strut 取正文字体度量；U+FFFC 的缺字回退会带入无关字体上下沿，撑高行盒。
-            result.append(AnnotatedString("x"))
+            result.append(strutSample)
             cursor = placeholder.end
         }
         result.append(text.subSequence(cursor, end))
