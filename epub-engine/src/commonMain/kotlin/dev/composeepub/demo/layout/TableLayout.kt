@@ -18,6 +18,7 @@ internal data class MeasuredTableRow(
     val top: Float,
     val height: Float,
     val insetX: Float = 0f,
+    val flexBaseline: Float? = null,
 )
 
 internal data class MeasuredTableCell(

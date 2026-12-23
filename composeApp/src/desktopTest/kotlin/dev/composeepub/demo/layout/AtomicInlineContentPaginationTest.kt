@@ -326,6 +326,24 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 行内弹性标签向宿主传递参与对齐的共同基线() {
+        val tag = "<span style='display:inline-flex;align-items:first baseline;gap:3px'>" +
+            "<b style='align-self:flex-start'>甲</b><i style='font-size:26px'>乙</i>" +
+            "<span style='font-size:12px;align-self:baseline'>丙</span></span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val lines = page.lines + page.tableLines
+                fun baseline(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }.baseline
+                assertEquals(baseline("乙"), baseline("丙"), .01f)
+                assertEquals(baseline("乙"), baseline("前\uFFFC后"), .01f)
+                assertTrue(baseline("甲") < baseline("乙"))
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
     fun 弹性子项内的多层文字和行内盒保留样式与原文位置() {
         val item = "<span style='display:block'><b>乙<i>丙</i></b>" +
             "<span style='display:inline-block;background:red;padding:2px'>丁</span></span>"

@@ -213,20 +213,18 @@ internal class FlexLayout(
         val gap = style.columnGap.coerceAtLeast(0f)
         val rowGap = style.rowGap.coerceAtLeast(0f)
         val rows = flexRows(items.map { FlexSize(it, vertical = false) }, style, box.width, gap)
-        val heights = rows.map { row ->
+        val painted = element.forFlexCells()
+        val bands = rows.map { row ->
             distribute(row, box.width - gap * (row.size - 1))
-            row.maxOf {
-                prepare(it.item, it.target)
-                measureOuterHeight(it.item, it.target)
-            }
+            row.forEach { prepare(it.item, it.target) }
+            measureBand(row, painted.style)
         }
         // 嵌套格位需要跨页时，整行保持普通块流回退。
         if (items.any { it.nestedUnsupported }) return null
-        if (items.any { it.page != null } && heights.any { it > box.height + .01f }) return null
-        val natural = heights.sumOf { it.toDouble() }.toFloat() + rowGap * (rows.size - 1)
+        if (items.any { it.page != null } && bands.any { it.height > box.height + .01f }) return null
+        val natural = bands.sumOf { it.height.toDouble() }.toFloat() + rowGap * (rows.size - 1)
         val height = maxOf(natural, if (style.height != null) box.height else style.resolveBoxHeight(box.width, natural, box.height))
-        val painted = element.forFlexCells()
-        val measured = positionRows(painted.style, heights, height - natural, rowGap)
+        val measured = positionRows(painted.style, bands, height - natural, rowGap)
         val cells = rows.flatMapIndexed { index, row -> rowCells(row, measured[index], index, box.width) }
         val end = measured.last().top + measured.last().height
         return MeasuredTable(
@@ -239,12 +237,39 @@ internal class FlexLayout(
         display = CssDisplay.Flex, backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets(),
     ))
 
-    private fun positionRows(style: CssStyle, heights: List<Float>, free: Float, gap: Float): List<MeasuredTableRow> {
-        if (heights.size == 1) return listOf(MeasuredTableRow(style, 0f, heights.single() + free))
-        val (start, extraGap, stretch) = crossDistribution(style.alignContent, free, heights.size)
+    /** 同行基线两侧分别取最大外沿距离，避免上方大字和下方留白相互挤压。 */
+    private fun measureBand(row: List<FlexSize>, style: CssStyle): MeasuredTableRow {
+        var height = 0f
+        var ascent: Float? = null
+        var descent = 0f
+        for (size in row) {
+            val item = size.item
+            val outer = measureOuterHeight(item, size.target)
+            height = maxOf(height, outer)
+            if (item.autoVerticalSides > 0 || item.alignment(style) != CssAlignItems.Baseline) continue
+            val baseline = item.firstBaseline(outer)
+            item.baseline = baseline
+            ascent = maxOf(ascent ?: baseline, baseline)
+            descent = maxOf(descent, outer - baseline)
+        }
+        return MeasuredTableRow(style, 0f, maxOf(height, (ascent ?: 0f) + descent), flexBaseline = ascent)
+    }
+
+    private fun FlexItem.firstBaseline(outer: Float): Float {
+        val nested = page
+        val line = if (nested == null) measured?.lines?.firstOrNull()?.line else
+            listOfNotNull(nested.lines.firstOrNull(), nested.tableLines.firstOrNull()).minByOrNull { it.rect.top }
+        // 无文字行的替换盒以底部边框合成基线。
+        return if (line == null) outer - marginBottom else marginTop + inset.top + line.baseline
+    }
+
+    private fun positionRows(style: CssStyle, bands: List<MeasuredTableRow>, free: Float, gap: Float): List<MeasuredTableRow> {
+        val (start, extraGap, stretch) = if (bands.size == 1) Triple(0f, 0f, free)
+            else crossDistribution(style.alignContent, free, bands.size)
+        val shift = if (style.flexWrap == CssFlexWrap.WrapReverse) stretch else 0f
         var top = start
-        return heights.map { height ->
-            val row = MeasuredTableRow(style, top, height + stretch)
+        return bands.map { band ->
+            val row = band.copy(top = top, height = band.height + stretch, flexBaseline = band.flexBaseline?.plus(shift))
             top += row.height + gap + extraGap
             row
         }
@@ -276,7 +301,9 @@ internal class FlexLayout(
         }
         val free = (available - height).coerceAtLeast(0f)
         val reverse = band.style.flexWrap == CssFlexWrap.WrapReverse
+        val baseline = item.baseline
         val offset = when {
+            baseline != null -> checkNotNull(band.flexBaseline) - baseline
             item.autoTop -> free / item.autoVerticalSides
             item.autoVerticalSides > 0 -> 0f
             align == CssAlignItems.Center -> free / 2f
@@ -604,6 +631,7 @@ private data class FlexItem(
     var measured: TableCellContentLayout? = null
     var page: ReaderPage? = null
     var nestedUnsupported = false
+    var baseline: Float? = null
     fun alignment(parent: CssStyle) = sourceStyle.alignSelf ?: parent.alignItems
     val horizontalExtras get() = inset.left + inset.right + marginLeft + marginRight
     // 固定边距已包含在嵌套盒内，自动边距在外层分配时仍需读取原始子项。

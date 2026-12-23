@@ -140,13 +140,19 @@ internal inline fun StyledElement.measureTextInlineBox(
     val height = if (declared < natural && style.canGrowForReaderText && paragraph.hasTextContent()) natural else declared
     val last = lines.lastOrNull()?.box
     val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
-    val baseline = table?.cells?.firstNotNullOfOrNull { cell ->
-        cell.lines.firstOrNull()?.line?.baseline?.plus(table.inlineRowShift(cell))
-    } ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
+    val baseline = table?.inlineBaseline() ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
     val canPaginate = height > declared || table != null && style.height == null && !style.clipOverflow && style.clipPath == null
     return empty.copy(width = width + left + right, height = height + top + bottom,
         content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, top + shift.y + baseline,
             Rect(left, top, left + width, top + height).takeIf { natural > height }, canPaginate, table))
+}
+
+private fun MeasuredTable.inlineBaseline(): Float? {
+    val row = rows.first()
+    row.flexBaseline?.let { return row.top + it + inlineRowShift(cells.first()) }
+    return cells.firstNotNullOfOrNull { cell ->
+        cell.lines.firstOrNull()?.line?.baseline?.plus(inlineRowShift(cell))
+    }
 }
 
 /** 单个匿名项只分配剩余空间，行内文字本身仍沿用原来的基线与来源。 */

@@ -486,7 +486,7 @@ internal fun cssAlignItems(value: String): CssAlignItems? = when (value.trim().l
     "flex-start", "start", "self-start" -> CssAlignItems.FlexStart
     "flex-end", "end", "self-end" -> CssAlignItems.FlexEnd
     "center" -> CssAlignItems.Center
-    "baseline" -> CssAlignItems.Baseline
+    "baseline", "first baseline" -> CssAlignItems.Baseline
     else -> null
 }
 

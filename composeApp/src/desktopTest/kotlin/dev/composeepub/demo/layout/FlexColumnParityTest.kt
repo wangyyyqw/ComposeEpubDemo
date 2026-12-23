@@ -19,6 +19,38 @@ class FlexColumnParityTest {
     private val image = ImageBitmap(64, 32)
 
     @Test
+    fun 各弹性行独立对齐首行基线并留足上下内外边距() {
+        val css = ".row{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:4px}" +
+            ".row>span{width:100px;background:red}.big{font-size:20px;line-height:24px;padding-top:4px}" +
+            ".small{padding-bottom:18px;margin-top:2px}"
+        val pair = "<span class='small'>小</span><span class='big'>大</span>"
+        val page = render("<div class='row'>$pair$pair</div><p>后</p>", css).single()
+        val lines = page.tableLines
+        assertEquals("小大小大后", page.sourceText)
+        assertEquals(4, lines.size)
+        for ((small, big) in lines.chunked(2)) {
+            assertEquals(big.baseline, small.baseline, .01f)
+            assertTrue(small.rect.top > big.rect.top)
+        }
+        val frames = page.backgrounds.map { it.rect }
+        assertEquals(4f, frames[3].top - frames[0].bottom, .01f)
+        assertTrue(page.lines.single().rect.top >= frames.maxOf { it.bottom } - .01f)
+    }
+
+    @Test
+    fun 图文子项与嵌套卡片按各自第一行基线对齐() {
+        val css = ".row{display:flex;align-items:baseline}.card{display:flex;padding-top:6px}" +
+            ".card b{font-size:18px;line-height:22px}img{width:24px;height:20px}"
+        val html = "<div class='row'><span>甲</span><div class='card'><b>乙</b></div>" +
+            "<img src='cover.png'/><span style='align-self:flex-start'>丙</span></div>"
+        val page = render(html, css).single()
+        val text = page.tableLines.single { it.label == "甲" }
+        assertEquals(page.tableLines.single { it.label == "乙" }.baseline, text.baseline, .01f)
+        assertEquals(text.baseline, page.images.single().contentRect.bottom, .01f)
+        assertTrue(page.tableLines.single { it.label == "丙" }.baseline < text.baseline)
+    }
+
+    @Test
     fun 绝对定位的整层遮罩位于卡片下方且不单独分页() {
         val css = "body{display:flex;flex-direction:column;min-height:100vh;align-items:center;" +
             "justify-content:center;position:relative;overflow:hidden}" +
