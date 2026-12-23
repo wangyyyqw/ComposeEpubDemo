@@ -120,6 +120,30 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 相对字号标题卡的边框留白和行内装饰按最终字号排布() {
+        val css = """
+            .card { margin:3.8em 0 2.5em; padding:.9em 1em .95em 1.1em; border-top:1px solid black;
+                border-left:.24em solid #1598cf; font-size:1.35em; line-height:1.55; letter-spacing:.1em }
+            .card::before { content:"ISAAC ASIMOV"; display:block; margin:0 0 .9em;
+                font-size:.46em; line-height:1.2; letter-spacing:.16em }
+            .card::after { content:""; display:block; width:3.2em; margin:.85em 0 0;
+                border-top:.18em solid #d8a21b }
+            .mark { display:inline-block; width:1em; height:1em; background:blue }
+        """.trimIndent()
+        val page = layout("<h2 class='card'>过去已死<span class='mark'></span></h2><p>正文</p>", css).first
+        val card = page.borders.single { it.rect.width > 300f }.rect
+        val rule = page.borders.single { it.rect.width < 100f }.rect
+        assertEquals(102.6f, card.top, .01f)
+        assertEquals(146.7f, card.height, .05f)
+        assertEquals(36.18f, rule.left, .01f)
+        assertEquals(86.4f, rule.width, .01f)
+        assertEquals(4.86f, rule.height, .01f)
+        val mark = page.backgrounds.single().rect
+        assertEquals(27f, mark.width, .01f)
+        assertEquals(27f, mark.height, .01f)
+    }
+
+    @Test
     fun 混合字号的分行标题不按对齐方式或行数裁切字形() {
         val css = "h2{font-size:1em;line-height:130%;font-weight:900}h2 b{font-size:1.2em;color:#8a1111}"
         for (align in listOf("left", "right", "center")) {

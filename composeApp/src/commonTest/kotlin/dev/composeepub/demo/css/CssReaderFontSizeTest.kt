@@ -91,6 +91,50 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun 相对字号标题卡的边框留白字距及生成装饰按最终字号重算() {
+        val chapter = chapter(
+            """
+            h2.card { margin:3.8em 0 2.5em; padding:.9em 1em .95em 1.1em;
+                border-top:1px solid black; border-left:.24em solid #1598cf;
+                font-size:1.35em; line-height:1.55; letter-spacing:.1em }
+            h2.card::before { content:"ISAAC ASIMOV · COMPLETE STORIES"; display:block;
+                margin:0 0 .9em; font-size:.46em; line-height:1.2; letter-spacing:.16em }
+            h2.card::after { content:""; display:block; width:3.2em; margin:.85em 0 0;
+                border-top:.18em solid #d8a21b }
+            .mark { display:inline-block; width:1em; height:1em }
+            """.trimIndent(),
+            node("h2", EpubText("过去已死"), node("span", EpubText(" "), attributes = mapOf("class" to "mark")),
+                attributes = mapOf("class" to "card")),
+        )
+        val heading = styleChapter(chapter, CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f),
+            baseFontSize = 16f).element(0).element(0)
+        val style = heading.style
+        assertEquals(27f, style.fontSize, .001f)
+        assertEquals(2.7f, style.letterSpacing, .001f)
+        assertEquals(102.6f, style.margin.top.value, .001f)
+        assertEquals(67.5f, style.margin.bottom.value, .001f)
+        assertEquals(24.3f, style.padding.top.value, .001f)
+        assertEquals(27f, style.padding.right.value, .001f)
+        assertEquals(25.65f, style.padding.bottom.value, .001f)
+        assertEquals(29.7f, style.padding.left.value, .001f)
+        assertEquals(1f, style.border.top.width, .001f)
+        assertEquals(6.48f, style.border.left.width, .001f)
+
+        val (before, mark, after) = heading.children.filterIsInstance<StyledElement>()
+        assertEquals(12.42f, before.style.fontSize, .001f)
+        assertEquals(1.9872f, before.style.letterSpacing, .001f)
+        assertEquals(11.178f, before.style.margin.bottom.value, .001f)
+        assertEquals(27f, mark.style.width!!.value, .001f)
+        assertEquals(27f, mark.style.height!!.value, .001f)
+        assertEquals(2.7f, mark.style.letterSpacing, .001f)
+        assertEquals(27f, after.style.fontSize, .001f)
+        assertEquals(2.7f, after.style.letterSpacing, .001f)
+        assertEquals(22.95f, after.style.margin.top.value, .001f)
+        assertEquals(86.4f, after.style.width!!.value, .001f)
+        assertEquals(4.86f, after.style.border.top.width, .001f)
+    }
+
+    @Test
     fun finalBlockSizePrecedesInlineAndGeneratedInheritanceWithoutChangingBoxes() {
         val chapter = chapter(
             """

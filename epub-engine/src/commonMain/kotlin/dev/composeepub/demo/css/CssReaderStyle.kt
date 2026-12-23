@@ -5,7 +5,7 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 正文目标字号，单位为 CSS px。相对文本块缩放 em/rem 外边距，行内后缀从最终父字号解算边距，自适应卡片和标签的 em 内边距及圆角随字号换算。 */
+    /** 正文目标字号，单位为 CSS px。相对文本块缩放 em/rem 外边距，标题、卡片及生成内容按最终字号重算相对盒尺寸。 */
     val fontSize: Float? = null,
     /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
     val paragraphSpacing: Float? = null,
@@ -118,10 +118,13 @@ internal class CssReaderScope(
         if (authoredTable) return resolved(css)
         val used = if (reader.fontSize == null) css else css.withReadingFont(readingFontSize, readingIndent)
             .withFloatingTextSize().withTitleColumnSize().withCardSpacing()
-        if (titleFrame) return resolved(used.withReadingMargins())
+        if (titleFrame) return resolved(
+            used.withReadingMargins(cascade).withReadingRelativeGeometry(cascade),
+        )
         // 真实图片走作者盒样式；阅读字号只重算普通文字后缀的行内边距。
         if (css.display in INLINE_DISPLAYS) return resolved(
-            if (image && css.writingMode == CssWritingMode.HorizontalTb) used else used.withInlineMargins(),
+            if (image && css.writingMode == CssWritingMode.HorizontalTb) used
+            else used.withInlineMargins().withReadingRelativeGeometry(cascade),
         )
         val flow = flow ?: return resolved(used)
         if (children.isEmpty() || (reader.fontSize == null && (preserveLayout || compact))) return resolved(css)
@@ -129,11 +132,14 @@ internal class CssReaderScope(
             val frame = if (flow.hasBlock) css.withReadingEmFrame(readingFontSize) else css
             return resolved(if (flexCard && flow.hasBlock) used else frame)
         }
-        if (preserveLayout || compact) return resolved(used.withReadingMargins())
+        if (preserveLayout || compact) return resolved(used.withReadingMargins(cascade))
         val relativeSize = hasLocalRelativeSize || hasRelativeAncestor && fontMeasure?.unit != CssUnit.Px
-        val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins() else used
+        val blockStyle = if (heading || structured || relativeSize) used.withReadingMargins(cascade) else used
         val applyHeight = if (heading) !componentLineHeight else !structured
-        val result = resolved(blockStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
+        val relativeStyle = if (heading || structured || relativeSize) {
+            blockStyle.withReadingRelativeGeometry(cascade)
+        } else blockStyle
+        val result = resolved(relativeStyle.withParagraphSpacing(flow, structured), reader.overrideHeight.takeIf { applyHeight },
             preserveLineHeight = !heading && !structured && !relativeSize)
         // 单字宽浮动列没有作者行高时沿用列宽形成字格，不能让正文行高倍数拉长竖排标签。
         if (!narrowFloat || hasAuthorHeight) return result
@@ -148,7 +154,7 @@ internal class CssReaderScope(
         val measure = cascade.winner(CssProperty.Height)?.value as? CssMeasure ?: return this
         if (measure.unit != CssUnit.Em || size == css.fontSize) return this
         val expand = size > css.fontSize && width?.unit == CssLengthUnit.Percent
-        val padding = readingPadding(size)
+        val padding = readingPadding(cascade, size)
         val height = measure.length(size, rootFontSize)
         return copy(
             height = if (expand) CssLength(height.value +
@@ -176,7 +182,7 @@ internal class CssReaderScope(
             float != CssFloat.None) return this
         val column = cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure ?: return this
         if (column.unit != CssUnit.Em || !titleFrame && (column.value < 1f || column.value >= 2f)) return this
-        return copy(width = column.length(fontSize, rootFontSize), padding = readingPadding())
+        return copy(width = column.length(fontSize, rootFontSize), padding = readingPadding(cascade))
     }
 
     // 自适应弹性容器、卡片及行内标签按实际字号留白，固定尺寸组件沿用作者盒。
@@ -184,18 +190,18 @@ internal class CssReaderScope(
         if (fontSize == css.fontSize || height != null || image || writingMode != CssWritingMode.HorizontalTb) return this
         val container = parent?.css?.display == CssDisplay.Flex && display == CssDisplay.Flex
         val label = display == CssDisplay.InlineBlock && width == null && hasBorderRadius
-        if (heading && parent?.flexCard == true) return copy(padding = readingPadding())
+        if (heading && parent?.flexCard == true) return copy(padding = readingPadding(cascade))
         if (!flexCard && !container && !label) return this
         val limit = cascade.winner(CssProperty.MaxWidth, CssProperty.MaxInlineSize)?.value as? CssMeasure
         val maximum = if (limit?.unit == CssUnit.Em) limit.length(fontSize, rootFontSize) else maxWidth
-        return copy(padding = readingPadding(), maxWidth = maximum, backgroundPosition = readingCorners())
+        return copy(padding = readingPadding(cascade), maxWidth = maximum, backgroundPosition = readingCorners(cascade))
     }
 
-    private fun CssStyle.readingCorners(): CssBackgroundPosition {
+    private fun CssStyle.readingCorners(rules: CssCascade): CssBackgroundPosition {
         val clip = borderRadiusClip ?: return backgroundPosition
-        val corners = radiusProperties.map { cascade.winner(it)?.value as? CssCornerRadius }
+        val corners = radiusProperties.map { rules.winner(it)?.value as? CssCornerRadius }
         fun resolve(original: CssLength, measure: CssMeasure?) =
-            if (measure?.unit == CssUnit.Em) measure.length(fontSize, rootFontSize) else original
+            if (measure != null && measure.isRelativeLength()) measure.length(fontSize, rootFontSize) else original
         val updated = clip.copy(
             insetRadiiX = clip.insetRadiiX.mapIndexed { i, value -> resolve(value, corners[i]?.x) },
             insetRadiiY = clip.insetRadiiY.mapIndexed { i, value -> resolve(value, corners[i]?.y) },
@@ -204,15 +210,65 @@ internal class CssReaderScope(
             backgroundPosition.area.copy(borderRadiusClip = updated))
     }
 
-    private fun CssStyle.readingPadding(font: Float = fontSize): CssInsets {
+    private fun CssStyle.readingPadding(rules: CssCascade, font: Float = fontSize): CssInsets {
         val axes = CssAxes(direction, writingMode)
         fun side(index: Int, original: CssLength): CssLength {
-            val measure = cascade.paddingMeasure(axes, index)
-            return if (measure?.unit == CssUnit.Em) measure.length(font, rootFontSize) else original
+            val measure = rules.paddingMeasure(axes, index)
+            return if (measure != null && measure.isRelativeLength()) measure.length(font, rootFontSize) else original
         }
         return CssInsets(
             side(0, padding.top), side(1, padding.right), side(2, padding.bottom), side(3, padding.left),
         )
+    }
+
+    /** 作者相对字号生效后，同步重算同一盒及生成内容的 em 边框、内外留白和装饰尺寸。 */
+    private fun CssStyle.withReadingRelativeGeometry(
+        rules: CssCascade,
+        originalFontSize: Float = css.fontSize,
+        inheritedStyle: CssStyle = parent?.resolvedStyle ?: css,
+    ): CssStyle {
+        val spacing = readingSpacing(rules, inheritedStyle.letterSpacing)
+        if (fontSize == originalFontSize) return if (spacing == letterSpacing) this else copy(letterSpacing = spacing)
+        val box = CssBoxComputer(rules, inheritedStyle, fontSize, rootFontSize).apply(this)
+        return box.copy(
+            padding = readingPadding(rules),
+            width = readingDimension(rules, CssProperty.Width, CssProperty.InlineSize, box.width),
+            height = readingDimension(rules, CssProperty.Height, CssProperty.BlockSize, box.height),
+            letterSpacing = spacing,
+            backgroundPosition = readingCorners(rules),
+        )
+    }
+
+    private fun CssStyle.withGeneratedReadingMargins(rules: CssCascade): CssStyle {
+        val axes = CssAxes(direction, writingMode)
+        val values = listOf(margin.top, margin.right, margin.bottom, margin.left)
+        val margins = READER_PHYSICAL_MARGINS.mapIndexed { index, property ->
+            val original = values[index]
+            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
+            val measure = rules.winner(property, logical)?.value as? CssMeasure
+            if (measure != null && measure.isRelativeLength()) measure.length(fontSize, rootFontSize) else original
+        }
+        return copy(margin = CssInsets(margins[0], margins[1], margins[2], margins[3]))
+    }
+
+    private fun CssStyle.readingDimension(
+        rules: CssCascade, property: CssProperty, logical: CssProperty, original: CssLength?,
+    ): CssLength? {
+        val measure = rules.winner(property, logical)?.value as? CssMeasure ?: return original
+        return if (measure.isRelativeLength()) measure.length(fontSize, rootFontSize) else original
+    }
+
+    private fun CssStyle.readingSpacing(
+        rules: CssCascade, inheritedSpacing: Float = parent?.resolvedStyle?.letterSpacing ?: letterSpacing,
+    ): Float {
+        val declaration = rules.winner(CssProperty.LetterSpacing)
+        val measure = declaration?.value as? CssMeasure
+        return when {
+            measure != null -> measure.length(fontSize, rootFontSize).resolveOrNull(fontSize) ?: letterSpacing
+            declaration?.value == CssKeyword.Initial -> 0f
+            declaration == null || declaration.inherits(CssProperty.LetterSpacing) -> inheritedSpacing
+            else -> letterSpacing
+        }
     }
 
     private fun titleTableStyle(): CssReaderTextStyle {
@@ -237,7 +293,7 @@ internal class CssReaderScope(
         return copy(margin = margin.copy(top = side(0, margin.top), bottom = side(2, margin.bottom)))
     }
 
-    private fun CssStyle.withReadingMargins(): CssStyle {
+    private fun CssStyle.withReadingMargins(rules: CssCascade): CssStyle {
         if (fontSize <= 0f || css.fontSize <= 0f) return this
         val factor = fontSize / css.fontSize
         val axes = CssAxes(css.direction, css.writingMode)
@@ -245,7 +301,7 @@ internal class CssReaderScope(
         var bottom: Double? = null
         val margins = listOf(margin.top, margin.right, margin.bottom, margin.left).mapIndexed { index, length ->
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
-            val measure = cascade.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
+            val measure = rules.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
             if (measure?.unit == CssUnit.Em && measure.value != 0f) {
                 if (index == 0) top = projectedMargin(measure, fontSize)
                 if (index == 2) bottom = projectedMargin(measure, fontSize)
@@ -322,9 +378,11 @@ internal class CssReaderScope(
         if (authoredTable) return CssReaderTextStyle(css.copy(allowProseJustify = reader.justifyUnspecifiedProse),
             computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), css.fontSize, null))
         val style = reader.fontSize?.let { target ->
+            val originalFontSize = css.fontSize
             val size = resolveReadingFontSize(cascade.winner(CssProperty.FontSize), css.fontSize, readingFontSize, target)
             val indent = resolveReadingIndent(css, cascade.winner(CssProperty.TextIndent), readingIndent, size, target)
-            css.withReadingFont(size, indent)
+            css.withReadingFont(size, indent).withGeneratedReadingMargins(cascade)
+                .withReadingRelativeGeometry(cascade, originalFontSize, resolvedStyle)
         } ?: css
         return CssReaderTextStyle(style.copy(allowProseJustify = reader.justifyUnspecifiedProse),
             computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight), style.fontSize, reader.fontSize))
@@ -406,6 +464,9 @@ private fun CssStyle.withReadingFont(size: Float, indent: CssLength): CssStyle =
     textIndent = indent.takeIf { it.unit == CssLengthUnit.Px }?.value ?: 0f,
     textIndentLength = indent,
 )
+
+private fun CssMeasure.isRelativeLength(): Boolean =
+    unit == CssUnit.Em || unit == CssUnit.Rem || unit == CssUnit.Ex || unit == CssUnit.Calc
 
 private class InlineFlow {
     val text = StringBuilder()
