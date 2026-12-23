@@ -1,6 +1,5 @@
 package dev.composeepub.demo.layout
 
-import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssLength
@@ -46,8 +45,8 @@ internal data class MulticolParagraphItem(
     val lines: List<MeasuredLine>,
     val marginTop: Float,
     val marginBottom: Float,
-    /** 仅子段落自有边图占位；容器自身内缩已由 BlockBox 消费。 */
-    val imageBorder: CssBorders? = null,
+    /** 子段落的边框与内边距。容器自身内缩已由 BlockBox 消费。 */
+    val insetLeft: Float = 0f,
     val insetTop: Float = 0f,
     val insetBottom: Float = 0f,
     val nested: ReaderPage? = null,
@@ -81,26 +80,22 @@ internal class MulticolLayout(
         val columnBox = FlowBox(0f, geometry.columnWidth, Float.MAX_VALUE, trimTextEdges = false)
         val content = TableCellContentBuilder(
             startOffset, images, paragraphs, checkCancellation, blockAtRoot = false,
-        ).build(element, columnBox)
+        ).build(element, columnBox, columnFlow = true)
         val items = content.paragraphs.mapNotNull { paragraph ->
             checkCancellation()
-            val imageBorder = paragraph.style.border.takeIf {
-                paragraph.style !== element.style && paragraph.style.borderImage != null
-            }
-            val contentWidth = geometry.columnWidth - (imageBorder?.horizontal ?: 0f)
+            val style = paragraph.style
+            val width = geometry.columnWidth
+            val child = style !== element.style
+            val left = if (child) style.border.left.effectiveWidth + style.padding.left.resolve(width) else 0f
+            val right = if (child) style.border.right.effectiveWidth + style.padding.right.resolve(width) else 0f
+            val contentWidth = width - left - right
             if (contentWidth <= 0f) return null
-            val lines = paragraphs.measure(paragraph.paragraph, paragraph.style, columnBox.copy(width = contentWidth))
+            val lines = paragraphs.measure(paragraph.paragraph, style, columnBox.copy(width = contentWidth))
             if (lines.isEmpty()) null
             else MulticolParagraphItem(
-                paragraph.style,
-                lines,
-                paragraph.marginTop.resolve(geometry.columnWidth),
-                paragraph.marginBottom.resolve(geometry.columnWidth),
-                imageBorder,
-                imageBorder?.top?.effectiveWidth ?: if (paragraph.style === element.style) 0f else
-                    paragraph.style.padding.top.resolve(geometry.columnWidth),
-                imageBorder?.bottom?.effectiveWidth ?: if (paragraph.style === element.style) 0f else
-                    paragraph.style.padding.bottom.resolve(geometry.columnWidth),
+                style, lines, paragraph.marginTop.resolve(width), paragraph.marginBottom.resolve(width), left,
+                if (child) style.border.top.effectiveWidth + style.padding.top.resolve(width) else 0f,
+                if (child) style.border.bottom.effectiveWidth + style.padding.bottom.resolve(width) else 0f,
             )
         }
         if (items.isEmpty()) return null
@@ -135,7 +130,7 @@ internal class MulticolLayout(
         return MeasuredMulticol(element, geometry, items, startOffset, offset)
     }
 
-    private fun hasUnsupportedDescendant(element: StyledElement, insideImageBorder: Boolean = false): Boolean {
+    private fun hasUnsupportedDescendant(element: StyledElement, insideTextBox: Boolean = false): Boolean {
         for (child in element.children) {
             if (child !is StyledElement) continue
             checkCancellation()
@@ -150,41 +145,40 @@ internal class MulticolLayout(
             val block = child.style.display in setOf(
                 CssDisplay.Block, CssDisplay.ListItem, CssDisplay.InlineBlock,
             )
-            if (insideImageBorder && (child.style.display != CssDisplay.Inline || child.isImage())) return true
-            val hasBorder = child.style.border.horizontal + child.style.border.vertical > 0f
-            val imageBorderBlock = hasBorder && child.style.borderImage != null &&
-                child.style.display == CssDisplay.Block
+            if (insideTextBox && (child.style.display != CssDisplay.Inline || child.isImage())) return true
+            val css = child.style
+            val padding = css.padding
+            val horizontal = padding.left.nonZero() || padding.right.nonZero()
+            val vertical = padding.top.nonZero() || padding.bottom.nonZero()
+            val decorated = css.border.horizontal + css.border.vertical > 0f || css.backgroundColor != null || horizontal
             if (block) {
-                if (child.children.isEmpty()) return true
-                if (child.style.display == CssDisplay.ListItem) return true
-                if (child.style.height != null || child.style.minHeight != null || child.style.maxHeight != null) return true
-                if (child.style.width != null || child.style.backgroundColor != null) return true
-                // 只新增可直接生成段落载荷的边图文本块，普通边框及复杂后代仍回退。
-                if (hasBorder && !imageBorderBlock) return true
-                if (imageBorderBlock) {
-                    if (child.style.position !in setOf(CssPosition.Static, CssPosition.Relative)) return true
-                    if (child.style.minWidth != null || child.style.maxWidth != null) return true
-                    if (child.style.breakBefore || child.style.breakAfter || child.style.breakInsideAvoid) return true
-                    if (!hasBorderImageText(child)) return true
-                }
-                val padding = child.style.padding
-                if (padding.left.nonZero() || padding.right.nonZero()) return true
-                if ((padding.top.nonZero() || padding.bottom.nonZero()) &&
-                    (imageBorderBlock || child.children.any { it is StyledElement && it.style.display == CssDisplay.Block })) return true
-                if (child.style.margin.left.value != 0f || child.style.margin.right.value != 0f) return true
+                if (child.children.isEmpty() || css.display == CssDisplay.ListItem) return true
+                if (css.height != null || css.minHeight != null || css.maxHeight != null || css.width != null) return true
+                if (css.margin.left.value != 0f || css.margin.right.value != 0f) return true
+                if (vertical && child.children.any { it is StyledElement && it.style.display == CssDisplay.Block }) return true
+                if (decorated && !child.canSplitTextBox(horizontal || vertical)) return true
             }
-            if (hasUnsupportedDescendant(child, insideImageBorder || imageBorderBlock)) return true
+            if (hasUnsupportedDescendant(child, insideTextBox || block && decorated)) return true
         }
         return false
     }
 
-    private fun hasBorderImageText(element: StyledElement): Boolean = element.children.any { child ->
+    /** 只拆分文字盒，复杂子树仍交给整块排版。边图保留原有内缩和背景限制。 */
+    private fun StyledElement.canSplitTextBox(padded: Boolean): Boolean {
+        if (style.display != CssDisplay.Block || style.position !in setOf(CssPosition.Static, CssPosition.Relative)) return false
+        if (style.borderImage != null && (padded || style.backgroundColor != null)) return false
+        if (style.minWidth != null || style.maxWidth != null) return false
+        if (style.breakBefore || style.breakAfter || style.breakInsideAvoid) return false
+        return hasColumnText(this)
+    }
+
+    private fun hasColumnText(element: StyledElement): Boolean = element.children.any { child ->
         checkCancellation()
         when (child) {
             is StyledText -> child.text.isNotBlank()
             is StyledElement -> child.style.display != CssDisplay.None &&
                 child.source == StyledElementSource.Document && child.tag !in setOf("rt", "rtc", "rp") &&
-                hasBorderImageText(child)
+                hasColumnText(child)
         }
     }
 }

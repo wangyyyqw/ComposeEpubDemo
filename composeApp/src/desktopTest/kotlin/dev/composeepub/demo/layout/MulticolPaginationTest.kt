@@ -19,6 +19,24 @@ class MulticolPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 多栏底色和内边距随段落跨栏跨页且不重复着色() {
+        val css = ".cols{column-count:2;column-gap:20px}p{background:rgba(255,0,0,.5);padding:2px 5px}"
+        val chapter = chapter(css, listOf(lineText(12)), after = null)
+        val pages = pages(chapter, height = 105)
+        assertEquals(2, pages.size)
+        assertEquals((0 until 12).joinToString("\n") { "L$it" }, pages.joinToString("") { it.sourceText })
+        assertEquals(listOf(5f, 175f), pages.first().lines.map { it.rect.left }.distinct())
+        assertEquals(2f, pages.first().lines.first().rect.top, .01f)
+        assertEquals(0f, pages.last().lines.first().rect.top, .01f)
+        val fills = pages.flatMap { it.backgrounds }
+        assertEquals(4, fills.size)
+        assertTrue(fills.all { it.rect.width == 150f })
+        assertEquals(102f, fills.first().rect.height, .01f)
+        assertEquals(22f, fills.last().rect.height, .01f)
+        assertTrue(pages.flatMap { it.lines }.all { it.textLayout.layoutInput.constraints.maxWidth == 140 })
+    }
+
+    @Test
     fun `两列按均衡列高分布并保持原文顺序`() {
         val chapter = chapter(
             ".cols { column-count: 2; column-gap: 20px }",

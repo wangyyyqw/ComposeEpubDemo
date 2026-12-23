@@ -80,11 +80,15 @@ internal class TableCellContentBuilder(
     private var decorations: InlineDecoration? = null
     private var contentWidth = 0f
 
+    private var columnFlow = false
     private var fitImageBlocks = false
     private var fixedImageWidth = 0f
     private var relativeImages = false
 
-    fun build(cell: StyledElement, box: FlowBox, fitImageBlocks: Boolean = false): TableCellContent {
+    fun build(
+        cell: StyledElement, box: FlowBox, fitImageBlocks: Boolean = false, columnFlow: Boolean = false,
+    ): TableCellContent {
+        this.columnFlow = columnFlow
         this.fitImageBlocks = fitImageBlocks
         contentWidth = box.width
         cellSource = cell.tag in setOf("td", "th", "caption") ||
@@ -253,8 +257,12 @@ internal class TableCellContentBuilder(
         val first = paragraphs.size
         val frame = if (fitImageBlocks && style.display == CssDisplay.Block) style.imageFrame(box) else null
         contentWidth = frame?.width ?: box.width
-        visitChildren(node, style, background, 0, frame ?: box, style)
+        // 多栏段落由分页器逐片画底色，文字只继承对比度，避免半透明底色在字形下叠画。
+        val previous = cellBackground
+        if (columnFlow) cellBackground = readerPaintBackground(previous, background)
+        visitChildren(node, style, background.takeUnless { columnFlow }, 0, frame ?: box, style)
         flush()
+        cellBackground = previous
         contentWidth = box.width
         if (paragraphs.size == first) return
         if (frame != null) {

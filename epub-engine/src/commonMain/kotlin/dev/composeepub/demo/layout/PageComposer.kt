@@ -1346,7 +1346,6 @@ internal class PageComposer(
             checkCancellation()
             val item = measured.items[piece.item]
             val left = box.left + geometry.leftOf(piece.column)
-            val border = item.imageBorder
             var y = top + piece.top + piece.leading
             val nested = item.nested
             if (nested != null) {
@@ -1355,7 +1354,7 @@ internal class PageComposer(
             }
             for (index in piece.start until piece.end) {
                 val line = item.lines[index]
-                placeLine(line, left + (border?.left?.effectiveWidth ?: 0f), y, 0f)
+                placeLine(line, left + item.insetLeft, y, 0f)
                 y += line.box.height
             }
             val style = item.style
@@ -1363,13 +1362,13 @@ internal class PageComposer(
             val contentBottom = contentTop + item.lines.subList(piece.start, piece.end)
                 .sumOf { it.box.height.toDouble() }.toFloat()
             val rect = Rect(
-                left, contentTop - if (piece.start == 0) border?.top?.effectiveWidth ?: 0f else 0f,
+                left, contentTop - if (piece.start == 0) item.insetTop else 0f,
                 left + geometry.columnWidth,
-                contentBottom + if (piece.end == item.lines.size) border?.bottom?.effectiveWidth ?: 0f else 0f,
+                contentBottom + if (piece.end == item.lines.size) item.insetBottom else 0f,
             )
             if (style.visibility == CssVisibility.Visible) {
                 addBackground(style.readerBackground(rect))
-                if (rect.height > 0f && (style.borderImage == null || border != null)) {
+                if (rect.height > 0f && (style.borderImage == null || style !== measured.element.style)) {
                     addBorder(style.readerBorder(
                         rect, starts = piece.start == 0, ends = piece.end == item.lines.size,
                     ))

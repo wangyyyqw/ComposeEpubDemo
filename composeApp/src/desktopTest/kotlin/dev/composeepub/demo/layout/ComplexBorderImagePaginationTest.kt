@@ -209,21 +209,27 @@ class ComplexBorderImagePaginationTest {
     }
 
     @Test
-    fun `普通边框和带padding尺寸约束或复杂后代的边图仍回退原单栏`() {
+    fun 普通边框跟随两栏且保留实线像素() {
+        val body = "<div class='columns'><p>甲</p><p>乙</p></div>"
+        val css = ".columns{column-count:2;column-gap:20px}.columns p{border:8px solid red}"
+        val page = pages(body, css).pages.single()
+        assertEquals("甲乙", page.sourceText)
+        assertEquals(listOf(8f, 138f), page.lines.map { it.rect.left })
+        assertTrue(page.borders.all { it.borderImage == null })
+        assertPlainRedBorderPixels(page)
+    }
+
+    @Test
+    fun `带padding尺寸约束或复杂后代的边图仍回退原单栏`() {
         val body = "<div class='columns'><p>甲</p><p>乙</p></div>"
         val columns = ".columns{column-count:2;column-gap:20px}"
-        val plainBorder = "border:8px solid red;"
-        val unsupported = listOf(plainBorder, "${borderCss}padding:4px;", "${borderCss}width:80px;",
+        val unsupported = listOf("${borderCss}padding:4px;", "${borderCss}width:80px;",
             "${borderCss}height:40px;", "${borderCss}background-color:#00ffff;", "${borderCss}min-width:80px;",
             "${borderCss}break-inside:avoid;", "${borderCss}display:inline-block;", "${borderCss}position:absolute;")
         for (style in unsupported) {
             val page = pages(body, "$columns.columns p{$style}").pages.single()
             assertEquals(1, page.lines.map { it.rect.left }.distinct().size, style)
             assertEquals("甲乙", page.sourceText)
-            if (style == plainBorder) {
-                assertTrue(page.borders.all { it.borderImage == null })
-                assertPlainRedBorderPixels(page)
-            }
         }
         val nested = "<div class='columns'><div class='frame'><div>甲</div><div>乙</div></div></div>"
         val empty = "<div class='columns'><div class='frame'> </div><p>甲</p></div>"
@@ -380,11 +386,12 @@ class ComplexBorderImagePaginationTest {
 
     private fun assertPlainRedBorderPixels(page: ReaderPage) {
         assertEquals(2, page.borders.size)
+        assertEquals(listOf(0f, 130f), page.borders.map { it.rect.left })
         val border = page.borders.first()
         val rect = border.rect
         assertEquals(0f, rect.left)
         assertEquals(0f, rect.top)
-        assertEquals(240f, rect.right)
+        assertEquals(110f, rect.right)
         assertEquals(8f, page.lines.first().rect.left)
         assertEquals(8f, page.lines.first().rect.top)
         val sides = listOf(border.sides.top, border.sides.right, border.sides.bottom, border.sides.left)
