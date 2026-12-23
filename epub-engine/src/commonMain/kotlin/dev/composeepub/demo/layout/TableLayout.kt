@@ -19,6 +19,8 @@ internal data class MeasuredTableRow(
     val height: Float,
     val insetX: Float = 0f,
     val flexBaseline: Float? = null,
+    val flexSource: String? = null,
+    val continuation: Boolean = false,
 )
 
 internal data class MeasuredTableCell(
@@ -36,6 +38,7 @@ internal data class MeasuredTableCell(
     val contentTop: Float = 0f,
     val verticalInset: Float = 0f,
     val nestedFlex: NestedFlex? = null,
+    val continues: Boolean = false,
 )
 
 internal data class MeasuredTable(

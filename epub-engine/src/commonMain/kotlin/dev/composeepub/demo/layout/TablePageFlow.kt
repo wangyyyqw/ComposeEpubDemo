@@ -51,6 +51,7 @@ internal class TablePageFlow(
         var end = row
         for (candidate in first..last) {
             checkCancellation()
+            if (candidate > row + 1 && table.rows[candidate - 1].continuation) break
             val size = overhead + (rows[candidate] - top) + if (candidate == last) bottomCaption else 0f
             if (size + (if (candidate == last) tail(size) else 0f) > available) break
             end = candidate
@@ -97,7 +98,11 @@ internal class TablePageFlow(
         val caption = table.caption?.takeIf { if (it.bottom) finish else top == 0f }
         val data = if (split) fragment(end, bottom) else table
         val piece = TablePiece(data.copy(caption = caption, headerRowCount = headers), row, end, headerOffset,
-            if (split) source() else null)
+            when {
+                split -> source()
+                table.rows[row].flexSource != null -> table.rows.subList(row, end).joinToString("") { it.flexSource.orEmpty() }
+                else -> null
+            })
         // 末行文字已全部排完时，页底放不下的表尾格距不能独占一张只含重复表头的空页。
         val trailingGap = split && end == last && bottomCaption == 0f && bottom < rows[end] &&
             bottom >= rows[end] - trailingSpacing && sourceCell == table.cells.size

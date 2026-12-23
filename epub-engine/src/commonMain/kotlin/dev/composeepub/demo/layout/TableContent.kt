@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
@@ -156,7 +157,13 @@ internal class TableCellContentBuilder(
         box: FlowBox,
         paragraphStyle: CssStyle,
     ) {
-        owner.children.forEach { visit(it, spanStyle, background, inlineDepth, box, paragraphStyle) }
+        // 弹性格内浮图交给局部分页器。图片直接充当弹性项时仍按普通图片测量。
+        val wrap = !blockAtRoot && !columnFlow && owner.style.display != CssDisplay.Flex
+        for (child in owner.children) {
+            if (wrap && child is StyledElement && child.style.display != CssDisplay.None &&
+                child.style.float != CssFloat.None && child.isImage()
+            ) flush() else visit(child, spanStyle, background, inlineDepth, box, paragraphStyle)
+        }
     }
 
     private fun visit(

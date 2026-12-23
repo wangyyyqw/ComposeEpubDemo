@@ -363,7 +363,9 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val rootDecorationBackground: UInt? = null,
     val imageBleed: CssBleed = noBleed,
     val bodyMarginLeft: Float = 0f, val bodyMarginRight: Float = 0f,
-    val centerVerticalText: Boolean = false)
+    val centerVerticalText: Boolean = false,
+    /** 当前分页器内已经由祖先占用的上下内边距及边框。 */
+    val pageInsets: Float = 0f)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -386,8 +388,8 @@ private class ChapterFlow(
 ) {
     private var decorations = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
-    private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset ->
-        nestedPages(node, box, offset, includeRoot = false).singleOrNull()
+    private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset, height ->
+        nestedPages(node, box, offset, includeRoot = false, flexHeight = height)
     }
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation) { node, box, offset ->
         nestedPages(node, box, offset, includeRoot = true)
@@ -985,17 +987,20 @@ private class ChapterFlow(
     }
 
     /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
-    private suspend fun nestedPages(node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean): List<ReaderPage> {
+    private suspend fun nestedPages(
+        node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean, flexHeight: Int? = null,
+    ): List<ReaderPage> {
+        val pageHeight = flexHeight ?: viewportHeight
         val pages = PageComposer(
-            chapter, viewportWidth, viewportHeight, cfi, false,
+            chapter, viewportWidth, pageHeight, cfi, false,
             checkCancellation = checkCancellation, initialOffset = offset,
             backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
             preservePageStartMargin = true, layoutContract = layoutContract,
         )
-        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract)
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract, flexItem = flexHeight != null)
         try {
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
-                viewportWidth, viewportHeight, false, decorations, layoutContract)
+                viewportWidth, pageHeight, false, decorations, layoutContract)
             when {
                 includeRoot -> child.block(node, box)
                 node.style.display == CssDisplay.Flex -> {
@@ -1009,6 +1014,8 @@ private class ChapterFlow(
                 else -> child.content(node, box)
             }
             flow.finish()
+            // 局部容器结束时计入尚未绕完的浮图，避免短段落让外框提前收口。
+            pages.clearFloat(CssClear.Both)
             return pages.finish()
         } finally {
             flow.clear()
@@ -1619,6 +1626,7 @@ private class BlockBox(
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
         } else 0f,
         definiteHeight = ratioHeight ?: sizing.height?.let { sizing.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
+        pageInsets = parent.pageInsets + insetTop + insetBottom,
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
         imageBleed = node.imageBleed(parent.imageBleed),

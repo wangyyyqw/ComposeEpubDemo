@@ -22,7 +22,7 @@ import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
-    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f),
+    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f), FlexStrict0(0f),
 }
 
 /** 只估算调用期准备队列持有的引用及共享布局/位图，不是 RSS 或内存硬上限。 */
@@ -258,15 +258,18 @@ internal class PreparedChapterFlow(
     private val observer: ((PreparedFlowUsage) -> Unit)?,
     initialOffset: Int = 0,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
+    flexItem: Boolean = false,
 ) {
     private val preflight = inspectFlow(root, checkCancellation)
     private val floatFlow = root.hasFloatFlow(checkCancellation)
+    // 子页会整体嵌入格位，不能把普通章节的两像素容差带到外部边框。
+    private val normalPolicy = if (flexItem) ChapterFitPolicy.FlexStrict0 else ChapterFitPolicy.NormalTolerance2
     // 冻结浮动分页整章按完整行盒判定页底，清除浮动后也不使用普通章节的两像素余量。
     private var policy = when {
         layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis -> ChapterFitPolicy.Pending
         floatFlow -> ChapterFitPolicy.FloatStrict0
         preflight.mayClone -> ChapterFitPolicy.Pending
-        else -> ChapterFitPolicy.NormalTolerance2
+        else -> normalPolicy
     }
     private val pending = ArrayDeque<PreparedEvent>()
     private val captures = mutableListOf<MutableList<PreparedEvent>>()
@@ -479,7 +482,7 @@ internal class PreparedChapterFlow(
             when {
                 floatFlow -> ChapterFitPolicy.FloatStrict0
                 cloned > 0 -> ChapterFitPolicy.CloneStrict0
-                else -> ChapterFitPolicy.NormalTolerance2
+                else -> normalPolicy
             },
         )
         drain(complete = true)
@@ -569,7 +572,7 @@ private val containerTags = setOf("div", "section", "article", "aside", "main", 
 private val parsedBlockTags = containerTags + setOf("html", "body", "p", "pre", "nav", "ul", "ol", "li", "dl", "dt", "dd",
     "figcaption", "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "hr", "form", "fieldset")
 
-private fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: webkitBoxDecorationBreak) {
+internal fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: webkitBoxDecorationBreak) {
     CssBoxDecorationBreak.Slice -> false
     CssBoxDecorationBreak.Clone -> true
     else -> border.horizontal + border.vertical > 0f
@@ -739,7 +742,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     else -> 64L
 }
 
-private fun MeasuredTable.preparedBytes(): Long = 512L + cells.sumOf { cell ->
+private fun MeasuredTable.preparedBytes(): Long = 512L + rows.sumOf { (it.flexSource?.length ?: 0) * 2L } + cells.sumOf { cell ->
     128L + cell.lines.sumOf { 96L + it.sourceText.length * 2L + it.boxes.sumOf { box -> box.preparedBytes() } } +
         (cell.nestedFlex?.page?.estimatedPreparedBytes() ?: 0L)
 }

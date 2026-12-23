@@ -336,7 +336,8 @@ internal class PageComposer(
         do {
             checkCancellation()
             val top = flowTop(trimMargin = false)
-            val finalTail = tailExtent(remaining, endings) + cloneBottom(endings + activeBands.last().box)
+            val finalTail = if (activeBands.isEmpty()) 0f
+                else tailExtent(remaining, endings) + cloneBottom(endings + activeBands.last().box)
             if (top + remaining + finalTail <= height + fitPolicy.tolerance) {
                 advanceSpace(remaining, endings)
                 remaining = 0f
@@ -1623,8 +1624,11 @@ internal class PageComposer(
         val tableCell = table.element.style.display != CssDisplay.Flex
         val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
         addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
-        val border = style.readerBorder(decoration, area.starts(cell), area.ends(cell)) ?: return
+        val starts = area.starts(cell) && !table.rows[cell.row].continuation
+        val ends = area.ends(cell) && !cell.continues
+        val border = style.readerBorder(decoration, starts, ends) ?: return
         addBorder(border.mergeTableFrame(table, cell).copy(
+            clone = !tableCell && table.rows[cell.row].flexSource != null && style.clonesDecoration(),
             tableCell = tableCell,
             clipBottom = area.bottom.takeIf { table.element.style.transforms.isEmpty() },
         ))
@@ -1662,7 +1666,9 @@ internal class PageComposer(
         val clip = area.clip
         val collectSource = area.piece.source == null
         cell.nestedFlex?.let {
-            placeSubPage(it.page, origin + it.origin, currentPaintGroupId(), reserveSubPage(it.page))
+            val order = reserveSubPage(it.page, repeat = !collectSource)
+            if (!collectSource) draft.recordAnchors(it.page.firstCfi, it.page.endCfi)
+            placeSubPage(it.page, origin + it.origin, currentPaintGroupId(), order)
             return
         }
         for (line in cell.lines) {

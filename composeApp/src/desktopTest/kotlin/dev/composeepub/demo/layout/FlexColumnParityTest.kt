@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
@@ -153,6 +154,142 @@ class FlexColumnParityTest {
         val child = page.backgrounds.single().rect
         assertEquals(25f, child.top, .01f)
         assertEquals(25f, child.height, .01f)
+    }
+
+    @Test
+    fun 嵌套卡片跨页保持分栏边框和连续原文且短侧栏只出现一次() {
+        val labels = (1..26).map { "T$it" }
+        val blocks = labels.joinToString("") { "<p>$it</p>" }
+        val html = "<p>前</p><div class='row'><div class='card'>$blocks</div><div class='side'>侧</div></div><p>后</p>"
+        val css = ".row{display:flex;gap:10px}.card{flex:1;padding:3px;border:2px solid red;box-decoration-break:slice}" +
+            ".card p{background:yellow}.side{width:50px;background:blue}"
+        val pages = render(html, css)
+        assertEquals("前" + labels.joinToString("") + "侧后", pages.joinToString("") { it.sourceText })
+        assertTrue(pages.zipWithNext().all { (a, b) -> a.endOffset == b.firstOffset })
+        val parts = pages.filter { it.borders.isNotEmpty() }
+        assertTrue(parts.size >= 3)
+        val side = pages.flatMap { it.tableLines + it.lines }.single { it.label == "侧" }
+        assertEquals(190f, side.rect.left, .01f)
+        assertEquals(labels, pages.flatMap { it.lines }.map { it.label }.filter { it.startsWith("T") })
+        for ((i, page) in parts.withIndex()) {
+            val border = page.borders.single()
+            assertEquals(180f, border.rect.width, .01f)
+            assertTrue(!border.clone)
+            assertEquals(i == 0, border.starts)
+            assertEquals(i == parts.lastIndex, border.ends)
+            assertTrue(border.rect.top >= 0f && border.rect.bottom <= 100f)
+            assertTrue(page.lines.filter { it.label.startsWith("T") }.all {
+                it.rect.left == 5f && it.rect.top >= border.rect.top && it.rect.bottom <= border.rect.bottom
+            })
+        }
+    }
+
+    @Test
+    fun 两个嵌套图文栏可并行续页且保留每个字符的定位() {
+        val left = (1..25).joinToString("") { "<p>L$it</p>" }
+        val right = (1..16).joinToString("") { "<p>R$it</p>" }
+        val html = "<div class='row'><section>$left</section><section>$right</section></div>"
+        val css = ".row{display:flex;gap:8px}section{flex:1;padding:2px}section p{background:yellow}"
+        val pages = render(html, css)
+        withEpubBook(progressBookEntries(listOf(html), baseCss + css)) { book ->
+            val chapter = book.loadChapter(0)
+            val index = ChapterCfiIndex(chapter)
+            val source = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertTrue(pages.size >= 3)
+            assertTrue(pages.take(2).all { page -> page.lines.any { it.label.startsWith("R") } })
+            val locations = ChapterPageIndex(chapter, pages)
+            for ((number, page) in pages.withIndex()) for (line in page.lines) {
+                assertEquals(number, locations.pageForCfi(assertNotNull(line.firstCfi)))
+                assertEquals(if (line.label.startsWith("R")) 126f else 2f, line.rect.left, .01f)
+                assertEquals(line.label, source.substring(line.firstOffset, line.endOffset))
+                val hit = assertNotNull(page.hitTest(line.rect.center, index))
+                assertEquals(line.sourceRuns.first().domPath, hit.point?.sourcePath)
+            }
+        }
+    }
+
+    @Test
+    fun 跨页卡片中的浮动图片只收窄本栏且后续页恢复栏宽() {
+        val text = "图文混排".repeat(120)
+        val css = ".row{display:flex;gap:8px}.card{width:160px;padding:2px;border:1px solid red}" +
+            ".side{flex:1}img{float:left;width:50px;height:36px;margin-right:6px}"
+        val html = "<div class='row'><div class='card'><p><img src='cover.png'/>$text</p></div>" +
+            "<span class='side'>旁注</span></div><p>后</p>"
+        val pages = render(html, css)
+        val image = pages.flatMap { it.images }.single()
+        val first = pages.first()
+        assertEquals(3f, image.rect.left, .01f)
+        assertEquals(174f, first.tableLines.single { it.label == "旁注" }.rect.left, .01f)
+        assertTrue(first.lines.first().rect.left >= 59f)
+        assertTrue(first.lines.any { it.rect.top >= image.rect.bottom && it.rect.left == 3f })
+        assertEquals(3f, pages[1].lines.first().rect.left, .01f)
+        assertTrue(pages.all { page -> page.lines.all { it.rect.bottom <= 100f } })
+        withEpubBook(progressBookEntries(listOf(html), baseCss + css)) { book ->
+            val chapter = book.loadChapter(0)
+            val index = ChapterCfiIndex(chapter)
+            val source = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+            assertEquals(text + "旁注后", source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertEquals(image.cfi, first.hitTest(image.rect.center, index)?.cfi)
+        }
+    }
+
+    @Test
+    fun 多层外框预留页边空间且未拉伸的侧栏单独封边() {
+        val text = (1..29).joinToString("") { "<p>X$it</p>" }
+        val css = "article{padding:6px;border:1px solid blue}.row{display:flex;padding:4px;border:1px solid red;" +
+            "align-items:flex-start;gap:4px}.card{flex:1;border:2px solid green;box-decoration-break:clone}" +
+            ".card p{background:yellow}.side{width:40px;border:1px solid black}"
+        val pages = render("<article><div class='row'><div class='card'>$text</div>" +
+            "<div class='side'>短</div></div></article>", css)
+        val side = pages.flatMap { it.borders }.single { it.rect.width == 42f }
+        assertTrue(side.starts && side.ends)
+        assertTrue(pages.size >= 4)
+        for (page in pages) {
+            val card = page.borders.single { it.rect.left == 12f }
+            assertTrue(card.clone)
+            assertTrue(card.rect.bottom <= 88f)
+            assertTrue(page.lines.all { it.rect.top >= card.rect.top + 2f && it.rect.bottom <= card.rect.bottom - 2f },
+                "卡片范围 ${card.rect}，行框 ${page.lines.map { it.rect }}")
+        }
+    }
+
+    @Test
+    fun 带浮图的短栏与长纯文字栏共同分页() {
+        val text = "沿河步行".repeat(110)
+        val html = "<div class='row'><div class='card'><img src='cover.png'/>短</div><div class='main'>$text</div></div>"
+        val css = ".row{display:flex;gap:8px}.card{width:72px}.main{flex:1;min-width:0;padding:1px 0}" +
+            "img{float:left;width:32px;height:40px}"
+        val pages = render(html, css)
+        assertTrue(pages.size >= 3)
+        assertEquals("短" + text, pages.joinToString("") { it.sourceText })
+        assertEquals(1, pages.sumOf { it.images.size })
+        assertTrue(pages.flatMap { it.lines }.all { it.rect.bottom <= 100f })
+        assertTrue(pages.all { page -> (page.lines + page.tableLines).any { it.rect.left == 80f } })
+    }
+
+    @Test
+    fun 短段落的卡片收口包含未绕完的浮动图片() {
+        val css = ".row{display:flex;align-items:flex-start}.card{width:150px;border:2px solid blue}" +
+            "img{float:right;width:40px;height:48px;margin-bottom:6px}"
+        val html = "<div class='row'><div class='card'><img src='cover.png'/>短</div></div><p>后</p>"
+        val page = render(html, css).single()
+        val bottom = page.images.single().rect.bottom
+        assertEquals(bottom + 8f, page.borders.single().rect.bottom, .01f)
+        assertTrue(page.lines.single { it.label == "后" }.rect.top >= bottom + 8f)
+    }
+
+    @Test
+    fun 纵向嵌套卡片跨页后保留居中宽度和后文顺序() {
+        val text = (1..23).joinToString("") { "<p>A$it</p>" }
+        val css = ".row{display:flex;flex-direction:column;align-items:center}.card{width:120px;border:2px solid red}" +
+            ".card p{background:yellow}"
+        val pages = render("<div class='row'><div class='card'>$text</div><div>尾</div></div>", css)
+        assertEquals((1..23).joinToString("") { "A$it" } + "尾", pages.joinToString("") { it.sourceText })
+        val frames = pages.flatMap { it.borders }
+        assertTrue(frames.size >= 3)
+        assertTrue(frames.all { it.rect.left == 58f && it.rect.right == 182f && it.rect.bottom <= 100f })
     }
 
     @Test
@@ -342,10 +479,11 @@ class FlexColumnParityTest {
 
     private val ReaderLine.label get() = textLayout.layoutInput.text.text
 
+    private val baseCss = "*{margin:0;padding:0;font-size:10px;line-height:10px;text-align:left;text-indent:0}"
+
     private fun render(body: String, css: String): List<ReaderPage> {
-        val base = "*{margin:0;padding:0;font-size:10px;line-height:10px;text-align:left;text-indent:0}"
         lateinit var result: List<ReaderPage>
-        withEpubBook(progressBookEntries(listOf(body), base + css)) { book ->
+        withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { book ->
             val chapter = book.loadChapter(0)
             val root = styleChapter(chapter, book::readResource)
             result = paginateChapterWithImageMetadata(chapter, root, 240, 100, measurer, trimTextEdges = false,

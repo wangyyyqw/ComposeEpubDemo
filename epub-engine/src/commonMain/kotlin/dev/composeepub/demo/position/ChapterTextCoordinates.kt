@@ -1,6 +1,7 @@
 package dev.composeepub.demo.position
 
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
@@ -137,12 +138,14 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
     private var block = CoordinateBlock(checkCancellation)
     private var cellStart: Int? = null
 
-    fun walk(node: StyledElement) {
+    fun walk(node: StyledElement, inFlexItem: Boolean = false) {
         checkCancellation()
         if (node.source != StyledElementSource.Document || node.style.display == CssDisplay.None ||
             node.sourcePath in hidden || node.tag in ignoredTags || node.tag in BLOCK_TREE_HIDDEN_TAGS ||
             node.isRubyAnnotation && node.style.display != CssDisplay.Block) return
-        val blockLevel = node.style.display != CssDisplay.Inline && node.style.display != CssDisplay.InlineBlock
+        // 弹性格内的浮图由子页独立消费，按格位初测的插入点定位。普通段落保留既有图片坐标。
+        val blockLevel = node.style.display != CssDisplay.Inline && node.style.display != CssDisplay.InlineBlock ||
+            inFlexItem && cellStart == null && node.style.float != CssFloat.None && node.isImageLeaf()
         if (blockLevel) flush()
         val cell = node.tag == "td" || node.tag == "th" || node.tag == "caption"
         val previousCell = cellStart
@@ -163,7 +166,10 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
                 checkCancellation()
                 when (child) {
                     is StyledText -> if (visible && child.sourcePath != null) block.addText(child, node.style.whiteSpace)
-                    is StyledElement -> walk(child)
+                    is StyledElement -> {
+                        val nested = if (node.style.display == CssDisplay.Flex) !child.isImageLeaf() else inFlexItem
+                        walk(child, nested)
+                    }
                 }
             }
         }
