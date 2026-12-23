@@ -326,6 +326,95 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 弹性子项内的多层文字和行内盒保留样式与原文位置() {
+        val item = "<span style='display:block'><b>乙<i>丙</i></b>" +
+            "<span style='display:inline-block;background:red;padding:2px'>丁</span></span>"
+        val tag = "<span style='display:inline-flex;gap:4px'><b>甲</b> $item<i>戊</i></span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                assertEquals("前甲 乙丙丁戊后", page.sourceText)
+                assertTrue((page.lines + page.tableLines).any { it.textLayout.layoutInput.text.text == "前\uFFFC后" })
+                val (frame, inner) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
+                assertEquals(inner, page.backgrounds.single().rect)
+                assertTrue(frame.contains(inner.center))
+                assertEquals(4.5f, page.boundsForRange(6, 7).single().left - inner.right, .5f)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 直接嵌套的弹性标签保留内外间距和图片命中() {
+        val inner = "<span style='display:inline-flex;gap:4px;background:red'><i>乙</i>" +
+            "<img style='width:13px;height:9px' src='missing.png'/><b>丙</b></span>"
+        val tag = "<span style='display:inline-flex;gap:8px'><b>甲</b>$inner<b>丁</b></span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                assertEquals(source, page.sourceText)
+                assertTrue((page.lines + page.tableLines).any { it.textLayout.layoutInput.text.text == "前\uFFFC后" })
+                val (frame, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
+                assertEquals(58f, nested.width, .5f)
+                assertEquals(112f, frame.width, .5f)
+                assertEquals(nested, page.backgrounds.single().rect)
+                val image = page.images.single()
+                assertEquals(nested.center.x, image.contentRect.center.x, .5f)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 内层弹性容器保留自己的排列方向和在外层的独立对齐() {
+        for (align in listOf("align-self:flex-end", "margin-block-start:auto")) {
+            val inner = "<span style='display:flex;$align;flex-direction:row-reverse'>" +
+                "<b>乙</b><i>丙</i></span>"
+            val tag = "<span style='display:inline-flex;height:80px;align-items:flex-start'><b>甲</b>$inner</span>"
+            render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                assertEquals("前甲乙丙后", page.sourceText)
+                val (frame, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.height }
+                assertEquals(frame.bottom, nested.bottom, .5f)
+                assertTrue(page.boundsForRange(2, 3).single().left > page.boundsForRange(3, 4).single().left)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 反向换行时起点在下且单独对齐仍可覆盖() {
+        val tag = "<span style='display:inline-flex;flex-wrap:wrap-reverse;height:80px;align-items:flex-start'>" +
+            "<b>甲</b><i style='align-self:flex-end'>乙</i></span>"
+        render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val frame = page.inlineBoxes.single().rect
+            val (first, second) = page.tableLines
+            assertEquals(frame.bottom, first.rect.bottom, .01f)
+            assertEquals(frame.top, second.rect.top, .01f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 反向列与反向换行只改变视觉位置() {
+        for (mode in listOf("flex-flow:column-reverse", "flex-flow:row wrap-reverse")) {
+            val tag = "<span style='display:inline-flex;$mode;width:60px;gap:4px'>" +
+                "<b style='width:40px'>甲</b><b style='width:40px'>乙</b></span>"
+            render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                assertEquals("前甲乙后", page.sourceText)
+                assertEquals("前\uFFFC后", page.lines.single().textLayout.layoutInput.text.text)
+                val (first, second) = page.tableLines
+                assertEquals(listOf("甲", "乙"), page.tableLines.map { it.textLayout.layoutInput.text.text })
+                assertEquals(4.5f, first.rect.top - second.rect.bottom, .01f)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
     fun 自动宽度的多项弹性标签保留空白原文和图片命中() {
         val tag = "<span style='display:inline flex;gap:4px'><b>甲</b> <img style='width:13px;height:9px' src='missing.png'/><b>乙</b></span>"
         render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
@@ -369,6 +458,25 @@ class AtomicInlineContentPaginationTest {
             assertEquals(source, pages.joinToString("") { it.sourceText })
             assertTrue(pages.flatMap { it.tableLines }.all { it.rect.top >= 0f && it.rect.bottom <= 100f })
             assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 反向标签超页后按原文分页且保留嵌套盒命中() {
+        val items = "甲乙丙丁戊己庚辛".map {
+            "<b style='width:42px'><span style='display:inline-block;background:red'>$it</span></b>"
+        }.joinToString(" ")
+        for (mode in listOf("column-reverse", "row wrap-reverse")) {
+            val css = "display:inline-flex;width:60px;flex-flow:$mode;gap:3px"
+            render("<p>前<span style='$css'>$items</span>后</p>", height = 100) { chapter, pages, source, _ ->
+                assertTrue(pages.size >= 3)
+                assertEquals("前甲 乙 丙 丁 戊 己 庚 辛后", source)
+                assertEquals(source, pages.joinToString("") { it.sourceText })
+                val boxes = pages.flatMap { it.inlineBoxes }
+                assertEquals(8, boxes.size)
+                assertTrue(boxes.all { it.rect.top >= 0f && it.rect.bottom <= 100f })
+                assertLeafHits(chapter, pages, source)
+            }
         }
     }
 

@@ -679,8 +679,9 @@ internal class PageComposer(
     }
 
     /** 格位已按弹性轴排好，宿主行负责推进来源，子项仅发布绘制与命中几何。 */
-    private fun placeInlineFlex(table: MeasuredTable, origin: Offset, groupId: Int) {
+    private fun placeInlineFlex(table: MeasuredTable, start: Offset, groupId: Int) {
         for (cell in table.cells) {
+            val origin = start + Offset(0f, table.inlineRowShift(cell))
             checkCancellation()
             val owner = atomicGroup(cell.style, cell.rect.translate(origin), groupId)
             addGroupDecoration(cell.style, owner)
@@ -690,6 +691,7 @@ internal class PageComposer(
                 draft.tableLines += line
                 addInlineBackgrounds(line, Offset(line.layoutOrigin.x, line.baseline), part.inlineBackgrounds)
                 addTableSlice(line, line.rect)
+                placeInlineBoxes(part.boxes, origin, owner.id)
                 for (image in part.images) draft.images += image.withGeometry(
                     rect = image.rect.translate(origin), drawRect = image.drawRect?.translate(origin),
                     paintGroupId = owner.id, paintOrder = draft.nextOrder(),

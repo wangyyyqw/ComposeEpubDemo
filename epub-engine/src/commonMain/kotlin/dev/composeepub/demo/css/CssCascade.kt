@@ -899,7 +899,9 @@ internal class CssStyleComputer(
         if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
         if (declaration?.value === fitContentWidth) return fitContentWidth
         if (declaration?.value == CssKeyword.Auto && property in MARGINS.physical) {
-            return autoMargin
+            // 普通块的上下自动外边距为零，弹性子项须等格位高度确定后再分配。
+            val flexItem = inherited.display == CssDisplay.Flex || inherited.isInlineFlex
+            return if (flexItem || property == MarginLeft || property == MarginRight) autoMargin else null
         }
         return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
     }

@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssFlexDirection
+import dev.composeepub.demo.css.CssFlexWrap
 import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
@@ -139,8 +140,9 @@ internal inline fun StyledElement.measureTextInlineBox(
     val height = if (declared < natural && style.canGrowForReaderText && paragraph.hasTextContent()) natural else declared
     val last = lines.lastOrNull()?.box
     val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
-    val baseline = table?.cells?.firstNotNullOfOrNull { it.lines.firstOrNull()?.line?.baseline }
-        ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
+    val baseline = table?.cells?.firstNotNullOfOrNull { cell ->
+        cell.lines.firstOrNull()?.line?.baseline?.plus(table.inlineRowShift(cell))
+    } ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
     val canPaginate = height > declared || table != null && style.height == null && !style.clipOverflow && style.clipPath == null
     return empty.copy(width = width + left + right, height = height + top + bottom,
         content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, top + shift.y + baseline,
@@ -154,11 +156,12 @@ private fun CssStyle.flexTextOffset(width: Float, height: Float, lines: List<Mea
         CssJustifyContent.FlexEnd -> 1f
         else -> 0f
     }
-    val cross = when (alignItems) {
+    val alignment = when (alignItems) {
         CssAlignItems.Center -> .5f
         CssAlignItems.FlexEnd -> 1f
         else -> 0f
     }
+    val cross = if (flexWrap == CssFlexWrap.WrapReverse) 1f - alignment else alignment
     val (horizontal, vertical) = when (flexDirection) {
         CssFlexDirection.Row -> main to cross
         CssFlexDirection.RowReverse -> 1f - main to cross

@@ -83,6 +83,7 @@ internal class TableCellContentBuilder(
     private var decorations: InlineDecoration? = null
     private var contentWidth = 0f
 
+    private var measuredBoxes: Map<List<Int>, InlineBox> = emptyMap()
     private var columnFlow = false
     private var fitImageBlocks = false
     private var fixedImageWidth = 0f
@@ -90,7 +91,9 @@ internal class TableCellContentBuilder(
 
     fun build(
         cell: StyledElement, box: FlowBox, fitImageBlocks: Boolean = false, columnFlow: Boolean = false,
+        measuredBoxes: Map<List<Int>, InlineBox> = emptyMap(),
     ): TableCellContent {
+        this.measuredBoxes = measuredBoxes
         this.columnFlow = columnFlow
         this.fitImageBlocks = fitImageBlocks
         contentWidth = box.width
@@ -227,7 +230,7 @@ internal class TableCellContentBuilder(
         if (inlineBox) outer.openInlineMark()
         val alignment = current.objectAlignment { span(it, null).span }
         val containing = box.copy(paintBackground = cellBackground)
-        val measured = if (node.hasEmptyInlineBoxContent()) {
+        val measured = measuredBoxes[node.sourcePath] ?: if (node.hasEmptyInlineBoxContent()) {
             node.measureEmptyInlineBox(containing, alignment, outer.sourceOffset)
         } else {
             measureTableCellInlineBox(node, containing, alignment, outer, images, layout, checkCancellation)

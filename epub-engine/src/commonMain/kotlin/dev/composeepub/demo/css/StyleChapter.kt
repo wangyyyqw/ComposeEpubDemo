@@ -488,26 +488,36 @@ private class ChapterStyler(
     private fun StyledElement.resolveInlineFlex(): StyledElement {
         if (!style.isInlineFlex) return this
         if (style.writingMode != CssWritingMode.HorizontalTb || style.position != CssPosition.Static ||
-            style.float != CssFloat.None || children.any { !it.isInlineFlexItem() } ||
-            style.flexDirection == CssFlexDirection.ColumnReverse && children.singleOrNull() !is StyledText
+            style.float != CssFloat.None || children.any { !it.isInlineFlexItem() }
         ) return copy(style = style.copy(display = CssDisplay.Flex))
         if (children.singleOrNull() is StyledText) return this
         // 格位由弹性布局分配，子项在原文聚合时不形成独立段落。
         return copy(children = children.map { child ->
-            if (child is StyledElement && child.style.display in setOf(CssDisplay.Block, CssDisplay.InlineBlock))
-                child.copy(style = child.style.copy(display = CssDisplay.Inline)) else child
+            when {
+                child !is StyledElement || child.style.isInlineFlex -> child
+                child.style.display == CssDisplay.Flex -> child.copy(style = child.style.copy(display = CssDisplay.InlineBlock))
+                child.style.display == CssDisplay.Block || child.style.display == CssDisplay.InlineBlock ->
+                    child.copy(style = child.style.copy(display = CssDisplay.Inline))
+                else -> child
+            }
         })
     }
 
-    private fun StyledNode.isInlineFlexItem(): Boolean {
+    private fun StyledNode.isInlineFlexItem(direct: Boolean = true): Boolean {
         checkCancellation()
         if (this is StyledText) return true
         if (this !is StyledElement || style.display == CssDisplay.None) return true
-        return style.display in setOf(CssDisplay.Inline, CssDisplay.Block, CssDisplay.InlineBlock) &&
-            style.position == CssPosition.Static && style.float == CssFloat.None &&
-            style.writingMode == CssWritingMode.HorizontalTb &&
-            style.visibility == CssVisibility.Visible && tag !in setOf("br", "ruby", "rt", "rp") &&
-            (children.singleOrNull() is StyledText || children.isEmpty())
+        if (style.position != CssPosition.Static || style.float != CssFloat.None ||
+            style.writingMode != CssWritingMode.HorizontalTb || style.visibility != CssVisibility.Visible ||
+            tag in setOf("br", "ruby", "rt", "rtc", "rp")
+        ) return false
+        // 内层弹性盒已自底向上检查过，作为一个整体参与外层测量。
+        if (style.isInlineFlex) return true
+        return when (style.display) {
+            CssDisplay.Inline, CssDisplay.InlineBlock -> true
+            CssDisplay.Block, CssDisplay.Flex -> direct
+            else -> false
+        } && children.all { it.isInlineFlexItem(direct = false) }
     }
 
     private fun rememberReaderInput(
