@@ -393,7 +393,7 @@ internal class PageComposer(
             paintGroupId = currentPaintGroupId(),
             paintOrder = draft.nextOrder(),
         )
-        draft.sourceText.append(gallery.sourceText)
+        draft.appendSource(gallery.sourceText)
         draft.recordAnchors(gallery.firstCfi, gallery.endCfi)
         offset = maxOf(offset, gallery.endOffset)
         publishStable()
@@ -640,7 +640,7 @@ internal class PageComposer(
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
         addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured)
-        draft.sourceText.append(measured.sourceText)
+        draft.appendSource(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
     }
@@ -825,7 +825,7 @@ internal class PageComposer(
             for (image in measured.images) draft.images += image.withGeometry(
                 rect = image.rect.translate(delta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
             )
-            draft.sourceText.append(measured.sourceText)
+            draft.appendSource(measured.sourceText)
             draft.recordAnchors(line.firstCfi, line.endCfi)
             offset = line.endOffset
             cursor += line.rect.width
@@ -984,7 +984,7 @@ internal class PageComposer(
 
     fun floatBox(float: PreparedFloatBox) {
         if (float.blockPages.size > 1) {
-            finishFloatPages()
+            finishFloatPages(float.node.style.float)
             placeFloatPart(FloatContinuation(float))
             publishStable()
             return
@@ -1017,12 +1017,12 @@ internal class PageComposer(
         val following = offset
         placeSubPage(page, origin, owner.id, reserveSubPage(page))
         offset = maxOf(following, float.blockPages.last().endOffset)
-        if (last) draft.sourceText.append(flow.deferred) else draft.continuation = flow
+        if (last) draft.appendSource(flow.deferred) else draft.continuations += flow
         addFloat(if (last) band else band.copy(bottom = height.toFloat()))
     }
 
-    private fun finishFloatPages() {
-        while (draft.continuation != null) writePage()
+    private fun finishFloatPages(side: CssFloat? = null) {
+        while (draft.continuations.any { side == null || it.box.node.style.float == side }) writePage()
     }
 
     private data class PlacedFloat(val owner: ReaderPaintGroup, val origin: Offset, val band: FloatBand)
@@ -1050,8 +1050,8 @@ internal class PageComposer(
         }
         var placement = locate()
         // 碰撞可能把图片推到页底。负下边距只缩短绕排范围，分页仍需容纳完整边框。
-        val bottom = placement.top + painted
-        if (bottom > height + fitPolicy.tolerance && draft.hasContent) {
+        // 对侧可能连续占满多页，直到两框能并排或前框已排完才落位。
+        while (!continued && placement.top + painted > height + fitPolicy.tolerance && draft.hasContent) {
             writePage()
             placement = locate()
         }
@@ -1166,7 +1166,7 @@ internal class PageComposer(
         draft.paintOrder += lastOrder + 1
         // 固定层多页复绘只重用几何与来源，不反复消费原文、页首锚点或章节偏移。
         if (repeat) return firstOrder
-        draft.sourceText.append(page.sourceText)
+        draft.appendSource(page.sourceText)
         draft.recordAnchors(page.firstCfi, page.endCfi)
         offset = page.endOffset
         return firstOrder
@@ -1288,8 +1288,11 @@ internal class PageComposer(
         checkCancellation()
         val wantLeft = clear == CssClear.Left || clear == CssClear.Both
         val wantRight = clear == CssClear.Right || clear == CssClear.Both
-        val side = draft.continuation?.box?.node?.style?.float
-        if (wantLeft && side == CssFloat.Left || wantRight && side == CssFloat.Right) finishFloatPages()
+        finishFloatPages(when (clear) {
+            CssClear.Left -> CssFloat.Left
+            CssClear.Right -> CssFloat.Right
+            else -> null
+        })
         val top = flowTop(trimMargin = false)
         val target = maxOf(
             top,
@@ -1526,7 +1529,7 @@ internal class PageComposer(
     fun table(table: MeasuredTable, box: FlowBox, endings: List<PreparedBox>) {
         checkCancellation()
         if (table.rowHeights.isEmpty() || table.width <= 0f || table.height <= 0f) return
-        if (draft.continuation != null) clearFloat(CssClear.Both)
+        if (draft.continuations.isNotEmpty()) clearFloat(CssClear.Both)
         advanceLeading()
         val flow = TablePageFlow(table, height.toFloat(), checkCancellation)
         while (!flow.done) {
@@ -1566,7 +1569,7 @@ internal class PageComposer(
             addTableCaption(caption, Offset(left, body.bottom), rect, piece.source == null)
         }
         piece.source?.let {
-            draft.sourceText.append(it)
+            draft.appendSource(it)
             offset += it.length
         }
         draft.bottomEdge = null
@@ -1590,7 +1593,7 @@ internal class PageComposer(
             addTableSlice(pageLine, clip)
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
             if (!collectSource) continue
-            draft.sourceText.append(line.sourceText)
+            draft.appendSource(line.sourceText)
             // 底置 caption 的原文顺序在表体之前；更新流偏移时不得倒退。
             offset = maxOf(offset, pageLine.endOffset)
         }
@@ -1744,7 +1747,7 @@ internal class PageComposer(
             draft.tableLines += pageLine
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
             if (collectSource) {
-                draft.sourceText.append(line.sourceText)
+                draft.appendSource(line.sourceText)
                 offset = pageLine.endOffset
             }
         }
@@ -2241,8 +2244,8 @@ internal class PageComposer(
                 bottom = flow.bottom + shift.y, cells = flow.cells.map { it.copy(rect = it.rect.translate(shift)) },
             )
         }
-        val continuation = draft.continuation
-        val end = continuation?.deferFollowingText(draft) ?: offset
+        val continuations = draft.continuations
+        val end = continuations.firstOrNull()?.nextOffset ?: offset
         pages += ReaderPage(
             chapter.spineIndex, chapter.path, width, height, draft.firstOffset, end,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, lines, images, backgrounds, slices, borders,
@@ -2268,7 +2271,7 @@ internal class PageComposer(
         cloneLeading = if (repeatDecoration) activeBands.sumOf {
             if (it.continued) it.band.container?.takeIf { container -> container.clone }?.top?.toDouble() ?: 0.0 else 0.0
         }.toFloat() else 0f
-        if (continuation != null) placeFloatPart(continuation)
+        for (flow in continuations) placeFloatPart(flow)
     }
 }
 
@@ -2278,19 +2281,19 @@ private class FloatContinuation(
     var next: Int = 0,
     val deferred: StringBuilder = StringBuilder(),
 ) {
-    fun deferFollowingText(draft: PageDraft): Int {
-        val end = box.blockPages[next].firstOffset
-        val count = end - draft.firstOffset
-        deferred.appendRange(draft.sourceText, count, draft.sourceText.length)
-        draft.sourceText.setLength(count)
-        return end
-    }
+    val nextOffset get() = box.blockPages[next].firstOffset
 
     fun snapshot() = FloatContinuation(box, next, StringBuilder(deferred))
 }
 
 private class PageDraft(val firstOffset: Int) {
-    var continuation: FloatContinuation? = null
+    var continuations: List<FloatContinuation> = emptyList()
+
+    /** 各浮动框暂存其后的文字。先结束的框把原文交给前一个未完的框，保持文档顺序。 */
+    fun appendSource(text: CharSequence) {
+        (continuations.lastOrNull()?.deferred ?: sourceText).append(text)
+    }
+
     var keepOpeningMargin = false
     var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
@@ -2347,7 +2350,7 @@ private class PageDraft(val firstOffset: Int) {
     }
 
     fun copy() = PageDraft(firstOffset).also { result ->
-        result.continuation = continuation?.snapshot()
+        result.continuations = continuations.map { it.snapshot() }
         result.keepOpeningMargin = keepOpeningMargin
         result.positioned.addAll(positioned)
         result.sourceText.append(sourceText)

@@ -195,6 +195,70 @@ class BlockFloatPaginationTest {
         }
     }
 
+    private fun floatColumn(side: String, label: String, count: Int, width: Int = 80): String {
+        val rows = (1..count).joinToString("") { "<p>$label$it</p>" }
+        return "<div style='float:$side;width:${width}px;padding:3px;border:1px solid blue'>$rows</div>"
+    }
+
+    @Test
+    fun 左右长浮动逐页并排且短侧结束后正文恢复可用宽度() {
+        val left = floatColumn("left", "L", 13)
+        val right = floatColumn("right", "R", 7)
+        val main = "正文逐页绕排".repeat(50)
+        for (reverse in listOf(false, true)) {
+            val body = (if (reverse) right + left else left + right) + "<p>$main</p>"
+            render(body, "", height = 88) { chapter, pages ->
+                val a = (1..13).joinToString("") { "L$it" }
+                val b = (1..7).joinToString("") { "R$it" }
+                assertSources(chapter, pages, (if (reverse) b + a else a + b) + main)
+                val index = ChapterPageIndex(chapter, pages)
+                for ((i, page) in pages.withIndex()) {
+                    assertEquals(if (i < 2) 2 else if (i < 4) 1 else 0, page.borders.size)
+                    for (line in page.lines) {
+                        assertEquals(i, index.pageForCfi(assertNotNull(line.firstCfi)))
+                        assertTrue(line.rect.bottom <= 88.01f)
+                        if (line.firstOffset < a.length + b.length) {
+                            val label = line.textLayout.layoutInput.text.text
+                            assertEquals(if (label.startsWith("L")) 4f else 236f, line.rect.left, .01f)
+                        } else {
+                            assertTrue(page.borders.none { it.rect.overlaps(line.rect) })
+                        }
+                    }
+                }
+                val center = pages.first().lines.first { it.firstOffset >= a.length + b.length }
+                assertEquals(88f, center.rect.left, .01f)
+                assertTrue(pages[2].lines.any { it.rect.left == 88f && it.rect.right > 232f })
+                assertTrue(pages.last().lines.any { it.rect.left == 0f })
+            }
+        }
+    }
+
+    @Test
+    fun 单侧清除后另一浮动继续绕排且章尾不丢片() {
+        val columns = floatColumn("right", "R", 13) + floatColumn("left", "L", 6)
+        val body = columns + "<p style='clear:left'>中</p><p style='clear:both'>尾</p>"
+        render(body, "", height = 88) { chapter, pages ->
+            val text = (1..13).joinToString("") { "R$it" } + (1..6).joinToString("") { "L$it" }
+            assertSources(chapter, pages, text + "中尾")
+            assertEquals(4, pages.size)
+            val mid = pages[1].lines.single { it.firstOffset == text.length }
+            assertEquals(48f, mid.rect.top, .01f)
+            assertEquals(0f, mid.rect.left, .01f)
+            assertEquals(28f, pages.last().lines.single { it.firstOffset == text.length + 1 }.rect.top, .01f)
+        }
+    }
+
+    @Test
+    fun 左右总宽超出内容区时顺延至能放下的页面() {
+        val columns = floatColumn("left", "L", 10, 180) + floatColumn("right", "R", 10, 160)
+        render(columns, "", height = 88) { chapter, pages ->
+            val text = (1..10).joinToString("") { "L$it" } + (1..10).joinToString("") { "R$it" }
+            assertSources(chapter, pages, text)
+            assertEquals(6, pages.size)
+            assertTrue(pages.all { it.borders.single().rect.bottom <= 88f })
+        }
+    }
+
     @Test
     fun 超高裸文字浮动在章尾排完且不吞正文() {
         val text = "山水相依".repeat(20)
