@@ -327,6 +327,34 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 长标签跨页保留作者宽度和装饰片段并衔接前后空格() {
+        for (mode in listOf("clone", "slice")) {
+            val text = "甲乙丙丁戊己庚辛壬癸".repeat(2)
+            val css = "width:54px;height:10px;box-decoration-break:$mode"
+            render("<p>前 <span class='atom' style='$css'>$text</span> 后</p>", width = 150, height = 96) {
+                chapter, pages, source, paginate ->
+                val fragments = pages.filter { it.sourceText.any { ch -> ch in text } }
+                assertTrue(fragments.size >= 3)
+                for ((index, page) in fragments.withIndex()) {
+                    val border = page.borders.single()
+                    assertEquals(64.75f, border.rect.width, .01f)
+                    assertEquals(border.rect, page.backgrounds.single().rect)
+                    assertEquals(index == 0, border.starts)
+                    assertEquals(index == fragments.lastIndex, border.ends)
+                    assertEquals(mode == "clone", border.clone)
+                    assertTrue(border.rect.top >= 0f && border.rect.bottom <= 96f, border.rect.toString())
+                }
+                assertEquals("前 $text 后", source)
+                assertEquals(source, pages.joinToString("") { it.sourceText })
+                assertLeafHits(chapter, pages, source)
+                val stable = mutableListOf<ReaderPage>()
+                paginate({}, { batch, _ -> stable += batch })
+                assertEquals(pages.map { it.sourceText }, stable.map { it.sourceText })
+            }
+        }
+    }
+
+    @Test
     fun 生成标签按文字增高且不增加原文() {
         render("<p class='label'>正文</p>") { _, pages, _, _ ->
             val page = pages.single()

@@ -599,6 +599,8 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)
+        if (node.style.display == CssDisplay.InlineBlock && node.style.canGrowForReaderText &&
+            node.style.clonesDecoration()) result.mayClone = true
         if (role != FlowRole.Inline && parent != null) {
             if (parent.retainsFlowRole(role == FlowRole.PromotedBlock) && parent.style.clonesDecoration()) result.mayClone = true
             // 提升盒自身可能包含实际块；这里只保持候选，不承诺形成片段。

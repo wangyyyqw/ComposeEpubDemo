@@ -585,24 +585,7 @@ private class ChapterFlow(
         } else {
             box
         }
-        val visible = style.visibility == CssVisibility.Visible
-        val band = PageBand(
-            style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
-            style.readerBackgroundGradient()?.takeIf { visible && node !== backgroundRoot },
-            if (visible && node !== backgroundRoot) images.backgroundImage(style) else null,
-            activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
-            images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
-            style.filters, style.transforms, style.transformOriginX, style.transformOriginY,
-            Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
-            style.padding, activeBox.margin,
-            backdropFilters = style.backdropFilters,
-            mixBlendMode = style.mixBlendMode,
-            backgroundBox = style.readerBackgroundBox(),
-            bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
-            openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
-                style.position == CssPosition.Static && style.float == CssFloat.None,
-            clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
-        )
+        val band = pageBand(node, activeBox, bleed)
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
         // 正式竖排把 body 当页面根：保留水平盒与 inset，纵向留白交给页级路径。
@@ -631,6 +614,28 @@ private class ChapterFlow(
                 content(node, openingBannerBox(node, activeBox.content))
             }
         }
+    }
+
+    private fun pageBand(node: StyledElement, activeBox: BlockBox, bleed: CssBleed): PageBand {
+        val style = node.style
+        val visible = style.visibility == CssVisibility.Visible
+        return PageBand(
+            style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
+            style.readerBackgroundGradient()?.takeIf { visible && node !== backgroundRoot },
+            if (visible && node !== backgroundRoot) images.backgroundImage(style) else null,
+            activeBox.borderLeft, activeBox.borderWidth, style.border.takeIf { visible },
+            images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
+            style.filters, style.transforms, style.transformOriginX, style.transformOriginY,
+            Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
+            style.padding, activeBox.margin,
+            backdropFilters = style.backdropFilters,
+            mixBlendMode = style.mixBlendMode,
+            backgroundBox = style.readerBackgroundBox(),
+            bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
+            openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
+                style.position == CssPosition.Static && style.float == CssFloat.None,
+            clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
+        )
     }
 
     // 章首单图三边贴屏时，单侧自动外边距只负责对齐。对称缩进和正文仍按原盒排版。
@@ -1194,9 +1199,9 @@ private class ChapterFlow(
                     val measured = if (node.hasEmptyInlineBoxContent()) {
                         node.measureEmptyInlineBox(box, current.objectAlignment { span(it, null).span }, outer.sourceOffset)
                     } else measureInlineContent(node, box, current.objectAlignment { span(it, null).span }, outer)
-                    // 增高后连整页都放不下时，回到普通换行，让每个字都能跨页阅读。
                     if (atomicOffset == null && measured.outerHeight > viewportHeight && measured.content?.grewForReader == true) {
-                        visitChildren(node, background, inlineDepth)
+                        flush()
+                        splitInlineBox(node, measured)
                     } else {
                         // 盒背景统一由真实边框盒绘制，避免原生占位背景绕过整盒透明度。
                         outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
@@ -1208,6 +1213,24 @@ private class ChapterFlow(
             if (inlineBox) inline().endInlineBox()
             decorations = previousDecorations
             scope = previousScope
+        }
+
+        /** 标签增高后超过整页时，直接分页已测量的文字行，保持行内空白、原文位置和外框。 */
+        private suspend fun splitInlineBox(node: StyledElement, measured: InlineBox) {
+            val content = checkNotNull(measured.content)
+            val style = node.style.copy(height = null, maxHeight = null)
+            val frame = node.copy(style = style)
+            val width = measured.width - style.border.horizontal -
+                style.padding.left.resolve(box.width) - style.padding.right.resolve(box.width)
+            val layout = BlockBox(frame, box, null, false, width, promoted = true)
+            val band = pageBand(frame, layout, style.bleed)
+            val fragment = PreparedBox(frame, band, layout.insetTop, layout.insetBottom, layout::resolveHeight,
+                promoted = true, measured.marginTop, measured.marginBottom, initialHasBlockChild = true)
+            prepared.block(fragment) {
+                prepared.paragraph(content.paragraph, style, layout.content, content.lines) { start, available ->
+                    paragraphs.measureFrom(content.paragraph, style, layout.content.copy(width = available), start)
+                }
+            }
         }
 
         private suspend fun visitRuby(node: StyledElement, background: UInt?, inlineDepth: Int): Boolean {
