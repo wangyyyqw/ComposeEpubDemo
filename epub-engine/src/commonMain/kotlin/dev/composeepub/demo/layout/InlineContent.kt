@@ -107,6 +107,11 @@ internal data class InlineImageMargins(
     val left: Float = 0f,
 )
 
+internal fun CssStyle.inlineImageMargins(width: Float): InlineImageMargins =
+    if (writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
+        margin.top.resolve(width), margin.right.resolve(width), margin.bottom.resolve(width), margin.left.resolve(width),
+    ) else InlineImageMargins()
+
 internal data class InlineImageAlignment(
     val align: CssVerticalAlign = CssVerticalAlign.Baseline,
     val shift: Float = 0f,

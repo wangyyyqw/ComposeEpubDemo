@@ -1167,10 +1167,7 @@ private class ChapterFlow(
                 node.isImage() -> {
                     val image = images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
-                        val margins = if (style.writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
-                            style.margin.top.resolve(box.width), style.margin.right.resolve(box.width),
-                            style.margin.bottom.resolve(box.width), style.margin.left.resolve(box.width),
-                        ) else InlineImageMargins()
+                        val margins = style.inlineImageMargins(box.width)
                         if (atomicOffset != null && style.visibility != CssVisibility.Visible) {
                             val outer = inline()
                             outer.addBox(InlineBox(0, outer.sourceOffset, null, style, image.size.width, image.size.height,

@@ -344,6 +344,69 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 定高行内盒中百分比弹性标签按父内容高解析且图文可命中() {
+        val inner = "<span style='display:inline-flex;width:50%;height:50%;align-items:center;background:red'>" +
+            "<img style='width:50%;height:50%' src='missing.png'/><b>乙</b></span>"
+        val tag = "<span style='display:inline-block;width:144px;height:96px;padding:4px'>甲${inner}丙</span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val frame = page.backgrounds.single().rect
+                assertEquals(72f, frame.width, .01f)
+                assertEquals(48f, frame.height, .01f)
+                val image = page.images.single()
+                assertEquals(36f, image.contentRect.width, .01f)
+                assertEquals(24f, image.contentRect.height, .01f)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(source, page.sourceText)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 伸缩后的图文标签按最终宽度换算内层尺寸与外边距() {
+        val rich = "<span style='flex:1'><span style='display:inline-flex;width:50%;background:red'>" +
+            "<b>甲</b><i>乙</i></span><img src='missing.png' style='width:25%;margin:0 4px'/>丙</span>"
+        val tag = "<span style='display:inline-flex;width:156px'><b style='width:36px'>序</b>$rich</span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val frame = page.backgrounds.single().rect
+                assertEquals(60f, frame.width, .01f)
+                val image = page.images.single()
+                assertEquals(30f, image.contentRect.width, .01f)
+                assertEquals(30f * 9f / 13f, image.contentRect.height, .01f)
+                assertEquals(4.5f, image.contentRect.left - frame.right, .5f)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(source, page.sourceText)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 直接嵌套的弹性项伸缩后内部百分比图片按内容宽度重排() {
+        for (width in listOf("50%", "100%")) {
+            val css = "display:inline-flex;flex:1 1 auto;width:$width;min-width:0;box-sizing:border-box;" +
+                "padding:4px;background:red;align-items:center"
+            val tag = "<span style='display:inline-flex;width:160px'><b style='flex:none;width:40px'>甲</b>" +
+                "<span style='$css'><img src='missing.png' style='width:50%'/><i>乙</i></span></span>"
+            render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                val frame = page.backgrounds.single().rect
+                assertEquals(120f, frame.width, .01f)
+                val image = page.images.single()
+                assertEquals(55.5f, image.contentRect.width, .01f)
+                assertEquals(4.5f, image.contentRect.left - frame.left, .5f)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(source, page.sourceText)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
     fun 弹性子项内的多层文字和行内盒保留样式与原文位置() {
         val item = "<span style='display:block'><b>乙<i>丙</i></b>" +
             "<span style='display:inline-block;background:red;padding:2px'>丁</span></span>"

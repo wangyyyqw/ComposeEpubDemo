@@ -118,7 +118,9 @@ internal inline fun StyledElement.measureTextInlineBox(
     val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
     val root = copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
     var width = style.resolveBoxWidth(containing.width)
+    val fixedHeight = style.height?.let { style.resolveBoxHeight(containing.width, 0f, containing.height) }
     val inner = containing.copy(left = 0f, width = width, trimTextEdges = false,
+        height = fixedHeight ?: containing.height, definiteHeight = fixedHeight,
         paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor))
     var paragraph = content(root, inner)
     val table = flex?.measureInline(root, containing, inner, paragraph)
@@ -136,7 +138,7 @@ internal inline fun StyledElement.measureTextInlineBox(
         }
     }
     val natural = table?.height ?: lines.sumOf { it.box.height.toDouble() }.toFloat()
-    val declared = style.resolveBoxHeight(containing.width, natural, containing.height)
+    val declared = fixedHeight ?: style.resolveBoxHeight(containing.width, natural, containing.height)
     val height = if (declared < natural && style.canGrowForReaderText && paragraph.hasTextContent()) natural else declared
     val last = lines.lastOrNull()?.box
     val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero

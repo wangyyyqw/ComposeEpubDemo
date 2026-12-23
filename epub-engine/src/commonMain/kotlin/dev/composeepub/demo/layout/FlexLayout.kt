@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxAxis
+import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFlexDirection
@@ -47,23 +48,33 @@ internal class FlexLayout(
         val style = element.style
         val backdrop = element.flexBackdrop()
         val flow = if (backdrop == null) element else element.copy(children = element.children.drop(1))
-        val items = measureItems(flow, box, startOffset)
+        val source = flow.mixedImageSource(box, startOffset)
+        val items = measureItems(flow, box, startOffset, source?.let { InlineItems(it) })
         val table = when (style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items) { item, width -> prepareNested(item, width) }
             CssFlexDirection.Column -> measureColumn(flow, box, items, containingWidth) { item, width -> prepareNested(item, width) }
             // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
             CssFlexDirection.ColumnReverse -> null
         }
-        return if (backdrop == null) table else table?.copy(flexBackdrop = backdrop)
+        val result = if (source == null) table else table?.withInlineSource(source)
+        return if (backdrop == null) result else result?.copy(flexBackdrop = backdrop)
+    }
+
+    /** 纯图子项单测时不占原文，和文字同段时图片却占一个码元。按整段确定来源再分配格位。 */
+    private fun StyledElement.mixedImageSource(box: FlowBox, offset: Int): InlineParagraph? {
+        if (children.none { it is StyledElement && it.isImage() && it.style.display == CssDisplay.Inline }) return null
+        if (!supportsInlineBoxContent(checkCancellation)) return null
+        val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
+            .build(this, box)
+        return content.paragraphs.singleOrNull()?.paragraph?.takeIf { it.sourceText.isNotEmpty() }
     }
 
     /** 宿主只消费一次原文。子项用同一段落的 DOM 偏移，保留项目之间的折叠空白和图片锚点。 */
     fun measureInline(element: StyledElement, parent: FlowBox, inner: FlowBox, source: InlineParagraph): MeasuredTable? {
         val style = element.style
-        val column = style.flexDirection == CssFlexDirection.Column || style.flexDirection == CssFlexDirection.ColumnReverse
+        val column = style.isColumn
         val offsets = InlineItems(source)
-        val height = if (style.height == null) parent.height else style.resolveBoxHeight(parent.width, 0f, parent.height)
-        var box = inner.copy(height = height)
+        var box = inner
         var items = measureItems(element, box, source.firstOffset, offsets)
         if (items.isEmpty()) return null
         if (style.width == null) {
@@ -150,7 +161,7 @@ internal class FlexLayout(
             val item = when (child) {
                 is StyledElement -> when {
                     child.style.display == CssDisplay.None -> return@mapNotNull null
-                    inline != null && child.style.isInlineFlex -> child.wrapInlineFlex(inline.boxes[child.sourcePath])
+                    child.style.isInlineFlex -> child.wrapInlineFlex(inline?.boxes?.get(child.sourcePath), box.width, element.style.isColumn)
                     else -> child
                 }
                 is StyledText -> {
@@ -181,12 +192,24 @@ internal class FlexLayout(
     )
 
     /** 格位只负责分配空间，嵌套的行内盒自行绘制边框、背景和内容。 */
-    private fun StyledElement.wrapInlineFlex(box: InlineBox?): StyledElement {
+    private fun StyledElement.wrapInlineFlex(box: InlineBox?, reference: Float, column: Boolean): StyledElement {
+        val extras = style.inlineFlexExtras(reference)
+        fun outer(length: CssLength?) = length?.resolveOrNull(reference)?.let { CssLength(it + extras) }
         val wrapper = style.anonymousStyle().copy(
-            flexGrow = style.flexGrow, flexShrink = style.flexShrink, flexBasis = style.flexBasis,
-            minWidth = box?.let { CssLength(it.outerWidth) },
+            flexGrow = style.flexGrow, flexShrink = style.flexShrink,
+            flexBasis = if (column) style.flexBasis else outer(style.flexBasis),
+            width = outer(style.width), maxWidth = outer(style.maxWidth),
+            minWidth = outer(style.minWidth) ?: box?.let { CssLength(it.outerWidth) },
         )
         return StyledElement("reader-anonymous", emptyMap(), wrapper, listOf(this))
+    }
+
+    private val CssStyle.isColumn get() = flexDirection == CssFlexDirection.Column || flexDirection == CssFlexDirection.ColumnReverse
+
+    private fun CssStyle.inlineFlexExtras(reference: Float): Float {
+        val margins = margin.left.resolve(reference) + margin.right.resolve(reference)
+        return if (boxSizing == CssBoxSizing.BorderBox) margins
+            else margins + padding.left.resolve(reference) + padding.right.resolve(reference) + border.horizontal
     }
 
     // 自动宽度不能只看文字。父宽尚未确定时，百分比图片先以固有宽度参与测量。
@@ -216,7 +239,10 @@ internal class FlexLayout(
         val painted = element.forFlexCells()
         val bands = rows.map { row ->
             distribute(row, box.width - gap * (row.size - 1))
-            row.forEach { prepare(it.item, it.target) }
+            for (size in row) {
+                if (style.height != null && style.flexWrap == CssFlexWrap.NoWrap) size.item.stretchHeight(style)
+                prepare(size.item, size.target)
+            }
             measureBand(row, painted.style)
         }
         // 嵌套格位需要跨页时，整行保持普通块流回退。
@@ -330,22 +356,18 @@ internal class FlexLayout(
             FlexSize(item, vertical = true)
         }
         if (items.any { it.nestedUnsupported }) return null
-        if (items.any { it.page != null } && sizes.any { it.outer > box.height + .01f }) return null
         val gaps = gap * (items.size - 1)
         val naturalHeight = sizes.sumOf { it.outer.toDouble() }.toFloat() + gaps
         val target = element.columnHeight(box, containingWidth, naturalHeight)
         distribute(sizes, target - gaps)
+        if (style.height != null) refitColumnHeights(sizes, widths, prepare)
+        if (items.any { it.nestedUnsupported }) return null
+        if (items.any { it.page != null } && sizes.any { it.outer > box.height + .01f }) return null
         val outerHeights = sizes.map { it.outer }
         val used = outerHeights.sum() + gaps
         val layoutHeight = maxOf(used, target)
-        val distribution = mainDistribution(style.justifyContent, layoutHeight - used, items.size)
-        var cursor = distribution.first
         val painted = element.forFlexCells()
-        val rows = outerHeights.map { height ->
-            val row = MeasuredTableRow(painted.style, cursor, height)
-            cursor += height + gap + distribution.second
-            row
-        }
+        val rows = positionColumn(painted.style, outerHeights, layoutHeight - used, gap)
         val cells = items.mapIndexed { index, item ->
             checkCancellation()
             val rect = columnRect(item, widths[index], rows[index], box.width)
@@ -356,6 +378,41 @@ internal class FlexLayout(
             outerHeights, rows, cells, null, 0, 0f, startOffset, offset,
         )
     }
+
+    private fun positionColumn(style: CssStyle, heights: List<Float>, free: Float, gap: Float): List<MeasuredTableRow> {
+        val (start, spacing) = mainDistribution(style.justifyContent, free, heights.size)
+        var cursor = start
+        return heights.map { height ->
+            val row = MeasuredTableRow(style, cursor, height)
+            cursor += height + gap + spacing
+            row
+        }
+    }
+
+    /** 纵向伸缩先求自然高。仅依赖父高且基准发生变化的子树需要按最终内容高重排。 */
+    private inline fun refitColumnHeights(
+        sizes: List<FlexSize>, widths: List<Float>, prepare: (FlexItem, Float) -> Unit,
+    ) {
+        sizes.forEachIndexed { index, size ->
+            val item = size.item
+            if (!item.element.hasRelativeHeightChild() || item.contentBox(widths[index]).height == size.target) {
+                return@forEachIndexed
+            }
+            item.allocatedHeight = size.target
+            item.measured = null
+            if (item.page != null) prepare(item, widths[index])
+        }
+    }
+
+    private fun StyledElement.hasRelativeHeightChild(): Boolean = children.any { child ->
+        checkCancellation()
+        if (child !is StyledElement || child.style.display == CssDisplay.None) return@any false
+        val css = child.style
+        css.height.isPercentBased() || css.minHeight.isPercentBased() || css.maxHeight.isPercentBased() ||
+            css.display == CssDisplay.Inline && child.hasRelativeHeightChild()
+    }
+
+    private fun CssLength?.isPercentBased() = this?.unit == CssLengthUnit.Percent || this?.calculation?.hasPercent == true
 
     /** 显式高度已扣除内边距。未定高的页面根允许长正文自然跨页。 */
     private fun StyledElement.columnHeight(box: FlowBox, containingWidth: Float, natural: Float): Float = when {
@@ -481,11 +538,11 @@ internal class FlexLayout(
             item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
     }
 
-    /** 行高与格位共用终宽测量；有嵌套排版时只构流一次，不能反复推进计数器或原文。 */
+    /** 嵌套排版使用独立页面，只有原文边界一致时才接入父流。 */
     private suspend fun prepareNested(item: FlexItem, width: Float) {
         val content = item.content
         if (width > 0 && item.element.needsNestedLayout()) {
-            val box = FlowBox(0f, width, item.containerHeight, false)
+            val box = item.contentBox(width)
             val nested = nestedContent?.invoke(item.element, box, content.startOffset)
             if (nested != null && nested.endOffset == content.endOffset) item.page = nested
             else item.nestedUnsupported = true
@@ -494,13 +551,52 @@ internal class FlexLayout(
 
     private fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
         item.measured?.let { return it }
-        val content = item.content
-        val cell = if (content.cell.isImage()) content.fitImage(width) else content
         val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
-            ?: measureTableCellContent(cell, width, paragraphs, checkCancellation,
+            ?: measureTableCellContent(item.fittedContent(width), width, paragraphs, checkCancellation,
                 maxLineHeight = viewportHeight - item.inset.top - item.inset.bottom, images = images, blockAtRoot = false)
         item.measured = result
         return result
+    }
+
+    /** 定高单行的交叉轴尺寸在子项排版前就已确定。 */
+    private fun FlexItem.stretchHeight(parent: CssStyle) {
+        if (element.style.height != null || autoVerticalSides > 0 || alignment(parent) != CssAlignItems.Stretch) return
+        val available = containerHeight - inset.top - inset.bottom - marginTop - marginBottom
+        allocatedHeight = element.style.resolveBoxHeight(containerWidth, available, containerHeight)
+    }
+
+    /** 子项本身的百分比取父盒尺寸，后代的百分比取扣除边框与内边距后的格位尺寸。 */
+    private fun FlexItem.contentBox(width: Float): FlowBox {
+        val height = allocatedHeight ?: element.style.height?.let {
+            element.style.resolveBoxHeight(containerWidth, 0f, containerHeight)
+        }
+        return FlowBox(0f, width, height ?: containerHeight, false, definiteHeight = height)
+    }
+
+    private fun FlexItem.fittedContent(width: Float): TableCellContent {
+        if (element.isImage()) return content.fitImage(width)
+        if (sourceStyle.isInlineFlex) return resizeInlineFlex(width)
+        if (content.paragraphs.none { it.paragraph.images.isNotEmpty() || it.paragraph.boxes.isNotEmpty() }) return content
+        val box = contentBox(width)
+        if (width == containerWidth && box.height == containerHeight) return content
+        val fitted = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation, blockAtRoot = false)
+            .build(element, box)
+        return fitted.takeIf { it.endOffset == content.endOffset } ?: content
+    }
+
+    /** 伸缩改变整盒宽度时复用已收集的原文，仅重排内部格位，保留原始图片和文字锚点。 */
+    private fun FlexItem.resizeInlineFlex(width: Float): TableCellContent {
+        val block = content.paragraphs.singleOrNull() ?: return content
+        val box = block.paragraph.boxes.singleOrNull() ?: return content
+        val source = box.content?.paragraph ?: return content
+        if (width == box.outerWidth) return content
+        val declared = (width - sourceStyle.inlineFlexExtras(containerWidth)).coerceAtLeast(0f)
+        val child = element.children.single() as StyledElement
+        val node = child.copy(style = sourceStyle.copy(width = CssLength(declared)))
+        val flex = this@FlexLayout.takeIf { node.needsFlexItems }
+        val resized = node.measureTextInlineBox(container, box, paragraphs, flex) { _, _ -> source }
+        val paragraph = block.paragraph.copy(boxes = listOf(resized))
+        return content.copy(paragraphs = listOf(block.copy(paragraph = paragraph)))
     }
 
     private fun StyledElement.needsNestedLayout(): Boolean {
@@ -632,6 +728,7 @@ private data class FlexItem(
     var page: ReaderPage? = null
     var nestedUnsupported = false
     var baseline: Float? = null
+    var allocatedHeight: Float? = null
     fun alignment(parent: CssStyle) = sourceStyle.alignSelf ?: parent.alignItems
     val horizontalExtras get() = inset.left + inset.right + marginLeft + marginRight
     // 固定边距已包含在嵌套盒内，自动边距在外层分配时仍需读取原始子项。

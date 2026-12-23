@@ -104,7 +104,7 @@ internal class TableCellContentBuilder(
         cellBackground = cell.style.backgroundColor.takeIf { separateBackground }
         val inlineBackground = cell.style.backgroundColor.takeUnless { separateBackground }
         decorations = layout.decorations(cell.style)
-        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, InlineScope(cell, null, cell.style, layout, decorations))
+        if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, null)
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
@@ -239,7 +239,8 @@ internal class TableCellContentBuilder(
         if (inlineBox) outer.endInlineBox()
     }
 
-    private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox, current: InlineScope) {
+    private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox, scope: InlineScope?) {
+        val current = scope ?: InlineScope(node, null, node.style, layout, decorations)
         if (paragraphStyle.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote()) {
             inline(paragraphStyle).addNoteImage(images.noteImage(node), span(node.style, background), node.sourcePath,
                 current.noteFontSize())
@@ -248,12 +249,15 @@ internal class TableCellContentBuilder(
         val image = images.resolve(node, box)
         if (image.size.width <= 0f || image.size.height <= 0f) return
         val width = node.style.width
+        // 直接作为弹性子项的图片由格位分配外边距，只有行内图片在占位时计入。
+        val margins = if (scope == null) InlineImageMargins() else node.style.inlineImageMargins(box.width)
         if (width?.unit == CssLengthUnit.Percent || width?.calculation != null ||
             width == null && node.attributes["width"]?.trim()?.endsWith('%') == true
         ) relativeImages = true
-        else fixedImageWidth = maxOf(fixedImageWidth, image.size.width)
+        else fixedImageWidth = maxOf(fixedImageWidth, image.size.width + margins.left + margins.right)
         inline(paragraphStyle).addImage(
-            image, span(node.style, background), node.sourcePath, current.objectAlignment(image.size.height) { span(it, null).span },
+            image, span(node.style, background), node.sourcePath,
+            current.objectAlignment(image.size.height) { span(it, null).span }, margins,
         )
     }
 
@@ -501,10 +505,7 @@ private class TableInlineBoxContentBuilder(
         val style = node.style
         val image = images.resolve(node, box)
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        val margins = if (style.writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
-            style.margin.top.resolve(box.width), style.margin.right.resolve(box.width),
-            style.margin.bottom.resolve(box.width), style.margin.left.resolve(box.width),
-        ) else InlineImageMargins()
+        val margins = style.inlineImageMargins(box.width)
         if (style.visibility != CssVisibility.Visible) {
             content.addBox(InlineBox(0, content.sourceOffset, null, style, image.size.width, image.size.height,
                 margins.left, margins.right, margins.top, margins.bottom, current.objectAlignment { span(it, null).span }),

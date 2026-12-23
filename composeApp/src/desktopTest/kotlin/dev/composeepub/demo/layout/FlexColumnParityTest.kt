@@ -7,6 +7,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +50,109 @@ class FlexColumnParityTest {
         assertEquals(page.tableLines.single { it.label == "乙" }.baseline, text.baseline, .01f)
         assertEquals(text.baseline, page.images.single().contentRect.bottom, .01f)
         assertTrue(page.tableLines.single { it.label == "丙" }.baseline < text.baseline)
+    }
+
+    @Test
+    fun 内层弹性卡片按直接父级的确定内容宽高计算百分比() {
+        val css = ".row{display:flex;width:200px;height:80px;align-items:flex-start}" +
+            ".card{display:flex;width:60%;height:75%;box-sizing:border-box;padding:6px;border:2px solid blue}" +
+            ".card b{width:50%;height:50%;background:red}"
+        val html = "<div class='row'><div class='card'><b>书</b></div></div>"
+        val page = render(html, css).single()
+        val card = page.borders.single().rect
+        val child = page.backgrounds.single().rect
+        assertEquals(120f, card.width, .01f)
+        assertEquals(60f, card.height, .01f)
+        assertEquals(52f, child.width, .01f)
+        assertEquals(22f, child.height, .01f)
+        assertEquals(card.left + 8f, child.left, .01f)
+        assertEquals(card.top + 8f, child.top, .01f)
+    }
+
+    @Test
+    fun 弹性分配完成后子项内的行内盒和图片使用格位终宽与确定高() {
+        val css = ".row{display:flex;width:200px;gap:8px;align-items:flex-start}.label{width:72px}" +
+            ".item{flex:1;height:60px;background:blue}.item b{display:inline-block;width:50%;height:50%}" +
+            "img{width:25%;height:50%;margin:0 6px;vertical-align:middle}"
+        val html = "<div class='row'><span class='label'>前</span>" +
+            "<span class='item'><b>甲</b><img src='cover.png'/>乙</span></div>"
+        val page = render(html, css).single()
+        val frame = page.backgrounds.single().rect
+        val box = page.inlineBoxes.single().rect
+        val image = page.images.single().contentRect
+        assertEquals(120f, frame.width, .01f)
+        assertEquals(60f, box.width, .01f)
+        assertEquals(30f, box.height, .01f)
+        assertEquals(30f, image.width, .01f)
+        assertEquals(30f, image.height, .01f)
+        assertEquals(6f, image.left - box.right, .01f)
+        assertTrue(image.right <= frame.right && image.bottom <= frame.bottom)
+    }
+
+    @Test
+    fun 块级弹性容器内的嵌套卡片保留图片和右侧标签间距() {
+        for (display in listOf("flex", "inline-flex")) {
+            val css = ".row{display:flex;width:200px}.card{display:$display;width:60%;justify-content:space-between}" +
+                ".card img{width:25%}.card b{width:20px;background:red}"
+            val html = "<div class='row'><span style='width:40px'>甲</span>" +
+                "<span class='card'><img src='cover.png'/><b>乙</b></span><span>丙</span></div>"
+            val page = render(html, css).single()
+            assertEquals(30f, page.images.single().contentRect.width, .01f)
+            assertEquals(40f, page.images.single().contentRect.left, .01f)
+            assertEquals(140f, page.backgrounds.single().rect.left, .01f)
+            withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+                val chapter = book.loadChapter(0)
+                val source = ChapterTextCoordinates(chapter, styleChapter(chapter, book::readResource)).text
+                assertEquals(source, page.sourceText)
+                val image = page.images.single()
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(source.indexOf('乙'), page.tableLines.single { it.label == "乙" }.firstOffset)
+            }
+        }
+    }
+
+    @Test
+    fun 表格和弹性格内右对齐图文的左右外边距不重复也不遗漏() {
+        val image = "<img src='cover.png' style='width:20px;margin:0 5px'/>"
+        val css = ".row{display:flex;width:200px}table{width:200px;border-spacing:0}" +
+            ".item{width:160px;text-align:right}"
+        for (html in listOf(
+            "<div class='row'><span class='item'>甲$image${image}乙</span></div>",
+            "<table><tr><td class='item'>甲$image${image}乙</td></tr></table>",
+        )) {
+            val page = render(html, css).single()
+            val (a, b) = page.images.map { it.contentRect }
+            val line = page.tableLines.single()
+            val end = line.textLayout.getBoundingBox(3).translate(line.layoutOrigin)
+            assertEquals(10f, b.left - a.right, .5f)
+            assertEquals(5f, end.left - b.right, .5f)
+            assertEquals(20f, a.width, .01f)
+        }
+    }
+
+    @Test
+    fun 横向拉伸和纵向分配后按剩余内容高换算百分比图片() {
+        for ((axis, rule) in listOf("row" to "margin:10px 0", "column" to "flex:1;min-height:0")) {
+            val css = ".row{display:flex;flex-direction:$axis;height:80px}.head{height:20px;flex:none}" +
+                ".item{$rule;padding:5px;background:red}img{width:30px;height:calc(50% - 2px)}"
+            val html = "<div class='row'><span class='head'>甲</span>" +
+                "<span class='item'>乙<img src='cover.png'/></span></div>"
+            val page = render(html, css).single()
+            assertEquals(60f, page.backgrounds.single().rect.height, .01f, axis)
+            assertEquals(23f, page.images.single().contentRect.height, .01f, axis)
+        }
+    }
+
+    @Test
+    fun 纵向卡片分到剩余高度后重新计算嵌套弹性子项() {
+        val css = ".row{display:flex;flex-direction:column;height:80px}.head{height:20px;flex:none}" +
+            ".item{display:flex;flex:1;min-height:0;padding:5px}.item b{height:50%;background:red}"
+        val html = "<div class='row'><span class='head'>甲</span><div class='item'><b>乙</b></div></div>"
+        val page = render(html, css).single()
+        assertEquals("甲乙", page.sourceText)
+        val child = page.backgrounds.single().rect
+        assertEquals(25f, child.top, .01f)
+        assertEquals(25f, child.height, .01f)
     }
 
     @Test
