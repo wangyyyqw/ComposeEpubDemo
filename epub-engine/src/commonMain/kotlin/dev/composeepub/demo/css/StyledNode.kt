@@ -194,6 +194,8 @@ data class CssStyle(
     /** 仅本地 CSS 指定的方向。HTML dir 提示仍参与正式排版的 direction 计算。 */
     internal val declaredDirection: CssDirection? = null,
 ) {
+    /** 行内弹性容器对外作为原子盒，内部保留弹性对齐。 */
+    internal val isInlineFlex get() = display == CssDisplay.InlineBlock && textLayoutDisplay == CssDisplay.Flex
     /** 只有启用阅读预设的元素才会记录覆盖前的结构分类。 */
     internal val usesReaderStyle get() = authoredProseStructured != null
     val borderRadiusClip: CssClipPath? get() = backgroundPosition.area.borderRadiusClip

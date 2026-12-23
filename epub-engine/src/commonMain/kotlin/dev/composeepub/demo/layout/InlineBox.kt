@@ -1,6 +1,11 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssAlignItems
+import dev.composeepub.demo.css.CssDirection
+import dev.composeepub.demo.css.CssFlexDirection
+import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
@@ -121,8 +126,36 @@ internal inline fun StyledElement.measureTextInlineBox(
     val declared = style.resolveBoxHeight(containing.width, natural, containing.height)
     val height = if (declared < natural && style.canGrowForReaderText && paragraph.hasTextContent()) natural else declared
     val last = lines.lastOrNull()?.box
-    val baseline = top + natural - (last?.height ?: 0f) + (last?.ascent ?: 0f)
+    val shift = if (style.isInlineFlex) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
+    val baseline = top + shift.y + natural - (last?.height ?: 0f) + (last?.ascent ?: 0f)
     return empty.copy(width = width + left + right, height = height + top + bottom,
-        content = InlineBoxContent(paragraph, lines, left, top, baseline,
+        content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, baseline,
             Rect(left, top, left + width, top + height).takeIf { natural > height }, grewForReader = height > declared))
+}
+
+/** 单个匿名项只分配剩余空间，行内文字本身仍沿用原来的基线与来源。 */
+private fun CssStyle.flexTextOffset(width: Float, height: Float, lines: List<MeasuredLine>, natural: Float): Offset {
+    val main = when (justifyContent) {
+        CssJustifyContent.Center, CssJustifyContent.SpaceAround, CssJustifyContent.SpaceEvenly -> .5f
+        CssJustifyContent.FlexEnd -> 1f
+        else -> 0f
+    }
+    val cross = when (alignItems) {
+        CssAlignItems.Center -> .5f
+        CssAlignItems.FlexEnd -> 1f
+        else -> 0f
+    }
+    val (horizontal, vertical) = when (flexDirection) {
+        CssFlexDirection.Row -> main to cross
+        CssFlexDirection.RowReverse -> 1f - main to cross
+        CssFlexDirection.Column -> cross to main
+        CssFlexDirection.ColumnReverse -> cross to 1f - main
+    }
+    val left = lines.minOfOrNull { it.line.rect.left } ?: 0f
+    val right = lines.maxOfOrNull { it.line.rect.right } ?: 0f
+    val x = if (direction == CssDirection.Rtl) 1f - horizontal else horizontal
+    val column = flexDirection == CssFlexDirection.Column || flexDirection == CssFlexDirection.ColumnReverse
+    val dx = if (column && alignItems == CssAlignItems.Stretch) 0f
+        else (width - (right - left)).coerceAtLeast(0f) * x - left
+    return Offset(dx, (height - natural).coerceAtLeast(0f) * vertical)
 }

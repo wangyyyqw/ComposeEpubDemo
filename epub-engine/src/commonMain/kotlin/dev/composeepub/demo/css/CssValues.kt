@@ -1191,14 +1191,17 @@ private fun romanCounterText(value: Int): String {
     }
 }
 
-internal fun cssDisplay(value: String): CssDisplay? = when (value.cssWords().joinToString(" ")) {
+internal object CssInlineFlex
+
+internal fun cssDisplay(value: String): Any? = when (value.cssWords().joinToString(" ")) {
     "inline", "inline flow" -> CssDisplay.Inline
     "block", "block flow", "flow-root", "block flow-root" -> CssDisplay.Block
     "none" -> CssDisplay.None
     "inline-block", "inline flow-root" -> CssDisplay.InlineBlock
     "list-item", "block list-item", "list-item block" -> CssDisplay.ListItem
     "table", "block table", "inline-table" -> CssDisplay.Table
-    "flex", "block flex", "inline-flex", "inline flex" -> CssDisplay.Flex
+    "flex", "block flex" -> CssDisplay.Flex
+    "inline-flex", "inline flex" -> CssInlineFlex
     "table-row-group" -> CssDisplay.TableRowGroup
     "table-header-group" -> CssDisplay.TableHeaderGroup
     "table-footer-group" -> CssDisplay.TableFooterGroup

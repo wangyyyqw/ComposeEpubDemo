@@ -291,7 +291,8 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
-        val display = computed(Display, inherited.display, CssDisplay.Inline)
+        val inlineFlex = cascade.winner(Display)?.value === CssInlineFlex
+        val display = if (inlineFlex) CssDisplay.InlineBlock else computed(Display, inherited.display, CssDisplay.Inline)
         val backgroundColor = backgroundColor(color)
         val background = computeBackground(color, backgroundColor, display)
         val clipped = background.clipsGlyphs
@@ -393,7 +394,7 @@ internal class CssStyleComputer(
             },
             hasLocalDeclarations = cascade.hasLocalDeclarations(),
             hasExplicitFontSize = cascade.hasExplicitAuthorWinner(FontSize, hasParent),
-            textLayoutDisplay = when (val display = computed(Display, inherited.textLayoutDisplay, CssDisplay.Block)) {
+            textLayoutDisplay = if (inlineFlex) CssDisplay.Flex else when (val display = computed(Display, inherited.textLayoutDisplay, CssDisplay.Block)) {
                 CssDisplay.TableCaption -> CssDisplay.Block
                 CssDisplay.TableRowGroup, CssDisplay.TableHeaderGroup, CssDisplay.TableFooterGroup -> CssDisplay.Table
                 else -> display

@@ -269,6 +269,52 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 单文字弹性标签在正文与表格中保持同行和居中() {
+        for (display in listOf("inline-flex", "inline flex")) {
+            val css = "display:$display;justify-content:center;align-items:center;width:64px;height:50px"
+            val body = "前<span style='$css'>字</span>后"
+            for (html in listOf("<p>$body</p>", "<table><tr><td>$body</td></tr></table>")) {
+                render(html) { chapter, pages, source, _ ->
+                    val page = pages.single()
+                    val host = (page.lines + page.tableLines).single { it.textLayout.layoutInput.text.text == "前\uFFFC后" }
+                    val rect = page.inlineBoxes.single().rect
+                    val text = page.tableLines.single { it.textLayout.layoutInput.text.text == "字" }
+                    assertEquals(64f, rect.width, .01f)
+                    assertEquals(50f, rect.height, .01f)
+                    assertEquals(rect.center.x, text.rect.center.x, 1f)
+                    assertEquals(rect.center.y, text.rect.center.y, 1f)
+                    assertTrue(rect.top >= host.rect.top - 1f && rect.bottom <= host.rect.bottom + 1f)
+                    assertEquals("前字后", page.sourceText)
+                    assertLeafHits(chapter, pages, source)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 多项弹性容器保留子项间距与原文顺序() {
+        val children = "<b style='width:40px'>甲</b><b style='width:40px'>乙</b>"
+        render("<div style='display:inline-flex;gap:8px'>$children</div>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals("甲乙", page.sourceText)
+            val (first, second) = page.tableLines
+            assertEquals(49f, second.rect.left - first.rect.left, .01f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 简单弹性标签使用自然宽度且定高不足时跟随阅读行高() {
+        render("<p>前<span style='display:inline-flex;height:8px'>甲乙</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val box = page.inlineBoxes.single().rect
+            assertTrue(box.width in 34f..38f && box.height > 20f, "$box")
+            assertEquals("前\uFFFC后", page.lines.single().textLayout.layoutInput.text.text)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 定高文字标签增高超过一页后正文可以跨页() {
         val text = "甲乙丙丁戊己庚辛壬癸".repeat(5)
         render("<p>前<span class='atom' style='height:12px;width:40px'>$text</span>后</p>", width = 112, height = 80) {

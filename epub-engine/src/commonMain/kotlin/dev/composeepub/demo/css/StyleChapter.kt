@@ -463,7 +463,8 @@ private class ChapterStyler(
             cascade.add(declarations, CssOrigin.Inline)
         }
         checkCancellation()
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation).compute(hasParent = path.isNotEmpty())
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
+            .compute(hasParent = path.isNotEmpty()).resolveInlineFlex(context.element, matched)
         checkCancellation()
         val line = when {
             matched[null] != null && computed.style.display != CssDisplay.Inline ->
@@ -480,6 +481,17 @@ private class ChapterStyler(
             readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = matched[null] ?: cascade
         }
         return styled to matched
+    }
+
+    // 单个匿名文字项可参与行内排版。多项和带伪元素的容器仍由完整弹性布局分配宽度和间距。
+    private fun ComputedCss.resolveInlineFlex(
+        element: EpubElement, rules: Map<StyledElementSource?, CssCascade>,
+    ): ComputedCss {
+        if (!style.isInlineFlex) return this
+        if (style.writingMode == CssWritingMode.HorizontalTb && style.position == CssPosition.Static &&
+            style.float == CssFloat.None && element.children.singleOrNull() is EpubText &&
+            StyledElementSource.Before !in rules && StyledElementSource.After !in rules) return this
+        return copy(style = style.copy(display = CssDisplay.Flex))
     }
 
     private fun rememberReaderInput(
