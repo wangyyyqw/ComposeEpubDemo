@@ -295,14 +295,18 @@ private fun expandPlainDeclaration(
         var direction: CssFlexDirection? = null
         var wrap: CssFlexWrap? = null
         for (word in words) {
-            cssFlexDirection(word)?.let { if (direction != null) return emptyList(); direction = it }
-            cssFlexWrap(word)?.let { if (wrap != null) return emptyList(); wrap = it }
+            val axis = cssFlexDirection(word)
+            val wrapping = cssFlexWrap(word)
+            when {
+                axis != null && direction == null -> direction = axis
+                wrapping != null && wrap == null -> wrap = wrapping
+                else -> return emptyList()
+            }
         }
-        if (direction == null && wrap == null) return emptyList()
-        return buildList {
-            direction?.let { add(CssDeclaration(FlexDirection, it, important)) }
-            wrap?.let { add(CssDeclaration(FlexWrap, it, important)) }
-        }
+        return listOf(
+            CssDeclaration(FlexDirection, direction ?: CssFlexDirection.Row, important),
+            CssDeclaration(FlexWrap, wrap ?: CssFlexWrap.NoWrap, important),
+        )
     }
     if (name == "gap") {
         if (keyword != null) return listOf(RowGap, ColumnGap).map { CssDeclaration(it, keyword, important) }
@@ -441,11 +445,12 @@ private fun parseLonghand(
     FlexWrap -> cssFlexWrap(lower)
     JustifyContent -> cssJustifyContent(lower)
     AlignItems -> cssAlignItems(lower)
+    AlignSelf -> if (lower == "auto") CssKeyword.Auto else cssAlignItems(lower)
     AlignContent -> cssAlignContent(lower)
     FlexGrow, FlexShrink -> cssFlexFactor(lower)
     FlexBasis -> cssFlexBasis(lower)
     RowGap -> parseSpacing(lower)
-    ColumnGap -> cssColumnGap(lower)
+    ColumnGap -> parseBoxLength(property, lower)?.takeUnless { it is CssMeasure && it.unit == CssUnit.Percent }
     ColumnCount -> cssColumnCount(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     ColumnWidth -> cssColumnWidth(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     BoxShadow -> cssBoxShadow(lower)

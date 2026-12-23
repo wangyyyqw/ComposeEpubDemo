@@ -52,6 +52,17 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun 弹性列间距长属性与简写等比例缩放且继承不重复缩放() {
+        val source = chapter("""
+            div { gap:0 8px } span { column-gap:8px } b { column-gap:inherit }
+        """, node("div", node("span", node("b", EpubText("栏")))))
+        val row = styleChapter(source, CssReaderStyle(fontSize = 24f)).element(0).element(0)
+        assertEquals(12f, row.style.columnGap)
+        assertEquals(12f, row.element(0).style.columnGap)
+        assertEquals(12f, row.element(0).element(0).style.columnGap)
+    }
+
+    @Test
     fun 固定间距和混合表达式随阅读字号缩放且继承只算一次() {
         val source = chapter("""
             body { --size: 14px; font-size:var(--size); line-height:20px; letter-spacing:2px; word-spacing:4px }

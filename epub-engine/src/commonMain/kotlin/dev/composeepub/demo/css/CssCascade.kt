@@ -412,11 +412,11 @@ internal class CssStyleComputer(
             float = computed(FloatFlow, CssFloat.None, CssFloat.None),
             clear = computed(Clear, CssClear.None, CssClear.None),
             position = computed(Position, inherited.position, CssPosition.Static),
-            flexDirection = computed(FlexDirection, CssFlexDirection.Row, CssFlexDirection.Row),
-            flexWrap = computed(FlexWrap, CssFlexWrap.NoWrap, CssFlexWrap.NoWrap),
-            justifyContent = computed(JustifyContent, CssJustifyContent.FlexStart, CssJustifyContent.FlexStart),
-            alignItems = computed(AlignItems, CssAlignItems.Stretch, CssAlignItems.Stretch),
-            alignContent = computed(AlignContent, CssAlignContent.Stretch, CssAlignContent.Stretch),
+            flexDirection = computed(FlexDirection, inherited.flexDirection, CssFlexDirection.Row),
+            flexWrap = computed(FlexWrap, inherited.flexWrap, CssFlexWrap.NoWrap),
+            justifyContent = computed(JustifyContent, inherited.justifyContent, CssJustifyContent.FlexStart),
+            alignItems = computed(AlignItems, inherited.alignItems, CssAlignItems.Stretch),
+            alignContent = computed(AlignContent, inherited.alignContent, CssAlignContent.Stretch),
             flexGrow = (computed(FlexGrow, inherited.flexGrow, 0f) as? Number)?.toFloat() ?: 0f,
             flexShrink = (computed(FlexShrink, inherited.flexShrink, 1f) as? Number)?.toFloat() ?: 1f,
             flexBasis = flexBasis(),
@@ -537,12 +537,11 @@ internal class CssStyleComputer(
         return measure.length(fontSize, rootFont).resolveOrNull(percentBase) ?: parentValue
     }
 
+    /** `column-gap: normal` 与显式长度在 flex 中共用数值，但多栏需要区分 1em 默认值。 */
     private fun columnGap(): Pair<Float, Boolean> {
         val declaration = cascade.winner(ColumnGap)
-        val spec = declaration?.value as? CssColumnGap
         val measure = declaration?.value as? CssMeasure
         return when {
-            spec != null -> (spec.measure?.length(fontSize, rootFont)?.resolveOrNull(0f) ?: 0f) to spec.normal
             measure != null -> (measure.length(fontSize, rootFont).resolveOrNull(0f) ?: 0f) to false
             declaration.inherits(ColumnGap) -> inherited.columnGap to inherited.columnGapNormal
             else -> 0f to true
@@ -767,17 +766,18 @@ internal class CssStyleComputer(
         val underlineOffset = length(TextUnderlineOffset) { inherited.backgroundPosition.area.underlineOffset }
         val offsets = positionOffsets()
         // 自动单图需要区分作者显式要求拉伸、居中和未声明图片布局。
+        val alignSelf = computed(AlignSelf, inherited.alignSelf, null)
         val fit = computed(ObjectFit, inherited.objectFit, null)
         val objectPosition = computed(ObjectPosition, inherited.objectPosition, null)
         val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
         if (fill == null && aspect?.preferIntrinsic != true && thickness == null && underlineOffset == null &&
             shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
-            first.clip == defaultBackgroundArea.clip && fit == null && objectPosition == null) return first
+            first.clip == defaultBackgroundArea.clip && fit == null && objectPosition == null && alignSelf == null) return first
         val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1, color) }, radius, zIndex, clipOverflow, offsets,
             hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
             underlineOffset = underlineOffset, textFill = fill, preferIntrinsicRatio = aspect?.preferIntrinsic == true,
-            objectFit = fit, objectPosition = objectPosition)
+            objectFit = fit, objectPosition = objectPosition, alignSelf = alignSelf)
         return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
     }
 
@@ -898,7 +898,7 @@ internal class CssStyleComputer(
         val declaration = cascade.winner(property, logical)
         if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
         if (declaration?.value === fitContentWidth) return fitContentWidth
-        if (declaration?.value == CssKeyword.Auto && (property == MarginLeft || property == MarginRight)) {
+        if (declaration?.value == CssKeyword.Auto && property in MARGINS.physical) {
             return autoMargin
         }
         return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)

@@ -16,7 +16,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd, ZIndex, OverflowX, OverflowY, InitialLetter,
     ObjectFit, ObjectPosition,
     BoxShadow, TextShadow(true), OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
-    FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,
+    FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor, TextDecorationThickness,
@@ -842,16 +842,6 @@ internal fun cssColumnCount(value: String): Int? = value.trim().toIntOrNull()?.t
 internal fun cssColumnWidth(value: String): CssMeasure? =
     cssMeasure(value)?.takeIf { it.value > 0f && it.unit != CssUnit.Percent }
 
-/** `column-gap: normal` 与显式长度在 flex 中共用数值，但多栏需要区分 1em 默认值。 */
-internal data class CssColumnGap(val measure: CssMeasure?, val normal: Boolean)
-
-internal fun cssColumnGap(value: String): CssColumnGap? {
-    val token = value.trim().lowercase()
-    if (token == "normal") return CssColumnGap(null, true)
-    return cssMeasure(token)?.takeIf { it.unit != CssUnit.Percent && it.value >= 0f }
-        ?.let { CssColumnGap(it, false) }
-}
-
 /** `columns: <count> || <width>`；两值可互换，省略项回到 auto。 */
 internal fun cssColumnsShorthand(value: String): Pair<Int?, CssMeasure?>? {
     val words = value.cssWords()
@@ -1621,6 +1611,7 @@ internal data class CssBackgroundArea(
     val decorationThickness: Float? = null,
     val underlineOffset: CssLength? = null,
     val textFill: CssTextFill? = null,
+    val alignSelf: CssAlignItems? = null,
 )
 
 internal fun CssGradient.withStops(stops: List<CssGradientStop>): CssGradient = when (this) {
@@ -1686,6 +1677,7 @@ internal val CssStyle.textShadows get() = backgroundPosition.area.textShadows
 
 internal val CssStyle.preferIntrinsicRatio get() = backgroundPosition.area.preferIntrinsicRatio
 
+internal val CssStyle.alignSelf get() = backgroundPosition.area.alignSelf
 internal val CssStyle.objectFit get() = backgroundPosition.area.objectFit ?: CssObjectFit.Fill
 
 internal val CssStyle.objectPosition get() = backgroundPosition.area.objectPosition ?: defaultObjectPosition

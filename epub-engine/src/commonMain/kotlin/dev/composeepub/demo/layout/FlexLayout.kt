@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxAxis
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssFlexWrap
@@ -20,6 +21,7 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.alignSelf
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.zIndex
@@ -231,20 +233,33 @@ internal class FlexLayout(
             checkCancellation()
             val item = size.item
             val width = size.target
-            val outer = measureOuterHeight(item, width)
-            val free = (band.height - outer).coerceAtLeast(0f)
-            val align = when (band.style.alignItems) {
-                CssAlignItems.FlexEnd -> free
-                CssAlignItems.Center -> free / 2f
-                else -> 0f
-            }
-            val stretch = if (band.style.alignItems == CssAlignItems.Stretch) free else 0f
-            val height = outer - item.marginTop - item.marginBottom + stretch
-            val top = band.top + item.marginTop + align
-            val left = positions[column]
-            val rect = Rect(left, top, left + width + item.inset.left + item.inset.right, top + height)
+            val rect = rowRect(item, band, positions[column], width)
             measuredCell(item, rect, index, column, width)
         }
+    }
+
+    private fun rowRect(item: FlexItem, band: MeasuredTableRow, left: Float, width: Float): Rect {
+        val css = item.element.style
+        val align = item.alignment(band.style)
+        val outer = measureOuterHeight(item, width)
+        val free = (band.height - outer).coerceAtLeast(0f)
+        val autoTop = css.margin.top == autoMargin
+        val autoBottom = css.margin.bottom == autoMargin
+        val offset = when {
+            autoTop -> if (autoBottom) free / 2f else free
+            autoBottom -> 0f
+            align == CssAlignItems.FlexEnd -> free
+            align == CssAlignItems.Center -> free / 2f
+            else -> 0f
+        }
+        var height = outer - item.marginTop - item.marginBottom
+        if (align == CssAlignItems.Stretch && css.height == null && !autoTop && !autoBottom) {
+            val inset = item.inset.top + item.inset.bottom
+            val stretched = css.resolveBoxHeight(item.containerWidth, height + free - inset, item.containerHeight)
+            height = maxOf(height, stretched + inset)
+        }
+        val top = band.top + item.marginTop + offset
+        return Rect(left, top, left + width + item.inset.left + item.inset.right, top + height)
     }
 
     private inline fun measureColumn(
@@ -299,11 +314,13 @@ internal class FlexLayout(
 
     private fun columnRect(item: FlexItem, width: Float, row: MeasuredTableRow, container: Float): Rect {
         val free = (container - width - item.horizontalExtras).coerceAtLeast(0f)
+        val align = item.alignment(row.style)
+        val rtl = row.style.direction == CssDirection.Rtl
         val left = when {
             item.autoLeft -> free / item.autoSides
             item.autoSides > 0 -> item.marginLeft
-            row.style.alignItems == CssAlignItems.FlexEnd -> free + item.marginLeft
-            row.style.alignItems == CssAlignItems.Center -> free / 2f + item.marginLeft
+            align == CssAlignItems.Center -> free / 2f + item.marginLeft
+            (align == CssAlignItems.FlexEnd) != rtl -> free + item.marginLeft
             else -> item.marginLeft
         }.coerceAtLeast(0f)
         return Rect(left, row.top + item.marginTop, left + width + item.inset.left + item.inset.right,
@@ -320,12 +337,14 @@ internal class FlexLayout(
         val (start, extraGap) = mainDistribution(style.justifyContent, if (sides == 0) free else 0f, row.size)
         var cursor = start
         val positions = FloatArray(row.size)
-        val indices = if (style.flexDirection == CssFlexDirection.RowReverse) row.indices.reversed() else row.indices
-        for (index in indices) {
+        val reversed = (style.flexDirection == CssFlexDirection.RowReverse) != (style.direction == CssDirection.Rtl)
+        for (index in row.indices) {
             checkCancellation()
             val item = row[index].item
-            positions[index] = cursor + if (item.autoLeft) share else item.marginLeft
-            cursor += outer[index] + share * item.autoSides + gap + extraGap
+            val extent = outer[index] + share * item.autoSides
+            val left = if (reversed) container - cursor - extent else cursor
+            positions[index] = left + if (item.autoLeft) share else item.marginLeft
+            cursor += extent + gap + extraGap
         }
         return positions
     }
@@ -333,7 +352,7 @@ internal class FlexLayout(
     private fun columnItemWidth(item: FlexItem, style: CssStyle, container: Float): Float {
         val css = item.element.style
         val available = (container - item.horizontalExtras).coerceAtLeast(0f)
-        val auto = if (style.alignItems == CssAlignItems.Stretch && item.autoSides == 0) available
+        val auto = if (item.alignment(style) == CssAlignItems.Stretch && item.autoSides == 0) available
             else minOf(item.maxWidth, available)
         return css.resolveContentWidth(container, item.inset.left + item.inset.right, auto)
     }
@@ -545,6 +564,7 @@ private data class FlexItem(
     var measured: TableCellContentLayout? = null
     var page: ReaderPage? = null
     var nestedUnsupported = false
+    fun alignment(parent: CssStyle) = element.style.alignSelf ?: parent.alignItems
     val horizontalExtras get() = inset.left + inset.right + marginLeft + marginRight
     val autoLeft = element.style.margin.left == autoMargin
     val autoSides = (if (autoLeft) 1 else 0) + (if (element.style.margin.right == autoMargin) 1 else 0)

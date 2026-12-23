@@ -30,6 +30,34 @@ class FlexCssTest {
     }
 
     @Test
+    fun 弹性流简写重置省略项并整条忽略无效声明() {
+        val base = ".row { flex-flow: column wrap; "
+        val reset = styled(base + "flex-flow:row-reverse }").find("div").style
+        assertEquals(CssFlexWrap.NoWrap, reset.flexWrap)
+        val variable = styled(base + "--flow:wrap-reverse;flex-flow:var(--flow) }").find("div").style
+        assertEquals(CssFlexDirection.Row, variable.flexDirection)
+        assertEquals(CssFlexWrap.WrapReverse, variable.flexWrap)
+        for (invalid in listOf("row invalid", "invalid nowrap", "row column", "nowrap wrap")) {
+            val style = styled(base + "flex-flow:$invalid }").find("div").style
+            assertEquals(CssFlexDirection.Column, style.flexDirection)
+            assertEquals(CssFlexWrap.Wrap, style.flexWrap)
+        }
+    }
+
+    @Test
+    fun 嵌套弹性容器可以显式继承方向换行与对齐方式() {
+        val root = styled(".row{display:flex;flex-flow:wrap column;align-items:center;align-content:space-around;" +
+            "justify-content:flex-end}.item{display:flex;flex-flow:inherit;align-items:inherit;" +
+            "align-content:inherit;justify-content:inherit}")
+        val item = root.find("span").style
+        assertEquals(CssFlexDirection.Column, item.flexDirection)
+        assertEquals(CssFlexWrap.Wrap, item.flexWrap)
+        assertEquals(CssAlignItems.Center, item.alignItems)
+        assertEquals(CssAlignContent.SpaceAround, item.alignContent)
+        assertEquals(CssJustifyContent.FlexEnd, item.justifyContent)
+    }
+
+    @Test
     fun `flex 简写展开因子和 basis`() {
         val root = styled(".item { flex: 1 2 30px }")
         val style = root.find("span").style

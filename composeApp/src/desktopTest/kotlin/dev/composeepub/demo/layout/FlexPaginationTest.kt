@@ -20,6 +20,39 @@ class FlexPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 横排子项单独对齐且拉伸尊重定高上限和自动边距() {
+        val css = ".row{display:flex;height:100px}.item{width:40px;background:red}" +
+            ".item:first-child{height:30px}.item:nth-child(2){align-self:center}" +
+            ".item:nth-child(3){max-height:45px}.item:last-child{margin-top:auto;align-self:flex-start}"
+        val boxes = pages(chapter(css, "A", "B", "C", "D")).single().backgrounds.sortedBy { it.rect.left }
+        assertEquals(listOf(30f, 20f, 45f, 20f), boxes.map { it.rect.height })
+        assertEquals(listOf(0f, 40f, 0f, 80f), boxes.map { it.rect.top })
+    }
+
+    @Test
+    fun 纵排子项按自身对齐且自动值跟随父容器() {
+        val css = ".row{display:flex;flex-direction:column;align-items:center}.item{width:40px;background:red}" +
+            ".item:first-child{align-self:flex-end}.item:last-child{align-self:stretch;align-self:auto}"
+        val boxes = pages(chapter(css, "A", "B")).single().backgrounds.sortedBy { it.rect.top }
+        assertEquals(listOf(280f, 140f), boxes.map { it.rect.left })
+    }
+
+    @Test
+    fun 反向行从主轴起点排放且不反转原文() {
+        for ((mode, lefts) in listOf(
+            "flex-direction:row-reverse" to listOf(280f, 230f),
+            "direction:rtl" to listOf(280f, 230f),
+            "direction:rtl;flex-direction:row-reverse" to listOf(0f, 50f),
+            "flex-direction:row-reverse;justify-content:flex-end" to listOf(50f, 0f),
+        )) {
+            val css = ".row{display:flex;gap:10px;$mode}.item{width:40px;background:red}"
+            val page = pages(chapter(css, "A", "B")).single()
+            assertEquals("AB", page.sourceText)
+            assertEquals(lefts, page.backgrounds.map { it.rect.left }, mode)
+        }
+    }
+
+    @Test
     fun 窄屏下弹性项的最小宽度优先于百分比上限() {
         for (direction in listOf("row", "column")) {
             val css = ".row{display:flex;flex-direction:$direction}" +
