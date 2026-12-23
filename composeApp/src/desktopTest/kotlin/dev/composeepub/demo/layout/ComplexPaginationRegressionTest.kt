@@ -8,6 +8,7 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,7 +43,7 @@ class ComplexPaginationRegressionTest {
     }
 
     @Test
-    fun 嵌套表格降级排版在三种高度下保持原文来源与命中() {
+    fun 嵌套表格在三种高度下保持列位原文来源与命中() {
         val rows = (0..8).joinToString("") { "<tr><td>N$it</td><td>右边$it</td></tr>" }
         val body = "<table class='outer'><tr><td>前缀<table class='inner'>$rows</table>后缀</td>" +
             "<td>旁列</td></tr></table><p>END</p>"
@@ -52,8 +53,47 @@ class ComplexPaginationRegressionTest {
         for (height in listOf(160, 140, 80)) {
             render(body, css, height) { chapter, pages ->
                 assertEquals(expected, pages.joinToString("") { it.sourceText }.replace("\n", ""))
+                val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+                assertEquals(coordinates.text, pages.joinToString("") { it.sourceText })
                 assertOffsetsAndCfis(chapter, pages)
                 assertTextHits(chapter, pages, expected)
+                val lines = pages.flatMap { it.tableLines }
+                assertTrue(pages.first().tableLines.any { it.label == "N0" })
+                for (i in 0..8) {
+                    val left = lines.single { it.label == "N$i" }
+                    val right = lines.single { it.label == "右边$i" }
+                    assertEquals(left.rect.top, right.rect.top, .01f)
+                    assertTrue(right.rect.left > left.rect.left && right.rect.right <= 120f)
+                    assertTrue(pages.any { left in it.tableLines && right in it.tableLines })
+                }
+                assertTrue(lines.all { it.rect.bottom <= height + .01f })
+                assertEquals(1, lines.count { it.label == "旁列" })
+            }
+        }
+    }
+
+    @Test
+    fun 内表按外格净宽分页且重复表头不重复原文() {
+        val rows = (1..14).joinToString("") { "<tr><td>L$it</td><td>R$it</td></tr>" }
+        val body = "<p>前</p><table><tr><td><table class='inner'><thead><tr><th>甲</th><th>乙</th></tr></thead>" +
+            "<tbody>$rows</tbody></table></td><td>侧</td></tr></table><p>尾</p>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:12px}table{width:100%;table-layout:fixed;" +
+            "border-collapse:collapse}td,th{padding:2px;border:1px solid red}.inner{width:80%}"
+        render(body, css, 94) { chapter, pages ->
+            assertEquals("前甲乙" + (1..14).joinToString("") { "L$it" + "R$it" } + "侧尾",
+                pages.joinToString("") { it.sourceText })
+            assertOffsetsAndCfis(chapter, pages)
+            val parts = pages.filter { page -> page.tableLines.any { it.label.startsWith("L") } }
+            assertTrue(parts.size >= 3)
+            assertTrue(parts.first().tableLines.any { it.label == "侧" })
+            assertTrue(pages.first() === parts.first())
+            for (page in parts) {
+                val left = page.tableLines.first { it.label.startsWith("L") }
+                val right = page.tableLines.first { it.label.startsWith("R") }
+                assertEquals(left.rect.top, right.rect.top, .01f)
+                assertEquals(46f, right.rect.left - left.rect.left, 1f)
+                assertTrue(page.textSlices.any { it.layout.layoutInput.text.text == "甲" })
+                assertTrue(page.tableLines.all { it.rect.bottom <= 94f })
             }
         }
     }

@@ -32,9 +32,10 @@ internal class TablePageFlow(
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
     private val split = table.cells.none { it.nestedFlex != null } && table.cells.any {
-        it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
+        it.nested.isNotEmpty() || it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
             it.lines.size > 1 && it.rect.height >= minOf(height, table.width) / 2
     }
+    private val nested = mutableMapOf<Int, MeasuredTableCell>()
     private val nextLine = IntArray(if (split) table.cells.size else 0)
     private var sourceCell = 0
     private var sourceLine = 0
@@ -124,7 +125,14 @@ internal class TablePageFlow(
                 checkCancellation()
                 if (cell.row >= end) break
                 if (cell.row < headers && row >= headers) add(cell)
-                else if (cell.row + cell.rowspan > row) add(takeCell(index, cell, bottom, extra))
+                else if (cell.row + cell.rowspan > row) {
+                    val fitted = if (cell.nested.isEmpty()) cell else nested.getOrPut(index) {
+                        val room = bottom - maxOf(top, rect(cell).top) - cell.verticalInset
+                        val inset = cell.verticalInset + headerOffset + (cell.rect.top - table.rowYs[cell.row])
+                        cell.paginateNested(room, (height - inset).coerceAtLeast(1f), checkCancellation)
+                    }
+                    add(takeCell(index, fitted, bottom, extra))
+                }
             }
         }
         val boundaries = rows.toMutableList().also { it[row] = top; it[end] = bottom }
@@ -143,24 +151,30 @@ internal class TablePageFlow(
         return table.copy(cells = cells, rowYs = boundaries, rows = measured)
     }
 
+    private fun MeasuredTableCell.isSinglePicture() = nested.isEmpty() && lines.singleOrNull()?.let {
+        it.images.isNotEmpty() && it.line.sourceRuns.isEmpty()
+    } == true
+
     private fun takeCell(index: Int, cell: MeasuredTableCell, bottom: Float, extra: MutableMap<Int, Float>): MeasuredTableCell {
         val rect = rect(cell)
-        val lines = cell.lines
+        val lines = cell.parts
         val start = nextLine[index]
         // 独立图片保留原始坐标，由各片裁剪；文字必须整行迁移，单行跨行格也不例外。
-        val picture = lines.singleOrNull()?.let { it.images.isNotEmpty() && it.line.sourceRuns.isEmpty() } == true
-        if (picture || rect.top >= top && rect.bottom <= bottom && start == 0) {
+        if (cell.isSinglePicture() || start == 0 && rect.top >= top && rect.bottom <= bottom &&
+            (cell.nested.isEmpty() || lines.last().rect.bottom <= cell.rect.bottom + .01f)
+        ) {
             nextLine[index] = lines.size
             val shift = Offset(0f, rect.top - cell.rect.top)
-            return if (shift.y == 0f) cell else cell.copy(rect = rect, lines = lines.map { it.translated(shift) })
+            return if (shift.y == 0f) cell else cell.copy(rect = rect, lines = cell.lines.map { it.translated(shift) },
+                nested = cell.nested.map { it.translated(shift) })
         }
-        if (start == lines.size) return cell.copy(rect = rect, lines = emptyList())
+        if (start == lines.size) return cell.copy(rect = rect, lines = emptyList(), nested = emptyList())
         val from = maxOf(top, rect.top)
         val until = minOf(bottom, rect.bottom)
-        val firstY = lines[start].line.rect.top
+        val firstY = lines[start].rect.top
         val room = until - from - cell.verticalInset
         var end = start
-        while (end < lines.size && lines[end].line.rect.bottom - firstY <= room + .01f) {
+        while (end < lines.size && lines[end].rect.bottom - firstY <= room + .01f) {
             checkCancellation()
             end++
         }
@@ -168,13 +182,18 @@ internal class TablePageFlow(
         if (end == start && atPageStart && from == top) end++
         nextLine[index] = end
         if (end < lines.size) {
-            val remaining = lines.last().line.rect.bottom - lines[end].line.rect.top + cell.verticalInset
+            val remaining = lines.last().rect.bottom - lines[end].rect.top + cell.verticalInset
             val deficit = remaining - (rect.bottom - until)
             val boundary = cell.row + cell.rowspan
             if (deficit > .01f) extra[boundary] = maxOf(extra[boundary] ?: 0f, deficit)
         }
         val shift = Offset(0f, from + cell.contentTop - firstY)
-        return cell.copy(rect = rect, lines = lines.subList(start, end).map { it.translated(shift) })
+        if (cell.nested.isEmpty()) {
+            return cell.copy(rect = rect, lines = cell.lines.subList(start, end).map { it.translated(shift) })
+        }
+        val visible = lines.subList(start, end)
+        return cell.copy(rect = rect, lines = visible.filterIsInstance<TableCellLine>().map { it.translated(shift) },
+            nested = visible.filterIsInstance<NestedTablePart>().map { it.translated(shift) })
     }
 
     /** 并排长格的绘制次序并非 DOM 次序。只交付原文中已连续覆盖的前缀，行级 CFI 独立保留。 */
@@ -182,7 +201,7 @@ internal class TablePageFlow(
         if (top == 0f) table.caption?.lines?.forEach { append(it.sourceText) }
         while (sourceCell < table.cells.size) {
             checkCancellation()
-            val lines = table.cells[sourceCell].lines
+            val lines = (nested[sourceCell] ?: table.cells[sourceCell]).parts
             while (sourceLine < nextLine[sourceCell]) append(lines[sourceLine++].sourceText)
             if (sourceLine < lines.size) break
             sourceCell++

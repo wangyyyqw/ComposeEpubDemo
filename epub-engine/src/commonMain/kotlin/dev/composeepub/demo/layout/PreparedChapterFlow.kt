@@ -702,6 +702,7 @@ private class PreparedReferenceMeter {
     private fun resources(table: MeasuredTable, delta: Int) {
         for (cell in table.cells) {
             cell.nestedFlex?.page?.resources(delta, ::layout, ::bitmap)
+            cell.nested.forEach { resources(it.piece.table, delta) }
             for (tableLine in cell.lines) {
                 layout(tableLine.line.textLayout, delta)
                 tableLine.line.verticalGlyphs.forEach { layout(it.layout, delta) }
@@ -744,6 +745,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
 
 private fun MeasuredTable.preparedBytes(): Long = 512L + rows.sumOf { (it.flexSource?.length ?: 0) * 2L } + cells.sumOf { cell ->
     128L + cell.lines.sumOf { 96L + it.sourceText.length * 2L + it.boxes.sumOf { box -> box.preparedBytes() } } +
+        cell.nested.sumOf { it.piece.table.preparedBytes() + it.sourceText.length * 2L } +
         (cell.nestedFlex?.page?.estimatedPreparedBytes() ?: 0L)
 }
 

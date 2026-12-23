@@ -39,7 +39,10 @@ internal data class MeasuredTableCell(
     val verticalInset: Float = 0f,
     val nestedFlex: NestedFlex? = null,
     val continues: Boolean = false,
-)
+    val nested: List<NestedTablePart> = emptyList(),
+) {
+    val parts: List<CellPart> = if (nested.isEmpty()) lines else (lines + nested).sortedBy { it.rect.top }
+}
 
 internal data class MeasuredTable(
     val element: StyledElement,
@@ -189,6 +192,7 @@ internal class TableLayout(
                     prepared.content.startOffset, prepared.content.endOffset,
                     prepared.content.paragraphs.isEmpty(), prepared.content.cell.sourcePath,
                     prepared.contentTop, prepared.verticalInset,
+                    nested = content.nested.map { it.translated(delta) },
                 )
             }
         }
@@ -302,11 +306,14 @@ private class TableCellPrepared(
         val minimum = minWidth - horizontalInset
         val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
         val fitted = imageLayout?.invoke(width) ?: content
-        val result = measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,
+        val result = if (fitted.paragraphs.any { it.innerTable != null }) {
+            NestedTableLayout(paragraphs, images, checkCancellation, maxLineHeight, width).measure(fitted)
+        } else null
+        val layout = result ?: measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,
             maxLineHeight, images)
         lastWidth = width
-        lastLayout = result
-        return result
+        lastLayout = layout
+        return layout
     }
 
     fun cellHeight(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): Float {

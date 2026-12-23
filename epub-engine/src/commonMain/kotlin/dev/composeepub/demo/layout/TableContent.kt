@@ -26,6 +26,8 @@ internal data class TableCellParagraph(
     val marginTop: CssLength = CssLength(0f),
     val marginBottom: CssLength = CssLength(0f),
     val startsNestedCell: Boolean = false,
+    val innerTable: StyledElement? = null,
+    val innerParagraphs: Int = 0,
     val frame: FlowBox? = null,
     val insetTop: Float = 0f,
     val insetBottom: Float = 0f,
@@ -45,13 +47,19 @@ internal data class TableCellContent(
 }
 
 /** 行内坐标仍相对单元格内容盒左上角；表格测量完成后再平移到最终格位。 */
+internal sealed interface CellPart {
+    val rect: Rect
+    val sourceText: String
+}
+
 internal data class TableCellLine(
     val line: ReaderLine,
     val images: List<ReaderImage>,
-    val sourceText: String,
+    override val sourceText: String,
     val inlineBackgrounds: List<InlineBackgroundRun> = emptyList(),
     val boxes: List<MeasuredInlineBox> = emptyList(),
-) {
+) : CellPart {
+    override val rect get() = line.rect
     fun translated(delta: Offset) = copy(
         line = line.translated(delta),
         images = images.map { it.withGeometry(rect = it.rect.translate(delta), drawRect = it.drawRect?.translate(delta)) },
@@ -62,6 +70,7 @@ internal data class TableCellLine(
 internal data class TableCellContentLayout(
     val height: Float,
     val lines: List<TableCellLine>,
+    val nested: List<NestedTablePart> = emptyList(),
 )
 
 /**
@@ -295,7 +304,11 @@ internal class TableCellContentBuilder(
                 )
             }
         }
-        // 嵌套表格在外格中按块续排，但相邻格之间不在章节锚点串中插入段落分隔。
+        // 初测仍收集格内原文与固有宽度。外表列宽确定后再用实际净宽排内表。
+        if (cellSource && style.display == CssDisplay.Table) {
+            paragraphs[first] = paragraphs[first].copy(innerTable = node, innerParagraphs = paragraphs.size - first)
+        }
+        // 相邻内格之间不在章节锚点串中插入段落分隔。
         val nested = node.tag == "td" || node.tag == "th" || node.tag == "caption"
         paragraphs[first] = paragraphs[first].copy(marginTop = style.margin.top,
             startsNestedCell = nested || paragraphs[first].startsNestedCell)

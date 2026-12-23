@@ -1490,15 +1490,15 @@ internal class PageComposer(
                 continue
             }
             val (top) = place(LineBox(0f, piece.height), if (flow.done) endings else emptyList())
-            addTablePiece(piece, box, top)
+            addTablePiece(piece, box.left, top)
             if (!flow.done) writePage()
         }
         publishStable()
     }
 
-    private fun addTablePiece(piece: TablePiece, box: FlowBox, top: Float) {
+    private fun addTablePiece(piece: TablePiece, left: Float, top: Float) {
         val table = piece.table
-        val rect = Rect(box.left, top, box.left + table.width, top + piece.height)
+        val rect = Rect(left, top, left + table.width, top + piece.height)
         val caption = table.caption
         table.flexBackdrop?.let { addBackground(it.readerBackground(rect)) }
         val bodyTop = top + piece.topCaption
@@ -1515,7 +1515,7 @@ internal class PageComposer(
         addCellArea(TableArea(piece, body, rect.bottom, repeated = false), cells)
         draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells, currentPaintGroupId())
         if (caption != null && caption.bottom) {
-            addTableCaption(caption, Offset(box.left, body.bottom), rect, piece.source == null)
+            addTableCaption(caption, Offset(left, body.bottom), rect, piece.source == null)
         }
         piece.source?.let {
             draft.sourceText.append(it)
@@ -1671,8 +1671,18 @@ internal class PageComposer(
             placeSubPage(it.page, origin + it.origin, currentPaintGroupId(), order)
             return
         }
-        for (line in cell.lines) {
+        for (line in cell.parts) {
             checkCancellation()
+            if (line is NestedTablePart) {
+                val rect = line.rect.translate(origin)
+                val style = line.piece.table.element.style
+                addBackground(style.readerBackground(rect))
+                addBorder(style.readerBorder(rect, line.piece.startRow == 0,
+                    line.piece.endRow == line.piece.table.rows.size))
+                addTablePiece(line.piece, rect.left, rect.top)
+                continue
+            }
+            line as TableCellLine
             // 冻结横表（含 flex 复用）只计断词尾宽，不补尾字形；caption 仍走普通绘制。
             val pageLine = ownedTableLine(line.line.translated(origin)).copy(
                 paintHyphenTail = line.line.writingMode != CssWritingMode.HorizontalTb,
