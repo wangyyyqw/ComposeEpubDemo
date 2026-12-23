@@ -37,7 +37,7 @@ import org.jetbrains.skia.Surface
 /** 与冻结正式链使用相同字号、尺寸、合成字体和内存位图。 */
 class PaintGroupScrollTest {
     private val atom = "<span class='atom'>甲A<img src='shared.png'/>甲</span>"
-    private val clipped = "<span class='atom' style='width:25px;height:12px'>甲甲甲<img src='shared.png'/>甲</span>"
+    private val clipped = "<span class='atom' style='width:25px;height:12px;overflow:hidden'>甲甲甲<img src='shared.png'/>甲</span>"
 
     @Test
     fun `块级半透明与零透明度按不透明正文真实流高紧凑`() {
@@ -92,7 +92,7 @@ class PaintGroupScrollTest {
 
     @Test
     fun `嵌套裁剪按所有祖先可见交集但保留外部流占位`() {
-        val body = "<p><span class='atom' style='width:55px;height:12px;vertical-align:top;opacity:.5'>甲$clipped" + "甲</span></p>"
+        val body = "<p><span class='atom' style='width:55px;height:12px;overflow:hidden;vertical-align:top;opacity:.5'>甲$clipped" + "甲</span></p>"
         render(body) {
             val page = pages.single()
             assertEquals(2, page.paintGroups.count { it.contentClip != null })
@@ -228,7 +228,7 @@ class PaintGroupScrollTest {
         for (effect in listOf("transform:translateY(170px)", "filter:blur(3px)",
             "backdrop-filter:blur(3px)", "clip-path:inset(1px)")) {
             val body = "<div style='opacity:.5;%s'><p><span class='atom' " +
-                "style='width:55px;height:12px;vertical-align:top'>甲$clipped" + "甲</span></p></div>"
+                "style='width:55px;height:12px;overflow:hidden;vertical-align:top'>甲$clipped" + "甲</span></p></div>"
             render(body.format(effect)) {
                 val actual = this
                 render(body.format("")) { sameScroll(this, actual, effect) }

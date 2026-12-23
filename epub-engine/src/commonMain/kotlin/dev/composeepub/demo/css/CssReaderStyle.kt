@@ -150,7 +150,7 @@ internal class CssReaderScope(
     }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade) = CssReaderTextStyle(
-        computed.style.copy(allowProseJustify = reader.justifyUnspecifiedProse),
+        computed.style.copy(allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true),
         computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight)),
     )
 

@@ -116,6 +116,7 @@ private val GLOBAL_KEYWORDS = mapOf(
 )
 
 private val BOXES = mapOf(
+    "overflow" to listOf(OverflowX, OverflowY),
     "margin" to listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
     "inset" to listOf(Top, Right, Bottom, Left),
     "inset-block" to listOf(InsetBlockStart, InsetBlockEnd),
@@ -388,11 +389,7 @@ private fun parseLonghand(
 ): Any? = when (property) {
     Display -> cssDisplay(lower)
     Opacity -> cssOpacity(lower)
-    Overflow, OverflowX, OverflowY -> when (if (property == Overflow) lower.cssWords().firstOrNull() else lower) {
-        "hidden", "clip", "auto", "scroll" -> true
-        "visible" -> false
-        else -> null
-    }
+    OverflowX, OverflowY -> parseBoxLength(property, lower)
     ZIndex -> if (lower == "auto") 0 else lower.toIntOrNull()
     AspectRatio -> cssAspectRatio(lower)
     MixBlendMode -> cssMixBlendMode(lower)
@@ -617,6 +614,11 @@ private fun parseBreak(value: String): Boolean? = when (value) {
 internal enum class CssBreakAfter { Auto, Force, Avoid }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
+    if (property == OverflowX || property == OverflowY) return when (value) {
+        "hidden", "clip", "auto", "scroll" -> true
+        "visible" -> false
+        else -> null
+    }
     if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal
     if (property == Width || property == MaxWidth) {
         when (value) {

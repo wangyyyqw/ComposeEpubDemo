@@ -1194,9 +1194,14 @@ private class ChapterFlow(
                     val measured = if (node.hasEmptyInlineBoxContent()) {
                         node.measureEmptyInlineBox(box, current.objectAlignment { span(it, null).span }, outer.sourceOffset)
                     } else measureInlineContent(node, box, current.objectAlignment { span(it, null).span }, outer)
-                    // 盒背景统一由真实边框盒绘制，避免原生占位背景绕过整盒透明度。
-                    outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
-                        span(style, null), sourceBoundary = inlineBox)
+                    // 增高后连整页都放不下时，回到普通换行，让每个字都能跨页阅读。
+                    if (atomicOffset == null && measured.outerHeight > viewportHeight && measured.content?.grewForReader == true) {
+                        visitChildren(node, background, inlineDepth)
+                    } else {
+                        // 盒背景统一由真实边框盒绘制，避免原生占位背景绕过整盒透明度。
+                        outer.addBox(if (inlineBox) measured else measured.copy(domPath = null),
+                            span(style, null), sourceBoundary = inlineBox)
+                    }
                 }
                 else -> if (!visitRuby(node, background, inlineDepth)) visitChildren(node, background, inlineDepth)
             }
@@ -1273,38 +1278,11 @@ private class ChapterFlow(
         alignment: InlineImageAlignment, outer: InlineContent): InlineBox {
         checkCancellation()
         val offset = outer.sourceOffset
-        val style = node.style
-        val empty = node.measureEmptyInlineBox(containing, alignment, offset)
-        val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
-        val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
-        val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
-        val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
-        val root = node.copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
-        suspend fun content(width: Float): InlineParagraph {
-            val flow = BlockContent(root, containing.copy(left = 0f, width = width, trimTextEdges = false,
-                paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor)), offset,
-                outer.hasPrecedingSource, outer.allowsLeadingSourceSpace)
+        return node.measureTextInlineBox(containing, alignment, offset, paragraphs) { root, box ->
+            val flow = BlockContent(root, box, offset, outer.hasPrecedingSource, outer.allowsLeadingSourceSpace)
             root.children.forEach { flow.visit(it, root, null) }
-            return flow.takeParagraph() ?: InlineContent(offset).finish()
+            flow.takeParagraph() ?: InlineContent(offset).finish()
         }
-        var width = style.resolveBoxWidth(containing.width)
-        var paragraph = content(width)
-        if (style.width == null) {
-            val natural = paragraphs.measureInlineBox(paragraph, root.style, containing.copy(left = 0f, width = width, trimTextEdges = false))
-            val preferred = (natural.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right + empty.marginLeft + empty.marginRight
-            val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
-            width = style.resolveBoxWidth(containing.width, available)
-            paragraph = content(width)
-        }
-        val lines = paragraphs.measureInlineBox(paragraph, root.style, containing.copy(left = 0f, width = width, trimTextEdges = false))
-        val naturalHeight = lines.sumOf { it.box.height.toDouble() }.toFloat()
-        val height = style.resolveBoxHeight(containing.width, naturalHeight, containing.height)
-        val last = lines.lastOrNull()
-        val baseline = top + naturalHeight - (last?.box?.height ?: 0f) + (last?.box?.ascent ?: 0f)
-        checkCancellation()
-        return empty.copy(width = width + left + right, height = height + top + bottom,
-            content = InlineBoxContent(paragraph, lines, left, top, baseline,
-                Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
     }
 }
 

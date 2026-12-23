@@ -143,7 +143,7 @@ class InlineBlockOpacityPaginationTest {
 
     @Test
     fun `矮盒内容裁剪在透明度组内且滚动平移复制保留父子链和命中范围`() {
-        render("<p>前</p><p><span class='atom' style='opacity:.5;width:25px;height:12px'>甲乙丙<img src='shared.png'/>丁</span></p>") {
+        render("<p>前</p><p><span class='atom' style='opacity:.5;width:25px;height:12px;overflow:hidden'>甲乙丙<img src='shared.png'/>丁</span></p>") {
             val page = pages.single()
             val atom = page.inlineBoxes.single().rect
             val pixels = observe("clip", page)

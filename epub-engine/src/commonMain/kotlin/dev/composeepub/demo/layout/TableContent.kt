@@ -8,7 +8,6 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
@@ -16,8 +15,8 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.resolveBlockMargins
-import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 
 internal data class TableCellParagraph(
@@ -38,7 +37,11 @@ internal data class TableCellContent(
     val endOffset: Int,
     val fixedImageWidth: Float,
     val relativeImages: Boolean,
-)
+) {
+    /** 表格与弹性布局共用格位，纯图片和显式裁剪的格位沿用作者尺寸。 */
+    fun readerMinHeight(measured: Float): Float =
+        if (cell.style.canGrowForReaderText && paragraphs.any { it.paragraph.hasTextContent() }) measured else 0f
+}
 
 /** 行内坐标仍相对单元格内容盒左上角；表格测量完成后再平移到最终格位。 */
 internal data class TableCellLine(
@@ -410,40 +413,10 @@ private fun measureTableCellInlineBox(
 ): InlineBox {
     checkCancellation()
     val offset = outer.sourceOffset
-    val style = node.style
-    val empty = node.measureEmptyInlineBox(containing, alignment, offset)
-    val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
-    val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
-    val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
-    val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
-    val root = node.copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
-    fun content(width: Float): InlineParagraph {
-        val inner = containing.copy(left = 0f, width = width, trimTextEdges = false,
-            paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor))
-        return TableInlineBoxContentBuilder(root, inner, offset, outer.hasPrecedingSource,
+    return node.measureTextInlineBox(containing, alignment, offset, paragraphs) { root, box ->
+        TableInlineBoxContentBuilder(root, box, offset, outer.hasPrecedingSource,
             outer.allowsLeadingSourceSpace, images, paragraphs, checkCancellation).build()
     }
-    var width = style.resolveBoxWidth(containing.width)
-    var paragraph = content(width)
-    if (style.width == null) {
-        val natural = paragraphs.measureInlineBox(paragraph, root.style,
-            containing.copy(left = 0f, width = width, trimTextEdges = false))
-        val preferred = (natural.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right +
-            empty.marginLeft + empty.marginRight
-        val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
-        width = style.resolveBoxWidth(containing.width, available)
-        paragraph = content(width)
-    }
-    val lines = paragraphs.measureInlineBox(paragraph, root.style,
-        containing.copy(left = 0f, width = width, trimTextEdges = false))
-    val naturalHeight = lines.sumOf { it.box.height.toDouble() }.toFloat()
-    val height = style.resolveBoxHeight(containing.width, naturalHeight, containing.height)
-    val last = lines.lastOrNull()
-    val baseline = top + naturalHeight - (last?.box?.height ?: 0f) + (last?.box?.ascent ?: 0f)
-    checkCancellation()
-    return empty.copy(width = width + left + right, height = height + top + bottom,
-        content = InlineBoxContent(paragraph, lines, left, top, baseline,
-            Rect(left, top, left + width, top + height).takeIf { naturalHeight > height }))
 }
 
 /** 与正文原子盒同口径的行内构流：仅覆盖横排文字、图片、注音与嵌套行内盒。 */

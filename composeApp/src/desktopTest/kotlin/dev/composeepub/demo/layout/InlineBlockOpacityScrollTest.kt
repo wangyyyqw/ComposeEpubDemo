@@ -140,7 +140,7 @@ class InlineBlockOpacityScrollTest {
                 assertEquals(pages.single().paintGroups, scroll.segments.single().content.paintGroups)
             }
         }
-        val clipped = "<p><span class='atom' style='opacity:%s;height:12px'>甲甲甲甲甲<img src='shared.png'/></span></p>"
+        val clipped = "<p><span class='atom' style='opacity:%s;height:12px;overflow:hidden'>甲甲甲甲甲<img src='shared.png'/></span></p>"
         render(clipped.format(".5")) {
             val actual = this
             render(clipped.format("1")) { assertSameScroll(this, actual) }

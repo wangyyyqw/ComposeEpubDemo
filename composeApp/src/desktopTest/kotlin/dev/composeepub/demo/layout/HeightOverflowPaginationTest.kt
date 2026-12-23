@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.withEpubBook
@@ -32,6 +33,53 @@ class HeightOverflowPaginationTest {
     private val body get() = "<p id='before'>B</p><p id='limited'>$text</p><p id='after'>A</p>"
     private val baseCss = "html,body,p,div { margin:0; padding:0 } " +
         "body { font-size:16px; line-height:20px; text-align:left } #limited { white-space:pre } "
+
+    @Test
+    fun 阅读模式表格和弹性子项的高度容纳全部文字() {
+        val cases = listOf(
+            "<table><tr><td id='limited'>甲\n乙</td></tr></table>",
+            "<div style='display:flex'><p id='limited'>甲\n乙</p></div>",
+            "<div style='display:flex;flex-direction:column'><p id='limited'>甲\n乙</p></div>",
+        )
+        for (body in cases) withChapter("$body<p>后</p>", "#limited { height:12px;max-height:20px }") { chapter ->
+            val root = styleChapter(chapter, CssReaderStyle(fontSize = 24f, lineHeightMultiplier = null))
+            val page = paginateChapter(chapter, root, 300, 180, measurer, trimTextEdges = false).single()
+            assertEquals(2, page.tableLines.size, body)
+            assertTrue(page.lines.last().rect.top >= page.tableLines.last().rect.bottom, body)
+        }
+    }
+
+    @Test
+    fun 阅读模式定高正文及外框按实际文字分页且后文不重叠() {
+        for (constraint in listOf("height:20px", "max-height:20px", "height:32px;box-sizing:border-box;padding:4px")) {
+            val html = "<p>B</p><div style='height:24px'><p id='limited'><span>$text</span></p></div><p>A</p>"
+            withChapter(html, "#limited { $constraint }") { chapter ->
+                val root = styleChapter(chapter, CssReaderStyle(fontSize = 24f, lineHeightMultiplier = null))
+                val pages = paginateChapter(chapter, root, 300, 100, measurer, trimTextEdges = false)
+                assertTrue(pages.size > 1, constraint)
+                assertEquals(14, pages.sumOf { it.lines.size })
+                for (page in pages) {
+                    assertTrue(page.lines.all { it.rect.bottom <= 100f }, constraint)
+                    assertTrue(page.lines.zipWithNext().all { (a, b) -> a.rect.bottom <= b.rect.top }, constraint)
+                }
+                assertSource(chapter, pages, "B${text}A")
+            }
+        }
+    }
+
+    @Test
+    fun 阅读模式短框按行高增高且保留明确裁剪与定位() {
+        for ((extra, expected) in listOf("" to 60f, "overflow:hidden" to 20f, "overflow:clip" to 20f,
+            "position:relative" to 20f, "overflow-y:hidden" to 20f, "overflow:visible hidden" to 20f,
+            "overflow:visible hidden;overflow-y:visible" to 60f,
+            "overflow-y:hidden!important;overflow:visible" to 20f)) {
+            withChapter("<p id='limited'>甲\n乙</p><p>后</p>", "#limited { height:20px;$extra }") { chapter ->
+                val root = styleChapter(chapter, CssReaderStyle(fontSize = 24f, lineHeightMultiplier = null))
+                val page = paginateChapter(chapter, root, 300, 180, measurer, trimTextEdges = false).single()
+                assertEquals(expected, page.lines.last().rect.top, .01f, extra)
+            }
+        }
+    }
 
     @Test
     fun `小height与max height整片保留十二行和真实CFI且后兄弟按盒底定位`() {

@@ -269,8 +269,48 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 定高文字标签增高超过一页后正文可以跨页() {
+        val text = "甲乙丙丁戊己庚辛壬癸".repeat(5)
+        render("<p>前<span class='atom' style='height:12px;width:40px'>$text</span>后</p>", width = 112, height = 80) {
+            chapter, pages, source, _ ->
+            assertTrue(pages.size > 1)
+            assertEquals("前${text}后", pages.joinToString("") { it.sourceText })
+            for (index in source.indices) assertTrue(pages.any { it.boundsForRange(index, index + 1).isNotEmpty() })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 生成标签按文字增高且不增加原文() {
+        render("<p class='label'>正文</p>") { _, pages, _, _ ->
+            val page = pages.single()
+            assertTrue(page.inlineBoxes.single().rect.height > 20f)
+            assertEquals("正文", page.sourceText)
+        }
+    }
+
+    @Test
+    fun 正文和单元格内的定高标签按内容增高且图片不缩放() {
+        val tag = "<span class='atom' style='height:14px'>甲<br/>乙<img src='missing.png' style='width:13px;height:9px'/></span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val bounds = page.inlineBoxes.single().rect
+                assertTrue(bounds.height > 60f)
+                assertTrue(page.paintGroups.none { it.contentClip != null })
+                val image = page.images.single()
+                assertEquals(13f, image.contentRect.width, .001f)
+                assertEquals(9f, image.contentRect.height, .001f)
+                assertTrue(image.contentRect.bottom <= bounds.bottom)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(source, page.sourceText)
+            }
+        }
+    }
+
+    @Test
     fun `声明矮盒使用同一内容裁剪限制绘制字符图片命中与滚动复制`() {
-        render("<p>前<span class='atom' style='width:30px;height:14px'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
+        render("<p>前<span class='atom' style='width:30px;height:14px;overflow:hidden'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val atom = page.inlineBoxes.single()
             assertEquals(24.75f, atom.rect.height, .01f)
@@ -440,6 +480,7 @@ class AtomicInlineContentPaginationTest {
     private fun render(body: String, width: Int = 220, height: Int = 180, naturalReference: Boolean = false,
         test: (EpubChapter, List<ReaderPage>, String, (() -> Unit, ((List<ReaderPage>, Boolean) -> Unit)?) -> List<ReaderPage>) -> Unit) {
         val css = "html,body,p{margin:0;padding:0}body{font-size:16px;line-height:27.2px}" +
+            ".label::before{content:'注';display:inline-block;height:6px}" +
             ".atom{display:inline-block;width:64px;padding:3px;border:2px solid blue;margin:0 4px;background:yellow}"
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)

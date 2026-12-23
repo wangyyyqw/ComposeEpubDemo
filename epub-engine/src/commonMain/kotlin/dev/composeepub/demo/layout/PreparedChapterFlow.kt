@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
@@ -50,6 +51,7 @@ internal class PreparedBox(
     var hasPromotedChild = false
     var lastContent: PreparedContent? = null
     var hasContent = false
+    var hasFlowText = false
     var verticalEvents = 0
     val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
     val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
@@ -60,7 +62,10 @@ internal class PreparedBox(
     fun resolveHeight(measured: Float): Float {
         // 关闭盒后才确认：单个竖排事件已按声明高度选列，重排列后不再补回旧列长。
         val verticalHeightResolved = verticalEvents == 1 && !hasBlockChild && (lastContent as? PreparedVertical)?.owner === this
-        return heightResolver(measured, verticalHeightResolved)
+        val height = heightResolver(measured, verticalHeightResolved)
+        val style = node.style
+        if (!hasFlowText || height >= measured || !style.canGrowForReaderText) return height
+        return if (style.display == CssDisplay.Block || style.display == CssDisplay.ListItem) measured else height
     }
 }
 
@@ -450,7 +455,9 @@ internal class PreparedChapterFlow(
             event is PreparedFloatImage && event.node.style.hasSpecialAxis() ||
             event is PreparedFloatBox && event.node.style.hasSpecialAxis()
         ) actualSpecialAxis = true
+        val text = event is PreparedDropCap || event is PreparedParagraph && event.paragraph.hasTextContent()
         for (box in boxes) {
+            if (text) box.hasFlowText = true
             box.lastContent = event
             box.hasContent = true
         }

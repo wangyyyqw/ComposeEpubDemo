@@ -341,7 +341,8 @@ internal class FlexLayout(
     private suspend fun measureOuterHeight(item: FlexItem, width: Float): Float {
         val measured = measureItem(item, width).height
         val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
-        return resolved + item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
+        return maxOf(resolved, item.content.readerMinHeight(measured)) +
+            item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
     }
 
     /** 行高与格位共用终宽测量；有嵌套排版时只构流一次，不能反复推进计数器或原文。 */
@@ -489,7 +490,8 @@ private class FlexSize(val item: FlexItem, vertical: Boolean) {
         // 纵向未声明最小高度时保留正文所需行高，避免收缩后裁掉下一行。
         val autoMin = if (vertical) minOf(intrinsic, declared ?: intrinsic) else 0f
         val limit = (if (vertical) style.maxHeight else style.maxWidth)?.let(axis::bound) ?: Float.MAX_VALUE
-        minimum = (if (vertical) style.minHeight else style.minWidth)?.let(axis::bound) ?: minOf(autoMin, limit)
+        val minSize = (if (vertical) style.minHeight else style.minWidth)?.let(axis::bound) ?: minOf(autoMin, limit)
+        minimum = if (vertical) maxOf(minSize, item.content.readerMinHeight(intrinsic)) else minSize
         maximum = maxOf(minimum, limit)
         target = base.coerceIn(minimum, maximum)
     }

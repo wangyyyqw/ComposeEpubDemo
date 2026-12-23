@@ -309,7 +309,7 @@ private class TableCellPrepared(
         val contentWidth = (width - horizontalInset).coerceAtLeast(1f)
         val measured = layout(contentWidth, paragraphs, checkCancellation).height
         val resolved = content.cell.style.resolveBoxHeight(width, measured)
-        return resolved + verticalInset
+        return maxOf(resolved, content.readerMinHeight(measured)) + verticalInset
     }
 }
 

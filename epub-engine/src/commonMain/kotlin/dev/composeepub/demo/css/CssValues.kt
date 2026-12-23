@@ -13,7 +13,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     WritingMode(true), Visibility(true), PointerEvents(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, Top, Right, Bottom, Left,
-    InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd, ZIndex, Overflow, OverflowX, OverflowY, InitialLetter,
+    InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd, ZIndex, OverflowX, OverflowY, InitialLetter,
     ObjectFit, ObjectPosition,
     BoxShadow, TextShadow(true), OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignContent,

@@ -26,8 +26,7 @@ internal class MeasuredVerticalParagraph(
     private val vertical: VerticalParagraphLayout,
     private val measureLines: (Float) -> Pair<InlineParagraph, List<MeasuredLine>>,
 ) {
-    // 阅读预设会记录覆盖前的结构分类。未启用预设的原始排版沿用既有裁剪顺序。
-    val usesReaderStyle get() = style.authoredProseStructured != null
+    val usesReaderStyle get() = style.usesReaderStyle
     val minimumColumnLength get() =
         if (style.width == null && style.display != CssDisplay.InlineBlock) style.fontSize * 3f else 1f
     val sourceText get() = paragraph.sourceText

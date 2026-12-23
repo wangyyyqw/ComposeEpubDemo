@@ -755,8 +755,7 @@ internal class CssStyleComputer(
         val fill = textFill(display == CssDisplay.Inline, clipped, background, color)
         val radius = borderRadiusClip()
         val zIndex = computed(ZIndex, inherited.zIndex, 0)
-        val clipOverflow = if (cascade.winner(Overflow) != null) computed(Overflow, inherited.clipOverflow, false)
-            else computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
+        val clipOverflow = computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
         val decoration = cascade.boxDecoration(inherited.backgroundPosition.area.decoration, color, fontSize, rootFont)
         val shadows = cascade.textShadows(inherited.backgroundPosition.area.textShadows, color, fontSize, rootFont)
         val thickness = when (val value = cascade.winner(TextDecorationThickness)?.value) {
