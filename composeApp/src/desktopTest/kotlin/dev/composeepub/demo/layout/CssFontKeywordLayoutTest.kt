@@ -45,7 +45,7 @@ class CssFontKeywordLayoutTest {
                     it.start == index && it.end == index + 1
                 }, "字号关键字索引 $index")
                 assertEquals(true, span.item.fontSize.isEm)
-                assertEquals(size / 16f, span.item.fontSize.value, .0001f)
+                assertEquals(size * 18f / 16f, span.item.fontSize.value * layout.layoutInput.style.fontSize.value, .0001f)
             }
 
             val run = line.sourceRuns.first { it.layoutStart == 0 }

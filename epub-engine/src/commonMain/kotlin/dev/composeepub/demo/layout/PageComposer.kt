@@ -730,7 +730,7 @@ internal class PageComposer(
         measured: MeasuredVerticalParagraph, specifiedHeight: Float?, endings: List<PreparedBox>,
     ): VerticalPageLayout {
         val tail = bottomInsets(endings)
-        // 零余高也先重排并切列；测量列长下限不应凭空增加流占高或提前换页。
+        // 按本页实际余高重排，列长下限仍放不下时交给上层换页。
         val available = (height - flowTop(false) - tail).coerceAtLeast(0f)
         val initial = measured.initialColumns
         val initialHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
@@ -739,8 +739,9 @@ internal class PageComposer(
         val columns = if (split) measured.measure(available) else initial
         if (columns.isEmpty()) return VerticalPageLayout(emptyList(), 0f, split)
         val longest = columns.maxOf { it.line.rect.height }
-        // clone 装饰盒必须按真实列高试放，才能在 3em 下限超过余高时搬页并重排。
-        val preserveColumnHeight = activeBands.any { it.band.container?.clone == true }
+        // 非空页按真实列高试放，避免 3em 下限超过页底余高时文字被裁掉。
+        val preserveColumnHeight = measured.usesReaderStyle && draft.hasContent ||
+            activeBands.any { it.band.container?.clone == true }
         val extent = if (split) {
             if (preserveColumnHeight) longest else minOf(available, longest)
         } else maxOf(longest, specifiedHeight ?: 0f)
@@ -807,6 +808,8 @@ internal class PageComposer(
     private fun publicationVertical(
         measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>,
     ) {
+        if (measured.usesReaderStyle && draft.hasContent && height - used < measured.minimumColumnLength &&
+            measured.initialColumns.any { it.line.rect.height > height - used }) writePage()
         val available = (height - used).coerceAtLeast(0f)
         val blockLeading = leading + pendingMargin + publicationPendingTop()
         val blockTrailing = endings.sumOf { it.insetBottom.toDouble() }.toFloat()

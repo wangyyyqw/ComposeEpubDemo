@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
@@ -66,6 +67,21 @@ class VerticalMinimumColumnLengthTest {
 
     @Test
     fun `六像素余高按三em分列且后续页不退化为逐字列`() = assertSmallRemainder(6)
+
+    @Test
+    fun 阅读字号放大后页尾不足一列时换页且原文和点击位置连续() {
+        val text = "甲乙丙".repeat(10)
+        withChapter("<p style='height:94px'>前</p><p class='v'>$text</p>") { chapter ->
+            val root = styleChapter(chapter, CssReaderStyle(fontSize = 20f))
+            for (contract in listOf(ChapterLayoutContract.RawViewport, ChapterLayoutContract.FrozenPublication)) {
+                val pages = paginateChapterWithImageMetadata(chapter, root, 96, 100, measurer,
+                    trimTextEdges = false, checkCancellation = {}, layoutContract = contract)
+                assertEquals("前", pages.first().sourceText)
+                assertTrue(pages.flatMap { it.lines }.all { it.rect.bottom <= 100f })
+                assertSourceAndHits(chapter, pages, "前$text")
+            }
+        }
+    }
 
     private fun assertSmallRemainder(room: Int) {
         val text = "甲乙丙".repeat(10)

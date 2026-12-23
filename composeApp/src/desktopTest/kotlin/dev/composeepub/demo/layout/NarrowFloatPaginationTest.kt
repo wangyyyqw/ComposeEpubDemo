@@ -40,9 +40,9 @@ class NarrowFloatPaginationTest {
                 checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication)
             val page = pages.first()
             val first = page.lines.first { it.firstOffset == 17 }
-            assertEquals(35, first.endOffset)
-            assertEquals(22f, first.rect.left, .5f)
-            assertEquals(332f, first.rect.width, .5f)
+            assertEquals(33, first.endOffset)
+            assertEquals(24.75f, first.rect.left, .5f)
+            assertEquals(329.75f, first.rect.width, .5f)
             assertEquals(page.backgrounds.maxOf { it.rect.bottom }, first.rect.top, .5f)
             assertSource(chapter, pages, "长度与浮动验收左侧浮动😀右侧浮动$text")
         }

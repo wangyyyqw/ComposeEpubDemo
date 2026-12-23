@@ -119,7 +119,7 @@ class ReaderSessionTest {
     }
 
     @Test
-    fun `相同视口只改阅读样式也会重排且作者rem仍以16解算`() = withSession(
+    fun `相同视口只改阅读样式也会重排且作者rem随根字号解算`() = withSession(
         listOf("<p>正文 abc</p><img src=\"marker0.png\"/>"),
         "p { text-align: left; } img { display: block; width: 1rem; height: 1rem; }",
     ) { reader, _, measurer ->
@@ -130,13 +130,14 @@ class ReaderSessionTest {
         assertEquals(16.sp, legacy.lines.first().textLayout.layoutInput.style.fontSize)
         reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 17f))
         val first = awaitPage(reader)
-        assertEquals(16f, first.images.single().contentRect.width)
+        assertEquals(17f, first.images.single().contentRect.width)
         assertEquals(17.sp, first.lines.first().textLayout.layoutInput.style.fontSize)
         val cfi = reader.currentCfi
         val version = reader.navigationVersion
         reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 22.5f, lineHeightMultiplier = 1.8f))
         val second = awaitPage(reader)
         assertEquals(version + 1, reader.navigationVersion)
+        assertEquals(22.5f, second.images.single().contentRect.width)
         assertEquals(22.5.sp, second.lines.first().textLayout.layoutInput.style.fontSize)
         assertEquals(40.5.sp, second.lines.first().textLayout.layoutInput.style.lineHeight)
         assertEquals(cfi, reader.currentCfi)

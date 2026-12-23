@@ -29,7 +29,7 @@ class CssReaderAuthorLineHeightC17Test {
     }
 
     @Test
-    fun `只改阅读字号时普通段落保留作者百分比和长度行高`() {
+    fun `只改阅读字号时百分比和长度行高等比缩放`() {
         for (declaration in listOf("130%", "1.3em", "2.6ex", "calc(1em + 4.8px)", "20.8px")) {
             chapter("p { line-height:$declaration }") { chapter ->
                 val authored = paragraph(prepareChapterStyles(chapter, 16f, null).root)
@@ -37,8 +37,8 @@ class CssReaderAuthorLineHeightC17Test {
                 println("C17 样式：声明=$declaration；作者字号=${authored.style.fontSize}；作者行高=${authored.style.lineHeight}；阅读字号=${reading.style.fontSize}；阅读行高=${reading.style.lineHeight}")
                 assertEquals(16f, authored.style.fontSize)
                 assertEquals(18f, reading.style.fontSize)
-                assertEquals(authored.style.lineHeight, reading.style.lineHeight, declaration)
-                assertEquals(20.8f, reading.style.lineHeight, declaration)
+                assertEquals(20.8f, authored.style.lineHeight, declaration)
+                assertEquals(23.4f, assertNotNull(reading.style.lineHeight), .001f, declaration)
                 assertEquals(authored.sourcePath, reading.sourcePath)
             }
         }
@@ -62,8 +62,8 @@ class CssReaderAuthorLineHeightC17Test {
                     assertEquals(expected.baseline, observed.baseline)
                 }
             }
-            assertEquals(20.8f, lines[1].baseline - lines[0].baseline, .5f)
-            assertEquals(20.8f, lines[2].baseline - lines[1].baseline, .5f)
+            assertEquals(23.4f, lines[1].baseline - lines[0].baseline, .5f)
+            assertEquals(23.4f, lines[2].baseline - lines[1].baseline, .5f)
         }
     }
 
@@ -84,12 +84,12 @@ class CssReaderAuthorLineHeightC17Test {
     fun `作者容器继承与局部相对段落保持既有缩放边界`() {
         chapter("body { line-height:130% } p { line-height:inherit }") { chapter ->
             val root = styleChapter(chapter, reader(), 16f, null)
-            assertEquals(20.8f, assertNotNull(paragraph(root).style.lineHeight), .001f)
+            assertEquals(23.4f, assertNotNull(paragraph(root).style.lineHeight), .001f)
         }
         chapter("p { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
             val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))
-            assertEquals(18f, paragraph.style.fontSize)
-            assertEquals(18.72f, assertNotNull(paragraph.style.lineHeight), .001f)
+            assertEquals(16.2f, paragraph.style.fontSize)
+            assertEquals(21.06f, assertNotNull(paragraph.style.lineHeight), .001f)
         }
         chapter(".local { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
             val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))

@@ -92,7 +92,7 @@ class FirstLetterPublicationTest {
     }
 
     @Test
-    fun `reader17下rem首字按根字号32且无显式行高随阅读行高`() {
+    fun `reader17下rem首字按根字号34且无显式行高随阅读行高`() {
         val text = "首字与后续正文都应完整保留，山川草木甲乙丙丁。"
         val pages = paginate(
             chapter(text, "p::first-letter{font-size:2rem;color:#ff0000}"),
@@ -101,8 +101,8 @@ class FirstLetterPublicationTest {
         assertEquals(text, pages.joinToString("", transform = ReaderPage::sourceText))
         val line = pages.flatMap { it.lines }.first { it.textLayout.layoutInput.text.text.startsWith("首") }
         val style = line.textLayout.layoutInput.text.spanStyles.lastOrNull { it.start <= 0 && it.end >= 1 }
-        assertTrue(style?.item?.fontSize?.let { isThirtyTwoPx(it, 17f) } == true)
-        assertTrue(abs(line.rect.height - 51.2f) < .25f)
+        assertTrue(style?.item?.fontSize?.let { abs(if (it.isSp) it.value - 34f else it.value * 17f - 34f) < .01f } == true)
+        assertTrue(abs(line.rect.height - 54.4f) < .25f)
     }
 
     @Test
@@ -114,7 +114,7 @@ class FirstLetterPublicationTest {
         val cap = pages.flatMap { it.lines }.single { it.textLayout.layoutInput.text.text == "首" }
         assertTrue(abs(cap.rect.height - 54.4f) < .25f)
         val capStyle = cap.textLayout.layoutInput.text.spanStyles.lastOrNull { it.start <= 0 && it.end >= 1 }
-        assertTrue(capStyle?.item?.fontSize?.value?.let { abs(it - 17f) < .01f } == true)
+        assertTrue(capStyle?.item?.fontSize?.value?.let { abs(it - 18.0625f) < .01f } == true)
         assertTrue(pages.all { it.firstCfi != null && it.endCfi != null })
     }
 
@@ -250,7 +250,7 @@ class FirstLetterPublicationTest {
         val controls = listOf(
             Triple("", Color.Black, 46.24f),
             Triple("p::first-letter{color:red}", Color.Red, 46.24f),
-            Triple("p::first-letter{color:red;font-size:32px}", Color.Red, 32f),
+            Triple("p::first-letter{color:red;font-size:32px}", Color.Red, 34f),
         )
         for ((pseudo, color, fontSize) in controls) {
             val chapter = EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(

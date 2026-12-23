@@ -117,9 +117,8 @@ class TableCalculationPaginationTest {
         """.trimIndent(), "列甲列乙" + (0..5).joinToString("") { value + "乙$it" }, height = 90) { _, pages ->
             assertTrue(pages.size > 1)
             val rects = cells(pages)
-            assertTrue(rects.filter { it.left == 4f }.all { it.width == 100f })
-            assertTrue(rects.filter { it.left == 108f }.all { it.width == 108f })
-            assertEquals(220f, rects.maxOf { it.right } + 4f, .01f)
+            assertEquals(setOf(4.5f to 99.75f, 108.75f to 106.75f), rects.map { it.left to it.width }.toSet())
+            assertEquals(220f, rects.maxOf { it.right } + 4.5f, .01f)
             assertTrue(pages.drop(1).all { page -> page.textSlices.any { it.layout.layoutInput.text.text == "列甲" } })
         }
     }
@@ -132,7 +131,7 @@ class TableCalculationPaginationTest {
                 "table {width:220px;table-layout:fixed;border-spacing:4px} td {padding:2px;border:1px solid black}",
                 "甲😀乙") { _, pages -> widths += cells(pages).map { it.width } }
         }
-        assertEquals(listOf(110f, 98f), widths[0])
+        assertEquals(listOf(109.75f, 96.75f), widths[0])
         assertEquals(widths[0], widths[1])
     }
 
@@ -143,9 +142,9 @@ class TableCalculationPaginationTest {
             td {font-size:16px;line-height:27.2px;padding:6.4px 9.6px;border:1px solid black}
         """.trimIndent(), "甲😀") { _, pages ->
             val line = pages.single().tableLines.first()
-            assertEquals(10.6f, line.layoutOrigin.x, .01f)
-            assertEquals(7.4f, line.rect.top, .01f)
-            assertEquals(13.8f, cells(pages).single().height - line.rect.height, .01f,
+            assertEquals(11.8f, line.layoutOrigin.x, .01f)
+            assertEquals(8.2f, line.rect.top, .01f)
+            assertEquals(15.4f, cells(pages).single().height - line.rect.height, .01f,
                 "emoji可抬高真实行框，但网格内缩仍只含半条合并边框")
         }
     }
@@ -187,8 +186,8 @@ class TableCalculationPaginationTest {
         for (page in pages) {
             assertEquals(offset, page.firstOffset)
             offset = page.endOffset
-            assertNotNull(index.resolve(assertNotNull(page.firstCfi)))
-            assertNotNull(index.resolve(assertNotNull(page.endCfi)))
+            assertNotNull(index.resolve(assertNotNull(page.firstCfi, "页首 $offset，原文 ${page.sourceText}")))
+            assertNotNull(index.resolve(assertNotNull(page.endCfi, "页末 $offset，原文 ${page.sourceText}")))
             for (line in page.lines + page.tableLines) for (run in line.sourceRuns) {
                 assertNotNull(index.resolve(assertNotNull(index.pointAt(run.domPath, run.domStart))))
                 assertNotNull(index.resolve(assertNotNull(index.pointAt(run.domPath, run.domEnd))))

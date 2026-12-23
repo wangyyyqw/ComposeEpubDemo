@@ -27,17 +27,17 @@ import okio.ByteString.Companion.toByteString
 
 class AtomicInlineBoxPaginationTest {
     @Test
-    fun `真实空盒宽19及双margin合计28参与TLR和绘制命中`() {
+    fun `真实空盒宽19及缩放后双侧外边距参与TLR和绘制命中`() {
         for (margin in listOf(0f, 4.5f)) {
             render("<p>甲 <span class='atom'></span> 乙</p>", margin = margin) { chapter, pages, source ->
                 val page = pages.single()
                 val box = page.inlineBoxes.single()
                 val line = page.lines.single()
                 val placeholder = line.textLayout.placeholderRects.single()!!
-                assertEquals(19f + margin * 2f, placeholder.width, .01f)
+                assertEquals(19f + margin * 18f / 16f * 2f, placeholder.width, .01f)
                 assertEquals(19f, box.rect.width, .01f)
                 assertEquals(19f, box.rect.height, .01f)
-                assertEquals(placeholder.left + line.layoutOrigin.x + margin, box.rect.left, .01f)
+                assertEquals(placeholder.left + line.layoutOrigin.x + margin * 18f / 16f, box.rect.left, .01f)
                 assertEquals(box.rect, page.backgrounds.single { it.color == Color.Red }.rect)
                 assertEquals("甲  乙", source)
                 assertEquals(source, page.sourceText)
@@ -63,7 +63,7 @@ class AtomicInlineBoxPaginationTest {
             assertEquals(" 甲😀", source)
             assertEquals(source, page.sourceText)
             assertEquals(0, box.anchorOffset)
-            assertEquals(4.5f, box.rect.left, .01f)
+            assertEquals(5.0625f, box.rect.left, .01f)
             assertNotNull(page.hitTest(box.rect.center, ChapterCfiIndex(chapter)))
             assertEquals(0 to source.length, page.firstOffset to page.endOffset)
             assertTrue(page.lines.single().sourceRuns.all { it.firstOffset >= 0 && it.endOffset <= source.length })
@@ -82,7 +82,7 @@ class AtomicInlineBoxPaginationTest {
             val box = page.inlineBoxes.single()
             assertTrue(page !== pages.first())
             assertEquals(3, box.anchorOffset)
-            assertEquals(4.5f, box.rect.left, .01f)
+            assertEquals(5.0625f, box.rect.left, .01f)
             assertNotNull(page.hitTest(box.rect.center, ChapterCfiIndex(chapter)))
             assertEquals(1, pages.sumOf { p -> p.backgrounds.count { it.color == Color.Red } })
             val cfi = ChapterCfiIndex(chapter)
@@ -102,8 +102,8 @@ class AtomicInlineBoxPaginationTest {
             assertEquals("", source)
             assertEquals("", page.sourceText)
             assertEquals(0 to 0, page.firstOffset to page.endOffset)
-            assertEquals(29f, box.rect.width, .01f)
-            assertEquals(29f, box.rect.height, .01f)
+            assertEquals(29.75f, box.rect.width, .01f)
+            assertEquals(29.75f, box.rect.height, .01f)
             assertEquals(box.rect, page.borders.single().rect)
             assertEquals(page.inlineBoxes, page.withImages(emptyList()).inlineBoxes)
             val cfi = ChapterCfiIndex(chapter)

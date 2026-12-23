@@ -37,11 +37,11 @@ class FirstLetterCssTest {
     }
 
     @Test
-    fun `reader17下rem首字使用根字号且显式同值首字保持17`() {
+    fun `首字的根字号与固定字号均跟随阅读基准`() {
         val rem = styled("p::first-letter{font-size:2rem;color:#ff0000}", reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f))
-        assertEquals(32f, assertNotNull(rem.find("p").firstLetterStyle).fontSize)
+        assertEquals(34f, assertNotNull(rem.find("p").firstLetterStyle).fontSize)
         val same = styled("p{initial-letter:2}p::first-letter{font-size:17px;color:#ff0000}", reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f))
-        assertEquals(17f, assertNotNull(same.find("p").firstLetterStyle).fontSize)
+        assertEquals(18.0625f, assertNotNull(same.find("p").firstLetterStyle).fontSize)
     }
 
     private fun styled(css: String, reader: CssReaderStyle? = null): StyledElement {

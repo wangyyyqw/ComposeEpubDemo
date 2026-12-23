@@ -30,7 +30,7 @@ class FractionalFontSizeTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun `阅读覆盖只替换普通段落基准且保留局部小数字号真实宽度与来源`() {
+    fun `阅读字号等比缩放段落与行内小数字号并保留真实宽度与来源`() {
         val content = arrayOf<EpubNode>(
             EpubElement("span", mapOf("style" to "font-size:25.2px"), listOf(EpubText("25.2：海潮"))),
             EpubElement("span", mapOf("style" to "font-size:12.75px"), listOf(EpubText("12.75：归帆"))),
@@ -40,12 +40,16 @@ class FractionalFontSizeTest {
         val style = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = null, justifyUnspecifiedProse = false)
         val actual = paginateChapter(chapter, styleChapter(chapter, style, baseLineHeight = null),
             600, 200, measurer, trimTextEdges = false).single()
-        val referenceChapter = chapter(18f, *content)
+        val scaledSize = 18.4f * 18f / 16f
+        val referenceChapter = chapter(scaledSize,
+            EpubElement("span", mapOf("style" to "font-size:28.35px"), listOf(EpubText("25.2：海潮"))),
+            EpubElement("span", mapOf("style" to "font-size:14.34375px"), listOf(EpubText("12.75：归帆"))),
+            content.last())
         val reference = paginateChapter(referenceChapter, styleChapter(referenceChapter, baseLineHeight = null),
             600, 200, measurer, trimTextEdges = false).single()
         val line = actual.lines.single()
         val layout = line.textLayout
-        assertEquals(18.sp, layout.layoutInput.style.fontSize)
+        assertEquals(scaledSize.sp, layout.layoutInput.style.fontSize)
         assertEquals(reference.lines.single().textLayout.layoutInput.text, layout.layoutInput.text)
         assertEquals(reference.lines.single().rect.width, line.rect.width)
         for (offset in layout.layoutInput.text.indices) {

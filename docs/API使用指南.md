@@ -80,7 +80,13 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
     book.search.goTo(match)
 ```
 
-字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。扫描会逐章回调累计结果，界面可用 `scanned`、`total` 显示进度。只需最终列表时调用 `book.search.scan(query)`。请在用户选择后再定位，隐藏内容、其他会话的命中或失效结果返回空值。分页高亮矩形通过 `book.search.highlightRects` 读取，宿主可用 `clearHighlight()` 清除。切换查询时取消上一次扫描。
+字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。
+
+开发快照中，`fontSize` 为阅读基础字号。流式和固定版面的正文、标题、行内文字、伪元素和表格均按 `作者固定字号 × fontSize ÷ 16` 换算。例如阅读字号为 24 时，书内 14px 字号变为 21px，8px 内边距变为 12px。未设置 `fontSize` 时保留作者尺寸。
+
+书内固定行高、内外边距、缩进、字距、词距、垂直对齐偏移、行列间距和表格间距采用相同比例。`em`、`rem` 和百分比按各自的参考值计算，继承值不重复缩放。普通正文仍优先使用阅读行高倍率和段距设置，传入 `null` 可保留书内对应声明。固定宽高、定位坐标和边框宽度保持原值。字号增大时，固定尺寸的文字框可能容不下全部文字。
+
+扫描会逐章回调累计结果，界面可用 `scanned`、`total` 显示进度。只需最终列表时调用 `book.search.scan(query)`。请在用户选择后再定位，隐藏内容、其他会话的命中或失效结果返回空值。分页高亮矩形通过 `book.search.highlightRects` 读取，宿主可用 `clearHighlight()` 清除。切换查询时取消上一次扫描。
 
 ### 按书内日夜样式排版
 

@@ -33,9 +33,9 @@ class TableCaptionFlowTest {
             val caption = page.backgrounds.single { it.color == Color.Blue }.rect
             val cell = page.backgrounds.single { it.color == Color.White }.rect
             val line = page.tableLines.single { it.textLayout.layoutInput.text.text == "题" }
-            assertEquals(page.lines.first().rect.bottom + 5f, caption.top, .5f)
-            assertEquals(caption.bottom + 8f, cell.top, .5f)
-            assertEquals(line.rect.height + 10f, caption.height, .5f)
+            assertEquals(page.lines.first().rect.bottom + 5.625f, caption.top, .5f)
+            assertEquals(caption.bottom + 9f, cell.top, .5f)
+            assertEquals(line.rect.height + 10.75f, caption.height, .5f)
             assertEquals(caption, page.borders.single { it.rect == caption }.rect)
             assertEquals(cell.bottom, page.lines.last().rect.top, .5f)
         }
@@ -48,22 +48,22 @@ class TableCaptionFlowTest {
             val caption = page.backgrounds.single { it.color == Color.Blue }.rect
             val cell = page.backgrounds.single { it.color == Color.White }.rect
             val line = page.tableLines.single { it.textLayout.layoutInput.text.text == "题" }
-            assertEquals(cell.bottom + 5f, caption.top, .5f)
-            assertEquals(caption.bottom + 8f, page.lines.last().rect.top, .5f)
-            assertEquals(line.rect.height + 10f, caption.height, .5f)
+            assertEquals(cell.bottom + 5.625f, caption.top, .5f)
+            assertEquals(caption.bottom + 9f, page.lines.last().rect.top, .5f)
+            assertEquals(line.rect.height + 10.75f, caption.height, .5f)
         }
     }
 
     @Test
-    fun `阅读字号18仍保留caption作者16和27点2行高及8像素段距`() {
+    fun `阅读字号18时表题字号行高及段距同步缩放`() {
         render("top", "margin-bottom:.5em") { _, pages ->
             val page = pages.single()
             val caption = page.tableLines.single { it.textLayout.layoutInput.text.text == "题" }
             val paint = page.backgrounds.single { it.color == Color.Blue }.rect
             val cell = page.backgrounds.single { it.color == Color.White }.rect
-            assertEquals(16.sp, caption.textLayout.layoutInput.style.fontSize)
-            assertEquals(27.2.sp, caption.textLayout.layoutInput.style.lineHeight)
-            assertEquals(paint.bottom + 8f, cell.top, .5f)
+            assertEquals(18.sp, caption.textLayout.layoutInput.style.fontSize)
+            assertEquals(30.6.sp, caption.textLayout.layoutInput.style.lineHeight)
+            assertEquals(paint.bottom + 9f, cell.top, .5f)
         }
     }
 
@@ -79,8 +79,8 @@ class TableCaptionFlowTest {
                 val capPage = pages.single { page -> page.tableLines.any { it.textLayout.layoutInput.text.text == "题" } }
                 val caption = capPage.backgrounds.single { it.color == Color.Blue }.rect
                 val cells = capPage.backgrounds.filter { it.color == Color.White }.map { it.rect }
-                if (side == "top") assertEquals(caption.bottom + 8f, cells.minOf { it.top }, .5f)
-                else assertEquals(cells.maxOf { it.bottom } + 5f, caption.top, .5f)
+                if (side == "top") assertEquals(caption.bottom + 9f, cells.minOf { it.top }, .5f)
+                else assertEquals(cells.maxOf { it.bottom } + 5.625f, caption.top, .5f)
                 assertEquals(before.flatMap { it.tableLines }.sortedBy { it.firstOffset }.map { it.sourceRuns },
                     pages.flatMap { it.tableLines }.sortedBy { it.firstOffset }.map { it.sourceRuns })
                 val cfi = ChapterCfiIndex(chapter)

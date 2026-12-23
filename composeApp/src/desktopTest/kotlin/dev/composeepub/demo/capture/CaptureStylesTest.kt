@@ -50,13 +50,12 @@ class CaptureStylesTest {
             CssReaderStyle(fontSize = 22f, lineHeightMultiplier = 1.6f)) { data, _ ->
             val line = data.records("pages").single().records("lines").single()
             val size = 22.0 * 1.35
-            val original = 18.0 * 1.35
             for (item in listOf(line) + line.records("runs")) {
                 val style = item["style"] as Map<*, *>
                 assertEquals(size, style["fontSize"])
                 assertEquals(size, style["usedFontSize"])
                 assertEquals(size * 1.6, style["lineHeight"])
-                assertEquals(original + original * (size / original) - original, (style["margin"] as List<*>)[3])
+                assertEquals(size, (style["margin"] as List<*>)[3])
             }
         }
     }

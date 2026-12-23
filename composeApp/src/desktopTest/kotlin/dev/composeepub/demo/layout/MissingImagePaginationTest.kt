@@ -206,7 +206,7 @@ class MissingImagePaginationTest {
             val image = pages.flatMap { it.images }.single()
             assertEquals(2, pages.size)
             assertEquals(487.2f, image.rect.height, .5f)
-            assertEquals(19.2f, image.rect.left, .5f)
+            assertEquals(21.6f, image.rect.left, .5f)
             assertEquals(112, image.anchorOffset)
             assertTrue(pages.flatMap { it.lines }.all { it.sourceRuns.isNotEmpty() })
             assertSource(chapter, pages, "第一章 尚存的一页$first$second$last".also { assertEquals(152, it.length) })

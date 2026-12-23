@@ -195,7 +195,7 @@ class AutoMarginLayoutTest {
         assertEquals(180f, lines[1].rect.center.x, .51f)
         assertEquals(40f, lines[2].rect.left, .51f)
         val explicit = layout(body, css + "h2{text-indent:12px}").first.lines
-        assertEquals(186f, explicit[0].rect.center.x, .51f)
+        assertEquals(187.5f, explicit[0].rect.center.x, .51f)
         assertEquals(180f, explicit[1].rect.center.x, .51f)
     }
 
@@ -221,12 +221,12 @@ class AutoMarginLayoutTest {
             "p{width:1em;font-size:1.5em;margin:-1em 1.5em .5em auto;line-height:100%;text-align:right}"
         val page = layout("<div><h1>第一卷</h1><p>正文</p></div>", css).first
         val frame = page.borders.single().rect
-        assertEquals(82f, frame.width, .01f)
-        assertEquals(340f, frame.right, .01f)
+        assertEquals(79.6f, frame.width, .01f)
+        assertEquals(340.6f, frame.right, .01f)
         assertEquals(5, page.lines.size)
         for (line in page.lines.takeLast(2)) {
             assertEquals(frame.left + 6f, line.rect.left, 1f)
-            assertEquals(30f, line.rect.width, 1f)
+            assertEquals(29.1f, line.rect.width, 1f)
         }
     }
 
@@ -294,14 +294,14 @@ class AutoMarginLayoutTest {
         val page = layout(body, css).first
         val badge = page.backgrounds.single().rect
         assertEquals(180f, badge.center.x, .1f)
-        assertEquals(page.lines.single().rect.width + 20f, badge.width, 1f)
+        assertEquals(page.lines.single().rect.width + 25f, badge.width, 1f)
         for (prefix in listOf("-moz-", "-webkit-")) {
             val style = css.replace("fit-content", "${prefix}fit-content") + "h4{box-sizing:border-box;width:100%}"
             assertEquals(badge, layout(body, style).first.backgrounds.single().rect)
         }
         fun width(rule: String) = layout(body, css + "h4{$rule}").first.backgrounds.single().rect.width
-        assertEquals(32f, width("width:12px"), .1f)
-        assertEquals(100f, width("min-width:80px"), .1f)
+        assertEquals(37f, width("width:12px"), .1f)
+        assertEquals(105f, width("min-width:80px"), .1f)
         assertEquals(360f, width("max-width:none"), .1f)
     }
 
@@ -313,10 +313,10 @@ class AutoMarginLayoutTest {
         val badge = page.backgrounds.single().rect
         val line = page.lines.single().rect
         assertEquals(180f, badge.center.x, .1f)
-        assertEquals(line.width + 16f, badge.width, 1f)
-        assertEquals(badge.left + 8f, line.left, .1f)
+        assertEquals(line.width + 20f, badge.width, 1f)
+        assertEquals(badge.left + 10f, line.left, .1f)
         val limited = layout("<h2>一二三四五六</h2>", css + "h2{max-width:64px}").first
-        assertEquals(80f, limited.backgrounds.single().rect.width, .1f)
+        assertEquals(84f, limited.backgrounds.single().rect.width, .1f)
         assertEquals("一二三四五六", limited.sourceText)
     }
 
@@ -351,8 +351,8 @@ class AutoMarginLayoutTest {
         """.trimIndent()
         val page = layout("<div><h2>标题</h2><img src='pic.jpg'/></div>", css).first
         assertEquals(60f, page.borders.single().rect.left)
-        assertEquals(110f, page.backgrounds.single().rect.left)
-        assertEquals(110f, page.lines.single().rect.left, .01f)
+        assertEquals(113.6f, page.backgrounds.single().rect.left)
+        assertEquals(113.6f, page.lines.single().rect.left, .01f)
         assertEquals(120f, page.images.single().contentRect.left)
     }
 
@@ -366,7 +366,7 @@ class AutoMarginLayoutTest {
             .d{margin-left:0!important}
         """.trimIndent()
         val body = listOf("a", "b", "c", "d").joinToString("") { "<div class='$it'></div>" }
-        assertEquals(listOf(224f, 12f, 240f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
+        assertEquals(listOf(224f, 15f, 235f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
     }
 
     @Test
@@ -379,7 +379,7 @@ class AutoMarginLayoutTest {
             .d{width:200px;position:absolute}
         """.trimIndent()
         val body = listOf("a", "b", "c", "d").joinToString("") { "<div class='$it'></div>" }
-        assertEquals(listOf(70f, 130f, 0f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
+        assertEquals(listOf(68f, 130f, 0f, 0f), layout(body, css).first.backgrounds.map { it.rect.left })
     }
 
     @Test
@@ -391,7 +391,7 @@ class AutoMarginLayoutTest {
             div{display:flex}
         """.trimIndent()
         val page = layout("<table><tr><td>A</td></tr></table><div><span>B</span></div>", css).first
-        assertEquals(listOf(28f, 90f), page.tableLines.map { it.rect.left })
+        assertEquals(listOf(35f, 90f), page.tableLines.map { it.rect.left })
     }
 
     @Test

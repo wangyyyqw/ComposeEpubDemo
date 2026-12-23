@@ -23,6 +23,7 @@ internal class TablePageFlow(
 ) {
     private val rows = table.rowYs.toMutableList()
     private val last = rows.lastIndex
+    private val trailingSpacing = table.rows.lastOrNull()?.let { rows.last() - (it.top + it.height) } ?: 0f
     // 以能否留出一行正文判断重复表头。多行表头即使超过半页也可保留原文锚点。
     private val headers = table.headerRowCount.takeIf { count ->
         val line = table.element.style.lineHeight ?: table.element.style.fontSize
@@ -97,7 +98,10 @@ internal class TablePageFlow(
         val data = if (split) fragment(end, bottom) else table
         val piece = TablePiece(data.copy(caption = caption, headerRowCount = headers), row, end, headerOffset,
             if (split) source() else null)
-        row = if (bottom < rows[end]) end - 1 else end
+        // 末行文字已全部排完时，页底放不下的表尾格距不能独占一张只含重复表头的空页。
+        val trailingGap = split && end == last && bottomCaption == 0f && bottom < rows[end] &&
+            bottom >= rows[end] - trailingSpacing && sourceCell == table.cells.size
+        row = if (bottom < rows[end] && !trailingGap) end - 1 else end
         top = bottom
         return piece
     }

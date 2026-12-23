@@ -2,7 +2,10 @@ package dev.composeepub.engine
 
 import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
 
-/** 正文字号和段距以 CSS 像素计。字号、段距为空时保留作者设置，行高为空时按字体度量。 */
+/**
+ * 阅读字号和段距以 CSS 像素计。书内固定字号和排版间距乘以 fontSize / 16，字号为空时不缩放。
+ * 正文行高倍率和段距为空时沿用书内声明，未声明行高时按字体度量。
+ */
 class EpubTextStyle(
     val fontSize: Float? = null,
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,

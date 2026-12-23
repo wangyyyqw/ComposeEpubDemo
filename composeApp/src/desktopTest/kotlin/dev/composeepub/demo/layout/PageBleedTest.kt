@@ -337,7 +337,7 @@ class PageBleedTest {
         val badge = page.backgrounds.single().rect
         val divider = page.borders.single().rect
         val (name, number, english, title) = page.lines
-        assertEquals(badge.right + 3f, divider.left, .1f)
+        assertEquals(badge.right + 3.75f, divider.left, .1f)
         assertEquals(number.rect.left, english.rect.left, .1f)
         assertTrue(number.rect.left > divider.left)
         assertTrue(name.rect.top >= badge.top && name.rect.bottom <= badge.bottom + .01f)

@@ -26,6 +26,10 @@ internal class MeasuredVerticalParagraph(
     private val vertical: VerticalParagraphLayout,
     private val measureLines: (Float) -> Pair<InlineParagraph, List<MeasuredLine>>,
 ) {
+    // 阅读预设会记录覆盖前的结构分类。未启用预设的原始排版沿用既有裁剪顺序。
+    val usesReaderStyle get() = style.authoredProseStructured != null
+    val minimumColumnLength get() =
+        if (style.width == null && style.display != CssDisplay.InlineBlock) style.fontSize * 3f else 1f
     val sourceText get() = paragraph.sourceText
     val firstOffset get() = paragraph.firstOffset
     val endOffset get() = firstOffset + sourceText.length
@@ -55,8 +59,7 @@ internal class MeasuredVerticalParagraph(
     /** 已选好列长；仅屏蔽作者height，auto仍保留原3em下限。 */
     fun measurePublicationColumn(columnLength: Float): List<MeasuredLine> {
         val adjusted = style.copy(height = null)
-        val minimum = if (adjusted.width == null && adjusted.display != CssDisplay.InlineBlock) adjusted.fontSize * 3f else 1f
-        val (source, lines) = measureLines(columnLength.coerceAtLeast(minimum))
+        val (source, lines) = measureLines(columnLength.coerceAtLeast(minimumColumnLength))
         // 冻结 Flutter 的 _verticalChunk 不携带注音。只投影本次重排，保留原段落和初排列。
         val chunk = if (source.rubies.isEmpty()) source else source.copy(rubies = emptyList())
         return vertical.applyPublication(chunk, adjusted, lines)
@@ -64,7 +67,7 @@ internal class MeasuredVerticalParagraph(
 
     // 冻结断行对 auto 正文保留 3em；作者列高、宽度和行内块保留请求值。
     private fun columnLength(requested: Float): Float = requested.coerceAtLeast(
-        if (style.height == null && style.width == null && style.display != CssDisplay.InlineBlock) style.fontSize * 3f else 1f,
+        if (style.height == null) minimumColumnLength else 1f,
     )
 }
 

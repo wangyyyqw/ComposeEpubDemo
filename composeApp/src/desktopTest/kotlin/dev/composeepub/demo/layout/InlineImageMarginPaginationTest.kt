@@ -47,24 +47,24 @@ class InlineImageMarginPaginationTest {
         render("<p><a href='#note'><img src='picture.png'/></a>乙</p>", 18f, "margin:0 3.2px") { _, _, pages ->
             val page = pages.single()
             val rect = page.images.single().contentRect
-            assertEquals(3.2f, rect.left, .001f)
+            assertEquals(3.6f, rect.left, .001f)
             val y = rect.center.y.toInt()
             val pixels = paintDisplayBoxPage(page)
-            // 3.2 至 21.2，左端覆盖四分之三，右端覆盖四分之一。红通道分别来自 56、115。
-            assertEquals(106, pixels.getRGB(3, y) shr 16 and 255)
-            assertEquals(220, pixels.getRGB(21, y) shr 16 and 255)
+            // 阅读字号 18 下覆盖 3.6 至 21.6，采样点落在两侧边缘。
+            assertEquals(156, pixels.getRGB(3, y) shr 16 and 255)
+            assertEquals(185, pixels.getRGB(21, y) shr 16 and 255)
             assertEquals(0xff386641.toInt(), pixels.getRGB(4, y))
             assertEquals(0xff7353a5.toInt(), pixels.getRGB(20, y))
         }
     }
 
     @Test
-    fun `真实图片作者em边距不随阅读字号重算而普通后缀继续重算`() {
+    fun `真实图片与普通后缀的相对边距跟随各自字号`() {
         val body = "<p>甲<img src='picture.png'/><sup><img src='picture.png'/></sup><span>后</span></p>"
         for (target in listOf(16f, 18f, 22f)) render(body, target) { _, root, _ ->
             val images = nodes(root).filter { it.tag == "img" }
-            assertEquals(3.2f, images[0].style.margin.left.resolve(200f))
-            assertEquals(2.656f, images[1].style.margin.left.resolve(200f), .00001f)
+            assertEquals(.2f * target, images[0].style.margin.left.resolve(200f))
+            assertEquals(.2f * .83f * target, images[1].style.margin.left.resolve(200f), .00001f)
             assertEquals(.2f * target, nodes(root).single { it.tag == "span" }.style.margin.left.resolve(200f))
         }
     }
@@ -82,9 +82,10 @@ class InlineImageMarginPaginationTest {
             render(body, 18f) { chapter, root, pages ->
                 val page = pages.single()
                 val image = page.images.single()
-                assertEquals(plainWidth + 6.4f, page.lines.single().rect.width, .0001f)
-                assertEquals(plainImageLeft + 3.2f, image.contentRect.left, .0001f)
-                assertEquals(Size(18f, 18f), image.contentRect.size)
+                assertEquals(plainWidth + 7.2f, page.lines.single().rect.width, .0001f)
+                assertEquals(plainImageLeft + 3.6f, image.contentRect.left, .0001f)
+                assertEquals(18f, image.contentRect.width, .0001f)
+                assertEquals(18f, image.contentRect.height, .0001f)
                 val index = ChapterCfiIndex(chapter)
                 assertEquals(DocumentPoint(assertNotNull(image.domPath), null), index.resolve(assertNotNull(image.cfi)))
                 assertEquals(image.cfi, page.hitTest(image.contentRect.center, index)?.cfi)
@@ -104,7 +105,7 @@ class InlineImageMarginPaginationTest {
             val images = pages.flatMap { it.images }
             val lines = pages.flatMap { it.lines }
             val placeholders = lines.flatMap { it.textLayout.layoutInput.placeholders }.distinctBy { it.start }
-            assertTrue(placeholders.all { kotlin.math.abs(it.item.width.value - 24.4f) < .0001f })
+            assertTrue(placeholders.all { kotlin.math.abs(it.item.width.value - (18f + .4f * target)) < .0001f })
             val text = pages.joinToString("") { it.sourceText }
             if (source == null) { source = text; anchors = images.map { it.cfi } }
             assertEquals(source, text)
@@ -121,9 +122,9 @@ class InlineImageMarginPaginationTest {
             val page = pages.single()
             val image = page.images.single()
             val placeholder = page.lines.single().textLayout.layoutInput.placeholders.single().item
-            assertEquals(36f, placeholder.width.value)
-            assertEquals(30f, placeholder.height.value)
-            assertEquals(page.lines.single().baseline - 18f - 7f, image.contentRect.top, .0001f)
+            assertEquals(35.75f, placeholder.width.value)
+            assertEquals(31.5f, placeholder.height.value)
+            assertEquals(page.lines.single().baseline - 18f - 7.875f, image.contentRect.top, .0001f)
             assertEquals(Size(18f, 18f), image.contentRect.size)
         }
     }

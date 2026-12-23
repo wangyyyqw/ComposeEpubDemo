@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.LayoutDirection
@@ -46,8 +47,8 @@ class AtomicInlineContentPaginationTest {
             val rect = page.backgrounds.single().rect
             val glyphs = page.boundsForRange(0, 5)
             assertEquals(220f, rect.right, 1f)
-            assertEquals(6f, glyphs.first().left - rect.left, .1f)
-            assertEquals(6f, rect.right - glyphs.last().right, .1f)
+            assertEquals(6.75f, glyphs.first().left - rect.left, .1f)
+            assertEquals(6.75f, rect.right - glyphs.last().right, .1f)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -69,8 +70,8 @@ class AtomicInlineContentPaginationTest {
             assertTrue(badge.roundedBox != null)
             val start = source.indexOf("宁缺")
             val glyphs = page.boundsForRange(start, start + 2)
-            assertEquals(19.4f, glyphs.first().left - badge.rect.left, .1f)
-            assertEquals(19.4f, badge.rect.right - glyphs.last().right, .1f)
+            assertEquals(21.65f, glyphs.first().left - badge.rect.left, .1f)
+            assertEquals(21.65f, badge.rect.right - glyphs.last().right, .1f)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -86,14 +87,14 @@ class AtomicInlineContentPaginationTest {
             assertNotNull(frame.roundedBox)
             assertEquals(frame.rect, page.backgrounds.single().rect)
             fun glyph(index: Int) = page.boundsForRange(index, index + 1).single()
-            assertEquals(3f, frame.rect.left - glyph(0).right, .1f)
-            assertEquals(5f, glyph(1).left - frame.rect.left, .1f)
-            assertEquals(5f, frame.rect.right - glyph(4).right, .1f)
-            assertEquals(3f, glyph(5).left - frame.rect.right, .1f)
+            assertEquals(3.375f, frame.rect.left - glyph(0).right, .1f)
+            assertEquals(5.5f, glyph(1).left - frame.rect.left, .1f)
+            assertEquals(5.5f, frame.rect.right - glyph(4).right, .1f)
+            assertEquals(3.375f, glyph(5).left - frame.rect.right, .1f)
             val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
-            val pixels = ImageIO.read(raster(page, paint).inputStream())
-            val y = frame.rect.center.y.toInt()
-            assertEquals(0xffd4b483.toInt(), pixels.getRGB(frame.rect.left.toInt(), y), frame.rect.toString())
+            val pixels = ImageIO.read(raster(page, paint, zoom = 2).inputStream())
+            val y = (frame.rect.center.y * 2).toInt()
+            assertEquals(0xffd4b483.toInt(), pixels.getRGB((frame.rect.left * 2).toInt(), y), frame.rect.toString())
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -120,12 +121,12 @@ class AtomicInlineContentPaginationTest {
             assertEquals(source, page.paperDescription().text)
             val boxes = page.backgrounds.map { it.rect }.sortedBy { it.left }
             assertEquals(4, boxes.size)
-            for ((left, right) in boxes.zipWithNext()) assertEquals(2f, right.left - left.right, .1f)
-            assertEquals(222f, boxes.first().left + boxes.last().right, 1f)
+            for ((left, right) in boxes.zipWithNext()) assertEquals(2.25f, right.left - left.right, .1f)
+            assertEquals(222.25f, boxes.first().left + boxes.last().right, 1f)
             for ((i, box) in boxes.withIndex()) {
                 val glyph = page.boundsForRange(i, i + 1).single()
-                assertEquals(4f, glyph.left - box.left, .1f)
-                assertEquals(4f, box.right - glyph.right, .1f)
+                assertEquals(4.5f, glyph.left - box.left, .1f)
+                assertEquals(4.5f, box.right - glyph.right, .1f)
             }
             assertLeafHits(chapter, pages, source)
         }
@@ -138,11 +139,9 @@ class AtomicInlineContentPaginationTest {
             val page = pages.single()
             val boxes = page.backgrounds.map { it.rect }
             assertEquals("内容简介正文", page.sourceText)
-            assertEquals("内容\n简介\n正文", page.paperDescription().text)
+            assertEquals("内\n容\n简\n介\n正文", page.paperDescription().text)
             assertEquals(4, boxes.size)
-            assertEquals(boxes[0].top, boxes[1].top)
-            assertTrue(boxes[2].top >= boxes[0].bottom)
-            assertEquals(boxes[2].top, boxes[3].top)
+            for ((first, next) in boxes.zipWithNext()) assertTrue(next.top >= first.bottom)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -152,7 +151,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前<span class='atom'>盒<b>内😀</b>文</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val atom = page.inlineBoxes.single()
-            assertEquals(74f, atom.rect.width, .01f)
+            assertEquals(74.75f, atom.rect.width, .01f)
             assertTrue(page.tableLines.isNotEmpty())
             assertEquals(1, page.lines.sumOf { it.textLayout.layoutInput.placeholders.size })
             assertTrue(page.lines.all { "盒" !in it.textLayout.layoutInput.text.text })
@@ -172,7 +171,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前前前前<span class='atom'>盒内文字盒内文字</span>后后后后后后后后</p>", width = 112, height = 47) { chapter, pages, source, _ ->
             assertEquals(1, pages.sumOf { it.inlineBoxes.size })
             val page = pages.single { it.inlineBoxes.isNotEmpty() }
-            assertEquals(4f, page.inlineBoxes.single().rect.left, .01f)
+            assertEquals(4.5f, page.inlineBoxes.single().rect.left, .01f)
             assertTrue(page.tableLines.size >= 2)
             assertEquals(source, pages.joinToString("") { it.sourceText })
             for ((a, b) in pages.zipWithNext()) assertEquals(a.endOffset, b.firstOffset)
@@ -186,7 +185,7 @@ class AtomicInlineContentPaginationTest {
             val page = pages.single()
             assertEquals(2, page.inlineBoxes.size)
             assertEquals(1, page.lines.size)
-            assertEquals(32f, page.inlineBoxes.last().rect.width, .01f)
+            assertEquals(32.75f, page.inlineBoxes.last().rect.width, .01f)
             assertEquals("前甲乙\n丙丁后", source)
             assertEquals(source, page.sourceText)
             assertLeafHits(chapter, pages, source)
@@ -241,7 +240,7 @@ class AtomicInlineContentPaginationTest {
             render(body) { chapter, pages, source, _ ->
                 val page = pages.single()
                 val atom = page.inlineBoxes.single()
-                assertEquals(74f, atom.rect.width, .01f)
+                assertEquals(74.75f, atom.rect.width, .01f)
                 assertEquals(source, page.sourceText)
                 assertTrue(page.backgrounds.isEmpty() && page.borders.isEmpty())
                 assertTrue(page.hitTest(atom.rect.center, ChapterCfiIndex(chapter)) == null)
@@ -274,7 +273,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前<span class='atom' style='width:30px;height:14px'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val atom = page.inlineBoxes.single()
-            assertEquals(24f, atom.rect.height, .01f)
+            assertEquals(24.75f, atom.rect.height, .01f)
             val clip = assertNotNull(page.paintGroups.single { it.contentClip != null }.contentClip)
             val interiorStart = atom.anchorOffset
             val interiorEnd = source.length - 1
@@ -305,7 +304,7 @@ class AtomicInlineContentPaginationTest {
             assertEquals(18f, reference.first().textLayout.layoutInput.style.fontSize.value, .01f)
             assertEquals(18f * 1.6f, reference.first().textLayout.layoutInput.style.lineHeight.value, .01f)
         }
-        val inset = 3f + 2f // 作者 padding 与 border；冻结 BoxModel.borderBoxHeight 在实测内容高上相加。
+        val inset = 3f * 18f / 16f + 2f // 作者 padding 与 border；冻结 BoxModel.borderBoxHeight 在实测内容高上相加。
         val contentHeight = reference.last().rect.bottom - reference.first().rect.top
         // 冻结 line_breaker._xHeightFor 未声明 font-size-adjust 时取宿主字号的 0.5 倍，middle 再取一半。
         val halfXHeight = reference.first().textLayout.layoutInput.style.fontSize.value * .5f / 2f
@@ -337,16 +336,16 @@ class AtomicInlineContentPaginationTest {
     @Test
     fun `作者minmax宽度空白与隐藏后代不重复原文`() {
         render("<p>前 <span class='atom' style='width:100px;min-width:45px;max-width:50px'> 甲 <b style='display:none'>删</b>乙 </span> 后</p>") { chapter, pages, source, _ ->
-            assertEquals(60f, pages.single().inlineBoxes.single().rect.width, .01f)
+            assertEquals(60.75f, pages.single().inlineBoxes.single().rect.width, .01f)
             assertEquals("前 甲 乙 后", source)
             assertEquals(source, pages.joinToString("") { it.sourceText })
             assertLeafHits(chapter, pages, source)
         }
         render("<p><span class='atom' style='width:auto;min-width:25px;max-width:45px;white-space:pre-wrap'>甲\n乙 丙</span></p>") { chapter, pages, source, _ ->
-            assertTrue(pages.single().inlineBoxes.single().rect.width in 35f..55f)
+            assertTrue(pages.single().inlineBoxes.single().rect.width in 35.75f..55.75f)
             assertEquals(source, pages.single().sourceText)
             assertEquals(2, pages.single().tableLines.size)
-            assertEquals(pages.single().inlineBoxes.single().rect.width + 8f, pages.single().lines.single().rect.width, .01f)
+            assertEquals(pages.single().inlineBoxes.single().rect.width + 9f, pages.single().lines.single().rect.width, .01f)
             assertTrue(pages.single().tableLines.any { it.hardBreak })
             assertLeafHits(chapter, pages, source)
         }
@@ -426,13 +425,13 @@ class AtomicInlineContentPaginationTest {
         }
     }
 
-    private fun raster(page: ReaderPage, paint: ReaderPagePaint): ByteArray {
-        val surface = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight)
+    private fun raster(page: ReaderPage, paint: ReaderPagePaint, zoom: Int = 1): ByteArray {
+        val surface = Surface.makeRasterN32Premul(page.viewportWidth * zoom, page.viewportHeight * zoom)
         try {
             CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
                 drawRect(paint.palette.background)
-                drawReaderPage(page, paint)
+                scale(zoom.toFloat(), pivot = androidx.compose.ui.geometry.Offset.Zero) { drawReaderPage(page, paint) }
             }
             return surface.makeImageSnapshot().use { image -> checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes } }
         } finally { surface.close() }

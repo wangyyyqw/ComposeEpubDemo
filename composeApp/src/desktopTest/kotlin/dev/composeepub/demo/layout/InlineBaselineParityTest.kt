@@ -93,8 +93,9 @@ class InlineBaselineParityTest {
     @Test
     fun 掌阅注号跟随正文半字号且不受图片尺寸和上标干扰() {
         val css = "img{width:64px!important;height:80px;min-width:50px;margin:4px;vertical-align:bottom}"
-        for (size in listOf(18f, 26f)) {
-            render("<p>A<sup><a href='#x'>$note</a></sup>B</p>", css, size) { chapter, page ->
+        for (target in listOf(18f, 26f)) {
+            val size = 18f * target / 16f
+            render("<p>A<sup><a href='#x'>$note</a></sup>B</p>", css, target) { chapter, page ->
                 val image = page.images.single()
                 val line = page.lines.single()
                 assertEquals(Size(size / 2, size / 2), image.rect.size)

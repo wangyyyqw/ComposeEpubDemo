@@ -23,27 +23,27 @@ class CssReaderInlineMarginTest {
     }
 
     @Test
-    fun `子字号与继承累乘解算em而rem保留冻结作者根时序`() {
+    fun `子字号与继承累乘解算em且rem跟随阅读根字号`() {
         for ((font, parent, size, em, rem) in listOf(
-            FontCase(".5em", "", 9f, 2.25f, 4f),
+            FontCase(".5em", "", 9f, 2.25f, 4.5f),
             FontCase(".5rem", "", 9f, 2.25f, 4.5f),
-            FontCase("12px", "", 12f, 3f, 4f),
-            FontCase("inherit", "font-size:.5em", 9f, 2.25f, 4f),
-            FontCase(".5em", "font-size:.5em", 4.5f, 1.125f, 4f),
+            FontCase("12px", "", 13.5f, 3.375f, 4.5f),
+            FontCase("inherit", "font-size:.5em", 9f, 2.25f, 4.5f),
+            FontCase(".5em", "font-size:.5em", 4.5f, 1.125f, 4.5f),
         )) {
             val box = box(chapter(".box{display:inline-block;font-size:$font;margin:.25em .25rem}", parent))
             assertEquals(size, box.style.fontSize)
             assertMargins(box, em, rem, em, rem)
         }
-        assertMargins(box(chapter(".box{display:inline-block;margin:.25rem}")), 4f, 4f, 4f, 4f)
+        assertMargins(box(chapter(".box{display:inline-block;margin:.25rem}")), 4.5f, 4.5f, 4.5f, 4.5f)
     }
 
     @Test
     fun `margin简写物理逻辑重要性和RTL使用当前侧的有效声明`() {
         val cases = listOf(
-            "margin:.25em -.5em 3px 10%" to listOf(4.5f, -9f, 3f, 35.8f),
+            "margin:.25em -.5em 3px 10%" to listOf(4.5f, -9f, 3.375f, 35.8f),
             "margin:.25em;margin-inline-start:-.5em!important;margin-left:3px" to listOf(4.5f, 4.5f, 4.5f, -9f),
-            "margin-inline-start:.5em!important;margin-left:3px!important" to listOf(0f, 0f, 0f, 3f),
+            "margin-inline-start:.5em!important;margin-left:3px!important" to listOf(0f, 0f, 0f, 3.375f),
         )
         for ((declarations, expected) in cases) {
             val box = box(chapter(".box{display:inline-block;$declarations}"))
@@ -55,18 +55,18 @@ class CssReaderInlineMarginTest {
 
     @Test
     fun `像素百分比auto负值calc和显式继承不整体乘字号比例`() {
-        assertMargins(box(chapter(".box{display:inline-block;margin:3px auto -2px 10%}")), 3f, 0f, -2f, 35.8f)
+        assertMargins(box(chapter(".box{display:inline-block;margin:3px auto -2px 10%}")), 3.375f, 0f, -2.25f, 35.8f)
         val calc = "margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);" +
             "margin-bottom:calc(10% - .25em);margin-left:calc(.25em - 8px)"
-        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.5f, 6f, 31.3f, -3.5f)
+        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.875f, 6.75f, 31.3f, -4.5f)
         val rooted = "font-size:.5rem;margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);margin-left:-.25em"
-        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5f, 6f, 0f, -2.25f)
+        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5.625f, 6.75f, 0f, -2.25f)
         assertMargins(box(chapter(".box{display:inline-block;margin-left:inherit;margin-right:.25em}",
             "margin-left:.5em")), 0f, 4.5f, 0f, 9f)
     }
 
     @Test
-    fun `普通段落作者边距表格字体排版和pre行高边界保持`() {
+    fun `段落与表格边距随字号缩放且保留预格式行高`() {
         val chapter = chapter("p{margin:1em} body{line-height:1.7} .box{display:inline-block;margin:.25em}",
             additional = listOf(node("table", node("caption", EpubText("表题")),
                 node("tr", node("td", EpubText("格内"), node("span", EpubText("格内行内"), attributes = mapOf("class" to "box")))))),
@@ -76,11 +76,13 @@ class CssReaderInlineMarginTest {
             CssReaderStyle(fontSize = null)).root
         val paragraph = nodes(reading).first { it.tag == "p" }
         assertEquals(18f, paragraph.style.fontSize)
-        assertMargins(paragraph, 16f, 16f, 16f, 16f)
-        assertEquals(nodes(authored).first { it.tag == "table" }, nodes(reading).first { it.tag == "table" })
+        assertMargins(paragraph, 18f, 18f, 18f, 18f)
+        assertEquals(16f, nodes(authored).first { it.tag == "table" }.style.fontSize)
+        assertEquals(18f, nodes(reading).first { it.tag == "table" }.style.fontSize)
+        assertMargins(nodes(reading).last { it.tag == "span" }, 4.5f, 4.5f, 4.5f, 4.5f)
         val caption = nodes(reading).first { it.tag == "caption" }
-        assertEquals(16f, caption.style.fontSize)
-        assertEquals(27.2f, caption.style.lineHeight)
+        assertEquals(18f, caption.style.fontSize)
+        assertEquals(30.6f, caption.style.lineHeight)
         for ((structured, expected) in listOf(false to 34f, true to null)) {
             val pre = node("pre", EpubText("组件 abc"), attributes = mapOf("style" to
                 if (structured) "line-height:normal;text-align:center" else ""))

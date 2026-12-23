@@ -139,9 +139,9 @@ class BlockImageGeometryTest {
             "width:80px;aspect-ratio:auto 2" to Size(80f, 80f),
             "width:80px;aspect-ratio:2 auto" to Size(80f, 80f),
             "width:80px;aspect-ratio:2;aspect-ratio:auto" to Size(80f, 80f),
-            "width:80px;aspect-ratio:2;$border" to Size(68f, 28f),
-            "height:36px;aspect-ratio:2;$border" to Size(60f, 24f),
-            "width:80px;$border" to Size(68f, 68f),
+            "width:80px;aspect-ratio:2;$border" to Size(67f, 27f),
+            "height:36px;aspect-ratio:2;$border" to Size(59f, 23f),
+            "width:80px;$border" to Size(67f, 67f),
             "aspect-ratio:2;max-height:30px" to Size(60f, 30f),
         )
         for ((css, expected) in cases) {
@@ -223,7 +223,7 @@ class BlockImageGeometryTest {
 
     @Test
     fun `小数段距内的块图按分片与背景层合成上下边缘`() {
-        render("<figure style='margin-top:6.25px'><img width='64' height='64' src='known.png'/></figure>") { _, pages, _ ->
+        render("<figure style='margin-top:${6.25f * 16f / 18f}px'><img width='64' height='64' src='known.png'/></figure>") { _, pages, _ ->
             val page = pages.single().withImages(pages.single().images)
             assertEquals(Rect(78f, 6.25f, 142f, 70.25f), page.images.single().contentRect)
             val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))

@@ -23,7 +23,7 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     }
 }
 
-internal class CssCascade {
+internal class CssCascade(private val readingScale: Float = 1f) {
     private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
     private val uaWinners = HashMap<CssProperty, CssCandidate<CssDeclaration>>()
@@ -129,16 +129,14 @@ internal class CssCascade {
         }
     }
 
-    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
-        winningCandidate(property, logical)?.declaration
+    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
+        val candidate = winningCandidate(property, logical) ?: return null
+        val declaration = candidate.declaration
+        if (readingScale == 1f || candidate.origin == CssOrigin.UserAgent) return declaration
+        return declaration.forReading(readingScale)
+    }
 
     fun hasLocalDeclarations(): Boolean = winners.any { it != null } || customWinners.isNotEmpty()
-
-    fun hasScopedAuthorWinner(property: CssProperty): Boolean {
-        val winner = winningCandidate(property, null) ?: return false
-        return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author &&
-            (winner.specificity.ids > 0 || winner.specificity.classes > 0)
-    }
 
     fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean {
         val winner = winningCandidate(property, logical) ?: return false
@@ -170,6 +168,38 @@ internal class CssCascade {
         second == null || first > second -> first
         else -> second
     }
+}
+
+/** 每次从原始赢家读取，首行、首字再次求值时不会重复缩放，也不改写共享规则。 */
+private fun CssDeclaration.forReading(scale: Float): CssDeclaration {
+    val scaled = when (property) {
+        FontSize, LineHeight, TextIndent, LetterSpacing, WordSpacing, VerticalAlign, RowGap, ColumnGap,
+        MarginTop, MarginRight, MarginBottom, MarginLeft, MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
+        PaddingTop, PaddingRight, PaddingBottom, PaddingLeft, PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd ->
+            (value as? CssMeasure)?.scaled(scale) ?: return this
+        BorderSpacing -> {
+            val spacing = value as? CssBorderSpacingSpec ?: return this
+            CssBorderSpacingSpec(spacing.horizontal.scaled(scale), spacing.vertical.scaled(scale))
+        }
+        else -> return this
+    }
+    return if (scaled === value) this else copy(value = scaled)
+}
+
+private fun CssMeasure.scaled(scale: Float): CssMeasure = when (unit) {
+    CssUnit.Px -> if (amount == 0.0) this else copy(amount = amount * scale)
+    CssUnit.Calc -> copy(calculation = checkNotNull(calculation).scaled(scale))
+    else -> this
+}
+
+// 混合表达式只换算绝对长度，百分比、相对单位和无单位乘数保留原义。
+private fun CssCalcExpression.scaled(scale: Float): CssCalcExpression = when (this) {
+    is CssCalcExpression.Number -> when (unit) {
+        "", "%", "em", "rem", "ex" -> this
+        else -> copy(amount = amount * scale)
+    }
+    is CssCalcExpression.Operation -> copy(left = left.scaled(scale), right = right.scaled(scale))
+    else -> this
 }
 
 /** 无单位行高按子元素字号重新解算，长度和百分比继承已求出的固定像素。 */
@@ -921,9 +951,6 @@ private val PADDINGS = InsetGroup(
     listOf(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
     listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
 )
-
-internal fun CssCascade.paddingMeasure(axes: CssAxes, index: Int): CssMeasure? =
-    winner(PADDINGS.physical[index], PADDINGS.logical[axes.logicalAtPhysical(index)])?.value as? CssMeasure
 
 internal class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
     val vertical = writingMode != CssWritingMode.HorizontalTb

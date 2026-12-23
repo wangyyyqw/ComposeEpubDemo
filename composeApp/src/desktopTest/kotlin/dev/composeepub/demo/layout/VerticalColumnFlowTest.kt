@@ -60,7 +60,7 @@ class VerticalColumnFlowTest {
     }
 
     @Test
-    fun `冻结竖排书的标题四段注音和页底拆列保持两页及全部列区间`() {
+    fun `阅读边距缩放后竖排书保留四段注音且末段换页不被裁掉`() {
         val body = "<h1>竖排与注音</h1>" +
             "<p>这一段用于检查竖排方向。文字应当从上往下排列，行与行之间由右向左推进。标点符号需要随文字旋转或保持直立，不能压在字上。</p>" +
             "<p>这里有注音：<ruby>山<rt>shān</rt></ruby><ruby>川<rt>chuān</rt></ruby>" +
@@ -76,39 +76,31 @@ class VerticalColumnFlowTest {
                 readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f))
             val pages = paginateChapter(chapter, styled, 358, 812, measurer)
             assertEquals(2, pages.size)
-            // 取自冻结 macOS 证据的原文边界；几何继续使用 0.5 CSS px 容差。
-            assertEquals(listOf(5, 19, 35, 51, 64, 78, 94, 108, 110, 113, 115, 119, 122, 125, 128, 131, 134, 137, 141, 145),
+            assertEquals(listOf(5, 18, 33, 48, 62, 64, 77, 92, 106, 108, 111, 115, 121, 127, 133, 139, 145, 151, 155, 158),
                 pages[0].lines.map { it.endOffset })
-            assertEquals(listOf(149, 153, 155, 158, 172, 188, 204, 221), pages[1].lines.map { it.endOffset })
-            assertEquals(290.8f, pages[0].lines[0].rect.left, .5f)
-            assertEquals(0f, pages[0].lines[0].rect.top, .5f)
-            assertEquals(295.6f, pages[0].lines[1].rect.left, .5f)
-            assertEquals(162f, pages[0].lines[1].rect.top, .5f)
-            assertEquals(350.4f, pages[0].lines[8].rect.left, .5f)
-            assertEquals(738f, pages[0].lines[8].rect.top, .5f)
-            assertEquals(72f, pages[1].lines[4].rect.top, .5f)
-            val rectangles = listOf(
-                listOf(290.8f, 0f, 43.2f, 135f), listOf(295.6f, 162f, 28.8f, 252f),
-                listOf(266.8f, 162f, 28.8f, 288f), listOf(238f, 162f, 28.8f, 288f),
-                listOf(209.2f, 162f, 28.8f, 234f), listOf(295.6f, 450f, 28.8f, 252f),
-                listOf(266.8f, 450f, 28.8f, 288f), listOf(238f, 450f, 28.8f, 252f),
-                listOf(350.4f, 738f, 28.8f, 36f), listOf(321.6f, 738f, 28.8f, 54f),
-                listOf(292.8f, 738f, 28.8f, 36f), listOf(264f, 738f, 28.8f, 72f),
-                listOf(235.2f, 738f, 28.8f, 54f), listOf(206.4f, 738f, 28.8f, 54f),
-                listOf(177.6f, 738f, 28.8f, 54f), listOf(148.8f, 738f, 28.8f, 54f),
-                listOf(120f, 738f, 28.8f, 54f), listOf(91.2f, 738f, 28.8f, 54f),
-                listOf(62.4f, 738f, 28.8f, 72f), listOf(33.6f, 738f, 28.8f, 72f),
-                listOf(295.6f, 0f, 28.8f, 72f), listOf(266.8f, 0f, 28.8f, 72f),
-                listOf(238f, 0f, 28.8f, 36f), listOf(209.2f, 0f, 28.8f, 54f),
-                listOf(295.6f, 72f, 28.8f, 252f), listOf(266.8f, 72f, 28.8f, 288f),
-                listOf(238f, 72f, 28.8f, 288f), listOf(209.2f, 72f, 28.8f, 306f),
-            )
-            for ((line, rect) in pages.flatMap { it.lines }.zip(rectangles)) {
-                assertEquals(rect[0], line.rect.left, .5f)
-                assertEquals(rect[1], line.rect.top, .5f)
-                assertEquals(rect[2], line.rect.width, .5f)
-                assertEquals(rect[3], line.rect.height, .5f)
+            assertEquals(listOf(171, 185, 200, 219, 221), pages[1].lines.map { it.endOffset })
+            // 两侧正文边距分别为 1.5em 和 .6em。页底剩余 2px 时整段从下一页开始。
+            val right = 358f - 18f * (1.5f + .6f)
+            val lines = pages.flatMap { it.lines }
+            fun columns(start: Int, top: Float, edge: Float, vararg heights: Int) {
+                heights.forEachIndexed { index, height ->
+                    val rect = lines[start + index].rect
+                    assertEquals(edge - index * 28.8f, rect.right, .5f)
+                    assertEquals(top, rect.top, .5f)
+                    assertEquals(28.8f, rect.width, .5f)
+                    assertEquals(height.toFloat(), rect.height, .5f)
+                    assertTrue(rect.bottom <= 812f)
+                }
             }
+            val title = lines.first().rect
+            assertEquals(287.8f, title.left, .5f)
+            assertEquals(0f, title.top, .5f)
+            assertEquals(43.2f, title.width, .5f)
+            assertEquals(135f, title.height, .5f)
+            columns(1, 162f, right, 234, 270, 270, 252, 36)
+            columns(6, 432f, right, 234, 270, 252, 36)
+            columns(10, 702f, 325.8f, 54, 72, 108, 108, 108, 108, 108, 108, 72, 54)
+            columns(20, 0f, right, 234, 252, 270, 342, 36)
             assertEquals(4, pages.flatMap { it.lines }.sumOf { it.verticalRubies.size })
             val source = ChapterTextCoordinates(chapter, styled).text
             assertEquals(221, source.length)

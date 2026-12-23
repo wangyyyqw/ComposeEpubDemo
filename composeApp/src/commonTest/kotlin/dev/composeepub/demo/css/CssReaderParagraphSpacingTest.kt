@@ -125,7 +125,7 @@ class CssReaderParagraphSpacingTest {
         assertMargins(paragraph, 30f, 10f)
         assertEquals(CssLength(15f), paragraph.style.margin.left)
         assertEquals(StyledElementSource.Before, paragraph.element(0).source)
-        assertMargins(paragraph.element(0), 3f, 3f)
+        assertMargins(paragraph.element(0), 3.75f, 3.75f)
     }
 
     private fun assertMargins(element: StyledElement, top: Float, bottom: Float) {
