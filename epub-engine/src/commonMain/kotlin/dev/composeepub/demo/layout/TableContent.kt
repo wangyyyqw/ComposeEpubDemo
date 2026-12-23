@@ -175,7 +175,7 @@ internal class TableCellContentBuilder(
         box: FlowBox,
     ) {
         val style = node.style
-        if (style.display == CssDisplay.None || blockAtRoot && node.source != StyledElementSource.Document) return
+        if (style.display == CssDisplay.None) return
         val background = style.backgroundColor ?: inheritedBackground
         val inlineBox = style.display == CssDisplay.InlineBlock && style.visibility == CssVisibility.Visible
         val atomicBox = style.display == CssDisplay.InlineBlock && style.writingMode == CssWritingMode.HorizontalTb &&
@@ -336,13 +336,28 @@ internal class TableCellContentBuilder(
             it.layoutOffset < first && it.kind == ReaderSourceMarkerKind.HardBreak && it.firstOffset == it.endOffset
         }?.layoutOffset ?: first
         val trimmed = if (paragraph.boxes.isEmpty()) paragraph.slice(start, last) else paragraph
-        val delta = offset - trimmed.firstOffset
-        return trimmed.copy(
+        return trimmed.alignCellSource()
+    }
+
+    /** 伪元素可以让格首尾空白可见。保留显示字符，原文仍按章节坐标裁掉两端空白。 */
+    private fun InlineParagraph.alignCellSource(): InlineParagraph {
+        val start = firstOffset + sourceText.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val end = firstOffset + sourceText.indexOfLast { !it.isWhitespace() } + 1
+        if (start == offset && end == offset + sourceText.length) return this
+        fun anchor(value: Int) = offset + (value.coerceIn(start, end) - start)
+        return copy(
             firstOffset = offset,
-            sourceRuns = trimmed.sourceRuns.map { it.copy(firstOffset = it.firstOffset + delta, endOffset = it.endOffset + delta) },
-            sourceMarkers = trimmed.sourceMarkers.map { it.copy(firstOffset = it.firstOffset + delta, endOffset = it.endOffset + delta) },
-            images = trimmed.images.map { it.copy(anchorOffset = it.anchorOffset + delta) },
-            boxes = trimmed.boxes.map { it.copy(anchorOffset = it.anchorOffset + delta) },
+            sourceText = sourceText.substring(start - firstOffset, end - firstOffset),
+            sourceRuns = sourceRuns.mapNotNull { run ->
+                val from = run.layoutStart + (start - run.firstOffset).coerceAtLeast(0)
+                val until = run.layoutEnd - (run.endOffset - end).coerceAtLeast(0)
+                run.intersectLayout(from, until)?.let {
+                    it.copy(firstOffset = anchor(it.firstOffset), endOffset = anchor(it.endOffset))
+                }
+            },
+            sourceMarkers = sourceMarkers.map { it.copy(firstOffset = anchor(it.firstOffset), endOffset = anchor(it.endOffset)) },
+            images = images.map { it.copy(anchorOffset = anchor(it.anchorOffset)) },
+            boxes = boxes.map { it.copy(anchorOffset = anchor(it.anchorOffset)) },
         )
     }
 

@@ -33,6 +33,26 @@ class TableSourceBoundaryTest {
         "body {font-family:monospace;font-size:20px;line-height:40px} table{border-spacing:0} rt,rtc{font-size:10px}"
 
     @Test
+    fun 单元格伪元素包围的空白不改变原文范围() {
+        fixture("<table><tr><td> 甲 </td></tr></table><p>尾</p>",
+            extraCss = "td::before{content:'['}td::after{content:']'}") { chapter, pages, coordinates ->
+            assertEquals("[ 甲 ]", layoutText(pages))
+            assertEquals("甲尾", pages.joinToString("") { it.sourceText })
+            assertSources(chapter, pages, coordinates)
+        }
+    }
+
+    @Test
+    fun 格内生成前后缀只参与排版且保留段间分隔和正文命中() {
+        fixture("<table><tr><td><p>甲</p><p>乙</p></td></tr></table><p>尾</p>",
+            extraCss = "td p::before{content:'问：'}td p::after{content:'！'}") { chapter, pages, coordinates ->
+            assertEquals("问：甲！\n问：乙！", layoutText(pages))
+            assertEquals("甲\n乙尾", pages.joinToString("") { it.sourceText })
+            assertSources(chapter, pages, coordinates)
+        }
+    }
+
+    @Test
     fun `格内四个分隔进入章节锚点串但不制造DOM偏移`() {
         fixture("<table><tr><td>前<ruby>𠮷<rt style='display:block'>😀中</rt>後" +
             "<rp style='display:block'>[</rp>尾<rt>note</rt></ruby>末</td></tr></table>") { chapter, pages, coordinates ->
