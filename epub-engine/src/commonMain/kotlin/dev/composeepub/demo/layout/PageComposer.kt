@@ -12,6 +12,7 @@ import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssClear
+import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssEmptyCells
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssDirection
@@ -982,6 +983,12 @@ internal class PageComposer(
     }
 
     fun floatBox(float: PreparedFloatBox) {
+        if (float.blockPages.size > 1) {
+            finishFloatPages()
+            placeFloatPart(FloatContinuation(float))
+            publishStable()
+            return
+        }
         val style = float.node.style
         val (owner, origin, band) = placeFloat(style, float.containingBox, float.contentSize)
         decorateFloat(float, owner, band.left, band.right - band.left)
@@ -993,10 +1000,35 @@ internal class PageComposer(
         publishStable()
     }
 
+    private fun placeFloatPart(flow: FloatContinuation) {
+        val float = flow.box
+        val index = flow.next++
+        val page = float.blockPages[index]
+        val size = Size(float.contentSize.width, page.flowExtent)
+        val (owner, origin, band) = placeFloat(float.node.style, float.containingBox, size, index > 0)
+        val last = index == float.blockPages.lastIndex
+        val before = draft.tableBorders.size
+        decorateFloat(float, owner, band.left, band.right - band.left)
+        if (draft.tableBorders.size > before) {
+            val borders = draft.tableBorders
+            borders[borders.lastIndex] = borders.last().copy(starts = index == 0, ends = last,
+                clone = float.node.style.clonesDecoration())
+        }
+        val following = offset
+        placeSubPage(page, origin, owner.id, reserveSubPage(page))
+        offset = maxOf(following, float.blockPages.last().endOffset)
+        if (last) draft.sourceText.append(flow.deferred) else draft.continuation = flow
+        addFloat(if (last) band else band.copy(bottom = height.toFloat()))
+    }
+
+    private fun finishFloatPages() {
+        while (draft.continuation != null) writePage()
+    }
+
     private data class PlacedFloat(val owner: ReaderPaintGroup, val origin: Offset, val band: FloatBand)
 
     /** 绕排使用外边距盒，装饰使用边框盒，内容原点只叠加一次边距。 */
-    private fun placeFloat(style: CssStyle, box: FlowBox, size: Size): PlacedFloat {
+    private fun placeFloat(style: CssStyle, box: FlowBox, size: Size, continued: Boolean = false): PlacedFloat {
         checkCancellation()
         val margin = style.margin
         val marginLeft = margin.left.resolve(box.width)
@@ -1008,11 +1040,17 @@ internal class PageComposer(
         val borderHeight = top + size.height + style.padding.bottom.resolve(box.width) + style.border.bottom.effectiveWidth
         val outerWidth = marginLeft + borderWidth + margin.right.resolve(box.width)
         val outerHeight = marginTop + borderHeight + marginBottom
-        val side = if (style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
-        fun locate() = floats.place(flowTop(trimMargin = false), outerWidth, outerHeight, side, box.left, box.left + box.width)
+        val side = if (style.float == CssFloat.Right) FloatSide.Right else FloatSide.Left
+        val painted = outerHeight - minOf(0f, marginBottom)
+        fun locate(): FloatPlacement {
+            val requested = if (continued) cloneLeading else flowTop(trimMargin = false)
+            // 空页首部折叠的正外边距只使用浮动框放下后剩余的空间。
+            val start = if (draft.hasContent) requested else minOf(requested, maxOf(cloneLeading, height - painted))
+            return floats.place(start, outerWidth, outerHeight, side, box.left, box.left + box.width)
+        }
         var placement = locate()
         // 碰撞可能把图片推到页底。负下边距只缩短绕排范围，分页仍需容纳完整边框。
-        val bottom = placement.top + outerHeight - minOf(0f, marginBottom)
+        val bottom = placement.top + painted
         if (bottom > height + fitPolicy.tolerance && draft.hasContent) {
             writePage()
             placement = locate()
@@ -1054,7 +1092,7 @@ internal class PageComposer(
             placeLine(measured, origin.x, lineTop, 0f, groupId)
             lineTop += measured.box.height
         }
-        float.blockPage?.let { page ->
+        float.blockPages.singleOrNull()?.let { page ->
             placeSubPage(page, origin, groupId, reserveSubPage(page))
         }
     }
@@ -1122,7 +1160,7 @@ internal class PageComposer(
             page.textSlices.map { it.paintOrder } + page.images.map { it.paintOrder } +
             page.backgrounds.map { it.paintOrder } + page.borders.map { it.paintOrder } +
             page.inlineBoxes.map { it.paintOrder } + page.galleries.map { it.paintOrder } +
-            page.paintGroups.map { it.order }).maxOrNull() ?: 0
+            page.paintGroups.map { it.order } + page.tableFlowLines.map { it.order }).maxOrNull() ?: 0
         val firstOrder = draft.nextOrder()
         // 注音使用宿主行 order + 1；保留原整数间隔，不能把已用 order 压缩排序。
         draft.paintOrder += lastOrder + 1
@@ -1165,6 +1203,13 @@ internal class PageComposer(
         val lineBase = draft.lines.size
         draft.lines += page.lines.map { it.placed() }
         draft.tableLines += page.tableLines.map { it.placed() }
+        for (flow in page.tableFlowLines) {
+            if (flow.cells.isEmpty()) continue
+            draft.tableFlowLines += flow.copy(
+                bottom = flow.bottom + origin.y, order = orderFor(flow.order), paintGroupId = groupFor(flow.paintGroupId),
+                cells = flow.cells.map { it.copy(rect = it.rect.translate(origin), order = orderFor(it.order)) },
+            )
+        }
         draft.slices += page.textSlices.map { slice ->
             slice.copy(origin = slice.origin + origin, top = slice.top + origin.y, bottom = slice.bottom + origin.y,
                 paintGroupId = groupFor(slice.paintGroupId), paintOrder = orderFor(slice.paintOrder),
@@ -1243,6 +1288,8 @@ internal class PageComposer(
         checkCancellation()
         val wantLeft = clear == CssClear.Left || clear == CssClear.Both
         val wantRight = clear == CssClear.Right || clear == CssClear.Both
+        val side = draft.continuation?.box?.node?.style?.float
+        if (wantLeft && side == CssFloat.Left || wantRight && side == CssFloat.Right) finishFloatPages()
         val top = flowTop(trimMargin = false)
         val target = maxOf(
             top,
@@ -1479,6 +1526,7 @@ internal class PageComposer(
     fun table(table: MeasuredTable, box: FlowBox, endings: List<PreparedBox>) {
         checkCancellation()
         if (table.rowHeights.isEmpty() || table.width <= 0f || table.height <= 0f) return
+        if (draft.continuation != null) clearFloat(CssClear.Both)
         advanceLeading()
         val flow = TablePageFlow(table, height.toFloat(), checkCancellation)
         while (!flow.done) {
@@ -1747,6 +1795,7 @@ internal class PageComposer(
 
     fun finish(): List<ReaderPage> {
         checkCancellation()
+        finishFloatPages()
         // 章尾的折叠外边距已没有后继段落。普通换页仍由下一段消费待定间距。
         limitPageEndMargin()
         if (draft.hasContent || draft.positioned.isNotEmpty() || pages.isEmpty()) writePage()
@@ -2192,8 +2241,10 @@ internal class PageComposer(
                 bottom = flow.bottom + shift.y, cells = flow.cells.map { it.copy(rect = it.rect.translate(shift)) },
             )
         }
+        val continuation = draft.continuation
+        val end = continuation?.deferFollowingText(draft) ?: offset
         pages += ReaderPage(
-            chapter.spineIndex, chapter.path, width, height, draft.firstOffset, offset,
+            chapter.spineIndex, chapter.path, width, height, draft.firstOffset, end,
             draft.sourceText.toString(), draft.firstCfi, draft.endCfi, lines, images, backgrounds, slices, borders,
             authorPageBackground, authorPageGradient, authorPageBackgroundImage,
             rubies,
@@ -2210,17 +2261,36 @@ internal class PageComposer(
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,
         ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
-        draft = PageDraft(offset)
+        draft = PageDraft(end)
         floats.clear()
         used = 0f
         acceptedEnds = emptySet()
         cloneLeading = if (repeatDecoration) activeBands.sumOf {
             if (it.continued) it.band.container?.takeIf { container -> container.clone }?.top?.toDouble() ?: 0.0 else 0.0
         }.toFloat() else 0f
+        if (continuation != null) placeFloatPart(continuation)
     }
 }
 
+/** 后文可与浮动框同时显示，章节原文要等浮动框结束才能按文档顺序交付。 */
+private class FloatContinuation(
+    val box: PreparedFloatBox,
+    var next: Int = 0,
+    val deferred: StringBuilder = StringBuilder(),
+) {
+    fun deferFollowingText(draft: PageDraft): Int {
+        val end = box.blockPages[next].firstOffset
+        val count = end - draft.firstOffset
+        deferred.appendRange(draft.sourceText, count, draft.sourceText.length)
+        draft.sourceText.setLength(count)
+        return end
+    }
+
+    fun snapshot() = FloatContinuation(box, next, StringBuilder(deferred))
+}
+
 private class PageDraft(val firstOffset: Int) {
+    var continuation: FloatContinuation? = null
     var keepOpeningMargin = false
     var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
@@ -2277,6 +2347,7 @@ private class PageDraft(val firstOffset: Int) {
     }
 
     fun copy() = PageDraft(firstOffset).also { result ->
+        result.continuation = continuation?.snapshot()
         result.keepOpeningMargin = keepOpeningMargin
         result.positioned.addAll(positioned)
         result.sourceText.append(sourceText)

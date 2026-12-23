@@ -99,7 +99,29 @@ class ComplexPaginationRegressionTest {
     }
 
     @Test
-    fun 跨页浮动栏组回退完整多栏流且不截断不重叠() {
+    fun 右浮动框内表跨页仍保留单元格命中和左侧正文() {
+        val rows = (1..16).joinToString("") { "<tr><td>A$it</td><td>B$it</td></tr>" }
+        val body = "<div class='box'><table><tr><td><table>$rows</table></td></tr></table></div>" +
+            "<p>正文</p><p class='end'>结束</p>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:12px}.box{float:right;width:120px}" +
+            "table{border-collapse:collapse;table-layout:fixed;width:100%}td{padding:1px;border:1px solid blue}" +
+            ".end{clear:both}"
+        render(body, css, 82) { chapter, pages ->
+            assertEquals((1..16).joinToString("") { "A$it" + "B$it" } + "正文结束", pages.joinToString("") { it.sourceText })
+            assertOffsetsAndCfis(chapter, pages)
+            assertTrue(pages.first().lines.any { it.label == "正文" })
+            val parts = pages.filter { it.tableLines.isNotEmpty() }
+            assertTrue(parts.size >= 3)
+            for (page in parts) {
+                assertTrue(page.tableLines.all { it.rect.left >= 120f && it.rect.bottom <= 82f })
+                val cells = page.tableFlowLines.flatMap { it.cells }
+                assertTrue(cells.size > 1 && cells.all { it.rect.left >= 120f && it.rect.right <= 240f })
+            }
+        }
+    }
+
+    @Test
+    fun 跨页浮动栏组保留多栏与侧边正文且不截断不重叠() {
         val lines = (1..24).joinToString("<br/>") { "C$it" }
         val body = "<div class='cols'><p>$lines</p></div><p class='after'>AFTER</p>"
         val css = "*{margin:0;padding:0;font-size:10px;line-height:10px}" +
@@ -111,8 +133,9 @@ class ComplexPaginationRegressionTest {
                 assertEquals(expected, pages.joinToString("") { it.sourceText })
                 assertOffsetsAndCfis(chapter, pages)
                 assertTrue(pages.all { page -> page.lines.all { it.rect.bottom <= height + .01f } },
-                    "页面文字不能越过页高：h=$height")
+                    "页高 $height，越界行 ${pages.flatMap { it.lines }.filter { it.rect.bottom > height }.map { it.label to it.rect }}")
                 assertTrue(pages.flatMap { it.lines }.all { it.rect.left in 0f..120.01f })
+                assertEquals(120f, pages.first().lines.single { it.label == "AFTER" }.rect.left, .01f)
             }
         }
     }

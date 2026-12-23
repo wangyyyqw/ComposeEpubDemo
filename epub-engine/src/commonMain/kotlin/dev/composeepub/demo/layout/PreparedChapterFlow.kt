@@ -22,7 +22,7 @@ import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
-    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f), FlexStrict0(0f),
+    Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f), NestedStrict0(0f),
 }
 
 /** 只估算调用期准备队列持有的引用及共享布局/位图，不是 RSS 或内存硬上限。 */
@@ -125,7 +125,7 @@ internal class PreparedFloatBox(
     val paragraph: PreparedParagraph?,
     val containingBox: FlowBox,
     val contentSize: Size,
-    val blockPage: ReaderPage? = null,
+    val blockPages: List<ReaderPage> = emptyList(),
 ) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.floatBox(this)
 }
@@ -258,12 +258,12 @@ internal class PreparedChapterFlow(
     private val observer: ((PreparedFlowUsage) -> Unit)?,
     initialOffset: Int = 0,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
-    flexItem: Boolean = false,
+    strictHeight: Boolean = false,
 ) {
     private val preflight = inspectFlow(root, checkCancellation)
     private val floatFlow = root.hasFloatFlow(checkCancellation)
     // 子页会整体嵌入格位，不能把普通章节的两像素容差带到外部边框。
-    private val normalPolicy = if (flexItem) ChapterFitPolicy.FlexStrict0 else ChapterFitPolicy.NormalTolerance2
+    private val normalPolicy = if (strictHeight) ChapterFitPolicy.NestedStrict0 else ChapterFitPolicy.NormalTolerance2
     // 冻结浮动分页整章按完整行盒判定页底，清除浮动后也不使用普通章节的两像素余量。
     private var policy = when {
         layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis -> ChapterFitPolicy.Pending
@@ -423,10 +423,10 @@ internal class PreparedChapterFlow(
     }
 
     fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,
-        blockPage: ReaderPage? = null) {
+        blockPages: List<ReaderPage> = emptyList()) {
         paragraph?.lines?.lastOrNull()?.let { offset = it.line.endOffset }
-        blockPage?.let { offset = it.endOffset }
-        emitContent(PreparedFloatBox(node, paragraph, containingBox, contentSize, blockPage))
+        blockPages.lastOrNull()?.let { offset = it.endOffset }
+        emitContent(PreparedFloatBox(node, paragraph, containingBox, contentSize, blockPages))
     }
 
     fun table(table: MeasuredTable, box: FlowBox) {
@@ -652,7 +652,7 @@ private class PreparedReferenceMeter {
 
     private fun resources(event: PreparedEvent, delta: Int) {
         if (event is PreparedPositioned) event.page.resources(delta, ::layout, ::bitmap)
-        if (event is PreparedFloatBox) event.blockPage?.resources(delta, ::layout, ::bitmap)
+        if (event is PreparedFloatBox) event.blockPages.forEach { it.resources(delta, ::layout, ::bitmap) }
         if (event is PreparedGallery) {
             event.gallery.frames.forEach { frame ->
                 frame.pages.forEach { page -> page.resources(delta, ::layout, ::bitmap) }
@@ -730,7 +730,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedPositioned -> 128L + page.estimatedPreparedBytes()
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() } +
-        (blockPage?.estimatedPreparedBytes() ?: 0L)
+        blockPages.sumOf { it.estimatedPreparedBytes() }
     is PreparedTable -> table.preparedBytes()
     is PreparedMulticol -> 512L + multicol.items.sumOf { item ->
         128L + item.lines.sumOf { it.preparedBytes() } + (item.nested?.estimatedPreparedBytes() ?: 0L)

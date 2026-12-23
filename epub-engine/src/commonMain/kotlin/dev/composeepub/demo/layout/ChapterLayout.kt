@@ -389,7 +389,7 @@ private class ChapterFlow(
     private var decorations = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
     private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset, height ->
-        nestedPages(node, box, offset, includeRoot = false, flexHeight = height)
+        nestedPages(node, box, offset, includeRoot = false, strictHeight = height)
     }
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation) { node, box, offset ->
         nestedPages(node, box, offset, includeRoot = true)
@@ -673,7 +673,7 @@ private class ChapterFlow(
         val radius = box.borderWidth / 2f
         if (radius <= 0f) return null
         val center = box.borderLeft + radius
-        val original = measureFloatBlocks(node, box.content) ?: return null
+        val original = measureFloatBlocks(node, box.content)?.singleOrNull() ?: return null
         val natural = original.flowExtent + box.insetTop + box.insetBottom
         if (original.ellipseInsets(box, natural)?.first == box.insetTop) return null
         val available = viewportHeight - parent.ancestorExtent
@@ -683,7 +683,7 @@ private class ChapterFlow(
         for (candidate in listOf(inscribed, inscribed + style.fontSize)) {
             val width = minOf(box.content.width, candidate)
             val content = box.content.copy(left = center - width / 2f, width = width)
-            val page = measureFloatBlocks(node, content) ?: continue
+            val page = measureFloatBlocks(node, content)?.singleOrNull() ?: continue
             val (top, bottom) = page.ellipseInsets(box, available) ?: continue
             val side = radius - width / 2f
             val padding = style.padding.copy(
@@ -909,7 +909,7 @@ private class ChapterFlow(
             parent.width, lines.sumOf { it.box.height.toDouble() }.toFloat(), parent.definiteHeight,
         )
         val outerHeight = marginTop + box.insetTop + contentHeight + box.insetBottom + marginBottom
-        if (outerHeight > viewportHeight + 0.01f) return false
+        if (outerHeight > viewportHeight + 0.01f) return prepareBlockFloat(node, parent)
 
         val measured = paragraph?.let {
             PreparedParagraph(it, style, box.content, lines) { start, width ->
@@ -920,16 +920,19 @@ private class ChapterFlow(
         return true
     }
 
+    private fun StyledElement.canFloatAsBlock(width: Float, singleImage: Boolean): Boolean {
+        if (style.position != CssPosition.Static || style.breakBefore || style.breakAfter || style.breakAfterAvoid) return false
+        val declared = (style.width ?: style.maxWidth)?.resolveOrNull(width) ?: return false
+        if (declared <= 0f) return false
+        return singleImage || style.columnCount != null || style.columnWidth != null ||
+            children.any { it is StyledElement && (it.style.display == CssDisplay.Block || it.style.display == CssDisplay.Table) } ||
+            hasInlineImage(checkCancellation) || hasOnlyTextFloatInlines(checkCancellation)
+    }
+
     private suspend fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
         val singleImage = !node.isImage() && node.onlyFlowImage(checkCancellation) != null
-        if (lists.isNotEmpty() || pendingMarker != null || style.position != CssPosition.Static ||
-            style.breakBefore || style.breakAfter || style.breakAfterAvoid ||
-            (!singleImage && style.columnCount == null && style.columnWidth == null &&
-                node.children.none { it is StyledElement && it.style.display == CssDisplay.Block } &&
-                !node.hasInlineImage(checkCancellation)) ||
-            (style.width ?: style.maxWidth)?.resolveOrNull(parent.width)?.takeIf { it > 0f } == null
-        ) return false
+        if (lists.isNotEmpty() || pendingMarker != null || !node.canFloatAsBlock(parent.width, singleImage)) return false
         val top = style.margin.top.resolve(parent.width)
         val right = style.margin.right.resolve(parent.width)
         val bottom = style.margin.bottom.resolve(parent.width)
@@ -941,8 +944,13 @@ private class ChapterFlow(
         if (contentWidth <= 0f || right + left + box.borderWidth > parent.width + .01f ||
             !node.hasOrdinaryFloatBlocks(contentWidth, checkCancellation)
         ) return false
-        val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f, allowsTextFloat = false)
-        val page = measureFloatBlocks(node, localBox) ?: return false
+        val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f,
+            allowsTextFloat = false, pageInsets = 0f)
+        val available = (viewportHeight - parent.pageInsets - top - box.insetTop - box.insetBottom - maxOf(bottom, 0f)).toInt()
+        val pages = measureFloatBlocks(node, localBox, available) ?: return false
+        if (pages.size > 1 && (singleImage || style.height != null || style.maxHeight != null ||
+            style.clipOverflow || style.minHeight != null)) return false
+        val page = pages.first()
         // 包含块高度不确定时，浮动图片容器的百分比高度由图片自然高度决定。
         val sizing = if (singleImage && parent.definiteHeight == null && style.height?.unit == CssLengthUnit.Percent)
             style.copy(height = null) else style
@@ -950,7 +958,7 @@ private class ChapterFlow(
         val paintedHeight = top + box.insetTop + contentHeight + box.insetBottom
         if (contentHeight + .01f < page.flowExtent || paintedHeight + maxOf(0f, bottom) > viewportHeight + .01f ||
             singleImage && paintedHeight + bottom <= 0f) return false
-        prepared.floatBox(node, null, parent, Size(contentWidth, contentHeight), page)
+        prepared.floatBox(node, null, parent, Size(contentWidth, contentHeight), pages)
         return true
     }
 
@@ -976,28 +984,37 @@ private class ChapterFlow(
         margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
             padding.right.resolve(width) + border.horizontal
 
-    private suspend fun measureFloatBlocks(node: StyledElement, box: FlowBox): ReaderPage? {
-        val page = nestedPages(node, box, prepared.offset, includeRoot = false).singleOrNull() ?: return null
-        val extent = page.flowExtent
-        if (extent > viewportHeight + .01f || page.galleries.isNotEmpty() || page.tableFlowLines.isNotEmpty()) return null
-        if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
-            page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
-        ) return null
-        return page
+    private suspend fun measureFloatBlocks(node: StyledElement, box: FlowBox, limit: Int? = null): List<ReaderPage>? {
+        val height = limit ?: viewportHeight
+        if (height < 1) return null
+        val pages = nestedPages(node, box, prepared.offset, includeRoot = false, strictHeight = limit)
+        if (pages.isEmpty()) return null
+        for (page in pages) {
+            checkCancellation()
+            val extent = page.flowExtent
+            if (extent > height + .01f || page.galleries.isNotEmpty()) return null
+            if (page.tableFlowLines.any { flow ->
+                    limit == null || flow.bottom > extent + .01f || flow.cells.any { it.rect.right > box.width + .01f }
+                }) return null
+            if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
+                page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
+            ) return null
+        }
+        return pages
     }
 
     /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
     private suspend fun nestedPages(
-        node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean, flexHeight: Int? = null,
+        node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean, strictHeight: Int? = null,
     ): List<ReaderPage> {
-        val pageHeight = flexHeight ?: viewportHeight
+        val pageHeight = strictHeight ?: viewportHeight
         val pages = PageComposer(
             chapter, viewportWidth, pageHeight, cfi, false,
             checkCancellation = checkCancellation, initialOffset = offset,
             backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
             preservePageStartMargin = true, layoutContract = layoutContract,
         )
-        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract, flexItem = flexHeight != null)
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract, strictHeight = strictHeight != null)
         try {
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
                 viewportWidth, pageHeight, false, decorations, layoutContract)
@@ -1479,7 +1496,7 @@ private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation
         is StyledElement -> {
             val css = child.style
             css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
-                (css.display == CssDisplay.Block || css.display == CssDisplay.Inline ||
+                (css.display == CssDisplay.Block || css.display == CssDisplay.Inline || css.display == CssDisplay.Table ||
                     css.display == CssDisplay.InlineBlock && child.supportsInlineBoxContent(checkCancellation)) &&
                 css.float == CssFloat.None &&
                 // 浮动子树独立排版，内部清除块不会清除外面的同级浮动。
@@ -1490,8 +1507,9 @@ private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation
                 !css.breakBefore && !css.breakAfter && !css.breakInsideAvoid && !css.breakAfterAvoid &&
                 child.tag !in setOf("ul", "ol", "li") && !child.isDuokanGallery() &&
                 listOf(css.margin.top, css.margin.right, css.margin.bottom, css.margin.left).all { it.resolve(width) >= 0f } &&
-                child.hasOrdinaryFloatBlocks(if (css.display == CssDisplay.Block) css.resolveBoxWidth(width) else width,
-                    checkCancellation)
+                (css.display == CssDisplay.Table ||
+                    child.hasOrdinaryFloatBlocks(if (css.display == CssDisplay.Block) css.resolveBoxWidth(width) else width,
+                        checkCancellation))
         }
     }
 }

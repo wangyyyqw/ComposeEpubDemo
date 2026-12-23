@@ -150,16 +150,60 @@ class BlockFloatPaginationTest {
     }
 
     @Test
-    fun `过高块浮动保持普通块流回退且来源连续`() {
+    fun `过高块浮动逐页绕排并保持来源连续`() {
         val first = "ONE TWO ".repeat(19) + "ONE TWO"
         val second = "TAIL"
-        val body = "<div class='float'><p>$first</p><p>$second</p></div><p>$bodyText</p>"
+        val after = bodyText.repeat(3)
+        val body = "<div class='float'><p>$first</p><p>$second</p></div><p>$after</p>"
         render(body, ".float {float:left;width:96px;margin-right:8px}", height = 100) { chapter, pages ->
             assertTrue(pages.size > 1)
             val following = pages.flatMap { it.lines }.filter { it.firstOffset >= first.length + second.length }
             assertTrue(following.isNotEmpty())
-            assertTrue(following.all { it.rect.left < .5f })
-            assertSources(chapter, pages, first + second + bodyText)
+            assertTrue(pages.take(2).all { page -> page.lines.any { it.rect.left >= 104f } })
+            assertTrue(following.any { it.rect.left < .5f })
+            val index = ChapterPageIndex(chapter, pages)
+            for ((number, page) in pages.withIndex()) {
+                for (line in page.lines) {
+                    assertEquals(number, index.pageForCfi(assertNotNull(line.firstCfi)))
+                    assertTrue(line.rect.bottom <= 100f)
+                }
+            }
+            assertSources(chapter, pages, first + second + after)
+        }
+    }
+
+    @Test
+    fun 右浮动长框按净高续排并在清除浮动后恢复通栏() {
+        val blocks = (1..11).joinToString("") { "<p>R$it</p>" }
+        val text = (1..11).joinToString("") { "R$it" }
+        val html = "<div class='float'>$blocks</div><p>正文</p><p class='end'>结束</p>"
+        val css = ".float{float:right;width:90px;padding:3px;border:2px solid blue;margin-left:6px;" +
+            "box-decoration-break:slice}.end{clear:right}"
+        render(html, css, height = 96) { chapter, pages ->
+            assertSources(chapter, pages, text + "正文结束")
+            assertEquals(3, pages.size)
+            for ((i, page) in pages.withIndex()) {
+                val border = page.borders.single()
+                assertEquals(220f, border.rect.left, .01f)
+                assertEquals(i == 0, border.starts)
+                assertEquals(i == 2, border.ends)
+                assertTrue(border.rect.bottom <= 96f)
+                assertTrue(page.lines.filter { it.firstOffset < text.length }.all { it.rect.left == 225f })
+            }
+            assertTrue(pages.first().lines.any { it.firstOffset == text.length && it.rect.left == 0f })
+            assertTrue(pages.last().lines.last().rect.top >= pages.last().borders.single().rect.bottom)
+        }
+    }
+
+    @Test
+    fun 超高裸文字浮动在章尾排完且不吞正文() {
+        val text = "山水相依".repeat(20)
+        val css = ".float{float:left;width:96px;margin-right:8px;background:yellow}"
+        render("<div class='float'>$text</div><p>后文</p>", css, height = 80) { chapter, pages ->
+            assertSources(chapter, pages, text + "后文")
+            assertTrue(pages.size >= 3)
+            assertTrue(pages.first().lines.any { it.rect.left == 104f })
+            assertTrue(pages.all { it.lines.any { line -> line.firstOffset < text.length } })
         }
     }
 
