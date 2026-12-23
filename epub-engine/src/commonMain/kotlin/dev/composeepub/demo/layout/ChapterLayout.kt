@@ -1179,7 +1179,7 @@ private class ChapterFlow(
                 }
                 rubyDepth == 0 && block.style.writingMode == CssWritingMode.HorizontalTb &&
                     (current.background?.css === style && node.isSpacedGrapheme(box.width, checkCancellation) ||
-                        node.isStandaloneLabel(block, box.width)) -> {
+                        inlineDepth == 0 && node.isInlineTextLabel(block, box.width)) -> {
                     val outer = inline()
                     outer.openInlineMark()
                     val alignment = current.objectAlignment { span(it, null).span }
@@ -1314,15 +1314,17 @@ private fun StyledElement.isCenteredVerticalText(): Boolean =
         style.height != null && style.justifyContent == CssJustifyContent.Center &&
         style.alignItems == CssAlignItems.Center && children.singleOrNull() is StyledText
 
-/** 独占一行的带框或带底色标签按含内边距的宽度对齐，混排正文保留原有断行机会。 */
-private fun StyledElement.isStandaloneLabel(block: StyledElement, width: Float): Boolean {
+/** 独立标签和混排中带底色、左右边框及内边距的标签按整盒测量，超宽时仍按文字断行。 */
+private fun StyledElement.isInlineTextLabel(block: StyledElement, width: Float): Boolean {
     if (style.display != CssDisplay.Inline || style.visibility != CssVisibility.Visible ||
         style.direction != CssDirection.Ltr) return false
     val padded = style.backgroundColor != null &&
         style.padding.left.resolve(width) + style.padding.right.resolve(width) > 0f
     if (!padded && style.border.horizontal + style.border.vertical <= 0f) return false
     val text = children.singleOrNull() as? StyledText ?: return false
-    return text.sourcePath != null && text.text.isNotBlank() && block.children.all {
+    if (text.sourcePath == null || text.text.isBlank()) return false
+    if (padded && style.border.left.effectiveWidth > 0f && style.border.right.effectiveWidth > 0f) return true
+    return block.children.all {
         it === this || it is StyledText && it.text.isBlank() ||
             it is StyledElement && (it.tag == "br" || it.flowRole(0) != FlowRole.Inline)
     }

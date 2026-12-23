@@ -76,9 +76,33 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
-    fun 超宽带框文字回到普通换行并保留原文() {
-        render("<p><b style='border:1px solid red;padding:0 5px'>一二三四五六七八</b></p>", width = 65) {
+    fun 正文中的多字标签保留圆角边框和两侧间距() {
+        val style = "background:#f0e6d2;border:1px solid #d4b483;border-radius:3px;padding:3px 4px;margin:0 3px"
+        render("<p style='text-align:center;padding-top:10px'>前<span style='$style'>多字标签</span>后</p>") {
             chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals("前多字标签后", page.sourceText)
+            val frame = page.borders.single()
+            assertNotNull(frame.roundedBox)
+            assertEquals(frame.rect, page.backgrounds.single().rect)
+            fun glyph(index: Int) = page.boundsForRange(index, index + 1).single()
+            assertEquals(3f, frame.rect.left - glyph(0).right, .1f)
+            assertEquals(5f, glyph(1).left - frame.rect.left, .1f)
+            assertEquals(5f, frame.rect.right - glyph(4).right, .1f)
+            assertEquals(3f, glyph(5).left - frame.rect.right, .1f)
+            val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            val pixels = ImageIO.read(raster(page, paint).inputStream())
+            val y = frame.rect.center.y.toInt()
+            assertEquals(0xffd4b483.toInt(), pixels.getRGB(frame.rect.left.toInt(), y), frame.rect.toString())
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 超宽带框文字回到普通换行并保留原文() {
+        val label = "<b style='border:1px solid red;padding:0 5px'>一二三四五六七八</b>"
+        val mixed = "前<span style='background:yellow;border:1px solid red;padding:0 5px'>一二三四五六七八</span>后"
+        for (content in listOf(label, mixed)) render("<p>$content</p>", width = 65) { chapter, pages, source, _ ->
             assertTrue(pages.single().lines.size > 1)
             assertEquals(source, pages.single().sourceText)
             assertLeafHits(chapter, pages, source)
