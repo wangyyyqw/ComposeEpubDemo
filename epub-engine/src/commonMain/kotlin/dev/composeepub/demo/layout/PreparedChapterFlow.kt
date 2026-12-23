@@ -116,9 +116,8 @@ internal class PreparedFloatImage(
     val node: StyledElement,
     val image: ResolvedImage,
     val box: FlowBox,
-    val side: FloatSide,
 ) : PreparedContent() {
-    override fun consume(pages: PageComposer) = pages.floatImage(node, image, box, side, endings)
+    override fun consume(pages: PageComposer) = pages.floatImage(node, image, box)
 }
 
 internal class PreparedFloatBox(
@@ -417,8 +416,7 @@ internal class PreparedChapterFlow(
 
     fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        val side = if (node.style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
-        emitContent(PreparedFloatImage(node, image, box, side))
+        emitContent(PreparedFloatImage(node, image, box))
     }
 
     fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,

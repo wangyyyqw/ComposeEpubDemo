@@ -1427,7 +1427,7 @@ private fun StyledElement.supportsBasicTextFloat(): Boolean {
     val style = this.style
     return style.display in setOf(CssDisplay.Block, CssDisplay.Inline, CssDisplay.InlineBlock) && style.direction == CssDirection.Ltr &&
         style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
-        style.whiteSpace == CssWhiteSpace.Normal && !style.breakInsideAvoid &&
+        style.whiteSpace == CssWhiteSpace.Normal &&
         style.initialLetterLines == null && style.clipPath == null && style.transforms.isEmpty() &&
         style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
         style.mixBlendMode == CssMixBlendMode.Normal && source == StyledElementSource.Document
@@ -1472,14 +1472,16 @@ private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation
         is StyledElement -> {
             val css = child.style
             css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
-                css.display in setOf(CssDisplay.Block, CssDisplay.Inline) && css.float == CssFloat.None &&
+                (css.display == CssDisplay.Block || css.display == CssDisplay.Inline ||
+                    css.display == CssDisplay.InlineBlock && child.supportsInlineBoxContent(checkCancellation)) &&
+                css.float == CssFloat.None &&
                 // 浮动子树独立排版，内部清除块不会清除外面的同级浮动。
                 (css.clear == CssClear.None || css.display == CssDisplay.Block && child.children.isEmpty()) &&
                 css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
                 css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
                 css.columnCount == null && css.columnWidth == null && css.initialLetterLines == null &&
                 !css.breakBefore && !css.breakAfter && !css.breakInsideAvoid && !css.breakAfterAvoid &&
-                child.tag !in setOf("ul", "ol", "li", "figure") && !child.isDuokanGallery() &&
+                child.tag !in setOf("ul", "ol", "li") && !child.isDuokanGallery() &&
                 listOf(css.margin.top, css.margin.right, css.margin.bottom, css.margin.left).all { it.resolve(width) >= 0f } &&
                 child.hasOrdinaryFloatBlocks(if (css.display == CssDisplay.Block) css.resolveBoxWidth(width) else width,
                     checkCancellation)

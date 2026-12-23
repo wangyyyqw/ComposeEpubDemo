@@ -27,6 +27,29 @@ class BlockFloatPaginationTest {
         "body {font-family:monospace;font-size:16px;line-height:20px;text-align:left} p {text-indent:0} "
 
     @Test
+    fun 嵌套插图和行内图注随浮动框整体换页并在图下恢复通栏() {
+        val html = "<p class='prev'>PRE</p><div class='float'><figure><img src='cover.png'/>" +
+            "<figcaption><span>图一</span></figcaption></figure></div><p>$bodyText</p>"
+        val css = ".prev{height:80px}.float{float:left;width:100px;margin-right:8px;break-inside:avoid}" +
+            "figure,figcaption{margin:0;padding:0}img{display:block;width:100%;height:40px}" +
+            "span{display:inline-block;padding:2px;background:yellow}"
+        render(html, css, height = 120, image = ImageBitmap(100, 40)) { chapter, pages ->
+            assertEquals("PRE", pages.first().sourceText)
+            val page = pages[1]
+            val image = page.images.single()
+            assertEquals(0f, image.rect.top, .01f)
+            val caption = page.inlineBoxes.single().rect
+            assertTrue(caption.top >= image.rect.bottom - .01f)
+            val lines = page.lines.filter { it.firstOffset >= 5 }
+            assertEquals(108f, lines.first().rect.left, .01f)
+            assertTrue(lines.filter { it.rect.top < caption.bottom }.all { it.rect.left >= 107.9f })
+            assertTrue(lines.any { it.rect.left < .5f && it.rect.top >= caption.bottom })
+            assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            assertSources(chapter, pages, "PRE图一$bodyText")
+        }
+    }
+
+    @Test
     fun `普通块子段作为同一浮动绕排且保留独立样式来源和CFI`() {
         val first = "ONE TWO"
         val second = "THREE FOUR"

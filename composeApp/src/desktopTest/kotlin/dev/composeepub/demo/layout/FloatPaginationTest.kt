@@ -154,6 +154,53 @@ class FloatPaginationTest {
     }
 
     @Test
+    fun 浮动图片只计一次上边距并按完整装饰框绕排和清除() {
+        for (side in listOf("left", "right")) {
+            val css = "img{float:$side;width:60px;height:40px;padding:4px;border:2px solid red;margin:5px 8px 7px 10px}" +
+                ".end{clear:both}"
+            val after = EpubElement("p", mapOf("class" to "end"), listOf(EpubText("清除")))
+            val chapter = chapter(listOf(paragraph(img("art.png"), EpubText("绕排正文")), after), css)
+            val page = pages(chapter).single()
+            val image = page.images.single()
+            val frame = page.borders.single().rect
+            assertEquals(5f, frame.top, .01f)
+            assertEquals(72f, frame.width, .01f)
+            assertEquals(52f, frame.height, .01f)
+            assertEquals(frame.left + 6f, image.contentRect.left, .01f)
+            assertEquals(frame.top + 6f, image.contentRect.top, .01f)
+            assertEquals(60f, image.contentRect.width, .01f)
+            if (side == "left") assertTrue(page.lines.first().rect.left >= frame.right + 8f - .01f)
+            else assertEquals(312f, frame.right, .01f)
+            assertEquals(64f, page.lines.last().rect.top, .01f)
+            assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+        }
+    }
+
+    @Test
+    fun 浮图碰撞后放不下时换页重新找位置且正文沿新图绕排() {
+        val text = "图侧正文".repeat(8)
+        val css = "img{float:left;width:200px;height:54px;margin-right:6px}"
+        val input = chapter(listOf(paragraph(img("first.png"), img("second.png"), EpubText(text))), css)
+        val result = pages(input, height = 100)
+        val pictures = result.filter { it.images.isNotEmpty() }
+        assertEquals(2, pictures.size)
+        assertTrue(pictures.all { it.images.single().rect.top == 0f && it.images.single().rect.bottom <= 100f })
+        assertEquals(206f, pictures.last().lines.first().rect.left, .01f)
+        assertEquals(text, result.joinToString("") { it.sourceText })
+        assertTrue(result.zipWithNext().all { (a, b) -> a.endOffset == b.firstOffset })
+    }
+
+    @Test
+    fun 负下边距的直接浮图仍须将可见部分完整放入一页() {
+        val css = "img{float:right;width:80px;height:90px;margin-bottom:-30px}"
+        val input = chapter(listOf(paragraph(EpubText("前")), paragraph(img("art.png"), EpubText("后"))), css)
+        val result = pages(input, height = 100)
+        assertEquals(2, result.size)
+        assertEquals(90f, result.last().images.single().rect.bottom, .01f)
+        assertEquals("前后", result.joinToString("") { it.sourceText })
+    }
+
+    @Test
     fun `左浮图片后的文字按剩余宽度绕排且来源连续`() {
         val text = "浮动图片左侧绕排测试正文，后续文字必须避开图片矩形并保持原文顺序。".repeat(6)
         val page = pages(chapter(listOf(paragraph(img("float.png"), EpubText(text))), floatCss("left"))).single()

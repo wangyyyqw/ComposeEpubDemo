@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssBackgroundSize
@@ -964,94 +965,61 @@ internal class PageComposer(
     }
 
     /** 浮动图片不推进正文流；宽度含 margin，后续文字按页内占用绕排。 */
-    fun floatImage(
-        node: StyledElement,
-        image: ResolvedImage,
-        box: FlowBox,
-        side: FloatSide,
-        endings: List<PreparedBox>,
-    ) {
-        checkCancellation()
-        if (image.size.width <= 0f || image.size.height <= 0f) return
-        val style = node.style
-        val marginLeft = style.margin.left.resolve(box.width)
-        val marginRight = style.margin.right.resolve(box.width)
-        val marginTop = style.margin.top.resolve(box.width)
-        val marginBottom = style.margin.bottom.resolve(box.width)
-        val outerWidth = marginLeft + image.size.width + marginRight
-        val outerHeight = marginTop + image.size.height + marginBottom
-        var preferred = flowTop(trimMargin = false) + marginTop
-        if (preferred + outerHeight > height + fitPolicy.tolerance && draft.hasContent) {
-            writePage()
-            preferred = flowTop(trimMargin = false) + marginTop
-        }
-        val placement = floats.place(
-            preferred, outerWidth, outerHeight, side, box.left, box.left + box.width,
-        )
-        val contentLeft = placement.left + marginLeft
-        val contentTop = placement.top + marginTop
-        val rect = Rect(contentLeft, contentTop, contentLeft + image.size.width, contentTop + image.size.height)
+    fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
+        val (owner, origin, band) = placeFloat(node.style, box, image.size)
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
-        val owner = floatPaintGroup(style, rect)
         val created = ReaderImage(
-            offset, path, anchor, image.path, rect, image.bitmap, owner.id, draft.nextOrder(),
+            offset, path, anchor, image.path, Rect(origin, image.size), image.bitmap, owner.id, draft.nextOrder(),
         )
         created.imageFit = image.readerImageFit()
         draft.images += created
-        addGroupDecoration(style, owner)
-        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side))
+        addGroupDecoration(node.style, owner)
+        addFloat(band)
         draft.recordAnchors(anchor, anchor)
         publishStable()
     }
 
-    /** 空盒和行内文字共用浮动占位；背景、边框与透明度走既有页面绘制载荷。 */
     fun floatBox(float: PreparedFloatBox) {
-        checkCancellation()
         val style = float.node.style
-        val containingWidth = float.containingBox.width
-        val marginLeft = style.margin.left.resolve(containingWidth)
-        val marginRight = style.margin.right.resolve(containingWidth)
-        val marginTop = style.margin.top.resolve(containingWidth)
-        val marginBottom = style.margin.bottom.resolve(containingWidth)
-        val insetLeft = style.padding.left.resolve(containingWidth) + style.border.left.effectiveWidth
-        val insetRight = style.padding.right.resolve(containingWidth) + style.border.right.effectiveWidth
-        val insetTop = style.padding.top.resolve(containingWidth) + style.border.top.effectiveWidth
-        val insetBottom = style.padding.bottom.resolve(containingWidth) + style.border.bottom.effectiveWidth
-        val borderWidth = float.contentSize.width + insetLeft + insetRight
-        val borderHeight = float.contentSize.height + insetTop + insetBottom
-        val outerWidth = marginLeft + borderWidth + marginRight
-        val outerHeight = marginTop + borderHeight + marginBottom
-
-        val side = if (style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
-        val regionLeft = float.containingBox.left
-        val regionRight = regionLeft + float.containingBox.width
-        var preferredTop = flowTop(trimMargin = false)
-        var placement = floats.place(
-            preferredTop, outerWidth, outerHeight, side, regionLeft, regionRight,
-        )
-        // 负下边距只缩短绕排范围，分页仍需容纳完整的可见图片。
-        if (placement.top + outerHeight - minOf(0f, marginBottom) > height + fitPolicy.tolerance && draft.hasContent) {
-            writePage()
-            preferredTop = flowTop(trimMargin = false)
-            placement = floats.place(
-                preferredTop, outerWidth, outerHeight, side, regionLeft, regionRight,
-            )
-        }
-        val borderLeft = placement.left + marginLeft
-        val borderTop = placement.top + marginTop
-        val borderRect = Rect(borderLeft, borderTop, borderLeft + borderWidth, borderTop + borderHeight)
-        val owner = floatPaintGroup(style, borderRect)
-        val groupId = owner.id
-        decorateFloat(float, owner, placement.left, outerWidth)
-        placeFloatContent(float, Offset(borderLeft + insetLeft, borderTop + insetTop), groupId)
+        val (owner, origin, band) = placeFloat(style, float.containingBox, float.contentSize)
+        decorateFloat(float, owner, band.left, band.right - band.left)
+        placeFloatContent(float, origin, owner.id)
         val text = float.paragraph?.paragraph?.text?.text
         val glyphSize = if (style.width == null && float.node.tag == "span" && !text.isNullOrBlank() &&
             justifyGraphemeBoundaries(text, checkCancellation).size == 2) style.fontSize else 0f
-        addFloat(FloatBand(placement.left, placement.top, placement.left + outerWidth,
-            placement.top + outerHeight, side, glyphSize))
-        draft.hasFloats = true
+        addFloat(band.copy(singleGlyphSize = glyphSize))
         publishStable()
+    }
+
+    private data class PlacedFloat(val owner: ReaderPaintGroup, val origin: Offset, val band: FloatBand)
+
+    /** 绕排使用外边距盒，装饰使用边框盒，内容原点只叠加一次边距。 */
+    private fun placeFloat(style: CssStyle, box: FlowBox, size: Size): PlacedFloat {
+        checkCancellation()
+        val margin = style.margin
+        val marginLeft = margin.left.resolve(box.width)
+        val marginTop = margin.top.resolve(box.width)
+        val marginBottom = margin.bottom.resolve(box.width)
+        val left = style.padding.left.resolve(box.width) + style.border.left.effectiveWidth
+        val top = style.padding.top.resolve(box.width) + style.border.top.effectiveWidth
+        val borderWidth = left + size.width + style.padding.right.resolve(box.width) + style.border.right.effectiveWidth
+        val borderHeight = top + size.height + style.padding.bottom.resolve(box.width) + style.border.bottom.effectiveWidth
+        val outerWidth = marginLeft + borderWidth + margin.right.resolve(box.width)
+        val outerHeight = marginTop + borderHeight + marginBottom
+        val side = if (style.float == dev.composeepub.demo.css.CssFloat.Right) FloatSide.Right else FloatSide.Left
+        fun locate() = floats.place(flowTop(trimMargin = false), outerWidth, outerHeight, side, box.left, box.left + box.width)
+        var placement = locate()
+        // 碰撞可能把图片推到页底。负下边距只缩短绕排范围，分页仍需容纳完整边框。
+        val bottom = placement.top + outerHeight - minOf(0f, marginBottom)
+        if (bottom > height + fitPolicy.tolerance && draft.hasContent) {
+            writePage()
+            placement = locate()
+        }
+        val corner = Offset(placement.left + marginLeft, placement.top + marginTop)
+        val owner = floatPaintGroup(style, Rect(corner, Size(borderWidth, borderHeight)))
+        val band = FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side)
+        return PlacedFloat(owner, corner + Offset(left, top), band)
     }
 
     private fun decorateFloat(float: PreparedFloatBox, owner: ReaderPaintGroup, left: Float, outerWidth: Float) {
@@ -1091,6 +1059,7 @@ internal class PageComposer(
     }
 
     private fun addFloat(float: FloatBand) {
+        draft.hasFloats = true
         floats.add(float)
         val owner = activeBands.lastOrNull { it.band.clipOverflow } ?: return
         if (owner.box.node.style.height == null) owner.floatBottom = maxOf(owner.floatBottom, float.bottom)
