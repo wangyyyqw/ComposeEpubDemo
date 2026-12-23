@@ -208,6 +208,37 @@ class CssVariablesTest {
         assertEquals("red", parent.customProperties["--tone"])
     }
 
+    @Test
+    fun 重复引用超过展开长度时只让相关变量失效并应用回退() {
+        val css = buildString {
+            append("--v0:x;")
+            for (i in 1..21) append("--v$i:var(--v${i - 1})var(--v${i - 1});")
+            append("color:var(--v21,green);padding:4px;")
+        }
+        val result = compute(css)
+        assertEquals(1024 * 1024, result.customProperties.getValue("--v20").length)
+        assertNull(result.customProperties["--v21"])
+        assertEquals(0xff008000u, result.style.color)
+        assertEquals(4f, result.style.padding.left.value)
+        val variables = result.customProperties
+        assertNull(substituteCssVariables("!var(--v20)", {}, variables::get))
+        assertNull(substituteCssVariables("var(--v20)!", {}, variables::get))
+    }
+
+    @Test
+    fun 过深的局部引用链和嵌套回退不影响同级声明() {
+        val css = buildString {
+            for (i in 0 until 160) append("--v$i:var(--v${i + 1});")
+            append("--v160:red; color:var(--v0,green);")
+            append("--nested:" + "var(--missing,".repeat(160) + "1px" + ")".repeat(160) + ";")
+            append("padding:var(--nested,6px);")
+        }
+        val result = compute(css)
+        assertEquals(0xff008000u, result.style.color)
+        assertEquals(6f, result.style.padding.top.value)
+        assertEquals("red", result.customProperties["--v160"])
+    }
+
     private fun compute(source: String, parent: ComputedCss = ComputedCss(CssStyle(), null)): ComputedCss {
         val cascade = CssCascade()
         cascade.add(parseCssDeclarations(source), CssOrigin.Author)

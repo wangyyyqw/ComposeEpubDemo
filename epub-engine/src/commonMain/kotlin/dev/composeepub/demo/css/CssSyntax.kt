@@ -23,6 +23,10 @@ internal fun String.cssWords(checkCancellation: () -> Unit = {}): List<String> =
 
 /** 按 CSS 的引号、转义和分组查找顶层分隔符，供规则、声明及选择器共用。 */
 internal class CssCursor(val text: String, val checkCancellation: () -> Unit = {}) {
+    constructor(text: String, start: Int, checkCancellation: () -> Unit) : this(text, checkCancellation) {
+        position = start
+    }
+
     var position = 0
         private set
     val next: Char? get() = text.getOrNull(position)
