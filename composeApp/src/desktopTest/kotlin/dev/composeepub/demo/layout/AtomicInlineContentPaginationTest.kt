@@ -304,6 +304,87 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 多项弹性标签在正文和表格内保持同一行并分配剩余宽度() {
+        val children = "<b style='width:36px;background:red'>甲</b><i style='flex:1;background:blue'>乙</i>"
+        val tag = "<span style='display:inline-flex;width:100px;gap:8px;padding:4px'>$children</span>"
+        for (html in listOf("<p>前${tag}后</p>", "<table><tr><td>前${tag}后</td></tr></table>")) {
+            render(html) { chapter, pages, source, _ ->
+                val page = pages.single()
+                assertEquals("前甲乙后", page.sourceText)
+                val host = (page.lines + page.tableLines).single { it.textLayout.layoutInput.text.text == "前\uFFFC后" }
+                val frame = page.inlineBoxes.single().rect
+                assertEquals(109f, frame.width, .01f)
+                assertTrue(frame.top >= host.rect.top - 1f && frame.bottom <= host.rect.bottom + 1f)
+                val (left, right) = page.backgrounds.map { it.rect }.sortedBy { it.left }
+                assertEquals(frame.left + 4.5f, left.left, .01f)
+                assertEquals(36f, left.width, .01f)
+                assertEquals(9f, right.left - left.right, .01f)
+                assertEquals(55f, right.width, .01f)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 自动宽度的多项弹性标签保留空白原文和图片命中() {
+        val tag = "<span style='display:inline flex;gap:4px'><b>甲</b> <img style='width:13px;height:9px' src='missing.png'/><b>乙</b></span>"
+        render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val frame = page.inlineBoxes.single().rect
+            assertEquals(58f, frame.width, .5f)
+            assertEquals(source, page.sourceText)
+            val image = page.images.single()
+            assertEquals(13f, image.contentRect.width, .01f)
+            assertEquals(9f, image.contentRect.height, .01f)
+            assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 换行和纵向弹性标签按实际高度撑开父行() {
+        for (mode in listOf("flex-wrap:wrap", "flex-direction:column")) {
+            val tag = "<span style='display:inline-flex;$mode;width:60px;height:12px;gap:4px'>" +
+                "<b style='width:40px'>甲</b><b style='width:40px'>乙</b></span>"
+            render("<p>前${tag}后</p><p>下</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                val (first, second) = page.tableLines
+                val frame = page.inlineBoxes.single().rect
+                assertEquals(4.5f, second.rect.top - first.rect.bottom, .01f)
+                assertTrue(frame.bottom >= second.rect.bottom - .01f && page.lines.last().rect.top >= frame.bottom - .01f,
+                    "$mode 外框 $frame，末项 ${second.rect}，下行 ${page.lines.last().rect}")
+                assertEquals("前甲乙后下", page.sourceText)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 多项标签整组超页时按格位分页且原文连续() {
+        val items = "甲乙丙丁戊己庚辛".map { "<b style='display:block;width:42px'>$it</b>" }.joinToString(" ")
+        val css = "display:inline-flex;width:60px;flex-wrap:wrap;gap:3px;border:1px solid red"
+        render("<p>前<span style='$css'>$items</span>后</p>", height = 100) { chapter, pages, source, _ ->
+            assertTrue(pages.count { it.borders.isNotEmpty() } >= 3)
+            assertEquals("前甲 乙 丙 丁 戊 己 庚 辛后", source)
+            assertEquals(source, pages.joinToString("") { it.sourceText })
+            assertTrue(pages.flatMap { it.tableLines }.all { it.rect.top >= 0f && it.rect.bottom <= 100f })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 伪元素和折叠空白不改变弹性子项的原文命中() {
+        val tag = "<span class='prefix' style='display:inline-flex;gap:4px'><b> 甲 </b> <b> 乙 </b></span>"
+        render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals(listOf("注", "甲", "乙"), page.tableLines.map { it.textLayout.layoutInput.text.text })
+            assertEquals(source, page.sourceText)
+            assertTrue("注" !in source)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 简单弹性标签使用自然宽度且定高不足时跟随阅读行高() {
         render("<p>前<span style='display:inline-flex;height:8px'>甲乙</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
@@ -554,6 +635,7 @@ class AtomicInlineContentPaginationTest {
     private fun render(body: String, width: Int = 220, height: Int = 180, naturalReference: Boolean = false,
         test: (EpubChapter, List<ReaderPage>, String, (() -> Unit, ((List<ReaderPage>, Boolean) -> Unit)?) -> List<ReaderPage>) -> Unit) {
         val css = "html,body,p{margin:0;padding:0}body{font-size:16px;line-height:27.2px}" +
+            ".prefix::before{content:'注'}" +
             ".label::before{content:'注';display:inline-block;height:6px}" +
             ".atom{display:inline-block;width:64px;padding:3px;border:2px solid blue;margin:0 4px;background:yellow}"
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->

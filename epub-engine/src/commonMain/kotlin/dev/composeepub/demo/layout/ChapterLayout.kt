@@ -1199,7 +1199,7 @@ private class ChapterFlow(
                     val measured = if (node.hasEmptyInlineBoxContent()) {
                         node.measureEmptyInlineBox(box, current.objectAlignment { span(it, null).span }, outer.sourceOffset)
                     } else measureInlineContent(node, box, current.objectAlignment { span(it, null).span }, outer)
-                    if (atomicOffset == null && measured.outerHeight > viewportHeight && measured.content?.grewForReader == true) {
+                    if (atomicOffset == null && measured.outerHeight > viewportHeight && measured.content?.canPaginate == true) {
                         flush()
                         splitInlineBox(node, measured)
                     } else {
@@ -1227,8 +1227,12 @@ private class ChapterFlow(
             val fragment = PreparedBox(frame, band, layout.insetTop, layout.insetBottom, layout::resolveHeight,
                 promoted = true, measured.marginTop, measured.marginBottom, initialHasBlockChild = true)
             prepared.block(fragment) {
-                prepared.paragraph(content.paragraph, style, layout.content, content.lines) { start, available ->
-                    paragraphs.measureFrom(content.paragraph, style, layout.content.copy(width = available), start)
+                if (content.flex != null) {
+                    prepared.table(content.flex.withInlineSource(content.paragraph), layout.content)
+                } else {
+                    prepared.paragraph(content.paragraph, style, layout.content, content.lines) { start, available ->
+                        paragraphs.measureFrom(content.paragraph, style, layout.content.copy(width = available), start)
+                    }
                 }
             }
         }
@@ -1301,7 +1305,9 @@ private class ChapterFlow(
         alignment: InlineImageAlignment, outer: InlineContent): InlineBox {
         checkCancellation()
         val offset = outer.sourceOffset
-        return node.measureTextInlineBox(containing, alignment, offset, paragraphs) { root, box ->
+        val flex = flexes.takeIf { node.needsFlexItems }
+        val empty = node.measureEmptyInlineBox(containing, alignment, offset)
+        return node.measureTextInlineBox(containing, empty, paragraphs, flex) { root, box ->
             val flow = BlockContent(root, box, offset, outer.hasPrecedingSource, outer.allowsLeadingSourceSpace)
             root.children.forEach { flow.visit(it, root, null) }
             flow.takeParagraph() ?: InlineContent(offset).finish()

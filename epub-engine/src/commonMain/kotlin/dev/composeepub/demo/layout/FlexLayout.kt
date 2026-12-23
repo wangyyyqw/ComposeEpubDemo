@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssAlignContent
 import dev.composeepub.demo.css.CssAlignItems
+import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxAxis
 import dev.composeepub.demo.css.CssDisplay
@@ -15,6 +16,7 @@ import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
@@ -34,7 +36,7 @@ internal class FlexLayout(
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
     private val viewportHeight: Int,
-    private val nestedContent: suspend (StyledElement, FlowBox, Int) -> ReaderPage?,
+    private val nestedContent: (suspend (StyledElement, FlowBox, Int) -> ReaderPage?)? = null,
 ) {
     suspend fun measure(
         element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float = box.width,
@@ -42,13 +44,64 @@ internal class FlexLayout(
         val style = element.style
         val backdrop = element.flexBackdrop()
         val flow = if (backdrop == null) element else element.copy(children = element.children.drop(1))
+        val items = measureItems(flow, box, startOffset)
         val table = when (style.flexDirection) {
-            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, startOffset)
-            CssFlexDirection.Column -> measureColumn(flow, box, startOffset, containingWidth)
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items) { item, width -> prepareNested(item, width) }
+            CssFlexDirection.Column -> measureColumn(flow, box, items, containingWidth) { item, width -> prepareNested(item, width) }
             // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
             CssFlexDirection.ColumnReverse -> null
         }
         return if (backdrop == null) table else table?.copy(flexBackdrop = backdrop)
+    }
+
+    /** 宿主只消费一次原文。子项用同一段落的 DOM 偏移，保留项目之间的折叠空白和图片锚点。 */
+    fun measureInline(element: StyledElement, parent: FlowBox, inner: FlowBox, source: InlineParagraph): MeasuredTable? {
+        val style = element.style
+        val offsets = source.flexItemOffsets()
+        val height = if (style.height == null) parent.height else style.resolveBoxHeight(parent.width, 0f, parent.height)
+        var box = inner.copy(height = height)
+        var items = measureItems(element, box, source.firstOffset, offsets)
+        if (items.isEmpty()) return null
+        if (style.width == null) {
+            val preferred = if (style.flexDirection == CssFlexDirection.Column) {
+                items.maxOf { it.maxWidth + it.horizontalExtras }
+            } else {
+                items.sumOf { item ->
+                    val size = FlexSize(item, vertical = false)
+                    val auto = if (size.style.flexGrow > 0f && size.style.width == null) item.maxWidth else 0f
+                    (maxOf(size.target, minOf(auto, size.maximum)) + size.fixed).toDouble()
+                }.toFloat() + style.columnGap * (items.size - 1)
+            }
+            val inset = measureInsets(style, parent.width)
+            val width = style.resolveContentWidth(parent.width, inset.left + inset.right, minOf(preferred, inner.width))
+            if (width != box.width) {
+                box = box.copy(width = width)
+                items = measureItems(element, box, source.firstOffset, offsets)
+            }
+        }
+        // 样式阶段只放行无需嵌套块分页的子项。
+        return if (style.flexDirection == CssFlexDirection.Column) {
+            measureColumn(element, box, items, parent.width) { _, _ -> }
+        } else measureRow(element, box, items) { _, _ -> }
+    }
+
+    private fun InlineParagraph.flexItemOffsets(): (StyledElement) -> Int? {
+        val offsets = buildMap {
+            for (run in sourceRuns) {
+                checkCancellation()
+                getOrPut(run.domPath) { run.firstOffset }
+            }
+            for (marker in sourceMarkers) marker.domPath?.let { put(it, marker.firstOffset) }
+        }
+        return { item ->
+            val path = (item.children.singleOrNull() as? StyledText)?.sourcePath ?: item.sourcePath
+            offsets[path]?.let { start ->
+                val space = sourceText.getOrNull(start - firstOffset) == ' '
+                val preserve = item.style.whiteSpace in setOf(CssWhiteSpace.Pre, CssWhiteSpace.PreWrap)
+                // 子项单独构流时会去掉首个折叠空格，其码元仍属于宿主段落。
+                if (space && !preserve) start + 1 else start
+            }
+        }
     }
 
     /** 铺满定位容器且位于所有内容下方的空遮罩只参与绘制，不参与弹性分配或分页。 */
@@ -76,7 +129,9 @@ internal class FlexLayout(
     }
 
     /** 生成节点已在样式阶段求值。匿名文本只继承文字样式，不复制父盒尺寸、间距和装饰。 */
-    private fun measureItems(element: StyledElement, box: FlowBox, startOffset: Int): List<FlexItem> {
+    private fun measureItems(
+        element: StyledElement, box: FlowBox, startOffset: Int, offsetFor: ((StyledElement) -> Int?)? = null,
+    ): List<FlexItem> {
         var offset = startOffset
         return element.children.mapNotNull { child ->
             checkCancellation()
@@ -89,10 +144,13 @@ internal class FlexLayout(
                         width = null, height = null, maxWidth = null, minWidth = null, maxHeight = null, minHeight = null,
                         flexGrow = 0f, flexShrink = 1f, flexBasis = null, backgroundColor = null,
                         backgroundGradient = null, backgroundImageUrl = null, borderImage = null,
+                        backgroundPosition = CssBackgroundPosition(), opacity = 1f, transforms = emptyList(),
+                        filters = emptyList(), backdropFilters = emptyList(), clipPath = null,
                     )
                     StyledElement("reader-anonymous", emptyMap(), style, listOf(child))
                 }
             }
+            offset = offsetFor?.invoke(item) ?: offset
             val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
                 .build(item, box)
             offset = content.endOffset
@@ -118,17 +176,22 @@ internal class FlexLayout(
         }
     } ?: 0f
 
-    private suspend fun measureRow(element: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable? {
+    private inline fun measureRow(
+        element: StyledElement, box: FlowBox, items: List<FlexItem>, prepare: (FlexItem, Float) -> Unit,
+    ): MeasuredTable? {
         val style = element.style
-        val items = measureItems(element, box, startOffset)
         if (items.isEmpty()) return null
+        val startOffset = items.first().content.startOffset
         val offset = items.last().content.endOffset
         val gap = style.columnGap.coerceAtLeast(0f)
         val rowGap = style.rowGap.coerceAtLeast(0f)
         val rows = flexRows(items.map { FlexSize(it, vertical = false) }, style, box.width, gap)
         val heights = rows.map { row ->
             distribute(row, box.width - gap * (row.size - 1))
-            row.maxOf { measureOuterHeight(it.item, it.target) }
+            row.maxOf {
+                prepare(it.item, it.target)
+                measureOuterHeight(it.item, it.target)
+            }
         }
         // 嵌套格位需要跨页时，整行保持普通块流回退。
         if (items.any { it.nestedUnsupported }) return null
@@ -146,7 +209,7 @@ internal class FlexLayout(
     }
 
     private fun StyledElement.forFlexCells() = copy(style = style.copy(
-        backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets(),
+        display = CssDisplay.Flex, backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets(),
     ))
 
     private fun positionRows(style: CssStyle, heights: List<Float>, free: Float, gap: Float): List<MeasuredTableRow> {
@@ -160,7 +223,7 @@ internal class FlexLayout(
         }
     }
 
-    private suspend fun rowCells(
+    private fun rowCells(
         row: List<FlexSize>, band: MeasuredTableRow, index: Int, container: Float,
     ): List<MeasuredTableCell> {
         val positions = rowPositions(row, band.style, container)
@@ -184,16 +247,18 @@ internal class FlexLayout(
         }
     }
 
-    private suspend fun measureColumn(
-        element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float,
+    private inline fun measureColumn(
+        element: StyledElement, box: FlowBox, items: List<FlexItem>, containingWidth: Float,
+        prepare: (FlexItem, Float) -> Unit,
     ): MeasuredTable? {
         val style = element.style
-        val items = measureItems(element, box, startOffset)
         if (items.isEmpty()) return null
+        val startOffset = items.first().content.startOffset
         val offset = items.last().content.endOffset
         val gap = style.rowGap.coerceAtLeast(0f)
         val widths = items.map { item -> columnItemWidth(item, style, box.width) }
         val sizes = items.mapIndexed { index, item ->
+            prepare(item, widths[index])
             measureItem(item, widths[index])
             FlexSize(item, vertical = true)
         }
@@ -338,7 +403,7 @@ internal class FlexLayout(
         return violation
     }
 
-    private suspend fun measureOuterHeight(item: FlexItem, width: Float): Float {
+    private fun measureOuterHeight(item: FlexItem, width: Float): Float {
         val measured = measureItem(item, width).height
         val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
         return maxOf(resolved, item.content.readerMinHeight(measured)) +
@@ -346,15 +411,19 @@ internal class FlexLayout(
     }
 
     /** 行高与格位共用终宽测量；有嵌套排版时只构流一次，不能反复推进计数器或原文。 */
-    private suspend fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
-        item.measured?.let { return it }
+    private suspend fun prepareNested(item: FlexItem, width: Float) {
         val content = item.content
         if (width > 0 && item.element.needsNestedLayout()) {
             val box = FlowBox(0f, width, item.containerHeight, false)
-            val nested = nestedContent(item.element, box, content.startOffset)
+            val nested = nestedContent?.invoke(item.element, box, content.startOffset)
             if (nested != null && nested.endOffset == content.endOffset) item.page = nested
             else item.nestedUnsupported = true
         }
+    }
+
+    private fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
+        item.measured?.let { return it }
+        val content = item.content
         val cell = if (content.cell.isImage()) content.fitImage(width) else content
         val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
             ?: measureTableCellContent(cell, width, paragraphs, checkCancellation,
@@ -376,7 +445,7 @@ internal class FlexLayout(
         }
     }
 
-    private suspend fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
+    private fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
         val origin = rect.topLeft + Offset(item.inset.left, item.inset.top)
         val lines = measureItem(item, width).lines.map { it.translated(origin) }
         return MeasuredTableCell(
@@ -441,6 +510,24 @@ internal class FlexLayout(
         val stretch = if (align == CssAlignContent.Stretch && count > 0) free / count else 0f
         return Triple(offset, gap, stretch)
     }
+}
+
+/** 跨页时改由格位推进原文，把折叠空白和图片占位按宿主段落的边界交还各行。 */
+internal fun MeasuredTable.withInlineSource(source: InlineParagraph): MeasuredTable {
+    val first = source.firstOffset
+    val end = first + source.sourceText.length
+    var cursor = first
+    val items = cells.map { cell ->
+        val lines = cell.lines.map { part ->
+            val start = cursor
+            val imageEnd = part.images.maxOfOrNull { it.anchorOffset + 1 } ?: start
+            cursor = maxOf(start, part.line.endOffset, imageEnd).coerceAtMost(end)
+            part.copy(line = part.line.copy(firstOffset = start, endOffset = cursor),
+                sourceText = source.sourceText.substring(start - first, cursor - first))
+        }
+        cell.copy(lines = lines)
+    }
+    return copy(cells = items, startOffset = first, endOffset = end)
 }
 
 internal class NestedFlex(val page: ReaderPage, val origin: Offset)

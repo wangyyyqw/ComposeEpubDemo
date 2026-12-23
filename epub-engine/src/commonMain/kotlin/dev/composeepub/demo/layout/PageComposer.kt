@@ -656,7 +656,7 @@ internal class PageComposer(
             val boxGroup = owner.id
             draft.inlineBoxes += ReaderInlineBox(
                 atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
-                contentCfi = atomic.content?.lines?.firstOrNull()?.line?.firstCfi, paintOrder = draft.paintOrder,
+                contentCfi = atomic.content?.firstCfi, paintOrder = draft.paintOrder,
             )
             val margins = activeBands.lastOrNull()?.band?.marginEdges(bounds, width) ?: noBleed
             addGroupDecoration(atomic.style, owner, clip, marginEdges = margins)
@@ -667,10 +667,33 @@ internal class PageComposer(
                     contentClip = contentClip.translate(bounds.topLeft))
                 id
             } ?: boxGroup
+            content.flex?.let {
+                placeInlineFlex(it, bounds.topLeft + Offset(content.left, content.top), contentGroup)
+            }
             var top = bounds.top + content.top
             for (line in content.lines) {
                 placeInlineContentLine(line, bounds.left + content.left, top, contentGroup)
                 top += line.box.height
+            }
+        }
+    }
+
+    /** 格位已按弹性轴排好，宿主行负责推进来源，子项仅发布绘制与命中几何。 */
+    private fun placeInlineFlex(table: MeasuredTable, origin: Offset, groupId: Int) {
+        for (cell in table.cells) {
+            checkCancellation()
+            val owner = atomicGroup(cell.style, cell.rect.translate(origin), groupId)
+            addGroupDecoration(cell.style, owner)
+            for (part in cell.lines) {
+                checkCancellation()
+                val line = part.line.translated(origin).copy(paintGroupId = owner.id, paintOrder = draft.nextOrder())
+                draft.tableLines += line
+                addInlineBackgrounds(line, Offset(line.layoutOrigin.x, line.baseline), part.inlineBackgrounds)
+                addTableSlice(line, line.rect)
+                for (image in part.images) draft.images += image.withGeometry(
+                    rect = image.rect.translate(origin), drawRect = image.drawRect?.translate(origin),
+                    paintGroupId = owner.id, paintOrder = draft.nextOrder(),
+                )
             }
         }
     }

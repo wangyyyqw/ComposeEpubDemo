@@ -1497,8 +1497,8 @@ private class LineSources(
     }
 
     private fun objectAnchor(marker: ReaderSourceMarker, boxes: List<Pair<InlineBox, Float>>, end: Boolean): String? {
-        val lines = boxes.firstOrNull { it.first.layoutOffset == marker.layoutOffset }?.first?.content?.lines
-        return (if (end) lines?.lastOrNull()?.line?.endCfi else lines?.firstOrNull()?.line?.firstCfi)
+        val content = boxes.firstOrNull { it.first.layoutOffset == marker.layoutOffset }?.first?.content
+        return (if (end) content?.endCfi else content?.firstCfi)
             ?: marker.domPath?.let { cfi.pointAt(it) }
     }
 

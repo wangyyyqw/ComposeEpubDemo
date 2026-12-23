@@ -413,7 +413,9 @@ private fun measureTableCellInlineBox(
 ): InlineBox {
     checkCancellation()
     val offset = outer.sourceOffset
-    return node.measureTextInlineBox(containing, alignment, offset, paragraphs) { root, box ->
+    val flex = if (node.needsFlexItems) FlexLayout(paragraphs, images, checkCancellation, containing.height.toInt()) else null
+    val empty = node.measureEmptyInlineBox(containing, alignment, offset)
+    return node.measureTextInlineBox(containing, empty, paragraphs, flex) { root, box ->
         TableInlineBoxContentBuilder(root, box, offset, outer.hasPrecedingSource,
             outer.allowsLeadingSourceSpace, images, paragraphs, checkCancellation).build()
     }

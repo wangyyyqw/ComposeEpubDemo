@@ -440,8 +440,9 @@ private class ChapterStyler(
             }
         }
         checkCancellation()
-        return StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path,
+        val element = StyledElement(context.element.tag, context.element.attributes, style, children, sourcePath = path,
             firstLetterStyle = firstLetterStyle)
+        return if (readerStyle == null) element.resolveInlineFlex() else element
     }
 
     private fun computeElement(
@@ -464,7 +465,7 @@ private class ChapterStyler(
         }
         checkCancellation()
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
-            .compute(hasParent = path.isNotEmpty()).resolveInlineFlex(context.element, matched)
+            .compute(hasParent = path.isNotEmpty())
         checkCancellation()
         val line = when {
             matched[null] != null && computed.style.display != CssDisplay.Inline ->
@@ -483,15 +484,30 @@ private class ChapterStyler(
         return styled to matched
     }
 
-    // 单个匿名文字项可参与行内排版。多项和带伪元素的容器仍由完整弹性布局分配宽度和间距。
-    private fun ComputedCss.resolveInlineFlex(
-        element: EpubElement, rules: Map<StyledElementSource?, CssCascade>,
-    ): ComputedCss {
+    /** 简单横排项复用行内盒。需要独立构流的子树仍由块级弹性布局处理。 */
+    private fun StyledElement.resolveInlineFlex(): StyledElement {
         if (!style.isInlineFlex) return this
-        if (style.writingMode == CssWritingMode.HorizontalTb && style.position == CssPosition.Static &&
-            style.float == CssFloat.None && element.children.singleOrNull() is EpubText &&
-            StyledElementSource.Before !in rules && StyledElementSource.After !in rules) return this
-        return copy(style = style.copy(display = CssDisplay.Flex))
+        if (style.writingMode != CssWritingMode.HorizontalTb || style.position != CssPosition.Static ||
+            style.float != CssFloat.None || children.any { !it.isInlineFlexItem() } ||
+            style.flexDirection == CssFlexDirection.ColumnReverse && children.singleOrNull() !is StyledText
+        ) return copy(style = style.copy(display = CssDisplay.Flex))
+        if (children.singleOrNull() is StyledText) return this
+        // 格位由弹性布局分配，子项在原文聚合时不形成独立段落。
+        return copy(children = children.map { child ->
+            if (child is StyledElement && child.style.display in setOf(CssDisplay.Block, CssDisplay.InlineBlock))
+                child.copy(style = child.style.copy(display = CssDisplay.Inline)) else child
+        })
+    }
+
+    private fun StyledNode.isInlineFlexItem(): Boolean {
+        checkCancellation()
+        if (this is StyledText) return true
+        if (this !is StyledElement || style.display == CssDisplay.None) return true
+        return style.display in setOf(CssDisplay.Inline, CssDisplay.Block, CssDisplay.InlineBlock) &&
+            style.position == CssPosition.Static && style.float == CssFloat.None &&
+            style.writingMode == CssWritingMode.HorizontalTb &&
+            style.visibility == CssVisibility.Visible && tag !in setOf("br", "ruby", "rt", "rp") &&
+            (children.singleOrNull() is StyledText || children.isEmpty())
     }
 
     private fun rememberReaderInput(
@@ -523,7 +539,7 @@ private class ChapterStyler(
         }
         checkCancellation()
         val style = if (!footnote && path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
-        return node.copy(style = style, children = children)
+        return node.copy(style = style, children = children).resolveInlineFlex()
     }
 
     // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。

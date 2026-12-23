@@ -659,27 +659,13 @@ private class PreparedReferenceMeter {
             return
         }
         if (event is PreparedTable) {
-            for (cell in event.table.cells) {
-                cell.nestedFlex?.page?.resources(delta, ::layout, ::bitmap)
-                for (tableLine in cell.lines) {
-                    layout(tableLine.line.textLayout, delta)
-                    tableLine.line.verticalGlyphs.forEach { layout(it.layout, delta) }
-                    tableLine.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
-                    tableLine.images.forEach { image -> image.bitmap?.let { bitmap(it, delta) } }
-                }
-            }
+            resources(event.table, delta)
             return
         }
         if (event is PreparedMulticol) {
             for (item in event.multicol.items) {
                 item.nested?.resources(delta, ::layout, ::bitmap)
-                for (measured in item.lines) {
-                    layout(measured.line.textLayout, delta)
-                    measured.line.verticalGlyphs.forEach { layout(it.layout, delta) }
-                    measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
-                    measured.rubies.forEach { layout(it.layout, delta) }
-                    measured.images.forEach { image -> image.bitmap?.let { bitmap(it, delta) } }
-                }
+                for (measured in item.lines) resources(measured, delta)
             }
             return
         }
@@ -703,7 +689,26 @@ private class PreparedReferenceMeter {
         measured.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
         measured.rubies.forEach { layout(it.layout, delta) }
         measured.images.forEach { it.bitmap?.let { bitmap -> bitmap(bitmap, delta) } }
-        measured.boxes.forEach { box -> box.box.content?.lines?.forEach { resources(it, delta) } }
+        measured.boxes.forEach { resources(it, delta) }
+    }
+
+    private fun resources(placed: MeasuredInlineBox, delta: Int) {
+        val content = placed.box.content ?: return
+        content.lines.forEach { resources(it, delta) }
+        content.flex?.let { resources(it, delta) }
+    }
+
+    private fun resources(table: MeasuredTable, delta: Int) {
+        for (cell in table.cells) {
+            cell.nestedFlex?.page?.resources(delta, ::layout, ::bitmap)
+            for (tableLine in cell.lines) {
+                layout(tableLine.line.textLayout, delta)
+                tableLine.line.verticalGlyphs.forEach { layout(it.layout, delta) }
+                tableLine.line.verticalRubies.forEach { ruby -> ruby.glyphs.forEach { layout(it.layout, delta) } }
+                tableLine.boxes.forEach { resources(it, delta) }
+                tableLine.images.forEach { image -> image.bitmap?.let { bitmap(it, delta) } }
+            }
+        }
     }
 
     private fun layout(value: TextLayoutResult, delta: Int) {
@@ -724,10 +729,7 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     is PreparedFloatImage -> 144L + (node.sourcePath?.size ?: 0) * 4L
     is PreparedFloatBox -> 128L + paragraph?.lines.orEmpty().sumOf { it.preparedBytes() } +
         (blockPage?.estimatedPreparedBytes() ?: 0L)
-    is PreparedTable -> 512L + table.cells.sumOf { cell ->
-        128L + cell.rect.hashCode().toLong() + cell.lines.sumOf { 96L + it.sourceText.length * 2L } +
-            (cell.nestedFlex?.page?.estimatedPreparedBytes() ?: 0L)
-    }
+    is PreparedTable -> table.preparedBytes()
     is PreparedMulticol -> 512L + multicol.items.sumOf { item ->
         128L + item.lines.sumOf { it.preparedBytes() } + (item.nested?.estimatedPreparedBytes() ?: 0L)
     }
@@ -739,13 +741,24 @@ private fun PreparedEvent.ownBytes(): Long = when (this) {
     else -> 64L
 }
 
+private fun MeasuredTable.preparedBytes(): Long = 512L + cells.sumOf { cell ->
+    128L + cell.lines.sumOf { 96L + it.sourceText.length * 2L + it.boxes.sumOf { box -> box.preparedBytes() } } +
+        (cell.nestedFlex?.page?.estimatedPreparedBytes() ?: 0L)
+}
+
+private fun MeasuredInlineBox.preparedBytes(): Long {
+    val base = 160L + (box.domPath?.size ?: 0) * 4L
+    val content = box.content ?: return base
+    return base + 96L + content.paragraph.sourceText.length * 2L + content.lines.sumOf { it.preparedBytes() } +
+        (content.flex?.preparedBytes() ?: 0L)
+}
+
 private fun MeasuredLine.preparedBytes(): Long =
     192L + sourceText.length * 2L + line.sourceRuns.sumOf {
         160L + it.domPath.size * 4L + it.aliases.sumOf { alias -> 128L + alias.domPath.size * 4L }
     } + line.sourceMarkers.sumOf { 128L + (it.domPath?.size ?: 0) * 4L } +
         line.verticalGlyphs.size * 96L + line.verticalRubies.sumOf { 48L + it.glyphs.size * 96L } +
-        boxes.sumOf { placed -> 160L + (placed.box.domPath?.size ?: 0) * 4L +
-            (placed.box.content?.let { content -> 96L + content.paragraph.sourceText.length * 2L + content.lines.sumOf { it.preparedBytes() } } ?: 0L) }
+        boxes.sumOf { it.preparedBytes() }
 
 private fun ReaderPage.estimatedPreparedBytes(): Long = 160L + sourceText.length * 2L +
     lines.sumOf { it.preparedBytes() } + tableLines.sumOf { it.preparedBytes() } + images.size * 144L +

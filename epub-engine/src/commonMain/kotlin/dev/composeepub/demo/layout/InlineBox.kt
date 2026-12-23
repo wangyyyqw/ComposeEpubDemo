@@ -10,7 +10,9 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.canGrowForReaderText
+import dev.composeepub.demo.css.clipOverflow
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 
@@ -55,8 +57,17 @@ internal data class InlineBoxContent(
     val top: Float,
     val baseline: Float,
     val clip: Rect? = null,
-    val grewForReader: Boolean = false,
-)
+    val canPaginate: Boolean = false,
+    val flex: MeasuredTable? = null,
+) {
+    val firstCfi get() = lines.firstOrNull()?.line?.firstCfi ?:
+        flex?.cells?.firstNotNullOfOrNull { it.lines.firstOrNull()?.line?.firstCfi }
+    val endCfi get() = lines.lastOrNull()?.line?.endCfi ?:
+        flex?.cells?.asReversed()?.firstNotNullOfOrNull { it.lines.lastOrNull()?.line?.endCfi }
+}
+
+internal val StyledElement.needsFlexItems: Boolean
+    get() = style.isInlineFlex && children.singleOrNull() !is StyledText
 
 /** 与绘制共享的实际边框盒，用于零长度正文的链接／脚注命中。 */
 data class ReaderInlineBox(
@@ -97,10 +108,9 @@ internal fun InlineParagraph.hasTextContent(): Boolean =
 
 /** 正文与表格复用同一套行内盒宽高、基线和裁剪计算，只有内容收集方式不同。 */
 internal inline fun StyledElement.measureTextInlineBox(
-    containing: FlowBox, alignment: InlineImageAlignment, offset: Int, layout: ParagraphLayout,
+    containing: FlowBox, empty: InlineBox, layout: ParagraphLayout, flex: FlexLayout?,
     content: (StyledElement, FlowBox) -> InlineParagraph,
 ): InlineBox {
-    val empty = measureEmptyInlineBox(containing, alignment, offset)
     val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
     val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
     val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
@@ -110,8 +120,10 @@ internal inline fun StyledElement.measureTextInlineBox(
     val inner = containing.copy(left = 0f, width = width, trimTextEdges = false,
         paintBackground = readerPaintBackground(containing.paintBackground, style.backgroundColor))
     var paragraph = content(root, inner)
-    var lines = layout.measureInlineBox(paragraph, root.style, inner)
-    if (style.width == null) {
+    val table = flex?.measureInline(root, containing, inner, paragraph)
+    if (table != null) width = table.width
+    var lines = if (table == null) layout.measureInlineBox(paragraph, root.style, inner) else emptyList()
+    if (table == null && style.width == null) {
         val preferred = (lines.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right + empty.marginLeft + empty.marginRight
         val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
         val fitted = style.resolveBoxWidth(containing.width, available)
@@ -122,15 +134,17 @@ internal inline fun StyledElement.measureTextInlineBox(
             lines = layout.measureInlineBox(paragraph, root.style, box)
         }
     }
-    val natural = lines.sumOf { it.box.height.toDouble() }.toFloat()
+    val natural = table?.height ?: lines.sumOf { it.box.height.toDouble() }.toFloat()
     val declared = style.resolveBoxHeight(containing.width, natural, containing.height)
     val height = if (declared < natural && style.canGrowForReaderText && paragraph.hasTextContent()) natural else declared
     val last = lines.lastOrNull()?.box
-    val shift = if (style.isInlineFlex) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
-    val baseline = top + shift.y + natural - (last?.height ?: 0f) + (last?.ascent ?: 0f)
+    val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
+    val baseline = table?.cells?.firstNotNullOfOrNull { it.lines.firstOrNull()?.line?.baseline }
+        ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
+    val canPaginate = height > declared || table != null && style.height == null && !style.clipOverflow && style.clipPath == null
     return empty.copy(width = width + left + right, height = height + top + bottom,
-        content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, baseline,
-            Rect(left, top, left + width, top + height).takeIf { natural > height }, grewForReader = height > declared))
+        content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, top + shift.y + baseline,
+            Rect(left, top, left + width, top + height).takeIf { natural > height }, canPaginate, table))
 }
 
 /** 单个匿名项只分配剩余空间，行内文字本身仍沿用原来的基线与来源。 */
