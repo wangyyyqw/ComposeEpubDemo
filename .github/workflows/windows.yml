@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/windows.yml
       - composeApp/**
+      - epub-engine/**
+      - epub-compose/**
       - gradle/**
       - '*.gradle.kts'
       - gradle.properties
