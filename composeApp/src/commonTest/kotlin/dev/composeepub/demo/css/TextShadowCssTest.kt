@@ -9,6 +9,33 @@ import kotlin.test.assertTrue
 
 class TextShadowCssTest {
     @Test
+    fun 背景简写继承和覆盖不重置文字阴影定位裁剪或图片适配() {
+        val tree = style("""
+            body { background:blue; text-shadow:1px 2px red }
+            p { position:relative; left:7px; z-index:4; overflow:hidden; object-fit:contain }
+            .inherit { background:inherit }
+            .none { background:none }
+            .alias { background:red; background-position:30% 40% }
+        """)
+        val original = tree.findTag("p").style
+        assertEquals(1, original.textShadows.size)
+        assertEquals(CssLength(7f), original.positionOffsets?.left)
+        assertEquals(4, original.zIndex)
+        assertTrue(original.clipOverflow)
+        assertEquals(CssObjectFit.Contain, original.objectFit)
+        assertEquals(0xff0000ffu, tree.findClass("inherit").style.backgroundColor)
+        assertEquals(0xffff0000u, tree.findClass("alias").style.backgroundColor)
+        for (name in listOf("inherit", "none", "alias")) {
+            val changed = tree.findClass(name).style
+            assertEquals(original.textShadows, changed.textShadows)
+            assertEquals(original.positionOffsets, changed.positionOffsets)
+            assertEquals(original.zIndex, changed.zIndex)
+            assertEquals(original.clipOverflow, changed.clipOverflow)
+            assertEquals(original.objectFit, changed.objectFit)
+        }
+    }
+
+    @Test
     fun `text-shadow保留全部层并按字号解算长度`() {
         val style = style(
             "p { font-size: 20px; text-shadow: .3em 3px 0 red, -6px -4px 2px rgba(0, 0, 255, .5) }",
