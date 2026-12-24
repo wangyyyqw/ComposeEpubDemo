@@ -260,6 +260,54 @@ class BlockFloatPaginationTest {
     }
 
     @Test
+    fun 同侧两框和对侧一框同时跨页且各自独立收尾() {
+        for ((side, opposite) in listOf("left" to "right", "right" to "left")) {
+            val columns = floatColumn(side, "A", 6) + floatColumn(opposite, "B", 13) + floatColumn(side, "C", 10)
+            val main = "正文".repeat(5)
+            val body = columns + "<p>$main</p><p style='clear:$side'>中</p><p style='clear:both'>完</p>"
+            render(body, "", height = 88) { chapter, pages ->
+                val text = listOf("A" to 6, "B" to 13, "C" to 10).joinToString("") { (label, n) ->
+                    (1..n).joinToString("") { "$label$it" }
+                }
+                assertSources(chapter, pages, text + main + "中完")
+                assertEquals(listOf(3, 3, 2, 1), pages.map { it.borders.size })
+                val index = ChapterPageIndex(chapter, pages)
+                for ((i, page) in pages.withIndex()) {
+                    val borders = page.borders.sortedBy { it.rect.left }
+                    assertTrue(borders.zipWithNext().all { (left, right) -> left.rect.right <= right.rect.left })
+                    for (line in page.lines) {
+                        assertEquals(i, index.pageForCfi(assertNotNull(line.firstCfi)))
+                        if (line.firstOffset >= text.length) assertTrue(borders.none { it.rect.overlaps(line.rect) })
+                    }
+                }
+                val center = pages.first().lines.first { it.firstOffset == text.length }
+                assertEquals(if (side == "left") 176f else 88f, center.rect.left, .01f)
+                val middle = pages[2].lines.single { it.firstOffset == text.length + main.length }
+                assertEquals(48f, middle.rect.top, .01f)
+                val end = pages.last().lines.single { it.firstOffset == text.length + main.length + 1 }
+                assertEquals(28f, end.rect.top, .01f)
+            }
+        }
+    }
+
+    @Test
+    fun 同侧超宽组合顺延且正文在狭缝不足三字时等待短框结束() {
+        for (width in listOf(140, 170)) {
+            val columns = floatColumn("left", "A", 10, width) + floatColumn("left", "B", 6, width)
+            render(columns + "<p>正文</p>", "", height = 88) { chapter, pages ->
+                val text = (1..10).joinToString("") { "A$it" } + (1..6).joinToString("") { "B$it" }
+                assertSources(chapter, pages, text + "正文")
+                val narrow = width == 140
+                assertEquals(if (narrow) 3 else 5, pages.size)
+                val page = pages[if (narrow) 1 else 3]
+                val line = page.lines.single { it.firstOffset == text.length }
+                assertEquals(if (narrow) 48f else 0f, line.rect.top, .01f)
+                assertEquals((width + 8).toFloat(), line.rect.left, .01f)
+            }
+        }
+    }
+
+    @Test
     fun 超高裸文字浮动在章尾排完且不吞正文() {
         val text = "山水相依".repeat(20)
         val css = ".float{float:left;width:96px;margin-right:8px;background:yellow}"

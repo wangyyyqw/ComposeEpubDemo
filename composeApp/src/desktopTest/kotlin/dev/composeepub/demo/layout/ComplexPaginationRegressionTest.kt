@@ -213,6 +213,32 @@ class ComplexPaginationRegressionTest {
     }
 
     @Test
+    fun 同侧嵌套合并表和文字栏跨页时与对侧浮动共享余宽() {
+        val note = (1..13).joinToString("") { "<p>N$it</p>" }
+        val side = (1..10).joinToString("") { "<p>R$it</p>" }
+        val body = "<div class='box'><table><tr><td colspan='2'>${mergedTable()}</td></tr></table></div>" +
+            "<div class='note'>$note</div><div class='right'>$side</div><p>正文</p><p style='clear:both'>尾</p>"
+        val css = mergedCss + ".box{float:left;width:112px}.note{float:left;width:40px}" +
+            ".right{float:right;width:40px}td,th{padding:1px}"
+        for (height in listOf(84, 110)) {
+            render(body, css, height) { chapter, pages ->
+                val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                assertOffsetsAndCfis(chapter, pages)
+                for (page in pages.take(2)) {
+                    assertTrue(page.tableLines.isNotEmpty())
+                    assertTrue(page.tableFlowLines.flatMap { it.cells }.all { it.rect.right <= 112.01f })
+                    assertTrue(page.lines.any { it.label.startsWith("N") && it.rect.left == 112f })
+                    assertTrue(page.lines.any { it.label.startsWith("R") && it.rect.left == 200f })
+                }
+                assertEquals(152f, pages.first().lines.single { it.label == "正文" }.rect.left, .01f)
+                assertEquals(0f, pages.last().lines.single { it.label == "尾" }.rect.left, .01f)
+                assertTrue(pages.flatMap { it.lines + it.tableLines }.all { it.rect.bottom <= height + .01f })
+            }
+        }
+    }
+
+    @Test
     fun 右浮动框内表跨页仍保留单元格命中和左侧正文() {
         val rows = (1..16).joinToString("") { "<tr><td>A$it</td><td>B$it</td></tr>" }
         val body = "<div class='box'><table><tr><td><table>$rows</table></td></tr></table></div>" +

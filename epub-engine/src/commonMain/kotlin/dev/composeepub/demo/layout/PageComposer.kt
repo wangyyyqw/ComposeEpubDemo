@@ -984,7 +984,6 @@ internal class PageComposer(
 
     fun floatBox(float: PreparedFloatBox) {
         if (float.blockPages.size > 1) {
-            finishFloatPages(float.node.style.float)
             placeFloatPart(FloatContinuation(float))
             publishStable()
             return
