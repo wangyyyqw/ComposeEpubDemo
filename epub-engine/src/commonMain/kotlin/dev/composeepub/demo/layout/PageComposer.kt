@@ -63,6 +63,8 @@ internal class PageBand(
     val zIndex: Int = 0,
     val clipOverflow: Boolean = false,
     val relativeOffset: Offset = Offset.Zero,
+    /** 仅约束背景绘制；正文盒铺满视口时背景覆盖整纸，边框和图片仍沿用 [bleed]。 */
+    val backgroundBleed: CssBleed = bleed,
 ) {
     var container: RetainedContainer? = null
     var stretchBorders: List<CssStyle> = emptyList()
@@ -2093,7 +2095,7 @@ internal class PageComposer(
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift),
                     backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
-                    bleed = band.decorationBleed(base, width, height, range.starts && range.ends),
+                    bleed = band.decorationBleed(base, width, height, range.starts && range.ends, band.backgroundBleed),
                     marginEdges = band.marginEdges(base, width),
                 )
             }

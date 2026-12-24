@@ -41,7 +41,9 @@ internal fun PageBand.backgroundRect(rect: Rect, whole: Boolean): Rect {
     return rect.copy(top = paper.top)
 }
 
-internal fun PageBand.decorationBleed(rect: Rect, width: Int, height: Int, whole: Boolean): CssBleed {
+internal fun PageBand.decorationBleed(
+    rect: Rect, width: Int, height: Int, whole: Boolean, bleed: CssBleed = this.bleed,
+): CssBleed {
     if (cover && whole && margin == CssInsets() &&
         abs(rect.width - width) < .01f && abs(rect.height - height) < .01f
     ) return allEdges

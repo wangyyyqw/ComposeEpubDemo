@@ -650,6 +650,7 @@ private class ChapterFlow(
             openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
                 style.position == CssPosition.Static && style.float == CssFloat.None,
             clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
+            backgroundBleed = if (activeBox.coversPageViewport) allEdges else bleed,
         )
     }
 
@@ -1542,6 +1543,14 @@ private class BlockBox(
         if (topMargin == null) it else it.copy(top = CssLength(topMargin))
     }
     private val marginLeft = margin.left.resolve(parent.width)
+    /** 正文盒真正铺满 CSS 视口时，它的背景随作者页底覆盖整纸；只影响背景范围。 */
+    val coversPageViewport = node.tag == "body" &&
+        node.source == dev.composeepub.demo.css.StyledElementSource.Document && !replaced &&
+        specifiedHeight != null && parent.left <= .01f && parent.pageInsets <= .01f &&
+        marginLeft <= .01f && margin.right.resolve(parent.width) <= .01f &&
+        margin.top.resolve(parent.width) <= .01f && margin.bottom.resolve(parent.width) <= .01f &&
+        borderWidth >= parent.width - .01f &&
+        insetTop + specifiedHeight + insetBottom >= parent.height - .01f
     // 纯图提升成块后，默认行内图片仍沿父内容盒执行作者对齐，边框与图片共用原点。
     private val imageOffset = if (image != null && style.display in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)) {
         val slack = (parent.width - borderWidth - marginLeft - margin.right.resolve(parent.width)).coerceAtLeast(0f)
