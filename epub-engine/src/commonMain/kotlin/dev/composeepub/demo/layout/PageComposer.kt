@@ -86,22 +86,6 @@ private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val 
 /** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
 private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
     val leading: Float, val trailing: Float)
-private data class MulticolCursor(val item: Int = 0, val line: Int = 0, val started: Boolean = false)
-private data class MulticolPiece(
-    val item: Int,
-    val start: Int,
-    val end: Int,
-    val column: Int,
-    val top: Float,
-    val leading: Float,
-)
-private data class MulticolFill(
-    val pieces: List<MulticolPiece>,
-    val height: Float,
-    val cursor: MulticolCursor,
-    val done: Boolean,
-)
-
 /** 已测量段落的候选页界。字体与几何均在当次排版线程上校验。 */
 internal class TextPageBreaks(
     val matchesLayout: () -> Boolean,
@@ -1332,6 +1316,7 @@ internal class PageComposer(
             if (bottom != null) clearFloat(CssClear.Both)
         }
         advanceLeading()
+        val columns = MulticolPageFlow(measured, checkCancellation)
         var cursor = MulticolCursor()
         while (true) {
             checkCancellation()
@@ -1342,9 +1327,9 @@ internal class PageComposer(
                 continue
             }
             val room = (height - top).coerceAtLeast(1f)
-            val fitsAtRoom = fillMulticol(measured, cursor, room, forceProgress = false).done
+            val fitsAtRoom = columns.fill(cursor, room, forceProgress = false).done
             if (fitsAtRoom) {
-                val balanced = balancedMulticolHeight(measured, cursor, room)
+                val balanced = columns.balancedHeight(cursor, room)
                 val tail = tailExtent(balanced, endings) + cloneBottom(endings)
                 var finishLimit = balanced
                 if (draft.hasContent && top + balanced + tail > height + fitPolicy.tolerance) {
@@ -1356,8 +1341,8 @@ internal class PageComposer(
                     // 新页也放不下尾部装饰：保留尾部空间，剩余内容顺延到下一页。
                     finishLimit = (height - top - tail).coerceAtLeast(1f)
                 }
-                val fill = fillMulticol(
-                    measured, cursor, finishLimit + 0.01f, forceProgress = !draft.hasContent,
+                val fill = columns.fill(
+                    cursor, finishLimit + 0.01f, forceProgress = !draft.hasContent,
                 )
                 if (fill.pieces.isEmpty()) break
                 val (bandTop) = place(LineBox(0f, fill.height), if (fill.done) endings else emptyList())
@@ -1370,7 +1355,7 @@ internal class PageComposer(
                 continue
             }
             // 不可拆的嵌套栏片比页尾剩余空间高时，不能把整片压入余高再绘制到页外。
-            val fill = fillMulticol(measured, cursor, room, forceProgress = !draft.hasContent)
+            val fill = columns.fill(cursor, room, forceProgress = !draft.hasContent)
             if (fill.pieces.isEmpty()) {
                 writePage()
                 if (!trimTextEdges) clearMargin()
@@ -1450,93 +1435,6 @@ internal class PageComposer(
             }
         }
         draft.bottomEdge = null
-    }
-
-    private fun balancedMulticolHeight(measured: MeasuredMulticol, cursor: MulticolCursor, limit: Float): Float {
-        var upper = remainingMulticolExtent(measured, cursor).coerceAtMost(limit)
-        if (upper <= 0f) return 0f
-        var lower = 0f
-        repeat(24) {
-            if (upper - lower <= 0.01f) return upper
-            val middle = (lower + upper) / 2f
-            if (fillMulticol(measured, cursor, middle, forceProgress = false).done) upper = middle else lower = middle
-        }
-        return upper
-    }
-
-    private fun remainingMulticolExtent(measured: MeasuredMulticol, cursor: MulticolCursor): Float {
-        var total = 0f
-        for (index in cursor.item until measured.items.size) {
-            val item = measured.items[index]
-            val start = if (index == cursor.item) cursor.line else 0
-            for (line in start until item.lineCount) total += item.extent(line)
-            total += (if (start == 0) item.insetTop else 0f) + item.insetBottom
-            total += maxOf(0f, item.marginTop) + maxOf(0f, item.marginBottom)
-        }
-        return total
-    }
-
-    private fun fillMulticol(
-        measured: MeasuredMulticol,
-        start: MulticolCursor,
-        limit: Float,
-        forceProgress: Boolean,
-    ): MulticolFill {
-        var itemIndex = start.item
-        var lineIndex = start.line
-        var started = start.started
-        val pieces = mutableListOf<MulticolPiece>()
-        var tallest = 0f
-        for (column in 0 until measured.geometry.count) {
-            if (itemIndex >= measured.items.size) break
-            var top = 0f
-            var previousBottom = 0f
-            var columnContent = false
-            while (itemIndex < measured.items.size) {
-                checkCancellation()
-                val item = measured.items[itemIndex]
-                val first = lineIndex == 0
-                val borderTop = if (first) item.insetTop else 0f
-                val borderBottom = item.insetBottom
-                val margin = when {
-                    !first -> 0f
-                    columnContent -> maxOf(previousBottom, item.marginTop)
-                    column == 0 && !started -> item.marginTop
-                    else -> minOf(0f, item.marginTop)
-                }
-                var end = lineIndex
-                var linesHeight = 0f
-                while (end < item.lineCount) {
-                    val lineHeight = item.extent(end)
-                    val bottom = if (end == item.lineCount - 1) item.marginBottom + borderBottom else 0f
-                    if (top + margin + borderTop + linesHeight + lineHeight + bottom > limit + 0.01f) break
-                    linesHeight += lineHeight
-                    end++
-                }
-                if (end == lineIndex && forceProgress && top == 0f && !columnContent) {
-                    linesHeight = item.extent(lineIndex)
-                    end = lineIndex + 1
-                }
-                if (end == lineIndex) break
-                pieces += MulticolPiece(itemIndex, lineIndex, end, column, top, margin + borderTop)
-                top += margin + borderTop + linesHeight
-                columnContent = true
-                started = true
-                if (end < item.lineCount) {
-                    lineIndex = end
-                    break
-                }
-                top += borderBottom
-                itemIndex++
-                lineIndex = 0
-                previousBottom = item.marginBottom
-                if (itemIndex >= measured.items.size) break
-            }
-            val columnBottom = if (columnContent) minOf(limit, top + maxOf(0f, previousBottom)) else top
-            tallest = maxOf(tallest, columnBottom)
-            if (itemIndex >= measured.items.size) break
-        }
-        return MulticolFill(pieces, tallest, MulticolCursor(itemIndex, lineIndex, started), itemIndex >= measured.items.size)
     }
 
     fun table(table: MeasuredTable, box: FlowBox, endings: List<PreparedBox>) {

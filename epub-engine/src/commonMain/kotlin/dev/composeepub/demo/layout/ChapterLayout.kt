@@ -20,7 +20,6 @@ import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssJustifyContent
 import dev.composeepub.demo.css.CssPosition
-import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
 import dev.composeepub.demo.css.CssTextAlign
@@ -920,19 +919,10 @@ private class ChapterFlow(
         return true
     }
 
-    private fun StyledElement.canFloatAsBlock(width: Float, singleImage: Boolean): Boolean {
-        if (style.position != CssPosition.Static || style.breakBefore || style.breakAfter || style.breakAfterAvoid) return false
-        val declared = (style.width ?: style.maxWidth)?.resolveOrNull(width) ?: return false
-        if (declared <= 0f) return false
-        return singleImage || style.columnCount != null || style.columnWidth != null ||
-            children.any { it is StyledElement && (it.style.display == CssDisplay.Block || it.style.display == CssDisplay.Table) } ||
-            hasInlineImage(checkCancellation) || hasOnlyTextFloatInlines(checkCancellation)
-    }
-
     private suspend fun prepareBlockFloat(node: StyledElement, parent: FlowBox): Boolean {
         val style = node.style
         val singleImage = !node.isImage() && node.onlyFlowImage(checkCancellation) != null
-        if (lists.isNotEmpty() || pendingMarker != null || !node.canFloatAsBlock(parent.width, singleImage)) return false
+        if (lists.isNotEmpty() || pendingMarker != null || !node.canFloatAsBlock(parent.width, singleImage, checkCancellation)) return false
         val top = style.margin.top.resolve(parent.width)
         val right = style.margin.right.resolve(parent.width)
         val bottom = style.margin.bottom.resolve(parent.width)
@@ -987,19 +977,7 @@ private class ChapterFlow(
         val height = limit ?: viewportHeight
         if (height < 1) return null
         val pages = nestedPages(node, box, prepared.offset, includeRoot = false, strictHeight = limit)
-        if (pages.isEmpty()) return null
-        for (page in pages) {
-            checkCancellation()
-            val extent = page.flowExtent
-            if (extent > height + .01f || page.galleries.isNotEmpty()) return null
-            if (page.tableFlowLines.any { flow ->
-                    limit == null || flow.bottom > extent + .01f || flow.cells.any { it.rect.right > box.width + .01f }
-                }) return null
-            if (page.lines.any { it.rect.top < 0f || it.rect.bottom > extent + .01f } ||
-                page.images.any { it.rect.top < 0f || it.rect.bottom > extent + .01f }
-            ) return null
-        }
-        return pages
+        return pages.takeIf { it.fitsFloatBox(box.width, height, limit != null, checkCancellation) }
     }
 
     /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
@@ -1446,73 +1424,6 @@ private fun StyledElement.standaloneFlowImages(checkCancellation: () -> Unit): S
     return result
 }
 
-private fun StyledElement.supportsBasicTextFloat(): Boolean {
-    val style = this.style
-    return style.display in setOf(CssDisplay.Block, CssDisplay.Inline, CssDisplay.InlineBlock) && style.direction == CssDirection.Ltr &&
-        style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
-        style.whiteSpace == CssWhiteSpace.Normal &&
-        style.initialLetterLines == null && style.clipPath == null && style.transforms.isEmpty() &&
-        style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
-        style.mixBlendMode == CssMixBlendMode.Normal && source == StyledElementSource.Document
-}
-
-/** 复用正式行内构流前先排除会触发块事件或丢失独立盒绘制的子树。 */
-private fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit): Boolean = children.all { child ->
-    checkCancellation()
-    when (child) {
-        is StyledText -> child.sourcePath != null
-        is StyledElement -> {
-            val css = child.style
-            css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
-                css.display == CssDisplay.Inline && css.float == CssFloat.None && css.clear == CssClear.None &&
-                css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
-                css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
-                css.opacity == 1f && css.mixBlendMode == CssMixBlendMode.Normal && css.clipPath == null &&
-                css.transforms.isEmpty() && css.filters.isEmpty() && css.backdropFilters.isEmpty() &&
-                css.backgroundLayers.all { it.gradient != null && it.url == null } && css.borderImage == null &&
-                css.border.horizontal + css.border.vertical == 0f &&
-                listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
-                !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&
-                child.hasOnlyTextFloatInlines(checkCancellation)
-        }
-    }
-}
-
-/** 带行内装饰图的窄文字浮动交由完整子页测量，避免退回普通块流后压住同排浮动列。 */
-private fun StyledElement.hasInlineImage(checkCancellation: () -> Unit): Boolean = children.any { child ->
-    checkCancellation()
-    child is StyledElement && child.style.display != CssDisplay.None &&
-        (child.isImage() || child.source == StyledElementSource.Document &&
-            child.style.display == CssDisplay.Inline && child.style.float == CssFloat.None &&
-            child.hasInlineImage(checkCancellation))
-}
-
-/** 只开放普通横排块与其行内后代；特殊轴、嵌套浮动和分页指令保留原回退。 */
-private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation: () -> Unit): Boolean = children.all { child ->
-    checkCancellation()
-    when (child) {
-        is StyledText -> child.sourcePath != null
-        is StyledElement -> {
-            val css = child.style
-            css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
-                (css.display == CssDisplay.Block || css.display == CssDisplay.Inline || css.display == CssDisplay.Table ||
-                    css.display == CssDisplay.InlineBlock && child.supportsInlineBoxContent(checkCancellation)) &&
-                // 局部分页器独立维护浮图占位，内部清除块只清除同一子树的浮动。
-                (css.float == CssFloat.None || child.isImage() || child.supportsBasicTextFloat()) &&
-                (css.clear == CssClear.None || css.display == CssDisplay.Block) &&
-                css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
-                css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
-                css.columnCount == null && css.columnWidth == null && css.initialLetterLines == null &&
-                !css.breakBefore && !css.breakAfter && !css.breakInsideAvoid && !css.breakAfterAvoid &&
-                child.tag !in setOf("ul", "ol", "li") && !child.isDuokanGallery() &&
-                listOf(css.margin.top, css.margin.right, css.margin.bottom, css.margin.left).all { it.resolve(width) >= 0f } &&
-                (css.display == CssDisplay.Table ||
-                    child.hasOrdinaryFloatBlocks(if (css.display == CssDisplay.Block) css.resolveBoxWidth(width) else width,
-                        checkCancellation))
-        }
-    }
-}
-
 /** rtc 作为整体捕获，内部 rt 直接连接；独立 rt 之间的空格由 InlineContent 添加。 */
 private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buildString {
     fun appendNode(node: StyledNode) {
@@ -1692,7 +1603,7 @@ private val galleryRetainedTags = setOf(
     "h1", "h2", "h3", "h4", "h5", "h6",
 )
 
-private fun StyledElement.isDuokanGallery(): Boolean {
+internal fun StyledElement.isDuokanGallery(): Boolean {
     if (source != StyledElementSource.Document || !attributes["class"].hasCssToken("duokan-image-gallery")) return false
     var hasCell = false
     for (child in children) when (child) {
