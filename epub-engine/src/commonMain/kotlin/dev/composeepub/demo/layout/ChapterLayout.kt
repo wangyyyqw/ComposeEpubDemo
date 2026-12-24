@@ -507,6 +507,17 @@ private class ChapterFlow(
         return BleedingImage(parent, image, edges)
     }
 
+    /** 流式阅读时只收紧超宽居中框的内容区，保留作者的内边距、边框和最小宽度。 */
+    private fun CssStyle.fittedPanelWidth(available: Float): Float? {
+        if (display != CssDisplay.Block || width == null || !usesReaderStyle || chapter.layoutExtension.isFixedLike ||
+            position != CssPosition.Static || float != CssFloat.None || writingMode != CssWritingMode.HorizontalTb ||
+            boxSizing != CssBoxSizing.ContentBox || margin.left != autoMargin || margin.right != autoMargin ||
+            clipOverflow || borderImage != null) return null
+        val inset = padding.left.resolve(available) + padding.right.resolve(available) + border.horizontal
+        if (inset <= 0f || inset >= available || resolveBoxWidth(available) + inset <= available) return null
+        return copy(width = null).resolveBoxWidth(available)
+    }
+
     private fun StyledElement.fitDecorativeFrame(available: Float): StyledElement {
         if (style.borderImage == null || this === backgroundRoot || style.display != CssDisplay.Block ||
             style.position != CssPosition.Static || style.float != CssFloat.None || isImage() ||
@@ -565,7 +576,7 @@ private class ChapterFlow(
         val fitWidth = if ((style.width == fitContentWidth || style.maxWidth == fitContentWidth) &&
             image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
-        ) measureFitWidth(node, parent) else null
+        ) measureFitWidth(node, parent) else if (image == null) style.fittedPanelWidth(parent.width) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {

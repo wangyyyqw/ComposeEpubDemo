@@ -30,6 +30,24 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 阅读模式下超宽居中面板保留内边距并按净宽排表() {
+        val body = "<div><table><tr><td>属性</td></tr></table></div>"
+        val css = "div{width:95%;max-width:450px;margin:0 auto;border:1px solid;border-radius:19px;" +
+            "padding:20px;background:blue}table{width:100%;border-collapse:collapse}"
+        for (width in listOf(320, 420, 600)) {
+            val page = layout(body, css, width).first
+            val panel = page.backgrounds.single().rect
+            val cell = page.tableFlowLines.single().cells.single().rect
+            val expected = minOf(width.toFloat(), 450f + 52f)
+            assertEquals(expected, panel.width, .01f)
+            assertEquals(width / 2f, panel.center.x, .01f)
+            assertEquals(26f, cell.left - panel.left, .01f)
+            assertEquals(26f, panel.right - cell.right, .01f)
+            assertTrue(page.backgrounds.single().backgroundBox?.radius != null)
+        }
+    }
+
+    @Test
     fun 多行标题和文字标签在不同屏幕密度下与完整单行字形逐像素一致() {
         val css = "h2,p{margin:16px 0 0;font-size:1em;line-height:130%;text-align:left}" +
             "b{font-size:1.2em}span{display:inline-block;padding:.2em .6em;font-size:.9em}"

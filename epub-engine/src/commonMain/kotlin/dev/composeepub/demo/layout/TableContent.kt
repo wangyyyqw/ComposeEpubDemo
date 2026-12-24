@@ -651,7 +651,9 @@ private fun TableCellContent.measureBlock(
     val block = paragraphs[index]
     val cellFlow = cell.tag in setOf("td", "th", "caption") ||
         cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
-    val style = if (cellFlow && block.frame == null) cell.style else block.style
+    // 固定行高相同的格内文字共享格根基线。倍数行高和独立行高用子块自身的字体盒。
+    val sharedHeight = block.style.unitlessLineHeight == null && block.style.lineHeight == cell.style.lineHeight
+    val style = if (cellFlow && block.frame == null && sharedHeight) cell.style else block.style
     val box = FlowBox(0f, block.frame?.width ?: width, Float.MAX_VALUE, trimTextEdges = false)
     val constraint = nativeWidth.takeIf { block.frame == null }
     val measured = layout.measure(block.paragraph, style, box, constraint).closeCellBreak(block.paragraph)

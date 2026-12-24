@@ -33,6 +33,21 @@ class TableSourceBoundaryTest {
         "body {font-family:monospace;font-size:20px;line-height:40px} table{border-spacing:0} rt,rtc{font-size:10px}"
 
     @Test
+    fun 单元格内块级说明按自身字号计算继承的行高() {
+        val body = "<table><tr><td>2<span>AB<br/>CD</span></td></tr></table>"
+        val rules = "td{font-size:20px;line-height:1.8;text-align:right}" +
+            "span{display:block;font-size:.8em;margin-top:4px}"
+        fixture(body, extraCss = rules) { chapter, pages, coordinates ->
+            val lines = pages.single().tableLines
+            assertEquals(3, lines.size)
+            assertEquals(36f, lines.first().rect.height, .1f)
+            assertEquals(4f, lines[1].rect.top - lines.first().rect.bottom, .1f)
+            assertEquals(28.8f, lines[2].baseline - lines[1].baseline, .1f)
+            assertSources(chapter, pages, coordinates)
+        }
+    }
+
+    @Test
     fun 单元格伪元素包围的空白不改变原文范围() {
         fixture("<table><tr><td> 甲 </td></tr></table><p>尾</p>",
             extraCss = "td::before{content:'['}td::after{content:']'}") { chapter, pages, coordinates ->
