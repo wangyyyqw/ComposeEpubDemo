@@ -5,12 +5,14 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** 满页定高标题容器内，底部装饰图应留在同一页，不能因下内边距被重复计入而搬页。 */
 class TitlePageOverflowPaginationTest {
@@ -35,6 +37,23 @@ class TitlePageOverflowPaginationTest {
     }
 
     @Test
+    fun `阅读样式下满页定高标题容器不随文字增高也不生成空白尾页`() {
+        val css = "html,body{margin:0;padding:0;width:100%;height:100%}" +
+            ".title-page{width:100%;height:100%;margin:0;padding:18px 0;box-sizing:border-box;text-align:center}" +
+            "p{margin:0;font-size:16px;line-height:20px}" +
+            ".photo{margin-top:30px;text-align:center}" +
+            ".photo img{width:40px;height:auto;display:inline-block}"
+        val body = "<div class='title-page'><p>甲</p><div class='photo'><img src='red.png'/></div></div>"
+        val pages = pages(css, body, CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, paragraphSpacing = 10f))
+        assertEquals(1, pages.size)
+        val page = pages.single()
+        assertEquals(120f, page.flowExtent, .01f)
+        val image = page.images.single()
+        assertTrue(image.rect.top < 120f, "装饰图仍应在首页开始绘制")
+        assertTrue((image.drawRect ?: image.rect).bottom > 120f, "阅读样式放大后超出页底的部分由页面裁切")
+    }
+
+    @Test
     fun `装饰图本身越过页底时仍保持单页裁切而不生成空白尾页`() {
         val css = "html,body{margin:0;padding:0;width:100%;height:100%}" +
             ".title-page{width:100%;height:100%;margin:0;padding:18px 0;box-sizing:border-box;text-align:center}" +
@@ -51,12 +70,12 @@ class TitlePageOverflowPaginationTest {
         assertEquals(138f, image.drawRect?.bottom ?: 0f, .01f)
     }
 
-    private fun pages(css: String, body: String): List<ReaderPage> {
+    private fun pages(css: String, body: String, readerStyle: CssReaderStyle? = null): List<ReaderPage> {
         val entries = progressBookEntries(listOf(body), css)
         lateinit var result: List<ReaderPage>
         withEpubBook(entries) { book ->
             val chapter = book.loadChapter(0)
-            val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+            val styled = prepareChapterStyles(chapter, readerStyle = readerStyle, loadResource = book::readResource)
             result = paginateChapterWithImageMetadata(
                 chapter, styled.root, 100, 120, measurer, trimTextEdges = true,
                 checkCancellation = {},

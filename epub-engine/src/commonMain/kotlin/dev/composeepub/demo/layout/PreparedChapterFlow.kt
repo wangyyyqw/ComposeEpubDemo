@@ -64,7 +64,8 @@ internal class PreparedBox(
         val verticalHeightResolved = verticalEvents == 1 && !hasBlockChild && (lastContent as? PreparedVertical)?.owner === this
         val height = heightResolver(measured, verticalHeightResolved)
         val style = node.style
-        if (!hasFlowText || height >= measured || !style.canGrowForReaderText) return height
+        // 仅普通文字框随阅读样式增高；含块子节点的版面容器保留作者声明高度。
+        if (!hasFlowText || hasBlockChild || height >= measured || !style.canGrowForReaderText) return height
         return if (style.display == CssDisplay.Block || style.display == CssDisplay.ListItem) measured else height
     }
 }
