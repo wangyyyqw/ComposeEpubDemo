@@ -26,8 +26,11 @@ internal class TablePageFlow(
     private val trailingSpacing = table.rows.lastOrNull()?.let { rows.last() - (it.top + it.height) } ?: 0f
     // 以能否留出一行正文判断重复表头。多行表头即使超过半页也可保留原文锚点。
     private val headers = table.headerRowCount.takeIf { count ->
+        if (count !in 1 until last) return@takeIf false
         val line = table.element.style.lineHeight ?: table.element.style.fontSize
-        count in 1 until last && table.headerHeight + minOf(line, rows[count + 1] - rows[count]) <= height
+        val inset = table.cells.filter { it.row == count }.maxOfOrNull { it.verticalInset } ?: 0f
+        val minimum = line + inset + (table.rows[count].top - rows[count])
+        table.headerHeight + minOf(minimum, rows[count + 1] - rows[count]) <= height
     } ?: 0
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
@@ -35,19 +38,22 @@ internal class TablePageFlow(
         it.nested.isNotEmpty() || it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
             it.lines.size > 1 && it.rect.height >= minOf(height, table.width) / 2
     }
-    private val nested = mutableMapOf<Int, MeasuredTableCell>()
+    private val nested = mutableMapOf<Int, NestedCellFlow>()
     private val nextLine = IntArray(if (split) table.cells.size else 0)
     private var sourceCell = 0
     private var sourceLine = 0
     private var atPageStart = false
+    private var pageBottom = 0f
     private var row = 0
     private var top = 0f
     private val headerOffset get() = if (headers > 0 && row >= headers) table.headerHeight else 0f
     val done get() = row == last
+    val remainingHeight get() = rows[last] - top + headerOffset + bottomCaption
 
     fun take(available: Float, fresh: Boolean, tail: (Float) -> Float): TablePiece? {
         atPageStart = fresh
         val overhead = headerOffset + if (top == 0f) topCaption else 0f
+        pageBottom = top + available - overhead
         val first = maxOf(row, headers) + 1
         var end = row
         for (candidate in first..last) {
@@ -86,8 +92,9 @@ internal class TablePageFlow(
         var end = fitted
         for (cell in table.cells.asReversed()) {
             checkCancellation()
-            if (cell.row !in first until end || cell.row + cell.rowspan <= end || cell.lines.isEmpty()) continue
-            val needed = cell.lines.last().line.rect.bottom - cell.lines.first().line.rect.top + cell.verticalInset
+            if (cell.row !in first until end || cell.row + cell.rowspan <= end || cell.parts.isEmpty()) continue
+            val needed = cell.parts.last().rect.bottom - cell.parts.first().rect.top + cell.verticalInset
+            if (cell.nested.isNotEmpty() && needed + table.headerHeight > height) continue
             val rect = rect(cell)
             if (minOf(rows[end] - rect.top, rect.bottom - rows[end]) < needed) end = cell.row
         }
@@ -98,18 +105,29 @@ internal class TablePageFlow(
         val finish = end == last && bottom >= rows[last]
         val caption = table.caption?.takeIf { if (it.bottom) finish else top == 0f }
         val data = if (split) fragment(end, bottom) else table
-        val piece = TablePiece(data.copy(caption = caption, headerRowCount = headers), row, end, headerOffset,
-            when {
-                split -> source()
-                table.rows[row].flexSource != null -> table.rows.subList(row, end).joinToString("") { it.flexSource.orEmpty() }
-                else -> null
-            })
-        // 末行文字已全部排完时，页底放不下的表尾格距不能独占一张只含重复表头的空页。
+        val text = when {
+            split -> source()
+            table.rows[row].flexSource != null -> table.rows.subList(row, end).joinToString("") { it.flexSource.orEmpty() }
+            else -> null
+        }
+        // 末行已经排完时，不让表尾格距或被压缩的外格内边距单独占一页。
         val trailingGap = split && end == last && bottomCaption == 0f && bottom < rows[end] &&
-            bottom >= rows[end] - trailingSpacing && sourceCell == table.cells.size
+            sourceCell == table.cells.size && canTrimEnd(data, bottom)
+        val cells = if (!trailingGap) data.cells else data.cells.map {
+            if (it.rect.bottom <= bottom) it else it.copy(rect = it.rect.copy(bottom = bottom))
+        }
+        val piece = TablePiece(data.copy(cells = cells, caption = caption, headerRowCount = headers),
+            row, end, headerOffset, text)
         row = if (bottom < rows[end] && !trailingGap) end - 1 else end
         top = bottom
         return piece
+    }
+
+    private fun canTrimEnd(data: MeasuredTable, bottom: Float): Boolean {
+        val gap = rows[last] - bottom - trailingSpacing
+        if (gap <= .01f) return true
+        return data.cells.any { it.nested.isNotEmpty() && it.rect.bottom > bottom && gap <= it.verticalInset } &&
+            data.cells.none { it.rect.bottom > bottom && (it.style.height != null || it.style.minHeight != null) }
     }
 
     private fun rect(cell: MeasuredTableCell): Rect {
@@ -126,12 +144,7 @@ internal class TablePageFlow(
                 if (cell.row >= end) break
                 if (cell.row < headers && row >= headers) add(cell)
                 else if (cell.row + cell.rowspan > row) {
-                    val fitted = if (cell.nested.isEmpty()) cell else nested.getOrPut(index) {
-                        val room = bottom - maxOf(top, rect(cell).top) - cell.verticalInset
-                        val inset = cell.verticalInset + headerOffset + (cell.rect.top - table.rowYs[cell.row])
-                        cell.paginateNested(room, (height - inset).coerceAtLeast(1f), checkCancellation)
-                    }
-                    add(takeCell(index, fitted, bottom, extra))
+                    add(takeCell(index, cell, bottom, extra))
                 }
             }
         }
@@ -151,28 +164,47 @@ internal class TablePageFlow(
         return table.copy(cells = cells, rowYs = boundaries, rows = measured)
     }
 
-    private fun MeasuredTableCell.isSinglePicture() = nested.isEmpty() && lines.singleOrNull()?.let {
-        it.images.isNotEmpty() && it.line.sourceRuns.isEmpty()
-    } == true
-
     private fun takeCell(index: Int, cell: MeasuredTableCell, bottom: Float, extra: MutableMap<Int, Float>): MeasuredTableCell {
         val rect = rect(cell)
-        val lines = cell.parts
-        val start = nextLine[index]
-        // 独立图片保留原始坐标，由各片裁剪；文字必须整行迁移，单行跨行格也不例外。
-        if (cell.isSinglePicture() || start == 0 && rect.top >= top && rect.bottom <= bottom &&
-            (cell.nested.isEmpty() || lines.last().rect.bottom <= cell.rect.bottom + .01f)
-        ) {
-            nextLine[index] = lines.size
-            val shift = Offset(0f, rect.top - cell.rect.top)
-            return if (shift.y == 0f) cell else cell.copy(rect = rect, lines = cell.lines.map { it.translated(shift) },
-                nested = cell.nested.map { it.translated(shift) })
-        }
-        if (start == lines.size) return cell.copy(rect = rect, lines = emptyList(), nested = emptyList())
         val from = maxOf(top, rect.top)
         val until = minOf(bottom, rect.bottom)
-        val firstY = lines[start].rect.top
+        if (cell.nested.isEmpty()) return takeLines(index, cell, rect, until, extra)
         val room = until - from - cell.verticalInset
+        val flow = nested.getOrPut(index) {
+            // 首次落页时还没有重复表头，续页容量仍要扣除它。
+            val repeated = if (headers > 0 && cell.row >= headers) table.headerHeight else 0f
+            val inset = cell.verticalInset + repeated + (cell.rect.top - table.rowYs[cell.row])
+            NestedCellFlow(cell, (height - inset).coerceAtLeast(1f), checkCancellation)
+        }
+        // 重复外框可能让每一页都小于预估净高。实际占满整页时仍须推进不可拆行。
+        val fullPage = atPageStart && cell.row <= row && until >= pageBottom - .01f
+        val visible = flow.take(rect, from, room, fullPage)
+        if (!flow.done) extend(cell, flow.remainingHeight, rect.bottom - until, extra)
+        return visible
+    }
+
+    private fun extend(cell: MeasuredTableCell, content: Float, available: Float, extra: MutableMap<Int, Float>) {
+        val deficit = content + cell.verticalInset - available
+        val boundary = cell.row + cell.rowspan
+        if (deficit > .01f) extra[boundary] = maxOf(extra[boundary] ?: 0f, deficit)
+    }
+
+    private fun takeLines(
+        index: Int, cell: MeasuredTableCell, rect: Rect, until: Float, extra: MutableMap<Int, Float>,
+    ): MeasuredTableCell {
+        val lines = cell.lines
+        val start = nextLine[index]
+        val from = maxOf(top, rect.top)
+        val room = until - from - cell.verticalInset
+        // 独立图片保留原始坐标，由各片裁剪；文字必须整行迁移，单行跨行格也不例外。
+        val picture = lines.singleOrNull()?.let { it.images.isNotEmpty() && it.line.sourceRuns.isEmpty() } == true
+        if (picture || start == 0 && rect.top >= top && rect.bottom <= until) {
+            nextLine[index] = lines.size
+            val shift = Offset(0f, rect.top - cell.rect.top)
+            return if (shift.y == 0f) cell else cell.copy(rect = rect, lines = lines.map { it.translated(shift) })
+        }
+        if (start == lines.size) return cell.copy(rect = rect, lines = emptyList())
+        val firstY = lines[start].rect.top
         var end = start
         while (end < lines.size && lines[end].rect.bottom - firstY <= room + .01f) {
             checkCancellation()
@@ -182,18 +214,11 @@ internal class TablePageFlow(
         if (end == start && atPageStart && from == top) end++
         nextLine[index] = end
         if (end < lines.size) {
-            val remaining = lines.last().rect.bottom - lines[end].rect.top + cell.verticalInset
-            val deficit = remaining - (rect.bottom - until)
-            val boundary = cell.row + cell.rowspan
-            if (deficit > .01f) extra[boundary] = maxOf(extra[boundary] ?: 0f, deficit)
+            val remaining = lines.last().rect.bottom - lines[end].rect.top
+            extend(cell, remaining, rect.bottom - until, extra)
         }
         val shift = Offset(0f, from + cell.contentTop - firstY)
-        if (cell.nested.isEmpty()) {
-            return cell.copy(rect = rect, lines = cell.lines.subList(start, end).map { it.translated(shift) })
-        }
-        val visible = lines.subList(start, end)
-        return cell.copy(rect = rect, lines = visible.filterIsInstance<TableCellLine>().map { it.translated(shift) },
-            nested = visible.filterIsInstance<NestedTablePart>().map { it.translated(shift) })
+        return cell.copy(rect = rect, lines = lines.subList(start, end).map { it.translated(shift) })
     }
 
     /** 并排长格的绘制次序并非 DOM 次序。只交付原文中已连续覆盖的前缀，行级 CFI 独立保留。 */
@@ -201,9 +226,16 @@ internal class TablePageFlow(
         if (top == 0f) table.caption?.lines?.forEach { append(it.sourceText) }
         while (sourceCell < table.cells.size) {
             checkCancellation()
-            val lines = (nested[sourceCell] ?: table.cells[sourceCell]).parts
-            while (sourceLine < nextLine[sourceCell]) append(lines[sourceLine++].sourceText)
-            if (sourceLine < lines.size) break
+            val flow = nested[sourceCell]
+            if (flow == null) {
+                val parts = table.cells[sourceCell].parts
+                while (sourceLine < nextLine[sourceCell]) append(parts[sourceLine++].sourceText)
+                if (sourceLine < parts.size) break
+            } else {
+                append(flow.pending)
+                flow.pending.clear()
+                if (!flow.done) break
+            }
             sourceCell++
             sourceLine = 0
         }

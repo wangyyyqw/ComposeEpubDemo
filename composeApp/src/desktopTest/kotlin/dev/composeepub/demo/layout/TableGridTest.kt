@@ -25,6 +25,17 @@ class TableGridTest {
     }
 
     @Test
+    fun 跨列格跳过中间被上方跨行格占用的列() {
+        val slots = tableSlots(3, 4, listOf(
+            listOf(TableSlotInput(), TableSlotInput(rowspan = 2)),
+            listOf(TableSlotInput(colspan = 2, rowspan = 2)),
+            listOf(TableSlotInput(), TableSlotInput()),
+        ))
+        assertEquals(2, slots[1].single().startColumn)
+        assertEquals(listOf(0, 1), slots[2].map { it.startColumn })
+    }
+
+    @Test
     fun `rowspan 不超出剩余行数`() {
         val slots = tableSlots(2, 2, listOf(listOf(TableSlotInput(rowspan = 99))))
         assertEquals(2, slots.first().single().rowspan)

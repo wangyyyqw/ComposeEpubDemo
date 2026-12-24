@@ -98,6 +98,120 @@ class ComplexPaginationRegressionTest {
         }
     }
 
+    private val mergedCss = "*{margin:0;padding:0;font-size:10px;line-height:12px}" +
+        "table{width:100%;table-layout:fixed;border-collapse:collapse}td,th{padding:2px;border:1px solid red}"
+
+    private fun mergedTable(): String {
+        val rows = (1..6).joinToString("") {
+            "<tr><td rowspan='2'>S$it</td><td colspan='2'>M$it</td></tr>" +
+                "<tr><td>L$it</td><td>R$it</td></tr>"
+        }
+        return "<table><thead><tr><th colspan='3'>内</th></tr></thead><tbody>$rows</tbody></table>"
+    }
+
+    @Test
+    fun 内外表同时跨行跨列时保留旁格及两层表头() {
+        val side = (2..12).joinToString("") { "<tr><td>A$it</td></tr>" }
+        val body = "<p>引</p><table><thead><tr><th colspan='3'>外</th></tr></thead>" +
+            "<tbody><tr><td rowspan='12' colspan='2'>前${mergedTable()}后</td><td>A1</td></tr>" +
+            "$side<tr><td colspan='3'>合</td></tr></tbody></table><p>尾</p>"
+        for (height in listOf(64, 76, 93, 120, 175)) {
+            render(body, mergedCss + "table{border-collapse:separate;border-spacing:2px 3px}", height) { chapter, pages ->
+                val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+                assertEquals(expected, pages.joinToString("") { it.sourceText }, "页高 $height")
+                assertOffsetsAndCfis(chapter, pages)
+                val lines = pages.flatMap { it.tableLines }
+                assertTrue(lines.all { it.rect.bottom <= height + .01f }, "页高 $height")
+                pages.forEach { page ->
+                    assertTrue(page.lines.isNotEmpty() || page.tableLines.isNotEmpty(), "空白页 $height")
+                    val regions = page.tableFlowLines
+                    if (regions.size > 1) {
+                        val outer = regions.last().cells.single { it.rect.left < 10 && it.rect.right in 130f..170f }
+                        assertTrue(regions.first().cells.all { it.rect.bottom <= outer.rect.bottom + .01f }, "越过外格 $height")
+                    }
+                }
+                for (i in 1..6) {
+                    val merged = lines.single { it.label == "M$i" }
+                    val left = lines.single { it.label == "L$i" }
+                    val right = lines.single { it.label == "R$i" }
+                    assertEquals(left.rect.left, merged.rect.left, .01f)
+                    assertTrue(left.rect.left > lines.single { it.label == "S$i" }.rect.left)
+                    assertTrue(right.rect.left > left.rect.left && right.rect.right < 160f)
+                }
+                for (i in 1..12) assertTrue(lines.single { it.label == "A$i" }.rect.left >= 160f)
+                for (page in pages.filter { p -> p.tableLines.any { it.label.startsWith("L") } }) {
+                    val labels = page.textSlices.map { it.layout.layoutInput.text.text }
+                    assertEquals(1, labels.count { it == "外" })
+                    if (height >= 72) assertEquals(1, labels.count { it == "内" })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 两个合并格中的内表独立续排且超高内行只封一次底边() {
+        val data = (1..24).joinToString("<br/>") { "D$it" }
+        val long = "<table class='long'><tr><td colspan='2'>$data</td></tr></table>"
+        val body = "<table><tr><td colspan='2' rowspan='2'>${mergedTable()}</td>" +
+            "<td colspan='2'>$long</td></tr><tr><td>甲</td><td>乙</td></tr>" +
+            "<tr><td colspan='4'>末</td></tr></table>"
+        for (height in listOf(70, 95, 145)) {
+            render(body, mergedCss + ".long{border:1px solid blue}", height) { chapter, pages ->
+                val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+                assertEquals(expected, pages.joinToString("") { it.sourceText }, "页高 $height")
+                assertOffsetsAndCfis(chapter, pages)
+                val index = ChapterPageIndex(chapter, pages)
+                pages.forEachIndexed { pageIndex, page ->
+                    for (line in page.tableLines) {
+                        val hit = assertNotNull(index.hitTest(pageIndex, line.rect.center))
+                        assertEquals(line.sourceRuns.first().domPath, hit.point.sourcePath)
+                    }
+                }
+                val lines = pages.flatMap { it.tableLines }
+                assertEquals((1..24).map { "D$it" }, lines.map { it.label }.filter { it.startsWith("D") })
+                assertTrue(lines.all { it.rect.bottom <= height + .01f }, "页高 $height")
+                val frames = pages.flatMap { it.borders }.filter { !it.tableCell && it.rect.left > 120f }
+                assertTrue(frames.size >= 2)
+                assertEquals(listOf(frames.first()), frames.filter { it.starts })
+                assertEquals(listOf(frames.last()), frames.filter { it.ends })
+                assertTrue(pages.all { it.tableLines.isNotEmpty() }, "空页 $height")
+            }
+        }
+    }
+
+    @Test
+    fun 重复表头中的内表逐页绘制且原文只计一次() {
+        val head = "<table><tr><td colspan='2'>内标题</td></tr></table>"
+        val rows = (1..12).joinToString("") { "<tr><td>B$it</td><td>C$it</td></tr>" }
+        val body = "<table><thead><tr><th colspan='2'>$head</th></tr></thead><tbody>$rows</tbody></table>"
+        render(body, mergedCss, 92) { chapter, pages ->
+            assertTrue(pages.size >= 3)
+            for (page in pages) assertEquals(1, page.textSlices.count { it.layout.layoutInput.text.text == "内标题" })
+            val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+            assertEquals(expected, pages.joinToString("") { it.sourceText })
+            assertOffsetsAndCfis(chapter, pages)
+            assertEquals(1, pages.flatMap { it.tableLines }.count { it.label == "内标题" })
+        }
+    }
+
+    @Test
+    fun 重复外框压缩页高时内表仍能逐行推进() {
+        val rows = (1..5).joinToString("") { "<tr><td>X$it</td></tr>" }
+        val body = "<div style='box-decoration-break:clone;border-top:14px solid blue'>" +
+            "<table><tr><td colspan='2'><table>$rows</table></td></tr></table></div>"
+        withEpubBook(progressBookEntries(listOf(body), mergedCss)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, book::readResource)
+            var checks = 0
+            val pages = paginateChapterWithCancellation(chapter, styled, 240, 31, measurer,
+                trimTextEdges = false, checkCancellation = { check(++checks < 100000) })
+            assertEquals((1..5).map { "X$it" }, pages.flatMap { it.tableLines }.map { it.label })
+            assertEquals(5, pages.size)
+            assertTrue(pages.all { it.tableLines.single().rect.bottom <= 31f })
+            assertOffsetsAndCfis(chapter, pages)
+        }
+    }
+
     @Test
     fun 右浮动框内表跨页仍保留单元格命中和左侧正文() {
         val rows = (1..16).joinToString("") { "<tr><td>A$it</td><td>B$it</td></tr>" }

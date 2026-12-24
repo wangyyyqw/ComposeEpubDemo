@@ -10,6 +10,8 @@ internal data class NestedTablePart(
     val piece: TablePiece,
     override val rect: Rect,
     override val sourceText: String,
+    val starts: Boolean = true,
+    val ends: Boolean = true,
 ) : CellPart {
     fun translated(delta: Offset) = copy(rect = rect.translate(delta))
 }
@@ -69,43 +71,65 @@ internal class NestedTableLayout(
     }
 }
 
-/** 实际页尾余高在外格落页时才确定，首片扣掉前文，后续片重新预留重复表头。 */
-internal fun MeasuredTableCell.paginateNested(
-    room: Float, height: Float, checkCancellation: () -> Unit,
-): MeasuredTableCell {
-    val fragments = mutableListOf<NestedTablePart>()
-    val text = mutableListOf<TableCellLine>()
-    var delta = 0f
-    var remaining = room
-    for (part in parts) {
-        checkCancellation()
-        if (part is TableCellLine) {
-            text += part.translated(Offset(0f, delta))
-            if (part.rect.height > remaining) remaining = height
-            remaining -= part.rect.height
-            continue
-        }
-        part as NestedTablePart
-        val table = part.piece.table
-        val flow = TablePageFlow(table, height, checkCancellation)
-        var y = part.rect.top + delta
-        var cursor = 0
-        while (!flow.done) {
-            val piece = flow.take(remaining, remaining == height) { 0f }
-            if (piece == null) {
-                remaining = height
-                continue
-            }
-            val source = if (flow.done) part.sourceText.substring(cursor) else piece.cellSource()
-            cursor += source.length
-            val rect = part.rect.copy(top = y, bottom = y + piece.height)
-            fragments += NestedTablePart(piece.forPainting(), rect, source)
-            y = rect.bottom
-            remaining = if (flow.done) remaining - piece.height else height
-        }
-        delta = y - part.rect.bottom
+/** 外格可能在任意一条旁行后断开，每次只取当前格片实际容得下的内容。 */
+internal class NestedCellFlow(
+    private val cell: MeasuredTableCell,
+    private val height: Float,
+    private val checkCancellation: () -> Unit,
+) {
+    private var index = 0
+    private var inner: TablePageFlow? = null
+    private var consumed = 0
+    val pending = StringBuilder()
+    val done get() = index == cell.parts.size
+    val remainingHeight: Float get() {
+        if (done) return 0f
+        val current = cell.parts[index].rect
+        return cell.parts.last().rect.bottom - current.bottom + (inner?.remainingHeight ?: current.height)
     }
-    return copy(lines = text, nested = fragments)
+
+    fun take(rect: Rect, from: Float, room: Float, fullPage: Boolean): MeasuredTableCell {
+        val tables = mutableListOf<NestedTablePart>()
+        val lines = mutableListOf<TableCellLine>()
+        var available = room
+        val whole = from == rect.top && room + cell.verticalInset >= rect.height - .01f
+        var y = from + if (whole) cell.parts.first().rect.top - cell.rect.top else cell.contentTop
+        while (!done) {
+            checkCancellation()
+            val part = cell.parts[index]
+            val fresh = available >= height - .01f || fullPage && tables.isEmpty() && lines.isEmpty()
+            val visible = when (part) {
+                is TableCellLine -> if (fresh || part.rect.height <= available + .01f) part else break
+                is NestedTablePart -> takeTable(part, available, fresh) ?: break
+            }
+            // 整页只能放下一个内行时，先让出外格上下内边距，避免把文字挤到页外。
+            if (fresh && visible.rect.height > available) {
+                y = from + ((room + cell.verticalInset - visible.rect.height) / 2).coerceAtLeast(0f)
+            }
+            val shift = Offset(0f, y - visible.rect.top)
+            when (visible) {
+                is TableCellLine -> lines += visible.translated(shift)
+                is NestedTablePart -> tables += visible.translated(shift)
+            }
+            pending.append(visible.sourceText)
+            if (inner != null) break
+            index++
+            available -= visible.rect.height
+            y += visible.rect.height
+        }
+        return cell.copy(rect = rect, lines = lines, nested = tables)
+    }
+
+    private fun takeTable(part: NestedTablePart, room: Float, fresh: Boolean): NestedTablePart? {
+        val flow = inner ?: TablePageFlow(part.piece.table, height, checkCancellation)
+        val starts = inner == null
+        val piece = flow.take(room, fresh) { 0f } ?: return null
+        val source = if (flow.done) part.sourceText.substring(consumed) else piece.cellSource()
+        consumed = if (flow.done) 0 else consumed + source.length
+        inner = flow.takeUnless { it.done }
+        val rect = part.rect.copy(bottom = part.rect.top + piece.height)
+        return NestedTablePart(piece.forPainting(), rect, source, starts, flow.done)
+    }
 }
 
 private fun TablePiece.cellSource(): String = source ?: buildString {

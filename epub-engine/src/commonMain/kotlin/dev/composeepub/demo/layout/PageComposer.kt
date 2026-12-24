@@ -1547,7 +1547,7 @@ internal class PageComposer(
         publishStable()
     }
 
-    private fun addTablePiece(piece: TablePiece, left: Float, top: Float) {
+    private fun addTablePiece(piece: TablePiece, left: Float, top: Float, repeated: Boolean = false) {
         val table = piece.table
         val rect = Rect(left, top, left + table.width, top + piece.height)
         val caption = table.caption
@@ -1555,27 +1555,29 @@ internal class PageComposer(
         val bodyTop = top + piece.topCaption
         val body = rect.copy(top = bodyTop + piece.headerOffset, bottom = rect.bottom - piece.bottomCaption)
         if (caption != null && !caption.bottom) {
-            addTableCaption(caption, rect.topLeft, rect, piece.source == null)
+            addTableCaption(caption, rect.topLeft, rect, piece.source == null, repeated)
         }
         val flowOrder = draft.nextOrder()
         val cells = mutableListOf<ReaderTableCell>()
         if (piece.headerOffset > 0f) {
             val header = rect.copy(top = bodyTop, bottom = body.top)
-            addCellArea(TableArea(piece, header, rect.bottom, repeated = true), cells)
+            addCellArea(TableArea(piece, header, rect.bottom, header = true), cells)
         }
-        addCellArea(TableArea(piece, body, rect.bottom, repeated = false), cells)
+        addCellArea(TableArea(piece, body, rect.bottom, header = false, repeated = repeated), cells)
         draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells, currentPaintGroupId())
         if (caption != null && caption.bottom) {
-            addTableCaption(caption, Offset(left, body.bottom), rect, piece.source == null)
+            addTableCaption(caption, Offset(left, body.bottom), rect, piece.source == null, repeated)
         }
-        piece.source?.let {
+        if (!repeated) piece.source?.let {
             draft.appendSource(it)
             offset += it.length
         }
         draft.bottomEdge = null
     }
 
-    private fun addTableCaption(caption: MeasuredTableCaption, origin: Offset, clip: Rect, collectSource: Boolean) {
+    private fun addTableCaption(
+        caption: MeasuredTableCaption, origin: Offset, clip: Rect, collectSource: Boolean, repeated: Boolean,
+    ) {
         val contentOrigin = origin + Offset(0f, caption.marginTop)
         val rect = caption.rect.translate(contentOrigin)
         val visible = rect.intersect(clip)
@@ -1588,9 +1590,10 @@ internal class PageComposer(
             checkCancellation()
             val pageLine = ownedTableLine(line.line.translated(contentOrigin))
             if (pageLine.rect.bottom <= clip.top || pageLine.rect.top >= clip.bottom) continue
-            draft.tableLines += pageLine
             line.images.forEach { addTableImage(it, contentOrigin, clip) }
             addTableSlice(pageLine, clip)
+            if (repeated) continue
+            draft.tableLines += pageLine
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
             if (!collectSource) continue
             draft.appendSource(line.sourceText)
@@ -1639,8 +1642,11 @@ internal class PageComposer(
         addBackground(pending)
     }
 
-    private class TableArea(val piece: TablePiece, val clip: Rect, val bottom: Float, val repeated: Boolean) {
-        val rows = if (repeated) 0 until piece.table.headerRowCount else piece.startRow until piece.endRow
+    private class TableArea(
+        val piece: TablePiece, val clip: Rect, val bottom: Float, header: Boolean, val repeated: Boolean = header,
+    ) {
+        // 重复表头中的内表仍绘制全部数据行，但不再消费章节原文和定位。
+        val rows = if (header) 0 until piece.table.headerRowCount else piece.startRow until piece.endRow
         val top = piece.table.rowYs[rows.first]
         val origin = Offset(clip.left, clip.top - top)
         fun starts(cell: MeasuredTableCell) = repeated || cell.row >= rows.first && cell.rect.top >= top
@@ -1715,10 +1721,10 @@ internal class PageComposer(
     private fun addTableCellLines(area: TableArea, cell: MeasuredTableCell, visible: Rect) {
         val origin = area.origin
         val clip = area.clip
-        val collectSource = area.piece.source == null
+        val collectSource = !area.repeated && area.piece.source == null
         cell.nestedFlex?.let {
             val order = reserveSubPage(it.page, repeat = !collectSource)
-            if (!collectSource) draft.recordAnchors(it.page.firstCfi, it.page.endCfi)
+            if (!collectSource && !area.repeated) draft.recordAnchors(it.page.firstCfi, it.page.endCfi)
             placeSubPage(it.page, origin + it.origin, currentPaintGroupId(), order)
             return
         }
@@ -1728,9 +1734,8 @@ internal class PageComposer(
                 val rect = line.rect.translate(origin)
                 val style = line.piece.table.element.style
                 addBackground(style.readerBackground(rect))
-                addBorder(style.readerBorder(rect, line.piece.startRow == 0,
-                    line.piece.endRow == line.piece.table.rows.size))
-                addTablePiece(line.piece, rect.left, rect.top)
+                addBorder(style.readerBorder(rect, line.starts, line.ends))
+                addTablePiece(line.piece, rect.left, rect.top, area.repeated)
                 continue
             }
             line as TableCellLine

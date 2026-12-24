@@ -41,12 +41,14 @@ internal fun tableSlots(
             var column = 0
             for (index in cells.indices) {
                 checkCancellation()
-                while (column in taken) {
-                    checkCancellation()
-                    column++
-                }
                 val cell = cells[index]
                 val colspan = cell.colspan.coerceAtLeast(1)
+                // 起始列空闲时，跨列格的中间仍可能碰到上方的跨行格。
+                while (taken.isNotEmpty()) {
+                    checkCancellation()
+                    val occupiedColumn = (column until column + colspan).firstOrNull { it in taken } ?: break
+                    column = occupiedColumn + 1
+                }
                 val rowspan = cell.rowspan.coerceAtLeast(1).coerceAtMost(safeRows - row)
                 val slot = TableColumnSlot(row, index, column, colspan, rowspan)
                 for (offset in 1 until rowspan) {
