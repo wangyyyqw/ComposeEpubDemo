@@ -108,11 +108,11 @@ internal class MulticolLayout(
     ): MeasuredMulticol? {
         if (element.children.any { it is StyledText && it.text.isNotBlank() }) return null
         val blocks = element.children.filterIsInstance<StyledElement>().filter { it.style.display != CssDisplay.None }
-        if (blocks.any { it.style.display != CssDisplay.Block || it.style.float != CssFloat.None ||
+        if (blocks.any { !it.isColumnBlock() || it.style.float != CssFloat.None ||
                 it.style.outOfFlowPosition || it.style.writingMode != CssWritingMode.HorizontalTb }) return null
         if (blocks.none { child ->
-                child.style.columnCount != null || child.style.columnWidth != null ||
-                    child.style.borderImage == null && child.children.any { it is StyledElement && it.style.display == CssDisplay.Block }
+                child.style.display == CssDisplay.Table || child.style.columnCount != null || child.style.columnWidth != null ||
+                    child.style.borderImage == null && child.children.any { it is StyledElement && it.isColumnBlock() }
             }) return null
         val column = box.copy(left = 0f, width = geometry.columnWidth, trimTextEdges = false)
         val items = mutableListOf<MulticolParagraphItem>()
@@ -120,7 +120,10 @@ internal class MulticolLayout(
         for (block in blocks) {
             checkCancellation()
             for (page in subPages(block, column, offset)) {
-                if (page.tableFlowLines.isNotEmpty()) return null
+                // 子页已有表格原文和绘制顺序。超宽表格回退完整块流，避免盖住相邻栏。
+                if (page.tableFlowLines.any { flow ->
+                        flow.cells.any { it.rect.left < -.01f || it.rect.right > column.width + .01f }
+                    }) return null
                 if (page.flowExtent <= 0f && page.sourceText.isEmpty() && page.images.isEmpty()) continue
                 items += MulticolParagraphItem(block.style, emptyList(), 0f, 0f, nested = page)
                 offset = page.endOffset
@@ -129,6 +132,8 @@ internal class MulticolLayout(
         if (items.isEmpty()) return null
         return MeasuredMulticol(element, geometry, items, startOffset, offset)
     }
+
+    private fun StyledElement.isColumnBlock() = style.display == CssDisplay.Block || style.display == CssDisplay.Table
 
     private fun hasUnsupportedDescendant(element: StyledElement, insideTextBox: Boolean = false): Boolean {
         for (child in element.children) {

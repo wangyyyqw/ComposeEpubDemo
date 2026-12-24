@@ -21,6 +21,52 @@ class ComplexPaginationRegressionTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 超出栏宽的表格回退到整行且前后正文不丢失() {
+        val css = "*{margin:0;padding:0;font-size:12px;line-height:16px}" +
+            ".cols{column-count:2;column-gap:20px}table{width:200px;table-layout:fixed;border-collapse:collapse}"
+        val body = "<div class='cols'><p>前</p><table><tr><td>甲</td><td>乙</td></tr></table><p>后</p></div>"
+        render(body, css, 96) { chapter, pages ->
+            val page = pages.single()
+            assertEquals("前甲乙后", page.sourceText)
+            assertEquals(100f, page.tableLines.single { it.label == "乙" }.rect.left, .01f)
+            assertTrue(page.lines.last().rect.top >= page.tableLines.last().rect.bottom)
+            assertOffsetsAndCfis(chapter, pages)
+        }
+    }
+
+    @Test
+    fun 双栏内合并表格按栏宽续排并保留表头与前后段落() {
+        val css = "*{margin:0;padding:0;font-size:12px;line-height:16px}" +
+            ".cols{column-count:2;column-gap:20px}table{width:100%;table-layout:fixed;border-collapse:collapse}"
+        for (count in listOf(1, 10)) {
+            val rows = (1..count).joinToString("") {
+                "<tr><td rowspan='2'>左$it</td><td>上$it</td></tr><tr><td>下$it</td></tr>"
+            }
+            val table = "<table><thead><tr><th colspan='2'>表头</th></tr></thead><tbody>$rows</tbody></table>"
+            for (inner in listOf(table, "<div>$table</div>")) {
+                render("<div class='cols'><p>前文</p>$inner<p>后文</p></div>", css, 96) { chapter, pages ->
+                    assertEquals(ChapterTextCoordinates(chapter, styleChapter(chapter)).text,
+                        pages.joinToString("") { it.sourceText })
+                    assertOffsetsAndCfis(chapter, pages)
+                    val lines = pages.flatMap { it.tableLines }
+                    val left = lines.single { it.label == "左1" }
+                    val right = lines.single { it.label == "上1" }
+                    assertEquals(55f, right.rect.left - left.rect.left, .01f)
+                    assertTrue(lines.all { it.rect.bottom <= 96f && (it.rect.right <= 110f || it.rect.left >= 130f) })
+                    if (count == 1) assertEquals(1, pages.size) else {
+                        assertTrue(pages.size > 1)
+                        assertTrue(lines.any { it.rect.left == 130f })
+                        assertTrue(lines.any { it.rect.left == 0f })
+                    }
+                    for (page in pages.filter { it.tableLines.isNotEmpty() }) {
+                        assertTrue(page.textSlices.any { it.layout.layoutInput.text.text == "表头" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun 合并格内长短弹性项在重复表头下并排续排() {
         val rows = (1..18).joinToString("") { "<p>行$it</p>" }
         val picture = "<p><img src='a.png' style='width:50%;height:12px'/>图</p>"
