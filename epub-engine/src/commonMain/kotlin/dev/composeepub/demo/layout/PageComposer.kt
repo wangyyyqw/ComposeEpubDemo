@@ -1540,7 +1540,9 @@ internal class PageComposer(
                 val row = table.rows[rowIndex]
                 val top = origin.y + row.top
                 val rect = Rect(origin.x + row.insetX, top, origin.x + table.width - row.insetX, top + row.height)
-                background = row.style.readerBackground(rect)
+                // 折叠表格的行底色在共用边界处连续，外层面板与单元格仍使用各自的裁剪。
+                val collapsed = table.element.style.borderCollapse == CssBorderCollapse.Collapse
+                background = row.style.readerBackground(rect, flattenRadius = collapsed)
             }
             if (background == null) continue
             val visible = cell.rect.translate(origin).intersect(clip)
@@ -1870,7 +1872,7 @@ internal class PageComposer(
         activeBands.lastOrNull { it.band.ownerGroupId != null }?.band?.ownerGroupId
 
     /** 复杂布局的片段背景复用章节图片资源；失败时继续绘制作者底色与渐变。 */
-    private fun CssStyle.readerBackground(rect: Rect): ReaderBackground? {
+    private fun CssStyle.readerBackground(rect: Rect, flattenRadius: Boolean = false): ReaderBackground? {
         if (visibility != CssVisibility.Visible) return null
         val image = backgroundImageFor(this)
         val gradient = readerBackgroundGradient()
@@ -1878,7 +1880,7 @@ internal class PageComposer(
         if (backgroundColor == null && gradient == null && image == null && box?.decoration == null) return null
         return ReaderBackground(
             backgroundColor?.let { Color(it.toInt()) }, rect, gradient, image, mixBlendMode = mixBlendMode,
-            backgroundBox = box,
+            backgroundBox = if (flattenRadius && box?.radius != null) box.copy(radius = null) else box,
         )
     }
 

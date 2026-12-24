@@ -25,6 +25,22 @@ class TableRowBackgroundTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 折叠表格左右行缝连续且分离表格保留行圆角() {
+        val rows = "<tr><td>A</td><td>B</td></tr>".repeat(2)
+        val css = "tr{background:rgba(26,28,37,.7);border-radius:12px;overflow:hidden}"
+        for (mode in listOf("collapse", "separate")) {
+            val page = pages(rows, css + "table{border-collapse:$mode}").single()
+            val image = paint(page)
+            val edge = page.tableFlowLines.single().cells.first().rect.bottom.toInt()
+            for (y in listOf(edge - 1, edge)) {
+                val expected = if (mode == "collapse") image.getRGB(60, y) else Color.White.toArgb()
+                assertEquals(expected, image.getRGB(1, y), mode)
+                assertEquals(expected, image.getRGB(238, y), mode)
+            }
+        }
+    }
+
+    @Test
     fun 深色行的白字在浅色主题及续页保持可读() {
         val rows = "<tr><td>AB</td><td>CD</td></tr>".repeat(3)
         val css = "table{border-collapse:collapse}tr{background:rgba(26,28,37,.7)}" +
