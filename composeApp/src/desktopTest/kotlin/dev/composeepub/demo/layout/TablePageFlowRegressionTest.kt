@@ -20,6 +20,18 @@ class TablePageFlowRegressionTest {
         "table{width:240px;table-layout:fixed;border-collapse:collapse}td,th{padding:4px;vertical-align:middle}"
 
     @Test
+    fun 长行续完后下一短行的底色与文字一起换页() {
+        val lines = (1..11).joinToString("<br/>") { "A$it" }
+        val body = "<table><tr><td>$lines</td></tr>" +
+            "<tr style='background:blue'><td style='line-height:40px'>标题</td></tr></table>"
+        checkFlow(body) { pages ->
+            assertEquals(3, pages.size)
+            assertEquals("标题", pages.last().sourceText)
+            assertEquals(listOf(1, 1, 1), pages.map { page -> page.tableFlowLines.single().cells.size })
+        }
+    }
+
+    @Test
     fun 超高单行利用前页余高且表头只重复绘制() {
         val text = List(27) { "A$it" }
         val body = "<p>引</p><table><thead><tr><th>头</th></tr></thead>" +

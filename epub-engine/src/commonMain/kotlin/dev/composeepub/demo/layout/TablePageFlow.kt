@@ -79,9 +79,9 @@ internal class TablePageFlow(
         val extent = rows[end] - rows[end - 1]
         val lineHeight = table.element.style.lineHeight ?: table.element.style.fontSize
         val limit = if (top + room >= rows[end]) rows[end] - minOf(lineHeight, extent / 2) else top + room
-        if (!force && (limit - start < lineHeight || extent < minOf(height, table.width) / 2 && top <= rows[row])) {
-            return null
-        }
+        // 页首续排的是前一行时，后面尚未开始的短行仍须整体换页，避免只留下底色。
+        val shortNewRow = top <= rows[end - 1] && extent < minOf(height, table.width) / 2
+        if (!force && (limit - start < lineHeight || shortNewRow)) return null
         // 单个表头或末端装饰占满纸面时，至少消费一个行框，避免原地生成空片。
         return minOf(rows[end], maxOf(start + minOf(extent, lineHeight.coerceAtLeast(1f)), limit))
     }
