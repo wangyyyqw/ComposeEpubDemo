@@ -10,9 +10,11 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class EpubDocumentCfiTest {
     @Test
@@ -161,6 +163,37 @@ class EpubDocumentCfiTest {
             val link = EpubLink(chapter.resolveFragment("first"), "#n1", "1", EpubLinkKind.Footnote)
             val hidden = ChapterDocumentIndex(chapter, {}, listOf(link)).hidden
             assertEquals(setOf("linked", "back", "fn-8").mapTo(mutableSetOf(), chapter::resolveFragment), hidden)
+        }
+    }
+
+    @Test
+    fun `脚注定义内带摘录title的回链不隐藏正文段`() {
+        val markup = """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <p class="fw">首段<sup><a class="duokan-footnote" href="#notef1" id="note1" title="注文摘录">图标</a></sup>继续。</p>
+            <p id="second">从莱顿回来后不久，恩师推荐我到亚伯拉罕·潘耐尔船长手下当外科医生。</p>
+            <p id="third">可是，两年之后恩师过世，我没有几个朋友。</p>
+            <aside id="notes-container" epub:type="footnote"><ol class="duokan-footnote-content">
+              <li class="duokan-footnote-item" id="notef1"><a href="#note1" title="从莱顿回来后不久，恩师推荐我到亚伯拉罕·潘耐尔船长手下当外科医生。">注文正文不应进入可见正文</a></li>
+            </ol></aside>
+            </body></html>"""
+        withEpubBook(documentEntries(markup)) { book ->
+            val chapter = book.loadChapter(0)
+            val links = readEpubLinks(chapter) {}
+            val definitionLink = links.single { it.href == "#note1" }
+            assertEquals(EpubLinkKind.Backlink, definitionLink.kind)
+            assertNull(definitionLink.inlineNote)
+            assertEquals(EpubLinkKind.Footnote, links.single { it.href == "#notef1" }.kind)
+            val hidden = ChapterDocumentIndex(chapter, checkCancellation = {}).hidden
+            assertEquals(setOf(chapter.resolveFragment("notes-container")), hidden)
+            val styled = styleChapter(chapter)
+            fun find(node: StyledElement, id: String): StyledElement? =
+                if (node.attributes["id"] == id) node else node.children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { find(it, id) }
+            assertEquals(CssDisplay.Block, find(styled, "second")?.style?.display)
+            assertEquals(CssDisplay.Block, find(styled, "third")?.style?.display)
+            val text = ChapterTextCoordinates(chapter, styled).text
+            assertTrue("从莱顿回来后不久" in text)
+            assertTrue("可是，两年之后" in text)
+            assertFalse("注文正文不应进入可见正文" in text)
         }
     }
 

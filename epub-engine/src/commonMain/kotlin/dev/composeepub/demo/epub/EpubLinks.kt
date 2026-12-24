@@ -69,7 +69,7 @@ private fun collectLinks(
 ): List<EpubLink> = buildList {
     val ids = mutableMapOf<String, EpubElement>()
     val path = mutableListOf<Int>()
-    fun visit(element: EpubElement) {
+    fun visit(element: EpubElement, insideDefinition: Boolean) {
         checkCancellation()
         element.attributes["id"]?.let { ids.getOrPut(it) { element } }
         element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
@@ -81,20 +81,24 @@ private fun collectLinks(
         if (!href.isNullOrBlank() || direct != null) {
             val label = element.noteText(includeBacklinks = true, checkCancellation = checkCancellation)
                 .replace("\uFFFC", "").replace(whitespace, " ").trim()
-            add(EpubLink(path.toList(), href?.trim(), label, element.referenceKind(direct),
-                direct?.let { it.text ?: it.imageSource }))
+            // 定义容器内带 title 摘录的回链不是“直接注文”；否则其目标会被当成正文注锚而隐藏整段。
+            val backlinkDefinition = insideDefinition && href?.startsWith("#") == true && direct != null
+            val kind = if (backlinkDefinition) EpubLinkKind.Backlink else element.referenceKind(direct)
+            add(EpubLink(path.toList(), href?.trim(), label, kind,
+                if (kind == EpubLinkKind.Backlink) null else direct?.let { it.text ?: it.imageSource }))
         }
         if (element.tag in ignoredNoteTags) return
+        val childInsideDefinition = insideDefinition || element.definitionKind() != null
         for ((index, child) in element.children.withIndex()) {
             checkCancellation()
             if (child is EpubElement) {
                 path += index
-                visit(child)
+                visit(child, childInsideDefinition)
                 path.removeAt(path.lastIndex)
             }
         }
     }
-    visit(chapter.root)
+    visit(chapter.root, false)
     localFragments?.addAll(ids.keys)
     for (index in indices) {
         checkCancellation()
