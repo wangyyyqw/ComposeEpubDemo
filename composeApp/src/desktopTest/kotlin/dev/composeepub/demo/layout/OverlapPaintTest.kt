@@ -12,6 +12,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.epub.withEpubBook
@@ -49,6 +50,27 @@ class OverlapPaintTest {
             assertEquals(Color.Black, color(x, 70))
             assertEquals(Color.White, color(x, 125))
             assertEquals(Color.Black, color(x, 250))
+        }
+    }
+
+    @Test
+    fun `阅读字号放大时大幅负上边距仍保留扉页黑框顶部竖线段`() {
+        val reader = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f)
+        val page = pages("<div class='frame'><br/></div><div class='title'><p>书名</p></div>", """
+            .frame{width:80px;height:280px;margin:8% auto 0;border:1px solid black}
+            .title{margin:-225px auto 0;background:white;padding-bottom:40px}
+            p{text-align:center}
+        """, reader = reader).single()
+        val frame = page.borders.single().rect
+        val title = page.backgrounds.single().rect
+        val x = (frame.left - paper.left).toInt()
+        assertEquals(317f, frame.height, .01f)
+        assertEquals(frame.bottom - 225f * 1.125f, title.top, .01f)
+        assertTrue(title.top - frame.top > 60f, "白底上方应露出等比放大的黑框顶部竖线段")
+        pixels(page) { color ->
+            assertEquals(Color.Black, color(x, (frame.top - paper.top).toInt() + 20))
+            assertEquals(Color.White, color(x, (title.top - paper.top).toInt() + 20))
+            assertEquals(Color.Black, color(x, (frame.bottom - paper.top).toInt() - 20))
         }
     }
 
@@ -319,13 +341,14 @@ class OverlapPaintTest {
     }
 
     private fun pages(
-        body: String, styles: String, verify: ((ReaderPage, ChapterCfiIndex) -> Unit)? = null,
+        body: String, styles: String, reader: CssReaderStyle? = null,
+        verify: ((ReaderPage, ChapterCfiIndex) -> Unit)? = null,
     ): List<ReaderPage> {
         val css = "html,body,div,h1,p,section,img{margin:0;padding:0} $styles"
         lateinit var result: List<ReaderPage>
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)
-            val styled = prepareStyledChapter(chapter, 16f, null, null, book::readResource, null, {},
+            val styled = prepareStyledChapter(chapter, 16f, null, reader, book::readResource, null, {},
                 CssViewport(IntSize(216, 344)))
             result = paginateChapterWithImageMetadata(chapter, styled.root, 216, 344, measurer,
                 checkCancellation = {}, paperBounds = paper, layoutContract = ChapterLayoutContract.FrozenPublication) { tile }

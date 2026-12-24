@@ -52,6 +52,29 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun 块级固定宽高版面框随阅读字号等比缩放而小负边距仍按比例() {
+        val chapter = chapter(
+            ".frame{width:80px;height:280px;border:1px solid black}" +
+                ".title{margin:-225px auto 0;padding-bottom:1em}" +
+                ".small{margin:3px auto -2px 10%}",
+            node("div", attributes = mapOf("class" to "frame")),
+            node("div", EpubText("书名"), attributes = mapOf("class" to "title")),
+            node("div", attributes = mapOf("class" to "small")),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0)
+        val frame = body.element(0).style
+        val title = body.element(1).style
+        val small = body.element(2).style
+        assertEquals(CssLength(80f), frame.width)
+        assertEquals(CssLength(350f), frame.height)
+        assertEquals(1f, frame.border.top.width, .001f)
+        assertEquals(-281.25f, title.margin.top.value)
+        assertEquals(20f, title.padding.bottom.value)
+        assertEquals(3.75f, small.margin.top.value)
+        assertEquals(-2.5f, small.margin.bottom.value)
+    }
+
+    @Test
     fun 弹性列间距长属性与简写等比例缩放且继承不重复缩放() {
         val source = chapter("""
             div { gap:0 8px } span { column-gap:8px } b { column-gap:inherit }

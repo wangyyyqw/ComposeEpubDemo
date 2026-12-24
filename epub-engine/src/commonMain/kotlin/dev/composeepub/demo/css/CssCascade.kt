@@ -23,7 +23,7 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     }
 }
 
-internal class CssCascade(private val readingScale: Float = 1f) {
+internal class CssCascade(private val readingScale: Float = 1f, private val tag: String? = null) {
     private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
     private val uaWinners = HashMap<CssProperty, CssCandidate<CssDeclaration>>()
@@ -129,11 +129,23 @@ internal class CssCascade(private val readingScale: Float = 1f) {
         }
     }
 
+    /** 作者同时固定 px 宽高的块级版面框随阅读字号缩放到与已缩放边距、文字相配的高度。 */
+    private val scalesFixedBox: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        if (readingScale == 1f || tag in REPLACED_BOX_TAGS) false
+        else winningCandidate(Display, null)?.declaration?.value == CssDisplay.Block &&
+            isFixedPxDimension(Width) && isFixedPxDimension(Height)
+    }
+
+    private fun isFixedPxDimension(property: CssProperty): Boolean {
+        val measure = winningCandidate(property, null)?.declaration?.value as? CssMeasure ?: return false
+        return measure.unit == CssUnit.Px && measure.amount > 0.0
+    }
+
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
         if (readingScale == 1f || candidate.origin == CssOrigin.UserAgent) return declaration
-        return declaration.forReading(readingScale)
+        return declaration.forReading(readingScale, scalesFixedBox)
     }
 
     fun hasLocalDeclarations(): Boolean = winners.any { it != null } || customWinners.isNotEmpty()
@@ -170,13 +182,16 @@ internal class CssCascade(private val readingScale: Float = 1f) {
     }
 }
 
+private val REPLACED_BOX_TAGS = setOf("img", "svg", "image", "object", "video", "canvas", "iframe")
+
 /** 每次从原始赢家读取，首行、首字再次求值时不会重复缩放，也不改写共享规则。 */
-private fun CssDeclaration.forReading(scale: Float): CssDeclaration {
+private fun CssDeclaration.forReading(scale: Float, scaleFixedBox: Boolean): CssDeclaration {
     val scaled = when (property) {
         FontSize, LineHeight, TextIndent, LetterSpacing, WordSpacing, VerticalAlign, RowGap, ColumnGap,
         MarginTop, MarginRight, MarginBottom, MarginLeft, MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
         PaddingTop, PaddingRight, PaddingBottom, PaddingLeft, PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd ->
             (value as? CssMeasure)?.scaled(scale) ?: return this
+        Height -> if (scaleFixedBox) (value as? CssMeasure)?.scaled(scale) ?: return this else return this
         BorderSpacing -> {
             val spacing = value as? CssBorderSpacingSpec ?: return this
             CssBorderSpacingSpec(spacing.horizontal.scaled(scale), spacing.vertical.scaled(scale))

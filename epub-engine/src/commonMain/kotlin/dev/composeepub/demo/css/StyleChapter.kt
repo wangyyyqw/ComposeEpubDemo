@@ -615,12 +615,14 @@ private class ChapterStyler(
     }
 
     private fun matchRules(context: CssElementContext): Map<StyledElementSource?, CssCascade> {
-        val matched = mutableMapOf<StyledElementSource?, CssCascade>(StyledElementSource.Document to CssCascade(readingScale))
+        val matched = mutableMapOf<StyledElementSource?, CssCascade>(
+            StyledElementSource.Document to CssCascade(readingScale, context.element.tag),
+        )
         for (i in 0 until ruleIndex.collect(context)) {
             checkCancellation()
             val rule = rules[ruleIndex[i]]
             if (!rule.selector.matches(context)) continue
-            matched.getOrPut(rule.selector.source) { CssCascade(readingScale) }.add(
+            matched.getOrPut(rule.selector.source) { CssCascade(readingScale, context.element.tag) }.add(
                 rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
             )
         }
