@@ -55,7 +55,7 @@ CFI 的 `/6/<step>!` 映射 spine：`spineIndex = step / 2 - 1`（例如 `/6/10`
 ### 3. 浏览器渲染截图的同一位置
 
 ```sh
-python3 tools/epub_adapt.py render --out <目录> --style both
+python3 tools/epub_adapt.py render --out <目录> --style both --fonts-dir <离线字体目录>
 ```
 
 - 解包 EPUB 到 `<out>/epub/`，按当前章节与真机 CSS 视口在 Chrome 中渲染；`original` 与 `reader` 并行执行。
@@ -65,8 +65,9 @@ python3 tools/epub_adapt.py render --out <目录> --style both
   - 同时固定 px 宽高的块级版面框（排除行内块与图片等替换元素）只同比缩放**高度**，宽度保持原值，使 `height:280px + margin:-225px` 这类遮挡构图保持比例；
   - 给有可见文字的段落加 `__epub_adapt_para` 标记，仅对这些段落注入阅读段距；给非居中正文加 `__epub_adapt_prose` 标记，仅对普通正文注入阅读行高（标题/居中版面保留作者行高）。
   - 这是引擎规则的近似复刻；样式真源仍是原书 CSS，必要时用 `original` 对照。
-- `browser/<style>.json` 同时输出诊断：`bodyBackground`、关键元素矩形与计算样式 `elements`、命中当前页的作者规则 `matchedCss`、`cssFiles`、`fixedBoxes`、`inlineOverlaps`（后一行行内背景/底边与上一行文字矩形重叠）、`failedImages`、视口与 CFI 锚点信息。
-- 内容页 `pageIndex > 0` 时按 CFI 解析目标元素并滚动到视口顶部；`pageIndex == 0` 显示章首。
+  - 浏览器不识别多看 `DK-*` 字体别名：`--fonts-dir` 下存在 `MoyuSerif-Regular/Bold.otf` 时，`DK-SONGTI/DK-SERIF/DK-FANGSONG/DK-XIAOBIAOSONG` 直接映射到应用内置宋体（`builtin_song`），否则回退本机 Songti；黑体/楷体等回退平台字体。没有它时 Chrome 会把 `DK-SONGTI` 落到 `sans-serif`，断行会明显偏离真机。
+- `browser/<style>.json` 同时输出诊断：`bodyBackground`、关键元素矩形与计算样式 `elements`（含 `fontFamily`）、命中当前页的作者规则 `matchedCss`、`cssFiles`、`fixedBoxes`、`inlineOverlaps`（后一行行内背景/底边与上一行文字矩形重叠）、`visibleLines`（当前视口逐行文本与 top/left/right）、`fontStatus/fontChecks`、`failedImages`、视口与 CFI 锚点信息。
+- 内容页 `pageIndex > 0` 时按 CFI 定位并滚动：偶数 step 取元素子节点；奇数 step 表示“元素后、下一元素前的文本槽”，`:offset` 是该槽内字符偏移（含前面文本累计，与引擎 `ChapterCfiIndex` 一致）。助手滚动到 offset 所在视觉行的上沿，而不是段落顶部；`pageIndex == 0` 显示章首。
 
 ### 4. 对比真机与浏览器截图
 
@@ -90,7 +91,7 @@ python3 tools/epub_adapt.py report --out <目录>
 - **行内层叠**：若 Chrome 检测到后一行行内背景/底边与上一行文字重叠，列出文本与重叠尺寸。若真机该行文字反而浮在背景上，检查引擎行内背景是否错误排在全部文字之前（正确顺序：上一行文字 → 行内背景 → 本行文字）。
 - **固定 px 版面框**：列出阅读缩放后宽度/高度仍为固定 px 的块，提示核对框高与负边距比例。
 - **缺失图片**：列出 `failedImages`。
-- **引擎探针**（`--engine`）：在 `<out>/engine.json` 输出当前章的真实分页几何（行框、背景、边框、`paintSteps` 绘制顺序），报告自动检查行内背景/底边是否满足“上一行文字 → 行内背景 → 本行文字”。探针需要 `--fonts-dir` 或 `EPUB_READER_FONTS_DIR`。
+- **引擎探针**（`--engine`）：在 `<out>/engine.json` 输出当前章的真实分页几何（行框、背景、边框、`paintSteps` 绘制顺序）。探针读取图片尺寸元数据（`imageMetadataFor`），与真机同样按当前视口与纸面边界分页；报告自动检查行内背景/底边是否满足“上一行文字 → 行内背景 → 本行文字”，并用 `visibleLines` 与引擎同页 `lines` 逐行比较文本：不一致时提示“浏览器/引擎行文本差异”，多为字体回退或 Chrome 不支持 `text-justify:inter-ideograph` 标点压缩导致的断行差，优先排查结构样式。探针需要 `--fonts-dir` 或 `EPUB_READER_FONTS_DIR`。
 
 其他判断顺序：先看热点裁剪；背景/颜色/边框/圆角/缺图优先对照 `original` 与原书 CSS；字号/断行先确认 `reader` 缩放近似；固定高度/溢出/下一页空白/缺图则查分页策略并写最小分页测试打印每页行/图/背景/流高。
 
@@ -128,13 +129,14 @@ python3 tools/epub_adapt.py report --out <目录>
 - 《十角馆事件》书名页：`readerScale=1.25` 时固定框 80×280 缩放为 80×350（rect 高 352 含边框），浏览器框顶 74.53 CSS 与真机 74.67 对齐，差异约 2.2%；框线/负边距比例问题在报告中以“固定 px 版面框”提示。
 - 《穿进赛博游戏后干掉BOSS成功上位》卷首：浏览器自动检测“无光之海”红底与上一行“第一卷”重叠 82.8×15.5px；引擎探针自动核对行内背景绘制顺序（上一行文字 → 行内背景 → 本行文字）。
 - 《银河帝国18册合集》目录页：`original` 65.29% vs `reader` 28.21%，自动采用 `reader`；报告将整页背景 cover 口径列为首要线索，避免把 65% 误当排版缺陷。
+- 《格列佛游记》第 2 页：CFI 带 `:44` 字符偏移时浏览器曾错误滚到段首；修复后 `visibleLines` 与 `engine.json` 逐行对照。又通过探针发现引擎把 `notef6..9` 定义项里带 `title` 摘录的 `<a href="#noteN">` 回链误判为 Footnote，导致正文段落被当脚注定义隐藏；修复后引擎页数由 13 恢复为 21，真机显示“从莱顿回来后不久…”整段，`--fonts-dir` 使 reader 与真机使用同一 MoyuSerif。
 - 离线回归：`python3 -B -m unittest discover -s tools -p 'test_epub_adapt.py'`，10 项通过。
 
 ## 限制
 
 - 依赖可调试包与 `run-as`；正式发布包需走应用导出或调试构建，本工具不处理加密/Non-debuggable 包。
 - `capture` 只校验前台包名，不自动关闭应用内弹窗/设置面板；截图前请确保真机处于纯阅读页。
-- 阅读样式改写覆盖基础 px 缩放、固定块高度、正文行高/段距；复杂选择器、`calc()` 内的绝对长度、表格内联背景等仍以 `original` 或真机为准。`reader` 仅辅助对齐，不是引擎排版算法的替代。
+- 阅读样式改写覆盖基础 px 缩放、固定块高度、正文行高/段距；复杂选择器、`calc()` 内的绝对长度、表格内联背景等仍以 `original` 或真机为准。`reader` 仅辅助对齐，不是引擎排版算法的替代。Chrome 不支持 `text-justify:inter-ideograph` 的中文标点压缩，即使使用 MoyuSerif，浏览器每行也可能比真机少 1–2 字并引起累计换行差；报告中的“浏览器/引擎行文本差异”即用于标记这类基准限制，不要据此改引擎。
 - `suggestedViewport` 未计刘海/手势附加安全区；每台设备首次使用请用 `--viewport`、`--content-origin`/`--content-rect` 校准并记录。
 - 引擎探针只输出未分组（无 paintGroup）的绘制步骤；有变换/合成组的页面顺序检查可能不完整。PNG 对比仅支持 8 位非隔行 RGB/RGBA，不是语义视觉理解，最终归因仍需结合预览与 DOM/CSS。
 - 连续滚动模式下 CFI 定位为近似；本流程主要面向分页阅读。整页背景按整纸 cover 是既有策略，与浏览器内容视口 cover 的差异默认视为基准口径。

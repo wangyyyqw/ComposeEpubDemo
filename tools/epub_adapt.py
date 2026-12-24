@@ -203,15 +203,16 @@ def reader_style_css(prefs):
     font_size = float(prefs.get('font-size', 20.0))
     line_height = float(prefs.get('line-height', 1.6))
     paragraph_spacing = float(prefs.get('paragraph-spacing', 0.0))
+    prose = ['line-height: %g !important' % line_height]
+    if paragraph_spacing:
+        prose += ['margin-top: %gpx !important' % paragraph_spacing,
+                  'margin-bottom: %gpx !important' % paragraph_spacing]
     rules = [
         '/* EPUB 适配：阅读偏好近似注入；作者固定 px 由浏览器助手按引擎规则缩放 */',
         'html { font-size: %gpx !important; -webkit-text-size-adjust: 100%% !important; }' % font_size,
         'body { line-height: %g !important; }' % line_height,
-        'p.__epub_adapt_prose { line-height: %g !important; }' % line_height,
+        'p.__epub_adapt_prose { %s; }' % '; '.join(prose),
     ]
-    if paragraph_spacing:
-        rules.append(':where(p.__epub_adapt_para) { margin-top: %gpx; margin-bottom: %gpx; }'
-                     % (paragraph_spacing, paragraph_spacing))
     return '\n'.join(rules) + '\n'
 
 
@@ -610,6 +611,9 @@ def render(args):
         command = [node, str(ROOT / 'tools/epub_adapt_browser.mjs'), '--chrome', chrome, '--url', chapter_path.as_uri(),
                    '--out', str(target), '--width', str(viewport[0]), '--height', str(viewport[1]),
                    '--dpr', str(density), '--cfi', anchor, '--info', str(info), '--timeout-ms', '30000']
+        fonts_dir = getattr(args, 'fonts_dir', None) or os.environ.get('EPUB_READER_FONTS_DIR')
+        if fonts_dir:
+            command += ['--fonts-dir', fonts_dir]
         if style == 'reader':
             command += ['--style-css', css, '--reader-scale', '%.6f' % reader_scale(capture_data['preferences'])]
         result = subprocess.run(command, capture_output=True, text=True, timeout=90)
@@ -849,6 +853,19 @@ def report(args):
         if checked:
             engine_summary += ' 行内背景/底边顺序检查 %d 项：%s' % (
                 checked, '异常 ' + '；'.join(anomalies[:5]) if anomalies else '符合“上一行文字 → 行内背景 → 本行文字”')
+        visible = [line for line in info.get('visibleLines', []) if -4 <= line.get('top', -999) < viewport[1] - 24]
+        page_index = capture_data.get('book', {}).get('pageIndex') or 0
+        if visible and 0 <= page_index < len(pages):
+            engine_lines = pages[page_index].get('lines', [])
+            normalize = lambda text: re.sub(r'\s+', '', (text or '').replace('\ufffc', ''))
+            matched = sum(1 for left, right in zip(visible, engine_lines)
+                          if normalize(left.get('text')) == normalize(right.get('text')))
+            total = max(len(visible), len(engine_lines))
+            if matched < total:
+                findings.append('**浏览器/引擎行文本差异**：`reader` 可见行与引擎第 %d 页仅 %d/%d 行文本完全一致，为断行位置/字距不同；这类差异多来自字体回退和 Chrome 不支持 `text-justify:inter-ideograph` 的标点压缩，优先排查背景/边框/图片/绘制顺序等结构差异；需要时用 `--fonts-dir` 指向真机内置字体。' % (
+                    page_index + 1, matched, total))
+            else:
+                engine_summary += '，浏览器可见行文本与引擎第 %d 页一致（%d 行）' % (page_index + 1, matched)
         lines += ['- ' + engine_summary, '']
         if anomalies:
             findings.append('**引擎行内绘制顺序异常**：' + '；'.join(anomalies[:5]))
@@ -916,8 +933,8 @@ def main():
             add_capture_options(item)
         if name == 'run':
             item.add_argument('--engine', action='store_true', help='同时运行桌面引擎探针输出 engine.json（需 Gradle）')
-        if name in ('probe', 'run'):
-            item.add_argument('--fonts-dir', help='桌面探针/构建所需的离线字体目录（也读 EPUB_READER_FONTS_DIR）')
+        if name in ('render', 'probe', 'run'):
+            item.add_argument('--fonts-dir', help='离线字体目录（浏览器别名指向 MoyuSerif；探针/构建同用；也读 EPUB_READER_FONTS_DIR）')
         if name in ('render', 'run'):
             item.add_argument('--chrome', help='Chrome 可执行文件路径')
             if name == 'render':

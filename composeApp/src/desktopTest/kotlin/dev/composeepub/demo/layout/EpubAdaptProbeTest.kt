@@ -41,6 +41,7 @@ class EpubAdaptProbeTest {
             val pages = paginateChapterWithImageMetadata(
                 chapter, styled.root, width, height, measurer, trimTextEdges = true,
                 checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, paperBounds = bounds,
+                imageMetadataFor = { path -> book.probeImageResource(path) },
             )
             File(out).writeText(buildJson(chapter.path, chapterIndex, pages))
         } finally {

@@ -32,6 +32,19 @@ if (!chromePath || !url || !out) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 多看宿主字体别名：浏览器不识别 DK-*，按宿主契约映射到平台等价字体（宋体/黑体/楷体等）。
+const FONT_ALIAS_CSS = `
+@font-face { font-family: "DK-SONGTI"; src: local("Songti SC"), local("Songti TC"), local("STSong"), local("SimSun"), local("Noto Serif CJK SC"), local("Source Han Serif SC"); }
+@font-face { font-family: "DK-SERIF"; src: local("Songti SC"), local("Songti TC"), local("STSong"), local("SimSun"), local("Noto Serif CJK SC"), local("Source Han Serif SC"); }
+@font-face { font-family: "DK-FANGSONG"; src: local("FangSong"), local("STFangsong"), local("SimSun"), local("Songti SC"); }
+@font-face { font-family: "DK-XIAOBIAOSONG"; src: local("Songti SC"), local("STSong"), local("SimSun"); }
+@font-face { font-family: "DK-HEITI"; src: local("PingFang SC"), local("Heiti SC"), local("STHeiti"), local("Noto Sans CJK SC"), local("Microsoft YaHei"); }
+@font-face { font-family: "DK-XIHEITI"; src: local("PingFang SC"), local("Heiti SC"), local("STHeiti"), local("Noto Sans CJK SC"); }
+@font-face { font-family: "DK-KAITI"; src: local("Kaiti SC"), local("STKaiti"), local("KaiTi"), local("Noto Serif CJK SC"); }
+@font-face { font-family: "DK-CODE"; src: local("Menlo"), local("Consolas"), local("Courier New"); }
+@font-face { font-family: "DK-SYMBOL"; src: local("Apple Symbols"), local("Segoe UI Symbol"); }
+`;
+
 // 在页面内运行：按引擎阅读样式的规则改写作者 CSS 的固定 px 字号/间距；块级定宽定高框同步缩放高度。
 function applyReaderScale(scale) {
   const PROPS = /^(font-size|line-height|text-indent|letter-spacing|word-spacing|vertical-align|row-gap|column-gap|gap|margin|margin-(top|right|bottom|left|block|block-start|block-end|inline|inline-start|inline-end)|padding|padding-(top|right|bottom|left|block|block-start|block-end|inline|inline-start|inline-end)|border-spacing)$/;
@@ -56,7 +69,7 @@ function applyReaderScale(scale) {
     if (!/^[0-9.]+px$/.test(rawWidth) || !/^[0-9.]+px$/.test(rawHeight)) return;
     let elements = [];
     try { elements = Array.from(document.querySelectorAll(selector)); } catch { return; }
-    const block = elements.find((el) => !REPLACED.has(el.tagName) && getComputedStyle(el).display === 'block');
+    const block = elements.find((el) => !REPLACED.has(el.tagName.toUpperCase()) && getComputedStyle(el).display === 'block');
     if (!block) return;
     style.setProperty('height', scalePx(rawHeight), style.getPropertyPriority('height'));
     fixedBoxes.push({ selector, tag: block.tagName, width: rawWidth, height: scalePx(rawHeight) });
@@ -84,7 +97,7 @@ function applyReaderScale(scale) {
     const rawHeight = element.style.height;
     scaleStyle(element.style);
     if (rawWidth && rawHeight && /^[0-9.]+px$/.test(rawWidth) && /^[0-9.]+px$/.test(rawHeight) &&
-        !REPLACED.has(element.tagName) && getComputedStyle(element).display === 'block') {
+        !REPLACED.has(element.tagName.toUpperCase()) && getComputedStyle(element).display === 'block') {
       element.style.setProperty('height', scalePx(rawHeight), element.style.getPropertyPriority('height'));
       fixedBoxes.push({ selector: element.tagName + (element.id ? `#${element.id}` : ''), tag: element.tagName, width: rawWidth, height: scalePx(rawHeight) });
     }
@@ -93,10 +106,10 @@ function applyReaderScale(scale) {
   for (const element of Array.from(document.querySelectorAll('p'))) {
     if (element.closest('h1,h2,h3,h4,h5,h6,table')) continue;
     const text = element.textContent || '';
-    if (text.replace(/\s+/g, '').length > 0) element.classList.add('__epub_adapt_para');
     const style = getComputedStyle(element);
-    if (style.textAlign === 'center') continue;
-    if (text.trim().length > 8) element.classList.add('__epub_adapt_prose');
+    if (style.textAlign === 'center' || text.trim().length <= 8) continue;
+    element.classList.add('__epub_adapt_prose');
+    if (text.replace(/\s+/g, '').length > 0) element.classList.add('__epub_adapt_para');
   }
   window.__epubAdaptFixedBoxes = fixedBoxes;
   return fixedBoxes;
@@ -116,18 +129,49 @@ function collectDomInfo() {
   const elements = [];
   for (const element of Array.from(document.querySelectorAll('body, h1, h2, h3, h4, h5, h6, table, div, p, span, img, td'))) {
     const style = css(element);
+    const bounds = element.getBoundingClientRect();
+    const tag = String(element.tagName).toUpperCase();
+    const near = bounds.bottom > -80 && bounds.top < window.innerHeight + 160;
+    if (tag !== 'BODY' && !near) continue;
     const hasBackground = (style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent') || style.backgroundImage !== 'none';
     const hasBorder = ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== 'none');
-    const keyTag = ['BODY', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'IMG'].includes(element.tagName);
-    if (!keyTag && !hasBackground && !hasBorder && style.boxShadow === 'none') continue;
+    const keyTag = ['BODY', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'IMG'].includes(tag);
+    const text = textOf(element);
+    if (!keyTag && tag !== 'P' && !hasBackground && !hasBorder && style.boxShadow === 'none') continue;
+    if (tag === 'P' && !text) continue;
     if (elements.length >= 80) break;
     elements.push({
-      tag: element.tagName, id: element.id || '', class: String(element.className || ''), rect: rectArray(element.getBoundingClientRect()),
-      text: textOf(element), display: style.display, fontSize: style.fontSize, lineHeight: style.lineHeight, color: style.color,
+      tag: element.tagName, id: element.id || '', class: String(element.className || ''), rect: rectArray(bounds),
+      text, display: style.display, fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, color: style.color,
       backgroundColor: style.backgroundColor, backgroundImage: style.backgroundImage, boxShadow: style.boxShadow,
       margin: style.margin, padding: style.padding, border: borderInfo(style),
     });
   }
+
+  // 当前视口内的视觉文本行（逐字符 Range 归行），便于与 engine.json 的 lines 逐行对照。
+  const visibleLines = [];
+  const textWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let textNode;
+  while ((textNode = textWalker.nextNode())) {
+    const value = textNode.nodeValue || '';
+    if (!value.trim()) continue;
+    let line = null;
+    for (let index = 0; index < value.length; index++) {
+      const charRange = document.createRange();
+      charRange.setStart(textNode, index);
+      charRange.setEnd(textNode, index + 1);
+      const rect = Array.from(charRange.getClientRects()).find((r) => r.width > 0 && r.height > 0);
+      if (!rect || rect.bottom < -20 || rect.top > window.innerHeight + 20) { line = null; continue; }
+      if (!line || Math.abs(line.top - round(rect.top)) > 2) {
+        line = { top: round(rect.top), bottom: round(rect.bottom), left: round(rect.left), right: round(rect.right), text: '' };
+        visibleLines.push(line);
+      }
+      line.left = Math.min(line.left, round(rect.left));
+      line.right = Math.max(line.right, round(rect.right));
+      line.text += value[index];
+    }
+  }
+  visibleLines.sort((a, b) => a.top - b.top || a.left - b.left);
 
   const matchedCss = [];
   const seenCss = new Set();
@@ -196,7 +240,9 @@ function collectDomInfo() {
       image: bodyStyle.backgroundImage, color: bodyStyle.backgroundColor, size: bodyStyle.backgroundSize,
       position: bodyStyle.backgroundPosition, repeat: bodyStyle.backgroundRepeat, attachment: bodyStyle.backgroundAttachment,
     },
-    elements, matchedCss, cssFiles, inlineOverlaps, fixedBoxes,
+    elements, visibleLines: visibleLines.slice(0, 100), matchedCss, cssFiles, inlineOverlaps, fixedBoxes,
+    fontStatus: Array.from(document.fonts || []).map((font) => ({ family: font.family, weight: font.weight, status: font.status })),
+    fontChecks: { dkSongti: document.fonts ? document.fonts.check('20px "DK-SONGTI"') : null },
     failedImages: Array.from(document.images || []).filter((img) => !img.complete || img.naturalWidth === 0).map((img) => img.getAttribute('src')),
   };
 }
@@ -253,7 +299,7 @@ async function main() {
     });
     const evaluate = async (expression, awaitPromise = false) => {
       const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise });
-      if (result.exceptionDetails) throw new Error(`页面脚本异常：${result.exceptionDetails.text}`);
+      if (result.exceptionDetails) throw new Error(`页面脚本异常：${result.exceptionDetails.exception?.description || result.exceptionDetails.text}`);
       return result.result?.value;
     };
 
@@ -272,6 +318,17 @@ async function main() {
       await sleep(120);
     }
     if (!ready) throw new Error('页面加载超时');
+
+    await evaluate(`(() => {
+      let style = document.getElementById('__epub_adapt_font_aliases');
+      if (!style) {
+        style = document.createElement('style');
+        style.id = '__epub_adapt_font_aliases';
+        document.head.appendChild(style);
+      }
+      style.textContent = ${JSON.stringify(FONT_ALIAS_CSS)};
+      return true;
+    })()`);
 
     if (readerMode && Number.isFinite(readerScale)) {
       await evaluate(`(${applyReaderScale.toString()})(${readerScale})`);
@@ -303,35 +360,95 @@ async function main() {
     while (Date.now() < deadline && !(await evaluate('window.__epubAdaptReady === true'))) await sleep(120);
 
     const scrollInfo = await evaluate(`(() => {
-      function resolveCfi(value) {
+      function parseSteps(value) {
         const body = value.replace(/^epubcfi\\(/, '').replace(/\\)$/, '');
         const local = body.split('!').pop();
-        const steps = local.split('/').filter(Boolean);
+        const result = [];
+        for (const part of local.split('/')) {
+          const match = part.match(/^(\\d+)(?:\\[([^\\]]*)\\])?(?::(\\d+))?/);
+          if (!match) continue;
+          result.push({ step: parseInt(match[1], 10), offset: match[3] === undefined ? null : parseInt(match[3], 10) });
+        }
+        return result;
+      }
+      function elementChildAt(parent, step) {
+        let remaining = step / 2;
+        for (const child of Array.from(parent.children || [])) {
+          if (--remaining === 0) return child;
+        }
+        return null;
+      }
+      function textSlotAt(parent, step, offset) {
+        let slot = 1;
+        let remaining = offset;
+        let boundary = null;
+        for (const child of Array.from(parent.childNodes || [])) {
+          if (slot > step) break;
+          if (child.nodeType === 1) slot += 2;
+          if (slot !== step || child.nodeType !== 3) continue;
+          const length = (child.nodeValue || '').length;
+          if (remaining < length) return { node: child, offset: remaining };
+          remaining -= length;
+          if (remaining === 0) boundary = { node: child, offset: length };
+        }
+        return boundary;
+      }
+      function resolveCfi(value) {
         let node = document.documentElement;
-        for (const raw of steps) {
-          const [stepText] = raw.split(':');
-          const step = parseInt(stepText, 10);
-          if (!Number.isFinite(step) || !node) break;
-          if (step % 2 === 0) {
-            node = node.children[step / 2 - 1] || null;
+        for (const item of parseSteps(value)) {
+          if (item.step % 2 === 0) {
+            node = elementChildAt(node, item.step);
+            if (!node) return null;
           } else {
-            const texts = Array.from(node.childNodes || []).filter((item) => item.nodeType === 3);
-            node = texts[(step - 1) / 2] || null;
+            return textSlotAt(node, item.step, item.offset || 0);
           }
         }
-        if (!node) return null;
-        return node.nodeType === 3 ? node.parentElement : node;
+        return node ? { node, offset: null } : null;
       }
       let anchor = null;
       const value = ${JSON.stringify(cfi)};
-      if (value) anchor = resolveCfi(value);
-      if (anchor) window.scrollTo(0, Math.max(0, anchor.getBoundingClientRect().top + window.scrollY));
-      else window.scrollTo(0, 0);
+      let anchorTag = null;
+      let anchorText = null;
+      let savedOffset = null;
+      if (value) {
+        const target = resolveCfi(value);
+        if (target && target.node && target.node.nodeType === 3) {
+          const textNode = target.node;
+          const text = textNode.nodeValue || '';
+          const offset = Math.max(0, Math.min(target.offset == null ? 0 : target.offset, text.length));
+          const range = document.createRange();
+          const end = Math.min(text.length, Math.max(offset + 1, offset));
+          range.setStart(textNode, Math.max(0, end - 1));
+          range.setEnd(textNode, end);
+          const charRect = Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0);
+          if (charRect) {
+            // 找到 offset 所在视觉行的上沿：前缀范围每行一个矩形。
+            const prefix = document.createRange();
+            prefix.setStart(textNode, 0);
+            prefix.setEnd(textNode, offset);
+            const lineRects = Array.from(prefix.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+            const last = lineRects[lineRects.length - 1];
+            const lineTop = last && Math.abs(last.top - charRect.top) < 1.5 ? last.top : charRect.top;
+            window.scrollTo(0, Math.max(0, window.scrollY + lineTop));
+            anchor = textNode.parentElement;
+            anchorTag = anchor ? anchor.tagName : null;
+            anchorText = text.slice(offset, offset + 80).trim();
+            savedOffset = offset;
+          }
+        } else if (target && target.node) {
+          anchor = target.node;
+          window.scrollTo(0, Math.max(0, window.scrollY + anchor.getBoundingClientRect().top));
+          anchorTag = anchor.tagName;
+          anchorText = (anchor.textContent || '').trim().slice(0, 80);
+        }
+      }
+      if (!anchor) window.scrollTo(0, 0);
       const rect = anchor ? anchor.getBoundingClientRect() : null;
       return {
         scrolledY: window.scrollY,
-        anchorTag: anchor ? anchor.tagName : null,
-        anchorText: anchor ? (anchor.textContent || '').trim().slice(0, 80) : null,
+        anchorTag,
+        anchorText,
+        anchorOffset: savedOffset,
         anchorTop: rect ? rect.top : null,
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
