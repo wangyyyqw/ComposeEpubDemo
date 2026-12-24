@@ -30,6 +30,7 @@ internal class NestedTableLayout(
     fun measure(content: TableCellContent): TableCellContentLayout? {
         if (height < 1f) return null
         val blocks = content.paragraphs
+        val background = readerPaintBackground(content.parentBackground, content.cell.style.backgroundColor)
         val lines = mutableListOf<TableCellLine>()
         var index = 0
         while (index < blocks.size) {
@@ -38,7 +39,7 @@ internal class NestedTableLayout(
             if (block.innerContainer != null) {
                 val end = index + block.innerParagraphs
                 val limit = blocks.getOrNull(end)?.paragraph?.firstOffset ?: content.endOffset
-                if (!addTable(blocks.subList(index, end), limit)) return null
+                if (!addTable(blocks.subList(index, end), limit, background)) return null
                 index = end
                 continue
             }
@@ -52,13 +53,13 @@ internal class NestedTableLayout(
         return TableCellContentLayout(top, lines, nested)
     }
 
-    private fun addTable(blocks: List<TableCellParagraph>, limit: Int): Boolean {
+    private fun addTable(blocks: List<TableCellParagraph>, limit: Int, background: UInt?): Boolean {
         val block = blocks.first()
         val node = checkNotNull(block.innerContainer)
         val style = node.style
         val available = style.resolveBoxWidth(width).coerceAtMost(width)
         if (available <= 0f) return false
-        val box = FlowBox(0f, available, height, false)
+        val box = FlowBox(0f, available, height, false, readerPaintBackground(background, style.backgroundColor))
         val table = if (style.display == CssDisplay.Flex) {
             FlexLayout(paragraphs, images, checkCancellation, height.toInt())
                 .measureCell(node, box, blocks, limit) ?: return false

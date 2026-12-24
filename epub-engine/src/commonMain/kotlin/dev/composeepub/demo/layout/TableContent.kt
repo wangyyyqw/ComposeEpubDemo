@@ -41,6 +41,7 @@ internal data class TableCellContent(
     val endOffset: Int,
     val fixedImageWidth: Float,
     val relativeImages: Boolean,
+    val parentBackground: UInt? = null,
 ) {
     /** 表格与弹性布局共用格位，纯图片和显式裁剪的格位沿用作者尺寸。 */
     fun readerMinHeight(measured: Float): Float =
@@ -112,14 +113,16 @@ internal class TableCellContentBuilder(
             cell.style.display in setOf(CssDisplay.TableCell, CssDisplay.TableCaption)
         // 单元格、弹性项和多栏容器已独立绘制底色，文字只用它计算主题对比度。
         val separateBackground = !blockAtRoot || cell.style.display == CssDisplay.TableCell
-        cellBackground = cell.style.backgroundColor.takeIf { separateBackground }
+        val parentBackground = box.paintBackground.takeIf { cellSource }
+        val own = cell.style.backgroundColor.takeIf { separateBackground && cell.style.visibility == CssVisibility.Visible }
+        cellBackground = readerPaintBackground(parentBackground, own)
         val inlineBackground = cell.style.backgroundColor.takeUnless { separateBackground }
         decorations = layout.decorations(cell.style)
         if (cell.isImage()) addImage(cell, cell.style, inlineBackground, box, null)
         else visitChildren(cell, cell.style, inlineBackground, 0, box, cell.style)
         flush()
         if (cellSource) includeCellSeparators()
-        return TableCellContent(cell, paragraphs.toList(), startOffset, offset, fixedImageWidth, relativeImages)
+        return TableCellContent(cell, paragraphs.toList(), startOffset, offset, fixedImageWidth, relativeImages, parentBackground)
     }
 
     /** 格内分隔占章节锚点码元，不生成 DOM 来源、字形或独立 CFI。 */
@@ -627,7 +630,7 @@ internal fun measureTableCellContent(
         if (tallest > maxLineHeight && lines.none { it.images.isNotEmpty() }) {
             val scale = (maxLineHeight - 1f) / tallest
             val smaller = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation, blockAtRoot)
-                .build(content.cell.scaleCellText(scale), FlowBox(0f, width, maxLineHeight, false))
+                .build(content.cell.scaleCellText(scale), FlowBox(0f, width, maxLineHeight, false, content.parentBackground))
             if (smaller.endOffset == content.endOffset) {
                 return measureTableCellContent(smaller, width, paragraphs, checkCancellation, nativeWidth)
             }

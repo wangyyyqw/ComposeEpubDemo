@@ -17,11 +17,39 @@ import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
 class TableRowBackgroundTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 深色行的白字在浅色主题及续页保持可读() {
+        val rows = "<tr><td>AB</td><td>CD</td></tr>".repeat(3)
+        val css = "table{border-collapse:collapse}tr{background:rgba(26,28,37,.7)}" +
+            "td{color:white;font:bold 20px monospace}td+td{color:#a8d8ff}"
+        val pages = pages(rows, css, height = 85)
+        assertEquals(2, pages.size)
+        for (page in pages) {
+            val image = paint(page, ReaderPaintPalette(Color.White, Color.DarkGray))
+            val cell = page.tableFlowLines.first().cells.first().rect
+            assertTrue((2..117).any { x -> (2..37).any { y ->
+                image.getRGB(cell.left.toInt() + x, cell.top.toInt() + y) == Color.White.toArgb()
+            } })
+        }
+    }
+
+    @Test
+    fun 自动布局按盒模型保留标签列最小宽度() {
+        val rows = "<tr><td>A</td><td>${"B ".repeat(25)}</td></tr>"
+        for ((sizing, expected) in listOf("content-box" to 150f, "border-box" to 120f)) {
+            val css = "table{table-layout:auto}td:first-child{min-width:120px;padding:0 15px;box-sizing:$sizing}"
+            val cells = pages(rows, css).first().tableFlowLines.first().cells
+            assertEquals(expected, cells.first().rect.width, .01f)
+            assertEquals(240f, cells.last().rect.right, .01f)
+        }
+    }
 
     @Test
     fun `跨行格保留起始行底色 格间距和隐藏空格露出表格底色`() {
@@ -97,12 +125,12 @@ class TableRowBackgroundTest {
         return result
     }
 
-    private fun paint(page: ReaderPage): BufferedImage =
+    private fun paint(page: ReaderPage, palette: ReaderPaintPalette? = null): BufferedImage =
         Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
             CanvasDrawScope().draw(cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat())) {
                 drawRect(Color.White)
-                drawReaderPage(page, null)
+                drawReaderPage(page, palette?.let { prepareReaderPagePaint(page, it) })
             }
             surface.makeImageSnapshot().use { image ->
                 checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(ByteArrayInputStream(it.bytes)) }

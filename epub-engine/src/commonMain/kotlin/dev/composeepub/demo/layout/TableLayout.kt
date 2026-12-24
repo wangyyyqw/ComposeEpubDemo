@@ -3,11 +3,13 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssBorderCollapse
+import dev.composeepub.demo.css.CssBoxAxis
 import dev.composeepub.demo.css.CssCaptionSide
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
+import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.ceil
@@ -99,22 +101,26 @@ internal class TableLayout(
         val columnCount = provisional.flatten().maxOfOrNull { it.endColumn } ?: 0
         if (columnCount == 0) return emptyTable(table, startOffset, captionContent)
         val slots = tableSlots(rows.size, columnCount, slotInputs, checkCancellation)
-        val rowByIndex = rows
         val cellBuilders = mutableMapOf<Pair<Int, Int>, TableCellPrepared>()
-        for ((rowIndex, row) in rowByIndex.withIndex()) {
+        for ((rowIndex, row) in rows.withIndex()) {
+            // 跨行格使用起始行的背景，和分页绘制保持一致。终宽重排也要沿用这层底色。
+            val color = row.node.style.backgroundColor.takeIf { row.node.style.visibility == CssVisibility.Visible }
+            val rowBox = if (color == null) box else box.copy(paintBackground = readerPaintBackground(box.paintBackground, color))
             for ((cellIndex, cell) in row.cells.withIndex()) {
                 checkCancellation()
-                val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation).build(cell.node, box)
+                val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation).build(cell.node, rowBox)
                 offset = content.endOffset
                 val style = cell.node.style
                 val inset = cellInsets(style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
-                val refit = imageLayout(content, box)
+                val refit = imageLayout(content, rowBox)
                 val intrinsic = cellIntrinsicWidths(content)
                 // 仅百分比图片需要窄宽探测。探测不能把同格定宽图或自然尺寸图的最小宽也压成 8px。
                 val minimum = if (content.relativeImages && refit != null && table.style.tableLayout != CssTableLayout.Fixed)
                     max(content.fixedImageWidth, cellIntrinsicWidths(refit(8f)).minimum) else intrinsic.minimum
+                val declared = style.minWidth?.takeUnless { table.style.tableLayout == CssTableLayout.Fixed }
+                    ?.let { CssBoxAxis(box.width, inset.horizontal, style.boxSizing).bound(it) } ?: 0f
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
-                    content, intrinsic.maximum + inset.horizontal, minimum + inset.horizontal,
+                    content, max(intrinsic.maximum, declared) + inset.horizontal, max(minimum, declared) + inset.horizontal,
                     inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical, refit,
                     viewportHeight - inset.vertical - 2 * table.spacingY(box.width), images,
                 )
@@ -212,12 +218,12 @@ internal class TableLayout(
                 content.cell.style.margin.bottom.resolve(grid.tableWidth),
             )
         }
-        val headerRows = rowByIndex.takeWhile { it.header }.size
+        val headerRows = rows.takeWhile { it.header }.size
         val headerHeight = grid.rowYs.getOrNull(headerRows) ?: 0f
         return MeasuredTable(
             table, grid.tableWidth, (grid.rowYs.lastOrNull() ?: 0f) + (caption?.flowHeight ?: 0f),
             grid.columnXs, grid.rowYs, grid.rowHeights,
-            rowByIndex.mapIndexed { index, row ->
+            rows.mapIndexed { index, row ->
                 MeasuredTableRow(row.node.style, grid.rowYs[index] + spacingY, grid.rowHeights[index], spacingX)
             },
             measuredCells, caption, headerRows, headerHeight, startOffset, offset,
