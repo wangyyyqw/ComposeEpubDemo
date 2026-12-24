@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -18,6 +19,44 @@ import kotlin.test.assertTrue
 /** 第28项：超高单行、嵌套表格、跨页浮动栏组与多页嵌套 Flex 的真实 EPUB 分页合同。 */
 class ComplexPaginationRegressionTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 合并格内长短弹性项在重复表头下并排续排() {
+        val rows = (1..18).joinToString("") { "<p>行$it</p>" }
+        val picture = "<p><img src='a.png' style='width:50%;height:12px'/>图</p>"
+        val cards = "<div class='cards'><div><p>开头</p>$picture$rows$picture</div><div>短栏</div></div>"
+        val body = "<table><thead><tr><th colspan='2'>表头</th></tr></thead><tbody>" +
+            "<tr><td rowspan='2'>$cards</td><td>旁一</td></tr><tr><td>旁二</td></tr></tbody></table>"
+        val css = "*{margin:0;padding:0;font-size:12px;line-height:16px}" +
+            "table{width:100%;table-layout:fixed;border-collapse:collapse}.cards{display:flex}.cards>div{flex:1;min-width:0}"
+        for (height in listOf(96, 128)) {
+            render(body, css, height, ImageBitmap(12, 12)) { chapter, pages ->
+                val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                val lines = pages.flatMap { it.tableLines }
+                val first = lines.single { it.label == "开头" }
+                val right = lines.single { it.label == "短栏" }
+                assertEquals(first.rect.top, right.rect.top, .01f)
+                assertEquals(60f, right.rect.left, .01f)
+                assertTrue(pages.size >= 3)
+                assertTrue(lines.all { it.rect.bottom <= height + .01f })
+                assertTrue(pages.all { page -> page.textSlices.any { it.layout.layoutInput.text.text == "表头" } })
+                assertEquals(2, pages.sumOf { it.images.size })
+                val index = ChapterPageIndex(chapter, pages)
+                for ((i, page) in pages.withIndex()) for (image in page.images) {
+                    assertEquals(30f, image.rect.width, .01f)
+                    assertEquals(assertNotNull(image.cfi), index.hitTest(i, image.rect.center)?.cfi)
+                }
+                assertOffsetsAndCfis(chapter, pages)
+                for (i in 1..18) assertEquals(1, lines.count { it.label == "行$i" })
+                for ((i, page) in pages.withIndex()) for (line in page.tableLines) {
+                    val run = line.sourceRuns.first()
+                    val point = line.layoutOrigin + line.textLayout.getBoundingBox(run.layoutStart).center
+                    assertEquals(run.domPath, index.hitTest(i, point)?.point?.sourcePath, line.label)
+                }
+            }
+        }
+    }
 
     @Test
     fun 不可拆超高单行和表格行跨多页仍推进且原文只出现一次() {
@@ -345,12 +384,13 @@ class ComplexPaginationRegressionTest {
         body: String,
         css: String,
         height: Int,
+        image: ImageBitmap? = null,
         verify: (dev.composeepub.demo.epub.EpubChapter, List<ReaderPage>) -> Unit,
     ) {
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)
             val styled = styleChapter(chapter, book::readResource)
-            val pages = paginateChapterWithImageMetadata(chapter, styled, 240, height, measurer,
+            val pages = paginateChapterWithImageMetadata(chapter, styled, 240, height, measurer, imageFor = { image },
                 trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication)
             verify(chapter, pages)
         }

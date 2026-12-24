@@ -76,6 +76,32 @@ internal class FlexLayout(
         return if (backdrop == null) result else result.copy(flexBackdrop = backdrop)
     }
 
+    /** 复用外格已经分配的段间换行和图文锚点，伸缩后仍由内表分页器按真实余高逐行拆分。 */
+    fun measureCell(
+        element: StyledElement, box: FlowBox, blocks: List<TableCellParagraph>, limit: Int,
+    ): MeasuredTable? {
+        val starts = blocks.indices.filter { blocks[it].flexChild != null }
+        val visible = element.children.count {
+            it is StyledElement && it.style.display != CssDisplay.None || it is StyledText && it.text.isNotBlank()
+        }
+        if (starts.firstOrNull() != 0 || starts.size != visible) return null
+        val items = starts.mapIndexed { index, first ->
+            checkCancellation()
+            val child = checkNotNull(blocks[first].flexChild)
+            val end = starts.getOrNull(index + 1) ?: blocks.size
+            val parts = blocks.subList(first, end)
+            val content = TableCellContent(child, parts, parts.first().paragraph.firstOffset,
+                blocks.getOrNull(end)?.paragraph?.firstOffset ?: limit, 0f, false)
+            val intrinsic = parts.maxOf { paragraphs.intrinsicWidths(it.paragraph, it.style).maximum }
+            FlexItem(content, intrinsic, measureInsets(child.style, box.width), box, child.style)
+        }
+        return when (element.style.flexDirection) {
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, items) { _, _ -> }
+            CssFlexDirection.Column -> measureColumn(element, box, items, box.width) { _, _ -> }
+            CssFlexDirection.ColumnReverse -> null
+        }
+    }
+
     /** 纯图子项单测时不占原文，和文字同段时图片却占一个码元。按整段确定来源再分配格位。 */
     private fun StyledElement.mixedImageSource(box: FlowBox, offset: Int): InlineParagraph? {
         if (children.none { it is StyledElement && it.isImage() && it.style.display == CssDisplay.Inline }) return null
@@ -606,7 +632,21 @@ internal class FlexLayout(
         if (width == containerWidth && box.height == containerHeight) return content
         val fitted = TableCellContentBuilder(content.startOffset, images, paragraphs, checkCancellation, blockAtRoot = false)
             .build(element, box)
+        if (content.paragraphs.firstOrNull()?.flexChild != null) return content.refitCellImages(fitted)
         return fitted.takeIf { it.endOffset == content.endOffset } ?: content
+    }
+
+    /** 单元格段间换行归外表所有，只取按弹性栏终宽重测的图片尺寸，不替换原文区间。 */
+    private fun TableCellContent.refitCellImages(fitted: TableCellContent): TableCellContent {
+        val resized = fitted.paragraphs.flatMap { it.paragraph.images }.associateBy { it.domPath }
+        return copy(paragraphs = paragraphs.map { block ->
+            val paragraph = block.paragraph
+            val images = paragraph.images.map { image ->
+                val match = image.domPath?.let(resized::get)
+                if (match == null) image else image.copy(image = match.image, margins = match.margins)
+            }
+            block.copy(paragraph = paragraph.copy(images = images), frame = null)
+        })
     }
 
     /** 伸缩改变整盒宽度时复用已收集的原文，仅重排内部格位，保留原始图片和文字锚点。 */

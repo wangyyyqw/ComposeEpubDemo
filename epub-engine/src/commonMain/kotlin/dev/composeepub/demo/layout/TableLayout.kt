@@ -306,7 +306,7 @@ private class TableCellPrepared(
         val minimum = minWidth - horizontalInset
         val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
         val fitted = imageLayout?.invoke(width) ?: content
-        val result = if (fitted.paragraphs.any { it.innerTable != null }) {
+        val result = if (fitted.paragraphs.any { it.innerContainer != null }) {
             NestedTableLayout(paragraphs, images, checkCancellation, maxLineHeight, width).measure(fitted)
         } else null
         val layout = result ?: measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,

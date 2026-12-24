@@ -26,8 +26,9 @@ internal data class TableCellParagraph(
     val marginTop: CssLength = CssLength(0f),
     val marginBottom: CssLength = CssLength(0f),
     val startsNestedCell: Boolean = false,
-    val innerTable: StyledElement? = null,
+    val innerContainer: StyledElement? = null,
     val innerParagraphs: Int = 0,
+    val flexChild: StyledElement? = null,
     val frame: FlowBox? = null,
     val insetTop: Float = 0f,
     val insetBottom: Float = 0f,
@@ -169,9 +170,13 @@ internal class TableCellContentBuilder(
         // 弹性格内浮图交给局部分页器。图片直接充当弹性项时仍按普通图片测量。
         val wrap = !blockAtRoot && !columnFlow && owner.style.display != CssDisplay.Flex
         for (child in owner.children) {
+            val first = paragraphs.size
             if (wrap && child is StyledElement && child.style.display != CssDisplay.None &&
                 child.style.float != CssFloat.None && child.isImage()
             ) flush() else visit(child, spanStyle, background, inlineDepth, box, paragraphStyle)
+            if (cellSource && owner.style.display == CssDisplay.Flex && child is StyledElement &&
+                child.style.display == CssDisplay.Block && paragraphs.size > first
+            ) paragraphs[first] = paragraphs[first].copy(flexChild = child)
         }
     }
 
@@ -304,9 +309,9 @@ internal class TableCellContentBuilder(
                 )
             }
         }
-        // 初测仍收集格内原文与固有宽度。外表列宽确定后再用实际净宽排内表。
-        if (cellSource && style.display == CssDisplay.Table) {
-            paragraphs[first] = paragraphs[first].copy(innerTable = node, innerParagraphs = paragraphs.size - first)
+        // 初测仍收集格内原文与固有宽度。外表列宽确定后再用实际净宽排内表和弹性栏。
+        if (cellSource && (style.display == CssDisplay.Table || style.display == CssDisplay.Flex)) {
+            paragraphs[first] = paragraphs[first].copy(innerContainer = node, innerParagraphs = paragraphs.size - first)
         }
         // 相邻内格之间不在章节锚点串中插入段落分隔。
         val nested = node.tag == "td" || node.tag == "th" || node.tag == "caption"

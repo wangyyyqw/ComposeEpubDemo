@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxWidth
 
@@ -34,15 +35,15 @@ internal class NestedTableLayout(
         while (index < blocks.size) {
             checkCancellation()
             val block = blocks[index]
-            if (block.innerTable != null) {
+            if (block.innerContainer != null) {
                 val end = index + block.innerParagraphs
                 val limit = blocks.getOrNull(end)?.paragraph?.firstOffset ?: content.endOffset
-                if (!addTable(block, limit)) return null
+                if (!addTable(blocks.subList(index, end), limit)) return null
                 index = end
                 continue
             }
             val start = index
-            while (index < blocks.size && blocks[index].innerTable == null) index++
+            while (index < blocks.size && blocks[index].innerContainer == null) index++
             val text = content.copy(paragraphs = blocks.subList(start, index))
             val layout = measureTableCellContent(text, width, paragraphs, checkCancellation, maxLineHeight = height)
             lines += layout.lines.map { it.translated(Offset(0f, top)) }
@@ -51,13 +52,17 @@ internal class NestedTableLayout(
         return TableCellContentLayout(top, lines, nested)
     }
 
-    private fun addTable(block: TableCellParagraph, limit: Int): Boolean {
-        val node = checkNotNull(block.innerTable)
+    private fun addTable(blocks: List<TableCellParagraph>, limit: Int): Boolean {
+        val block = blocks.first()
+        val node = checkNotNull(block.innerContainer)
         val style = node.style
         val available = style.resolveBoxWidth(width).coerceAtMost(width)
         if (available <= 0f) return false
         val box = FlowBox(0f, available, height, false)
-        val table = TableLayout(paragraphs, images, checkCancellation, height.toInt())
+        val table = if (style.display == CssDisplay.Flex) {
+            FlexLayout(paragraphs, images, checkCancellation, height.toInt())
+                .measureCell(node, box, blocks, limit) ?: return false
+        } else TableLayout(paragraphs, images, checkCancellation, height.toInt())
             .measure(node, box, block.paragraph.firstOffset)
         if (table.cells.isEmpty() || table.width > width + .01f) return false
         val left = style.resolveBlockMargins(width, table.width, false).left.resolve(width)
