@@ -1,11 +1,14 @@
 """EPUB 真机适配流程的离线回归：不依赖手机、Chrome 或 Gradle。"""
 
+import json
 import struct
 import tempfile
 import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import epub_adapt
 
@@ -55,11 +58,14 @@ class EpubAdaptTest(unittest.TestCase):
         self.assertEqual((364, 683), (width, height))
 
     def test_reader_style_css(self):
+        self.assertEqual(1.25, epub_adapt.reader_scale({'font-size': '20.0'}))
         css = epub_adapt.reader_style_css({'font-size': '20.0', 'line-height': '1.6', 'paragraph-spacing': '10.0'})
         self.assertIn('font-size: 20px !important', css)
         self.assertIn('-webkit-text-size-adjust: 100% !important', css)
-        self.assertIn('line-height: 1.6 !important', css)
-        self.assertIn('margin-top: 10px !important', css)
+        self.assertIn('body { line-height: 1.6 !important; }', css)
+        self.assertIn('p.__epub_adapt_prose { line-height: 1.6 !important; }', css)
+        self.assertIn(':where(p.__epub_adapt_para) { margin-top: 10px; margin-bottom: 10px; }', css)
+        self.assertNotIn('margin-top: 10px !important', css)
         self.assertNotIn('%%', css)
         plain = epub_adapt.reader_style_css({'font-size': '18', 'line-height': '1.4', 'paragraph-spacing': '0'})
         self.assertIn('font-size: 18px', plain)
@@ -88,6 +94,9 @@ class EpubAdaptTest(unittest.TestCase):
             self.assertEqual(60, report['hotspots'][0]['mismatchPixels'])
             self.assertTrue((root / 'diff.png').is_file())
             self.assertTrue((root / 'compare-preview.png').is_file())
+            self.assertTrue((root / 'device-content.png').is_file())
+            self.assertTrue((root / 'hotspots' / 'hot-01.png').is_file())
+            self.assertTrue(report['hotspots'][0]['crop'].startswith('hotspots/hot-'))
             preview_w, preview_h, _, _ = epub_adapt.png_decode((root / 'compare-preview.png').read_bytes())
             self.assertEqual(preview_w, 3 * 364)
             self.assertGreater(preview_h, 0)
@@ -133,6 +142,71 @@ class EpubAdaptTest(unittest.TestCase):
             extracted = root / 'extracted'
             epub_adapt.extract_epub(epub, extracted)
             self.assertTrue((extracted / 'OPS/Text/Chapter 1.xhtml').is_file())
+
+    def test_image_dimensions_and_foreground_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sample.png'
+            epub_adapt.png_write(path, 7, 5, [bytes((1, 2, 3)) * 7 for _ in range(5)])
+            self.assertEqual((7, 5), epub_adapt.image_dimensions(path))
+        activity = '  topResumedActivity=ActivityRecord{123 u0 dev.composeepub.demo/.MainActivity t1}'
+        with patch.object(epub_adapt, 'adb', return_value=activity):
+            self.assertEqual('dev.composeepub.demo', epub_adapt.foreground_package('serial'))
+        window = '  mCurrentFocus=Window{1 u0 com.example.reader/com.example.reader.MainActivity}'
+        with patch.object(epub_adapt, 'adb', return_value=window):
+            self.assertEqual('com.example.reader', epub_adapt.foreground_package('serial'))
+
+    def test_report_hints_and_engine_paint_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            capture = {
+                'book': {'title': '测试书', 'id': 'book-1', 'cfi': 'epubcfi(/6/8!/4/2)', 'pageIndex': 0},
+                'preferences': {'font-size': '20.0', 'line-height': '1.6', 'paragraph-spacing': '10'},
+                'contentRect': [28, 319, 1024, 1921],
+                'device': {'paperCssSize': [384.0, 853.3333]},
+            }
+            info = {
+                'bodyBackground': {'image': 'url("file:///nonexistent.jpg")', 'size': 'cover'},
+                'inlineOverlaps': [{'text': '无光之海', 'overlap': [82.8, 15.5]}],
+                'fixedBoxes': [{'selector': 'div.id2', 'width': '80px', 'height': '350px'}],
+                'elements': [{'tag': 'H1', 'class': 'biaotiE1', 'rect': [101.8, 142.0, 263.6, 52.0],
+                              'fontSize': '30px', 'lineHeight': '26px', 'backgroundColor': 'rgba(0, 0, 0, 0)',
+                              'border': {'top': '0px', 'right': '0px', 'bottom': '0px', 'left': '0px'}, 'text': '第一卷 无光之海'}],
+                'matchedCss': ['h1 { font-size: 30px; }'], 'cssFiles': ['file:///x/main.css'], 'failedImages': [],
+            }
+            render = {
+                'chapter': {'href': 'OEBPS/Text/fm001.xhtml'}, 'spineIndex': 6, 'viewport': [364, 683],
+                'readerScale': 1.25, 'styles': {'reader': {'image': 'browser/reader.png', 'info': info}},
+            }
+            compare = {
+                'against': 'reader', 'threshold': 32, 'mismatchPixels': 100, 'totalPixels': 1000, 'mismatchRatio': 0.1,
+                'meanChannelAbsDiff': 3.2, 'hotspots': [{'cell': [0, 0, 64, 64], 'mismatchPixels': 50, 'crop': 'hotspots/hot-01.png'}],
+                'byStyle': {'original': {'mismatchPixels': 300, 'mismatchRatio': 0.3, 'meanChannelAbsDiff': 9.0},
+                            'reader': {'mismatchPixels': 100, 'mismatchRatio': 0.1, 'meanChannelAbsDiff': 3.2}},
+            }
+            engine = {'pages': [{'lines': [{'text': '第一卷', 'rect': [0, 0, 10, 10]}], 'backgrounds': [], 'borders': [], 'paintSteps': [
+                {'type': 'text', 'paintOrder': 0}, {'type': 'background', 'paintOrder': 2, 'inlineOrder': 1, 'inline': True},
+                {'type': 'text', 'paintOrder': 1},
+            ]}]}
+            (root / 'capture.json').write_text(json.dumps(capture, ensure_ascii=False), encoding='utf-8')
+            (root / 'render.json').write_text(json.dumps(render, ensure_ascii=False), encoding='utf-8')
+            (root / 'compare.json').write_text(json.dumps(compare, ensure_ascii=False), encoding='utf-8')
+            (root / 'engine.json').write_text(json.dumps(engine, ensure_ascii=False), encoding='utf-8')
+            epub_adapt.report(SimpleNamespace(out=str(root)))
+            text = (root / 'report.md').read_text(encoding='utf-8')
+            self.assertIn('行内层叠', text)
+            self.assertIn('固定 px 版面框', text)
+            self.assertIn('整页背景口径', text)
+            self.assertIn('符合“上一行文字 → 行内背景 → 本行文字”', text)
+            self.assertIn('relevant-css.txt', text)
+            # 旧的错误顺序：行内背景排在上一行文字之前，应被探针检查标为异常。
+            engine['pages'][0]['paintSteps'] = [
+                {'type': 'background', 'paintOrder': 2, 'inlineOrder': 1, 'inline': True},
+                {'type': 'text', 'paintOrder': 0}, {'type': 'text', 'paintOrder': 1},
+            ]
+            (root / 'engine.json').write_text(json.dumps(engine, ensure_ascii=False), encoding='utf-8')
+            epub_adapt.report(SimpleNamespace(out=str(root)))
+            text = (root / 'report.md').read_text(encoding='utf-8')
+            self.assertIn('引擎行内绘制顺序异常', text)
 
     def test_png_decode_rgba_drops_alpha(self):
         with tempfile.TemporaryDirectory() as tmp:

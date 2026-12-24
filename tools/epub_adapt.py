@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""EPUB 真机适配流程：真机截图 → 拉取当前书 → 浏览器渲染同位置 → 图像对比。
+"""EPUB 真机适配流程：真机截图 → 拉取当前书 → 浏览器渲染同位置 → 自动选基准对比 → 归因报告。
 
 子命令可以串行执行，也可用 `run` 一次完成：
     python3 tools/epub_adapt.py capture --serial <adb serial> --out <dir> \
         --viewport 364x683 --content-origin 28,319
     python3 tools/epub_adapt.py render --out <dir>
     python3 tools/epub_adapt.py compare --out <dir>
+    python3 tools/epub_adapt.py report --out <dir>
+    python3 tools/epub_adapt.py probe --out <dir> --fonts-dir <字体目录>   # 可选引擎探针
     python3 tools/epub_adapt.py run --serial <adb serial> --out <dir> \
-        --viewport 364x683 --content-origin 28,319
+        --viewport 364x683 --content-origin 28,319 --engine --fonts-dir <字体目录>
 
 `--viewport` 是阅读器实际排版的 CSS 视口（默认宽度可由屏幕密度和左右页边距推算，
 高度见文档）；`--content-origin` 是该视口在真机截图中的左上角物理像素坐标。
-不传时 capture 会记录建议值，render/compare 会要求显式提供。
+capture 会校验前台应用、按远端指纹缓存 EPUB；compare 自动选择 original/reader
+中差异更小的基准；report 输出热点裁剪、DOM/CSS 线索与可选引擎绘制顺序检查。
 """
 import argparse
+import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -72,6 +77,19 @@ def parse_preferences(data):
     if corners is not None:
         attributes['corners'] = dict(corners.attrib)
     return attributes
+
+
+def foreground_package(serial):
+    """当前前台应用包名；截图必须来自正在读取数据的目标包。"""
+    activity = adb(serial, ['shell', 'dumpsys', 'activity', 'activities'])
+    for line in activity.splitlines():
+        if 'topResumedActivity' in line or 'mResumedActivity' in line:
+            match = re.search(r'([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+', line)
+            if match:
+                return match.group(1)
+    windows = adb(serial, ['shell', 'dumpsys', 'window', 'windows'])
+    match = re.search(r'mCurrentFocus=.*?([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+', windows)
+    return match.group(1) if match else None
 
 
 def parse_size(text):
@@ -175,19 +193,25 @@ def extract_epub(epub_path, dest):
     return dest
 
 
+def reader_scale(prefs):
+    """引擎固定字号/间距的缩放基准：阅读字号 ÷ 16。"""
+    return float(prefs.get('font-size', 20.0)) / 16.0
+
+
 def reader_style_css(prefs):
-    """把设备阅读参数近似注入浏览器；不是引擎排版算法的替代。"""
+    """注入阅读根字号、正文行高与段距；作者样式的固定 px 由浏览器助手按 reader-scale 改写。"""
     font_size = float(prefs.get('font-size', 20.0))
     line_height = float(prefs.get('line-height', 1.6))
     paragraph_spacing = float(prefs.get('paragraph-spacing', 0.0))
     rules = [
-        '/* EPUB 适配：按设备阅读偏好注入的近似阅读样式 */',
+        '/* EPUB 适配：阅读偏好近似注入；作者固定 px 由浏览器助手按引擎规则缩放 */',
         'html { font-size: %gpx !important; -webkit-text-size-adjust: 100%% !important; }' % font_size,
         'body { line-height: %g !important; }' % line_height,
+        'p.__epub_adapt_prose { line-height: %g !important; }' % line_height,
     ]
     if paragraph_spacing:
-        rules.append('p { line-height: %g !important; margin-top: %gpx !important; margin-bottom: %gpx !important; }'
-                     % (line_height, paragraph_spacing, paragraph_spacing))
+        rules.append(':where(p.__epub_adapt_para) { margin-top: %gpx; margin-bottom: %gpx; }'
+                     % (paragraph_spacing, paragraph_spacing))
     return '\n'.join(rules) + '\n'
 
 
@@ -304,11 +328,21 @@ def resize_nearest(rows, width, height, new_width, new_height):
     return out
 
 
-def compare_images(device_path, browser_path, content_rect, out_dir, threshold=32):
-    device_width, device_height, channels, device_rows = png_decode(Path(device_path).read_bytes())
-    browser_width, browser_height, bchannels, browser_rows = png_decode(Path(browser_path).read_bytes())
-    device_rgb = png_rgb(device_width, device_height, channels, device_rows)
-    browser_rgb = png_rgb(browser_width, browser_height, bchannels, browser_rows)
+def decode_rgb(path, cache=None):
+    key = str(Path(path).resolve())
+    if cache is not None and key in cache:
+        return cache[key]
+    width, height, channels, rows = png_decode(Path(path).read_bytes())
+    value = (width, height, png_rgb(width, height, channels, rows))
+    if cache is not None:
+        cache[key] = value
+    return value
+
+
+def compare_pixels(device, browser, content_rect, threshold=32):
+    """比较两张已解码 RGB 图，返回 (report, device_crop, diff_rows)；不写文件。"""
+    device_width, device_height, device_rgb = device
+    browser_width, browser_height, browser_rgb = browser
     x, y, width, height = content_rect
     if x < 0 or y < 0 or x + width > device_width or y + height > device_height:
         raise ValueError('content-rect %s 超出真机截图 %sx%s' % (content_rect, device_width, device_height))
@@ -348,16 +382,6 @@ def compare_images(device_path, browser_path, content_rect, out_dir, threshold=3
                 gray = 210 + gray * 45 // 255
                 out[i], out[i + 1], out[i + 2] = gray, gray, gray
         diff_rows.append(out)
-    out_dir = Path(out_dir)
-    png_write(out_dir / 'diff.png', width, height, diff_rows)
-    # 缩小三栏预览，便于快速目视：真机 | 浏览器 | 差异。
-    preview_w = 364
-    preview_h = max(1, int(round(height * preview_w / width)))
-    panels = [resize_nearest(device_crop, width, height, preview_w, preview_h),
-              resize_nearest(browser_rgb, width, height, preview_w, preview_h),
-              resize_nearest(diff_rows, width, height, preview_w, preview_h)]
-    preview_rows = [b''.join(panel[y] for panel in panels) for y in range(preview_h)]
-    png_write(out_dir / 'compare-preview.png', preview_w * 3, preview_h, preview_rows)
     hotspots = sorted(
         [{'cell': [gx * cell, gy * cell, min(width, (gx + 1) * cell), min(height, (gy + 1) * cell)],
           'mismatchPixels': count, 'mismatchRatio': round(count / (cell * cell), 4)}
@@ -374,6 +398,46 @@ def compare_images(device_path, browser_path, content_rect, out_dir, threshold=3
         'mismatchBoundingBox': bbox,
         'hotspots': hotspots,
     }
+    return report, device_crop, diff_rows
+
+
+def write_compare_artifacts(out_dir, report, device_crop, browser_rgb, diff_rows):
+    """写出差异图、真机裁片、三栏预览与热点放大裁剪，并回填 hotspot.crop。"""
+    out_dir = Path(out_dir)
+    width, height = report['browserSize']
+    png_write(out_dir / 'diff.png', width, height, diff_rows)
+    png_write(out_dir / 'device-content.png', width, height, device_crop)
+    preview_w = 364
+    preview_h = max(1, int(round(height * preview_w / width)))
+    panels = [resize_nearest(device_crop, width, height, preview_w, preview_h),
+              resize_nearest(browser_rgb, width, height, preview_w, preview_h),
+              resize_nearest(diff_rows, width, height, preview_w, preview_h)]
+    preview_rows = [b''.join(panel[y] for panel in panels) for y in range(preview_h)]
+    png_write(out_dir / 'compare-preview.png', preview_w * 3, preview_h, preview_rows)
+    hotspot_dir = out_dir / 'hotspots'
+    hotspot_dir.mkdir(exist_ok=True)
+    for index, item in enumerate(report['hotspots'][:4], 1):
+        x0, y0, x1, y1 = item['cell']
+        x0 = max(0, x0 - 24); y0 = max(0, y0 - 24)
+        x1 = min(width, x1 + 24); y1 = min(height, y1 + 24)
+        cw, ch = x1 - x0, y1 - y0
+        factor = 2
+        crop_panels = [resize_nearest(crop_rows(device_crop, x0, y0, cw, ch), cw, ch, cw * factor, ch * factor),
+                       resize_nearest(crop_rows(browser_rgb, x0, y0, cw, ch), cw, ch, cw * factor, ch * factor),
+                       resize_nearest(crop_rows(diff_rows, x0, y0, cw, ch), cw, ch, cw * factor, ch * factor)]
+        crop_rows_out = [b''.join(panel[row] for panel in crop_panels) for row in range(ch * factor)]
+        crop_path = hotspot_dir / ('hot-%02d.png' % index)
+        png_write(crop_path, cw * factor * 3, ch * factor, crop_rows_out)
+        item['crop'] = str(crop_path.relative_to(out_dir))
+        item['cropRegion'] = [x0, y0, cw, ch]
+
+
+def compare_images(device_path, browser_path, content_rect, out_dir, threshold=32, write=True, cache=None):
+    device = decode_rgb(device_path, cache)
+    browser = decode_rgb(browser_path, cache)
+    report, device_crop, diff_rows = compare_pixels(device, browser, content_rect, threshold)
+    if write:
+        write_compare_artifacts(out_dir, report, device_crop, browser[2], diff_rows)
     return report
 
 
@@ -396,9 +460,41 @@ def find_node():
 # ---------------------------------------------------------------------------
 # 子命令
 
+def pull_book(serial, book, out):
+    """拉取 source.epub；远端大小与 mtime 未变时复用本地缓存，避免反复经 adb 传大文件。"""
+    cache_root = Path(os.environ.get('EPUB_ADAPT_CACHE', str(Path.home() / '.cache' / 'epub-adapt'))) / 'books'
+    cache_root.mkdir(parents=True, exist_ok=True)
+    try:
+        remote = adb(serial, ['shell', "run-as %s stat -c '%%s %%y' files/library/%s/source.epub" % (APP, book['id'])])
+    except RuntimeError:
+        remote = ''
+    size_text = remote.strip().split(' ', 1)[0] if remote.strip() else ''
+    if size_text.isdigit():
+        key = hashlib.sha1(('%s|%s' % (book['id'], remote.strip())).encode('utf-8')).hexdigest()[:20]
+        cached = cache_root / (key + '.epub')
+        if cached.is_file() and cached.stat().st_size == int(size_text):
+            shutil.copyfile(cached, out / 'book.epub')
+            return True
+        data = adb(serial, ['exec-out', 'run-as', APP, 'cat', 'files/library/%s/source.epub' % book['id']],
+                   binary=True, timeout=300)
+        temp = cache_root / (key + '.tmp')
+        temp.write_bytes(data)
+        os.replace(temp, cached)
+        shutil.copyfile(cached, out / 'book.epub')
+        return False
+    data = adb(serial, ['exec-out', 'run-as', APP, 'cat', 'files/library/%s/source.epub' % book['id']],
+               binary=True, timeout=300)
+    (out / 'book.epub').write_bytes(data)
+    return False
+
+
 def capture(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    foreground = foreground_package(args.serial)
+    if foreground and foreground != APP:
+        raise SystemExit('前台应用是 %s，不是目标阅读器 %s；请先切回目标应用再截图，避免截到别的应用而读取错书。'
+                         % (foreground, APP))
     device_png = out / 'device.png'
     device_png.write_bytes(adb(args.serial, ['exec-out', 'screencap', '-p'], binary=True))
     width, height, channels, rows = png_decode(device_png.read_bytes())
@@ -416,9 +512,7 @@ def capture(args):
         if not candidates:
             raise RuntimeError('索引里没有带 CFI 的最近阅读记录')
         book = max(candidates, key=lambda item: item['lastReadAt'])
-    epub_data = adb(args.serial, ['exec-out', 'run-as', APP, 'cat', 'files/library/%s/source.epub' % book['id']],
-                    binary=True, timeout=300)
-    (out / 'book.epub').write_bytes(epub_data)
+    book_cache_hit = pull_book(args.serial, book, out)
     prefs = parse_preferences(prefs_data)
     wm_size = adb(args.serial, ['shell', 'wm', 'size'])
     wm_density = adb(args.serial, ['shell', 'wm', 'density'])
@@ -446,18 +540,26 @@ def capture(args):
             raise ValueError('--content-origin 需要同时给出 --viewport')
         content_rect = [ox, oy, round(viewport[0] * density), round(viewport[1] * density)]
     # 真机内容区原点受系统安全区/刘海影响，不能只靠状态栏高度推断；未显式给出时留空。
+    paper_size = [round(screen[0] / density, 4), round(screen[1] / density, 4)]
+    paper_bounds = None
+    if content_rect:
+        paper_bounds = [round(-content_rect[0] / density, 4), round(-content_rect[1] / density, 4),
+                        round((screen[0] - content_rect[0]) / density, 4),
+                        round((screen[1] - content_rect[1]) / density, 4)]
     received = {
         'createdAt': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
         'app': APP,
+        'foregroundPackage': foreground,
         'serial': args.serial or '',
         'device': {'screenshot': [width, height], 'screen': list(screen), 'density': density,
-                   'systemInsetsPx': insets},
+                   'systemInsetsPx': insets, 'paperCssSize': paper_size, 'paperBoundsCss': paper_bounds},
         'book': book,
         'preferences': prefs,
         'viewport': viewport,
         'contentRect': content_rect,
         'suggestedViewport': [suggested[0], suggested[1]],
         'captureNotes': 'viewport 高度需结合设备实际安全区；suggestedViewport 仅供参考。',
+        'bookCacheHit': book_cache_hit,
         'files': {'device': 'device.png', 'index': 'index.xml', 'preferences': 'reader-preferences.xml',
                   'epub': 'book.epub'},
     }
@@ -500,20 +602,32 @@ def render(args):
     chrome = find_chrome(args.chrome or os.environ.get('EPUB_ADAPT_CHROME'))
     node = find_node()
     styles = ['original', 'reader'] if args.style == 'both' else [args.style]
-    outputs = {}
-    for style in styles:
+    css = reader_style_css(capture_data['preferences'])
+
+    def render_style(style):
         target = browser / ('%s.png' % style)
-        css = reader_style_css(capture_data['preferences']) if style == 'reader' else ''
         info = browser / ('%s.json' % style)
         command = [node, str(ROOT / 'tools/epub_adapt_browser.mjs'), '--chrome', chrome, '--url', chapter_path.as_uri(),
                    '--out', str(target), '--width', str(viewport[0]), '--height', str(viewport[1]),
                    '--dpr', str(density), '--cfi', anchor, '--info', str(info), '--timeout-ms', '30000']
-        if css:
-            command += ['--style-css', css]
+        if style == 'reader':
+            command += ['--style-css', css, '--reader-scale', '%.6f' % reader_scale(capture_data['preferences'])]
         result = subprocess.run(command, capture_output=True, text=True, timeout=90)
         if result.returncode != 0:
-            raise SystemExit('浏览器渲染失败（%s）：%s' % (style, (result.stderr or result.stdout)[-800:]))
-        outputs[style] = {'image': str(target.relative_to(out)), 'info': json.loads(info.read_text(encoding='utf-8'))}
+            raise RuntimeError('浏览器渲染失败（%s）：%s' % (style, (result.stderr or result.stdout)[-800:]))
+        return style, {'image': str(target.relative_to(out)), 'info': json.loads(info.read_text(encoding='utf-8'))}
+
+    outputs = {}
+    try:
+        if len(styles) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(styles)) as pool:
+                for style, value in pool.map(render_style, styles):
+                    outputs[style] = value
+        else:
+            style, value = render_style(styles[0])
+            outputs[style] = value
+    except RuntimeError as error:
+        raise SystemExit(str(error))
     render_data = {
         'chapter': chapter,
         'spineIndex': spine_index,
@@ -522,8 +636,9 @@ def render(args):
         'density': density,
         'anchorCfi': anchor,
         'styles': outputs,
-        'readerStyleCss': reader_style_css(capture_data['preferences']),
-        'notes': 'reader 样式是设备阅读参数的近似注入，仅用于对齐参考；样式真源仍是章节原书 CSS。',
+        'readerStyleCss': css,
+        'readerScale': reader_scale(capture_data['preferences']),
+        'notes': 'reader 模式按引擎阅读缩放规则改写作者 px 样式并近似注入行高/段距；样式真源仍是章节原书 CSS。',
     }
     (out / 'render.json').write_text(json.dumps(render_data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print('已渲染章节：#%d %s' % (spine_index, chapter['href']))
@@ -541,29 +656,238 @@ def compare(args):
         rect = [int(value) for value in args.content_rect.split(',')]
     if not rect:
         raise SystemExit('缺少真机内容区：请给 capture 传 --content-origin/--content-rect，或给 compare 传 --content-rect x,y,w,h')
-    style = args.against
-    if style == 'auto':
-        style = 'reader' if 'reader' in render_data['styles'] else 'original'
-    if style not in render_data['styles']:
-        raise SystemExit('render 结果里没有 %s 样式' % style)
-    browser_path = out / render_data['styles'][style]['image']
-    report = compare_images(out / 'device.png', browser_path, rect, out, args.threshold)
-    report['against'] = style
-    report['browserImage'] = str(browser_path)
+    requested = args.against
+    styles = list(render_data['styles'])
+    if requested != 'auto' and requested not in styles:
+        raise SystemExit('render 结果里没有 %s 样式' % requested)
+    candidates = styles if requested == 'auto' else [requested]
+    cache = {}
+    device = decode_rgb(out / 'device.png', cache)
+    metrics = {}
+    artifacts = {}
+    for style in candidates:
+        browser = decode_rgb(out / render_data['styles'][style]['image'], cache)
+        report, device_crop, diff_rows = compare_pixels(device, browser, rect, args.threshold)
+        metrics[style] = report
+        artifacts[style] = (device_crop, browser[2], diff_rows)
+    chosen = min(candidates, key=lambda style: (metrics[style]['mismatchRatio'], 0 if style == 'reader' else 1))
+    report = metrics[chosen]
+    write_compare_artifacts(out, report, *artifacts[chosen])
+    summaries = {style: {key: metrics[style][key] for key in ('mismatchPixels', 'mismatchRatio', 'meanChannelAbsDiff')}
+                 for style in candidates}
+    report['against'] = chosen
+    report['browserImage'] = str(out / render_data['styles'][chosen]['image'])
+    report['byStyle'] = summaries
     (out / 'compare.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    if len(summaries) > 1:
+        print('基准差异：' + '；'.join('%s %.2f%%' % (style, item['mismatchRatio'] * 100)
+                                    for style, item in summaries.items()) + ' → 采用 %s' % chosen)
     print('对比（%s）：%d/%d 像素超过阈值 %d，占 %.2f%%，平均通道差 %.2f' % (
-        style, report['mismatchPixels'], report['totalPixels'], args.threshold,
+        chosen, report['mismatchPixels'], report['totalPixels'], args.threshold,
         report['mismatchRatio'] * 100, report['meanChannelAbsDiff']))
     print('差异图：%s；三栏预览：%s' % (out / 'diff.png', out / 'compare-preview.png'))
-    for hotspot in report['hotspots'][:5]:
-        print('  热点 x=%d..%d y=%d..%d：%d 像素' % (hotspot['cell'][0], hotspot['cell'][2], hotspot['cell'][1], hotspot['cell'][3], hotspot['mismatchPixels']))
+    for index, hotspot in enumerate(report['hotspots'][:5], 1):
+        print('  热点 %d x=%d..%d y=%d..%d：%d 像素%s' % (
+            index, hotspot['cell'][0], hotspot['cell'][2], hotspot['cell'][1], hotspot['cell'][3],
+            hotspot['mismatchPixels'], ('；裁剪 ' + hotspot['crop']) if hotspot.get('crop') else ''))
     return report
+
+
+def probe(args):
+    out = Path(args.out)
+    capture_data = json.loads((out / 'capture.json').read_text(encoding='utf-8'))
+    render_data = json.loads((out / 'render.json').read_text(encoding='utf-8'))
+    gradlew = ROOT / 'gradlew'
+    if not gradlew.is_file():
+        raise SystemExit('找不到 gradlew，无法运行引擎探针；可继续用 compare/report 的 DOM 与像素线索。')
+    env = os.environ.copy()
+    env['EPUB_ADAPT_PROBE_OUT'] = str((out / 'engine.json').resolve())
+    env['EPUB_ADAPT_PROBE_EPUB'] = str((out / 'book.epub').resolve())
+    env['EPUB_ADAPT_PROBE_CHAPTER'] = str(render_data['spineIndex'])
+    env['EPUB_ADAPT_PROBE_WIDTH'] = str(render_data['viewport'][0])
+    env['EPUB_ADAPT_PROBE_HEIGHT'] = str(render_data['viewport'][1])
+    prefs = capture_data.get('preferences', {})
+    if prefs.get('font-size'):
+        env['EPUB_ADAPT_PROBE_FONT_SIZE'] = str(prefs.get('font-size'))
+        env['EPUB_ADAPT_PROBE_LINE_HEIGHT'] = str(prefs.get('line-height', ''))
+        env['EPUB_ADAPT_PROBE_PARAGRAPH_SPACING'] = str(prefs.get('paragraph-spacing', ''))
+    paper = capture_data.get('device', {}).get('paperBoundsCss')
+    if paper:
+        env['EPUB_ADAPT_PROBE_PAPER'] = ','.join(str(value) for value in paper)
+    engine_path = out / 'engine.json'
+    if engine_path.exists():
+        engine_path.unlink()
+    fonts_dir = getattr(args, 'fonts_dir', None) or os.environ.get('EPUB_READER_FONTS_DIR')
+    command = [str(gradlew), ':composeApp:desktopTest', '--offline', '--rerun',
+               '--tests', 'dev.composeepub.demo.layout.EpubAdaptProbeTest']
+    if fonts_dir:
+        command.append('-PreaderFontsDir=%s' % fonts_dir)
+    print('运行引擎探针（当前章分页与绘制顺序）…')
+    result = subprocess.run(command, cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=240)
+    if result.returncode != 0 or not engine_path.is_file():
+        tail = ((result.stderr or '') + (result.stdout or ''))[-800:]
+        raise SystemExit('引擎探针失败：%s' % tail)
+    engine = json.loads(engine_path.read_text(encoding='utf-8'))
+    first = engine['pages'][0] if engine.get('pages') else {}
+    print('引擎探针：%d 页；首行框 %d、背景 %d、边框 %d、绘制步骤 %d → %s' % (
+        len(engine.get('pages', [])), len(first.get('lines', [])), len(first.get('backgrounds', [])),
+        len(first.get('borders', [])), len(first.get('paintSteps', [])), engine_path))
+    return engine
+
+
+def image_dimensions(path):
+    """读取 PNG / JPEG 尺寸，仅用于报告整页背景 cover 的缩放口径。"""
+    data = Path(path).read_bytes()
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return struct.unpack('>II', data[16:24])
+    if data[:2] == b'\xff\xd8':
+        offset = 2
+        while offset + 9 < len(data):
+            if data[offset] != 0xFF:
+                offset += 1
+                continue
+            marker = data[offset + 1]
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                offset += 2
+                continue
+            length = struct.unpack('>H', data[offset + 2:offset + 4])[0]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                height, width = struct.unpack('>HH', data[offset + 5:offset + 9])
+                return width, height
+            offset += 2 + length
+    return None
+
+
+def report(args):
+    out = Path(args.out)
+    capture_data = json.loads((out / 'capture.json').read_text(encoding='utf-8'))
+    render_data = json.loads((out / 'render.json').read_text(encoding='utf-8'))
+    compare_data = json.loads((out / 'compare.json').read_text(encoding='utf-8'))
+    style = compare_data.get('against', 'reader')
+    info = render_data['styles'][style]['info']
+    prefs = capture_data.get('preferences', {})
+    book = capture_data.get('book', {})
+    chapter = render_data.get('chapter', {})
+    paper = capture_data.get('device', {}).get('paperCssSize')
+    viewport = render_data.get('viewport')
+    lines = ['# EPUB 真机适配报告', '']
+    lines += [
+        '- 书：《%s》（`%s`）' % (book.get('title', ''), book.get('id', '')),
+        '- 章节：#%s `%s`，CFI `%s`（pageIndex=%s）' % (
+            render_data.get('spineIndex'), chapter.get('href', ''), book.get('cfi', ''), book.get('pageIndex')),
+        '- 视口：%s×%s CSS，内容区物理像素 %s' % (
+            viewport[0] if viewport else '?', viewport[1] if viewport else '?', capture_data.get('contentRect')),
+        '- 阅读偏好：font-size=%s，line-height=%s，paragraph-spacing=%s，页边距 %s/%s/%s/%s' % (
+            prefs.get('font-size'), prefs.get('line-height'), prefs.get('paragraph-spacing'),
+            prefs.get('left'), prefs.get('top'), prefs.get('right'), prefs.get('bottom')),
+        '- 采用基准：`%s`（reader-scale=%s）' % (style, render_data.get('readerScale', 1)),
+        '',
+        '## 差异概览',
+        '',
+        '| 基准 | 差异像素 | 占比 | 平均通道差 |',
+        '| --- | ---: | ---: | ---: |',
+    ]
+    summaries = compare_data.get('byStyle', {style: compare_data})
+    for name, item in summaries.items():
+        lines.append('| %s | %s | %.2f%% | %s |' % (
+            name, item.get('mismatchPixels', '-'), item.get('mismatchRatio', 0) * 100, item.get('meanChannelAbsDiff', '-')))
+    lines += ['', '完整三栏预览：[compare-preview.png](compare-preview.png)；差异图：[diff.png](diff.png)；真机裁片：[device-content.png](device-content.png)', '']
+    hotspots = compare_data.get('hotspots', [])
+    for index, hotspot in enumerate(hotspots[:3], 1):
+        cell = hotspot['cell']
+        lines.append('### 热点 %d：x=%d..%d y=%d..%d（%d 像素）' % (index, cell[0], cell[2], cell[1], cell[3], hotspot['mismatchPixels']))
+        if hotspot.get('crop'):
+            lines += ['', '![热点 %d](%s)' % (index, hotspot['crop']), '']
+    lines += ['', '## 自动诊断线索', '']
+    findings = []
+    bg = info.get('bodyBackground', {})
+    if bg.get('image') and bg.get('image') != 'none':
+        detail = ''
+        match = re.search(r'url\(["\']?([^"\')]+)', bg['image'])
+        if match:
+            parsed = urllib.parse.urlparse(match.group(1))
+            if parsed.scheme == 'file':
+                image_path = Path(urllib.parse.unquote(parsed.path))
+                dimensions = image_dimensions(image_path) if image_path.is_file() else None
+                if dimensions and paper and viewport:
+                    iw, ih = dimensions
+                    paper_scale = max(paper[0] / iw, paper[1] / ih)
+                    view_scale = max(viewport[0] / iw, viewport[1] / ih)
+                    detail = '；图片 %d×%d，整纸 cover 缩放 %.4f，内容视口 cover 缩放 %.4f' % (iw, ih, paper_scale, view_scale)
+        if paper and viewport and (abs(paper[0] - viewport[0]) > 0.01 or abs(paper[1] - viewport[1]) > 0.01):
+            findings.append('**整页背景口径**：body 背景图 `%s` 使用 %s；真机按整纸 %s×%s 绘制，浏览器按内容视口 %s×%s 绘制%s。该差异可能来自整纸背景策略而非缺陷；仅在面板/文字也异常时继续排查。' % (
+                bg.get('image', '')[:100], bg.get('size'), paper[0], paper[1], viewport[0], viewport[1], detail))
+    for item in info.get('inlineOverlaps', [])[:5]:
+        findings.append('**行内层叠**：`%s` 的行内背景/底边与上一行文字重叠 %.1f×%.1f px（Chrome 按原书 CSS 让后一行背景盖住上一行文字底部）。若真机该行文字反而浮在背景上，核对引擎行内背景是否错误排在全部文字之前（应为上一行文字 → 行内背景 → 本行文字）。' % (
+            item.get('text', ''), item.get('overlap', [0, 0])[0], item.get('overlap', [0, 0])[1]))
+    for item in info.get('fixedBoxes', [])[:5]:
+        findings.append('**固定 px 版面框**：`%s` 宽 %s、高 %s；阅读字号下引擎会按比例缩放块高以匹配已缩放边距。若真机框高/负边距比例异常，核对 CssCascade 固定框高度缩放。' % (
+            item.get('selector'), item.get('width'), item.get('height')))
+    if info.get('failedImages'):
+        findings.append('**缺失图片**：' + '、'.join(str(item) for item in info['failedImages'][:10]))
+    engine_path = out / 'engine.json'
+    engine_summary = ''
+    if engine_path.is_file():
+        engine = json.loads(engine_path.read_text(encoding='utf-8'))
+        pages = engine.get('pages', [])
+        engine_summary = '引擎探针：%d 页；首行框 %d、背景 %d、边框 %d。详见 [engine.json](engine.json)' % (
+            len(pages), len(pages[0].get('lines', [])) if pages else 0,
+            len(pages[0].get('backgrounds', [])) if pages else 0, len(pages[0].get('borders', [])) if pages else 0)
+        anomalies = []
+        checked = 0
+        for page in pages:
+            steps = page.get('paintSteps', [])
+            for index, step in enumerate(steps):
+                inline_order = step.get('inlineOrder')
+                if step.get('type') not in ('background', 'border') or inline_order is None:
+                    continue
+                checked += 1
+                own_text = next((i for i, other in enumerate(steps) if other.get('type') == 'text' and other.get('paintOrder') == inline_order), None)
+                earlier_texts = [i for i, other in enumerate(steps) if other.get('type') == 'text' and other.get('paintOrder', 10 ** 9) < inline_order]
+                if own_text is None or any(i > index for i in earlier_texts) or index > own_text:
+                    anomalies.append('paintGroup=%s inlineOrder=%s order=%s' % (step.get('paintGroupId'), inline_order, step.get('paintOrder')))
+        if checked:
+            engine_summary += ' 行内背景/底边顺序检查 %d 项：%s' % (
+                checked, '异常 ' + '；'.join(anomalies[:5]) if anomalies else '符合“上一行文字 → 行内背景 → 本行文字”')
+        lines += ['- ' + engine_summary, '']
+        if anomalies:
+            findings.append('**引擎行内绘制顺序异常**：' + '；'.join(anomalies[:5]))
+    if not findings:
+        findings.append('未发现可自动归因的结构线索；请结合热点裁剪、DOM 表与命中 CSS 人工判断。')
+    lines += ['- ' + finding for finding in findings]
+    lines += ['', '## 关键 DOM 元素', '', '| 元素 | rect [x,y,w,h] | font-size / line-height | background / border | 文本 |', '| --- | --- | --- | --- | --- |']
+    for element in info.get('elements', [])[:16]:
+        rect = element.get('rect') or [0, 0, 0, 0]
+        border = element.get('border', {})
+        border_text = '/'.join(str(border.get(side, '')) for side in ('top', 'right', 'bottom', 'left'))
+        lines.append('| `%s%s` | %s | %s / %s | %s · %s | %s |' % (
+            element.get('tag'), ('.' + element['class'].replace(' ', '.')) if element.get('class') else '',
+            ','.join('%.1f' % value for value in rect), element.get('fontSize'), element.get('lineHeight'),
+            element.get('backgroundColor'), border_text, (element.get('text') or '').replace('|', '\\|')[:36]))
+    matched_css = info.get('matchedCss', [])
+    if matched_css:
+        (out / 'relevant-css.txt').write_text('\n\n'.join(matched_css) + '\n', encoding='utf-8')
+        lines += ['', '## 原书匹配 CSS', '', '匹配当前页面的作者规则已写入 [relevant-css.txt](relevant-css.txt)（%d 条）；样式表：%s' % (
+            len(matched_css), '、'.join(Path(item).name for item in info.get('cssFiles', [])))]
+    lines += ['', '## 下一步', '',
+              '1. 先看 `compare-preview.png` 与热点裁剪，确认差异属于背景/边框/文字/字体抗锯齿哪一类。',
+              '2. 对照 `relevant-css.txt`、DOM 表与（可选）`engine.json` 矩形定位到引擎代码；不要修改原书 CSS。',
+              '3. 修复后重跑本命令；保留 `report.md`、`compare.json` 与热点图作为验收证据。', '']
+    (out / 'report.md').write_text('\n'.join(lines), encoding='utf-8')
+    print('报告：%s（线索 %d 条，热点裁剪 %d 张）' % (
+        out / 'report.md', len(findings), sum(1 for item in hotspots[:4] if item.get('crop'))))
+    for finding in findings[:4]:
+        print('  · ' + re.sub(r'\*\*|`', '', finding)[:180])
+    return {'findings': findings, 'engineSummary': engine_summary}
 
 
 def run(args):
     capture(args)
     render(args)
-    return compare(args)
+    compare(args)
+    if getattr(args, 'engine', False):
+        probe(args)
+    return report(args)
 
 
 def add_capture_options(parser):
@@ -578,15 +902,22 @@ def add_capture_options(parser):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name, function in [('capture', capture), ('render', render), ('compare', compare), ('run', run)]:
+    for name, function in [('capture', capture), ('render', render), ('compare', compare), ('probe', probe),
+                           ('report', report), ('run', run)]:
         item = sub.add_parser(name, help={'capture': '真机截图并拉取当前书与阅读位置',
                                           'render': '用浏览器渲染当前章节（original / reader）',
-                                          'compare': '对比真机内容区与浏览器截图',
-                                          'run': 'capture + render + compare'}[name])
+                                          'compare': '对比真机内容区与浏览器截图并自动选基准',
+                                          'probe': '用桌面引擎输出当前章分页几何与绘制顺序（engine.json）',
+                                          'report': '生成自动归因 report.md、热点裁剪与 DOM/CSS 线索',
+                                          'run': 'capture + render + compare + report（--engine 时加探针）'}[name])
         item.set_defaults(function=function)
         item.add_argument('--out', required=True)
         if name in ('capture', 'run'):
             add_capture_options(item)
+        if name == 'run':
+            item.add_argument('--engine', action='store_true', help='同时运行桌面引擎探针输出 engine.json（需 Gradle）')
+        if name in ('probe', 'run'):
+            item.add_argument('--fonts-dir', help='桌面探针/构建所需的离线字体目录（也读 EPUB_READER_FONTS_DIR）')
         if name in ('render', 'run'):
             item.add_argument('--chrome', help='Chrome 可执行文件路径')
             if name == 'render':
