@@ -20,6 +20,23 @@ class TablePageFlowRegressionTest {
         "table{width:240px;table-layout:fixed;border-collapse:collapse}td,th{padding:4px;vertical-align:middle}"
 
     @Test
+    fun 面板跨页背景与边框使用相同圆角() {
+        val rows = "<tr><td>A</td></tr>".repeat(14)
+        for (mode in listOf("clone", "slice")) {
+            val body = "<div style='background:blue;border:1px solid;border-radius:16px;box-decoration-break:$mode'>" +
+                "<table>$rows</table></div>"
+            checkFlow(body) { pages ->
+                assertTrue(pages.size >= 3)
+                pages.forEachIndexed { index, page ->
+                    val box = assertNotNull(page.backgrounds.single().backgroundBox)
+                    assertEquals(mode == "clone" || index == 0, box.starts)
+                    assertEquals(mode == "clone" || index == pages.lastIndex, box.ends)
+                }
+            }
+        }
+    }
+
+    @Test
     fun 长行续完后下一短行的底色与文字一起换页() {
         val lines = (1..11).joinToString("<br/>") { "A$it" }
         val body = "<table><tr><td>$lines</td></tr>" +

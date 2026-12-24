@@ -2080,11 +2080,13 @@ internal class PageComposer(
             else {
                 val base = band.rect(range)
                 val shift = relative.of(band.ownerGroupId)
+                val clone = band.container?.clone == true
                 ReaderBackground(
                     band.color, band.backgroundRect(base, range.starts && range.ends).translate(shift),
                     band.gradient, band.backgroundImage,
                     band.ownerGroupId, range.order, band.mixBlendMode,
-                    scrollRects[band]?.translate(shift), backgroundBox = band.backgroundBox?.slice(range.starts, range.ends),
+                    scrollRects[band]?.translate(shift),
+                    backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
                     bleed = band.decorationBleed(base, width, height, range.starts && range.ends),
                     marginEdges = band.marginEdges(base, width),
                 )
