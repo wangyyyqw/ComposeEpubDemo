@@ -1446,7 +1446,11 @@ internal class PageComposer(
         while (!flow.done) {
             checkCancellation()
             val available = height + fitPolicy.tolerance - flowTop(trimMargin = false)
-            val piece = flow.take(available, !draft.hasContent) { tailExtent(it, endings) + cloneBottom(endings) }
+            // 与 place 的续框预算一致，避免选满行后整片被推到下一页。末片只补实际尾部差额。
+            val reserve = cloneBottom(emptyList())
+            val piece = flow.take(available - reserve, !draft.hasContent) {
+                tailExtent(it, endings) + cloneBottom(endings) - reserve
+            }
             if (piece == null) {
                 writePage()
                 continue

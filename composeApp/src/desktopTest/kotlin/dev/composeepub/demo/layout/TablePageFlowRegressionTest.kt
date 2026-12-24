@@ -20,6 +20,17 @@ class TablePageFlowRegressionTest {
         "table{width:240px;table-layout:fixed;border-collapse:collapse}td,th{padding:4px;vertical-align:middle}"
 
     @Test
+    fun 试排表格时先为续页底部内边距留位() {
+        val rows = "<tr><td>A</td></tr>".repeat(10)
+        val body = "<p>前文</p><div style='padding-bottom:20px;box-decoration-break:clone'>" +
+            "<table>$rows</table></div>"
+        checkFlow(body) { pages ->
+            assertEquals("前文AAA", pages.first().sourceText)
+            assertTrue(pages.all { page -> page.tableLines.all { it.rect.bottom <= 124f } })
+        }
+    }
+
+    @Test
     fun 面板跨页背景与边框使用相同圆角() {
         val rows = "<tr><td>A</td></tr>".repeat(14)
         for (mode in listOf("clone", "slice")) {
