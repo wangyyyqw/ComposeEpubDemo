@@ -33,14 +33,14 @@ jobs:
         shell: pwsh
         run: |
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          $tasks = '-PportableDesktopTests=true', ':composeApp:desktopTest', ':composeApp:packageMsi', ':composeApp:createDistributable'
+          $tasks = '-PportableDesktopTests=true', ':epub-engine:desktopTest', ':composeApp:desktopTest', ':composeApp:packageMsi', ':composeApp:createDistributable'
           .\gradlew.bat --offline --console=plain @tasks
           if ($LASTEXITCODE -ne 0) {
             .\gradlew.bat --console=plain @tasks
             if ($LASTEXITCODE -ne 0) {
               $buildExitCode = $LASTEXITCODE
               try {
-                $reports = @(Get-ChildItem composeApp/build/test-results/desktopTest -Filter 'TEST-*.xml' -File -ErrorAction SilentlyContinue)
+                $reports = @(Get-ChildItem -Path epub-engine/build/test-results/desktopTest,composeApp/build/test-results/desktopTest -Filter 'TEST-*.xml' -File -ErrorAction SilentlyContinue)
                 if ($reports.Count -eq 0) { Write-Host '未生成桌面测试 XML 报告，保留 Gradle 原始失败状态。' }
                 foreach ($reportFile in $reports) {
                   try {

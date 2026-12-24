@@ -914,7 +914,7 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 
 按 [CSS Backgrounds 3 §6.1](https://www.w3.org/TR/css-backgrounds-3/#box-shadow) 绘制外阴影、盒背景和内阴影。同类阴影从后往前画，第一层在最上方。小圆角按规范的三次曲线扩张，内阴影按边框内沿裁剪。不透明背景下外阴影的裁剪边界向内避开一个设备像素，减少重复抗锯齿造成的白缝，参考 [Chromium 的边界裁剪](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc#L166-L197)。跨页拆开的片段沿用原有绘制限制。
 
-[文字阴影](https://www.w3.org/TR/css-text-decor-3/#propdef-text-shadow)默认继承。Chrome 159 中，父级字号为 10px、子级字号为 20px 时，继承的 `1em` 偏移仍为 10px。父级红色、子级蓝色时，省略颜色和写 `currentColor` 的两层均变蓝，显式的红色不变。[级联测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L47)还验证盒阴影显式继承和两种多看别名。多看写法属于引擎兼容处理，未与多看客户端对照。
+[文字阴影](https://www.w3.org/TR/css-text-decor-3/#propdef-text-shadow)默认继承。Chrome 159 中，父级字号为 10px、子级字号为 20px 时，继承的 `1em` 偏移仍为 10px。父级红色、子级蓝色时，省略颜色和写 `currentColor` 的两层均变蓝，显式的红色不变。[级联测试](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L74)还验证盒阴影显式继承和两种多看别名。多看写法属于引擎兼容处理，未与多看客户端对照。
 
 桌面使用 Chrome 159.0.8154.108，强制 sRGB，按 1、2、3 倍密度比较每组 176 × 40 CSS 像素的完整背景。表中统计任一 RGB 通道差值超过 2 的像素。旧版为 `9979623`。
 
