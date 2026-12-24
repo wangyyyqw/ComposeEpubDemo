@@ -247,8 +247,12 @@ internal class PageComposer(
         publishStable()
     }
 
-    private fun blockTail(box: PreparedBox, difference: Float, pendingExtent: Float = 0f): Float {
-        val tail = difference.coerceAtLeast(0f) + box.insetBottom
+    private fun blockTail(
+        box: PreparedBox, difference: Float, pendingExtent: Float = 0f, prospective: Boolean = false,
+    ): Float {
+        // 放置前预估时，内容超过声明内容盒高后下内边距只补到边框盒底；收块回滚后仍需补完整下内边距。
+        val tail = if (prospective) (difference + box.insetBottom).coerceAtLeast(0f)
+        else difference.coerceAtLeast(0f) + box.insetBottom
         val style = box.node.style
         if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body") return tail
         // 根元素的单页补白与折叠外边距合计可能超高，不能因此把末行挤到下一页。
@@ -913,7 +917,7 @@ internal class PageComposer(
     private fun placeImage(
         block: PreparedBox?, height: Float, endings: List<PreparedBox>, edges: CssBleed, first: Boolean,
     ): Float {
-        val (placed) = place(LineBox(0f, height), endings)
+        val (placed) = place(LineBox(0f, height), endings, allowOverflow = pageFillingOverflowContainer())
         if (block == null) return placed
         if (first && edges.top) {
             // 章首图抵消祖先间距，仅保留图片自己的上边距。作者盒的自然高度仍由原始流计算。
@@ -922,6 +926,15 @@ internal class PageComposer(
             return top
         }
         return if (edges.bottom) block.band.paper.bottom - height else placed
+    }
+
+    /** 页顶开始且恰好铺满页高、允许溢出可见的容器内，尾部图片在页底裁切而不另起一页。 */
+    private fun pageFillingOverflowContainer(): Boolean = activeBands.any { active ->
+        val box = active.box
+        val style = box.node.style
+        if (active.continued || box.node.tag == "html" || box.node.tag == "body" || style.height == null ||
+            style.clipOverflow || active.start - box.insetTop > .5f
+        ) false else abs(box.insetTop + box.resolveHeight(0f) + box.insetBottom - height) <= .5f
     }
 
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
@@ -1747,10 +1760,14 @@ internal class PageComposer(
         }
     }
 
-    private fun place(box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false): Pair<Float, Float> {
+    private fun place(
+        box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false, allowOverflow: Boolean = false,
+    ): Pair<Float, Float> {
         consumePublicationTop()
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
-        if (draft.hasContent && box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)) {
+        if (!allowOverflow && draft.hasContent &&
+            box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)
+        ) {
             writePage()
             if (!preservePageStartMargin) clearMargin()
             trailing = tailExtent(box.height, endings) + cloneBottom(endings)
@@ -1790,7 +1807,7 @@ internal class PageComposer(
             val active = activeBands.firstOrNull { it.box === box } ?: continue
             if (publicationSpecialAxis && active.sliceEnded) continue
             val measured = (after - active.start).toFloat().coerceAtLeast(0f)
-            after += blockTail(box, box.resolveHeight(measured) - measured, (after - position).toFloat())
+            after += blockTail(box, box.resolveHeight(measured) - measured, (after - position).toFloat(), prospective = true)
         }
         return (after - before).toFloat()
     }
