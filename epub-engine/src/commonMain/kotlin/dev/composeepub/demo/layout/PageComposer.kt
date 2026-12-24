@@ -468,72 +468,86 @@ internal class PageComposer(
         draft.bottomEdge = lines[end - 1].box.bottomEdge
     }
 
-    /**
-     * 无浮动时直接消费预测量行；有浮动时按当前页内占用逐行重测剩余正文。
-     * 浮动文字绕排只影响横向可用宽度，纵向流位置仍由 [line] 统一推进。
-     */
     fun paragraph(paragraph: PreparedParagraph, endings: List<PreparedBox>) {
         checkCancellation()
         if (placeHeightOverflow(paragraph, endings)) return
-        val textLength = paragraph.paragraph.text.length
         val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
         val top = flowTop(trimMargin = false)
-        if (!floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
+        if (floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
+            wrapParagraph(paragraph, endings)
+        } else {
             placeParagraphLines(paragraph, endings, height)
-            return
         }
-        var start = 0
-        var probeIndex = 0
-        while (start < textLength) {
-            checkCancellation()
-            while (probeIndex < paragraph.lines.lastIndex && start >= paragraph.lines[probeIndex].flowEnd) {
-                probeIndex++
+    }
+
+    /** 行内偏移相对于最近一次测量的起点，换宽时须转回原段坐标。 */
+    private class WrappedLines(private val paragraph: PreparedParagraph) {
+        private var lines = paragraph.lines
+        private var width = paragraph.box.width
+        private var base = 0
+        private var index = 0
+        val last get() = index == lines.lastIndex
+
+        fun current(available: Float): MeasuredLine? {
+            if (available != width) {
+                if (index > 0) base += lines[index - 1].flowEnd
+                width = available
+                lines = paragraph.measureFrom(base, width)
+                index = 0
             }
-            val probe = paragraph.lines.getOrNull(probeIndex) ?: paragraph.lines.last()
-            val probeEnds = if (probeIndex == paragraph.lines.lastIndex) endings else emptyList()
-            if (lineWouldBreak(probe.box, probeEnds)) writePage()
-            val lineTop = flowTop(trimMargin = false)
-            val lineBottom = lineTop + probe.box.height.coerceAtLeast(1f)
-            val left = floats.leftWidthAt(lineTop, lineBottom, paragraph.box.left)
-            val right = floats.rightWidthAt(lineTop, lineBottom, paragraph.box.left + paragraph.box.width)
-            val available = paragraph.box.width - left - right
-            val blockedUntil = blockedParagraphBottom(paragraph, lineTop, lineBottom, available)
-            if (blockedUntil != null) {
-                space(blockedUntil - lineTop)
+            return lines.getOrNull(index)
+        }
+
+        fun advance(): Boolean = ++index < lines.size
+    }
+
+    /** 等宽的连续行共用测量结果，按绕排后的实际行高检查碰撞和分页。 */
+    private fun wrapParagraph(paragraph: PreparedParagraph, endings: List<PreparedBox>) {
+        val box = paragraph.box
+        val lines = WrappedLines(paragraph)
+        var probe = 1f
+        while (true) {
+            checkCancellation()
+            if (draft.hasContent && flowTop(false) >= height) writePage()
+            val top = flowTop(false)
+            val left = floats.leftWidthAt(top, top + probe, box.left)
+            val right = floats.rightWidthAt(top, top + probe, box.left + box.width)
+            val available = box.width - left - right
+            val blocked = blockedParagraphBottom(paragraph, top, top + probe, available)
+            if (blocked != null) {
+                space(blocked - top)
+                probe = 1f
                 continue
             }
-            val measured = paragraph.measureFrom(start, available)
-            if (measured.isEmpty()) break
-            val nextTop = floats.nextTopAbove(lineTop)
-            val fullWidth = available >= paragraph.box.width - 0.01f
-            val take = when {
-                fullWidth && nextTop == null -> measured
-                !fullWidth -> listOf(measured.first())
-                else -> buildList {
-                    add(measured.first())
-                    var cursor = lineTop + measured.first().box.height
-                    for (remaining in measured.drop(1)) {
-                        if (cursor + remaining.box.height > nextTop!! + fitPolicy.tolerance) break
-                        add(remaining)
-                        cursor += remaining.box.height
-                    }
-                }
+            val current = lines.current(available) ?: break
+            val extent = current.box.height
+            if (extent > probe && floats.hasTopBetween(top, top + extent)) {
+                probe = extent
+                continue
             }
-            var consumed = 0
-            for ((index, current) in take.withIndex()) {
-                checkCancellation()
-                val end = start + current.flowEnd
-                line(
-                    current, paragraph.box.left + left,
-                    if (end >= textLength && index == take.lastIndex) endings else emptyList(),
-                )
-                if (current.flowEnd <= 0) break
-                consumed = current.flowEnd
+            probe = 1f
+            val obstacle = inlineCollisionBottom(current, box, top, available)
+            if (obstacle != null) {
+                space(obstacle - top)
+                continue
             }
-            if (consumed <= 0) break
-            start += consumed
-            if (take === measured) break
+            val tail = if (lines.last) endings else emptyList()
+            if (lineWouldBreak(current.box, tail)) {
+                writePage()
+                continue
+            }
+            line(current, box.left + left, tail)
+            if (!lines.advance()) break
         }
+    }
+
+    /** 原生换行允许单个图片或行内盒越出狭窄行框。保留作者尺寸，在最近的浮动底边重试。 */
+    private fun inlineCollisionBottom(line: MeasuredLine, box: FlowBox, top: Float, available: Float): Float? {
+        if (available >= box.width) return null
+        val origin = line.line.layoutOrigin.x
+        fun outside(rect: Rect) = origin + rect.left < -.01f || origin + rect.right > available + .01f
+        if (line.images.none { outside(it.rect) } && line.boxes.none { outside(it.rect) }) return null
+        return floats.firstCollisionBottom(top, top + line.box.height, box.left, box.left + box.width)
     }
 
     private fun blockedParagraphBottom(paragraph: PreparedParagraph, top: Float, bottom: Float, available: Float): Float? {

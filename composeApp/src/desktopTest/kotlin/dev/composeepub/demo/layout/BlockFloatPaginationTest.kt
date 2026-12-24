@@ -308,6 +308,83 @@ class BlockFloatPaginationTest {
     }
 
     @Test
+    fun 窄栏换行后的高图片不会把前一行正文提前挤到下一页() {
+        val first = "一<br/>二<br/>三<br/>"
+        val normal = "逐行绕排文字逐行绕排文字"
+        val columns = floatColumn("left", "L", 10) + floatColumn("right", "R", 7)
+        val body = columns + "<p>$first$normal<img src='a.png' style='width:28px;height:36px'/>尾</p>"
+        render(body, "", height = 88, image = ImageBitmap(28, 36)) { chapter, pages ->
+            val labels = (1..10).joinToString("") { "L$it" } + (1..7).joinToString("") { "R$it" }
+            val firstLines = pages.first().lines.filter { it.firstOffset >= labels.length }
+            assertEquals(4, firstLines.size)
+            assertEquals(60f, firstLines.last().rect.top, .01f)
+            assertEquals(88f, firstLines.last().rect.left, .01f)
+            val image = pages[1].images.single()
+            assertTrue(image.rect.left >= 88f && image.rect.right <= 232f)
+            assertTrue(pages.all { p -> p.lines.all { it.rect.bottom <= 88.01f } })
+            assertSources(chapter, pages, labels + "一\n二\n三\n" + normal + "\uFFFC尾")
+        }
+    }
+
+    @Test
+    fun 等宽绕排跨页复用排版且恢复通栏后逐行可定位() {
+        val float = floatColumn("left", "A", 12, 100)
+        val labels = (1..12).joinToString("") { "A$it" }
+        val text = "The quick brown fox jumps over the lazy dog. ".repeat(12).trimEnd()
+        render(float + "<p>$text</p>", "", height = 88) { chapter, pages ->
+            assertSources(chapter, pages, labels + text)
+            val index = ChapterPageIndex(chapter, pages)
+            val narrow = pages.take(3).flatMap { it.lines }.filter { it.firstOffset >= labels.length }
+            assertEquals(12, narrow.size)
+            assertTrue(narrow.all { it.textLayout === narrow.first().textLayout && it.rect.left == 108f })
+            val wide = pages.drop(3).flatMap { it.lines }
+            assertTrue(wide.isNotEmpty() && wide.all { it.rect.left == 0f && it.textLayout === wide.first().textLayout })
+            for ((i, page) in pages.withIndex()) {
+                for (line in page.lines.filter { it.firstOffset >= labels.length }) {
+                    assertEquals(i, index.pageForCfi(assertNotNull(line.firstCfi)))
+                    val point = assertNotNull(index.hitTest(i, line.rect.center)).point
+                    val run = line.sourceRuns.single()
+                    assertTrue(point.offset in run.domStart..run.domEnd)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 正文内的定宽图片等待足够的绕排宽度且不覆盖两侧浮动() {
+        val columns = floatColumn("left", "L", 10) + floatColumn("right", "R", 6)
+        val body = columns + "<p>前文<br/><img src='a.png' style='width:180px;height:24px'/>图注</p>"
+        render(body, "", height = 88, image = ImageBitmap(180, 24)) { chapter, pages ->
+            val labels = (1..10).joinToString("") { "L$it" } + (1..6).joinToString("") { "R$it" }
+            assertSources(chapter, pages, labels + "前文\n\uFFFC图注")
+            assertTrue(pages.first().lines.any { it.firstOffset == labels.length })
+            val page = pages.single { it.images.isNotEmpty() }
+            val image = page.images.single()
+            assertEquals(180f, image.rect.width, .01f)
+            assertTrue(page.borders.none { it.rect.overlaps(image.rect) }, image.rect.toString())
+            assertEquals(1, pages.indexOf(page))
+            assertTrue(image.rect.top >= 48f && image.rect.left >= 88f)
+            assertEquals(1, ChapterPageIndex(chapter, pages).pageForCfi(assertNotNull(image.cfi)))
+        }
+    }
+
+    @Test
+    fun 定宽行内标签遇到单侧长浮动时移到框底再恢复通栏() {
+        for (side in listOf("left", "right")) {
+            val body = floatColumn(side, "A", 6) + "<p>前<br/><span>标签</span>后</p>"
+            val css = "span{display:inline-block;width:260px;background:yellow}"
+            render(body, css, height = 88) { chapter, pages ->
+                val labels = (1..6).joinToString("") { "A$it" }
+                assertSources(chapter, pages, labels + "前\n标签后")
+                val tag = pages.last().inlineBoxes.single()
+                assertEquals(260f, tag.rect.width, .01f)
+                assertEquals(0f, tag.rect.left, .01f)
+                assertTrue(tag.rect.top >= 48f && tag.rect.bottom <= 88f)
+            }
+        }
+    }
+
+    @Test
     fun 超高裸文字浮动在章尾排完且不吞正文() {
         val text = "山水相依".repeat(20)
         val css = ".float{float:left;width:96px;margin-right:8px;background:yellow}"

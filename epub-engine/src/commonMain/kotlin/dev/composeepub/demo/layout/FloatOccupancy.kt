@@ -69,8 +69,8 @@ internal class FloatOccupancy {
     fun hasLargeGlyphAt(top: Float, bottom: Float, fontSize: Float): Boolean =
         bands.any { it.singleGlyphSize > fontSize && it.top < bottom && it.bottom > top }
 
-    fun nextTopAbove(top: Float): Float? =
-        bands.mapNotNull { it.top.takeIf { candidate -> candidate > top + 0.01f } }.minOrNull()
+    fun hasTopBetween(top: Float, bottom: Float): Boolean =
+        bands.any { it.top > top + 0.01f && it.top < bottom }
 
     /** 正文被压窄时只等当前行实际相交浮动的最近底边，再重新查询两侧占用。 */
     fun firstCollisionBottom(top: Float, bottom: Float, regionLeft: Float, regionRight: Float): Float? =
