@@ -129,7 +129,7 @@ internal data class ReaderBackgroundBox(
 internal fun CssStyle.readerBackgroundBox(): ReaderBackgroundBox? {
     val layers = backgroundLayers
     val colorClip = layers.lastOrNull()?.clip ?: backgroundClip
-    val decoration = backgroundPosition.area.decoration?.takeIf { it.visible }
+    val decoration = components.decoration.box?.takeIf { it.visible }
     if (decoration == null && !hasBorderRadius && colorClip == CssBackgroundClip.BorderBox && layers.isEmpty()) return null
     return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip, decoration = decoration)
 }

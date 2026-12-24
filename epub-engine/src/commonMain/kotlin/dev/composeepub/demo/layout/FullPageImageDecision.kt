@@ -87,7 +87,7 @@ internal fun decideFullPageImage(
             if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
         }
         FullPageImageDecisionMode.AutomaticReflow -> if (!analysis.isFullBleed) {
-            if (image.style.backgroundPosition.area.objectFit != CssObjectFit.Fill ||
+            if (image.style.components.box.objectFit != CssObjectFit.Fill ||
                 !styledRoot.fillsPaperThrough(image)) return null
             return FullPageImageDecision(image, false, FullPageImageAlignment.Center, mode, fill = true)
         }
@@ -206,7 +206,7 @@ private fun StyledElement.hasHtmlDimensions(): Boolean =
 
 private fun StyledElement.hasAuthorImageLayout(viewportWidth: Float): Boolean {
     val style = this.style
-    val area = style.backgroundPosition.area
+    val area = style.components.box
     if (area.objectFit != null || area.objectPosition != null) return true
     val fullPercent = CssLength(100f, CssLengthUnit.Percent)
     val fillsPage = style.width == fullPercent && style.height == fullPercent

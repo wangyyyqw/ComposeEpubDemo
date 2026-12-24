@@ -64,7 +64,7 @@ private fun InlineParagraph.collectGradientRanges(
     var current = index
     while (current < styles.size && styles[current].start < end) {
         val run = styles[current++]
-        var owner = run.item.spacingCss?.backgroundPosition?.area?.textFill?.scope ?: continue
+        var owner = run.item.spacingCss?.components?.text?.fill?.scope ?: continue
         val until = minOf(end, run.end) + shift
         while (true) {
             ranges.getOrPut(owner) { GradientRange(maxOf(start, run.start) + shift, until) }.end = until

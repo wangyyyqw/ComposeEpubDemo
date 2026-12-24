@@ -1590,30 +1590,6 @@ data class CssBackgroundLayer(
     val clip: CssBackgroundClip = CssBackgroundClip.BorderBox,
 )
 
-/** 保留旧版 CssStyle 构造及复制签名，以不可变定位对象携带绘制区域和后续图层。 */
-internal data class CssBackgroundArea(
-    val origin: CssBackgroundOrigin = CssBackgroundOrigin.PaddingBox,
-    val clip: CssBackgroundClip = CssBackgroundClip.BorderBox,
-    val bleed: CssBleed? = null,
-    val following: List<CssBackgroundLayer> = emptyList(),
-    val borderRadiusClip: CssClipPath? = null,
-    val zIndex: Int = 0,
-    val clipOverflow: Boolean = false,
-    val offsets: CssPositionOffsets? = null,
-    val hangEnd: Boolean = false,
-    val ellipsis: Boolean = false,
-    val firstLine: ComputedCss? = null,
-    val decoration: CssBoxDecoration? = null,
-    val textShadows: List<CssBoxShadow> = emptyList(),
-    val preferIntrinsicRatio: Boolean = false,
-    val objectFit: CssObjectFit? = null,
-    val objectPosition: CssObjectPosition? = null,
-    val decorationThickness: Float? = null,
-    val underlineOffset: CssLength? = null,
-    val textFill: CssTextFill? = null,
-    val alignSelf: CssAlignItems? = null,
-)
-
 internal fun CssGradient.withStops(stops: List<CssGradientStop>): CssGradient = when (this) {
     is CssLinearGradient -> copy(stops = stops)
     is CssRadialGradient -> copy(stops = stops)
@@ -1656,38 +1632,36 @@ internal data class CssTextFill(
     }
 }
 
-internal val CssStyle.glyphFill get() = backgroundPosition.area.textFill?.visible
-internal val CssStyle.glyphColor get() = glyphFill?.color ?: backgroundPosition.area.textFill?.webkitColor ?: color
+internal val CssStyle.glyphFill get() = components.text.fill?.visible
+internal val CssStyle.glyphColor get() = glyphFill?.color ?: components.text.fill?.webkitColor ?: color
 
 internal data class CssPositionOffsets(
     val top: CssLength?, val right: CssLength?, val bottom: CssLength?, val left: CssLength?,
 )
 
-internal val CssStyle.hangEnd get() = backgroundPosition.area.hangEnd
-internal val CssStyle.ellipsis get() = backgroundPosition.area.ellipsis
-internal val CssStyle.firstLine get() = backgroundPosition.area.firstLine
+internal val CssStyle.hangEnd get() = components.text.hangEnd
+internal val CssStyle.ellipsis get() = components.text.ellipsis
+internal val CssStyle.firstLine get() = components.text.firstLine
 internal fun CssStyle.withFirstLine(value: ComputedCss): CssStyle = copy(
-    backgroundPosition = CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y,
-        backgroundPosition.area.copy(firstLine = value)),
+    backgroundPosition = backgroundPosition.withComponents(components.copy(text = components.text.copy(firstLine = value))),
 )
 
-internal val CssStyle.positionOffsets get() = backgroundPosition.area.offsets
+internal val CssStyle.positionOffsets get() = components.position.offsets
 
-internal val CssStyle.textShadows get() = backgroundPosition.area.textShadows
+internal val CssStyle.textShadows get() = components.text.shadows
 
-internal val CssStyle.preferIntrinsicRatio get() = backgroundPosition.area.preferIntrinsicRatio
+internal val CssStyle.preferIntrinsicRatio get() = components.box.preferIntrinsicRatio
 
-internal val CssStyle.alignSelf get() = backgroundPosition.area.alignSelf
-internal val CssStyle.objectFit get() = backgroundPosition.area.objectFit ?: CssObjectFit.Fill
+internal val CssStyle.alignSelf get() = components.box.alignSelf
+internal val CssStyle.objectFit get() = components.box.objectFit ?: CssObjectFit.Fill
 
-internal val CssStyle.objectPosition get() = backgroundPosition.area.objectPosition ?: defaultObjectPosition
+internal val CssStyle.objectPosition get() = components.box.objectPosition ?: defaultObjectPosition
 
 internal val defaultObjectPosition = CssObjectPosition()
 
-internal val CssStyle.clipOverflow get() = backgroundPosition.area.clipOverflow
-internal val CssStyle.zIndex get() = backgroundPosition.area.zIndex
+internal val CssStyle.clipOverflow get() = components.position.clipOverflow
+internal val CssStyle.zIndex get() = components.position.zIndex
 
-internal val defaultBackgroundArea = CssBackgroundArea()
 internal val DEFAULT_GRADIENT_CENTER =
     CssBackgroundPosition(CssLength(50f, CssLengthUnit.Percent), CssLength(50f, CssLengthUnit.Percent))
 
@@ -1697,17 +1671,20 @@ internal val defaultBleed = CssBleed()
 class CssBackgroundPosition internal constructor(
     val x: CssLength,
     val y: CssLength,
-    internal val area: CssBackgroundArea,
+    internal val components: CssStyleComponents,
 ) {
-    constructor(x: CssLength = CssLength(0f), y: CssLength = CssLength(0f)) : this(x, y, defaultBackgroundArea)
+    constructor(x: CssLength = CssLength(0f), y: CssLength = CssLength(0f)) : this(x, y, defaultStyleComponents)
     constructor() : this(CssLength(0f), CssLength(0f))
+
+    internal fun withComponents(value: CssStyleComponents) =
+        if (components === value) this else CssBackgroundPosition(x, y, value)
 
     operator fun component1(): CssLength = x
     operator fun component2(): CssLength = y
-    fun copy(x: CssLength = this.x, y: CssLength = this.y): CssBackgroundPosition = CssBackgroundPosition(x, y, area)
+    fun copy(x: CssLength = this.x, y: CssLength = this.y): CssBackgroundPosition = CssBackgroundPosition(x, y, components)
 
     override fun equals(other: Any?): Boolean = other is CssBackgroundPosition &&
-        x == other.x && y == other.y && area == other.area
-    override fun hashCode(): Int = (31 * x.hashCode() + y.hashCode()) * 31 + area.hashCode()
+        x == other.x && y == other.y && components == other.components
+    override fun hashCode(): Int = (31 * x.hashCode() + y.hashCode()) * 31 + components.hashCode()
     override fun toString(): String = "CssBackgroundPosition(x=$x, y=$y)"
 }

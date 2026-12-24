@@ -294,7 +294,8 @@ internal class CssStyleComputer(
         val inlineFlex = cascade.winner(Display)?.value === CssInlineFlex
         val display = if (inlineFlex) CssDisplay.InlineBlock else computed(Display, inherited.display, CssDisplay.Inline)
         val backgroundColor = backgroundColor(color)
-        val background = computeBackground(color, backgroundColor, display)
+        val background = computeBackground(color)
+        val components = computeComponents(background, color, backgroundColor, display)
         val clipped = background.clipsGlyphs
         val letterSpacing = spacing(LetterSpacing, inherited.letterSpacing, fontSize)
         val style = CssStyle(
@@ -311,14 +312,14 @@ internal class CssStyleComputer(
             clipPath = clipPath(),
             color = color,
             hasExplicitTextColor = inherited.hasExplicitTextColor || cascade.hasExplicitColorWinner() ||
-                background.position.area.textFill?.webkitColor != null,
+                components.text.fill?.webkitColor != null,
             backgroundColor = if (clipped) null else backgroundColor,
             backgroundGradient = if (clipped) null else background.gradient,
             backgroundImageUrl = background.url,
             borderImage = borderImage(),
             backgroundRepeat = background.repeat,
             backgroundSize = background.size,
-            backgroundPosition = background.position,
+            backgroundPosition = background.position.withComponents(components),
             fontSize = fontSize,
             fontWeight = fontWeight(),
             italic = computed(FontStyle, inherited.italic, false),
@@ -703,10 +704,10 @@ internal class CssStyleComputer(
     }
 
     private val CssBackgroundLayer.clipsGlyphs: Boolean
-        get() = clip == CssBackgroundClip.Text && url == null && position.area.following.isEmpty()
+        get() = clip == CssBackgroundClip.Text && url == null && position.components.background.following.isEmpty()
 
     private fun textFill(inline: Boolean, layer: CssBackgroundLayer?, background: UInt?, textColor: UInt?): CssTextFill? {
-        val parent = inherited.backgroundPosition.area.textFill
+        val parent = inherited.components.text.fill
         val gradient = fillGradient
         val fill = cascade.winner(WebkitTextFillColor)
         if (gradient == null && fill == null && layer == null && parent?.duokan == null) {
@@ -738,7 +739,7 @@ internal class CssStyleComputer(
         return fill.mapColors { it.overColor(background) }
     }
 
-    private fun computeBackground(color: UInt?, background: UInt?, display: CssDisplay): CssBackgroundLayer {
+    private fun computeBackground(color: UInt?): CssBackgroundLayer {
         val bleed = when (val value = cascade.winner(DuokanBleed)?.value) {
             null -> null
             CssKeyword.Inherit -> inherited.bleed
@@ -747,38 +748,67 @@ internal class CssStyleComputer(
         val images = cascade.winner(BackgroundImage)?.value
         val count = when (images) {
             is List<*> -> images.size
-            CssKeyword.Inherit -> 1 + inherited.backgroundPosition.area.following.size
+            CssKeyword.Inherit -> 1 + inherited.components.background.following.size
             else -> 1
         }
         val first = backgroundLayer(0, color)
-        val clipped = first.takeIf { count == 1 && it.clipsGlyphs }
-        val fill = textFill(display == CssDisplay.Inline, clipped, background, color)
         val radius = borderRadiusClip()
-        val zIndex = computed(ZIndex, inherited.zIndex, 0)
-        val clipOverflow = computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
-        val decoration = cascade.boxDecoration(inherited.backgroundPosition.area.decoration, color, fontSize, rootFont)
-        val shadows = cascade.textShadows(inherited.backgroundPosition.area.textShadows, color, fontSize, rootFont)
+        if (radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
+            first.clip == defaultBackgroundArea.clip) return first
+        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1, color) }, radius)
+        return first.copy(position = first.position.withComponents(CssStyleComponents(background = area)))
+    }
+
+    private fun computeComponents(
+        layer: CssBackgroundLayer, color: UInt?, background: UInt?, display: CssDisplay,
+    ): CssStyleComponents {
+        val base = layer.position.components
+        val text = textProperties(color, textFill(display == CssDisplay.Inline, layer.takeIf { it.clipsGlyphs }, background, color))
+        val position = positionProperties()
+        val box = boxProperties()
+        val decoration = decorationProperties(color)
+        if (text === defaultTextProperties && position === defaultPositionProperties &&
+            box === defaultBoxProperties && decoration === defaultDecorationProperties) return base
+        return base.copy(text = text, position = position, box = box, decoration = decoration)
+    }
+
+    private fun textProperties(color: UInt?, fill: CssTextFill?): CssTextProperties {
+        val hang = computed(HangingPunctuation, inherited.hangEnd, false)
+        val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
+        val shadows = cascade.textShadows(inherited.textShadows, color, fontSize, rootFont)
+        if (!hang && !ellipsis && shadows.isEmpty() && fill == null) return defaultTextProperties
+        return CssTextProperties(hang, ellipsis, shadows, fill)
+    }
+
+    private fun positionProperties(): CssPositionProperties {
+        val z = computed(ZIndex, inherited.zIndex, 0)
+        val clip = computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
+        val offsets = positionOffsets()
+        if (z == 0 && !clip && offsets == null) return defaultPositionProperties
+        return CssPositionProperties(z, clip, offsets)
+    }
+
+    private fun boxProperties(): CssBoxProperties {
+        // 自动单图需区分作者显式要求拉伸、居中和未声明图片布局。
+        val align = computed(AlignSelf, inherited.alignSelf, null)
+        val fit = computed(ObjectFit, inherited.objectFit, null)
+        val position = computed(ObjectPosition, inherited.objectPosition, null)
+        val intrinsic = aspect?.preferIntrinsic == true
+        if (!intrinsic && fit == null && position == null && align == null) return defaultBoxProperties
+        return CssBoxProperties(intrinsic, fit, position, align)
+    }
+
+    private fun decorationProperties(color: UInt?): CssDecorationProperties {
+        val parentDecoration = inherited.components.decoration
+        val decoration = cascade.boxDecoration(parentDecoration.box, color, fontSize, rootFont)
         val thickness = when (val value = cascade.winner(TextDecorationThickness)?.value) {
-            CssKeyword.Inherit -> inherited.backgroundPosition.area.decorationThickness
+            CssKeyword.Inherit -> parentDecoration.thickness
             is CssMeasure -> value.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
             else -> null
         }
-        val underlineOffset = length(TextUnderlineOffset) { inherited.backgroundPosition.area.underlineOffset }
-        val offsets = positionOffsets()
-        // 自动单图需要区分作者显式要求拉伸、居中和未声明图片布局。
-        val alignSelf = computed(AlignSelf, inherited.alignSelf, null)
-        val fit = computed(ObjectFit, inherited.objectFit, null)
-        val objectPosition = computed(ObjectPosition, inherited.objectPosition, null)
-        val hangEnd = computed(HangingPunctuation, inherited.hangEnd, false)
-        val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
-        if (fill == null && aspect?.preferIntrinsic != true && thickness == null && underlineOffset == null &&
-            shadows.isEmpty() && decoration == null && !hangEnd && !ellipsis && offsets == null && !clipOverflow && zIndex == 0 && radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
-            first.clip == defaultBackgroundArea.clip && fit == null && objectPosition == null && alignSelf == null) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1, color) }, radius, zIndex, clipOverflow, offsets,
-            hangEnd = hangEnd, ellipsis = ellipsis, decoration = decoration, textShadows = shadows, decorationThickness = thickness,
-            underlineOffset = underlineOffset, textFill = fill, preferIntrinsicRatio = aspect?.preferIntrinsic == true,
-            objectFit = fit, objectPosition = objectPosition, alignSelf = alignSelf)
-        return first.copy(position = CssBackgroundPosition(first.position.x, first.position.y, area))
+        val offset = length(TextUnderlineOffset) { parentDecoration.underlineOffset }
+        if (decoration == null && thickness == null && offset == null) return defaultDecorationProperties
+        return CssDecorationProperties(decoration, thickness, offset)
     }
 
     private fun positionOffsets(): CssPositionOffsets? {

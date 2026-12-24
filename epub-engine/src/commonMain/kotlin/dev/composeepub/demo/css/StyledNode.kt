@@ -198,17 +198,18 @@ data class CssStyle(
     internal val isInlineFlex get() = display == CssDisplay.InlineBlock && textLayoutDisplay == CssDisplay.Flex
     /** 只有启用阅读预设的元素才会记录覆盖前的结构分类。 */
     internal val usesReaderStyle get() = authoredProseStructured != null
-    val borderRadiusClip: CssClipPath? get() = backgroundPosition.area.borderRadiusClip
+    internal val components get() = backgroundPosition.components
+    val borderRadiusClip: CssClipPath? get() = components.background.borderRadiusClip
     val hasBorderRadius: Boolean get() = borderRadiusClip != null
     /** 未声明可借用静态祖先的出血，显式 none 或 auto 则截止投影。 */
-    internal val hasDeclaredBleed: Boolean get() = backgroundPosition.area.bleed != null
-    val bleed: CssBleed get() = backgroundPosition.area.bleed ?: defaultBleed
-    val backgroundOrigin: CssBackgroundOrigin get() = backgroundPosition.area.origin
-    val backgroundClip: CssBackgroundClip get() = backgroundPosition.area.clip
+    internal val hasDeclaredBleed: Boolean get() = components.background.bleed != null
+    val bleed: CssBleed get() = components.background.bleed ?: defaultBleed
+    val backgroundOrigin: CssBackgroundOrigin get() = components.background.origin
+    val backgroundClip: CssBackgroundClip get() = components.background.clip
 
     /** 首层兼容单图字段，后续层保留原声明顺序；更新样式时不会读到旧的首图。 */
     val backgroundLayers: List<CssBackgroundLayer> get() {
-        val following = backgroundPosition.area.following
+        val following = components.background.following
         if (backgroundImageUrl == null && backgroundGradient == null && following.isEmpty()) return emptyList()
         val first = CssBackgroundLayer(
             backgroundImageUrl, backgroundGradient, backgroundRepeat, backgroundSize,

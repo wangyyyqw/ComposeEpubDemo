@@ -66,7 +66,7 @@ class InitialLetterCssTest {
             assertEquals(setOf(CssTextDecorationLine.Underline), style.textDecorationLines)
             assertEquals(CssTextDecorationStyle.Wavy, style.textDecorationStyle)
             assertEquals(0xff123456u, style.textDecorationColor)
-            assertEquals(2f, style.backgroundPosition.area.decorationThickness)
+            assertEquals(2f, style.components.decoration.thickness)
         }
     }
 

@@ -1712,7 +1712,7 @@ internal fun CssStyle.toSpanStyle(
         BaselineShift(-verticalAlignShift(fontSize, lineHeight ?: fontSize) / usedFontSize)
     },
     textDecoration = lines.toComposeDecoration(),
-    shadow = backgroundPosition.area.textShadows.firstOrNull()?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
+    shadow = components.text.shadows.firstOrNull()?.takeIf { visibility == dev.composeepub.demo.css.CssVisibility.Visible }?.let {
         androidx.compose.ui.graphics.Shadow(Color(it.color.toInt()), Offset(it.x, it.y), it.blur)
     },
 ).let { span ->

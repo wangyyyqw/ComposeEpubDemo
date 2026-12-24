@@ -41,10 +41,10 @@ private const val DECORATION = "reader-css-decoration"
 
 internal fun CssStyle.needsCssDecoration(): Boolean =
     visibility == CssVisibility.Visible && textDecorationLines.isNotEmpty() &&
-        (backgroundPosition.area.decorationThickness != null || textShadows.isNotEmpty() ||
+        (components.decoration.thickness != null || textShadows.isNotEmpty() ||
             textDecorationStyle != CssTextDecorationStyle.Solid || textDecorationColor != null ||
             CssTextDecorationLine.Overline in textDecorationLines ||
-            backgroundPosition.area.underlineOffset != null && CssTextDecorationLine.Underline in textDecorationLines)
+            components.decoration.underlineOffset != null && CssTextDecorationLine.Underline in textDecorationLines)
 
 private class DecorationSpan(
     val owner: InlineDecoration, val start: Int, var end: Int, val background: UInt?,
@@ -55,13 +55,13 @@ private class DecorationSpan(
     fun addTo(builder: AnnotatedString.Builder) {
         if (!custom) return
         val css = owner.style
-        val area = css.backgroundPosition.area
+        val area = css.components.decoration
         val offset = area.underlineOffset?.resolve(css.fontSize)
         val ink = css.textDecorationColor?.toString() ?: ReaderPaintStyle(
             css.color ?: 0xFF24211Eu, css.backgroundColor ?: background, css.hasExplicitTextColor,
         ).encode()
         for (line in css.textDecorationLines) {
-            val value = "$line|${css.textDecorationStyle}|$ink|${css.fontSize}|${area.decorationThickness}|$offset|" +
+            val value = "$line|${css.textDecorationStyle}|$ink|${css.fontSize}|${area.thickness}|$offset|" +
                 "${owner.metrics?.ascent ?: 0f}|${owner.baselineOffset}|${owner.metrics?.descent ?: 0f}"
             builder.addStringAnnotation(DECORATION, value, start, end)
         }

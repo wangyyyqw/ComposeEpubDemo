@@ -2,7 +2,6 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import dev.composeepub.demo.css.CssBackgroundPosition
 import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDisplay
@@ -95,12 +94,12 @@ internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: 
         else minOf(limit, if (borderBox) intrinsic + horizontal else intrinsic)
     val resolved = if (image || width != null) width else CssLength(auto.coerceAtLeast(0f))
     // 外边偏移已由 PreparedPositioned 消费，子页根不能再按普通相对定位平移一次。
-    val positionArea = backgroundPosition.area.copy(offsets = null)
+    val local = components.copy(position = components.position.copy(offsets = null))
     return copy(
         display = if (display == CssDisplay.Inline || display == CssDisplay.InlineBlock) CssDisplay.Block else display,
         position = if (image) position else CssPosition.Relative, float = CssFloat.None, clear = CssClear.None,
         margin = CssInsets(), width = resolved, breakBefore = false, breakAfter = false,
-        backgroundPosition = CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y, positionArea),
+        backgroundPosition = backgroundPosition.withComponents(local),
     )
 }
 
@@ -123,7 +122,7 @@ internal fun StyledElement.isStretchBorder(): Boolean {
             width == null && height == null && minWidth == null && minHeight == null &&
             maxWidth == null && maxHeight == null && border.horizontal + border.vertical > 0f &&
             borderImage == null && backgroundColor == null && backgroundLayers.isEmpty() &&
-            backgroundPosition.area.decoration?.visible != true && opacity == 1f && zIndex <= 0 &&
+            components.decoration.box?.visible != true && opacity == 1f && zIndex <= 0 &&
             transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
             clipPath == null && mixBlendMode == CssMixBlendMode.Normal
     }
