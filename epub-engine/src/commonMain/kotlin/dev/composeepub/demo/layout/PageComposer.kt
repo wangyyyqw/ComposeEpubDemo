@@ -1979,11 +1979,12 @@ internal class PageComposer(
             val rect = run.bounds(line, baseline, width.toFloat()) ?: continue
             addBackground(run.style.readerBackground(rect)?.copy(
                 paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
-                inlineMetrics = run.metrics(paintBaseline, draft.trimBaseline),
+                inlineMetrics = run.metrics(paintBaseline, draft.trimBaseline), inlineOrder = line.paintOrder,
             ))
             if (run.style.hasInlineBottomBorder()) {
                 addBorder(run.style.readerBorder(rect)?.copy(
                     paintGroupId = line.paintGroupId, decorationClip = clip, tableCell = clip != null,
+                    inlineOrder = line.paintOrder,
                 ))
             }
         }

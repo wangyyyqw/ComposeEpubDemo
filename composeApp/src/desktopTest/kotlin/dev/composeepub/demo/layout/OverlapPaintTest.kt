@@ -75,6 +75,33 @@ class OverlapPaintTest {
     }
 
     @Test
+    fun `后一行行内红底按文档序覆盖前一行文字底部`() {
+        val page = pages("<h1>甲<br/><span>乙</span></h1>", """
+            h1{font-size:30px;line-height:26px;text-align:center;color:black;margin:0}
+            span{background:#ff0000;color:white;padding:0}
+        """).single()
+        val red = page.backgrounds.single { it.color == Color.Red }
+        val steps = ReaderPaintPlan(page).stepsFor(null)
+        val line1 = page.lines.first()
+        val line2 = page.lines.last()
+        val bgIndex = steps.indexOfFirst { it is ReaderPaintStep.Background && it.item.inlineMetrics != null }
+        fun textIndex(order: Int) = steps.indexOfFirst { it is ReaderPaintStep.Text && it.order == order }
+        assertTrue(bgIndex >= 0)
+        assertTrue(textIndex(line1.paintOrder) < bgIndex, "第一行文字应先于后一行行内背景")
+        assertTrue(bgIndex < textIndex(line2.paintOrder), "第二行行内背景应先于第二行文字")
+        val left = (red.rect.left - paper.left).toInt() + 1
+        val right = (red.rect.right - paper.left).toInt() - 1
+        val top = (red.rect.top - paper.top).toInt() + 1
+        val bottom = (red.rect.bottom - paper.top).toInt() - 1
+        pixels(page) { color ->
+            for (y in top..bottom) for (x in left..right) {
+                val c = color(x, y)
+                assertTrue(maxOf(c.red, c.green, c.blue) > 0.35f, "红底内 $x,$y 不应露出第一行字芯：$c")
+            }
+        }
+    }
+
+    @Test
     fun `负边距普通背景位于图片下方而定位盒和合成组整体覆盖图片`() {
         val body = "<img src='tile.png'/><div></div>"
         for ((extra, expected) in listOf("" to Color.Green, "position:relative" to Color.Blue,

@@ -42,6 +42,8 @@ internal data class ReaderBorder(
     val bleed: dev.composeepub.demo.css.CssBleed = noBleed,
     val marginEdges: dev.composeepub.demo.css.CssBleed = noBleed,
     val roundedBox: ReaderBackgroundBox? = null,
+    /** 行内底边所属文字行的绘制序；前景阶段按它插在本行文字之前。 */
+    val inlineOrder: Int? = null,
 )
 
 /** 已解析的边图规格与可选位图；图片缺失时仍抑制普通边框绘制。 */

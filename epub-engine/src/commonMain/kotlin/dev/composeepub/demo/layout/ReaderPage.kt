@@ -442,6 +442,8 @@ internal data class ReaderBackground(
     val tableRow: Boolean = false,
     val marginEdges: CssBleed = noBleed,
     val inlineMetrics: InlineBackgroundMetrics? = null,
+    /** 行内背景所属文字行的绘制序；前景阶段按它插在本行文字之前。 */
+    val inlineOrder: Int? = null,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {
@@ -630,14 +632,29 @@ private enum class PaintPhase { OwnBox, Negative, Decoration, Foreground, Outlin
 
 private fun ReaderPaintStep.phase(owner: Int?): PaintPhase = when (this) {
     is ReaderPaintStep.Outline -> PaintPhase.Outline
-    is ReaderPaintStep.Background, is ReaderPaintStep.Border ->
-        if (order == owner) PaintPhase.OwnBox else PaintPhase.Decoration
+    is ReaderPaintStep.Background -> when {
+        order == owner -> PaintPhase.OwnBox
+        item.inlineOrder != null -> PaintPhase.Foreground
+        else -> PaintPhase.Decoration
+    }
+    is ReaderPaintStep.Border -> when {
+        order == owner -> PaintPhase.OwnBox
+        item.inlineOrder != null -> PaintPhase.Foreground
+        else -> PaintPhase.Decoration
+    }
     is ReaderPaintStep.Group -> when {
         group.zIndex < 0 -> PaintPhase.Negative
         group.zIndex > 0 -> PaintPhase.Positive
         else -> PaintPhase.Foreground
     }
     else -> PaintPhase.Foreground
+}
+
+/** 行内背景和底边排在所属行文字之前、上一行文字之后；其余前景保持原绘制序。 */
+private fun ReaderPaintStep.foregroundOrder(): Float = when (this) {
+    is ReaderPaintStep.Background -> item.inlineOrder?.let { it - 0.5f } ?: order.toFloat()
+    is ReaderPaintStep.Border -> item.inlineOrder?.let { it - 0.5f } ?: order.toFloat()
+    else -> order.toFloat()
 }
 
 /** 页面发布后绘制顺序不变。一次归组，避免每画一个嵌套组都遍历整页。 */
@@ -671,7 +688,7 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         for ((id, list) in steps) {
             val owner = groups[id]?.order
             // 稳定排序保留同一盒的背景、边框次序和同层兄弟的文档序。
-            list.sortWith(compareBy({ it.phase(owner) }, { (it as? ReaderPaintStep.Group)?.group?.zIndex ?: 0 }, { it.order }))
+            list.sortWith(compareBy({ it.phase(owner) }, { (it as? ReaderPaintStep.Group)?.group?.zIndex ?: 0 }, { it.foregroundOrder() }))
         }
     }
 
