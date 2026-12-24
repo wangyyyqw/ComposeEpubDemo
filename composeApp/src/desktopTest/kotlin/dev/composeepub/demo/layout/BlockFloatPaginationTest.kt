@@ -27,6 +27,45 @@ class BlockFloatPaginationTest {
         "body {font-family:monospace;font-size:16px;line-height:20px;text-align:left} p {text-indent:0} "
 
     @Test
+    fun 跨页浮动卡片内的右浮图和清除不影响外侧栏() {
+        val rows = (1..9).joinToString("") { "<p>内$it</p>" }
+        val right = floatColumn("right", "R", 8)
+        val css = ".card{float:left;width:140px}img{float:right;width:40px;height:40px}.caption{clear:right}"
+        for (before in listOf("", "<p>首</p><p>次</p><p>末</p>")) {
+            val card = "<div class='card'>$before<img src='a.png'/><p>绕排</p><p class='caption'>图注</p>$rows</div>"
+            render(card + right + "<p>$bodyText</p>", css, 88, ImageBitmap(40, 40)) { chapter, pages ->
+                val page = pages.single { it.images.isNotEmpty() }
+                val image = page.images.single().rect
+                val picture = page.images.single()
+                assertEquals(assertNotNull(picture.cfi), page.hitTest(image.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(100f, image.left, .01f)
+                assertEquals(40f, image.width, .01f)
+                assertTrue(page.lines.any { it.rect.left == 236f && it.rect.top < image.bottom })
+                assertTrue(page.lines.any { it.rect.left == 0f && it.rect.top == image.top })
+                val caption = page.lines.single { it.textLayout.layoutInput.text.text == "图注" }
+                assertTrue(caption.rect.top >= image.bottom)
+                val prefix = if (before.isEmpty()) "" else "首次末"
+                val inside = (1..9).joinToString("") { "内$it" }
+                val outside = (1..8).joinToString("") { "R$it" }
+                assertSources(chapter, pages, prefix + "绕排图注" + inside + outside + bodyText)
+            }
+        }
+    }
+
+    @Test
+    fun 文字浮动框内部的浮动标签以框内宽度定位() {
+        val card = "<div style='float:left;width:140px'><div style='float:right;width:40px'>内</div>" +
+            "<p>绕排</p><p style='clear:right'>下</p></div>"
+        render(card + "<p>$bodyText</p>", "", 88) { chapter, pages ->
+            val lines = pages.first().lines
+            assertEquals(100f, lines.single { it.firstOffset == 0 }.rect.left, .01f)
+            assertEquals(0f, lines.single { it.firstOffset == 1 }.rect.left, .01f)
+            assertEquals(140f, lines.single { it.firstOffset == 4 }.rect.left, .01f)
+            assertSources(chapter, pages, "内绕排下" + bodyText)
+        }
+    }
+
+    @Test
     fun 嵌套插图和行内图注随浮动框整体换页并在图下恢复通栏() {
         val html = "<p class='prev'>PRE</p><div class='float'><figure><img src='cover.png'/>" +
             "<figcaption><span>图一</span></figcaption></figure></div><p>$bodyText</p>"

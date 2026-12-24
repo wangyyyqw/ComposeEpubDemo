@@ -944,8 +944,7 @@ private class ChapterFlow(
         if (contentWidth <= 0f || right + left + box.borderWidth > parent.width + .01f ||
             !node.hasOrdinaryFloatBlocks(contentWidth, checkCancellation)
         ) return false
-        val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f,
-            allowsTextFloat = false, pageInsets = 0f)
+        val localBox = box.content.copy(left = 0f, trimTextEdges = false, ancestorExtent = 0f, pageInsets = 0f)
         val available = (viewportHeight - parent.pageInsets - top - box.insetTop - box.insetBottom - maxOf(bottom, 0f)).toInt()
         val pages = measureFloatBlocks(node, localBox, available) ?: return false
         if (pages.size > 1 && (singleImage || style.height != null || style.maxHeight != null ||
@@ -1498,9 +1497,9 @@ private fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellation
             css.display == CssDisplay.None || child.source == StyledElementSource.Document &&
                 (css.display == CssDisplay.Block || css.display == CssDisplay.Inline || css.display == CssDisplay.Table ||
                     css.display == CssDisplay.InlineBlock && child.supportsInlineBoxContent(checkCancellation)) &&
-                css.float == CssFloat.None &&
-                // 浮动子树独立排版，内部清除块不会清除外面的同级浮动。
-                (css.clear == CssClear.None || css.display == CssDisplay.Block && child.children.isEmpty()) &&
+                // 局部分页器独立维护浮图占位，内部清除块只清除同一子树的浮动。
+                (css.float == CssFloat.None || child.isImage() || child.supportsBasicTextFloat()) &&
+                (css.clear == CssClear.None || css.display == CssDisplay.Block) &&
                 css.position == CssPosition.Static && css.direction == CssDirection.Ltr &&
                 css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace == CssWhiteSpace.Normal &&
                 css.columnCount == null && css.columnWidth == null && css.initialLetterLines == null &&
