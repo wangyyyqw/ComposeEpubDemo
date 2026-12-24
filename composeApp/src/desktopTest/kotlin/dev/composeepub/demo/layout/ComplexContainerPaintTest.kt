@@ -27,6 +27,26 @@ class ComplexContainerPaintTest {
     private val rows = (1..18).joinToString("") { "<p>行$it</p>" }
 
     @Test
+    fun 普通正文与居中段落在四十字前后各自保持分页间距() {
+        val body = (39..41).joinToString("") { "<p>${"文".repeat(it)}</p>" }
+        val reader = CssReaderStyle(fontSize = 24f, lineHeightMultiplier = 2f, paragraphSpacing = 10f)
+        for (decoration in listOf("", "border:1px solid", "padding-left:2px")) {
+            for (align in listOf("left", "center")) {
+                val rules = "p{font-size:14px;line-height:20px;margin:3px;text-align:$align;$decoration}"
+                withEpubBook(progressBookEntries(listOf(body), rules)) { book ->
+                    val chapter = book.loadChapter(0)
+                    val styled = styleChapter(chapter, reader)
+                    val pages = paginateChapterWithImageMetadata(chapter, styled, 1000, 90, measurer,
+                        trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+                        imageFor = { null })
+                    val expected = if (align == "left") listOf(39, 40, 41) else listOf(79, 41)
+                    assertEquals(expected, pages.map { page -> page.sourceText.count { it == '文' } }, rules)
+                }
+            }
+        }
+    }
+
+    @Test
     fun 窄宽屏和放大字号下跨页容器的图片实绘与点击一致() {
         val flex = "<div class='row'><div><p>${picture}首</p>$rows<p>${picture}尾</p></div><div>短</div></div>"
         val table = "<table><thead><tr><th colspan='2'>表头</th></tr></thead><tbody>" +
