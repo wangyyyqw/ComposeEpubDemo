@@ -10,10 +10,31 @@ import kotlin.test.assertEquals
 
 class CssReaderParagraphSpacingTest {
     @Test
+    fun 带装饰的普通正文不因字数改变行高和段距() {
+        for (decoration in listOf("", "border:1px solid", "padding-left:2px")) {
+            for (align in listOf("left", "center")) {
+                val css = "p{font-size:14px;line-height:20px;margin:3px;text-align:$align;$decoration}"
+                val nodes = (39..41).map { node("p", EpubText("文".repeat(it))) }
+                val chapter = EpubChapter(0, "OPS/chapter.xhtml", node("html", node("body", *nodes.toTypedArray())),
+                    listOf(EpubStyleSheet("OPS/style.css", css)))
+                val reader = CssReaderStyle(fontSize = 24f, lineHeightMultiplier = 2f, paragraphSpacing = 10f)
+                val body = styleChapter(chapter, reader).element(0)
+                for (index in nodes.indices) {
+                    val paragraph = body.element(index)
+                    assertEquals(21f, paragraph.style.fontSize)
+                    assertEquals(if (align == "left") 42f else 30f, paragraph.style.lineHeight)
+                    val margin = if (align == "left") 10f else 4.5f
+                    assertMargins(paragraph, margin, margin)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `未指定阅读段距保留作者值且零到四十均真实覆盖上下侧`() {
         for (spacing in listOf(null, 0f, 10f, 40f)) {
             val style = styled("p { margin: 23px 7px 31px 9px; padding: 2px; border: 1px solid; }",
-                node("p", EpubText("普通完整正文需要保留自己的横向内边距和边框，且文字长度超过短结构标题的判定范围。".repeat(2))),
+                node("p", EpubText("普通完整正文需要保留自己的横向内边距和边框。".repeat(2))),
                 spacing = spacing).element(0).style
             assertEquals(CssLength(spacing ?: 23f), style.margin.top)
             assertEquals(CssLength(spacing ?: 31f), style.margin.bottom)

@@ -59,14 +59,16 @@ internal class CssReaderScope(
     private val narrowFloat = flow != null &&
         (!flow.hasImage || textLength > 0) &&
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
-    private val structured = parent?.titleFrame == true || flow != null && !flow.hasImage &&
-        (css.textAlign == CssTextAlign.Center || textLength <= 40 && hasShortBlockDecoration())
+    // 阅读行高和段距只看排版角色，普通正文的边框和字数不参与。
+    private val preserveSpacing = parent?.titleFrame == true || flow != null && !flow.hasImage &&
+        (css.textAlign == CssTextAlign.Center || narrowFloat ||
+            parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null)
 
-    private fun hasShortBlockDecoration(): Boolean =
-        narrowFloat || parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null ||
-            css.padding.left.value + css.padding.right.value > 0f ||
+    // 短装饰标签仍保留原来的标点挤压、对齐和行尾补齐规则。
+    private val structured = preserveSpacing || flow != null && !flow.hasImage && textLength <= 40 &&
+        (css.padding.left.value + css.padding.right.value > 0f ||
             listOf(css.border.top, css.border.right, css.border.bottom, css.border.left)
-                .any { it.style != CssBorderStyle.None && it.width > 0f }
+                .any { it.style != CssBorderStyle.None && it.width > 0f })
 
     private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
@@ -96,7 +98,7 @@ internal class CssReaderScope(
         if (preserveLayout || compact || titleFrame) return resolved(style)
         // 没有作者行高的单字浮动列按列宽分格，避免正文行距拉长竖排标签。
         if (narrowFloat && !hasAuthorHeight) return resolved(style).withSquareLines(checkNotNull(floatingWidth))
-        val applyHeight = if (heading) !componentLineHeight else !structured
+        val applyHeight = if (heading) !componentLineHeight else !preserveSpacing
         return resolved(style.withParagraphSpacing(flow), reader.overrideHeight.takeIf { applyHeight })
     }
 
@@ -117,7 +119,7 @@ internal class CssReaderScope(
 
     private fun CssStyle.withParagraphSpacing(flow: InlineFlow): CssStyle {
         val spacing = reader.paragraphSpacing ?: return this
-        if (heading || structured || splitFragment || flow.hasBlock || tag in SPACING_EXCLUDED_TAGS) return this
+        if (heading || preserveSpacing || splitFragment || flow.hasBlock || tag in SPACING_EXCLUDED_TAGS) return this
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, authored: CssLength): CssLength {
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
