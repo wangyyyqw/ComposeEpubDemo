@@ -30,6 +30,29 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 仅超宽居中面板按标签自然宽度为说明腾出空间() {
+        val body = "<div><table><tr><td colspan='2'>属性表现</td></tr>" +
+            "<tr><td class='label'>斗气强度</td><td>4<span>每一点体质提升100点气血，1点攻击，2点防御。</span></td></tr></table></div>"
+        val css = "div{width:95%;max-width:450px;margin:0 auto;padding:20px;border:1px solid;font-size:.9em;line-height:1.8}" +
+            "table{width:100%;border-collapse:collapse}td{padding:10px 15px;font-size:.95em;word-break:break-all}" +
+            ".label{min-width:120px;white-space:nowrap}span{display:block;font-size:.8em}"
+        for (width in listOf(320, 600)) {
+            val page = layout(body, css, width).first
+            val cells = page.tableFlowLines.single().cells
+            val lines = page.tableLines
+            val size = lines.first().textLayout.layoutInput.style.fontSize.value
+            if (width == 320) {
+                assertTrue(cells[1].rect.width < cells[2].rect.width)
+                assertEquals(17.1f * .8f, size, .01f)
+                assertEquals(5, lines.size)
+            } else {
+                assertEquals(157.5f, cells[1].rect.width, .01f)
+                assertEquals(17.1f, size, .01f)
+            }
+        }
+    }
+
+    @Test
     fun 阅读模式下超宽居中面板保留内边距并按净宽排表() {
         val body = "<div><table><tr><td>属性</td></tr></table></div>"
         val css = "div{width:95%;max-width:450px;margin:0 auto;border:1px solid;border-radius:19px;" +

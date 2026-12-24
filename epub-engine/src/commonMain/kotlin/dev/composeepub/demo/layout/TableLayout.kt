@@ -10,6 +10,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.ceil
@@ -83,7 +84,7 @@ internal class TableLayout(
     private val checkCancellation: () -> Unit,
     private val viewportHeight: Int,
 ) {
-    fun measure(table: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable {
+    fun measure(table: StyledElement, box: FlowBox, startOffset: Int, fittedPanel: Boolean = false): MeasuredTable {
         var offset = startOffset
         val captionNode = table.children.filterIsInstance<StyledElement>().firstOrNull {
             it.tag == "caption" || it.style.display == CssDisplay.TableCaption
@@ -93,7 +94,9 @@ internal class TableLayout(
                 offset = content.endOffset
             }
         }
-        val rows = table.tableRows()
+        val source = table.tableRows()
+        val rows = if (fittedPanel && table.style.tableLayout != CssTableLayout.Fixed)
+            source.fitLabelColumns(box.width) else source
         if (rows.isEmpty()) return emptyTable(table, startOffset, captionContent)
         val slotInputs = rows.map { row -> row.cells.map { TableSlotInput(it.colspan, it.rowspan) } }
         val occupancyColumns = max(1, rows.sumOf { row -> row.cells.sumOf { max(1, it.colspan) } })
@@ -281,6 +284,30 @@ private data class TableCellSource(
     val colspan: Int,
     val rowspan: Int,
 )
+
+/** 超宽面板的两列键值表让标签按不换行的自然宽度排版，跨列标题和说明同步缩放。 */
+private fun List<TableRowSource>.fitLabelColumns(width: Float): List<TableRowSource> {
+    var labelSize = 0f
+    for (row in this) {
+        val cells = row.cells
+        if (cells.singleOrNull()?.colspan == 2) continue
+        if (cells.size != 2 || cells.any { it.colspan != 1 || it.rowspan != 1 }) return this
+        val label = cells.first().node.style
+        if (label.whiteSpace != CssWhiteSpace.NoWrap || label.minWidth == null || label.width != null) return this
+        labelSize = max(labelSize, label.fontSize)
+    }
+    if (labelSize <= 0f) return this
+    // 参考面板每行约容纳 22 个标签字号，窄屏至多缩小两成，仍随阅读字号变化。
+    val scale = (width / (22f * labelSize)).coerceIn(.8f, 1f)
+    return map { row ->
+        row.copy(cells = row.cells.mapIndexed { index, cell ->
+            val node = if (scale < 1f) cell.node.scaleCellText(scale) else cell.node
+            val label = index == 0 && cell.colspan == 1
+            if (label) cell.copy(node = node.copy(style = node.style.copy(minWidth = null)))
+            else cell.copy(node = node)
+        })
+    }
+}
 
 private data class CellInset(
     val horizontal: Float,

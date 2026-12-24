@@ -364,7 +364,8 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val bodyMarginLeft: Float = 0f, val bodyMarginRight: Float = 0f,
     val centerVerticalText: Boolean = false,
     /** 当前分页器内已经由祖先占用的上下内边距及边框。 */
-    val pageInsets: Float = 0f)
+    val pageInsets: Float = 0f,
+    val fittedPanel: Boolean = false)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -573,10 +574,11 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val collapsed = planTopMarginCollapse(node, parent.width)
+        val panelWidth = if (image == null) style.fittedPanelWidth(parent.width) else null
         val fitWidth = if ((style.width == fitContentWidth || style.maxWidth == fitContentWidth) &&
             image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
-        ) measureFitWidth(node, parent) else if (image == null) style.fittedPanelWidth(parent.width) else null
+        ) measureFitWidth(node, parent) else panelWidth
         val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
@@ -585,7 +587,7 @@ private class ChapterFlow(
         }
         val verticalTitle = box.content.height == viewportHeight.toFloat() && node.isCenteredVerticalText()
         val table = if (gallery || verticalTitle) null else when (style.display) {
-            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
+            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset, parent.fittedPanel)
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
             else -> null
         }
@@ -623,7 +625,8 @@ private class ChapterFlow(
                 val extent = (viewportHeight - activeBox.insetTop - activeBox.insetBottom).coerceAtLeast(0f)
                 content(node, activeBox.content.copy(height = extent, centerVerticalText = true))
             } else {
-                content(node, openingBannerBox(node, activeBox.content))
+                val childBox = openingBannerBox(node, activeBox.content)
+                content(node, if (panelWidth != null) childBox.copy(fittedPanel = true) else childBox)
             }
         }
     }

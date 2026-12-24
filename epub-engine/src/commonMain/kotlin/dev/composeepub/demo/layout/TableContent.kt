@@ -639,7 +639,7 @@ internal fun measureTableCellContent(
     return TableCellContentLayout(y.coerceAtLeast(0f), lines)
 }
 
-private fun StyledElement.scaleCellText(scale: Float): StyledElement = copy(
+internal fun StyledElement.scaleCellText(scale: Float): StyledElement = copy(
     style = style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight?.times(scale)),
     children = children.map { if (it is StyledElement) it.scaleCellText(scale) else it },
 )
