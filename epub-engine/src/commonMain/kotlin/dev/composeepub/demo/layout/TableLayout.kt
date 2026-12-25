@@ -9,6 +9,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
+import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
@@ -333,9 +334,15 @@ private class TableCellPrepared(
 
     fun layout(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): TableCellContentLayout {
         if (width == lastWidth) return requireNotNull(lastLayout)
-        // 网格保留小数列宽，仅在取整会拆开原本放得下的词时放宽原生排版约束。
+        // 窄列的原生行框不足一字时会退回左对齐。只放宽文字测量，让字形在原内容盒中心换行。
         val minimum = minWidth - horizontalInset
-        val nativeWidth = if (width.toInt() < minimum && width + .001f >= minimum) ceil(minimum).toInt() else null
+        val style = content.cell.style
+        val nativeWidth = when {
+            width.toInt() < minimum && width + .001f >= minimum -> ceil(minimum).toInt()
+            style.textAlign == CssTextAlign.Center && imageLayout == null && width < minOf(minimum, style.fontSize) ->
+                ceil(minOf(minimum, style.fontSize)).toInt()
+            else -> null
+        }
         val fitted = imageLayout?.invoke(width) ?: content
         val result = if (fitted.paragraphs.any { it.innerContainer != null }) {
             NestedTableLayout(paragraphs, images, checkCancellation, maxLineHeight, width).measure(fitted)

@@ -9,6 +9,31 @@ import kotlin.test.assertEquals
 
 class TableCssTest {
     @Test
+    fun 表格边框属性区分外框与单元格的宽度且允许作者覆盖() {
+        val root = styled("th {color:#ff002d} td {border-left:none}", border = "3")
+        val frame = root.find("table").style.border
+        assertEquals(3f, frame.left.effectiveWidth)
+        assertEquals(CssBorderStyle.Outset, frame.top.style)
+        assertEquals(CssBorderSide(1f, CssBorderStyle.Inset, 0xffff002du), root.find("th").style.border.top)
+        assertEquals(0f, root.find("td").style.border.left.effectiveWidth)
+        assertEquals(1f, root.find("td").style.border.right.effectiveWidth)
+        val replaced = styled("table {border:2px dashed blue} th,td {border:0}", border = "1")
+        assertEquals(CssBorderSide(2f, CssBorderStyle.Dashed, 0xff0000ffu), replaced.find("table").style.border.bottom)
+        assertEquals(0f, replaced.find("td").style.border.vertical)
+    }
+
+    @Test
+    fun 省略或关闭表框时不产生格线() {
+        for (value in listOf(null, "0")) {
+            val root = styled(border = value)
+            for (tag in listOf("table", "th", "td")) {
+                val border = root.find(tag).style.border
+                assertEquals(0f, border.horizontal + border.vertical)
+            }
+        }
+    }
+
+    @Test
     fun `正式 UA 将表格结构映射为独立显示角色`() {
         val root = styled()
         val table = root.find("table")
@@ -136,10 +161,10 @@ class TableCssTest {
         assertEquals(CssLengthUnit.Px, spacing.vertical.unit)
     }
 
-    private fun styled(css: String = ""): StyledElement {
+    private fun styled(css: String = "", border: String? = null): StyledElement {
         val table = EpubElement(
             "table",
-            emptyMap(),
+            if (border == null) emptyMap() else mapOf("border" to border),
             listOf(
                 EpubElement("caption", emptyMap(), listOf(EpubText("题"))),
                 EpubElement("thead", emptyMap(), listOf(row("th", "头"))),

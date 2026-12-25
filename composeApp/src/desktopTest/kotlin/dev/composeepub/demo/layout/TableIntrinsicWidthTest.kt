@@ -23,6 +23,23 @@ class TableIntrinsicWidthTest {
         "table {border-spacing:0} td {background:#ffeecc;vertical-align:top}"
 
     @Test
+    fun 窄列扣除内边距后不足一字时居中文字仍留在格内() {
+        val body = "<table border='1'><tr><td>第一张</td><td>1.平民</td><td>老爷</td></tr></table>"
+        val css = "table{border-collapse:collapse;table-layout:fixed;width:132px}" +
+            "td{font-size:33px;line-height:48px;padding:14px;text-align:center}"
+        val result = render(body, css)
+        assertSource(result, "第一张1.平民老爷")
+        val page = result.pages.single()
+        val cells = page.tableFlowLines.single().cells
+        for (line in page.tableLines) {
+            val text = line.textLayout.layoutInput.text.text
+            val cell = cells[listOf("第一张", "1.平民", "老爷").indexOf(text)].rect
+            assertTrue(line.rect.left >= cell.left && line.rect.right <= cell.right, "$text 越过格线")
+            assertEquals(cell.center.x, line.rect.center.x, 1f, text)
+        }
+    }
+
+    @Test
     fun `数字列最小宽保留实际小数且不会被原生整数约束拆行`() {
         val natural = render("<p>12</p>").pages.single().lines.single().rect.width
         val other = "文".repeat(40)

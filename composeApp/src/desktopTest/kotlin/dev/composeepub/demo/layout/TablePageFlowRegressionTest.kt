@@ -20,6 +20,63 @@ class TablePageFlowRegressionTest {
         "table{width:240px;table-layout:fixed;border-collapse:collapse}td,th{padding:4px;vertical-align:middle}"
 
     @Test
+    fun 表格属性生成的折叠格线逐页闭合且合并表头只画一条分隔线() {
+        val head = "<tr><th style='color:#ff002d' colspan='2'>标题</th></tr>"
+        val lines = (1..19).joinToString("<br/>") { "A$it" }
+        checkFlow("<table border='1'><tbody>$head<tr><td>甲</td><td>$lines</td></tr></tbody></table>") { pages ->
+            assertTrue(pages.size >= 3)
+            for ((index, page) in pages.withIndex()) {
+                val frame = page.borders.single { !it.tableCell }
+                assertTrue(frame.clone)
+                val cells = page.borders.filter { it.tableCell }
+                val (left, right) = cells.takeLast(2)
+                assertEquals(1f, left.sides.right.effectiveWidth + right.sides.left.effectiveWidth)
+                assertEquals(frame.rect.top, cells.first().rect.top, .01f)
+                assertEquals(frame.rect.bottom, right.rect.bottom, .01f)
+                if (index == 0) {
+                    assertEquals(1f, cells.first().sides.bottom.effectiveWidth + left.sides.top.effectiveWidth)
+                    assertEquals(1f, cells.first().sides.bottom.effectiveWidth + right.sides.top.effectiveWidth)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 左右同时跨行的合并格在续页与中间列共用竖线() {
+        val rows = "<tr><td rowspan='9'>左</td><td>甲</td><td rowspan='9'>右</td></tr>" +
+            "<tr><td>乙</td></tr>".repeat(8)
+        checkFlow("<table border='1'>$rows</table>") { pages ->
+            assertTrue(pages.size > 1)
+            for (page in pages) {
+                val cells = page.borders.filter { it.tableCell }
+                val left = cells.minBy { it.rect.left }
+                val right = cells.maxBy { it.rect.right }
+                for (middle in cells.filter { it !== left && it !== right }) {
+                    assertEquals(1f, left.sides.right.effectiveWidth + middle.sides.left.effectiveWidth)
+                    assertEquals(1f, middle.sides.right.effectiveWidth + right.sides.left.effectiveWidth)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 无边框内表不沿用外表的格线() {
+        checkFlow("<table border='1'><tr><td><table><tr><td>内表</td></tr></table></td></tr></table>") { pages ->
+            assertEquals(1, pages.single().borders.count { it.tableCell })
+        }
+    }
+
+    @Test
+    fun 同一行跨页时普通短格按本页可见高度居中且只出现一次() {
+        val lines = (1..17).joinToString("<br/>") { "A$it" }
+        checkFlow("<table><tr><td>短格</td><td>$lines</td></tr></table>") { pages ->
+            val label = pages.flatMap { it.tableLines }.single { it.textLayout.layoutInput.text.text == "短格" }
+            val first = pages.first().tableFlowLines.single().cells.first()
+            assertEquals(first.rect.center.y, label.rect.center.y, .01f)
+        }
+    }
+
+    @Test
     fun 跨页表框贴着每页实际格位封边且不叠加折叠细线() {
         val rows = "<tr><td style='border:.5px solid black'>甲</td></tr>".repeat(10)
         checkFlow("<table style='border:1px solid black'>$rows</table>") { pages ->

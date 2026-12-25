@@ -218,7 +218,7 @@ internal class TablePageFlow(
             extend(cell, remaining, rect.bottom - until, extra)
         }
         // 完整落在本片的短格按可见格高对齐，跨页长文从内容顶端接排。
-        val align = if (start == 0 && end == lines.size && cell.rowspan > 1) {
+        val align = if (start == 0 && end == lines.size) {
             cell.style.cellAlignment(room - (lines.last().rect.bottom - firstY))
         } else 0f
         val shift = Offset(0f, from + cell.contentTop + align - firstY)

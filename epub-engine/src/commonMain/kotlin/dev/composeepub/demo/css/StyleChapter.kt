@@ -774,6 +774,9 @@ private fun presentationalHints(context: CssElementContext): List<CssDeclaration
     if (context.tag in ALIGN_ATTRIBUTES) {
         attributes["align"]?.lowercase()?.let(::cssTextAlign)?.let { add(CssDeclaration(CssProperty.TextAlign, it)) }
     }
+    if (context.tag == "table" || context.tag == "td" || context.tag == "th") {
+        addTableBorderHints(context)
+    }
     if (context.tag == "table") {
         // HTML 间距属于表现提示，作者的 border-spacing（包含显式零）优先。
         val raw = attributes["cellspacing"]?.cssTrim()?.lowercase()?.removeSuffix("px")
@@ -791,4 +794,17 @@ private fun presentationalHints(context: CssElementContext): List<CssDeclaration
             if (size != null) add(CssDeclaration(property, size))
         }
     }
+}
+
+/** HTML border 指定外框宽度，最近一层表格的单元格只取一像素。作者可逐边覆盖。 */
+private fun MutableList<CssDeclaration>.addTableBorderHints(context: CssElementContext) {
+    val table = generateSequence(context) { it.parent }.firstOrNull { it.tag == "table" } ?: return
+    val raw = table.element.attributes["border"] ?: return
+    val width = raw.cssTrim().removePrefix("+").takeWhile { it in '0'..'9' }.toIntOrNull() ?: 1
+    if (width == 0) return
+    val frame = table === context
+    val length = CssMeasure(if (frame) width.toFloat() else 1f, CssUnit.Px)
+    val style = if (frame) CssBorderStyle.Outset else CssBorderStyle.Inset
+    for (side in BORDER_WIDTHS) add(CssDeclaration(side, length))
+    for (side in BORDER_STYLES) add(CssDeclaration(side, style))
 }

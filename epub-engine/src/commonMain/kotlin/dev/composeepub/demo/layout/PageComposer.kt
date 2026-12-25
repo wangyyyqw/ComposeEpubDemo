@@ -81,30 +81,63 @@ private data class ActiveBand(val box: PreparedBox, val start: Double, var start
     var pendingPositioned: List<PreparedPositioned> = emptyList(), var floatBottom: Float = 0f) {
     val band get() = box.band
 }
-/** 每片按网格顺序记录已画的右边和下边。只有整条边都重合时才省略后一格的同色实线。 */
+/** 每片按实际可见网格几何判断边归属：竖边归左格、横边归上格，后一格整条重合时省略对应边线。 */
 private class CollapsedCellEdges {
-    private val above = mutableMapOf<Int, ReaderBorder>()
-    private val left = mutableMapOf<Int, ReaderBorder>()
+    private data class Record(val cell: MeasuredTableCell, val rect: Rect, val sides: CssBorders)
+    private val records = mutableListOf<Record>()
 
-    fun merge(border: ReaderBorder, cell: MeasuredTableCell, rows: IntRange): ReaderBorder {
-        if (border.borderImage != null) return border
-        val sides = border.sides
-        val columns = cell.column until cell.column + cell.colspan
-        val visible = maxOf(rows.first, cell.row)..minOf(rows.last, cell.row + cell.rowspan - 1)
-        val sharedTop = sides.top.style == CssBorderStyle.Solid && columns.all { column ->
-            val other = above[column] ?: return@all false
-            other.sides.bottom == sides.top && abs(other.rect.bottom - border.rect.top) < .01f
+    // 表头与正文的文字色可能不同，等宽的 HTML 格线由上方或左侧单元格绘制。
+    private fun CssBorderSide.sharesEdge(other: CssBorderSide): Boolean = when (style) {
+        CssBorderStyle.Solid -> this == other
+        CssBorderStyle.Inset -> other.style == style && width == other.width &&
+            (color == other.color || color?.shr(24) == 255u && other.color?.shr(24) == 255u)
+        else -> false
+    }
+
+    /**
+     * 在“已绘记录 + 本区域全部可见格”中判断当前格的上边/左边是否被邻格整条覆盖，再追加本区记录。
+     * 重复表头先解析并记录，随后正文首行即可按实际坐标与表头共享横线。
+     */
+    fun resolve(visibleCells: List<Triple<Int, MeasuredTableCell, Rect>>, rows: IntRange): Map<Int, Pair<Boolean, Boolean>> {
+        val candidates = records + visibleCells.mapNotNull { (_, cell, rect) ->
+            if (cell.style.visibility != CssVisibility.Visible || cell.style.borderImage != null) null
+            else Record(cell, rect, cell.style.border)
         }
-        val sharedLeft = sides.left.style == CssBorderStyle.Solid && visible.all { row ->
-            val other = left[row] ?: return@all false
-            other.sides.right == sides.left && abs(other.rect.right - border.rect.left) < .01f
+        val shared = mutableMapOf<Int, Pair<Boolean, Boolean>>()
+        for ((index, cell, rect) in visibleCells) {
+            if (cell.style.visibility != CssVisibility.Visible || cell.style.borderImage != null) continue
+            val sides = cell.style.border
+            val columns = cell.column until cell.column + cell.colspan
+            val sharedTop = columns.all { column ->
+                candidates.any { other ->
+                    other.cell !== cell && column in other.cell.column until other.cell.column + other.cell.colspan &&
+                        abs(other.rect.bottom - rect.top) < .01f && sides.top.sharesEdge(other.sides.bottom)
+                }
+            }
+            val visibleRows = maxOf(rows.first, cell.row)..minOf(rows.last, cell.row + cell.rowspan - 1)
+            val sharedLeft = visibleRows.all { row ->
+                candidates.any { other ->
+                    other.cell !== cell && row in other.cell.row until other.cell.row + other.cell.rowspan &&
+                        abs(other.rect.right - rect.left) < .01f && sides.left.sharesEdge(other.sides.right)
+                }
+            }
+            if (sharedTop || sharedLeft) shared[index] = sharedTop to sharedLeft
         }
-        for (column in columns) above[column] = border
-        for (row in visible) left[row] = border
+        for ((_, cell, rect) in visibleCells) {
+            if (cell.style.visibility == CssVisibility.Visible && cell.style.borderImage == null) {
+                records += Record(cell, rect, cell.style.border)
+            }
+        }
+        return shared
+    }
+
+    fun merge(border: ReaderBorder, shared: Pair<Boolean, Boolean>?): ReaderBorder {
+        if (border.borderImage != null || shared == null) return border
+        val (sharedTop, sharedLeft) = shared
         if (!sharedTop && !sharedLeft) return border
-        return border.copy(sides = sides.copy(
-            top = if (sharedTop) CssBorderSide() else sides.top,
-            left = if (sharedLeft) CssBorderSide() else sides.left,
+        return border.copy(sides = border.sides.copy(
+            top = if (sharedTop) CssBorderSide() else border.sides.top,
+            left = if (sharedLeft) CssBorderSide() else border.sides.left,
         ))
     }
 }
@@ -1621,19 +1654,26 @@ internal class PageComposer(
     private fun addCellArea(area: TableArea, cells: MutableList<ReaderTableCell>, edges: CollapsedCellEdges?) {
         val table = area.piece.table
         addRowBackgrounds(table, area.origin, area.clip, area.rows)
-        for (cell in table.cells) {
+        val visibleCells = mutableListOf<Triple<Int, MeasuredTableCell, Rect>>()
+        for ((index, cell) in table.cells.withIndex()) {
             checkCancellation()
             if (cell.row > area.rows.last) break
             if (cell.row + cell.rowspan <= area.rows.first) continue
             val visible = cell.rect.translate(area.origin).intersect(area.clip)
             if (visible.isEmpty) continue
+            visibleCells += Triple(index, cell, visible)
+        }
+        val sharedEdges = edges?.resolve(visibleCells, area.rows).orEmpty()
+        for ((index, cell, visible) in visibleCells) {
             cell.sourcePath?.let { cells += ReaderTableCell(it, visible, draft.paintOrder) }
-            if (!cell.hidesDecoration) addTableCellDecoration(area, cell, visible, edges)
+            if (!cell.hidesDecoration) addTableCellDecoration(area, cell, visible, sharedEdges[index], edges)
             addTableCellLines(area, cell, visible)
         }
     }
 
-    private fun addTableCellDecoration(area: TableArea, cell: MeasuredTableCell, visible: Rect, edges: CollapsedCellEdges?) {
+    private fun addTableCellDecoration(
+        area: TableArea, cell: MeasuredTableCell, visible: Rect, shared: Pair<Boolean, Boolean>?, edges: CollapsedCellEdges?,
+    ) {
         val table = area.piece.table
         val style = cell.style
         // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
@@ -1650,7 +1690,7 @@ internal class PageComposer(
         val border = style.readerBorder(decoration, starts, ends) ?: return
         val clone = if (tableCell) style.clonesDecoration(table.element.style)
             else table.rows[cell.row].flexSource != null && style.clonesDecoration()
-        val merged = edges?.merge(border, cell, area.rows) ?: border
+        val merged = edges?.merge(border, shared) ?: border
         addBorder(merged.mergeTableFrame(area, cell).copy(
             clone = clone,
             tableCell = tableCell,
@@ -1658,7 +1698,7 @@ internal class PageComposer(
         ))
     }
 
-    /** 折叠表格最外一圈的实线与表框共用位置，避免两条相邻实线叠加宽度。 */
+    /** 折叠表格最外一圈的格线与表框共用位置，避免边线叠加宽度。 */
     private fun ReaderBorder.mergeTableFrame(area: TableArea, cell: MeasuredTableCell): ReaderBorder {
         val table = area.piece.table
         val style = table.element.style
@@ -1668,7 +1708,8 @@ internal class PageComposer(
             style.visibility != CssVisibility.Visible) return this
         val padding = style.padding
         fun shared(edge: Boolean, outer: CssBorderSide, inner: CssBorderSide): Float =
-            if (edge && outer.style == CssBorderStyle.Solid && inner.style == CssBorderStyle.Solid &&
+            if (edge && (outer.style == CssBorderStyle.Solid || outer.style == CssBorderStyle.Outset) &&
+                (inner.style == CssBorderStyle.Solid || inner.style == CssBorderStyle.Inset) &&
                 outer.color?.shr(24) == 255u && inner.color?.shr(24) == 255u) outer.effectiveWidth else 0f
         val left = shared(cell.rect.left == 0f && padding.left.resolve(table.width) == 0f, frame.left, sides.left)
         val right = shared(abs(cell.rect.right - table.width) < .01f && padding.right.resolve(table.width) == 0f,
