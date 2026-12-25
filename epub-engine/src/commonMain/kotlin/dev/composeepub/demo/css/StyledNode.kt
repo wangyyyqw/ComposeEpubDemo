@@ -22,6 +22,17 @@ data class StyledElement(
 internal val StyledElement.isRubyAnnotation: Boolean
     get() = tag == "rt" || tag == "rtc" || tag == "rp"
 
+/** 标题用负 top 跨在相对定位的上边框上，底色遮住标题下方的边线。 */
+internal fun StyledElement.hasRaisedCaption(): Boolean {
+    if (style.position != CssPosition.Relative || style.border.top.effectiveWidth == 0f) return false
+    return children.any { child ->
+        child is StyledElement && child.style.position == CssPosition.Absolute &&
+            child.style.display != CssDisplay.None && child.style.visibility == CssVisibility.Visible &&
+            (child.style.backgroundColor?.shr(24) ?: 0u) != 0u && (child.style.positionOffsets?.top?.value ?: 0f) < 0f &&
+            child.children.any { it is StyledText && it.text.isNotBlank() }
+    }
+}
+
 data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
 
 /** Before/After 生成子树没有原文位置；FirstLetter 仅标识原文首字的样式规则。 */

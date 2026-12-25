@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
@@ -18,6 +20,48 @@ import kotlin.test.assertTrue
 class PositionedPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val picture = ImageBitmap(40, 20)
+
+    @Test
+    fun 悬挂标题的资料框保留段落和行内大字的作者行高与段距() {
+        val css = "*{margin:0;padding:0}p{font-size:.8em;line-height:1.35em;margin:1em 0}" +
+            "strong{font-size:1.2em}.panel{position:relative;border:3px double blue}" +
+            ".label{position:absolute;top:-10px;background:blue}"
+        val body = "<div class='panel'><div class='label'>标题</div><p><strong>成员</strong></p></div><p>正文</p>"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, paragraphSpacing = 10f)
+            val root = styleChapter(book.loadChapter(0), reader, loadResource = book::readResource)
+            val content = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+            val (panel, prose) = content.children.filterIsInstance<StyledElement>()
+            val paragraph = panel.children.filterIsInstance<StyledElement>().last()
+            val strong = paragraph.children.single() as StyledElement
+            assertEquals(21.6f, paragraph.style.lineHeight)
+            assertEquals(21.6f, strong.style.lineHeight)
+            assertEquals(16f, paragraph.style.margin.top.value)
+            assertEquals(16f, paragraph.style.margin.bottom.value)
+            assertEquals(25.6f, prose.style.lineHeight)
+            assertEquals(10f, prose.style.margin.top.value)
+        }
+    }
+
+    @Test
+    fun 悬挂标题随框首出现一次且跨页仅显式克隆时重复封边() {
+        val body = "<div class='panel'><div class='label'>标题</div>" + "<p>条目</p>".repeat(13) + "</div>"
+        val css = ".panel{position:relative;border:3px double blue;padding:5px;border-radius:8px}" +
+            ".label{position:absolute;left:8%;top:-5px;background:blue}"
+        val pages = render(body, css)
+        assertEquals(2, pages.size)
+        assertEquals(listOf(true, false), pages.map { it.borders.single().starts })
+        assertEquals(listOf(false, true), pages.map { it.borders.single().ends })
+        assertTrue(pages.none { it.borders.single().clone })
+        assertEquals(0f, pages.last().lines.first().rect.top)
+        assertEquals("标题" + "条目".repeat(13), pages.joinToString("") { it.sourceText })
+        assertTrue(render(body, css + ".label{background:transparent}").all { it.borders.single().clone })
+        for (rule in listOf("box-decoration-break:clone", "-webkit-box-decoration-break:clone")) {
+            val cloned = render(body, css + ".panel{$rule}")
+            assertTrue(cloned.all { it.borders.single().clone })
+            assertEquals(8f, cloned.last().lines.first().rect.top)
+        }
+    }
 
     @Test
     fun 负层级虚线伪元素跟随父框高度与圆角且不占用正文空间() {

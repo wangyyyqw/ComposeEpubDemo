@@ -36,6 +36,7 @@ internal class CssReaderScope(
         (css.display == CssDisplay.Table && parent?.css?.position == CssPosition.Relative &&
             reader.fontSize != null && element.isNarrowTitleTable())
     private val heading = tag in HEADINGS
+    private val captionedFrame = element.hasRaisedCaption()
     private val titleFrame = reader.fontSize != null && css.display == CssDisplay.Block &&
         css.width != null && css.float == CssFloat.None && css.writingMode == CssWritingMode.HorizontalTb &&
         (cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
@@ -60,8 +61,8 @@ internal class CssReaderScope(
         (!flow.hasImage || textLength > 0) &&
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
     // 阅读行高和段距只看排版角色，普通正文的边框和字数不参与。
-    private val preserveSpacing = parent?.titleFrame == true || flow != null && !flow.hasImage &&
-        (css.textAlign == CssTextAlign.Center || narrowFloat ||
+    private val preserveSpacing = parent?.titleFrame == true || parent?.captionedFrame == true ||
+        flow != null && !flow.hasImage && (css.textAlign == CssTextAlign.Center || narrowFloat ||
             parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null)
 
     // 短装饰标签仍保留原来的标点挤压、对齐和行尾补齐规则。

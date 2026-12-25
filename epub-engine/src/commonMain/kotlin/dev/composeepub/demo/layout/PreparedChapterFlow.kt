@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.canGrowForReaderText
+import dev.composeepub.demo.css.hasRaisedCaption
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
@@ -56,7 +57,7 @@ internal class PreparedBox(
     val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
     val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
         node.style.minHeight != null || node.style.maxHeight != null || node.style.breakInsideAvoid ||
-        node.style.clonesDecoration()
+        node.clonesBlockDecoration()
     val retains get() = node.retainsFlowRole(promoted || hasPromotedChild)
 
     fun resolveHeight(measured: Float): Float {
@@ -359,7 +360,7 @@ internal class PreparedChapterFlow(
     private fun closeBox(box: PreparedBox) {
         box.lastContent?.endings?.add(box)
         if (!box.hasBlockChild || !box.retains) return
-        val clone = box.node.style.clonesDecoration()
+        val clone = box.node.clonesBlockDecoration()
         box.band.container = RetainedContainer(box.insetTop, box.insetBottom, clone)
         if (layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis) retainedBands += box.band
         if (box.node.style.hasSpecialAxis()) actualSpecialAxis = true
@@ -579,6 +580,10 @@ internal fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: 
     else -> border.horizontal + border.vertical > 0f
 }
 
+// 悬挂标题只属于首片，未声明分片方式时按 slice 延续外框，避免续页重复封边和内边距。
+private fun StyledElement.clonesBlockDecoration(): Boolean = style.clonesDecoration() &&
+    (style.boxDecorationBreak != null || style.webkitBoxDecorationBreak != null || !hasRaisedCaption())
+
 private fun CssStyle.hasSpecialAxis(): Boolean = writingMode != CssWritingMode.HorizontalTb ||
     (columnCount ?: 1) > 1 || columnWidth != null
 
@@ -592,7 +597,7 @@ private class FlowPreflight {
 
 private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): FlowPreflight {
     val result = FlowPreflight()
-    fun visit(node: StyledElement, parent: StyledElement?, inlineDepth: Int) {
+    fun visit(node: StyledElement, parent: StyledElement?, inlineDepth: Int, parentClones: Boolean) {
         checkCancellation()
         if (node.style.display == CssDisplay.None || node.tag == "br" ||
             node.isRubyAnnotation && node.style.display != CssDisplay.Block) return
@@ -601,18 +606,19 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         if (node.style.writingMode != CssWritingMode.HorizontalTb) result.horizontal = false
         if (node.style.hasSpecialAxis()) result.maySpecialAxis = true
         val role = node.flowRole(inlineDepth)
+        val clones = if (role == FlowRole.Inline) parentClones else node.clonesBlockDecoration()
         if (node.style.display == CssDisplay.InlineBlock && node.style.canGrowForReaderText &&
             node.style.clonesDecoration()) result.mayClone = true
         if (role != FlowRole.Inline && parent != null) {
-            if (parent.retainsFlowRole(role == FlowRole.PromotedBlock) && parent.style.clonesDecoration()) result.mayClone = true
+            if (parentClones && parent.retainsFlowRole(role == FlowRole.PromotedBlock)) result.mayClone = true
             // 提升盒自身可能包含实际块；这里只保持候选，不承诺形成片段。
-            if (role == FlowRole.PromotedBlock && node.style.clonesDecoration()) result.mayClone = true
+            if (role == FlowRole.PromotedBlock && clones) result.mayClone = true
         }
         val block = if (role == FlowRole.Inline) parent else node
         val depth = if (role == FlowRole.Inline) inlineDepth + 1 else 0
-        for (child in node.children) if (child is StyledElement) visit(child, block, depth)
+        for (child in node.children) if (child is StyledElement) visit(child, block, depth, clones)
     }
-    visit(root, null, 0)
+    visit(root, null, 0, false)
     return result
 }
 
