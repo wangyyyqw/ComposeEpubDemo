@@ -10,6 +10,21 @@ import kotlin.test.assertTrue
 
 class EpubLinksTest {
     @Test
+    fun 脚注链接优先目标定义且不覆盖显式属性注文() = withLinkedBook { book ->
+        val chapter = book.loadChapter(0)
+        fun resolve(label: String): EpubFootnote {
+            val link = chapter.links.single { it.label == label }
+            return assertNotNull(book.resolveLink(chapter, link.sourcePath)?.footnote)
+        }
+        val linked = resolve("跨章注")
+        assertEquals("第一段注文\n第二段注文", linked.text)
+        assertEquals(listOf("OPS/images/note.png"), linked.imagePaths)
+        assertEquals("备用文字", resolve("失效注").text)
+        assertEquals("独立注文", resolve("独立注").text)
+        assertEquals("属性正文", resolve("属性注").text)
+    }
+
+    @Test
     fun 多看简易脚注仅在缺失目标时使用纯文本替代内容() = withLinkedBook { book ->
         val chapter = book.loadChapter(0)
         fun note(label: String): EpubFootnote? {
@@ -266,6 +281,10 @@ private fun withLinkedBook(test: (EpubBook) -> Unit) {
               <a href="https://example.org/#n1">外链</a>
               <a class="duokan-footnote" href="#missing" alt="注释&lt;一&gt;">简注</a>
               <a class="duokan-footnote" href="./notes.xhtml#n1" alt="不覆盖">富注</a>
+              <a epub:type="noteref" href="./notes.xhtml#n1" title="多条摘录">跨章注</a>
+              <a class="duokan-footnote" href="#missing" title="备用文字">失效注</a>
+              <a title="独立注文">独立注</a>
+              <a class="duokan-footnote" href="./notes.xhtml#n1" title="多条摘录" data-wr-footernote="属性正文">属性注</a>
             </body></html>
         """.trimIndent(),
         "OPS/notes.xhtml" to """

@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -42,6 +43,44 @@ import org.jetbrains.skia.Image
 
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
+    @Test
+    fun 多看图片注号共用标题时分别显示目标注文及其作者样式() {
+        val entries = Fixture.entries() + ("OPS/chapter0.xhtml" to """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><head><style>
+              sup img { height:1em; width:auto; vertical-align:text-top }
+              .duokan-footnote-item { font-size:80%; text-align:left; line-height:100% }
+              li.duokan-footnote-item a { font-family:fzfs,sans-serif }
+              a { color:#050006; font-size:1em; font-weight:bold }
+            </style></head><body><p>甲<sup><a class="duokan-footnote" href="#n1" id="r1" title="甲注 乙注"><img src="note.png"/></a></sup>
+            乙<sup><a class="duokan-footnote" href="#n2" id="r2" title="甲注 乙注"><img src="note.png"/></a></sup></p>
+            <aside epub:type="footnote"><ol class="duokan-footnote-content">
+              <li class="duokan-footnote-item" id="n1"><a href="#r1">甲注</a></li>
+              <li class="duokan-footnote-item" id="n2"><a href="#r2" title="正文摘录">乙注</a></li>
+            </ol></aside></body></html>
+        """.trimIndent().encodeToByteArray())
+        withFootnoteSession(entries = entries) { fixture ->
+            val reader = fixture.reader
+            reader.setViewport(IntSize(364, 683), fixture.measurer, CssReaderStyle(fontSize = 20f))
+            val page = awaitCurrentPage(reader)
+            assertEquals(2, page.images.size)
+            for ((index, expected) in listOf("甲注", "乙注").withIndex()) {
+                val hit = assertNotNull(reader.hitTestCurrentPage(page.images[index].contentRect.center))
+                val popup = assertNotNull(reader.prepareFootnoteFromHit(hit, page, 0, reader.navigationVersion) {})
+                val fonts = assertNotNull(popup.fonts)
+                val text = try { fonts.text.dialogText() } finally { fonts.close() }
+                assertEquals(expected, text.text)
+                val note = assertNotNull(popup.resolved.footnote)
+                assertEquals(expected, note.text)
+                assertTrue(note.imagePaths.isEmpty())
+                val run = assertNotNull(note.displayContent).paragraphs.single().runs.single()
+                assertEquals("fzfs", run.style.fontFamilies.first())
+                val span = text.spanStyles.single().item
+                assertEquals(16f, span.fontSize.value)
+                assertEquals(Color(0xff050006), span.color)
+            }
+        }
+    }
+
     @Test
     fun 章末数字回链按注号弹出且正文仅移除注释和专用分隔线() {
         val entries = sameChapterEntries() + ("OPS/chapter0.xhtml" to """

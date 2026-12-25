@@ -74,19 +74,7 @@ private fun collectLinks(
         element.attributes["id"]?.let { ids.getOrPut(it) { element } }
         element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
         if (localFragments != null && element.tag == "a") element.attributes["name"]?.let(localFragments::add)
-        val href = if (element.tag == "a" || element.tag == "area") {
-            element.attributes["href"] ?: element.attributes["xlink:href"]
-        } else null
-        val direct = element.directNote()
-        if (!href.isNullOrBlank() || direct != null) {
-            val label = element.noteText(includeBacklinks = true, checkCancellation = checkCancellation)
-                .replace("\uFFFC", "").replace(whitespace, " ").trim()
-            // 定义容器内带 title 摘录的回链不是“直接注文”；否则其目标会被当成正文注锚而隐藏整段。
-            val backlinkDefinition = insideDefinition && href?.startsWith("#") == true && direct != null
-            val kind = if (backlinkDefinition) EpubLinkKind.Backlink else element.referenceKind(direct)
-            add(EpubLink(path.toList(), href?.trim(), label, kind,
-                if (kind == EpubLinkKind.Backlink) null else direct?.let { it.text ?: it.imageSource }))
-        }
+        element.noteLink(path, insideDefinition, checkCancellation)?.let(::add)
         if (element.tag in ignoredNoteTags) return
         val childInsideDefinition = insideDefinition || element.definitionKind() != null
         for ((index, child) in element.children.withIndex()) {
@@ -400,7 +388,7 @@ internal fun resolveEpubLink(
     val footnote = when {
         reference.kind == EpubLinkKind.Backlink -> null
         target == null && reference.kind == EpubLinkKind.Footnote && reference.inlineNote == null ->
-            source.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.duokanAltNote()
+            source.root.elementChain(reference.sourcePath, checkCancellation)?.last()?.fallbackNote()
         reference.inlineNote != null -> directFootnote(reference, source, checkCancellation)
         split != null && linked != null && target != null -> linked.first.splitFootnote(target.path, marker, checkCancellation)
         linked != null && target != null -> linkedFootnote(linked.first, target.path, marker,
@@ -590,12 +578,27 @@ private fun EpubElement.elementChain(path: List<Int>, checkCancellation: () -> U
     return result
 }
 
-private fun EpubElement.referenceKind(direct: DirectNote?): EpubLinkKind = when {
-    isBacklink() -> EpubLinkKind.Backlink
-    hasSemantics("endnote", "rearnote", "doc-endnote") -> EpubLinkKind.Endnote
-    direct != null || hasSemantics("noteref", "footnote", "doc-noteref", "doc-footnote") ||
-        classTokens().any { "noteref" in it || "footnote" in it } -> EpubLinkKind.Footnote
-    else -> EpubLinkKind.Link
+private fun EpubElement.noteLink(path: List<Int>, insideDefinition: Boolean, checkCancellation: () -> Unit): EpubLink? {
+    val href = if (tag == "a" || tag == "area") (attributes["href"] ?: attributes["xlink:href"])?.trim() else null
+    val direct = directNote()
+    if (href.isNullOrEmpty() && direct == null) return null
+    val label = noteText(includeBacklinks = true, checkCancellation = checkCancellation)
+        .replace("\uFFFC", "").replace(whitespace, " ").trim()
+    // 定义内带正文摘录的回链不能反过来把正文段落当作脚注隐藏。
+    if (isBacklink() || insideDefinition && href?.startsWith("#") == true && direct != null) {
+        return EpubLink(path.toList(), href, label, EpubLinkKind.Backlink)
+    }
+    val kind = when {
+        hasSemantics("endnote", "rearnote", "doc-endnote") -> EpubLinkKind.Endnote
+        hasSemantics("noteref", "footnote", "doc-noteref", "doc-footnote") ||
+            classTokens().any { "noteref" in it || "footnote" in it } -> EpubLinkKind.Footnote
+        else -> EpubLinkKind.Link
+    }
+    // 多个注号可能共用整组注文作为 title。明确的脚注链接按 href 取单条定义及其 CSS。
+    val linkedTitle = direct?.titleOnly == true && !href.isNullOrEmpty() && kind == EpubLinkKind.Footnote
+    val inline = if (linkedTitle) null else direct?.text ?: direct?.imageSource
+    val resolved = if (kind == EpubLinkKind.Link && direct != null) EpubLinkKind.Footnote else kind
+    return EpubLink(path.toList(), href, label, resolved, inline)
 }
 
 // 数字注号既可指向注释段本身，也可指向段首的回链锚点。
@@ -627,15 +630,17 @@ private fun EpubElement.classTokens(): List<String> = attributes["class"].orEmpt
 private fun EpubElement.isBacklink(): Boolean = hasSemantics("backlink", "doc-backlink") ||
     classTokens().any { it in setOf("duokan-footnote-back", "footnote-backref") }
 
-/** 多看简易脚注的 alt 是纯文本，目标存在时仍使用原有图文定义。 */
-private fun EpubElement.duokanAltNote(): EpubFootnote? {
-    if (tag != "a" || "duokan-footnote" !in classTokens()) return null
-    val text = attributes["alt"]?.trim()?.takeIf(String::isNotEmpty) ?: return null
+/** 链接失效时只显示提示文字，不能把正文中的图片注号投影成注文。 */
+private fun EpubElement.fallbackNote(): EpubFootnote? {
+    if (tag != "a") return null
+    val text = attributes["title"]?.trim()?.takeIf(String::isNotEmpty)
+        ?: attributes["alt"]?.trim()?.takeIf { it.isNotEmpty() && "duokan-footnote" in classTokens() }
+        ?: return null
     val root = EpubElement("body", emptyMap(), listOf(EpubText(text)))
     return EpubFootnote(EpubLinkKind.Footnote, text, emptyList(), root, null)
 }
 
-private data class DirectNote(val text: String?, val imageSource: String?)
+private data class DirectNote(val text: String?, val imageSource: String?, val titleOnly: Boolean)
 
 private fun EpubElement.directNote(): DirectNote? {
     if (attributes.isEmpty()) return null
@@ -653,7 +658,7 @@ private fun EpubElement.directNote(): DirectNote? {
             listOfNotNull(attributes["alt"], attributes["title"]).firstOrNull { it.isNotBlank() }?.trim()
         } else null
     val image = values.firstOrNull { it.first in directImageAttributes && it.second.isNoteImageSource() }?.second
-    return if (text != null || image != null) DirectNote(text, image) else null
+    return if (text != null || image != null) DirectNote(text, image, titleOnly = tag == "a" && values.isEmpty()) else null
 }
 
 private fun String.isNoteImageSource(): Boolean = startsWith("file:", ignoreCase = true) ||
