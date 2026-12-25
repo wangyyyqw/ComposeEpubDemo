@@ -20,6 +20,77 @@ class TablePageFlowRegressionTest {
         "table{width:240px;table-layout:fixed;border-collapse:collapse}td,th{padding:4px;vertical-align:middle}"
 
     @Test
+    fun 跨页表框贴着每页实际格位封边且不叠加折叠细线() {
+        val rows = "<tr><td style='border:.5px solid black'>甲</td></tr>".repeat(10)
+        checkFlow("<table style='border:1px solid black'>$rows</table>") { pages ->
+            assertTrue(pages.size >= 3)
+            for (page in pages) {
+                val frame = page.borders.single { !it.tableCell }
+                val cells = page.tableFlowLines.single().cells
+                assertTrue(frame.clone)
+                assertEquals(frame.rect.top + 1f, cells.first().rect.top, .01f)
+                assertEquals(cells.last().rect.bottom + 1f, frame.rect.bottom, .01f)
+                assertTrue(frame.rect.bottom <= page.viewportHeight)
+                val borders = page.borders.filter { it.tableCell }
+                assertEquals(0f, borders.first().sides.top.effectiveWidth)
+                assertEquals(0f, borders.last().sides.bottom.effectiveWidth)
+                assertEquals(.5f, borders[0].sides.bottom.effectiveWidth + borders[1].sides.top.effectiveWidth)
+            }
+        }
+    }
+
+    @Test
+    fun 单元格独立跨页时逐页封边且保留显式切片() {
+        val lines = (1..17).joinToString("<br/>") { "A$it" }
+        for (rule in listOf("", "box-decoration-break:slice", "-webkit-box-decoration-break:slice")) {
+            val frame = if (rule.isEmpty()) "" else "border:2px solid black;"
+            val body = "<table style='$frame$rule'><tr><td style='border:1px solid black'>$lines</td></tr></table>"
+            checkFlow(body) { pages ->
+                assertTrue(pages.size >= 3)
+                for ((index, page) in pages.withIndex()) {
+                    assertEquals(if (rule.isEmpty()) 1 else 2, page.borders.size)
+                    for (border in page.borders) {
+                        assertEquals(rule.isEmpty(), border.clone)
+                        assertEquals(index == 0, border.starts)
+                        assertEquals(index == pages.lastIndex, border.ends)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 重复表头与跨行跨列单元格共用细线且页首页尾保留外框() {
+        val cell = "style='border:.5px solid black'"
+        val rows = "<tr><th rowspan='8' $cell>题</th><td $cell>甲</td></tr>" +
+            "<tr><td $cell>乙</td></tr>".repeat(7)
+        val head = "<thead><tr><th colspan='2' $cell>表头</th></tr></thead>"
+        checkFlow("<table style='border:1px solid black'>$head<tbody>$rows</tbody></table>") { pages ->
+            assertTrue(pages.size > 1)
+            for (page in pages) {
+                val frame = page.borders.single { !it.tableCell }
+                val borders = page.borders.filter { it.tableCell }
+                assertTrue(frame.clone)
+                assertEquals(.5f, borders.first().sides.bottom.effectiveWidth)
+                assertEquals(.5f, borders[1].sides.right.effectiveWidth)
+                assertTrue(borders.all { it.sides.top.effectiveWidth == 0f && it.sides.left.effectiveWidth == 0f })
+                assertEquals(0f, borders[1].sides.bottom.effectiveWidth)
+                assertEquals(0f, borders.last().sides.bottom.effectiveWidth)
+            }
+        }
+    }
+
+    @Test
+    fun 跨页合并格短标题按本页可见高度居中且只出现一次() {
+        val rows = "<tr><th rowspan='8'>题</th><td>甲</td></tr>" + "<tr><td>乙</td></tr>".repeat(7)
+        checkFlow("<table>$rows</table>") { pages ->
+            val title = pages.flatMap { it.tableLines }.single { it.textLayout.layoutInput.text.text == "题" }
+            val first = pages.first().tableFlowLines.single().cells.first()
+            assertEquals(first.rect.center.y, title.rect.center.y, .01f)
+        }
+    }
+
+    @Test
     fun 试排表格时先为续页底部内边距留位() {
         val rows = "<tr><td>A</td></tr>".repeat(10)
         val body = "<p>前文</p><div style='padding-bottom:20px;box-decoration-break:clone'>" +

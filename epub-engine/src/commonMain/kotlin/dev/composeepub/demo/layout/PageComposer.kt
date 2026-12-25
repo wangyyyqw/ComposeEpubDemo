@@ -81,6 +81,34 @@ private data class ActiveBand(val box: PreparedBox, val start: Double, var start
     var pendingPositioned: List<PreparedPositioned> = emptyList(), var floatBottom: Float = 0f) {
     val band get() = box.band
 }
+/** 每片按网格顺序记录已画的右边和下边。只有整条边都重合时才省略后一格的同色实线。 */
+private class CollapsedCellEdges {
+    private val above = mutableMapOf<Int, ReaderBorder>()
+    private val left = mutableMapOf<Int, ReaderBorder>()
+
+    fun merge(border: ReaderBorder, cell: MeasuredTableCell, rows: IntRange): ReaderBorder {
+        if (border.borderImage != null) return border
+        val sides = border.sides
+        val columns = cell.column until cell.column + cell.colspan
+        val visible = maxOf(rows.first, cell.row)..minOf(rows.last, cell.row + cell.rowspan - 1)
+        val sharedTop = sides.top.style == CssBorderStyle.Solid && columns.all { column ->
+            val other = above[column] ?: return@all false
+            other.sides.bottom == sides.top && abs(other.rect.bottom - border.rect.top) < .01f
+        }
+        val sharedLeft = sides.left.style == CssBorderStyle.Solid && visible.all { row ->
+            val other = left[row] ?: return@all false
+            other.sides.right == sides.left && abs(other.rect.right - border.rect.left) < .01f
+        }
+        for (column in columns) above[column] = border
+        for (row in visible) left[row] = border
+        if (!sharedTop && !sharedLeft) return border
+        return border.copy(sides = sides.copy(
+            top = if (sharedTop) CssBorderSide() else sides.top,
+            left = if (sharedLeft) CssBorderSide() else sides.left,
+        ))
+    }
+}
+
 private class PositionedPlacement(val event: PreparedPositioned, val staticTop: Float, val order: Int)
 private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false,
     val order: Int = 0, val publication: Boolean = false)
@@ -1489,11 +1517,13 @@ internal class PageComposer(
         }
         val flowOrder = draft.nextOrder()
         val cells = mutableListOf<ReaderTableCell>()
+        val edges = if (table.element.style.display == CssDisplay.Table &&
+            table.element.style.borderCollapse == CssBorderCollapse.Collapse) CollapsedCellEdges() else null
         if (piece.headerOffset > 0f) {
             val header = rect.copy(top = bodyTop, bottom = body.top)
-            addCellArea(TableArea(piece, header, rect.bottom, header = true), cells)
+            addCellArea(TableArea(piece, header, rect.bottom, header = true), cells, edges)
         }
-        addCellArea(TableArea(piece, body, rect.bottom, header = false, repeated = repeated), cells)
+        addCellArea(TableArea(piece, body, rect.bottom, header = false, repeated = repeated), cells, edges)
         draft.tableFlowLines += ReaderTableFlowLine(body.bottom, flowOrder, cells, currentPaintGroupId())
         if (caption != null && caption.bottom) {
             addTableCaption(caption, Offset(left, body.bottom), rect, piece.source == null, repeated)
@@ -1577,6 +1607,8 @@ internal class PageComposer(
     private class TableArea(
         val piece: TablePiece, val clip: Rect, val bottom: Float, header: Boolean, val repeated: Boolean = header,
     ) {
+        val atTop = (header || piece.headerOffset == 0f) && piece.topCaption == 0f
+        val atBottom = !header && piece.bottomCaption == 0f
         // 重复表头中的内表仍绘制全部数据行，但不再消费章节原文和定位。
         val rows = if (header) 0 until piece.table.headerRowCount else piece.startRow until piece.endRow
         val top = piece.table.rowYs[rows.first]
@@ -1586,7 +1618,7 @@ internal class PageComposer(
             cell.rect.bottom <= piece.table.rowYs[piece.endRow] + .01f
     }
 
-    private fun addCellArea(area: TableArea, cells: MutableList<ReaderTableCell>) {
+    private fun addCellArea(area: TableArea, cells: MutableList<ReaderTableCell>, edges: CollapsedCellEdges?) {
         val table = area.piece.table
         addRowBackgrounds(table, area.origin, area.clip, area.rows)
         for (cell in table.cells) {
@@ -1596,12 +1628,12 @@ internal class PageComposer(
             val visible = cell.rect.translate(area.origin).intersect(area.clip)
             if (visible.isEmpty) continue
             cell.sourcePath?.let { cells += ReaderTableCell(it, visible, draft.paintOrder) }
-            if (!cell.hidesDecoration) addTableCellDecoration(area, cell, visible)
+            if (!cell.hidesDecoration) addTableCellDecoration(area, cell, visible, edges)
             addTableCellLines(area, cell, visible)
         }
     }
 
-    private fun addTableCellDecoration(area: TableArea, cell: MeasuredTableCell, visible: Rect) {
+    private fun addTableCellDecoration(area: TableArea, cell: MeasuredTableCell, visible: Rect, edges: CollapsedCellEdges?) {
         val table = area.piece.table
         val style = cell.style
         // 列宽累加可能落在整点前后一个浮点间距。只校正表格装饰，保留命中与来源的原始矩形。
@@ -1616,15 +1648,19 @@ internal class PageComposer(
         val starts = area.starts(cell) && !table.rows[cell.row].continuation
         val ends = area.ends(cell) && !cell.continues
         val border = style.readerBorder(decoration, starts, ends) ?: return
-        addBorder(border.mergeTableFrame(table, cell).copy(
-            clone = !tableCell && table.rows[cell.row].flexSource != null && style.clonesDecoration(),
+        val clone = if (tableCell) style.clonesDecoration(table.element.style)
+            else table.rows[cell.row].flexSource != null && style.clonesDecoration()
+        val merged = edges?.merge(border, cell, area.rows) ?: border
+        addBorder(merged.mergeTableFrame(area, cell).copy(
+            clone = clone,
             tableCell = tableCell,
             clipBottom = area.bottom.takeIf { table.element.style.transforms.isEmpty() },
         ))
     }
 
     /** 折叠表格最外一圈的实线与表框共用位置，避免两条相邻实线叠加宽度。 */
-    private fun ReaderBorder.mergeTableFrame(table: MeasuredTable, cell: MeasuredTableCell): ReaderBorder {
+    private fun ReaderBorder.mergeTableFrame(area: TableArea, cell: MeasuredTableCell): ReaderBorder {
+        val table = area.piece.table
         val style = table.element.style
         val frame = style.border
         if (style.display != CssDisplay.Table || style.borderCollapse != CssBorderCollapse.Collapse ||
@@ -1637,9 +1673,11 @@ internal class PageComposer(
         val left = shared(cell.rect.left == 0f && padding.left.resolve(table.width) == 0f, frame.left, sides.left)
         val right = shared(abs(cell.rect.right - table.width) < .01f && padding.right.resolve(table.width) == 0f,
             frame.right, sides.right)
-        val top = shared(starts && cell.row == 0 && table.caption?.bottom != false &&
+        val clone = style.clonesDecoration() && !publicationSpecialAxis
+        val top = shared(area.atTop && abs(rect.top - area.clip.top) < .01f && (clone || starts && cell.row == 0) &&
             padding.top.resolve(table.width) == 0f, frame.top, sides.top)
-        val bottom = shared(ends && cell.row + cell.rowspan == table.rows.size && table.caption?.bottom != true &&
+        val bottom = shared(area.atBottom && abs(rect.bottom - area.clip.bottom) < .01f &&
+            (clone || ends && cell.row + cell.rowspan == table.rows.size) &&
             padding.bottom.resolve(table.width) == 0f, frame.bottom, sides.bottom)
         if (left + right + top + bottom == 0f) return this
         fun CssBorderSide.winner(width: Float) = if (width > effectiveWidth) CssBorderSide() else this
@@ -1666,7 +1704,9 @@ internal class PageComposer(
                 val rect = line.rect.translate(origin)
                 val style = line.piece.table.element.style
                 addBackground(style.readerBackground(rect))
-                addBorder(style.readerBorder(rect, line.starts, line.ends))
+                addBorder(style.readerBorder(rect, line.starts, line.ends)?.copy(
+                    clone = style.display == CssDisplay.Table && style.clonesDecoration(),
+                ))
                 addTablePiece(line.piece, rect.left, rect.top, area.repeated)
                 continue
             }
@@ -2092,7 +2132,12 @@ internal class PageComposer(
             checkCancellation()
             active.floatBottom = 0f
             draft.bands[active.band]?.let { range ->
-                if (!range.publication) draft.bands[active.band] = range.copy(bottom = maxOf(range.top, height - outerBottom))
+                if (!range.publication) {
+                    // 整行提前换页时，表框贴住本片末行，不能把页内余白围成一个空格。
+                    val table = active.box.node.style.display == CssDisplay.Table && active.band.container?.clone == true
+                    val bottom = if (table) range.bottom + active.box.insetBottom else height - outerBottom
+                    draft.bands[active.band] = range.copy(bottom = maxOf(range.top, bottom))
+                }
                 active.continued = true
                 outerBottom += active.band.container?.takeIf { it.clone }?.bottom ?: 0f
             }

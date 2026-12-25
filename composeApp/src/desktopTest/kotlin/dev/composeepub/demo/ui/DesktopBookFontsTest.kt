@@ -147,6 +147,12 @@ class DesktopBookFontsTest {
     }
 
     @Test
+    fun 表头黑体缩写使用黑体回退且不覆盖同名书内字体() {
+        assertEquals(FrozenFontRequest(listOf("黑体")).sequence, FrozenFontRequest(listOf("ht")).sequence)
+        assertEquals("ht", FrozenFontRequest(listOf("ht"), setOf("ht")).primary)
+    }
+
+    @Test
     fun `默认和黑体完整请求按真实系统字体记录可用及缺失族`() {
         val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
         val lease = fixture.fonts.chapterLease(fixture.chapter, fixture::read)

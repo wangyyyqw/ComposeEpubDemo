@@ -9,6 +9,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
@@ -43,6 +44,7 @@ internal data class MeasuredTableCell(
     val nestedFlex: NestedFlex? = null,
     val continues: Boolean = false,
     val nested: List<NestedTablePart> = emptyList(),
+    val column: Int = 0,
 ) {
     val parts: List<CellPart> = if (nested.isEmpty()) lines else (lines + nested).sortedBy { it.rect.top }
 }
@@ -183,25 +185,21 @@ internal class TableLayout(
                 val prepared = cellBuilders.getValue(slot.row to slot.cellIndex)
                 val contentWidth = (slot.width - prepared.horizontalInset).coerceAtLeast(1f)
                 val content = prepared.layout(contentWidth, paragraphs, checkCancellation)
-                val free = (slot.height - prepared.paintVerticalInset - content.height).coerceAtLeast(0f)
-                val verticalAlign = rows[slot.row].cells[slot.cellIndex].node.style.verticalAlign
-                val align = when (verticalAlign) {
-                    dev.composeepub.demo.css.CssVerticalAlign.Middle -> free / 2f
-                    dev.composeepub.demo.css.CssVerticalAlign.Bottom -> free
-                    else -> 0f
-                }
+                val style = rows[slot.row].cells[slot.cellIndex].node.style
+                val align = style.cellAlignment(slot.height - prepared.paintVerticalInset - content.height)
                 val delta = Offset(
                     slot.rect.left + prepared.contentLeft,
                     slot.rect.top + prepared.contentTop + align,
                 )
                 measuredCells += MeasuredTableCell(
                     slot.row, slot.cellIndex, slot.colspan, slot.rowspan, slot.rect,
-                    rows[slot.row].cells[slot.cellIndex].node.style,
+                    style,
                     content.lines.map { it.translated(delta) },
                     prepared.content.startOffset, prepared.content.endOffset,
                     prepared.content.paragraphs.isEmpty(), prepared.content.cell.sourcePath,
                     prepared.contentTop, prepared.verticalInset,
                     nested = content.nested.map { it.translated(delta) },
+                    column = slot.startColumn,
                 )
             }
         }
@@ -389,6 +387,12 @@ private fun row(node: StyledElement, header: Boolean): TableRowSource = TableRow
 
 private fun StyledElement.spanAttribute(name: String): Int =
     attributes[name]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
+internal fun CssStyle.cellAlignment(free: Float): Float = when (verticalAlign) {
+    CssVerticalAlign.Middle -> free.coerceAtLeast(0f) / 2f
+    CssVerticalAlign.Bottom -> free.coerceAtLeast(0f)
+    else -> 0f
+}
 
 private fun cellInsets(style: CssStyle, collapse: Boolean, reference: Float): CellInset {
     fun side(width: Float) = if (collapse) width / 2f else width

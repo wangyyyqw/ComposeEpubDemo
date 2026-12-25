@@ -432,7 +432,10 @@ internal class PreparedChapterFlow(
 
     fun table(table: MeasuredTable, box: FlowBox) {
         offset = table.endOffset
-        if (table.cells.isNotEmpty()) emitContent(PreparedTable(table, box))
+        if (table.cells.isEmpty()) return
+        // 表格行和格合并成单个事件，仍需为每一片预留表框和内边距。
+        if (table.element.style.display == CssDisplay.Table) boxes.last().hasBlockChild = true
+        emitContent(PreparedTable(table, box))
     }
 
     fun multicol(multicol: MeasuredMulticol, box: FlowBox) {
@@ -566,17 +569,20 @@ internal fun StyledElement.flowRole(inlineDepth: Int): FlowRole = when {
 
 internal fun StyledElement.retainsFlowRole(promoted: Boolean): Boolean =
     style.writingMode == CssWritingMode.HorizontalTb && tag != "html" && tag != "body" &&
-        (tag in containerTags || promoted)
+        (tag in containerTags || promoted || style.display == CssDisplay.Table)
 
 private val containerTags = setOf("div", "section", "article", "aside", "main", "header", "footer", "blockquote", "figure", "h1", "h2", "h3", "h4", "h5", "h6")
 // 冻结 BlockBuilder 的默认块角色；CSS 把默认行内节点设为 block 后才产生提升事件。
 private val parsedBlockTags = containerTags + setOf("html", "body", "p", "pre", "nav", "ul", "ol", "li", "dl", "dt", "dd",
     "figcaption", "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "hr", "form", "fieldset")
 
-internal fun CssStyle.clonesDecoration(): Boolean = when (boxDecorationBreak ?: webkitBoxDecorationBreak) {
+internal fun CssStyle.clonesDecoration(table: CssStyle? = null): Boolean = when (
+    boxDecorationBreak ?: webkitBoxDecorationBreak ?: table?.boxDecorationBreak ?: table?.webkitBoxDecorationBreak
+) {
     CssBoxDecorationBreak.Slice -> false
     CssBoxDecorationBreak.Clone -> true
-    else -> border.horizontal + border.vertical > 0f
+    // 表格边线默认分片闭合，九宫格边图仅在作者显式指定 clone 时重复。
+    else -> (borderImage == null || table == null && display != CssDisplay.Table) && border.horizontal + border.vertical > 0f
 }
 
 private fun CssStyle.hasSpecialAxis(): Boolean = writingMode != CssWritingMode.HorizontalTb ||
