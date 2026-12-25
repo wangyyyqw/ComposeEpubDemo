@@ -44,22 +44,24 @@ class PositionedPaginationTest {
     }
 
     @Test
-    fun 悬挂标题随框首出现一次且跨页仅显式克隆时重复封边() {
-        val body = "<div class='panel'><div class='label'>标题</div>" + "<p>条目</p>".repeat(13) + "</div>"
+    fun 悬挂标题只出现一次且资料框默认每页闭合并保留内边距() {
+        val body = "<div class='panel'><div class='label'>标题</div>" + "<p>条目</p>".repeat(21) + "</div>"
         val css = ".panel{position:relative;border:3px double blue;padding:5px;border-radius:8px}" +
             ".label{position:absolute;left:8%;top:-5px;background:blue}"
         val pages = render(body, css)
-        assertEquals(2, pages.size)
-        assertEquals(listOf(true, false), pages.map { it.borders.single().starts })
-        assertEquals(listOf(false, true), pages.map { it.borders.single().ends })
-        assertTrue(pages.none { it.borders.single().clone })
-        assertEquals(0f, pages.last().lines.first().rect.top)
-        assertEquals("标题" + "条目".repeat(13), pages.joinToString("") { it.sourceText })
-        assertTrue(render(body, css + ".label{background:transparent}").all { it.borders.single().clone })
-        for (rule in listOf("box-decoration-break:clone", "-webkit-box-decoration-break:clone")) {
-            val cloned = render(body, css + ".panel{$rule}")
-            assertTrue(cloned.all { it.borders.single().clone })
-            assertEquals(8f, cloned.last().lines.first().rect.top)
+        assertEquals(3, pages.size)
+        assertEquals("标题" + "条目".repeat(21), pages.joinToString("") { it.sourceText })
+        for (page in pages) {
+            val border = page.borders.single()
+            assertTrue(border.clone)
+            assertNotNull(border.roundedBox)
+            assertTrue(page.lines.last().rect.bottom <= border.rect.bottom - 8f)
+        }
+        assertTrue(pages.drop(1).all { it.lines.first().rect.top == 8f })
+        for (rule in listOf("box-decoration-break:slice", "-webkit-box-decoration-break:slice")) {
+            val sliced = render(body, css + ".panel{$rule}")
+            assertTrue(sliced.none { it.borders.single().clone })
+            assertEquals(0f, sliced.last().lines.first().rect.top)
         }
     }
 
