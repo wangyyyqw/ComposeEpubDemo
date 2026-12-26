@@ -3,6 +3,7 @@
 import unittest
 
 import css_compatibility_evidence as evidence
+import css_compatibility_borders as borders
 import css_compatibility_geometry as geometry
 import css_compatibility_paint as paint
 import css_compatibility_mechanisms as mechanisms
@@ -11,6 +12,48 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_dotted_border_rejects_square_marks_with_the_same_centerline(self):
+        config = {"insets": [0, 0, 0, 0], "dpr": 3}
+        rect = (2, 2, 48, 8)
+        box = borders.BorderBox("对照盒", rect, (borders.Edge("dotted", 4), *[borders.Edge()] * 3))
+        white, blue = b"\xff\xff\xff", bytes(borders.BLUE)
+        statuses = []
+        for square in (False, True):
+            rows = []
+            for py in range(36):
+                dy = (py + 0.5) / 3 - 4
+                row = bytearray()
+                for px in range(156):
+                    x = (px + 0.5) / 3
+                    dx = (x - 2) % 8 - 2
+                    painted = 2 <= x < 50 and (
+                        abs(dx) <= 2 and abs(dy) <= 2 if square else dx**2 + dy**2 <= 4
+                    )
+                    row.extend(blue if painted else white)
+                rows.append(row)
+            results = borders.pattern_check((156, 36, 3, rows), config, box, 0)
+            statuses.append([item["status"] for item in results])
+        self.assertEqual([["通过", "通过"], ["通过", "失败"]], statuses)
+
+    def test_thin_dotted_rule_separates_circle_coverage_from_square(self):
+        edge = borders.Edge("dotted", 1)
+        box = borders.BorderBox("1px 点线", (2, 2, 28, 1), (edge, *[borders.Edge()] * 3))
+        config = {"insets": [0, 0, 0, 0], "dpr": 3}
+        statuses = []
+        for square in (False, True):
+            rows = []
+            for y in range(18):
+                row = bytearray()
+                for x in range(96):
+                    samples = [((x + (i + 0.5) / 4 - 6) % 6 - 1.5, y + (j + 0.5) / 4 - 7.5)
+                               for j in range(4) for i in range(4)]
+                    alpha = sum(abs(dx) <= 1.5 and abs(dy) <= 1.5 if square else dx**2 + dy**2 <= 2.25
+                                for dx, dy in samples) / 16 if 6 <= x < 90 else 0
+                    row.extend(round(255 + alpha * (component - 255)) for component in edge.color)
+                rows.append(row)
+            statuses.append(borders.thin_dot_check((96, 18, 3, rows), config, box, 0)["status"])
+        self.assertEqual(["通过", "失败"], statuses)
+
     def test_media_exact_boundary_requires_both_conditions(self):
         near = {"displayText": "偏移默认 auto", "rect": [0, 0, 80, 22]}
         inherited = {"displayText": "显式继承左偏移", "rect": [30, 0, 80, 22]}
