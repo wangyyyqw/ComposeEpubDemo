@@ -9,13 +9,17 @@ BOOKS = ("mixed", "notes", "plain")
 ACTIONS = ("turn", "hit", "miss", "scroll")
 
 
+def percentile_index(count, quantile):
+    return math.ceil(count * quantile) - 1
+
+
 def percentiles(values):
     if not values:
         return {"count": 0}
     ordered = sorted(values)
     return {"count": len(values), "p50Ms": statistics.median(values) / 1e6,
-            "p95Ms": ordered[math.ceil(len(values) * .95) - 1] / 1e6,
-            "p99Ms": ordered[math.ceil(len(values) * .99) - 1] / 1e6}
+            "p95Ms": ordered[percentile_index(len(values), .95)] / 1e6,
+            "p99Ms": ordered[percentile_index(len(values), .99)] / 1e6}
 
 
 def frame_stats(frames, action):
@@ -38,8 +42,14 @@ def frame_stats(frames, action):
 
 def summarize(data):
     samples = data["samples"]
+    stages = data.get("stages", [])
+    first_chapter_stages = {}
+    for label, phase, index, name, duration in stages:
+        if index == 0 and phase in ("open", "reflow"):
+            first_chapter_stages.setdefault((label, phase), []).append({"name": name, "durationMs": duration / 1e6})
     timed = {}
     warmup = {}
+    tail = {}
     for book in BOOKS:
         for phase in ("open", "reflow"):
             key = f"{book}/{phase}"
@@ -49,12 +59,21 @@ def summarize(data):
                 raise ValueError(f"{key} 缺少完整测量轮次")
             warmup[key] = rounds.pop(book + "-0") / 1e6
             timed[key] = percentiles(list(rounds.values()))
-    return dict(source=data["source"], revision=data["revision"], warmupMs=warmup, timed=timed,
+            tail[key] = tail_samples(rounds, phase, first_chapter_stages)
+    return dict(source=data["source"], revision=data["revision"], warmupMs=warmup, timed=timed, tailSamples=tail,
                 peakPssKiB=data["peakPssKiB"],
                 actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in (*ACTIONS, "wait")},
                 crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
-                resources=resource_stats(data.get("resources", [])), phases=stage_stats(data.get("stages", [])),
+                resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
                 frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
+
+
+def tail_samples(rounds, phase, stages):
+    ordered = sorted(rounds.items(), key=lambda sample: sample[1])
+    selected = {"p95": ordered[percentile_index(len(ordered), .95)], "slowest": ordered[-1]}
+    # 阶段可能重复或包含其他阶段，保留同一轮的原始记录顺序。
+    return {key: {"label": label, "totalMs": duration / 1e6, "stages": stages.get((label, phase), [])}
+            for key, (label, duration) in selected.items()}
 
 
 def resource_stats(records):

@@ -146,6 +146,34 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(80, result["after"]["timed"]["mixed/open"]["p95Ms"])
         self.assertEqual(300, result["after"]["frames"]["turn"]["overBudget"])
 
+    def test_tail_samples_keep_only_the_selected_round_and_chapter_stages(self):
+        before, after = report(100_000_000), report(75_000_000)
+        durations = {"notes-0": 600_000_000, "notes-2": 150_000_000, "notes-3": 175_000_000}
+        for row in before["samples"]:
+            if row[1] == "reflow" and row[0] in durations:
+                row[2] = durations[row[0]]
+        before["stages"] = [
+            ["notes-2", "reflow", 0, "prepare", 9_000_000],
+            ["notes-3", "reflow", 0, "firstPage", 60_000_000],
+            ["notes-2", "open", 0, "prepare", 80_000_000],
+            ["notes-2", "reflow", 1, "prepare", 40_000_000],
+            ["notes-2", "reflow", 0, "cascade", 5_000_000],
+            ["notes-2", "reflow", 0, "prepare", 4_000_000],
+            ["notes-4", "reflow", 0, "prepare", 70_000_000],
+        ]
+        result = compare(before, after)
+        self.assertEqual("达标", result["status"])
+        self.assertEqual(150, result["before"]["timed"]["notes/reflow"]["p95Ms"])
+        tail = result["before"]["tailSamples"]["notes/reflow"]
+        self.assertEqual({"label": "notes-2", "totalMs": 150, "stages": [
+            {"name": "prepare", "durationMs": 9}, {"name": "cascade", "durationMs": 5},
+            {"name": "prepare", "durationMs": 4},
+        ]}, tail["p95"])
+        self.assertEqual({"label": "notes-3", "totalMs": 175, "stages": [
+            {"name": "firstPage", "durationMs": 60},
+        ]}, tail["slowest"])
+        self.assertEqual([], result["after"]["tailSamples"]["notes/reflow"]["p95"]["stages"])
+
     def test_incomplete_frames(self):
         after = report(78)
         after["frames"][0][-1] = 2
