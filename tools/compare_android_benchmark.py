@@ -7,6 +7,8 @@ from pathlib import Path
 
 BOOKS = ("mixed", "notes", "plain")
 ACTIONS = ("turn", "hit", "miss", "scroll")
+SCROLL_DIRECTIONS = [0, 1, -1, 1, -1]
+SCROLL_TOUCH_EVENTS_PER_BATCH = 6 * 25
 
 
 def percentile_index(count, quantile):
@@ -40,6 +42,31 @@ def frame_stats(frames, action):
                 overBudgetRatio=sum(total > budget for total, budget in valid) / len(valid) if valid else None)
 
 
+def scroll_protocol(samples, records):
+    if records is None:
+        return dict(available=False, directions=[], forwardTrips=None, returnTrips=None, settled=None, complete=False, batches=[])
+    if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+        raise ValueError("无效的滚动方向诊断")
+    labels = [label for label, phase, _ in samples if phase == "scroll"]
+    directions = [row.get("direction") for row in records]
+    settled = bool(records) and all(row.get("settled") is True for row in records)
+    trips = {1: 0, -1: 0}
+    for previous, current in zip(records, records[1:]):
+        direction = current.get("direction")
+        if direction not in trips or previous.get("label") != current.get("label"):
+            continue
+        endpoints = (0, 1) if direction == 1 else (1, 0)
+        if ((previous.get("chapter"), current.get("chapter")) == endpoints and
+                previous.get("settled") is True and current.get("settled") is True and
+                current.get("handledTouchEvents") == SCROLL_TOUCH_EVENTS_PER_BATCH):
+            trips[direction] += 1
+    complete = (directions == SCROLL_DIRECTIONS and settled and len(labels) == 1 and
+                all(row.get("label") == labels[0] for row in records) and records[0].get("handledTouchEvents") == 0 and
+                trips[1] == trips[-1] == 2)
+    return dict(available=True, directions=directions, forwardTrips=trips[1], returnTrips=trips[-1],
+                settled=settled, complete=complete, batches=records)
+
+
 def summarize(data):
     samples = data["samples"]
     stages = data.get("stages", [])
@@ -70,6 +97,7 @@ def summarize(data):
                   peakPssKiB=data["peakPssKiB"],
                   actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in (*ACTIONS, "wait")},
                   crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
+                  scrollDiagnostics=scroll_protocol(samples, data.get("scrollDiagnostics")),
                   resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
                   frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
     if text:
@@ -145,6 +173,9 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
         failed.append("跨章等待中位数降幅不足 20%")
     if any(not r["crossed"] for r in (a, b)):
         missing.append("滚动跨章")
+    scroll_protocol_comparable = all(r["scrollDiagnostics"]["complete"] for r in (a, b))
+    if not scroll_protocol_comparable:
+        missing.append("滚动往返协议")
     if any(r["resources"]["closed"] != 63 for r in (a, b)):
         missing.append("关闭后资源检查")
     if b["resources"]["outstanding"]:
@@ -153,11 +184,12 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
         pair = [run["frames"][name] for run in (a, b)]
         if any(f["count"] < 300 or f["droppedReports"] for f in pair):
             missing.append(name)
-        if name in ("turn", "scroll") and all(f["count"] for f in pair):
+        if (name == "turn" or name == "scroll" and scroll_protocol_comparable) and all(f["count"] for f in pair):
             if pair[1]["overBudgetRatio"] > pair[0]["overBudgetRatio"]:
                 failed.append(f"{name} 超预算帧率上升")
     status = "未达标" if failed else "证据不足" if missing else "达标"
     return dict(status=status, failed=failed, insufficientFrames=missing, before=a, after=b,
+                scrollProtocolComparable=scroll_protocol_comparable,
                 model=before["model"], hz=before["hz"], tailLimit=tail_limit, memoryLimit=memory_limit)
 
 

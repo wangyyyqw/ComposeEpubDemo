@@ -19,11 +19,15 @@ def report(duration):
                for book in BOOKS for phase in ("open", "reflow") for i in range(21)]
     samples.extend([["notes-20", "wait", duration] for _ in range(20)])
     samples.append(["notes-20", "crossed", 1])
+    samples.append(["notes-20", "scroll", duration])
     resources = [[f"{name}-{i}", "closed", 1, 0, 0, 0, 0, 0] for name in BOOKS for i in range(21)]
     frames = [["mixed-20", phase, 12_000_000, 10_000_000, 0, 0] for phase in ACTIONS for _ in range(300)]
+    diagnostics = [dict(label="notes-20", direction=direction, chapter=chapter, settled=True,
+                        handledTouchEvents=150 if direction else 0)
+                   for direction, chapter in ((0, 0), (1, 1), (-1, 0), (1, 1), (-1, 0))]
     return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
                 density=480, probe="采集器", books={name: name for name in BOOKS}, peakPssKiB=1000,
-                frames=frames, samples=samples, resources=resources)
+                frames=frames, samples=samples, resources=resources, scrollDiagnostics=diagnostics)
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -141,6 +145,51 @@ class BenchmarkTest(unittest.TestCase):
         result = compare(before, after)
         self.assertEqual("证据不足", result["status"])
         self.assertEqual(["滚动跨章"], result["insufficientFrames"])
+
+    def test_scroll_crossed_without_return_is_not_frame_comparable(self):
+        before, after = report(100), report(75)
+        before["scrollDiagnostics"][2]["chapter"] = before["scrollDiagnostics"][4]["chapter"] = 1
+        next(row for row in before["frames"] if row[1] == "scroll")[2] = 1
+        result = compare(before, after)
+        self.assertEqual("证据不足", result["status"])
+        self.assertEqual(["滚动往返协议"], result["insufficientFrames"])
+        self.assertEqual([], result["failed"])
+        self.assertTrue(result["before"]["crossed"])
+        self.assertFalse(result["scrollProtocolComparable"])
+        protocol = result["before"]["scrollDiagnostics"]
+        self.assertEqual([0, 1, -1, 1, -1], protocol["directions"])
+        self.assertEqual(1, protocol["forwardTrips"])
+        self.assertEqual(0, protocol["returnTrips"])
+        self.assertTrue(protocol["settled"])
+        self.assertEqual(299, result["before"]["frames"]["scroll"]["overBudget"])
+
+    def test_scroll_protocol_requires_all_touches_and_stable_landings(self):
+        for field, value in (("handledTouchEvents", 149), ("settled", False)):
+            with self.subTest(field=field):
+                before, after = report(100), report(75)
+                after["scrollDiagnostics"][2][field] = value
+                result = compare(before, after)
+                self.assertFalse(result["scrollProtocolComparable"])
+                self.assertEqual(1, result["after"]["scrollDiagnostics"]["returnTrips"])
+                self.assertEqual(value is not False, result["after"]["scrollDiagnostics"]["settled"])
+
+    def test_scroll_round_trip_keeps_existing_frame_threshold(self):
+        before, after = report(100), report(75)
+        next(row for row in before["frames"] if row[1] == "scroll")[2] = 1
+        result = compare(before, after)
+        self.assertTrue(result["scrollProtocolComparable"])
+        self.assertEqual(2, result["before"]["scrollDiagnostics"]["returnTrips"])
+        self.assertEqual(2, result["after"]["scrollDiagnostics"]["forwardTrips"])
+        self.assertEqual(["scroll 超预算帧率上升"], result["failed"])
+
+    def test_old_scroll_report_has_no_evidence_of_return(self):
+        before, after = report(100), report(75)
+        del before["scrollDiagnostics"]
+        result = compare(before, after)
+        self.assertTrue(result["before"]["crossed"])
+        self.assertFalse(result["before"]["scrollDiagnostics"]["available"])
+        self.assertIsNone(result["before"]["scrollDiagnostics"]["returnTrips"])
+        self.assertEqual("证据不足", result["status"])
 
     def test_lost_hit_report_cannot_be_replaced_with_more_timed_hits(self):
         before, after = report(100), report(75)
