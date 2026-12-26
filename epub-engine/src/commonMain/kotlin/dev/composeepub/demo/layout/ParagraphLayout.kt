@@ -51,7 +51,7 @@ import dev.composeepub.demo.css.CssFontVariantCaps
 import dev.composeepub.demo.css.CssFontVariantLigatures
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.ceil
-import kotlin.math.floor
+import kotlin.math.nextUp
 
 internal val cssDensity = Density(1f, 1f)
 
@@ -1223,7 +1223,8 @@ internal class ParagraphLayout(
     ): TextLayoutResult {
         val rtl = css.direction == CssDirection.Rtl
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
-        val widthPixels = nativeWidth ?: floor(width).toInt().coerceAtLeast(1)
+        // 相对长度换算可能比整数边界小一个浮点步长，例如 18.4 × 18 ÷ 16 × 10。
+        val widthPixels = nativeWidth ?: minOf(width.nextUp(), ceil(width)).toInt().coerceAtLeast(1)
         val style = css.toTextStyle(width, family(css), usedFontSize(css))
         val constraints = Constraints.fitPrioritizingWidth(
             minWidth = widthPixels,
