@@ -1,5 +1,10 @@
 package dev.composeepub.demo
 
+import dev.composeepub.demo.library.LibraryStore
+import dev.composeepub.demo.library.TxtChapter
+import dev.composeepub.demo.library.createTxtEpubBytes
+import dev.composeepub.demo.ui.ReaderPicker
+import dev.composeepub.demo.ui.ReaderPreferencesStore
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -16,10 +21,86 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Path.Companion.toPath
 
 class AndroidEpubImportTest {
+    @Test
+    fun 批量读取前释放上一本且单项失败不影响后续去重() = withImportPicker { cache, picker, library ->
+        val content = createTxtEpubBytes("样书", "a".repeat(64), listOf(TxtChapter("第一章", listOf("正文"))),
+            "2026-01-01T00:00:00Z")
+        val cacheCounts = mutableListOf<Int>()
+        picker.importBooks {
+            androidBookSelections(listOf("原书", "失败", "重复"), cache, { "$it.epub" }) { name ->
+                cacheCounts += cache.listFiles().orEmpty().size
+                if (name == "失败") throw IOException("无法读取文件")
+                content.inputStream()
+            }
+        }
+        withTimeout(5_000) { while (picker.shelf.loading != null) delay(5) }
+        // 打开流时已创建本项的空文件，上一项必须已经释放。
+        assertEquals(listOf(1, 1, 1), cacheCounts)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+        assertTrue(picker.shelf.importSummary.orEmpty().contains("已导入 1 本，重复 1 本，失败 1 本"))
+        val book = library.books().single()
+        assertContentEquals(content, File(library.bookPath(book).toString()).readBytes())
+    }
+
+    @Test
+    fun 取消批次后不再打开后续文档且已导入的书仍保留() = withImportPicker { cache, picker, library ->
+        val reading = CompletableDeferred<Unit>()
+        val resume = CountDownLatch(1)
+        val opened = mutableListOf<Int>()
+        picker.importBooks {
+            androidBookSelections(listOf(1, 2, 3), cache, { "$it.txt" }) { index ->
+                opened += index
+                if (index == 2) {
+                    reading.complete(Unit)
+                    check(resume.await(5, TimeUnit.SECONDS))
+                }
+                "第一章\n第 $index 本正文".encodeToByteArray().inputStream()
+            }
+        }
+        try {
+            withTimeout(5_000) { reading.await() }
+            picker.leave()
+        } finally {
+            resume.countDown()
+        }
+        withTimeout(5_000) { while (picker.shelf.loading != null) delay(5) }
+        assertEquals(listOf(1, 2), opened)
+        assertEquals("1", library.books().single().title)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun 单本TXT取消预览后释放缓存() = withImportPicker { cache, picker, library ->
+        picker.importBooks {
+            androidBookSelections(listOf("样书.txt"), cache, { it }) { "第一章\n正文".encodeToByteArray().inputStream() }
+        }
+        withTimeout(5_000) { while (picker.shelf.txtImportPreview == null) delay(5) }
+        assertEquals(1, cache.listFiles().orEmpty().size)
+        picker.cancelTxtPreview()
+        withTimeout(5_000) { while (picker.shelf.loading != null) delay(5) }
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+        assertTrue(library.books().isEmpty())
+    }
+
+    private fun withImportPicker(test: suspend (File, ReaderPicker, LibraryStore) -> Unit) = withCacheDirectory { root ->
+        coroutineScope {
+            val directory = root.resolve("library").absolutePath.toPath()
+            val library = LibraryStore(directory)
+            val picker = ReaderPicker(this, library, { null }, directory / "images", ReaderPreferencesStore(directory))
+            try {
+                test(root.resolve("cache").apply { mkdir() }, picker, library)
+            } finally {
+                picker.closeAndJoin()
+            }
+        }
+    }
+
     @Test
     fun latePickerResultIsConsumedBeforeNextRequest() = runBlocking {
         val request = OpenDocumentRequest<String>()

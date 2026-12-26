@@ -71,7 +71,20 @@ data class PickedBookSelection(
     val displayName: String,
     val failure: String? = null,
     private val cleanup: () -> Unit = {},
+    private val openBook: (suspend () -> PickedBook)? = null,
 ) {
+    /** 批量导入轮到当前项时才创建临时副本，未消费项无需打开。 */
+    internal suspend fun resolve(): PickedBookSelection {
+        val open = openBook ?: return this
+        return try {
+            copy(book = open(), openBook = null)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            copy(failure = "无法读取文件", openBook = null)
+        }
+    }
+
     fun release() { (book?.cleanup ?: cleanup).invoke() }
 }
 
@@ -247,12 +260,10 @@ internal class ReaderPicker(
     ) {
         val selected = pickBooks() ?: return@run
         if (selected.isEmpty()) return@run
-        var expectedTxtDigest: String? = null
-        if (selected.size == 1 && selected.single().isPreviewableTxt()) {
-            val selection = selected.single()
-            expectedTxtDigest = prepareTxtPreview(selection) ?: return@run
-        }
-        importSelectedBooks(selected, expectedTxtDigest)
+        if (selected.size > 1) return@run importSelectedBooks(selected)
+        val selection = selected.single().resolve()
+        val digest = if (selection.isPreviewableTxt()) prepareTxtPreview(selection) ?: return@run else null
+        importSelectedBooks(listOf(selection), digest)
     }
 
     fun exportBook(entry: BookEntry) {
@@ -336,8 +347,9 @@ internal class ReaderPicker(
         try {
             originalIds = library.books().mapTo(mutableSetOf()) { it.id }
             knownIds.addAll(originalIds)
-            for ((index, selection) in selected.withIndex()) {
+            for ((index, candidate) in selected.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                val selection = candidate.resolve()
                 val book = selection.book
                 if (selection.failure != null || book == null) {
                     releaseSelection(selection)

@@ -21,15 +21,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import dev.composeepub.demo.ui.ReaderApp
 import dev.composeepub.demo.ui.ReaderBackground
-import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.decodeReaderImageAtWidth
 import dev.composeepub.demo.ui.planReaderImageDecode
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
 class MainActivity : ComponentActivity(), dev.composeepub.demo.ui.ReaderVolumeKeyHost {
@@ -84,41 +77,8 @@ private fun AndroidReader() {
                 launcher.launch(arrayOf("application/epub+zip", "text/plain", "application/octet-stream", "application/zip"))
             }
             documents?.let { uris ->
-                val selected = mutableListOf<PickedBookSelection>()
-                try {
-                    for (uri in uris) {
-                        currentCoroutineContext().ensureActive()
-                        val name = try {
-                            context.documentName(uri) ?: "未命名书籍.epub"
-                        } catch (_: Exception) {
-                            "未命名书籍.epub"
-                        }
-                        val candidate = try {
-                            val book = copyBookToCache(
-                                cacheDir = context.cacheDir,
-                                displayName = name,
-                                openStream = { context.contentResolver.openInputStream(uri) },
-                            )
-                            PickedBookSelection(book, name)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            PickedBookSelection(null, name, "无法读取文件")
-                        }
-                        selected += candidate
-                    }
-                    selected
-                } catch (error: Throwable) {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        selected.forEach { candidate ->
-                            try {
-                                candidate.release()
-                            } catch (_: Exception) {
-                                // 即使选择器异常，也继续清理此前复制的临时文件。
-                            }
-                        }
-                    }
-                    throw error
+                androidBookSelections(uris, context.cacheDir, context::documentName) { uri ->
+                    context.contentResolver.openInputStream(uri)
                 }
             }
         },

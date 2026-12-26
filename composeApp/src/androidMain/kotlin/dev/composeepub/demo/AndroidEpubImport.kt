@@ -1,10 +1,12 @@
 package dev.composeepub.demo
 
 import dev.composeepub.demo.ui.PickedBook
+import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.library.MAX_TXT_IMPORT_BYTES
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -33,6 +35,27 @@ internal class OpenDocumentRequest<T : Any> {
         val result = pending
         pending = null
         result?.complete(document)
+    }
+}
+
+internal suspend fun <T> androidBookSelections(
+    documents: List<T>,
+    cacheDir: File,
+    documentName: (T) -> String?,
+    openStream: (T) -> InputStream?,
+): List<PickedBookSelection> = withContext(Dispatchers.IO) {
+    documents.map { document ->
+        ensureActive()
+        val name = try {
+            documentName(document)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: "未命名书籍.epub"
+        PickedBookSelection(null, name, openBook = {
+            copyBookToCache(cacheDir, displayName = name) { openStream(document) }
+        })
     }
 }
 
