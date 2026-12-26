@@ -47,11 +47,12 @@ fun main() = application {
         title = "EPUB 阅读器",
     ) {
         ReaderWindowLifecycle(window, flushReader)
+        val libraryDirectory = remember { desktopLibraryDirectory() }
         ReaderApp(
-            libraryDirectory = desktopLibraryDirectory(),
+            libraryDirectory = libraryDirectory,
             pickBook = { null },
             pickBooks = { pickDesktopBooks(window) },
-            exportEpub = { source, fileName -> saveEpubWithDesktopPicker(window, source, fileName) },
+            exportEpub = { source, fileName -> saveEpubWithDesktopPicker(window, libraryDirectory, source, fileName) },
             sampleFullPage = ::sampleDesktopFullPage,
             decodeImage = { bytes -> runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull() },
             onLifecycleReady = { flush, close -> flushReader = flush; closeReader = close },
