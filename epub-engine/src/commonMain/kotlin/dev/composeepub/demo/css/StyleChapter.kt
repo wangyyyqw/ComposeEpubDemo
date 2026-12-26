@@ -245,6 +245,7 @@ internal class ChapterStyleOptions(
     val baseFontSize: Float = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
     val baseLineHeight: Float? = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null,
     val diagnostics: CssStyleDiagnostics? = null,
+    val runtimeObserver: CssRuntimeObserver? = null,
 )
 
 internal fun ChapterDocumentIndex.prepareStyles(
@@ -255,7 +256,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
     val viewport = options.viewport
     val readerStyle = options.readerStyle
     val baseFontSize = readerStyle?.fontSize ?: options.baseFontSize
-    val author = options.parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, loadResource)
+    val author = options.parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, options.runtimeObserver, loadResource)
         .readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
     // 阅读字号与行高先参与继承，后续相对长度直接按最终字号求值。
@@ -273,7 +274,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
     val rules = UA_RULES + author.rules
     checkCancellation()
     val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation,
-        viewport, definitionPath, options.diagnostics)
+        viewport, definitionPath, options.diagnostics, options.runtimeObserver)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
@@ -342,6 +343,7 @@ private class ChapterStyler(
     private val viewport: CssViewport? = null,
     private val definitionPath: List<Int>? = null,
     private val diagnostics: CssStyleDiagnostics? = null,
+    private val runtimeObserver: CssRuntimeObserver? = null,
 ) {
     private val reading = CssReadingDeclarations.from(readerStyle, disableFixedFrame = diagnostics?.disableFixedFrame == true)
     private val chapterPath = index.chapter.path
@@ -465,6 +467,7 @@ private class ChapterStyler(
             )
             checkCancellation()
             cascade.add(declarations, CssOrigin.Inline)
+            runtimeObserver?.record(CssRuntimeEvent.Inline(path, declarations.runtimePropertyNames()))
         }
         checkCancellation()
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
@@ -647,8 +650,10 @@ private class ChapterStyler(
         )
         for (i in 0 until ruleIndex.collect(context)) {
             checkCancellation()
-            val rule = rules[ruleIndex[i]]
+            val rulePosition = ruleIndex[i]
+            val rule = rules[rulePosition]
             if (!rule.selector.matches(context)) continue
+            if (rule.origin == CssOrigin.Author) runtimeObserver?.matched(rulePosition - UA_RULES.size, path)
             matched.getOrPut(rule.selector.source) { cascade(rule.selector.source) }.add(
                 rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
             )

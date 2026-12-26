@@ -15,14 +15,18 @@ internal data class CssRule(val selector: CssSelector, val declarations: List<Cs
 internal data class CssAuthorStyles(val rules: List<CssRule>, val fontFaces: List<CssFontFace>, val cacheable: Boolean = true)
 
 private const val MAX_IMPORTED_SHEETS = 128
-private const val MAX_IMPORTED_SHEET_BYTES = 2 * 1024 * 1024
+internal const val MAX_IMPORTED_SHEET_BYTES = 2 * 1024 * 1024
 private const val MAX_IMPORTED_TOTAL_BYTES = 8 * 1024 * 1024
 
 internal class CssStyleSheets(
     private val resourcePaths: EpubResourcePaths? = null,
     private val viewport: CssViewport? = null,
+    private val observer: CssRuntimeObserver? = null,
     private val loadResource: (String) -> ByteArray?,
 ) {
+    constructor(resourcePaths: EpubResourcePaths?, viewport: CssViewport?, loadResource: (String) -> ByteArray?) :
+        this(resourcePaths, viewport, null, loadResource)
+
     private val rules = mutableListOf<CssRule>()
     private val fontFaces = mutableListOf<CssFontFace>()
     private val activePaths = mutableSetOf<String>()
@@ -33,7 +37,10 @@ internal class CssStyleSheets(
     fun readAuthor(sheets: List<EpubStyleSheet>, checkCancellation: () -> Unit = {}): CssAuthorStyles {
         for (sheet in sheets) {
             checkCancellation()
-            if (matchesReadingMedia(sheet.media, viewport, checkCancellation)) collect(sheet.path, sheet.text, checkCancellation)
+            val active = matchesReadingMedia(sheet.media, viewport, checkCancellation)
+            observer?.record(CssRuntimeEvent.Sheet(sheet.path, if (active) "loaded" else "media-skipped",
+                media = sheet.media, text = sheet.text))
+            if (active) collect(sheet.path, sheet.text, checkCancellation)
         }
         checkCancellation()
         val result = CssAuthorStyles(rules.toList(), fontFaces.toList(),
@@ -46,7 +53,7 @@ internal class CssStyleSheets(
         checkCancellation()
         activePaths.add(path)
         val cursor = CssCursor(viewport?.resolve(text, checkCancellation) ?: text, checkCancellation)
-        val sheet = SheetContext(CssOrigin.Author, rules, path, resourcePaths, viewport)
+        val sheet = SheetContext(CssOrigin.Author, rules, path, resourcePaths, viewport, observer)
         sheet.readSheet(cursor, { importSheet(path, it, checkCancellation) }) { block ->
             parseFontFace(path, block, checkCancellation)?.let(fontFaces::add)
         }
@@ -57,9 +64,15 @@ internal class CssStyleSheets(
     private fun importSheet(base: String, href: String, checkCancellation: () -> Unit) {
         checkCancellation()
         val path = if (resourcePaths == null) resolveEpubPath(base, href) else resourcePaths.resolve(base, href) ?: href
-        if (path == null) return
+        if (path == null) {
+            observer?.record(CssRuntimeEvent.Sheet(href, "unresolved", parent = base))
+            return
+        }
         checkCancellation()
-        if (remainingFiles == 0 || remainingBytes == 0 || path in activePaths) return
+        if (remainingFiles == 0 || remainingBytes == 0 || path in activePaths) {
+            observer?.record(CssRuntimeEvent.Sheet(path, if (path in activePaths) "cycle" else "limited", parent = base))
+            return
+        }
         remainingFiles--
         val bytes = loadResource(path)
         checkCancellation()
@@ -67,8 +80,12 @@ internal class CssStyleSheets(
             remainingBytes -= bytes.size
             val text = bytes.decodeEpubText()
             checkCancellation()
+            observer?.record(CssRuntimeEvent.Sheet(path, "loaded", parent = base, text = text))
             collect(path, text, checkCancellation)
-        } else importsComplete = false
+        } else {
+            observer?.record(CssRuntimeEvent.Sheet(path, if (bytes == null) "unavailable" else "limited", parent = base))
+            importsComplete = false
+        }
     }
 }
 
@@ -78,6 +95,7 @@ private class SheetContext(
     val basePath: String? = null,
     val resourcePaths: EpubResourcePaths? = null,
     val viewport: CssViewport? = null,
+    val observer: CssRuntimeObserver? = null,
 )
 
 private fun SheetContext.readSheet(
@@ -93,6 +111,7 @@ private fun SheetContext.readSheet(
 
 private fun SheetContext.readRules(
     cursor: CssCursor, importSheet: ((String) -> Unit)?, fontFace: ((String) -> Unit)?,
+    media: List<String> = emptyList(),
 ) {
     var importsAllowed = importSheet != null
     while (true) {
@@ -118,11 +137,9 @@ private fun SheetContext.readRules(
                 val block = cursor.group('{', '}') ?: break
                 importsAllowed = false
                 when (atRule) {
-                    "media" -> if (prelude.isNotEmpty() && matchesReadingMedia(prelude, viewport, cursor.checkCancellation)) {
-                        readRules(CssCursor(block, cursor.checkCancellation), null, fontFace)
-                    }
+                    "media" -> readMedia(prelude, block, fontFace, media, cursor.checkCancellation)
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
-                    null -> if (next != '@') addRule(prelude, block, cursor.checkCancellation)
+                    null -> if (next != '@') addRule(prelude, block, media, cursor.checkCancellation)
                 }
             }
             else -> break
@@ -130,14 +147,33 @@ private fun SheetContext.readRules(
     }
 }
 
-private fun SheetContext.addRule(prelude: String, block: String, checkCancellation: () -> Unit) {
-    val selectors = parseCssSelectors(prelude, checkCancellation) ?: return
+private fun SheetContext.readMedia(
+    prelude: String, block: String, fontFace: ((String) -> Unit)?, media: List<String>, checkCancellation: () -> Unit,
+) {
+    val matched = prelude.isNotEmpty() && matchesReadingMedia(prelude, viewport, checkCancellation)
+    observer?.record(CssRuntimeEvent.Condition(basePath.orEmpty(), "media", prelude, matched))
+    if (matched) readRules(CssCursor(block, checkCancellation), null, fontFace,
+        if (observer == null) media else media + prelude)
+}
+
+private fun SheetContext.addRule(prelude: String, block: String, media: List<String>, checkCancellation: () -> Unit) {
+    val first = rules.size
+    val selectors = parseCssSelectors(prelude, checkCancellation)
+    if (selectors == null) {
+        observer?.record(CssRuntimeEvent.Rule(basePath.orEmpty(), prelude, media, "invalid-selector", first, 0, emptyList()))
+        return
+    }
     val declarations = parseCssDeclarations(block, checkCancellation, basePath, resourcePaths)
-    if (declarations.isEmpty()) return
+    if (declarations.isEmpty()) {
+        observer?.record(CssRuntimeEvent.Rule(basePath.orEmpty(), prelude, media, "no-declarations", first, 0, emptyList()))
+        return
+    }
     selectors.forEach {
         checkCancellation()
         rules.add(CssRule(it, declarations, origin))
     }
+    observer?.record(CssRuntimeEvent.Rule(basePath.orEmpty(), prelude, media, "parsed", first, rules.size - first,
+        declarations.runtimePropertyNames()))
 }
 
 private fun SheetContext.parseImport(source: String, checkCancellation: () -> Unit): String? {
@@ -146,7 +182,13 @@ private fun SheetContext.parseImport(source: String, checkCancellation: () -> Un
         if (!cursor.identifier().equals("url", ignoreCase = true)) return null
         cursor.urlArgument()
     }
-    return href?.takeIf { it.isNotEmpty() && matchesReadingMedia(cursor.remainder, viewport, checkCancellation) }
+    if (href.isNullOrEmpty()) return null
+    val condition = cursor.remainder
+    val matched = matchesReadingMedia(condition, viewport, checkCancellation)
+    if (observer != null && condition.isNotBlank()) {
+        observer.record(CssRuntimeEvent.Condition(basePath.orEmpty(), "import", condition.cssTrim(), matched))
+    }
+    return href.takeIf { matched }
 }
 
 // 阅读器容器控制默认页边距。章节声明仍可覆盖 HTML 的表现默认值。
