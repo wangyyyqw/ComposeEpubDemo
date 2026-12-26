@@ -15,12 +15,14 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.progressBookEntries
 import java.io.ByteArrayInputStream
+import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -169,6 +171,35 @@ class TextEmphasisLayoutTest {
     }
 
     @Test
+    fun `竖排空心芝麻保留真实字形轮廓且不与实心和颜色串用`() {
+        for (side in listOf("left", "right")) {
+            val body = "<p class='v'>甲</p>"
+            val css = ".v{writing-mode:vertical-rl;text-emphasis:open sesame #cc0000;text-emphasis-position:over $side}"
+            val page = pages(body, css).single()
+            val glyph = page.lines.single().verticalGlyphs.single()
+            val layout = checkNotNull(glyph.emphasis?.mark).layout
+            assertEquals("﹆", layout.layoutInput.text.text)
+            val actual = raster(page, null) { drawReaderVerticalEmphasis(glyph, null) }
+            val center = if (side == "left") glyph.rect.left + layout.size.width / 2f + 1f else {
+                glyph.rect.right - layout.size.width / 2f - 1f
+            }
+            val expected = raster(page, null) {
+                drawText(layout, topLeft = Offset(center - layout.size.width / 2f,
+                    glyph.rect.center.y - layout.size.height / 2f))
+            }
+            fun pixels(image: BufferedImage) = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            val observed = pixels(actual)
+            assertTrue(observed.any { pixel -> (pixel ushr 16 and 255) > (pixel and 255) })
+            assertContentEquals(pixels(expected), observed)
+            val filled = pages(body, css.replace("open sesame #cc0000", "filled sesame #0066cc")).single()
+            val filledImage = raster(filled, null) { glyphs -> drawReaderVerticalEmphasis(glyphs.single(), null) }
+            val filledInk = pixels(filledImage)
+            assertTrue(filledInk.any { pixel -> (pixel and 255) > (pixel ushr 16 and 255) })
+            assertTrue(filledInk.none { pixel -> (pixel ushr 16 and 255) > (pixel and 255) })
+        }
+    }
+
+    @Test
     fun 竖排标点豁免继承取消和隐藏遵守同一着重号筛选() {
         val body = "<p class='v'>甲 ，<span style='visibility:hidden'>乙</span>" +
             "<span style='text-emphasis:none'>丙</span>#%@<br/>丁。</p>"
@@ -211,11 +242,49 @@ class TextEmphasisLayoutTest {
         assertTrue(abs(diff - 2.4f) < .05f, "under 只应增加 20px 基文字号的 0.12em，实际 $diff")
     }
 
-    private fun pages(body: String, css: String): List<ReaderPage> {
+    @Test
+    fun `页首与续页的上方标记完整保留且内部行距不变`() {
+        val source = "甲乙丙丁".repeat(12)
+        val css = "p{margin:0;width:80px;line-height:30px;text-emphasis:filled dot red}"
+        val paginated = pages("<p>$source</p>", css, height = 68, trim = true)
+        assertTrue(paginated.size > 1)
+        assertEquals(source, paginated.joinToString("") { it.sourceText })
+        for (page in paginated) {
+            val line = page.lines.first()
+            val (top, bottom) = redBounds(page, null)
+            assertTrue(top < line.rect.top + 5f && top <= bottom, "页首标记应保留在基文上方")
+            assertTrue(top < line.baseline - 15f)
+            page.lines.getOrNull(1)?.let { assertEquals(30f, it.baseline - line.baseline, .05f) }
+        }
+        val scroll = ScrollChapterLayout.fromPages(paginated.first().spineIndex, paginated)
+        assertEquals(paginated.map { redBounds(it, null) }, scroll.segments.map { redBounds(it.content, null) })
+        val short = pages("<p>甲</p>", css, height = 5, trim = true)
+        assertEquals("甲", short.joinToString("") { it.sourceText })
+        assertTrue(short.all { it.sourceText.isNotEmpty() })
+    }
+
+    @Test
+    fun `接近页尾的下方标记完整保留且不重复占位`() {
+        val body = "<p>正文</p><p class='under'>下标</p>"
+        val css = "p{margin:0;line-height:30px}.under{line-height:18px;text-emphasis:circle red;" +
+            "text-emphasis-position:under}"
+        val roomy = pages(body, css, trim = true).single()
+        val tight = pages(body, css, height = 50, trim = true)
+        assertTrue(tight.all { it.sourceText.isNotEmpty() })
+        assertEquals(roomy.sourceText, tight.joinToString("") { it.sourceText })
+        fun pixelHeight(page: ReaderPage): Int {
+            val (top, bottom) = redBounds(page, null)
+            assertTrue(top <= bottom && top > page.lines.last().baseline)
+            return bottom - top + 1
+        }
+        assertEquals(pixelHeight(roomy), pixelHeight(tight.last()))
+    }
+
+    private fun pages(body: String, css: String, height: Int = 240, trim: Boolean = false): List<ReaderPage> {
         var result = emptyList<ReaderPage>()
         withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { book ->
             val chapter = book.loadChapter(0)
-            result = paginateChapter(chapter, styleChapter(chapter), 240, 240, measurer, trimTextEdges = false)
+            result = paginateChapter(chapter, styleChapter(chapter), 240, height, measurer, trimTextEdges = trim)
         }
         return result
     }
@@ -233,18 +302,7 @@ class TextEmphasisLayoutTest {
         paint: ReaderPagePaint?,
         draw: androidx.compose.ui.graphics.drawscope.DrawScope.(List<ReaderVerticalGlyph>) -> Unit,
     ): Pair<Int, Int> {
-        val image = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
-            CanvasDrawScope().draw(
-                cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
-                Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat()),
-            ) {
-                drawRect(paint?.palette?.background ?: Color.White)
-                draw(page.lines.flatMap { it.verticalGlyphs })
-            }
-            surface.makeImageSnapshot().use { snapshot ->
-                ImageIO.read(ByteArrayInputStream(checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG)).bytes))
-            }
-        }
+        val image = raster(page, paint, draw)
         var top = Int.MAX_VALUE
         var bottom = Int.MIN_VALUE
         for (y in 0 until image.height) for (x in 0 until image.width) {
@@ -258,5 +316,22 @@ class TextEmphasisLayoutTest {
             }
         }
         return top to bottom
+    }
+
+    private fun raster(
+        page: ReaderPage,
+        paint: ReaderPagePaint?,
+        draw: androidx.compose.ui.graphics.drawscope.DrawScope.(List<ReaderVerticalGlyph>) -> Unit,
+    ): BufferedImage = Surface.makeRasterN32Premul(page.viewportWidth, page.viewportHeight).use { surface ->
+        CanvasDrawScope().draw(
+            cssDensity, LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+            Size(page.viewportWidth.toFloat(), page.viewportHeight.toFloat()),
+        ) {
+            drawRect(paint?.palette?.background ?: Color.White)
+            draw(page.lines.flatMap { it.verticalGlyphs })
+        }
+        surface.makeImageSnapshot().use { snapshot ->
+            ImageIO.read(ByteArrayInputStream(checkNotNull(snapshot.encodeToData(EncodedImageFormat.PNG)).bytes))
+        }
     }
 }

@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -68,49 +69,82 @@ internal fun DrawScope.drawReaderTextEmphasis(lines: List<ReaderLine>, paint: Re
 }
 
 private fun DrawScope.drawHorizontalTextEmphasis(line: ReaderLine, paint: ReaderPagePaint?) {
-    val layout = line.textLayout
+    val spans = line.textLayout.layoutInput.text.spanStyles
+    line.forEachHorizontalMark { offset, bounds, emphasis ->
+        val mark = checkNotNull(emphasis.mark)
+        val markLayout = paint?.layoutFor(mark.layout) ?: mark.layout
+        val letterSpacing = spans.lastOrNull {
+            offset >= it.start && offset < it.end && it.item.letterSpacing.isSp
+        }?.item?.letterSpacing?.value ?: 0f
+        withTextStyleCache { drawText(
+            markLayout,
+            topLeft = Offset(
+                line.layoutOrigin.x + (bounds.left + bounds.right - letterSpacing) / 2f - markLayout.size.width / 2f,
+                line.markTop(offset, emphasis, markLayout, line.baseline, line.rect.top),
+            ),
+        ) }
+    }
+}
+
+internal data class HorizontalEmphasisBounds(val top: Float, val bottom: Float, val followsBaseline: Boolean) {
+    fun trimOffset(trim: Float): Float = if (followsBaseline) trim else 0f
+}
+
+/** 相对未裁边行顶的标记范围。只有命中正式绘制条件的标记才占用页边空间。 */
+internal fun ReaderLine.horizontalEmphasisBounds(ascent: Float): HorizontalEmphasisBounds? {
+    if (writingMode != CssWritingMode.HorizontalTb || emphasisRuns.isEmpty()) return null
+    var top = Float.POSITIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    forEachHorizontalMark { offset, _, emphasis ->
+        val mark = checkNotNull(emphasis.mark)
+        val y = markTop(offset, emphasis, mark.layout, ascent, 0f)
+        top = minOf(top, y)
+        bottom = maxOf(bottom, y + mark.layout.size.height)
+    }
+    return if (top <= bottom) HorizontalEmphasisBounds(top, bottom, !usesShiftedEmphasisBaseline()) else null
+}
+
+private fun ReaderLine.markTop(
+    offset: Int, emphasis: ReaderTextEmphasis, markLayout: TextLayoutResult, baseline: Float, lineTop: Float,
+): Float {
+    val mark = checkNotNull(emphasis.mark)
+    val markBaseline = markLayout.getLineBaseline(0)
+    // 上下着重号都以基文的 em 框为准，排除字体自然高度多出的半行距。
+    val halfLeading = (mark.baseAscent + mark.baseDescent - mark.baseFontSize) / 2f
+    val emAscent = mark.baseAscent - halfLeading
+    val emDescent = mark.baseDescent - halfLeading
+    val baselineOffset = if (emphasis.position.isUnder) {
+        ceil(emDescent + markBaseline)
+    } else {
+        floor(-emAscent - (markLayout.size.height - markBaseline))
+    }
+    val spans = textLayout.layoutInput.text.spanStyles
+    val fontSize = spans.lastOrNull {
+        offset >= it.start && offset < it.end && it.item.fontSize.isSp
+    }?.item?.fontSize?.value ?: mark.baseFontSize
+    val shift = spans.lastOrNull {
+        offset >= it.start && offset < it.end && it.item.baselineShift != null
+    }?.item?.baselineShift?.let { it.multiplier * fontSize } ?: 0f
+    val baselineY = if (usesShiftedEmphasisBaseline()) lineTop + mark.baseBaseline else baseline
+    return baselineY + shift + baselineOffset - markBaseline
+}
+
+private fun ReaderLine.usesShiftedEmphasisBaseline(): Boolean = textLayout.layoutInput.text.spanStyles.any {
+    it.item.baselineShift != null && it.start < layoutEnd && it.end > layoutStart
+}
+
+private inline fun ReaderLine.forEachHorizontalMark(draw: (Int, Rect, ReaderTextEmphasis) -> Unit) {
+    val layout = textLayout
     val text = layout.layoutInput.text.text
-    val hasMeasuredLineFeed = line.hardBreak && line.layoutEnd > line.layoutStart &&
-        text.getOrNull(line.layoutEnd - 1) == '\n'
-    val limit = line.layoutEnd - if (hasMeasuredLineFeed) 1 else 0
-    var offset = line.layoutStart
+    val hasMeasuredLineFeed = hardBreak && layoutEnd > layoutStart && text.getOrNull(layoutEnd - 1) == '\n'
+    val limit = layoutEnd - if (hasMeasuredLineFeed) 1 else 0
+    var offset = layoutStart
     while (offset < limit) {
         val end = textEmphasisClusterEnd(text, offset, limit)
-        val emphasis = line.emphasisAt(offset)
+        val emphasis = emphasisAt(offset)
         if (emphasis?.mark != null && emphasis.visible && receivesTextEmphasis(text, offset, end)) {
             val bounds = layout.getBoundingBox(offset)
-            if (bounds.width > 0f && bounds.height > 0f) {
-                val mark = emphasis.mark
-                val markLayout = paint?.layoutFor(mark.layout) ?: mark.layout
-                val markBaseline = markLayout.getLineBaseline(0)
-                // 上下着重号都以基文的 em 框为准，排除字体自然高度多出的半行距。
-                val halfLeading = (mark.baseAscent + mark.baseDescent - mark.baseFontSize) / 2f
-                val emAscent = mark.baseAscent - halfLeading
-                val emDescent = mark.baseDescent - halfLeading
-                val markAscent = markBaseline
-                val markDescent = markLayout.size.height - markBaseline
-                val baselineOffset = if (emphasis.position.isUnder) {
-                    ceil(emDescent + markAscent)
-                } else {
-                    floor(-emAscent - markDescent)
-                }
-                val spans = layout.layoutInput.text.spanStyles.filter { offset >= it.start && offset < it.end }
-                val fontSize = spans.lastOrNull { it.item.fontSize.isSp }?.item?.fontSize?.value ?: mark.baseFontSize
-                val shift = spans.lastOrNull { it.item.baselineShift != null }?.item?.baselineShift
-                    ?.let { it.multiplier * fontSize } ?: 0f
-                val letterSpacing = spans.lastOrNull { it.item.letterSpacing.isSp }?.item?.letterSpacing?.value ?: 0f
-                val shifted = layout.layoutInput.text.spanStyles.any {
-                    it.item.baselineShift != null && it.start < line.layoutEnd && it.end > line.layoutStart
-                }
-                val baselineY = if (shifted) line.rect.top + mark.baseBaseline else line.baseline
-                withTextStyleCache { drawText(
-                    markLayout,
-                    topLeft = Offset(
-                        line.layoutOrigin.x + (bounds.left + bounds.right - letterSpacing) / 2f - markLayout.size.width / 2f,
-                        baselineY + shift + baselineOffset - markBaseline,
-                    ),
-                ) }
-            }
+            if (bounds.width > 0f && bounds.height > 0f) draw(offset, bounds, emphasis)
         }
         offset = end
     }
@@ -127,12 +161,12 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
     val geometric = emphasis.style in setOf(
         CssTextEmphasisStyle.Dot, CssTextEmphasisStyle.OpenDot,
         CssTextEmphasisStyle.Circle, CssTextEmphasisStyle.OpenCircle,
-        CssTextEmphasisStyle.Sesame, CssTextEmphasisStyle.OpenSesame,
+        CssTextEmphasisStyle.Sesame,
     )
     if (geometric) {
         val radius = if (emphasis.style in setOf(
                 CssTextEmphasisStyle.Dot, CssTextEmphasisStyle.OpenDot,
-                CssTextEmphasisStyle.Sesame, CssTextEmphasisStyle.OpenSesame,
+                CssTextEmphasisStyle.Sesame,
             )) max(1f, fontSize * .08f) else max(1f, fontSize * .16f)
         // 手绘形状沿用标记字形的有效色，保留整页作者色和墨水主题的同一规则。
         val input = markLayout.layoutInput
@@ -144,7 +178,7 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
             CssTextEmphasisStyle.Dot, CssTextEmphasisStyle.Circle -> drawCircle(color, radius, center)
             CssTextEmphasisStyle.OpenDot, CssTextEmphasisStyle.OpenCircle ->
                 drawCircle(color, radius, center, style = Stroke(max(1f, fontSize * .05f)))
-            CssTextEmphasisStyle.Sesame, CssTextEmphasisStyle.OpenSesame -> {
+            CssTextEmphasisStyle.Sesame -> {
                 val halfWidth = max(1.2f, fontSize * .08f)
                 val halfHeight = max(2f, fontSize * .13f)
                 drawLine(color, center + Offset(-halfWidth, -halfHeight), center + Offset(halfWidth, halfHeight),
@@ -154,6 +188,7 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
         }
         return
     }
+    // 空心芝麻使用已测量的 U+FE46 轮廓，实心几何笔画无法保留内部留白。
     val centerX = if (emphasis.position.isVerticalLeft) {
         glyph.rect.left + markLayout.size.width / 2f + 1f
     } else {

@@ -426,11 +426,18 @@ internal class PageComposer(
         negativeMargin = minOf(negativeMargin, value)
     }
 
-    fun line(measured: MeasuredLine, left: Float, endings: List<PreparedBox>) {
+    fun line(
+        measured: MeasuredLine, left: Float, endings: List<PreparedBox>,
+        emphasis: HorizontalEmphasisBounds? = measured.line.horizontalEmphasisBounds(measured.box.ascent),
+    ) {
         checkCancellation()
-        val (top, topTrim) = place(measured.box, endings)
+        val (top, topTrim) = place(measured.box, endings, emphasis = emphasis)
         placeLine(measured, left, top, topTrim)
-        draft.bottomEdge = measured.box.bottomEdge
+        val bottomEdge = measured.box.bottomEdge
+        draft.bottomEdge = if (emphasis == null || bottomEdge == null) bottomEdge else lazy {
+            val bottom = emphasis.bottom - emphasis.trimOffset(topTrim)
+            minOf(bottomEdge.value, (measured.box.height - topTrim - bottom).coerceAtLeast(0f))
+        }
         publishStable()
     }
 
@@ -483,7 +490,8 @@ internal class PageComposer(
     }
 
     private fun MeasuredLine.plainText(): Boolean = images.isEmpty() && boxes.isEmpty() && rubies.isEmpty() &&
-        line.sourceMarkers.isEmpty() && !line.hardBreak && line.sourceRuns.singleOrNull()?.aliases?.isEmpty() == true
+        line.emphasisRuns.isEmpty() && line.sourceMarkers.isEmpty() && !line.hardBreak &&
+        line.sourceRuns.singleOrNull()?.aliases?.isEmpty() == true
 
     /** 提交前按本次行盒的浮点累加顺序核对整片。后继必须确实放不下，旧页界不能强制换页。 */
     private fun verifiedEnd(lines: List<MeasuredLine>, start: Int, cut: TextPageCut): Int? {
@@ -583,11 +591,12 @@ internal class PageComposer(
                 continue
             }
             val tail = if (lines.last) endings else emptyList()
-            if (lineWouldBreak(current.box, tail)) {
+            val emphasis = current.line.horizontalEmphasisBounds(current.box.ascent)
+            if (lineWouldBreak(current.box, tail, emphasis)) {
                 writePage()
                 continue
             }
-            line(current, box.left + left, tail)
+            line(current, box.left + left, tail, emphasis)
             if (!lines.advance()) break
         }
     }
@@ -646,10 +655,16 @@ internal class PageComposer(
     private fun LineBox.overflows(bottom: Float, limit: Float, trailing: Float = 0f): Boolean =
         bottom + trailing > limit && (bottomEdge == null || bottom - bottomEdge.value + trailing > limit)
 
-    private fun lineWouldBreak(box: LineBox, endings: List<PreparedBox>): Boolean {
+    private fun lineWouldBreak(box: LineBox, endings: List<PreparedBox>, emphasis: HorizontalEmphasisBounds?): Boolean {
         if (!draft.hasContent) return false
         val trailing = tailExtent(box.height, endings) + cloneBottom(endings)
-        return box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)
+        return lineOverflows(box, trailing, emphasis)
+    }
+
+    private fun lineOverflows(box: LineBox, trailing: Float, emphasis: HorizontalEmphasisBounds?): Boolean {
+        val top = flowTop(trimMargin = false)
+        return box.overflows(top + box.height, height + fitPolicy.tolerance, trailing) ||
+            (emphasis != null && top + emphasis.bottom > height)
     }
 
     /** 首字与正文前 N 行一次占位；首字只追加一次来源，后续行走普通 [line]。 */
@@ -1845,28 +1860,35 @@ internal class PageComposer(
 
     private fun place(
         box: LineBox, endings: List<PreparedBox>, omitLeading: Boolean = false, allowOverflow: Boolean = false,
+        emphasis: HorizontalEmphasisBounds? = null,
     ): Pair<Float, Float> {
         consumePublicationTop()
         var trailing = tailExtent(box.height, endings) + cloneBottom(endings)
-        if (!allowOverflow && draft.hasContent &&
-            box.overflows(flowTop(trimMargin = false) + box.height, height + fitPolicy.tolerance, trailing)
-        ) {
+        if (!allowOverflow && draft.hasContent && lineOverflows(box, trailing, emphasis)) {
             writePage()
             if (!preservePageStartMargin) clearMargin()
             trailing = tailExtent(box.height, endings) + cloneBottom(endings)
         }
         advanceLeading()
         val first = !draft.hasContent
-        val trim = if (first) box.trimTop else 0f
-        val extent = box.height - trim
+        var trim = if (first) box.trimTop else 0f
+        val naturalExtent = box.height - trim
         var top = flowTop(trimMargin = first && box.trimMargin && !draft.keepOpeningMargin)
         if (first && top > leading + cloneLeading) {
-            val available = height + fitPolicy.tolerance - extent
+            val available = height + fitPolicy.tolerance - naturalExtent
             if (top > available - trailing) {
                 val room = available + (box.bottomEdge?.value ?: 0f) - trailing
                 top = top.coerceAtMost(maxOf(leading + cloneLeading, room.coerceAtLeast(0f)))
             }
         }
+        if (first && emphasis != null) {
+            // 先恢复裁掉的行缘，仍会越出页首时只补标记所缺的空间。
+            val missing = (emphasis.trimOffset(trim) - top - emphasis.top).coerceAtLeast(0f)
+            val restored = minOf(missing, emphasis.trimOffset(trim))
+            trim -= restored
+            top += missing - restored
+        }
+        val extent = box.height - trim
         // 固定引擎拆列片省略正文首内缩；流占高、背景和续框仍按完整 top 推进。
         val contentTop = if (omitLeading) used else top
         flowPosition += top - used + extent - cloneLeading
