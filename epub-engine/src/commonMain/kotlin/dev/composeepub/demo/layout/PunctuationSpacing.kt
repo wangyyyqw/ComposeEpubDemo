@@ -26,10 +26,10 @@ internal class PunctuationSpacing(
     private val barriers: Set<Int> = emptySet(),
     private val metricsOf: (String, SpacingStyle) -> PunctuationMetrics,
     clusterEndsProvider: ((String) -> List<Int>)? = null,
+    private val mayTrimIsolated: Boolean = true,
 ) {
     private val punctuation = text.indices.filterTo(linkedSetOf()) { text[it] in uniformCompressionPunctuation }
-    private val clusterEnds: List<Int> = clusterEndsProvider?.invoke(text) ?: graphemeClusterEnds(text)
-    private val singleClusters = singleCharacterClusterStarts(clusterEnds)
+    private val singleClusters: Set<Int>
     private val metrics = mutableMapOf<Int, PunctuationMetrics>()
     private val metricsByStyle = mutableMapOf<MetricKey, PunctuationMetrics>()
     private val uniform = linkedMapOf<Int, GlyphSpacing>()
@@ -40,13 +40,22 @@ internal class PunctuationSpacing(
     private lateinit var blockedOffsets: IntArray
 
     init {
-        var start = 0
-        for (end in clusterEnds) {
-            if (barriers.contains(end)) blockedGaps += start
-            start = end
+        val needsPunctuationClusters = punctuation.isNotEmpty() &&
+            (mayTrimIsolated || punctuation.any { it + 1 in punctuation })
+        val clusterEnds = if (needsPunctuationClusters || barriers.isNotEmpty()) {
+            clusterEndsProvider?.invoke(text) ?: graphemeClusterEnds(text)
+        } else emptyList()
+        singleClusters = if (needsPunctuationClusters) singleCharacterClusterStarts(clusterEnds) else emptySet()
+        if (barriers.isNotEmpty()) {
+            var start = 0
+            for (end in clusterEnds) {
+                if (barriers.contains(end)) blockedGaps += start
+                start = end
+            }
         }
-        collectUniform()
-        collectPairs()
+        // 默认的相邻标点模式无需解析孤立标点的最终行内样式。
+        if (mayTrimIsolated) collectUniform()
+        if (needsPunctuationClusters) collectPairs()
         uniformOffsets = uniform.keys.toIntArray()
         pairOffsets = pairs.map { it.left }.toIntArray()
         blockedOffsets = blockedGaps.toIntArray()
@@ -56,6 +65,7 @@ internal class PunctuationSpacing(
 
     val hasEdgeAdjustments: Boolean
         get() {
+            if (!mayTrimIsolated) return false
             if (uniform.isNotEmpty()) return true
             return punctuation.any { offset ->
                 val trim = styleAt(offset).css.textSpacingTrim
@@ -66,6 +76,7 @@ internal class PunctuationSpacing(
         }
 
     val maxEndReduction: Float by lazy {
+        if (!mayTrimIsolated) return@lazy 0f
         var reduction = 0f
         for ((offset, inner) in uniform) {
             val edge = proportionalGlyph(offset, edgeRatio) ?: continue
@@ -80,9 +91,9 @@ internal class PunctuationSpacing(
         reduction
     }
 
-    fun canTrimEnd(offset: Int): Boolean = offset in text.indices &&
+    fun canTrimEnd(offset: Int): Boolean = mayTrimIsolated && offset in text.indices &&
         (uniform.containsKey(offset) ||
-            styleAt(offset).css.textSpacingTrim.trimsEnd() && text[offset] in closingPunctuation)
+            text[offset] in closingPunctuation && styleAt(offset).css.textSpacingTrim.trimsEnd())
 
     fun metricsAt(offset: Int): PunctuationMetrics = metricAt(offset)
 
@@ -214,7 +225,9 @@ internal class PunctuationSpacing(
         atEnd: Boolean = false,
         firstLine: Boolean = false,
     ): Float {
-        val trim = styleAt(offset).css.textSpacingTrim
+        if (!mayTrimIsolated || offset !in punctuation) return 0f
+        val css = styleAt(offset).css
+        val trim = css.textSpacingTrim
         if (trim == CssTextSpacingTrim.TrimAll) {
             val uniformGlyph = uniform[offset] ?: return 0f
             val local = offset - start
@@ -226,8 +239,7 @@ internal class PunctuationSpacing(
         val eligible = if (atEnd) trim.trimsEnd() && text[offset] in closingPunctuation
             else trim.trimsStart() && text[offset] in openingPunctuation &&
                 !(firstLine && trim == CssTextSpacingTrim.SpaceFirst)
-        val css = styleAt(offset).css
-        if (!eligible || offset !in punctuation || offset !in singleClusters ||
+        if (!eligible || offset !in singleClusters ||
             (if (atEnd) offset + 1 else offset) in barriers || css.direction == CssDirection.Rtl ||
             css.writingMode != CssWritingMode.HorizontalTb) return 0f
         val metric = metricAt(offset)

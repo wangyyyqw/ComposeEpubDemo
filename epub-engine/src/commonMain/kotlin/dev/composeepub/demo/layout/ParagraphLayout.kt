@@ -41,6 +41,7 @@ import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.ellipsis
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextAutospace
+import dev.composeepub.demo.css.CssTextSpacingTrim
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssLinearGradient
@@ -422,8 +423,14 @@ internal class ParagraphLayout(
                 }, face = face)
             },
             clusterEndsProvider = { value -> fontResolver?.clusterEnds(value) ?: graphemeClusterEnds(value, checkCancellation) },
+            mayTrimIsolated = css.canTrimIsolatedPunctuation() || paragraph.styles.any {
+                it.item.spacingCss?.canTrimIsolatedPunctuation() == true
+            },
         )
     }
+
+    private fun CssStyle.canTrimIsolatedPunctuation(): Boolean =
+        textSpacingTrim != CssTextSpacingTrim.Normal && textSpacingTrim != CssTextSpacingTrim.TrimAdjacent
 
     // 每次章节排版独占解析器与密度。完整样式键区分常规字形、halt 和字体分片。
     private fun punctuationWidth(char: String, style: TextStyle): Float {

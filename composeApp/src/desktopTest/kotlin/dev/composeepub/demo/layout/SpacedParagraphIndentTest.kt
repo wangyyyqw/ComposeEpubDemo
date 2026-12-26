@@ -21,6 +21,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -107,6 +108,50 @@ class SpacedParagraphIndentTest {
         val first = reads
         repeat(100) { assertEquals(4f, plan.maxEndReduction, .01f) }
         assertEquals(first, reads)
+    }
+
+    @Test
+    fun `默认相邻压缩只解析成对标点的样式`() {
+        val reads = mutableSetOf<Int>()
+        val style = SpacingStyle(CssStyle(), SpanStyle(fontSize = 20.sp), 0f)
+        val plan = PunctuationSpacing("甲，乙（丙。」丁", { offset ->
+            reads += offset
+            style
+        }, metricsOf = { _, _ -> PunctuationMetrics(20f, 10f, true) }, mayTrimIsolated = false)
+        assertFalse(plan.hasEdgeAdjustments)
+        assertFalse(plan.canTrimEnd(1))
+        assertEquals(0f, plan.maxEndReduction)
+        val edges = SpacingEdges(firstLine = true, trimEnd = true)
+        assertTrue(plan.range(3, 6, edges).glyphs.isEmpty())
+        val pair = plan.range(0, 8, edges).glyphs.getValue(5)
+        assertEquals(10f, pair.reduction)
+        assertEquals(setOf(5, 6), reads)
+    }
+
+    @Test
+    fun `默认段落保留行内单字压缩覆盖`() {
+        withFixture("甲<span style='text-spacing-trim:trim-all'>，</span>乙。", "text-spacing-trim:trim-adjacent") { fixture ->
+            val spacing = assertNotNull(fixture.pages.single().lines.single().spacing)
+            assertEquals(setOf(1), spacing.glyphs.keys)
+            assertEquals(4f, spacing.glyphs.getValue(1).reduction, .01f)
+        }
+    }
+
+    @Test
+    fun `默认孤立标点仅在占位屏障需要时扫描字簇`() {
+        var clusterReads = 0
+        val style = SpacingStyle(CssStyle(), SpanStyle(fontSize = 20.sp), 0f)
+        fun plan(barriers: Set<Int>) = PunctuationSpacing("甲，乙", { style }, barriers,
+            metricsOf = { _, _ -> error("孤立标点不测字形") },
+            clusterEndsProvider = {
+                clusterReads++
+                listOf(1, 2, 3)
+            }, mayTrimIsolated = false)
+        val edges = SpacingEdges(firstLine = true, trimEnd = true)
+        assertTrue(plan(emptySet()).range(0, 3, edges).lockedGaps.isEmpty())
+        assertEquals(0, clusterReads)
+        assertEquals(setOf(1), plan(setOf(2)).range(0, 3, edges).lockedGaps)
+        assertEquals(1, clusterReads)
     }
 
     private fun assertClamped(actualIndent: Int, expectedIndent: Int) {
