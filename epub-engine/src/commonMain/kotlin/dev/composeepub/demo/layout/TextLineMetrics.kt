@@ -2,11 +2,13 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -75,7 +77,11 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
 internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
     private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection)
+    private data class Leading(
+        val extents: FontExtents, val resolver: FontFamily.Resolver, val fonts: MultiParagraphIntrinsics,
+    )
     private val cache = linkedMapOf<Key, NaturalFontExtents>()
+    private val leading = linkedMapOf<Key, Leading>()
 
     fun natural(text: AnnotatedString, style: TextStyle, direction: LayoutDirection,
                 measure: () -> NaturalFontExtents): NaturalFontExtents {
@@ -86,6 +92,27 @@ internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
         if (cache.size == 256) cache.remove(cache.keys.first())
         cache[key] = result
         return result
+    }
+
+    /** 显式行高复用完整字串的原生上下沿，异步字体换面后继续测量。 */
+    fun leading(text: AnnotatedString, style: TextStyle, source: TextLayoutInput,
+        measure: () -> TextLayoutResult): FontExtents {
+        val key = if (text.length <= 128 && text.spanStyles.size <= 8) Key(text, style, source.layoutDirection) else null
+        val resolver = source.fontFamilyResolver
+        if (key != null) {
+            leading[key]?.let {
+                if (it.resolver === resolver && !it.fonts.hasStaleResolvedFonts) return it.extents
+                leading.remove(key)
+            }
+        }
+        val layout = measure()
+        val bounds = layout.getCursorRect(0)
+        val extents = FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+        if (key != null && layout.layoutInput.fontFamilyResolver === resolver) {
+            if (leading.size == 16) leading.remove(leading.keys.first())
+            leading[key] = Leading(extents, resolver, layout.multiParagraph.intrinsics)
+        }
+        return extents
     }
 }
 
@@ -341,16 +368,16 @@ internal class TextLineMetrics(
         // 平台已按同一字串完成自然塑形，行距不影响字体选择，直接在原始范围上分配。
         if (raw.shaped) return raw.withLeading(lineHeight)
         checkCancellation()
-        val layout = withTextStyleCache { measurer.measure(
-            text = text, style = naturalStyle.copy(lineHeight = lineHeight.sp),
-            overflow = TextOverflow.Visible, softWrap = false,
-            layoutDirection = input.layoutDirection, density = cssDensity,
-        ) }
-        checkCancellation()
         // 同一完整 run 的公开光标保留原生逐字体 leading 合并，不能先合并自然上下沿。
-        val bounds = layout.getCursorRect(0)
+        val style = naturalStyle.copy(lineHeight = lineHeight.sp)
+        val extents = metrics.leading(text, style, input) {
+            withTextStyleCache { measurer.measure(
+                text = text, style = style, overflow = TextOverflow.Visible, softWrap = false,
+                layoutDirection = input.layoutDirection, density = cssDensity,
+            ) }.also { checkCancellation() }
+        }
         checkCancellation()
-        return FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+        return extents
     }
 }
 
@@ -403,7 +430,7 @@ private class InlineExtents(private var used: FontExtents, var content: FontExte
     }
 }
 
-private data class FontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false) {
+internal data class FontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false) {
     fun shifted(offset: Float) = if (offset == 0f) this else FontExtents(ascent - offset, descent + offset)
 
     fun merge(other: FontExtents): FontExtents = FontExtents(maxOf(ascent, other.ascent), maxOf(descent, other.descent))
