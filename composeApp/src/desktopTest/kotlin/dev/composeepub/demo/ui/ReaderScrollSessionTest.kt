@@ -253,8 +253,11 @@ private fun scrollHit(
 
 internal fun withScrollSession(
     bodies: List<String>,
+    missingFirst: Boolean = false,
     test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
-) = withEpubBook(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }")) { book ->
+) = withEpubBook(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }").let {
+    if (missingFirst) it - "OPS/chapter0.xhtml" else it
+}) { book ->
     runBlocking {
         val job = Job(coroutineContext[Job])
         val fonts = BookFonts { null }

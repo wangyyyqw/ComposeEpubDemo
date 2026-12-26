@@ -164,6 +164,8 @@ class ReaderStablePagesTest {
         val positions = f.positions.toList()
         f.gate.release.countDown()
         awaitCondition { f.reader.currentChapterFailed }
+        f.reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+        assertTrue(f.reader.scrollPages.isNotEmpty())
         assertSame(first, f.reader.currentPage)
         assertNull(f.reader.pageAt(PageTarget(0, null)))
         assertEquals(positions, f.positions)

@@ -11,8 +11,13 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubBook
@@ -35,6 +40,29 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReaderScrollPaperTest {
+    @Test
+    fun 唯一章节缺失时显示读取失败且不再显示排版提示() =
+        withScrollSession(listOf(""), missingFirst = true) { reader, _, _, _ ->
+            withPaperScene(reader) { paper ->
+                paper.until { reader.currentChapterFailed && !reader.currentChapterPending }
+                paper.until { !paper.scene.hasInvalidations() }
+                assertNull(reader.currentPage)
+                assertTrue(reader.scrollPages.isEmpty())
+                assertEquals(listOf("无法读取这一章。"), paper.notices())
+            }
+        }
+
+    @Test
+    fun 首章缺失时连续阅读跳到下一可读章() =
+        withScrollSession(listOf("", "<p>可读正文</p>"), missingFirst = true) { reader, _, _, _ ->
+            withPaperScene(reader) { paper ->
+                paper.settle()
+                assertEquals(1, reader.currentChapterIndex)
+                assertEquals(1, paper.viewport().chapterIndex)
+                assertFalse(paper.notices().any { it == "无法读取这一章。" || it == "正在排版…" })
+            }
+        }
+
     @Test
     fun 往返滚动命中与淘汰图层后原页像素保持一致() = withScrollSession(
         listOf((1..14).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
@@ -157,10 +185,13 @@ internal suspend fun withPaperScene(
     test: suspend (ScrollPaperScene) -> Unit,
 ) {
     val size = IntSize((cssSize.width * density).roundToInt(), (cssSize.height * density).roundToInt())
-    val scene = CanvasLayersComposeScene(size = size, density = Density(density), coroutineContext = coroutineContext)
+    val platform = ScrollTestPlatform()
+    val scene = CanvasLayersComposeScene(size = size, density = Density(density), coroutineContext = coroutineContext,
+        platformContext = platform)
     val surface = Surface.makeRasterN32Premul(size.width, size.height)
     try {
         val paper = ScrollPaperScene(reader, scene, surface, cssSize, size, density)
+        paper.notices = platform::notices
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         scene.setContent {
             ReaderScrollPaper(reader, Modifier.fillMaxSize().then(modifier), paperPreferences(),
@@ -173,6 +204,22 @@ internal suspend fun withPaperScene(
     }
 }
 
+private class ScrollTestPlatform : PlatformContext by PlatformContext.Empty {
+    private val owners = mutableSetOf<SemanticsOwner>()
+    override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
+        override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
+        override fun onSemanticsOwnerRemoved(semanticsOwner: SemanticsOwner) { owners -= semanticsOwner }
+        override fun onSemanticsChange(semanticsOwner: SemanticsOwner) = Unit
+        override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) = Unit
+    }
+
+    fun notices(): List<String> {
+        fun text(node: SemanticsNode): List<String> =
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::text)
+        return owners.flatMap { text(it.unmergedRootSemanticsNode) }
+    }
+}
+
 internal class ScrollPaperScene(
     val reader: ReaderSession,
     val scene: ComposeScene,
@@ -181,6 +228,7 @@ internal class ScrollPaperScene(
     val size: IntSize,
     val density: Float,
 ) {
+    lateinit var notices: () -> List<String>
     val list = LazyListState()
     val enabled = mutableStateOf(true)
     var menuOpens = 0
