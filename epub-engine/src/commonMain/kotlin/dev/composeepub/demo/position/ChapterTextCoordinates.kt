@@ -29,6 +29,7 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
     /** 独立锚点串保留格内段间分隔，通过 DOM／CFI 对接分页来源。 */
     val text: String = data.text
     private val runs = data.runs
+    private val sourceRunsOrdered = data.sourceRunsOrdered
     private val elements = data.elements
     private val images = data.images
     private val linksByPath = data.linksByPath
@@ -61,8 +62,25 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
             val index = images.indexOf(point.sourcePath)
             return if (index < 0) null else if (images.size == 1) 0.0 else index.toDouble() / images.lastIndex
         }
-        val offset = if (point.offset == null) elements[point.sourcePath] else runs.firstNotNullOfOrNull { it.offsetFor(point) }
+        val offset = if (point.offset == null) elements[point.sourcePath] else sourceOffset(point, point.offset)
         return offset?.toDouble()?.div(text.length)
+    }
+
+    private fun sourceOffset(point: DocumentPoint, at: Int): Int? {
+        if (!sourceRunsOrdered) return runs.firstNotNullOfOrNull { it.offsetFor(point) }
+        var low = 0
+        var high = runs.size
+        while (low < high) {
+            val mid = low + (high - low) / 2
+            if (runs[mid].compareSourceEnd(point.sourcePath, at) < 0) low = mid + 1 else high = mid
+        }
+        // 右端可命中。折叠空白有多个来源时，仍使用原序中首个匹配区间。
+        for (index in low until runs.size) {
+            val run = runs[index]
+            if (run.path != point.sourcePath) break
+            run.offsetFor(point)?.let { return it }
+        }
+        return null
     }
 
     /** UTF-16 中间的代理对边界向前收口；章尾向后收口，不产生拆开的 Unicode 字符。 */
@@ -94,6 +112,7 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
 private data class CoordinateData(
     val text: String,
     val runs: List<CoordinateRun>,
+    val sourceRunsOrdered: Boolean,
     val elements: Map<List<Int>, Int>,
     val images: List<List<Int>>,
     val linksByPath: Map<List<Int>, EpubLink>,
@@ -108,6 +127,15 @@ private fun collectCoordinates(
 }
 
 private data class CoordinateRun(val start: Int, val end: Int, val path: List<Int>, val from: Int?, val until: Int?) {
+    fun compareSourceEnd(otherPath: List<Int>, otherEnd: Int): Int {
+        for (index in 0 until minOf(path.size, otherPath.size)) {
+            val order = path[index].compareTo(otherPath[index])
+            if (order != 0) return order
+        }
+        val depth = path.size.compareTo(otherPath.size)
+        return if (depth != 0) depth else (until ?: -1).compareTo(otherEnd)
+    }
+
     fun offsetFor(point: DocumentPoint): Int? {
         if (point.sourcePath != path || point.offset == null || from == null || until == null) return null
         if (point.offset !in from..until) return null
@@ -227,7 +255,18 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         // 无正文和前景图时，整页背景以真实 body 元素参与章内进度。
         val copiedImages = if (value.isEmpty() && images.isEmpty()) listOfNotNull(backgroundPath) else images.toList()
         checkCancellation()
-        val runBytes = copiedRuns.sumOf { checkCancellation(); 56L + it.path.size * 4L }
+        var sourceRunsOrdered = true
+        var previous: CoordinateRun? = null
+        val runBytes = copiedRuns.sumOf { run ->
+            checkCancellation()
+            // 样式树可按显示顺序传入，直接验证来源顺序，避免额外建立一份索引。
+            val prior = previous
+            if (sourceRunsOrdered && prior != null && prior.compareSourceEnd(run.path, run.until ?: -1) > 0) {
+                sourceRunsOrdered = false
+            }
+            previous = run
+            56L + run.path.size * 4L
+        }
         val elementBytes = copiedElements.keys.sumOf { checkCancellation(); 40L + it.size * 4L }
         val imageBytes = copiedImages.sumOf { checkCancellation(); 32L + it.size * 4L }
         val linkBytes = linksByPath.values.sumOf {
@@ -236,7 +275,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
                 (it.label.length.toLong() + (it.href?.length ?: 0) + (it.inlineNote?.length ?: 0)) * 2L
         }
         checkCancellation()
-        return CoordinateData(value, copiedRuns, copiedElements, copiedImages, linksByPath,
+        return CoordinateData(value, copiedRuns, sourceRunsOrdered, copiedElements, copiedImages, linksByPath,
             128L + value.length * 2L + runBytes + elementBytes + imageBytes + linkBytes)
     }
 }

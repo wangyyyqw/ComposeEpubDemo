@@ -1,5 +1,6 @@
 package dev.composeepub.demo.position
 
+import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import kotlin.test.Test
@@ -41,15 +42,35 @@ class ChapterTextCoordinatesTest {
         val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
         val cfi = ChapterCfiIndex(chapter)
         assertEquals("A BC1 D\n\n😀E ", coordinates.text)
-        for ((id, offset) in listOf("space" to 1, "last" to 1)) {
-            val point = assertNotNull(cfi.pointAt(chapter.resolveFragment(id) + 0, offset))
-            assertEquals(1.0 / coordinates.text.length, coordinates.ratioForCfi(point))
+        for ((id, end) in listOf("space" to 3, "last" to 2)) {
+            val path = chapter.resolveFragment(id) + 0
+            for (offset in 0..end) {
+                val point = assertNotNull(cfi.pointAt(path, offset))
+                val textOffset = if (offset == end) 2 else 1
+                assertEquals(textOffset.toDouble() / coordinates.text.length, coordinates.ratioForCfi(point))
+            }
         }
         assertNull(coordinates.ratioForCfi(assertNotNull(cfi.pointAt(chapter.resolveFragment("hidden") + 0, 0))))
         assertNull(coordinates.ratioForCfi(assertNotNull(cfi.pointAt(chapter.resolveFragment("n1") + 0, 0))))
         assertEquals(0.0, coordinates.ratioForCfi(assertNotNull(coordinates.cfiForRatio(0.0))))
         assertEquals(1.0, coordinates.ratioForCfi(assertNotNull(coordinates.cfiForRatio(1.0))))
         assertTrue(coordinates.estimatedBytes > coordinates.text.length * 2L)
+    }
+
+    @Test
+    fun `样式树逆序时原文CFI仍定位到实际显示顺序`() = withEpubBook(progressBookEntries(listOf(
+        "<p id='first'>甲丙</p><p id='second'>乙丁戊</p>",
+    ))) { book ->
+        val chapter = book.loadChapter(0)
+        val body = styleChapter(chapter).children.filterIsInstance<StyledElement>().first { it.tag == "body" }
+        val coordinates = ChapterTextCoordinates(chapter, body.copy(children = body.children.reversed()))
+        val cfi = ChapterCfiIndex(chapter)
+        assertEquals("乙丁戊甲丙", coordinates.text)
+        for ((id, start) in listOf("first" to 3, "second" to 0)) {
+            val path = chapter.resolveFragment(id) + 0
+            assertEquals(start / 5.0, coordinates.ratioForCfi(assertNotNull(cfi.pointAt(path, 0))))
+            assertEquals((start + 1) / 5.0, coordinates.ratioForCfi(assertNotNull(cfi.pointAt(path, 1))))
+        }
     }
 
     @Test
@@ -70,6 +91,8 @@ class ChapterTextCoordinatesTest {
         val middle = assertNotNull(cfi.resolve(assertNotNull(coordinates.cfiForRatio(0.5))))
         assertEquals(1, middle.offset)
         assertEquals(0.25, coordinates.ratioForCfi(assertNotNull(cfi.pointAt(middle.sourcePath, middle.offset))))
+        assertEquals(0.5, coordinates.ratioForCfi(assertNotNull(cfi.pointAt(middle.sourcePath, 2))))
+        assertEquals(0.75, coordinates.ratioForCfi(assertNotNull(cfi.pointAt(middle.sourcePath, 3))))
         assertNull(coordinates.ratioForCfi(assertNotNull(cfi.rangeAt(middle, middle.copy(offset = 4)))))
         assertEquals(coordinates.cfiForRatio(0.0), coordinates.cfiForRatio(Double.NaN))
     }
