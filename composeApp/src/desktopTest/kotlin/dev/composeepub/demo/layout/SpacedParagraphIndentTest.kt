@@ -15,6 +15,7 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
@@ -22,7 +23,10 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotSame
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** 同字节书内字体经正式分页验证缩进；续片沿用实际 measureFrom 入口。 */
@@ -95,6 +99,34 @@ class SpacedParagraphIndentTest {
             assertTrue(a.first().line.spacing != null)
             assertTrue(a.first().line.textLayout.multiParagraph === b.first().line.textLayout.multiParagraph)
             assertTrue(lines(60f).size > a.size)
+        }
+    }
+
+    @Test
+    fun `单脚注短行共享塑形并保留各自图片位置与原文命中`() {
+        val parts = listOf(12 to "top", 12 to "bottom", 18 to "top")
+        val body = parts.joinToString("</p><p>") { (width, alignment) ->
+            "甲，乙<sup><a href='#tip'><img src='note.png' " +
+                "style='width:${width}px;height:10px;vertical-align:$alignment'/></a></sup>"
+        }
+        withFixture(body, "white-space:nowrap") { fixture ->
+            val page = fixture.pages.single()
+            val (first, second, wider) = page.lines.map { line ->
+                assertNotNull(line.spacing)
+                line.textLayout
+            }
+            assertEquals(first.layoutInput.text, wider.layoutInput.text)
+            assertSame(first.multiParagraph, second.multiParagraph)
+            assertEquals(first.placeholderRects, second.placeholderRects)
+            assertNotSame(first.multiParagraph, wider.multiParagraph)
+            assertEquals(12f, assertNotNull(first.placeholderRects.single()).width)
+            assertEquals(18f, assertNotNull(wider.placeholderRects.single()).width)
+            val relativeTops = page.images.zip(page.lines).map { (image, line) -> image.rect.top - line.baseline }
+            assertNotEquals(relativeTops[0], relativeTops[1])
+            assertEquals(3, page.images.map { it.cfi }.toSet().size)
+            page.images.forEach { image ->
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, fixture.index)?.cfi)
+            }
         }
     }
 
@@ -182,7 +214,7 @@ class SpacedParagraphIndentTest {
     }
 
     private data class Fixture(val p: StyledElement, val inline: InlineParagraph, val layout: ParagraphLayout,
-        val measurer: TextMeasurer, val pages: List<ReaderPage>)
+        val measurer: TextMeasurer, val pages: List<ReaderPage>, val index: ChapterCfiIndex)
 
     private fun withFixture(body: String, css: String, test: (Fixture) -> Unit) {
         val directory = checkNotNull(System.getenv("EPUB_READER_FONTS_DIR")) { "需要固定离线 Moyu 字体目录" }
@@ -207,7 +239,8 @@ class SpacedParagraphIndentTest {
                     node.children.filterIsInstance<StyledElement>().firstNotNullOfOrNull(::paragraph)
                 val p = assertNotNull(paragraph(styled.root))
                 val measurer = TextMeasurer(resolver, cssDensity, LayoutDirection.Ltr)
-                val layout = ParagraphLayout(measurer, ChapterCfiIndex(chapter), lease.resolve)
+                val index = ChapterCfiIndex(chapter)
+                val layout = ParagraphLayout(measurer, index, lease.resolve)
                 val content = InlineContent(0)
                 content.setParagraphStyle(p.style, 100f)
                 for (child in p.children) when (child) {
@@ -218,7 +251,7 @@ class SpacedParagraphIndentTest {
                     fontFamilyFor = lease.resolve, trimTextEdges = false, checkCancellation = {},
                     layoutContract = ChapterLayoutContract.FrozenPublication)
                 assertTrue(lease.resolutions.any { it.loaded.any { name -> name.equals("IndentMoyu", true) } })
-                test(Fixture(p, content.finish(), layout, measurer, pages))
+                test(Fixture(p, content.finish(), layout, measurer, pages, index))
             } finally { lease.close(); fonts.close() }
         }
     }

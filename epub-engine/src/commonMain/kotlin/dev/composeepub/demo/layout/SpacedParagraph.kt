@@ -201,8 +201,8 @@ internal class SpacedParagraph(
             constraints = Constraints(maxWidth = pixels, maxHeight = Constraints.Infinity),
             layoutDirection = LayoutDirection.Ltr, density = input.native.density,
             fontFamilyResolver = input.native.fontFamilyResolver,
-            // 仅复用短行及断点探针。图片、过长行及多跨度输入仍按原路径独立测量。
-            skipCache = slots.isNotEmpty() || source.length > 192 || source.spanStyles.size > 16,
+            // Compose 的键包含占位区间和尺寸，可复用单个脚注图标的短行及断点探针。
+            skipCache = slots.size > 1 || source.length > 192 || source.spanStyles.size > 16,
         ) }.also { checkCancellation() }
     }
 
