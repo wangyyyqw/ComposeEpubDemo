@@ -179,6 +179,26 @@ class BackgroundImagePaintTest {
     }
 
     @Test
+    fun `非对称背景 cover 居中裁剪且 contain 保留完整图案`() {
+        fun render(size: String): BufferedImage = paint(pages(
+            ".box{height:80px;color:transparent;background:white url(tile.png) center/$size no-repeat}",
+            asymmetricImage(),
+        ).single())
+        // 24×24 图铺满 240×80 盒时，居中裁去纵向两侧各 80px。
+        val cover = render("cover")
+        assertEquals(Color.Green.toArgb(), cover.getRGB(40, 10))
+        assertEquals(Color.Yellow.toArgb(), cover.getRGB(200, 70))
+
+        val contain = render("contain")
+        assertEquals(Color.White.toArgb(), contain.getRGB(79, 40))
+        assertEquals(Color.Red.toArgb(), contain.getRGB(90, 10))
+        assertEquals(Color.Blue.toArgb(), contain.getRGB(140, 10))
+        assertEquals(Color.Green.toArgb(), contain.getRGB(90, 60))
+        assertEquals(Color.Yellow.toArgb(), contain.getRGB(140, 60))
+        assertEquals(Color.White.toArgb(), contain.getRGB(160, 40))
+    }
+
+    @Test
     fun `body 背景图作为整页作者背景`() {
         val chapter = chapter(
             "body { margin: 0; background-color: #ffffff; background-image: url(tile.png); " +

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
@@ -310,6 +311,30 @@ class GradientPaintTest {
             assertEquals(Color.Red, Color(row.getRGB(159, 80)), type)
             assertEquals(Color.Blue, Color(row.getRGB(160, 80)), type)
         }
+    }
+
+    @Test
+    fun `多层渐变前层遮挡与后层纵向平铺各自保留相位`() {
+        val page = pages("""
+            .box {
+                width: 160px;
+                height: 96px;
+                color: transparent;
+                background-image: linear-gradient(red, red), linear-gradient(to bottom, lime 0 50%, blue 50% 100%);
+                background-size: 80px 96px, 160px 32px;
+                background-repeat: no-repeat, repeat-y;
+                background-position: left top, 0px 4px;
+            }
+        """.trimIndent()).single()
+        val image = paint(page)
+        // 每个 32px 的瓦片上绿下蓝，正偏移需要向上补一块瓦片。
+        for ((y, color) in listOf(2 to Color.Blue, 10 to Color.Green, 28 to Color.Blue, 42 to Color.Green,
+            60 to Color.Blue, 74 to Color.Green, 92 to Color.Blue)) {
+            assertEquals(Color.Red.toArgb(), image.getRGB(40, y), "前层 y=$y")
+            assertEquals(color.toArgb(), image.getRGB(120, y), "后层 y=$y")
+        }
+        assertEquals(Color.White.toArgb(), image.getRGB(161, 42))
+        assertEquals(Color.White.toArgb(), image.getRGB(120, 96))
     }
 
     private fun pages(css: String): List<ReaderPage> {
