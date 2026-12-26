@@ -28,7 +28,7 @@ TEST_SOURCE = "kotlin/dev/composeepub/demo/capture"
 SHARED_SOURCES = ("CaptureJson.kt", "CaptureLayout.kt", "CaptureStyles.kt", "CaptureMargins.kt", "CaptureFontNames.kt")
 MODULE = "composeApp"
 MODULES = ("epub-engine", "epub-compose", MODULE)
-BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", "build.gradle.kts",
+BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", "build.gradle.kts", "sdk/version.txt",
                 *(f"{module}/build.gradle.kts" for module in MODULES), f"{MODULE}/reader-fonts.tsv")
 PRODUCTION = tuple(f"{module}/src/{part}" for module in MODULES for part in ("commonMain", "androidMain"))
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"

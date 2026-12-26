@@ -40,8 +40,13 @@ def create_books(directory):
 
 def prepare(project, revision):
     # 两次都从指定提交提取生产代码，统一使用本次采集器与合成书。
+    inputs = list(BUILD_INPUTS)
+    # 005503d 等早期基线在构建脚本内声明版本，不能从当前工作树补入版本文件。
+    build_script = subprocess.check_output(["git", "show", f"{revision}:build.gradle.kts"], cwd=ROOT)
+    if b"sdk/version.txt" not in build_script:
+        inputs.remove("sdk/version.txt")
     contents = subprocess.check_output(["git", "archive", "--format=zip", revision, "--",
-                                        *BUILD_INPUTS, *PRODUCTION], cwd=ROOT)
+                                        *inputs, *PRODUCTION], cwd=ROOT)
     with ZipFile(io.BytesIO(contents)) as archive:
         archive.extractall(project)
     (project / "gradlew").chmod(0o755)

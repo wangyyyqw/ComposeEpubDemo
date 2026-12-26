@@ -1,12 +1,17 @@
 """合成样书及真机报告的离线回归。"""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from benchmark_probes import instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
+from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare
+
+UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
 
 
 def report(duration):
@@ -22,31 +27,61 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_capture_and_benchmark_version_inputs(self):
+        version = "sdk/version.txt"
+        with tempfile.TemporaryDirectory() as tmp:
+            capture, benchmark = Path(tmp) / "capture", Path(tmp) / "benchmark"
+            copy_project(capture)
+            self.assertEqual((ROOT / version).read_bytes(), (capture / version).read_bytes())
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            prepare(benchmark, revision)
+            expected = subprocess.check_output(["git", "show", f"{revision}:{version}"], cwd=ROOT)
+            self.assertEqual(expected, (benchmark / version).read_bytes())
+
     def test_baseline_probe_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             prepare(project, "005503d")
-            code = (project / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt").read_text()
+            self.assertFalse((project / "sdk/version.txt").exists())
+            code = (project / UI / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
+            self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
 
     def test_benchmark_probe_markers(self):
-        from benchmark_probes import instrument
-        root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
-            ui = project / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui"
+            ui = project / UI
             ui.mkdir(parents=True)
-            source = root / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui"
             for name in ("ReaderSession.kt", "BookFonts.kt"):
-                (ui / name).write_text((source / name).read_text())
+                (ui / name).write_text((ROOT / UI / name).read_text())
             instrument(project)
             code = (ui / "ReaderSession.kt").read_text()
             self.assertIn("fun benchmarkUsage()", code)
             self.assertIn("private class BenchmarkClock", code)
             self.assertIn('timer.sample("fonts")', code)
-            self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = ChapterTextCoordinates", code.index("val prepared = cached ?: run")))
+            self.assertIn("prepareDisplayChapter(chapter, options, timer)", code)
+            self.assertLess(code.index('timer?.sample("cascade")'), code.index("val coordinates = ChapterTextCoordinates",
+                            code.index("private fun prepareDisplayChapter(")))
             self.assertIn('if (cached != null) timer.sample("cascade")', code)
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
+
+    def test_first_nonempty_batch_is_measured_before_delivery(self):
+        source = (ROOT / UI / "ReaderSession.kt").read_text()
+        code = instrument_pagination(source)
+        sample = 'pageTimer.sample("firstPage")'
+        self.assertEqual(1, code.count(sample))
+        start = code.index("var firstPageMeasured = false")
+        callback = code.index("onStablePages = {", start)
+        guard = code.index("if (!firstPageMeasured && added.isNotEmpty())", callback)
+        self.assertLess(code.index("firstPageMeasured = true", guard), code.index(sample))
+        self.assertLess(code.index(sample), code.index("pending.addAll(added)", callback))
+
+    def test_missing_or_duplicate_pagination_marker_aborts(self):
+        source = (ROOT / UI / "ReaderSession.kt").read_text()
+        callback = "                onStablePages = { added, complete ->"
+        for replacement in ("", callback * 2):
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                instrument_pagination(source.replace(callback, replacement))
 
     def test_books(self):
         with tempfile.TemporaryDirectory() as tmp:
