@@ -10,15 +10,15 @@ Kotlin Multiplatform EPUB 阅读引擎。应用可以自行管理页面、目录
 
 自建阅读器时，只接入 `epub-engine` 即可取得分页结果。本版支持在翻页提交前同时绘制两页，宿主决定何时画、画在哪个画布上、各页配色与标注，以及松手后提交还是回弹。见[纯引擎离屏示例](sdk/examples/engine/src/commonMain/kotlin/Read.kt)和[预览回调说明](docs/API使用指南.md#宿主自行绘制翻页过程)。引擎仍依赖 Compose UI 排版。
 
-## 安装候选版 0.2.0-rc.1
+## 安装候选版 0.2.0-rc.2
 
-候选版对应提交 `c7d9df1`。[按书内日夜样式排版](docs/API使用指南.md#按书内日夜样式排版)和渐变色相路径仅在[本地开发快照](#本地开发快照)中提供。翻页接口与首版不兼容，升级前请阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
+本候选版包含[按书内日夜样式排版](docs/API使用指南.md#按书内日夜样式排版)、渐变色相路径及脚注与行内背景修复。翻页接口与首版不兼容，升级前请阅读[从首版迁移](docs/快速接入.md#从首版迁移)。
 
-将 `compose-epub-0.2.0-rc.1.zip` 解压到宿主项目的 `libs/compose-epub-0.2.0-rc.1/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
+将 `compose-epub-0.2.0-rc.2.zip` 解压到宿主项目的 `libs/compose-epub-0.2.0-rc.2/`。在 `settings.gradle.kts` 的 `dependencyResolutionManagement.repositories` 中加入文件仓库，保留 `google()` 和 `mavenCentral()`。
 
 ```kotlin
 exclusiveContent {
-    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.1/repository") } }
+    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.2/repository") } }
     filter { includeGroup("dev.composeepub") }
 }
 ```
@@ -26,8 +26,8 @@ exclusiveContent {
 在 `commonMain.dependencies` 中选择一个入口。
 
 ```kotlin
-implementation("dev.composeepub:epub-compose:0.2.0-rc.1")
-// 自建界面时改用 implementation("dev.composeepub:epub-engine:0.2.0-rc.1")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.2")
+// 自建界面时改用 implementation("dev.composeepub:epub-engine:0.2.0-rc.2")
 ```
 
 使用阅读组件时，先启用 Compose Multiplatform 和 Kotlin Compose 编译插件。在 Compose 界面中传入平台引擎和本地 EPUB 路径。宿主按书保存位置，阅读区域退出时自动释放会话。
@@ -55,16 +55,18 @@ fun ReaderScreen(
 
 ## 从源码打包
 
-两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分。重建 `0.2.0-rc.1` 请在提交 `c7d9df1` 的独立目录中打包。当前源码仍沿用该基础版号，在同一目录打包会覆盖同名候选包。验证后续改动时使用下方的开发快照。
+两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分。重建旧版 `0.2.0-rc.1` 请在提交 `c7d9df1` 的独立目录中打包。修改发布内容时分配新版本，日常验证使用下方的开发快照。
 
 在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
 
 ```sh
 ./gradlew --offline packageEpubSdk
-(cd build/distributions && shasum -a 256 -c compose-epub-0.2.0-rc.1.zip.sha256)
+(cd build/distributions && shasum -a 256 -c compose-epub-0.2.0-rc.2.zip.sha256)
 ```
 
-ZIP 和同名 `.sha256` 在 `build/distributions/`。任务先检查公开签名，再用独立文件仓库打包。开发快照继续使用下方命令，分开执行。
+任务检查公开签名，在 `build/sdk/<版本>/` 暂存 ZIP，检查包内版本、文档和各平台产物后解压。随包的独立宿主只使用解压仓库中的 EPUB 库，纯引擎和含组件两轮测试都通过后，才将 ZIP 和同名 `.sha256` 交付到 `build/distributions/`。同名文件已存在时只接受相同内容。打包和发布本地快照请分两次调用 Gradle。
+
+打包后可用 `python3 -m unittest discover -s tools -p test_epub_sdk.py` 复验。测试在临时目录中替换候选包的版本、库文件和宿主用例，确认失败不交付、同名不同内容不覆盖。没有本地候选包时只检查接入坐标与随包工程配置。
 
 ### 本地开发快照
 
@@ -93,9 +95,9 @@ dependencyResolutionManagement {
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.composeepub:epub-compose:0.2.0-rc.1-SNAPSHOT")
+            implementation("dev.composeepub:epub-compose:0.2.0-rc.2-SNAPSHOT")
             // 自建界面时，将上一行替换为以下依赖
-            // implementation("dev.composeepub:epub-engine:0.2.0-rc.1-SNAPSHOT")
+            // implementation("dev.composeepub:epub-engine:0.2.0-rc.2-SNAPSHOT")
         }
     }
 }
@@ -112,7 +114,7 @@ kotlin {
 
 第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
-验证 `0.2.0-rc.1` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。当前源码测试调用了候选版尚无的 `layoutForColorScheme`。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
+验证 `0.2.0-rc.2` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
 
 ### 检查版本兼容性
 

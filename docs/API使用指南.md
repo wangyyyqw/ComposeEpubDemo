@@ -2,7 +2,7 @@
 
 [快速接入](快速接入.md) · [返回首页](../README.md)
 
-本文适用于 `0.2.0-rc.1`，后续源码功能标注为开发快照。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
+本文适用于 `0.2.0-rc.2`。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
 
 ## 新接入推荐入口
 
@@ -82,7 +82,7 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。
 
-开发快照中，`fontSize` 为阅读基础字号。流式和固定版面的正文、标题、行内文字、伪元素和表格均按 `作者固定字号 × fontSize ÷ 16` 换算。例如阅读字号为 24 时，书内 14px 字号变为 21px，8px 内边距变为 12px。未设置 `fontSize` 时保留作者尺寸。
+`fontSize` 为阅读基础字号。流式和固定版面的正文、标题、行内文字、伪元素和表格均按 `作者固定字号 × fontSize ÷ 16` 换算。例如阅读字号为 24 时，书内 14px 字号变为 21px，8px 内边距变为 12px。未设置 `fontSize` 时保留作者尺寸。
 
 书内固定行高、内外边距、缩进、字距、词距、垂直对齐偏移、行列间距和表格间距采用相同比例。`em`、`rem` 和百分比按各自的参考值计算，继承值不重复缩放。普通正文优先使用阅读行高倍率和段距设置，带边框或内边距的普通段落不受字数影响，传入 `null` 可保留书内对应声明。固定宽度、定位坐标、边框宽度和图片尺寸保持原值。阅读模式下，横排普通文字框及正文、表格中的行内标签在文字超出指定高度或最大高度时按内容增高。正文行内标签增高后若超过整页，会独立成框分页，保留宽度、底色和边框。`box-decoration-break: clone` 会在每页重复上下装饰，`slice` 只在首尾封边。定位、浮动和显式裁剪的盒子保留作者高度，仍可能裁字或与后文重叠。
 
@@ -108,7 +108,7 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 ### 按书内日夜样式排版
 
-仅适用于开发快照。宿主决定何时切换书内 `@media (prefers-color-scheme: dark)` 与 `light`。如果只调整纸色、文字颜色或墨水屏模式，用原有的 `page.data.preparePaint(palette)` 即可复用排版。
+宿主决定何时切换书内 `@media (prefers-color-scheme: dark)` 与 `light`。如果只调整纸色、文字颜色或墨水屏模式，用原有的 `page.data.preparePaint(palette)` 即可复用排版。
 
 ```kotlin
 import androidx.compose.ui.geometry.Rect
@@ -210,7 +210,7 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。行间没有重叠时，可以先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。
 
-小行高或大内边距可能使后一行的背景盖住上一行的文字。开发快照按“上一行文字 → 本行背景和底边 → 本行文字”绘制。需要保留这个顺序时，直接使用 `paint.draw`，或按下例在原位置接管背景。行、文字带和背景的下标没有一一对应关系。
+小行高或大内边距可能使后一行的背景盖住上一行的文字。本版按“上一行文字 → 本行背景和底边 → 本行文字”绘制。需要保留这个顺序时，直接使用 `paint.draw`，或按下例在原位置接管背景。行、文字带和背景的下标没有一一对应关系。
 
 ```kotlin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -284,7 +284,7 @@ fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
 
 `in` 可放在方向或形状参数之前或之后，支持上文列出的 `color()` 预定义空间以及 `lab`、`oklab`。透明度参与预乘插值。超出 sRGB 的现代色标尽量保留线性光分量，最后再转成八位 sRGB。已归档的 `0.2.0-rc.1` 不支持极坐标插值。
 
-**开发快照**支持 `in hsl`、`in hwb`、`in lch` 和 `in oklch`。默认沿较短弧插值，可以在空间名后加 `shorter hue`、`longer hue`、`increasing hue` 或 `decreasing hue`。色相角按进度插值，其他通道按透明度加权。
+本版支持 `in hsl`、`in hwb`、`in lch` 和 `in oklch`。默认沿较短弧插值，可以在空间名后加 `shorter hue`、`longer hue`、`increasing hue` 或 `decreasing hue`。色相角按进度插值，其他通道按透明度加权。
 
 | CSS 值 | 可观察的效果 |
 | --- | --- |
@@ -362,9 +362,9 @@ fun DrawScope.drawBox(
 
 ### 切换多看图集与读取媒体
 
-开发快照的 Compose 阅读器在多帧画廊下方提供循环切换按钮，点中间序号也可前进。当前选图只在阅读窗口中保留，切图不修改书籍进度。
+Compose 阅读器在多帧画廊下方提供循环切换按钮，点中间序号也可前进。当前选图只在阅读窗口中保留，切图不修改书籍进度。
 
-使用原始页面绘制时，开发快照可通过 `EpubPage.galleryItems()` 取得图集，用 `page.selectGalleryFrame(galleryIndex, frameIndex)` 返回选帧后的页面。重新准备该页配色，用 `session.hitTestGalleryPage(selectedPage, point)` 命中正在显示的帧。传入本会话当前分页或滚动片段及其局部坐标，重排后重新取页。这三个扩展位于 `dev.composeepub.engine`，归档候选包仍使用下面的视图接口。
+使用原始页面绘制时，可通过 `EpubPage.galleryItems()` 取得图集，用 `page.selectGalleryFrame(galleryIndex, frameIndex)` 返回选帧后的页面。重新准备该页配色，用 `session.hitTestGalleryPage(selectedPage, point)` 命中正在显示的帧。传入本会话当前分页或滚动片段及其局部坐标，重排后重新取页。这三个扩展位于 `dev.composeepub.engine`，旧版 `0.2.0-rc.1` 仍使用下面的视图接口。
 
 多看图集和媒体的类名按 CSS 空白分隔，包括空格、制表符、换行、回车和换页符。不换行空格和全角空格属于类名的一部分。
 
@@ -392,7 +392,7 @@ suspend fun mediaBytes(book: EpubReadingSession, page: EpubPageView, point: Offs
 
 缩略图可读取 `EpubGalleryFrame.imageResourcePath`。引擎优先返回帧内第一张有资源路径的正文图，缺省时回退到无文字元素的背景图。纯文字帧可用 `sourceText` 生成预览。背景图可以作为预览，点击它不会触发交互图事件。
 
-开发快照中，带 `duokan-page-fullscreen-interactive`、`duokan-page-fullscreen-spread-left` 或 `duokan-page-fullscreen-spread-right` 的整页图也能用上面的 `mediaBytes` 读取。滚动时改用 `slice.mediaAt(point)`。返回值是当前图片的完整书内资源，包含裁掉的部分。若窄屏选中了 `~slim`，返回该变体。宿主可以自行实现放大、旋转和关闭预览。适窗留白、缺失文件、内嵌数据和远程地址不会产生整页图资源事件。详见[多看兼容范围](多看扩展兼容性.md)。
+带 `duokan-page-fullscreen-interactive`、`duokan-page-fullscreen-spread-left` 或 `duokan-page-fullscreen-spread-right` 的整页图也能用上面的 `mediaBytes` 读取。滚动时改用 `slice.mediaAt(point)`。返回值是当前图片的完整书内资源，包含裁掉的部分。若窄屏选中了 `~slim`，返回该变体。宿主可以自行实现放大、旋转和关闭预览。适窗留白、缺失文件、内嵌数据和远程地址不会产生整页图资源事件。详见[多看兼容范围](多看扩展兼容性.md)。
 
 `Image` 包含可选的交互图标题和副标题。`Playback` 提供是否为视频、标题、控制栏提示、封面、音频活动图片及候选资源。示例读取首个来源，实际播放前由宿主按解码能力选择并检查内容。资源键只用于书内读取，不能当成本地文件名。读取上限必须为正，实际取调用方限额与 32 MiB 的较小值。缺失、超限或不可读返回空值。接口一次读取完整条目，未提供大视频流式播放。
 
@@ -651,7 +651,7 @@ fun plannedImages(
 
 `probe` 只读图片尺寸，不分配像素。目标宽度为空时按原尺寸计算。`forTarget` 复用引擎取整与 RGBA 峰值估算，`decodeSized` 必须返回指定尺寸。受管路径优先使用计划，尺寸不符、计划无效或超预算时放弃该次解码。
 
-`maxEncodedImageBytes` 默认 64 MiB，受管包内图与内嵌图分别计量。`maxEstimatedPixelBytes` 在开发快照中默认 128 MiB（已打包的 0.2.0-rc.1 为 64 MiB），仅约束受管计划解码的估算峰值。宿主显式指定的上限仍优先。远程图、整页图和未规划的直接解码仍需宿主控制像素分配。这些数值不能用作进程内存上限。
+`maxEncodedImageBytes` 默认 64 MiB，受管包内图与内嵌图分别计量。`maxEstimatedPixelBytes` 默认 128 MiB（已打包的 0.2.0-rc.1 为 64 MiB），仅约束受管计划解码的估算峰值。宿主显式指定的上限仍优先。远程图、整页图和未规划的直接解码仍需宿主控制像素分配。这些数值不能用作进程内存上限。
 
 Android 内置解码器按 `inSampleSize` 估算中间位图，宽高向上取整。需要二次缩放时同时计入目标图，直接命中目标时只计一次。比如 3562 × 5362 的图片显示为 306 × 461 像素，按 8 倍采样预留 446 × 671 的中间图，峰值约 1.68 MiB。该值只计 RGBA 像素。自定义解码器未承诺原生采样，仍按完整原图和必要的缩放输出估算。
 
@@ -711,11 +711,11 @@ suspend fun resumeBook(
 
 ### 可选的跨会话分页索引
 
-现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化（v43）。当含 `currentColor` 或单个色标的渐变取代回退图片时，也可能改变绕排，候选版的布局指纹为 v44。开发快照支持极坐标渐变后，同样的回退场景会触发重排，指纹升至 v45。多看交互图支持全屏后，带作者尺寸的单图也可能改为整页，当时的指纹为 v46。
+现代颜色的边框简写可能改变正文可用宽高（v42）。浮动文字的行内渐变恢复绕排后，正文行数可能变化（v43）。当含 `currentColor` 或单个色标的渐变取代回退图片时，也可能改变绕排，`0.2.0-rc.1` 的布局指纹为 v44。支持极坐标渐变后，同样的回退场景会触发重排，指纹升至 v45。多看交互图支持全屏后，带作者尺寸的单图也可能改为整页，当时的指纹为 v46。
 
-开发快照修复了嵌套选择器，当前指纹为 v47。例如 `:is(:unknown), p { width: 155px }` 仍会设置段落宽度。`:has()` 不能嵌套，`div:has(span:has(img)), p` 整组无效。需要匹配内部有带图 span 的 div 时可写成 `div:has(span img)`。详见[选择器验证](公共API与第三方接入审计.md#选择器列表和同类序号)。
+v47 修复了嵌套选择器。例如 `:is(:unknown), p { width: 155px }` 仍会设置段落宽度。`:has()` 不能嵌套，`div:has(span:has(img)), p` 整组无效。需要匹配内部有带图 span 的 div 时可写成 `div:has(span img)`。
 
-旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+`0.2.0-rc.2` 的布局指纹为 v161。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 
@@ -984,7 +984,7 @@ fun onNoteClosed(session: EpubSession) = session.links.dismissFootnote()
 ```
 
 - 在 `withBook` 的接收作用域中调用一次 `observeNotes`，或在自建 Compose 界面中收集 `session.links.footnote`。空值表示关闭。非空时用 `label`、`isEndnote`、`styledText` 或纯文本 `text` 展示。图片按原书顺序保留位置，先显示文字，后续快照逐张更新。图片的 `loading` 为假且 `bitmap` 为空表示该图不可用。
-- 开发快照中，`label` 保留原注号，`text` 按当前日夜条件应用 `text-transform`。生成的注释整段转换，链接注释按目标章节各片段的样式转换。直接注释无可用生成内容时，先尝试引用处的可见文字，剥离注号后没有正文才使用属性中的注文。弹窗只沿用作者的字体、字号和文字颜色，背景与行高由宿主控制。
+- `label` 保留原注号，`text` 按当前日夜条件应用 `text-transform`。生成的注释整段转换，链接注释按目标章节各片段的样式转换。直接注释无可用生成内容时，先尝试引用处的可见文字，剥离注号后没有正文才使用属性中的注文。弹窗只沿用作者的字体、字号和文字颜色，背景与行高由宿主控制。
 - 普通正文、外链及无法解析到书内文档的点击返回 `Unhandled`，宿主可继续判断菜单或翻页手势。引擎不会自动打开外链。`Navigated` 表示已交付目标页，重新读取 `session.currentPage`。沿用目录导航规则，可读章节缺少指定锚点时回到章首。目标章节加载失败沿用 `awaitPage` 的异常语义。
 - `Footnote` 表示已打开脚注或尾注，不移动原位置。`Unavailable` 表示页面已失效、正在导航或注释无法显示，应忽略此次点击。连续滚动使用 `session.setReadingLayoutMode(EpubLayoutMode.ContinuousScroll)`，绘制 `session.scrollPages` 中的 `slice.segment.content`，点击时调用 `session.links.openAt(point, slice)`，坐标相对该切片。
 - 点击关闭按钮时调用 `dismissFootnote()`，可重复调用。新点击、换页、重排、导航、退出或取消会话都会撤销旧脚注并归还资源。不要跨弹窗缓存样式文字或位图。被替换的脚注准备任务会收到协程取消。已打开的弹窗由会话管理，点击协程返回后仍可显示。

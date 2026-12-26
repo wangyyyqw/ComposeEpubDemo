@@ -1,6 +1,8 @@
+import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import org.gradle.api.publish.maven.tasks.PublishToMavenLocal
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 
 plugins {
@@ -13,8 +15,9 @@ plugins {
 val sdkVersion = file("sdk/version.txt").readText().trim()
 // 版本号也是清理临时仓库时的目录名。
 require(sdkVersion.matches(Regex("""[0-9][A-Za-z0-9.-]*"""))) { "无效的 SDK 版本号：$sdkVersion" }
-val sdkBuild = gradle.startParameter.taskNames.any { it.removePrefix(":") == "packageEpubSdk" }
-val sdkRepository = layout.buildDirectory.dir("sdk/$sdkVersion/repository")
+val sdkBuild = gradle.startParameter.taskNames.any { it.removePrefix(":") in setOf("stageEpubSdk", "packageEpubSdk") }
+val sdkStage = layout.buildDirectory.dir("sdk/$sdkVersion")
+val sdkRepository = sdkStage.map { it.dir("repository") }
 val libraries = listOf(project(":epub-engine"), project(":epub-compose"))
 
 subprojects {
@@ -30,8 +33,16 @@ tasks.register("checkPublicApi") {
 
 // 只在打包时注册文件仓库，日常 publishToMavenLocal 继续发布快照。
 if (sdkBuild) {
+    gradle.taskGraph.whenReady {
+        check(allTasks.none { it is PublishToMavenLocal }) { "请分开执行接入包打包与本地快照发布" }
+    }
     val resetRepository = tasks.register<Delete>("resetSdkRepository") { delete(sdkRepository) }
     configure(libraries) {
+        // 快照与候选版交替构建会重新生成 iOS 元数据，不能把生成时间写进归档。
+        tasks.withType<AbstractArchiveTask>().configureEach {
+            isPreserveFileTimestamps = false
+            isReproducibleFileOrder = true
+        }
         pluginManager.withPlugin("maven-publish") {
             extensions.configure<PublishingExtension> {
                 repositories.maven {
@@ -73,7 +84,26 @@ fun ZipFile.verifySdkGuides(version: String) {
     }
 }
 
-// 缺少平台产物、许可或独立接入工程时，不为不完整的接入包生成校验文件。
+fun ByteArray.sha256() = MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
+
+fun ZipFile.verifySdkArtifacts(version: String) {
+    val targets = mapOf("" to "jar", "-android" to "aar", "-desktop" to "jar",
+        "-iosarm64" to "klib", "-iossimulatorarm64" to "klib")
+    for (library in listOf("epub-engine", "epub-compose")) {
+        for ((suffix, type) in targets) {
+            val module = library + suffix
+            val prefix = "repository/dev/composeepub/$module/$version/$module-$version"
+            for (path in listOf(".$type", ".module", ".pom", "-sources.jar").map { prefix + it }) {
+                val artifact = getEntry(path)
+                val digest = getEntry("$path.sha256")
+                check(artifact != null && artifact.size > 0 && digest != null) { "接入包缺少 $path 或其摘要" }
+                val expected = getInputStream(digest).bufferedReader().use { it.readText().trim() }
+                check(getInputStream(artifact).use { it.readBytes().sha256() } == expected) { "$path 摘要不匹配" }
+            }
+        }
+    }
+}
+
 fun ZipFile.verifySdk(version: String) {
     fun requireFile(path: String) {
         check((getEntry(path)?.size ?: 0) > 0) { "接入包缺少 $path" }
@@ -81,6 +111,9 @@ fun ZipFile.verifySdk(version: String) {
     for (path in listOf("version.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/hyph_en_US.txt",
         "README.md", "CHANGELOG.md", "docs/快速接入.md", "docs/API使用指南.md", "docs/多看扩展兼容性.md")) {
         requireFile(path)
+    }
+    check(getInputStream(getEntry("version.txt")).bufferedReader().use { it.readText().trim() } == version) {
+        "接入包 version.txt 与发布版本 $version 不一致"
     }
     for (project in sdkProjects) {
         for (file in listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties",
@@ -91,17 +124,11 @@ fun ZipFile.verifySdk(version: String) {
     requireFile("examples/engine/src/desktopMain/kotlin/Main.kt")
     requireFile("examples/compose-reader/src/desktopMain/kotlin/Main.kt")
     requireFile("integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt")
+    requireFile("integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt")
+    requireFile("integration/consumer/src/desktopTest/kotlin/PageDataTest.kt")
     requireFile("integration/consumer/src/readerTest/kotlin/ReaderTest.kt")
     verifySdkGuides(version)
-    val targets = mapOf("" to "jar", "-android" to "aar", "-desktop" to "jar",
-        "-iosarm64" to "klib", "-iossimulatorarm64" to "klib")
-    for (library in listOf("epub-engine", "epub-compose")) {
-        for ((suffix, type) in targets) {
-            val module = library + suffix
-            val path = "repository/dev/composeepub/$module/$version/$module-$version"
-            for (file in listOf(".$type", ".module", ".pom", "-sources.jar")) requireFile(path + file)
-        }
-    }
+    verifySdkArtifacts(version)
 }
 
 fun Zip.includeSdkGuides() {
@@ -145,13 +172,11 @@ fun Zip.includeSdkProjects() {
     }
 }
 
-tasks.register<Zip>("packageEpubSdk") {
-    group = "distribution"
-    description = "发布两个库到独立文件仓库，生成接入包和 SHA-256"
+val stageSdk = tasks.register<Zip>("stageEpubSdk") {
     dependsOn("checkPublicApi")
     dependsOn(libraries.map { "${it.path}:publishAllPublicationsToSdkRepository" })
     archiveFileName.set("compose-epub-$sdkVersion.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    destinationDirectory.set(sdkStage)
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
     from(sdkRepository) {
@@ -165,14 +190,70 @@ tasks.register<Zip>("packageEpubSdk") {
     }
     includeSdkGuides()
     includeSdkProjects()
-    val checksum = destinationDirectory.file(archiveFileName.map { "$it.sha256" })
-    outputs.file(checksum)
-    // 同名重打失败时，不能让新 ZIP 旁边仍留有上一次的摘要。
-    doFirst { Files.deleteIfExists(checksum.get().asFile.toPath()) }
+}
+
+fun verifySdkHost(root: File, withReader: Boolean, offline: Boolean) {
+    val host = root.resolve("integration/consumer")
+    val mode = if (withReader) "含阅读组件" else "纯引擎"
+    val command = mutableListOf("sh", "gradlew", "-PepubSdk=${root.absolutePath}")
+    if (offline) command += "--offline"
+    if (withReader) command += "-PwithReader"
+    command += listOf("desktopTest", "--rerun")
+    logger.lifecycle("验收解压包：$mode")
+    val process = ProcessBuilder(command).directory(host).redirectErrorStream(true).start()
+    process.inputStream.bufferedReader().forEachLine { logger.lifecycle(it) }
+    check(process.waitFor() == 0) { "$mode 宿主验收失败" }
+    val reports = host.resolve("build/test-results/desktopTest")
+    for (suite in listOf("ReadingApiTest", "PageDataTest")) {
+        check(reports.resolve("TEST-$suite.xml").isFile) { "$mode 缺少 $suite 验收结果" }
+    }
+    check(reports.resolve("TEST-ReaderTest.xml").isFile == withReader) { "$mode 的组件测试配置不符" }
+    Files.move(reports.toPath(), reports.resolveSibling(if (withReader) "reader" else "engine").toPath())
+}
+
+fun deliverSdk(zip: File, directory: File) {
+    val digest = "${zip.readBytes().sha256()}  ${zip.name}\n"
+    val target = directory.resolve(zip.name)
+    val checksum = directory.resolve("${zip.name}.sha256")
+    if (target.exists() || checksum.exists()) {
+        check(target.isFile && checksum.isFile && checksum.readText() == digest &&
+            Files.mismatch(zip.toPath(), target.toPath()) == -1L) {
+            "同名交付物已存在且不匹配，请使用新的 SDK 版本号：$target"
+        }
+        return
+    }
+    val pending = zip.resolveSibling(checksum.name)
+    pending.writeText(digest)
+    directory.mkdirs()
+    val ready = zip.resolveSibling("${zip.name}.ready")
+    zip.copyTo(ready, overwrite = true)
+    Files.move(ready.toPath(), target.toPath())
+    try {
+        Files.move(pending.toPath(), checksum.toPath())
+    } catch (failure: IOException) {
+        Files.delete(target.toPath())
+        throw failure
+    }
+}
+
+// 每次都从实际 ZIP 重新解压，防止上一次验收的仓库、测试类或报告掩盖缺失内容。
+tasks.register("packageEpubSdk") {
+    group = "distribution"
+    description = "验证接入包的两种独立宿主配置，通过后交付 ZIP 和 SHA-256"
+    dependsOn(stageSdk)
+    val offline = gradle.startParameter.isOffline
+    val distribution = layout.buildDirectory.dir("distributions")
     doLast {
-        val zip = archiveFile.get().asFile
+        val zip = stageSdk.get().archiveFile.get().asFile
         ZipFile(zip).use { it.verifySdk(sdkVersion) }
-        val hash = MessageDigest.getInstance("SHA-256").digest(zip.readBytes())
-        checksum.get().asFile.writeText(hash.joinToString("") { "%02x".format(it) } + "  ${zip.name}\n")
+        val root = zip.resolveSibling("unpacked")
+        delete(root)
+        copy {
+            from(zipTree(zip))
+            into(root)
+        }
+        verifySdkHost(root, withReader = false, offline)
+        verifySdkHost(root, withReader = true, offline)
+        deliverSdk(zip, distribution.get().asFile)
     }
 }
