@@ -26,6 +26,7 @@ import dev.composeepub.engine.EpubSession
 import dev.composeepub.engine.desktopEpubEngine
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -34,6 +35,80 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
 
 class ReaderTest {
+    @Test
+    fun 连续滚动切换文件版本或引擎时末次位置只交给原会话() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val other = file.parent!! / "other.epub"
+            file.toFile().copyTo(other.toFile())
+            val requests = listOf(
+                engine to EpubResumeRequest(file, contentRevision = "v1"),
+                engine to EpubResumeRequest(other, contentRevision = "v1"),
+                engine to EpubResumeRequest(other, contentRevision = "v2"),
+                desktopEpubEngine(cache) to EpubResumeRequest(other, contentRevision = "v2"),
+            )
+            val selected = mutableStateOf(0)
+            val events = mutableListOf<Pair<Int, EpubLocation>>()
+            var state: EpubReaderState? = null
+            scene.setContent {
+                val index = selected.value
+                val (current, request) = requests[index]
+                state = rememberEpubReaderStateWithLocation(current, request) { events.add(index to it) }?.getOrThrow()
+                state?.let { EpubReader(it, options = EpubReaderOptions(continuousScroll = true)) }
+            }
+            for (index in requests.indices) {
+                scene.renderUntil(surface) {
+                    val scroll = state?.book?.scrolling
+                    scroll != null && scroll.slices.size >= 2 && scroll.pendingRestore == null && events.isNotEmpty()
+                }
+                val book = assertNotNull(state).book
+                check(events.all { it.first == index && it.second.cfi == book.currentCfi })
+                events.clear()
+                book.scrolling.slices[1].stagePosition(0f)
+                val last = assertNotNull(book.currentLocation)
+                assertEquals(1, last.pageHint?.pageIndex)
+                check(events.isEmpty())
+                if (index == requests.lastIndex) scene.setContent {} else selected.value++
+                scene.renderUntil(surface) { events.isNotEmpty() }
+                assertEquals(index to last, events.removeAt(0))
+            }
+            check(events.isEmpty())
+        }
+    }
+
+    @Test
+    fun 同书更新回调不重开且换到缺失书时仍保存原书位置() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val selection = mutableStateOf(file)
+            val generation = mutableStateOf(0)
+            val events = mutableListOf<Triple<String, Int, String>>()
+            var result: Result<EpubReaderState>? = null
+            scene.setContent {
+                val current = selection.value
+                val callback = generation.value
+                result = rememberEpubReaderState(engine, EpubReadingRequest(current)) {
+                    events.add(Triple(current.name, callback, it))
+                }
+                result?.getOrNull()?.let { EpubReader(it, options = EpubReaderOptions(continuousScroll = true)) }
+            }
+            scene.renderUntil(surface) {
+                val scroll = result?.getOrThrow()?.book?.scrolling
+                scroll != null && scroll.slices.size >= 2 && scroll.pendingRestore == null && events.isNotEmpty()
+            }
+            val book = assertNotNull(result?.getOrThrow()).book
+            generation.value++
+            scene.renderUntil(surface) { !scene.hasInvalidations() }
+            check(result?.getOrThrow()?.book === book)
+            events.clear()
+            book.scrolling.slices[1].stagePosition(0f)
+            val last = assertNotNull(book.currentCfi)
+            selection.value = cache / "missing.epub"
+            scene.renderUntil(surface) { result?.isFailure == true }
+            assertEquals(listOf(Triple(file.name, 1, last)), events)
+        }
+    }
+
     @Test
     fun 组件打开失败后换书绘制正文并在离开时关闭() = withFixture { file, cache ->
         runBlocking {

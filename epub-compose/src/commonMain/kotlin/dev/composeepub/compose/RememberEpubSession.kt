@@ -3,6 +3,7 @@ package dev.composeepub.compose
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,10 +26,11 @@ fun rememberEpubSession(
     initialPosition: EpubPosition? = null,
     contentRevision: String? = null,
     onPositionChanged: (EpubPosition) -> Unit = {},
-): Result<EpubSession>? {
+): Result<EpubSession>? = key(engine, file, contentRevision) {
+    // 旧纸面卸载时仍会提交最后的滚动位置，回调只能在同一会话内更新。
     val notify by rememberUpdatedState(onPositionChanged)
-    var state by remember(engine, file, contentRevision) { mutableStateOf<Result<EpubSession>?>(null) }
-    LaunchedEffect(engine, file, contentRevision) {
+    var state by remember { mutableStateOf<Result<EpubSession>?>(null) }
+    LaunchedEffect(Unit) {
         try {
             engine.withBook(file, initialPosition, contentRevision, { notify(it) }) { session ->
                 state = Result.success(session)
@@ -40,5 +42,5 @@ fun rememberEpubSession(
             state = Result.failure(error)
         }
     }
-    return state
+    state
 }
