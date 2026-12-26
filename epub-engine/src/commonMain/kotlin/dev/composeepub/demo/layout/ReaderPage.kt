@@ -87,6 +87,7 @@ class ReaderPage internal constructor(
     internal val hasBleed = extendsTo { it.any }
     internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
         rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow } || paintGroups.any { it.fixedToPaper }
+    private val hasFixedBlockBackground = backgrounds.any { it.hasFixedAttachment }
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     /** 封面和没有正文的横向出血单图为图片让出页脚。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null } ||
@@ -98,6 +99,13 @@ class ReaderPage internal constructor(
         private set
 
     internal fun withPointerExclusions(paths: Set<List<Int>>): ReaderPage = apply { excludedPointerPaths = paths }
+
+    internal var isScrollSlice: Boolean = false
+        private set
+
+    internal fun withScrollSlice(value: Boolean = true): ReaderPage = apply { isScrollSlice = value }
+
+    internal fun fixedBackgroundViewport(bounds: Rect?): Rect? = bounds.takeIf { hasFixedBlockBackground && !isScrollSlice }
 
     private var boxGeometry: List<ReaderInlineBox> = emptyList()
     val inlineBoxes: List<ReaderInlineBox> get() = boxGeometry
@@ -134,6 +142,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     preserveScrollViewport = preserveScrollViewport,
     blockImageClips = blockImageClips,
 ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
+    .withScrollSlice(isScrollSlice)
 
 /** 画廊帧完整保留普通分页产物；页顶偏移将拆页内容拼成一张自然高的帧。 */
 internal data class ReaderGalleryFrame(
@@ -496,6 +505,12 @@ fun DrawScope.drawReaderPage(
     fullPageBounds: Rect? = null,
 ) {
     val paper = fullPageBounds?.takeIf { (page.hasBleed || page.hasMarginOverflow) && paint != null }
+    val fixedViewport = page.fixedBackgroundViewport(fullPageBounds)
+    val drawPaint = when {
+        paper != null || fixedViewport != null -> paint?.onPaper(paper, fixedViewport)
+        paint?.fixedBackgroundViewport != null -> paint.onPaper(paint.bleedBounds, null)
+        else -> paint
+    }
     val bounds = paper ?: page.contentBounds
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (paintAuthorBackground) {
@@ -510,10 +525,10 @@ fun DrawScope.drawReaderPage(
             val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
             val plainText = if (paint.underlines.isEmpty() && page.images.isEmpty()) page.sourceText else null
             if (drawWhiteLinkLayer(bounds, plainText) {
-                    drawReaderGroupContent(page, paint, null, imagesFirst = paint.underlines.isEmpty())
+                    drawReaderGroupContent(page, drawPaint, null, imagesFirst = paint.underlines.isEmpty())
                 }) return@clipRect
         }
-        drawReaderGroupContent(page, if (paper != null) paint?.onPaper(paper) else paint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
+        drawReaderGroupContent(page, drawPaint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
     }
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
@@ -582,7 +597,9 @@ internal sealed class ReaderPaintStep {
     }
 }
 
-internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepared: Boolean = true) {
+private val ReaderBackground.hasFixedAttachment get() = image.hasFixedAttachment() || gradient.hasFixedAttachment()
+
+internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepared: Boolean = true, fixedViewport: Rect? = null) {
     val rect = background.paintRect(density, prepared)
     if (background.inlineMetrics != null && background.backgroundBox == null && background.color != null &&
         background.decorationClip == null && background.gradient == null && background.image == null
@@ -590,7 +607,7 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepar
         drawRect(background.color, rect.topLeft, rect.size, blendMode = background.mixBlendMode.toPaintBlendMode())
         return
     }
-    val content: DrawScope.() -> Unit = { drawBackgroundContent(background, rect) }
+    val content: DrawScope.() -> Unit = { drawBackgroundContent(background, rect, fixedViewport) }
     val clip = background.decorationClip.takeUnless { background.tableRow }
     val outline = background.backgroundBox?.outline(rect)
     val box = background.backgroundBox?.takeIf { !it.decoration?.shadows.isNullOrEmpty() }
@@ -606,7 +623,7 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepar
     if (clip == null) draw() else clipRect(clip.left, clip.top, clip.right, clip.bottom, block = draw)
 }
 
-private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: Rect) {
+private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: Rect, fixedViewport: Rect?) {
     val rowClip = background.decorationClip.takeIf { background.tableRow }
     background.color?.let { fill ->
         val blend = background.mixBlendMode.toPaintBlendMode()
@@ -624,7 +641,7 @@ private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: 
             }
         }
     }
-    drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip)
+    drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
 }
 
 /** 组自身的底和框先于负层级子组。普通块按文档序逐盒画底和框，文字、替换图及定位组在前景叠放。 */
@@ -716,6 +733,15 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         steps.getOrPut(id?.takeIf(groups::containsKey)) { mutableListOf() }.add(step)
     }
 
+    fun hasTransform(groupId: Int?): Boolean {
+        var group = groups[groupId]?.group
+        while (group != null) {
+            if (group.transforms.isNotEmpty()) return true
+            group = groups[group.parentId]?.group
+        }
+        return false
+    }
+
     /** 只比较共同祖先下的直接分支，子组的高层级不能越过父组。普通前景在零层。 */
     fun drawsAbove(id: Int?, order: Int, otherId: Int?, otherOrder: Int): Boolean {
         var left = groups[id]?.group
@@ -803,7 +829,13 @@ private fun DrawScope.drawReaderStep(
     when (step) {
         is ReaderPaintStep.Background -> {
             val item = step.item.onPaper(paper)
-            if (paint?.decorations?.background?.invoke(this, item) != true) drawReaderBackground(item, paint != null)
+            if (paint?.decorations?.background?.invoke(this, item) != true) {
+                // 非根变换会让 fixed 跟随盒。连续滚动切片没有宿主视口原点，也沿用盒定位。
+                val viewport = if (item.hasFixedAttachment && !page.isScrollSlice && !page.paintPlan.hasTransform(item.paintGroupId)) {
+                    paint?.fixedBackgroundViewport ?: page.contentBounds
+                } else null
+                drawReaderBackground(item, paint != null, viewport)
+            }
         }
         is ReaderPaintStep.Outline -> {
             val item = step.item.onPaper(paper)

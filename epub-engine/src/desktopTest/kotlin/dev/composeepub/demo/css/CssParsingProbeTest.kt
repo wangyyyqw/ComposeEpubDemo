@@ -33,20 +33,28 @@ class CssParsingProbeTest {
     }
 
     @Test
-    fun 双向嵌入声明降级时同组方向仍生效() {
-        assertTrue(parseCssDeclarations("unicode-bidi:embed").isEmpty())
+    fun 双向嵌入声明与方向各自解析且非法值被忽略() {
+        assertEquals(CssDeclaration(CssProperty.UnicodeBidi, true), parseCssDeclarations("unicode-bidi:embed").single())
+        assertTrue(parseCssDeclarations("unicode-bidi:bogus").isEmpty())
         assertEquals(CssDirection.Rtl, style("direction:rtl; unicode-bidi:embed").direction)
     }
 
     @Test
-    fun 固定与滚动背景附着降级时仍保留重复和尺寸() {
-        for (attachment in listOf("fixed", "scroll")) {
-            assertTrue(parseCssDeclarations("background-attachment:$attachment").isEmpty())
+    fun 固定与滚动背景附着分别级联并保留重复和尺寸() {
+        for ((attachment, expected) in listOf("fixed" to CssBackgroundAttachment.Fixed, "scroll" to CssBackgroundAttachment.Scroll)) {
+            assertEquals(expected, parseCssDeclarations("background-attachment:$attachment").single().value)
             val plain = style("background-repeat:no-repeat; background-size:12px 15px")
             val withAttachment = style("background-repeat:no-repeat; background-attachment:$attachment; background-size:12px 15px")
+            assertEquals(expected, withAttachment.backgroundAttachment)
             assertEquals(plain.backgroundRepeat, withAttachment.backgroundRepeat)
             assertEquals(plain.backgroundSize, withAttachment.backgroundSize)
         }
+        val gradient = "linear-gradient(red, blue)"
+        val layers = style("background:$gradient fixed, $gradient scroll, $gradient local").backgroundLayers
+        assertEquals(listOf(CssBackgroundAttachment.Fixed, CssBackgroundAttachment.Scroll, CssBackgroundAttachment.Local),
+            layers.map { it.attachment })
+        assertEquals(CssBackgroundAttachment.Scroll, style("background-attachment:fixed;background:$gradient").backgroundAttachment)
+        assertTrue(parseCssDeclarations("background-attachment:fixed, unknown").isEmpty())
     }
 
     @Test

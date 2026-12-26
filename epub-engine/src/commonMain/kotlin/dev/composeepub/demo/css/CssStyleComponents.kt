@@ -6,6 +6,7 @@ internal data class CssBackgroundArea(
     val bleed: CssBleed? = null,
     val following: List<CssBackgroundLayer> = emptyList(),
     val borderRadiusClip: CssClipPath? = null,
+    val attachment: CssBackgroundAttachment = CssBackgroundAttachment.Scroll,
 )
 
 internal data class CssTextProperties(
@@ -14,6 +15,7 @@ internal data class CssTextProperties(
     val shadows: List<CssBoxShadow> = emptyList(),
     val fill: CssTextFill? = null,
     val firstLine: ComputedCss? = null,
+    val bidiEmbed: Boolean = false,
 )
 
 internal data class CssPositionProperties(

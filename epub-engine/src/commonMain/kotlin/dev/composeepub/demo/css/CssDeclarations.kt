@@ -409,6 +409,7 @@ private fun parseLonghand(
         parseCornerRadius(lower)
     BackgroundOrigin -> backgroundOrigin(lower)
     BackgroundClip -> backgroundClip(lower)
+    BackgroundAttachment -> backgroundAttachment(lower)
     DuokanBleed -> parseBleed(lower)
     BackgroundRepeat -> parseBackgroundRepeat(lower)
     BackgroundSize -> parseBackgroundSize(lower)
@@ -461,6 +462,11 @@ private fun parseLonghand(
     ColumnRuleColor, OutlineColor -> cssColor(lower)
     TextAlign -> cssTextAlign(lower)
     Direction -> cssDirection(lower)
+    UnicodeBidi -> when (lower) {
+        "normal" -> false
+        "embed" -> true
+        else -> null
+    }
     WhiteSpace -> cssWhiteSpace(lower)
     TabSize -> cssTabSize(lower)
     WordBreak -> cssWordBreak(lower)
@@ -724,7 +730,7 @@ private fun parseBorderRadii(value: String): List<CssCornerRadius>? {
 
 private val BACKGROUND_FIELDS = listOf(
     BackgroundImage, BackgroundRepeat, BackgroundSize, BackgroundPositionX, BackgroundPositionY,
-    BackgroundOrigin, BackgroundClip,
+    BackgroundOrigin, BackgroundClip, BackgroundAttachment,
 )
 
 private fun parseBleed(value: String): CssBleed? {
@@ -782,6 +788,7 @@ private fun parseBackground(value: String, basePath: String?, resourcePaths: Epu
         layers.layerValues { it.position.y },
         layers.layerValues { it.origin ?: CssBackgroundOrigin.PaddingBox },
         layers.layerValues { it.clip ?: CssBackgroundClip.BorderBox },
+        layers.layerValues { it.attachment ?: CssBackgroundAttachment.Scroll },
         layers.last().color ?: CssKeyword.Initial,
     )
 }
@@ -813,8 +820,8 @@ private class BackgroundShorthand(private val basePath: String?, private val pat
     var position = CssBackgroundPosition()
     var origin: CssBackgroundOrigin? = null
     var clip: CssBackgroundClip? = null
+    var attachment: CssBackgroundAttachment? = null
     private var boxes = 0
-    private var attached = false
 
     fun parse(text: String): Boolean {
         val groups = text.cssSplit("/")
@@ -857,15 +864,23 @@ private class BackgroundShorthand(private val basePath: String?, private val pat
             clip = backgroundClip(lower)
             return true
         }
-        if (lower in setOf("scroll", "fixed", "local")) {
-            if (attached) return false
-            attached = true
+        val parsedAttachment = backgroundAttachment(lower)
+        if (parsedAttachment != null) {
+            if (attachment != null) return false
+            attachment = parsedAttachment
             return true
         }
         if (color != null) return false
         color = cssColor(lower) ?: return false
         return true
     }
+}
+
+private fun backgroundAttachment(word: String): CssBackgroundAttachment? = when (word) {
+    "scroll" -> CssBackgroundAttachment.Scroll
+    "fixed" -> CssBackgroundAttachment.Fixed
+    "local" -> CssBackgroundAttachment.Local
+    else -> null
 }
 
 private fun positionWord(word: String): Boolean = word in BACKGROUND_EDGES || cssMeasure(word) != null

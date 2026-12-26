@@ -31,11 +31,13 @@ class ReaderPagePaint internal constructor(
     internal val bleedBounds: Rect? = null,
     internal val decorations: ReaderDecorationOverrides? = null,
     internal val shadows: Map<TextLayoutResult, ReaderTextShadowPaint> = emptyMap(),
+    internal val fixedBackgroundViewport: Rect? = null,
 ) {
-    internal fun onPaper(bounds: Rect) = ReaderPagePaint(palette, layouts, underlines, paperBounds, bounds, decorations, shadows)
+    internal fun onPaper(bleed: Rect?, viewport: Rect?) =
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleed, decorations, shadows, viewport)
 
     internal fun withDecorations(overrides: ReaderDecorationOverrides) =
-        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows)
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows, fixedBackgroundViewport)
 
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }

@@ -22,11 +22,13 @@ TEST = "dev.composeepub.demo.css.CssParsingProbeTest"
 ALIAS_FILE = Path("packages/reader_core/lib/css/property_aliases.dart")
 ALIAS_ENTRY = re.compile(r"^\s*'([a-z0-9-]+)'\s*:\s*'([a-z0-9-]+)'\s*,\s*$", re.MULTILINE)
 CONTROLS = {
-    ("unicode-bidi", "embed"): ("61", "rejected"),
+    ("unicode-bidi", "embed"): ("61", "accepted"),
+    ("unicode-bidi", "bogus"): ("61", "rejected"),
     ("direction", "rtl"): ("61", "accepted"),
-    ("background-attachment", "fixed"): ("82", "rejected"),
+    ("background-attachment", "fixed"): ("82", "accepted"),
     ("background-repeat", "repeat"): ("82", "accepted"),
-    ("background-attachment", "scroll"): ("82", "rejected"),
+    ("background-attachment", "scroll"): ("82", "accepted"),
+    ("background-attachment", "fixed, unknown"): ("82", "rejected"),
     ("text-emphasis", "circle bogus"): ("101", "rejected"),
     ("text-emphasis", "sesame #0066cc"): ("101", "accepted"),
 }
@@ -147,12 +149,18 @@ def controls(results):
 
 
 def supplement(rows):
-    fixed = next((row for row in rows if row["key"] == "background-attachment" and row["value"] == "fixed"), None)
-    if fixed is not None:
-        sources = [{"case": location["case"], "origin": "合成反例"} for location in fixed["occurrences"]
-                   if location["case"].startswith("82-")]
-        if sources:
-            rows.append({"kind": "control", "key": "background-attachment", "value": "scroll", "occurrences": sources})
+    references = {(row["key"], row["value"]): row for row in rows if row["kind"] == "declaration"}
+    for key, value, case, extras in (
+        ("unicode-bidi", "embed", "61", ("bogus",)),
+        ("background-attachment", "fixed", "82", ("scroll", "fixed, unknown")),
+    ):
+        reference = references.get((key, value), {"occurrences": []})
+        cases = sorted({location["case"] for location in reference["occurrences"] if location["case"].startswith(case + "-")})
+        if not cases:
+            continue
+        sources = [{"case": name, "origin": "合成反例"} for name in cases]
+        rows.extend({"kind": "control", "key": key, "value": extra, "occurrences": sources}
+                    for extra in extras if (key, extra) not in references)
 
 
 def source_fingerprints():

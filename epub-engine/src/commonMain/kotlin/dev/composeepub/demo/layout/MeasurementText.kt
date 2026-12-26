@@ -67,6 +67,7 @@ internal fun InlineParagraph.mappedDisplay(display: String, map: Utf16TextMap?):
         boxes = boxes.map { it.copy(layoutOffset = map.displayAt(it.layoutOffset)) },
         styles = styles.map { AnnotatedString.Range(it.item, map.displayAt(it.start), map.displayAt(it.end)) },
         rubies = rubies.map { it.copy(start = map.displayAt(it.start), end = map.displayAt(it.end)) },
+        bidiRuns = bidiRuns.map { it.copy(start = map.displayAt(it.start), end = map.displayAt(it.end)) },
     )
 }
 

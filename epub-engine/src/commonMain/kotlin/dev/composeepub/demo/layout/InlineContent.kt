@@ -33,6 +33,9 @@ internal class InlineScope(
     inherited: InlineDecoration? = if (parent == null) layout.decorations(paragraph) else parent.decorations,
 ) {
     private val parentStyle get() = parent?.node?.style ?: paragraph
+    val bidi: InlineBidiScope? = if (paragraph.writingMode == CssWritingMode.HorizontalTb &&
+        node.style.display == CssDisplay.Inline && node.style.components.text.bidiEmbed
+    ) InlineBidiScope(parent?.bidi, node.style.direction) else parent?.bidi
     val authored: CssStyle? = if (node.createsAuthoredInlineRun()) node.style else parent?.authored
     private val localShift = node.style.run { verticalAlignShift(parentStyle.fontSize, lineHeight ?: fontSize) }
     private val baselineOffset: Float = (parent?.baselineOffset ?: 0f) + localShift
@@ -180,6 +183,8 @@ internal data class InlineParagraph(
     val firstLineStyle: CssStyle? = null,
     val hasInlineGradient: Boolean = false,
     val isHeading: Boolean = false,
+    val bidiRuns: List<InlineBidiRun> = emptyList(),
+    val hasBidiControls: Boolean = false,
 )
 
 /** 按布局字符区间切片；首字下沉等二次排版需要保留绝对原文偏移与全部注记。 */
@@ -230,6 +235,8 @@ internal fun InlineParagraph.slice(start: Int, end: Int): InlineParagraph {
         rootDecorationPaint,
         hasInlineGradient = hasInlineGradient,
         isHeading = isHeading,
+        bidiRuns = bidiRuns.mapNotNull { it.slice(start, textEnd) },
+        hasBidiControls = hasBidiControls,
     )
 }
 
@@ -285,6 +292,8 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private var paragraphAutospace: ParagraphAutospace? = null
     private var verticalParagraph = false
     private var authoredStyle: CssStyle? = null
+    var bidi: InlineBidiScope? = null
+    private var bidiRuns: MutableList<InlineBidiRun>? = null
 
     val isEmpty: Boolean get() = text.isEmpty()
 
@@ -428,13 +437,13 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         val measuredText = builder.toAnnotatedString()
         if (hasSourceText || preserveObjectSources) return InlineParagraph(
             measuredText, firstOffset, sourceText.toString(), sourceRuns.map(SourceRun::freeze), sourceMarkers, images, finishedSpans, rubies.toList(), boxes.toList(), authoredInlineRuns,
-            hasInlineGradient = hasInlineGradient,
+            hasInlineGradient = hasInlineGradient, bidiRuns = bidiRuns.orEmpty(),
         )
         // 纯图或空白段落仍可排版。它们的对象位置锚定在同一个章内插入点。
         val markers = sourceMarkers.map { it.copy(firstOffset = firstOffset, endOffset = firstOffset) }
         return InlineParagraph(measuredText, firstOffset, "", emptyList(), markers,
             images.map { it.copy(anchorOffset = firstOffset) }, finishedSpans, rubies.toList(), boxes.map { it.withObjectSources(firstOffset) }, authoredInlineRuns,
-            hasInlineGradient = hasInlineGradient)
+            hasInlineGradient = hasInlineGradient, bidiRuns = bidiRuns.orEmpty())
     }
 
     private fun marker(ch: Char, style: InlineStyle, path: List<Int>?, start: Int? = null, end: Int? = null) {
@@ -453,7 +462,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
 
     private fun queueSpace(style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
         if (isEmpty && !inlineBoxBoundary && !leadingSourceSpace || text.lastOrNull() == '\n') return
-        val pending = pendingSpace ?: PendingSpace(style).also { pendingSpace = it }
+        val pending = pendingSpace ?: PendingSpace(style, bidi).also { pendingSpace = it }
         if (path == null) return
         val previous = pending.sources.lastOrNull()
         if (previous != null && previous.domPath === path && previous.domEnd == start) {
@@ -474,11 +483,11 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         if (text.lastOrNull() == '\n' || text.lastOrNull() == ' ' && !inlineBoxBoundary) return
         val source = pending.sources.firstOrNull()
         // 延迟空白可能在作者 mark 关闭后才落盘，不能把排队时的空标记算作真实 run。
-        append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0)
+        append(' ', pending.style, source?.domPath, source?.domStart ?: 0, source?.domEnd ?: 0, pending.bidi)
         if (pending.sources.size > 1) sourceRuns.last().aliases += pending.sources.drop(1)
     }
 
-    private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int) {
+    private fun append(ch: Char, style: InlineStyle, path: List<Int>?, start: Int, end: Int, scope: InlineBidiScope? = bidi) {
         authoredStyle?.let { paragraphAutospace?.include(it) }
         val layoutStyle = style.withWordSpacing(ch)
         val index = text.length
@@ -492,6 +501,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         // 同一个不可变样式的连续字符沿用上次合并结果，词距变化会生成新样式。
         if (previous !== layoutStyle) changeStyle(layoutStyle, index)
         text.append(ch)
+        if (scope != null && ch != '\n') recordBidi(scope, index)
         previousSourceCharacter = path != null
         inlineBoxBoundary = false
         if (path == null) return
@@ -505,6 +515,13 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
         sourceText.append(ch)
         if (!hasSourceText && !ch.isWhitespace()) hasSourceText = true
+    }
+
+    private fun recordBidi(scope: InlineBidiScope, offset: Int) {
+        val runs = bidiRuns ?: mutableListOf<InlineBidiRun>().also { bidiRuns = it }
+        val last = runs.lastOrNull()
+        if (last != null && last.scope === scope && last.end == offset) last.end++
+        else runs += InlineBidiRun(scope, offset, offset + 1)
     }
 
     private fun changeStyle(style: InlineStyle, index: Int) {
@@ -627,7 +644,7 @@ internal fun InlineStyle.withWordSpacing(ch: Char): InlineStyle {
     return copy(span = span.copy(letterSpacing = (current + wordSpacing).sp), wordSpacing = 0f)
 }
 
-private class PendingSpace(val style: InlineStyle) {
+private class PendingSpace(val style: InlineStyle, val bidi: InlineBidiScope?) {
     val sources = mutableListOf<ReaderSourceAlias>()
 }
 

@@ -39,6 +39,17 @@ const other = {'skip': 'skip'};
         self.assertEqual(["epub-hyphens", "-epub-hyphens"], [row["key"] for row in rows])
         self.assertTrue(all(row["value"] == "hyphens" for row in rows))
 
+    def test_positive_and_negative_controls_follow_their_sample(self):
+        rows = [{"kind": "declaration", "key": "unicode-bidi", "value": "embed",
+                 "occurrences": [{"case": "61-logical-properties"}], "status": "accepted"},
+                {"kind": "declaration", "key": "background-attachment", "value": "fixed",
+                 "occurrences": [{"case": "82-border-image"}], "status": "accepted"}]
+        css_probe.supplement(rows)
+        for row in rows[2:]:
+            row["status"] = "accepted" if row["value"] == "scroll" else "rejected"
+        self.assertEqual({"bogus", "scroll", "fixed, unknown"}, {row["value"] for row in rows[2:]})
+        self.assertEqual([True] * 5, [row["passed"] for row in css_probe.controls(rows)])
+
     def test_response_protocol_preserves_exceptions_and_rejects_missing_results(self):
         rows = [{"kind": "declaration", "key": "color", "value": "#fff"},
                 {"kind": "selector", "key": "p::first-line", "value": ""},

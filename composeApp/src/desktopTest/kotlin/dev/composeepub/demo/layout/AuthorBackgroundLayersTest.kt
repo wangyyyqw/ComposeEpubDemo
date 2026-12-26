@@ -29,6 +29,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
@@ -116,6 +117,78 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
+    fun 固定背景按整纸定位但仍裁在普通块内容盒内() {
+        val fixed = page(attachmentCss("fixed"), attachmentBody)
+        val scroll = page(attachmentCss("scroll"), attachmentBody)
+        assertEquals(scroll.backgrounds.single().rect, fixed.backgrounds.single().rect)
+        pixels(fixed) { color ->
+            assertEquals(Color.Red, color(54, 51))
+            assertEquals(Color.White, color(46, 51))
+            assertEquals(Color.White, color(64, 51))
+            assertEquals(Color.White, color(74, 70))
+        }
+        pixels(scroll) { color ->
+            assertEquals(Color.White, color(54, 51))
+            assertEquals(Color.Red, color(74, 70))
+        }
+    }
+
+    @Test
+    fun 滚动切片和带变换的普通块按盒定位背景() {
+        fun samples(page: ReaderPage): List<Color> {
+            var colors = emptyList<Color>()
+            pixels(page) { color -> colors = listOf(color(54, 51), color(74, 70), color(90, 80)) }
+            return colors
+        }
+        val modes = listOf("fixed", "scroll")
+        val slices = modes.map { mode ->
+            val page = page(attachmentCss(mode), attachmentBody)
+            ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content
+        }
+        assertEquals(samples(slices[1]), samples(slices[0]))
+        assertTrue(samples(slices[0]).contains(Color.Red))
+        val transformed = modes.map { mode -> page(attachmentCss(mode) + "section{transform:translateX(5px)}", attachmentBody) }
+        assertEquals(samples(transformed[1]), samples(transformed[0]))
+        assertTrue(samples(transformed[0]).contains(Color.Red))
+    }
+
+    @Test
+    fun 固定块背景在续页复用纸面位置且原文与滚动背景相同() {
+        val body = "<div>" + "<p>正文</p>".repeat(9) + "</div>"
+        val css = "p{font:16px/20px monospace}div{background:url(red.png) center 36px / 12px 12px no-repeat"
+        val fixed = pages("$css fixed}", body)
+        val scroll = pages("$css scroll}", body)
+        assertEquals(2, fixed.size)
+        assertEquals(scroll.map { it.sourceText }, fixed.map { it.sourceText })
+        assertEquals(scroll.map { it.firstCfi to it.endCfi }, fixed.map { it.firstCfi to it.endCfi })
+        for (page in fixed) pixels(page) { color ->
+            assertEquals(Color.Red, color(70, 40))
+            assertEquals(Color.White, color(70, 60))
+        }
+        for (page in scroll) pixels(page) { color ->
+            assertEquals(Color.White, color(70, 40))
+            assertEquals(Color.Red, color(70, 60))
+        }
+    }
+
+    @Test
+    fun 根固定背景覆盖整纸并随翻页预览平移和复位() {
+        val page = page("html{background:url(red.png) right bottom / 20px 20px no-repeat fixed content-box}", "<p>正文</p>")
+        assertNotNull(page.authorPageBackgroundImage)
+        pixels(page) { color -> assertEquals(Color.Red, color(123, 149)) }
+        pixels(page, shift = 12f) { color ->
+            assertEquals(Color.White, color(123, 149))
+            assertEquals(Color.Red, color(135, 149))
+        }
+        pixels(page) { color -> assertEquals(Color.Red, color(123, 149)) }
+    }
+
+    private val attachmentBody = "<section><div></div></section>"
+
+    private fun attachmentCss(attachment: String) = "div{margin:16px 0 0 20px;width:60px;height:60px;padding:10px;" +
+        "background:url(red.png) 25% 25% / 34px 30px no-repeat $attachment content-box}"
+
+    @Test
     fun `无位图渐变逆序叠加并沿两个方向独立平铺`() {
         val page = page("""body{
             background-image:linear-gradient(red,red),linear-gradient(blue,blue);
@@ -193,9 +266,12 @@ class AuthorBackgroundLayersTest {
         } }
     }
 
-    private fun page(css: String, body: String = "", expected: Set<String>? = null): ReaderPage {
+    private fun page(css: String, body: String = "", expected: Set<String>? = null): ReaderPage =
+        pages(css, body, expected).single()
+
+    private fun pages(css: String, body: String, expected: Set<String>? = null): List<ReaderPage> {
         val entries = progressBookEntries(listOf(body), "html,body,p,div{margin:0;padding:0} $css")
-        lateinit var result: ReaderPage
+        lateinit var result: List<ReaderPage>
         withEpubBook(entries) { book ->
             val chapter = book.loadChapter(0)
             val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
@@ -210,7 +286,7 @@ class AuthorBackgroundLayersTest {
                 }
             }
             assertEquals(readerPageBitmaps(pages), estimateChapterPayload(chapter, pages, emptyMap()).bitmapBytes.keys)
-            result = pages.single()
+            result = pages
         }
         return result
     }
@@ -220,11 +296,11 @@ class AuthorBackgroundLayersTest {
         surface.makeImageSnapshot().toComposeImageBitmap()
     }
 
-    private fun pixels(page: ReaderPage, verify: ((Int, Int) -> Color) -> Unit) {
+    private fun pixels(page: ReaderPage, shift: Float = 0f, verify: ((Int, Int) -> Color) -> Unit) {
         Surface.makeRasterN32Premul(140, 160).use { surface ->
             val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(140f, 160f)) {
-                drawPaperPage(page, 0f, Offset(20f, 20f), paint)
+                drawPaperPage(page, shift, Offset(20f, 20f), paint)
             }
             Bitmap().use { pixels ->
                 check(pixels.allocPixels(surface.imageInfo))

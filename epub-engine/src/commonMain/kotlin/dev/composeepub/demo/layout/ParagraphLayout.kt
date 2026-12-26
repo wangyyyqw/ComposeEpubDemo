@@ -512,6 +512,8 @@ internal class ParagraphLayout(
             .expandedTabs(css.tabSize, { measureAdvance(it, css) }, checkCancellation)
 
     private fun softBreakPlan(paragraph: InlineParagraph, css: CssStyle, width: Float): SoftHyphenPlan {
+        // 双向嵌入交给原生整段塑形，不能按单行副本重排并遗漏前一行的控制符。
+        if (paragraph.hasBidiControls) return SoftHyphenPlan(paragraph.text.text)
         val pureAutomatic = css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto &&
             !paragraph.hasAuthoredInlineRuns && paragraph.images.isEmpty() && paragraph.boxes.isEmpty() &&
             css.writingMode == CssWritingMode.HorizontalTb && css.whiteSpace != CssWhiteSpace.Pre &&
@@ -556,9 +558,10 @@ internal class ParagraphLayout(
     }
 
     private fun measureParagraph(
-        input: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?, firstLine: Boolean = true,
+        originalInput: InlineParagraph, css: CssStyle, box: FlowBox, nativeWidth: Int?, firstLine: Boolean = true,
         fillProse: Boolean = true,
     ): List<MeasuredLine> {
+        val input = originalInput.withBidiControls(checkCancellation)
         val plan = softBreakPlan(input, css, box.width)
         val paragraph = input.mappedDisplay(plan.text, plan.map)
         val (measured, metrics) = measuredLines(input, css, box, nativeWidth, plan, firstLine)
@@ -573,8 +576,9 @@ internal class ParagraphLayout(
             restored.single().line.rect.width > box.width && '\n' !in input.text.text
         ) return listOf(ellipsize(input, css, box, restored.single()).second)
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
-        val justified = justification.apply(restored, css, box.width, alignedParagraph)
-        val filled = if (fillProse) justification.fillProseLines(justified, css, box.width, alignedParagraph) else justified
+        val justified = if (input.hasBidiControls) restored else justification.apply(restored, css, box.width, alignedParagraph)
+        val filled = if (fillProse && !input.hasBidiControls) justification.fillProseLines(justified, css, box.width, alignedParagraph)
+            else justified
         val aligned = if (css.direction == CssDirection.Rtl && css.writingMode == CssWritingMode.HorizontalTb &&
             css.whiteSpace == CssWhiteSpace.Normal
         ) filled.map(::alignRtlWrap) else filled
@@ -751,6 +755,7 @@ internal class ParagraphLayout(
     fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox,
         firstLetterStyle: CssStyle? = null): DropCapLayout? {
         val lines = css.initialLetterLines ?: return null
+        if (input.bidiRuns.isNotEmpty()) return null
         val paragraph = measurementText(input, css)
         if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
         val boundaries = justifyGraphemeBoundaries(paragraph.text.text, checkCancellation)
@@ -952,7 +957,7 @@ internal class ParagraphLayout(
     ): Pair<List<MeasuredLine>, TextLineMetrics> {
         val prepared = input.mappedDisplay(plan.text, plan.map)
         val resolved = projectedText(prepared.text, css, prepared.styles).relativeFontSizes(usedFontSize(css))
-        val punctuation = punctuationPlan(prepared, css, resolved)
+        val punctuation = if (prepared.hasBidiControls) null else punctuationPlan(prepared, css, resolved)
         val base = css.toSpanStyle(null, family(css), usedFontSize(css))
         val inner = punctuation?.let { applyTextSpacing(resolved, base, it.range(0, resolved.length, trimTrailing = false)) } ?: resolved
         val result = layout(prepared, css, box.width, nativeWidth, inner)
@@ -993,7 +998,7 @@ internal class ParagraphLayout(
             } else line.spacing
             val edged = textEdges(measured.copy(line = line.copy(
                 originalDisplayText = display, originalDisplayStart = start, spacing = mappedSpacing,
-            ), isolatedPaint = if (changed) null else isolatedWrappedLine(line)))
+            ), isolatedPaint = if (changed || prepared.hasBidiControls) null else isolatedWrappedLine(line)))
             if (tail == null || !plan.hyphenated(measured.paragraphEnd)) edged else {
                 val shift = -tail.advance * css.alignmentFraction(css.direction == CssDirection.Rtl)
                 edged.copy(line = edged.line.copy(
@@ -1003,7 +1008,7 @@ internal class ParagraphLayout(
                 ))
             }
         }.map { measured ->
-            if (measured.line.originalDisplayText != null || measured.line.spacing != null) measured
+            if (prepared.hasBidiControls || measured.line.originalDisplayText != null || measured.line.spacing != null) measured
             else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
         }
@@ -1014,7 +1019,7 @@ internal class ParagraphLayout(
      * 在断行和对齐完成后独绘各行，保留原段落的分页、命中与选区坐标。
      */
     private fun isolateParagraphLines(lines: List<MeasuredLine>, paragraph: InlineParagraph): List<MeasuredLine> {
-        if (lines.size < 2 || paragraph.images.isNotEmpty() ||
+        if (lines.size < 2 || paragraph.images.isNotEmpty() || paragraph.hasBidiControls ||
             lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
         if (paragraph.boxes.isEmpty()) {
             if (!paragraph.isHeading && lines.none { it.line.hardBreak }) return lines

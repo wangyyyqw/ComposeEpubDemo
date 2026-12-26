@@ -6,10 +6,11 @@ import kotlin.math.PI
 internal enum class CssProperty(val inherited: Boolean = false) {
     Display, Opacity, Transform, TransformOrigin, ClipPath, Filter, BackdropFilter, WebkitBackdropFilter,
     Color(true), ColorScheme(true), WebkitTextFillColor(true), BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundSize,
-    BackgroundPositionX, BackgroundPositionY, BackgroundOrigin, BackgroundClip, DuokanBleed, FontSize(true), FontWeight(true), FontStyle(true),
+    BackgroundPositionX, BackgroundPositionY, BackgroundOrigin, BackgroundClip, BackgroundAttachment, DuokanBleed,
+    FontSize(true), FontWeight(true), FontStyle(true),
     FontVariantCaps(true), FontVariantLigatures(true), FontKerning(true), FontStretch(true), FontSizeAdjust(true), FontFeatureSettings,
     LineHeight(true), FontFamily(true), LetterSpacing(true), TextIndent(true), TextAlign(true), TextTransform(true),
-    Direction(true), WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
+    Direction(true), UnicodeBidi, WhiteSpace(true), TabSize(true), Hyphens(true), Quotes(true), WordBreak(true), OverflowWrap(true), WordWrap(true), LineBreak(true),
     WritingMode(true), Visibility(true), PointerEvents(true), WordSpacing(true), TextAutospace(true), TextSpacingTrim(true),
     MixBlendMode(true),
     FloatFlow, Clear, Position, Top, Right, Bottom, Left,
@@ -1571,6 +1572,8 @@ enum class CssBackgroundOrigin { BorderBox, PaddingBox, ContentBox }
 
 enum class CssBackgroundClip { BorderBox, PaddingBox, ContentBox, Text }
 
+internal enum class CssBackgroundAttachment { Scroll, Fixed, Local }
+
 data class CssBleed(
     val left: Boolean = false,
     val right: Boolean = false,
@@ -1588,7 +1591,9 @@ data class CssBackgroundLayer(
     val position: CssBackgroundPosition = CssBackgroundPosition(),
     val origin: CssBackgroundOrigin = CssBackgroundOrigin.PaddingBox,
     val clip: CssBackgroundClip = CssBackgroundClip.BorderBox,
-)
+) {
+    internal val attachment get() = position.components.background.attachment
+}
 
 internal fun CssGradient.withStops(stops: List<CssGradientStop>): CssGradient = when (this) {
     is CssLinearGradient -> copy(stops = stops)
@@ -1678,6 +1683,10 @@ class CssBackgroundPosition internal constructor(
 
     internal fun withComponents(value: CssStyleComponents) =
         if (components === value) this else CssBackgroundPosition(x, y, value)
+
+    internal fun withAttachment(value: CssBackgroundAttachment) =
+        if (value == components.background.attachment) this
+        else withComponents(components.copy(background = components.background.copy(attachment = value)))
 
     operator fun component1(): CssLength = x
     operator fun component2(): CssLength = y

@@ -25,6 +25,7 @@ import dev.composeepub.demo.css.CssGradientStop
 import dev.composeepub.demo.css.InterpolatedStops
 import dev.composeepub.demo.css.stopDistances
 import dev.composeepub.demo.css.CssBackgroundClip
+import dev.composeepub.demo.css.CssBackgroundAttachment
 import dev.composeepub.demo.css.CssBackgroundLayer
 import dev.composeepub.demo.css.CssBackgroundOrigin
 import dev.composeepub.demo.css.CssBackgroundPosition
@@ -53,6 +54,12 @@ import kotlin.math.sqrt
 
 internal sealed interface ReaderBackgroundLayer {
     val spec: CssBackgroundLayer?
+}
+
+internal fun ReaderBackgroundLayer?.hasFixedAttachment(): Boolean = when (this) {
+    null -> false
+    is ReaderBackgroundImage -> spec?.attachment == CssBackgroundAttachment.Fixed || layers.any { it.hasFixedAttachment() }
+    is ReaderBackgroundGradient -> spec?.attachment == CssBackgroundAttachment.Fixed || layers.any { it.hasFixedAttachment() }
 }
 
 internal data class ReaderBackgroundImage(
@@ -190,20 +197,23 @@ private fun DrawScope.drawAuthorPageBackground(
 /** 首项在最上层。图片全部缺失时仍可绘制独立的渐变层。 */
 internal fun DrawScope.drawBackgroundLayers(
     rect: Rect, image: ReaderBackgroundImage?, gradient: ReaderBackgroundGradient?, box: ReaderBackgroundBox? = null,
-    rowClip: Rect? = null,
+    rowClip: Rect? = null, fixedViewport: Rect? = null,
 ) {
     val layers = image?.layers ?: gradient?.layers ?: return
     if (layers.isEmpty()) {
-        image?.let { drawBackgroundLayer(it, rect, box, rowClip) }
-        gradient?.let { drawBackgroundLayer(it, rect, box, rowClip) }
+        image?.let { drawBackgroundLayer(it, rect, box, rowClip, fixedViewport) }
+        gradient?.let { drawBackgroundLayer(it, rect, box, rowClip, fixedViewport) }
     } else {
-        for (i in layers.indices.reversed()) drawBackgroundLayer(layers[i], rect, box, rowClip)
+        for (i in layers.indices.reversed()) drawBackgroundLayer(layers[i], rect, box, rowClip, fixedViewport)
     }
 }
 
-private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, rect: Rect, box: ReaderBackgroundBox?, rowClip: Rect?) {
+private fun DrawScope.drawBackgroundLayer(
+    layer: ReaderBackgroundLayer, rect: Rect, box: ReaderBackgroundBox?, rowClip: Rect?, viewport: Rect?,
+) {
     val spec = layer.spec.takeIf { rowClip == null }
-    val origin = if (box != null && spec != null) box.origin(rect, spec.origin) else rect
+    val origin = if (viewport != null && layer.spec?.attachment == CssBackgroundAttachment.Fixed) viewport
+        else if (box != null && spec != null) box.origin(rect, spec.origin) else rect
     // 定位盒决定瓦片尺寸和起点，平铺和负偏移都可以延伸到定位盒外。
     val painting = rowClip ?: if (box != null && spec != null) box.clip(rect, spec.clip) else rect
     if (origin.isEmpty || painting.isEmpty) return

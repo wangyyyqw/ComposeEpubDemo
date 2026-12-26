@@ -754,7 +754,8 @@ internal class CssStyleComputer(
         val radius = borderRadiusClip()
         if (radius == null && count == 1 && bleed == null && first.origin == defaultBackgroundArea.origin &&
             first.clip == defaultBackgroundArea.clip) return first
-        val area = CssBackgroundArea(first.origin, first.clip, bleed, List(count - 1) { backgroundLayer(it + 1, color) }, radius)
+        val area = CssBackgroundArea(first.origin, first.clip, bleed,
+            List(count - 1) { backgroundLayer(it + 1, color) }, radius, first.attachment)
         return first.copy(position = first.position.withComponents(CssStyleComponents(background = area)))
     }
 
@@ -775,8 +776,9 @@ internal class CssStyleComputer(
         val hang = computed(HangingPunctuation, inherited.hangEnd, false)
         val ellipsis = computed(TextOverflow, inherited.ellipsis, false)
         val shadows = cascade.textShadows(inherited.textShadows, color, fontSize, rootFont)
-        if (!hang && !ellipsis && shadows.isEmpty() && fill == null) return defaultTextProperties
-        return CssTextProperties(hang, ellipsis, shadows, fill)
+        val embed = computed(UnicodeBidi, inherited.components.text.bidiEmbed, false)
+        if (!hang && !ellipsis && shadows.isEmpty() && fill == null && !embed) return defaultTextProperties
+        return CssTextProperties(hang, ellipsis, shadows, fill, bidiEmbed = embed)
     }
 
     private fun positionProperties(): CssPositionProperties {
@@ -868,7 +870,7 @@ internal class CssStyleComputer(
             CssBackgroundPosition(
                 value(BackgroundPositionX) as? CssLength ?: CssLength(0f, CssLengthUnit.Percent),
                 value(BackgroundPositionY) as? CssLength ?: CssLength(0f, CssLengthUnit.Percent),
-            ),
+            ).withAttachment(value(BackgroundAttachment) as? CssBackgroundAttachment ?: CssBackgroundAttachment.Scroll),
             value(BackgroundOrigin) as? CssBackgroundOrigin ?: CssBackgroundOrigin.PaddingBox,
             value(BackgroundClip) as? CssBackgroundClip ?: CssBackgroundClip.BorderBox,
         )
@@ -882,6 +884,7 @@ internal class CssStyleComputer(
         BackgroundPositionY -> inherited.backgroundPosition.y
         BackgroundOrigin -> inherited.backgroundOrigin
         BackgroundClip -> inherited.backgroundClip
+        BackgroundAttachment -> inherited.backgroundAttachment
         else -> error("非背景属性 $property")
     }
 

@@ -217,6 +217,7 @@ data class CssStyle(
     val bleed: CssBleed get() = components.background.bleed ?: defaultBleed
     val backgroundOrigin: CssBackgroundOrigin get() = components.background.origin
     val backgroundClip: CssBackgroundClip get() = components.background.clip
+    internal val backgroundAttachment get() = components.background.attachment
 
     /** 首层兼容单图字段，后续层保留原声明顺序；更新样式时不会读到旧的首图。 */
     val backgroundLayers: List<CssBackgroundLayer> get() {
@@ -224,7 +225,8 @@ data class CssStyle(
         if (backgroundImageUrl == null && backgroundGradient == null && following.isEmpty()) return emptyList()
         val first = CssBackgroundLayer(
             backgroundImageUrl, backgroundGradient, backgroundRepeat, backgroundSize,
-            CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y), backgroundOrigin, backgroundClip,
+            CssBackgroundPosition(backgroundPosition.x, backgroundPosition.y).withAttachment(backgroundAttachment),
+            backgroundOrigin, backgroundClip,
         )
         return if (following.isEmpty()) listOf(first) else listOf(first) + following
     }

@@ -1278,12 +1278,12 @@ private class ChapterFlow(
             return paragraphs.span(style.listTextEdgeStyle(), background, box.paintBackground, pageBackground, decorations)
         }
 
-        private fun inline(): InlineContent = content ?: InlineContent(atomicOffset ?: prepared.offset,
+        private fun inline(): InlineContent = (content ?: InlineContent(atomicOffset ?: prepared.offset,
             atomicSources = atomicOffset != null, precedingSource = precedingSource, leadingSourceSpace = leadingSourceSpace, rubyText = rubyText).also {
             it.setParagraphStyle(block.style, box.width)
             repeat(rubyDepth) { _ -> it.openRuby() }
             content = it
-        }
+        }).also { it.bidi = scope?.bidi }
     }
 
     private suspend fun measureInlineLabel(
