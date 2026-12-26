@@ -162,6 +162,34 @@ class SpacedParagraphIndentTest {
     }
 
     @Test
+    fun `标点扩边反复试宽仍按各段宽度分行并保留脚注占位和来源`() {
+        val body = "甲乙丙，丁戊<sup><a href='#tip'><img src='note.png' style='width:12px;height:10px'/></a></sup>。己庚辛"
+        withFixture("$body</p><p style='width:126px'>$body", "width:74px") { fixture ->
+            val page = fixture.pages.single()
+            val depth = assertNotNull(fixture.p.sourcePath).size
+            val blocks = page.lines.groupBy { line ->
+                assertNotNull(fixture.index.resolve(assertNotNull(line.firstCfi))).sourcePath.take(depth)
+            }.values.toList()
+            assertEquals(2, blocks.size)
+            assertTrue(blocks[0].first().layoutEnd < blocks[1].first().layoutEnd)
+            for (lines in blocks) {
+                assertTrue(lines.all { it.spacing != null })
+                assertEquals("甲乙丙，丁戊\uFFFC。己庚辛", lines.joinToString("") { line ->
+                    line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+                })
+                val layout = lines.single { it.textLayout.layoutInput.placeholders.isNotEmpty() }.textLayout
+                val slot = layout.layoutInput.placeholders.single()
+                assertEquals('\uFFFC', layout.layoutInput.text[slot.start])
+                assertEquals(12f, assertNotNull(layout.placeholderRects.single()).width, .01f)
+            }
+            assertEquals(2, page.images.map { it.cfi }.toSet().size)
+            page.images.forEach { image ->
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, fixture.index)?.cfi)
+            }
+        }
+    }
+
+    @Test
     fun `最大行尾回收量只扫描一次段内样式`() {
         var reads = 0
         val style = SpacingStyle(CssStyle(textSpacingTrim = CssTextSpacingTrim.TrimAll), SpanStyle(fontSize = 20.sp), 0f)

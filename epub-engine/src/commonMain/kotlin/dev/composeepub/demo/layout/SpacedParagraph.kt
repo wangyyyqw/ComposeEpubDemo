@@ -55,6 +55,7 @@ internal class SpacedParagraph(
     private val text = input.text
     private val style = input.native.style
     private val base = style.toSpanStyle()
+    private val lineStyle = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left)
     private val width = input.width
     private val wrapping = input.native.softWrap
     private val firstIndent = if (wrapping && width.isFinite()) {
@@ -62,7 +63,11 @@ internal class SpacedParagraph(
     } else 0f
     private val clusters by lazy { justifyGraphemeBoundaries(text.text, checkCancellation) }
     private data class MeasureKey(val start: Int, val end: Int, val trimEnd: Boolean)
+    private data class ProbeSource(
+        val start: Int, val end: Int, val text: AnnotatedString, val slots: List<AnnotatedString.Range<Placeholder>>,
+    )
     private val measurements = linkedMapOf<MeasureKey, SpacedLine>()
+    private var previousProbe: ProbeSource? = null
 
     fun lines(baseline: TextLayoutResult): List<SpacedLine> {
         val ranges = (0 until baseline.lineCount).map { index ->
@@ -150,15 +155,19 @@ internal class SpacedParagraph(
 
     /** 用未加行尾调整的同一平台探针确认候选，不能自行拆词或突破禁则。 */
     private fun legalBoundary(start: Int, end: Int, limit: Int): Boolean {
-        val source = adjusted(start, end, trimEnd = false, trimTrailing = false)
+        val source = adjusted(start, end)
         val natural = native(source, slots(start, end), Float.POSITIVE_INFINITY, false)
         val width = natural.spacingWidth() + .01f
         return start + probe(start, limit, width).getLineEnd(0, visibleEnd = false) == end
     }
 
-    private fun probe(start: Int, end: Int, width: Float): TextLayoutResult = native(
-        adjusted(start, end, trimEnd = false, trimTrailing = false), slots(start, end), width, true,
-    )
+    private fun probe(start: Int, end: Int, width: Float): TextLayoutResult {
+        val previous = previousProbe
+        // 同一段源区间会按不同宽度探测断点，字距和占位仍按同一原串生成。
+        val source = if (previous != null && previous.start == start && previous.end == end) previous else
+            ProbeSource(start, end, adjusted(start, end), slots(start, end)).also { previousProbe = it }
+        return native(source.text, source.slots, width, true)
+    }
 
     private fun measure(start: Int, end: Int): SpacedLine {
         val key = MeasureKey(start, end, true)
@@ -174,8 +183,8 @@ internal class SpacedParagraph(
         return result
     }
 
-    private fun adjusted(start: Int, end: Int, trimEnd: Boolean, trimTrailing: Boolean): AnnotatedString {
-        val plan = spacing.range(start, end, SpacingEdges(isFirst(start), trimEnd), trimTrailing)
+    private fun adjusted(start: Int, end: Int): AnnotatedString {
+        val plan = spacing.range(start, end, SpacingEdges(isFirst(start), trimEnd = false), trimTrailing = false)
         return applyTextSpacing(text.subSequence(start, end), base, plan)
     }
 
@@ -196,7 +205,7 @@ internal class SpacedParagraph(
         checkCancellation()
         val pixels = if (!width.isFinite()) Constraints.Infinity else ceil(width).toInt().coerceAtLeast(1)
         return withTextStyleCache { measurer.measure(
-            text = source, style = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Left),
+            text = source, style = lineStyle,
             placeholders = slots, overflow = TextOverflow.Visible, softWrap = wrap, maxLines = 1,
             constraints = Constraints(maxWidth = pixels, maxHeight = Constraints.Infinity),
             layoutDirection = LayoutDirection.Ltr, density = input.native.density,
