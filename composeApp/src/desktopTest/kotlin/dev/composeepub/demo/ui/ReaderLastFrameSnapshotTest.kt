@@ -32,6 +32,68 @@ import kotlin.test.assertTrue
 /** 真实指针事件驱动正式 LazyColumn，消费位移的同一调用栈立即保存，不等待 snapshotFlow。 */
 class ReaderLastFrameSnapshotTest {
     @Test
+    fun 禁用时停止惯性且程序调整列表不沿用上一轮用户位移() = withLastFrameSession { reader, _, positions ->
+        withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+            paper.settle()
+            paper.drag(Offset(120f, 230f), Offset(120f, 80f))
+            assertTrue(paper.list.isScrollInProgress, "切换前须仍处于惯性滚动")
+            reader.flushScrollPosition()
+            val saved = positions.last()
+            assertTrue(paper.list.canScrollBackward)
+            positions.clear()
+
+            paper.enabled.value = false
+            paper.frame()
+            val frozen = paper.viewport()
+            paper.settle()
+            assertEquals(frozen, paper.viewport())
+            paper.list.scrollToItem(0)
+            paper.settle()
+            reader.flushScrollPosition()
+            paper.enabled.value = true
+            paper.settle()
+            reader.flushScrollPosition()
+            assertEquals(saved, reader.currentPosition)
+            assertTrue(positions.isEmpty())
+        }
+    }
+
+    @Test
+    fun 禁用时允许程序回位但拖动不改变视口或提交进度() = withLastFrameSession { reader, book, positions ->
+        withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+            paper.enabled.value = false
+            paper.settle()
+            val run = reader.scrollPages.last().segment.content.lines.last().sourceRuns.last()
+            val target = assertNotNull(ChapterCfiIndex(book.loadChapter(0)).pointAt(run.domPath, run.domStart))
+            reader.navigate(ReaderNavigationTarget.Cfi(target))
+            assertNotNull(reader.scrollRestorePosition)
+            paper.settle()
+            assertEquals(target, reader.readingCfi)
+            assertTrue(paper.list.canScrollBackward)
+            val restored = paper.viewport()
+            val saved = assertNotNull(reader.currentPosition)
+            positions.clear()
+
+            val from = Offset(120f, 80f)
+            val to = Offset(120f, 230f)
+            paper.drag(from, to)
+            paper.settle()
+            reader.flushScrollPosition()
+            assertEquals(restored, paper.viewport())
+            assertEquals(saved, reader.currentPosition)
+            assertTrue(positions.isEmpty())
+
+            paper.enabled.value = true
+            paper.settle()
+            paper.drag(from, to)
+            paper.settle()
+            assertNotEquals(restored, paper.viewport())
+            paper.until { positions.lastOrNull() == reader.currentPosition }
+            assertSavedViewport(paper.viewport(), positions.last())
+        }
+    }
+
+    @Test
     fun `真实指针消费位移后同栈flush保存最新纸面像素和完整回调`() = withLastFrameSession { reader, _, positions ->
         for (density in listOf(1f, 2f)) {
             lateinit var paper: ScrollPaperScene

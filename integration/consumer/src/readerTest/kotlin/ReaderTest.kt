@@ -1,8 +1,11 @@
 @file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
@@ -32,9 +35,60 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.IRect
 import org.jetbrains.skia.Surface
 
 class ReaderTest {
+    @Test
+    fun 连续滚动禁用时滚轮不移动正文也不保存进度重新启用后恢复() = withFixture { file, cache ->
+        withReaderScene { scene, surface ->
+            val engine = desktopEpubEngine(cache)
+            val enabled = mutableStateOf(false)
+            val events = mutableListOf<EpubLocation>()
+            var state: EpubReaderState? = null
+            scene.setContent {
+                state = rememberEpubReaderStateWithLocation(engine, EpubResumeRequest(file, contentRevision = "v1")) {
+                    events.add(it)
+                }?.getOrThrow()
+                state?.let { EpubReader(it, options = EpubReaderOptions(continuousScroll = true), enabled = enabled.value) }
+            }
+            scene.renderUntil(surface) {
+                val scroll = state?.book?.scrolling
+                scroll != null && scroll.slices.size > 1 && scroll.pendingRestore == null && events.isNotEmpty()
+            }
+            val book = assertNotNull(state).book
+            scene.renderUntil(surface) { !scene.hasInvalidations() }
+            val start = assertNotNull(book.currentLocation)
+            val original = surface.bodyPixels()
+            events.clear()
+            scene.wheel(surface)
+            book.scrolling.flush()
+            assertEquals(start, book.currentLocation)
+            check(events.isEmpty())
+            check(original.contentEquals(surface.bodyPixels()))
+
+            enabled.value = true
+            scene.renderUntil(surface) { !scene.hasInvalidations() }
+            scene.wheel(surface)
+            scene.renderUntil(surface) { events.lastOrNull()?.let { it.cfi != start.cfi } == true }
+            check(!original.contentEquals(surface.bodyPixels()))
+        }
+    }
+
+    private fun Surface.bodyPixels() = assertNotNull(makeImageSnapshot(IRect.makeXYWH(12, 60, 328, 340))).use {
+        assertNotNull(it.encodeToData()).use { data -> data.bytes }
+    }
+
+    private suspend fun ComposeScene.wheel(surface: Surface) {
+        repeat(5) {
+            sendPointerEvent(PointerEventType.Scroll, Offset(180f, 240f), type = PointerType.Mouse,
+                scrollDelta = Offset(0f, 3f))
+            render(surface.canvas.asComposeCanvas(), System.nanoTime())
+            delay(10)
+        }
+        renderUntil(surface) { !hasInvalidations() }
+    }
+
     @Test
     fun 连续滚动切换文件版本或引擎时末次位置只交给原会话() = withFixture { file, cache ->
         withReaderScene { scene, surface ->

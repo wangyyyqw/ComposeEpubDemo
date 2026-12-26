@@ -4,6 +4,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -163,7 +164,7 @@ internal suspend fun withPaperScene(
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         scene.setContent {
             ReaderScrollPaper(reader, Modifier.fillMaxSize().then(modifier), paperPreferences(),
-                ReaderPaperInteraction({ paper.menuOpens++ }, enabled = true), paper.list)
+                ReaderPaperInteraction({ paper.menuOpens++ }, enabled = paper.enabled.value), paper.list)
         }
         test(paper)
     } finally {
@@ -181,6 +182,7 @@ internal class ScrollPaperScene(
     val density: Float,
 ) {
     val list = LazyListState()
+    val enabled = mutableStateOf(true)
     var menuOpens = 0
     private var eventTime = 0L
 

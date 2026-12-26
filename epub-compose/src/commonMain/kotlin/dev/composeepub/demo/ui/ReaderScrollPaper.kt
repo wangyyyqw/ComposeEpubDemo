@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -97,10 +98,10 @@ internal fun ReaderScrollPaper(
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
-    // 真实消费后持续到下一次恢复：手势已结束或进入惯性仍可采样，程序钳制不能置位。
-    var userScrollVersion by remember(reader) { mutableStateOf<Int?>(null) }
+    // 允许采样手势结束后的惯性，禁用交互或恢复位置后须等新的用户位移。
+    var userScrollVersion by remember(reader, interaction.enabled) { mutableStateOf<Int?>(null) }
     val recordUserConsumption = rememberUpdatedState {
-        if (windowVersion == reader.navigationVersion && restoreInFlight == null &&
+        if (interaction.enabled && windowVersion == reader.navigationVersion && restoreInFlight == null &&
             reader.scrollRestorePosition == null && reader.navigationState !is ReaderNavigationState.Loading
         ) userScrollVersion = windowVersion
     }
@@ -142,6 +143,10 @@ internal fun ReaderScrollPaper(
         }
     }
     LaunchedEffect(reader.navigationVersion) { footnotes.dismiss() }
+    LaunchedEffect(list, interaction.enabled) {
+        // 列表禁用只拦截新输入，松手后已启动的惯性仍会移动视口。
+        if (!interaction.enabled && list.isScrollInProgress) list.stopScroll()
+    }
     LaunchedEffect(reader, pages, reader.navigationVersion, restorePosition, density.density) {
         val restore = restorePosition?.takeIf { it.navigationVersion == reader.navigationVersion }
         if (restore == null) {
@@ -221,6 +226,7 @@ internal fun ReaderScrollPaper(
         ScrollPaperList(
             reader = reader,
             pages = pages,
+            userScrollEnabled = interaction.enabled,
             galleries = galleries.takeIf { interaction.enabled },
             list = list,
             palette = palette,
@@ -261,6 +267,7 @@ internal fun continuousContentBottomDp(
 private fun ScrollPaperList(
     reader: ReaderSession,
     pages: List<ReaderScrollPage>,
+    userScrollEnabled: Boolean,
     galleries: ReaderGallerySelection?,
     list: LazyListState,
     palette: ReaderPaintPalette,
@@ -280,7 +287,7 @@ private fun ScrollPaperList(
         }
     }
     val layers = rememberPaperLayers(reader, paints)
-    LazyColumn(modifier, state = list) {
+    LazyColumn(modifier, state = list, userScrollEnabled = userScrollEnabled) {
         items(pages, key = ::scrollPageKey) { page ->
             Box {
                 val source = page.segment.content
