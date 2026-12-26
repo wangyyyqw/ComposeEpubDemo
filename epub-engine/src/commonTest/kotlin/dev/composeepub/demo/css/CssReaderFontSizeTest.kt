@@ -75,6 +75,29 @@ class CssReaderFontSizeTest {
     }
 
     @Test
+    fun `阅读字号保留固定圆形尺寸并以实际取胜的圆角和宽度判断`() {
+        val variants = listOf(
+            "" to 112.5f,
+            "--round:50%;border-radius:var(--round)" to 100f,
+            "border-radius:75%;border-top-left-radius:75% 75%" to 100f,
+            "border-radius:50%;border-top-left-radius:25%" to 112.5f,
+            "border-top-left-radius:25%;border-radius:50%" to 100f,
+            "border-top-left-radius:25%!important;border-radius:50%" to 112.5f,
+            "border-radius:70% / 50%" to 112.5f,
+            "border-radius:70% 50%" to 112.5f,
+            "border-radius:50%;inline-size:120px" to 112.5f,
+        )
+        val source = chapter("div{width:100px;height:100px}", *variants.map { (css, _) ->
+            node("div", EpubText("说明"), attributes = mapOf("style" to css))
+        }.toTypedArray())
+        val body = styleChapter(source, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
+        variants.forEachIndexed { index, (css, height) ->
+            assertEquals(CssLength(height), body.element(index).style.height, css)
+        }
+        assertEquals(CssLength(120f), body.element(variants.lastIndex).style.width)
+    }
+
+    @Test
     fun 弹性列间距长属性与简写等比例缩放且继承不重复缩放() {
         val source = chapter("""
             div { gap:0 8px } span { column-gap:8px } b { column-gap:inherit }

@@ -155,8 +155,6 @@ internal class CssCascade(
         declarations.getOrPut(candidate.order) { candidate.declaration }
     }
 
-    private var scalesFixedBox: Boolean? = null
-
     /** 作者赢家经变量和元素上下文处理后的值，保留阅读策略介入前的单位和值。 */
     override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
         winningCandidate(property, logical)?.declaration
@@ -171,8 +169,8 @@ internal class CssCascade(
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
         if (reading == null || candidate.origin == CssOrigin.UserAgent) return declaration
-        // 与以前一样，在第一次读取需应用阅读策略的赢家时冻结这个决定。
-        val fixedBox = scalesFixedBox ?: reading.scalesFixedBox(tag, this).also { scalesFixedBox = it }
+        // 读取高度时，元素上下文和圆角的级联值已经求出。
+        val fixedBox = declaration.property == Height && reading.scalesFixedBox(tag, this, logical)
         return reading.apply(declaration, fixedBox)
     }
 

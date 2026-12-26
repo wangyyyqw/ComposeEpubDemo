@@ -8,14 +8,35 @@ internal class CssReadingDeclarations private constructor(
     private val disableFixedFrame: Boolean,
 ) {
     /** 固定像素宽高的非替换块只随阅读字号换算高度，宽度仍约束版式。 */
-    fun scalesFixedBox(tag: String?, cascade: CssCascade): Boolean =
-        !disableFixedFrame && tag !in REPLACED_BOX_TAGS &&
-            cascade.unscaledWinner(Display)?.value == CssDisplay.Block &&
-            cascade.isPositivePx(Width) && cascade.isPositivePx(Height)
+    fun scalesFixedBox(tag: String?, cascade: CssCascade, logicalHeight: CssProperty?): Boolean {
+        if (disableFixedFrame || tag in REPLACED_BOX_TAGS || cascade.unscaledWinner(Display)?.value != CssDisplay.Block) {
+            return false
+        }
+        val width = cascade.positivePx(Width) ?: return false
+        val height = cascade.positivePx(Height) ?: return false
+        val logicalWidth = when (logicalHeight) {
+            BlockSize -> InlineSize
+            InlineSize -> BlockSize
+            else -> null
+        }
+        val usedWidth = if (logicalWidth == null) width else cascade.positivePx(Width, logicalWidth)
+        return usedWidth != height || !cascade.hasCircularRadii()
+    }
 
-    private fun CssCascade.isPositivePx(property: CssProperty): Boolean {
-        val measure = unscaledWinner(property)?.value as? CssMeasure ?: return false
-        return measure.unit == CssUnit.Px && measure.amount > 0.0
+    private fun CssCascade.positivePx(property: CssProperty, logical: CssProperty? = null): Double? {
+        val measure = unscaledWinner(property, logical)?.value as? CssMeasure ?: return null
+        return measure.amount.takeIf { measure.unit == CssUnit.Px && it > 0.0 }
+    }
+
+    private fun CssCascade.hasCircularRadii(): Boolean {
+        val first = unscaledWinner(radiusProperties.first())?.value as? CssCornerRadius ?: return false
+        val radius = first.x
+        if (radius.unit != CssUnit.Percent || radius.amount < 50.0) return false
+        // 重叠圆角按同一比例缩减，只有八个等值百分比才会归一为等半径。
+        return radiusProperties.all { property ->
+            val corner = unscaledWinner(property)?.value as? CssCornerRadius ?: return@all false
+            corner.x == radius && corner.y == radius
+        }
     }
 
     fun apply(declaration: CssDeclaration, scaleFixedBox: Boolean): CssDeclaration {
