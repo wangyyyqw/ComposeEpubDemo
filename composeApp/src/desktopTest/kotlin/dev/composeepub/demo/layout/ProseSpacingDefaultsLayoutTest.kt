@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
@@ -18,6 +19,7 @@ import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -30,7 +32,7 @@ class ProseSpacingDefaultsLayoutTest {
 
     @Test
     fun `有无阅读预设的正式正文默认等价于显式justify和trimAll`() {
-        for (reader in listOf(null, CssReaderStyle(fontSize = 20f, lineHeightMultiplier = null))) {
+        for (reader in listOf(null, CssReaderStyle(fontSize = 16f, lineHeightMultiplier = null))) {
             val defaults = harness.fixture("<p>$text</p>", reader = reader)
             val explicit = harness.fixture("<p>$text</p>",
                 "p{text-align:justify;text-spacing-trim:trim-all}", reader = reader)
@@ -38,6 +40,7 @@ class ProseSpacingDefaultsLayoutTest {
             val lines = defaults.lines
             assertEquals(listOf(6, 12, 15), lines.map { it.endOffset })
             for ((line, width) in lines.zip(listOf(115f, 115f, 52f))) {
+                assertEquals(20.sp, proseEffectiveStyle(line, 0).fontSize)
                 assertEquals(width, line.rect.width, .05f)
             }
             assertEquals(listOf(0, 3), assertNotNull(lines.first().spacing).justifyGaps)
@@ -133,16 +136,42 @@ class ProseSpacingDefaultsLayoutTest {
 
     @Test
     fun `关闭阅读器默认两端对齐仍保留正式标点挤压与来源`() {
-        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = null, justifyUnspecifiedProse = false)
+        val reader = CssReaderStyle(fontSize = 16f, lineHeightMultiplier = null, justifyUnspecifiedProse = false)
         val defaults = harness.fixture("<p>$text</p>", reader = reader)
         val explicit = harness.fixture("<p>$text</p>",
             "p{text-align:start;text-spacing-trim:trim-all}", reader = reader)
         assertEquivalent(explicit, defaults)
+        assertEquals(listOf(6, 12, 15), defaults.lines.map { it.endOffset })
         for ((line, width) in defaults.lines.zip(listOf(108f, 108f, 52f))) {
+            assertEquals(20.sp, proseEffectiveStyle(line, 0).fontSize)
             assertEquals(width, line.rect.width, .05f)
             assertTrue(assertNotNull(line.spacing).justifyGaps.isEmpty())
         }
         assertProseSpacingSource(defaults, text)
+    }
+
+    @Test
+    fun `阅读字号覆盖与显式25px字号40px行高的断行字宽和来源一致`() {
+        for (justify in listOf(true, false)) {
+            val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = null,
+                justifyUnspecifiedProse = justify)
+            val actual = harness.fixture("<p>$text</p>", reader = reader)
+            val align = if (justify) "justify" else "start"
+            val explicit = harness.fixture("<p>$text</p>",
+                "body{font-size:25px;line-height:40px}p{text-align:$align;text-spacing-trim:trim-all}")
+            assertEquivalent(explicit, actual)
+            for ((expected, line) in explicit.lines.zip(actual.lines)) {
+                assertEquals(25.sp, proseEffectiveStyle(line, 0).fontSize)
+                assertEquals(40f, line.rect.height)
+                for (offset in 0 until line.layoutEnd - line.layoutStart) {
+                    assertEquals(expected.textLayout.getBoundingBox(expected.layoutStart + offset).width,
+                        line.textLayout.getBoundingBox(line.layoutStart + offset).width)
+                }
+            }
+            assertEquals(justify, actual.lines.any { it.spacing?.justifyGaps.orEmpty().isNotEmpty() })
+            assertProseSpacingSource(explicit, text)
+            assertProseSpacingSource(actual, text)
+        }
     }
 
     @Test
@@ -203,9 +232,12 @@ class ProseSpacingDefaultsLayoutTest {
     private fun assertEquivalent(expected: ProseSpacingFixture, actual: ProseSpacingFixture, message: String = "") {
         assertEquals(expected.pages.map { it.firstOffset to it.endOffset },
             actual.pages.map { it.firstOffset to it.endOffset }, message)
+        assertEquals(expected.pages.map { it.firstCfi to it.endCfi },
+            actual.pages.map { it.firstCfi to it.endCfi }, message)
         assertEquals(expected.lines.map { it.firstOffset to it.endOffset },
             actual.lines.map { it.firstOffset to it.endOffset }, message)
         for ((before, after) in expected.lines.zip(actual.lines)) {
+            assertEquals(before.firstCfi to before.endCfi, after.firstCfi to after.endCfi, message)
             assertEquals(before.rect, after.rect, message)
             assertEquals(before.spacing?.fingerprint, after.spacing?.fingerprint, message)
             assertEquals(before.textLayout.spacingWidth(), after.textLayout.spacingWidth(), .01f, message)
@@ -305,10 +337,17 @@ internal fun assertProseSpacingSource(result: ProseSpacingFixture, source: Strin
     result.pages.zipWithNext().forEach { (before, after) -> assertEquals(before.endOffset, after.firstOffset) }
     val cfi = ChapterCfiIndex(result.chapter)
     val index = ChapterPageIndex(result.chapter, result.pages)
+    val bandTolerance = .01f
     for ((number, page) in result.pages.withIndex()) {
         assertEquals(number, index.pageForCfi(assertNotNull(page.firstCfi)))
         for (line in page.lines) {
-            assertTrue(page.textSlices.any { it.layout === line.textLayout && it.origin == line.layoutOrigin })
+            // 合并沿用首行原点。沿用绘制带的 0.01px 边界容差比较裁剪区域。
+            assertTrue(page.textSlices.any { slice ->
+                slice.layout === line.textLayout && slice.paintGroupId == line.paintGroupId &&
+                    slice.origin.x == line.layoutOrigin.x &&
+                    abs(slice.origin.y - line.layoutOrigin.y) < bandTolerance &&
+                    slice.top - line.rect.top < bandTolerance && line.rect.bottom - slice.bottom < bandTolerance
+            }, "绘制片未覆盖原文行 ${line.firstOffset}..${line.endOffset}")
             for (run in line.sourceRuns) {
                 assertEquals(source.substring(run.firstOffset, run.endOffset),
                     line.textLayout.layoutInput.text.text.substring(run.layoutStart, run.layoutEnd))
