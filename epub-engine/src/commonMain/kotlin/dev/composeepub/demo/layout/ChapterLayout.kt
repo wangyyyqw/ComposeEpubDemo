@@ -591,10 +591,10 @@ private class ChapterFlow(
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
             else -> null
         }
-        val activeBox = if (table != null) {
+        val activeBox = if (table != null && table.width != box.content.width) {
             // 表格和弹性布局的测量结果已是内容宽，内边距由 BlockBox 统一计入。
             BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted, topMargin = collapsed)
-        } else if (node.isEllipsePanel()) {
+        } else if (table == null && node.isEllipsePanel()) {
             fitEllipsePanel(node, box, parent) ?: box
         } else {
             box
@@ -1515,10 +1515,11 @@ private class BlockBox(
     private val containingWidth = parent.width
     private val containingHeight = parent.height
     private val replaced = image != null
-    private val paddingLeft = style.padding.left.resolve(parent.width)
-    private val paddingRight = style.padding.right.resolve(parent.width)
-    val insetTop = style.padding.top.resolve(parent.width) + style.border.top.effectiveWidth
-    val insetBottom = style.padding.bottom.resolve(parent.width) + style.border.bottom.effectiveWidth
+    private val insets = BoxInsets(style, parent.width)
+    private val paddingLeft get() = insets.paddingLeft
+    private val paddingRight get() = insets.paddingRight
+    val insetTop get() = insets.top
+    val insetBottom get() = insets.bottom
     // 整页弹性根盒的上下内缩计入页高，横向仍按作者的盒模型计算。
     private val sizing = if (node.tag == "body" && style.display == CssDisplay.Flex &&
         style.boxSizing == CssBoxSizing.ContentBox && style.height?.resolve(parent.height) == parent.height &&

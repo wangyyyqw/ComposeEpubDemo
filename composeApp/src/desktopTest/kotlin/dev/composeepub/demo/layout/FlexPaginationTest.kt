@@ -75,6 +75,18 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 横向弹性容器按父宽扣除百分比内边距后确定最小内容高() {
+        val common = ".row{display:flex;width:50%;box-sizing:border-box;min-height:100px;background:blue}" +
+            ".item{width:40px;background:red}"
+        val relative = pages(chapter(common + ".row{padding-top:10%}", "A")).single()
+        val absolute = pages(chapter(common + ".row{padding-top:32px}", "A")).single()
+        assertEquals(relative.backgrounds.map { it.rect }, absolute.backgrounds.map { it.rect })
+        assertEquals(relative.tableLines.single().rect, absolute.tableLines.single().rect)
+        assertEquals(100f, relative.backgrounds.single { it.color == Color.Blue }.rect.height)
+        assertEquals(68f, relative.backgrounds.single { it.color == Color.Red }.rect.height)
+    }
+
+    @Test
     fun 纵向定高容器扣除间隙并按最小高度收缩() {
         val css = ".row{display:flex;flex-direction:column;height:100px;gap:10px;justify-content:center}" +
             ".item{flex:0 1 80px;min-height:0;background:red}.item:first-child{min-height:60px}"

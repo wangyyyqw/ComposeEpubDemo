@@ -55,7 +55,7 @@ internal class FlexLayout(
         items.forEach { it.needsPages = it.element.needsNestedLayout() }
         val nested = items.any { it.needsPages }
         val table = when (style.flexDirection) {
-            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items) { item, width ->
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items, containingWidth) { item, width ->
                 if (nested) prepareNested(item, width)
             }
             CssFlexDirection.Column -> measureColumn(flow, box, items, containingWidth) { item, width ->
@@ -78,7 +78,7 @@ internal class FlexLayout(
 
     /** 复用外格已经分配的段间换行和图文锚点，伸缩后仍由内表分页器按真实余高逐行拆分。 */
     fun measureCell(
-        element: StyledElement, box: FlowBox, blocks: List<TableCellParagraph>, limit: Int,
+        element: StyledElement, box: FlowBox, blocks: List<TableCellParagraph>, limit: Int, containingWidth: Float,
     ): MeasuredTable? {
         val starts = blocks.indices.filter { blocks[it].flexChild != null }
         val visible = element.children.count {
@@ -93,11 +93,11 @@ internal class FlexLayout(
             val content = TableCellContent(child, parts, parts.first().paragraph.firstOffset,
                 blocks.getOrNull(end)?.paragraph?.firstOffset ?: limit, 0f, false)
             val intrinsic = parts.maxOf { paragraphs.intrinsicWidths(it.paragraph, it.style).maximum }
-            FlexItem(content, intrinsic, measureInsets(child.style, box.width), box, child.style)
+            FlexItem(content, intrinsic, BoxInsets(child.style, box.width), box, child.style)
         }
         return when (element.style.flexDirection) {
-            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, items) { _, _ -> }
-            CssFlexDirection.Column -> measureColumn(element, box, items, box.width) { _, _ -> }
+            CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, items, containingWidth) { _, _ -> }
+            CssFlexDirection.Column -> measureColumn(element, box, items, containingWidth) { _, _ -> }
             CssFlexDirection.ColumnReverse -> null
         }
     }
@@ -129,7 +129,7 @@ internal class FlexLayout(
                     (maxOf(size.target, minOf(auto, size.maximum)) + size.fixed).toDouble()
                 }.toFloat() + style.columnGap * (items.size - 1)
             }
-            val inset = measureInsets(style, parent.width)
+            val inset = BoxInsets(style, parent.width)
             val width = style.resolveContentWidth(parent.width, inset.left + inset.right, minOf(preferred, inner.width))
             if (width != box.width) {
                 box = box.copy(width = width)
@@ -139,7 +139,7 @@ internal class FlexLayout(
         // 样式阶段只放行无需嵌套块分页的子项。
         return if (column) {
             measureColumn(element, box, items, parent.width) { _, _ -> }
-        } else measureRow(element, box, items) { _, _ -> }
+        } else measureRow(element, box, items, parent.width) { _, _ -> }
     }
 
     /** 子项可能以多层标签开头，按首个真实来源定位。复用宿主的盒，避免每层重新测量整棵子树。 */
@@ -219,7 +219,7 @@ internal class FlexLayout(
                 paragraphs.intrinsicWidths(it.paragraph, it.style).maximum
             } ?: 0f
             val imageWidth = if (item.style.width == null) item.blockImageWidth(box) else 0f
-            FlexItem(content, maxOf(width, imageWidth), measureInsets(item.style, box.width), box,
+            FlexItem(content, maxOf(width, imageWidth), BoxInsets(item.style, box.width), box,
                 (child as? StyledElement)?.style ?: item.style)
         }
     }
@@ -267,7 +267,8 @@ internal class FlexLayout(
     } ?: 0f
 
     private inline fun measureRow(
-        element: StyledElement, box: FlowBox, items: List<FlexItem>, prepare: (FlexItem, Float) -> Unit,
+        element: StyledElement, box: FlowBox, items: List<FlexItem>, containingWidth: Float,
+        prepare: (FlexItem, Float) -> Unit,
     ): MeasuredTable? {
         val style = element.style
         if (items.isEmpty()) return null
@@ -289,7 +290,7 @@ internal class FlexLayout(
         if (items.any { it.nestedUnsupported }) return null
         if (items.any { it.page != null } && bands.any { it.height > box.height + .01f }) return null
         val natural = bands.sumOf { it.height.toDouble() }.toFloat() + rowGap * (rows.size - 1)
-        val height = maxOf(natural, if (style.height != null) box.height else style.resolveBoxHeight(box.width, natural, box.height))
+        val height = maxOf(natural, if (style.height != null) box.height else style.resolveBoxHeight(containingWidth, natural, box.height))
         val measured = positionRows(painted.style, bands, height - natural, rowGap)
         val cells = rows.flatMapIndexed { index, row -> rowCells(row, measured[index], index, box.width) }
         val end = measured.last().top + measured.last().height
@@ -698,13 +699,6 @@ internal class FlexLayout(
         return copy(paragraphs = listOf(block.copy(paragraph = paragraph)))
     }
 
-    private fun measureInsets(style: CssStyle, reference: Float): FlexInset = FlexInset(
-        style.padding.left.resolve(reference) + style.border.left.effectiveWidth,
-        style.padding.right.resolve(reference) + style.border.right.effectiveWidth,
-        style.padding.top.resolve(reference) + style.border.top.effectiveWidth,
-        style.padding.bottom.resolve(reference) + style.border.bottom.effectiveWidth,
-    )
-
     private fun mainDistribution(align: CssJustifyContent, free: Float, count: Int): Pair<Float, Float> {
         val gap = when (align) {
             CssJustifyContent.SpaceBetween if count > 1 -> free / (count - 1)
@@ -853,12 +847,10 @@ private fun FlexItem.continuedCell(
 
 internal class NestedFlex(val page: ReaderPage, val origin: Offset)
 
-private data class FlexInset(val left: Float, val right: Float, val top: Float, val bottom: Float)
-
 private data class FlexItem(
     val content: TableCellContent,
     val maxWidth: Float,
-    val inset: FlexInset,
+    val inset: BoxInsets,
     val container: FlowBox,
     val sourceStyle: CssStyle,
 ) {

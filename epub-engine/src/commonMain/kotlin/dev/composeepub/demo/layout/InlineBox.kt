@@ -88,18 +88,15 @@ internal fun StyledElement.measureEmptyInlineBox(
     containing: FlowBox, alignment: InlineImageAlignment, anchorOffset: Int,
 ): InlineBox {
     val reference = containing.width
-    val left = style.padding.left.resolve(reference) + style.border.left.effectiveWidth
-    val right = style.padding.right.resolve(reference) + style.border.right.effectiveWidth
-    val top = style.padding.top.resolve(reference) + style.border.top.effectiveWidth
-    val bottom = style.padding.bottom.resolve(reference) + style.border.bottom.effectiveWidth
+    val insets = BoxInsets(style, reference)
     val marginLeft = style.margin.left.resolve(reference)
     val marginRight = style.margin.right.resolve(reference)
-    val available = minOf(reference, left + right + marginLeft + marginRight)
+    val available = minOf(reference, insets.left + insets.right + marginLeft + marginRight)
     val width = style.resolveBoxWidth(reference, available)
     val height = style.resolveBoxHeight(reference, 0f, containing.height)
     val marginTop = style.margin.top.resolve(reference)
     val marginBottom = style.margin.bottom.resolve(reference)
-    return InlineBox(0, anchorOffset, sourcePath, style, width + left + right, height + top + bottom,
+    return InlineBox(0, anchorOffset, sourcePath, style, width + insets.left + insets.right, height + insets.top + insets.bottom,
         marginLeft, marginRight, marginTop, marginBottom, alignment)
 }
 
@@ -112,10 +109,7 @@ internal inline fun StyledElement.measureTextInlineBox(
     containing: FlowBox, empty: InlineBox, layout: ParagraphLayout, flex: FlexLayout?,
     content: (StyledElement, FlowBox) -> InlineParagraph,
 ): InlineBox {
-    val left = style.padding.left.resolve(containing.width) + style.border.left.effectiveWidth
-    val right = style.padding.right.resolve(containing.width) + style.border.right.effectiveWidth
-    val top = style.padding.top.resolve(containing.width) + style.border.top.effectiveWidth
-    val bottom = style.padding.bottom.resolve(containing.width) + style.border.bottom.effectiveWidth
+    val insets = BoxInsets(style, containing.width)
     val root = copy(style = style.copy(verticalAlign = CssVerticalAlign.Baseline, verticalAlignOffset = null))
     var width = style.resolveBoxWidth(containing.width)
     val fixedHeight = style.height?.let { style.resolveBoxHeight(containing.width, 0f, containing.height) }
@@ -127,7 +121,7 @@ internal inline fun StyledElement.measureTextInlineBox(
     if (table != null) width = table.width
     var lines = if (table == null) layout.measureInlineBox(paragraph, root.style, inner) else emptyList()
     if (table == null && style.width == null) {
-        val preferred = (lines.maxOfOrNull { it.line.rect.width } ?: 0f) + left + right + empty.marginLeft + empty.marginRight
+        val preferred = (lines.maxOfOrNull { it.line.rect.width } ?: 0f) + insets.left + insets.right + empty.marginLeft + empty.marginRight
         val available = if (style.whiteSpace == CssWhiteSpace.NoWrap) preferred else minOf(containing.width, preferred)
         val fitted = style.resolveBoxWidth(containing.width, available)
         if (fitted != width) {
@@ -144,9 +138,9 @@ internal inline fun StyledElement.measureTextInlineBox(
     val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
     val baseline = table?.inlineBaseline() ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
     val canPaginate = height > declared || table != null && style.height == null && !style.clipOverflow && style.clipPath == null
-    return empty.copy(width = width + left + right, height = height + top + bottom,
-        content = InlineBoxContent(paragraph, lines, left + shift.x, top + shift.y, top + shift.y + baseline,
-            Rect(left, top, left + width, top + height).takeIf { natural > height }, canPaginate, table))
+    return empty.copy(width = width + insets.left + insets.right, height = height + insets.top + insets.bottom,
+        content = InlineBoxContent(paragraph, lines, insets.left + shift.x, insets.top + shift.y, insets.top + shift.y + baseline,
+            Rect(insets.left, insets.top, insets.left + width, insets.top + height).takeIf { natural > height }, canPaginate, table))
 }
 
 private fun MeasuredTable.inlineBaseline(): Float? {

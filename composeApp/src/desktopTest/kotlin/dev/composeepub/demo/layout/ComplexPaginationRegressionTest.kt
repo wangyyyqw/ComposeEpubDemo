@@ -68,17 +68,19 @@ class ComplexPaginationRegressionTest {
 
     @Test
     fun 合并格内长短弹性项在重复表头下并排续排() {
-        val rows = (1..18).joinToString("") { "<p>行$it</p>" }
+        val rows = (1..18).joinToString("") { number ->
+            if (number == 12) "<p><a href='#start'>行12</a></p>" else "<p>行$number</p>"
+        }
         val picture = "<p><img src='a.png' style='width:50%;height:12px'/>图</p>"
-        val cards = "<div class='cards'><div><p>开头</p>$picture$rows$picture</div><div>短栏</div></div>"
+        val cards = "<div class='cards'><div><p id='start'>开头</p>$picture$rows$picture</div><div>短栏</div></div>"
         val body = "<table><thead><tr><th colspan='2'>表头</th></tr></thead><tbody>" +
             "<tr><td rowspan='2'>$cards</td><td>旁一</td></tr><tr><td>旁二</td></tr></tbody></table>"
         val css = "*{margin:0;padding:0;font-size:12px;line-height:16px}" +
             "table{width:100%;table-layout:fixed;border-collapse:collapse}.cards{display:flex}.cards>div{flex:1;min-width:0}"
         for (height in listOf(96, 128)) {
             render(body, css, height, ImageBitmap(12, 12)) { chapter, pages ->
-                val expected = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
-                assertEquals(expected, pages.joinToString("") { it.sourceText })
+                val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+                assertEquals(coordinates.text, pages.joinToString("") { it.sourceText })
                 val lines = pages.flatMap { it.tableLines }
                 val first = lines.single { it.label == "开头" }
                 val right = lines.single { it.label == "短栏" }
@@ -98,7 +100,12 @@ class ComplexPaginationRegressionTest {
                 for ((i, page) in pages.withIndex()) for (line in page.tableLines) {
                     val run = line.sourceRuns.first()
                     val point = line.layoutOrigin + line.textLayout.getBoundingBox(run.layoutStart).center
-                    assertEquals(run.domPath, index.hitTest(i, point)?.point?.sourcePath, line.label)
+                    val hit = assertNotNull(index.hitTest(i, point), line.label)
+                    assertEquals(run.domPath, hit.point.sourcePath, line.label)
+                    if (line.label == "行12") {
+                        assertTrue(i > 0)
+                        assertEquals("#start", coordinates.nearestLink(hit.point.sourcePath)?.href)
+                    }
                 }
             }
         }
