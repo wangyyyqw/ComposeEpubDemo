@@ -10,6 +10,48 @@ import kotlin.test.assertTrue
 
 class EpubLinksTest {
     @Test
+    fun 重复引用保留首次匹配的脚注与普通目标() {
+        val body = buildString {
+            repeat(50) { append("<a href='#tip' id='ref$it'>引用$it</a>") }
+            append("<a href='#shared'>普通链接</a>")
+            append("<aside xml:id='tip' epub:type='FOOTNOTE'><p>第一条注文</p>")
+            append("<a class='misc&#160;FOOTNOTE-BACKREF' href='#ref0' title='正文摘录'>返回</a></aside>")
+            append("<aside id='tip' epub:type='endnote'>后面的同名注文</aside>")
+            append("<p xml:id='shared'>普通正文</p><aside id='shared' epub:type='footnote'>后面的脚注</aside>")
+        }
+        withEpubBook(linkCancellationBookEntries(body)) { book ->
+            val chapter = book.loadChapter(0)
+            val references = chapter.links.filter { it.href == "#tip" }
+            assertEquals(List(50) { "引用$it" }, references.map { it.label })
+            assertTrue(references.all { it.kind == EpubLinkKind.Footnote && it.inlineNote == null })
+            assertEquals(50, references.map { it.sourcePath }.toSet().size)
+            assertEquals("第一条注文", book.resolveLink(chapter, references.last().sourcePath)?.footnote?.text)
+            assertEquals(EpubLinkKind.Link, chapter.links.single { it.href == "#shared" }.kind)
+            assertEquals(EpubLinkKind.Backlink, chapter.links.single { it.href == "#ref0" }.kind)
+        }
+    }
+
+    @Test
+    fun 脚注属性保留各自的大小写和分词规则() {
+        val attributes = listOf(
+            "role" to "DOC-NOTEREF",
+            "role" to "doc-noteref other",
+            "epub:type" to "other\u00a0NoTeReF",
+            "x:type" to "NoTeReF",
+            "x:type" to "other noteref",
+            "READER_FOOTER_NOTE" to "属性正文",
+        )
+        val anchors = attributes.mapIndexed { index, (name, value) ->
+            EpubElement("a", mapOf("href" to "#ordinary", name to value), listOf(EpubText("引用$index")))
+        }
+        val chapter = EpubChapter(0, "chapter.xhtml", EpubElement("body", emptyMap(), anchors), emptyList())
+        val footnote = EpubLinkKind.Footnote
+        val link = EpubLinkKind.Link
+        assertEquals(listOf(footnote, link, footnote, link, footnote, footnote), chapter.links.map { it.kind })
+        assertEquals("属性正文", chapter.links.last().inlineNote)
+    }
+
+    @Test
     fun 脚注链接优先目标定义且不覆盖显式属性注文() = withLinkedBook { book ->
         val chapter = book.loadChapter(0)
         fun resolve(label: String): EpubFootnote {

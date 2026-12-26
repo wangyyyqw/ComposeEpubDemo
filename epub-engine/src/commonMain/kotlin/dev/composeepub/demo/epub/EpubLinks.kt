@@ -67,16 +67,23 @@ internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit =
 private fun collectLinks(
     chapter: EpubChapter, localFragments: MutableSet<String>?, checkCancellation: () -> Unit,
 ): List<EpubLink> = buildList {
-    val ids = mutableMapOf<String, EpubElement>()
+    val ids = mutableMapOf<String, EpubLinkKind?>()
     val path = mutableListOf<Int>()
     fun visit(element: EpubElement, insideDefinition: Boolean) {
         checkCancellation()
-        element.attributes["id"]?.let { ids.getOrPut(it) { element } }
-        element.attributes["xml:id"]?.let { ids.getOrPut(it) { element } }
         if (localFragments != null && element.tag == "a") element.attributes["name"]?.let(localFragments::add)
         element.noteLink(path, insideDefinition, checkCancellation)?.let(::add)
-        if (element.tag in ignoredNoteTags) return
-        val childInsideDefinition = insideDefinition || element.definitionKind() != null
+        val ignored = element.tag in ignoredNoteTags
+        val id = element.attributes["id"]
+        val xmlId = element.attributes["xml:id"]
+        val definition = if (!ignored && !insideDefinition || id != null || xmlId != null) {
+            element.definitionKind()
+        } else null
+        // 普通元素也占用首次出现的 ID，避免后续同名脚注覆盖目标。
+        if (id != null && id !in ids) ids[id] = definition
+        if (xmlId != null && xmlId !in ids) ids[xmlId] = definition
+        if (ignored) return
+        val childInsideDefinition = insideDefinition || definition != null
         for ((index, child) in element.children.withIndex()) {
             checkCancellation()
             if (child is EpubElement) {
@@ -92,16 +99,16 @@ private fun collectLinks(
         checkCancellation()
         val link = this[index]
         if (link.kind != EpubLinkKind.Link) continue
-        chapter.noteReferenceKinds[link.sourcePath]?.let { kind ->
-            this[index] = link.copy(kind = kind)
-        }
-        if (this[index].kind != EpubLinkKind.Link) continue
-        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) } ?: continue
-        if (target.path != chapter.path) continue
-        val kind = ids[target.fragment]?.definitionKind() ?: continue
+        val kind = chapter.inferredNoteKind(link, ids) ?: continue
         this[index] = link.copy(kind = kind)
     }
     checkCancellation()
+}
+
+private fun EpubChapter.inferredNoteKind(link: EpubLink, ids: Map<String, EpubLinkKind?>): EpubLinkKind? {
+    noteReferenceKinds[link.sourcePath]?.takeUnless { it == EpubLinkKind.Link }?.let { return it }
+    val target = link.href?.let { resolveEpubDocumentReference(path, it) } ?: return null
+    return if (target.path == path) ids[target.fragment] else null
 }
 
 /** 部分转换器把文件名写进片段，漏掉文件名前缀，并在两端分别重复 note 和 noteBack。 */
@@ -496,8 +503,7 @@ private fun noteContainerDepth(chain: List<EpubElement>, checkCancellation: () -
         val node = chain[depth]
         if (node.tag == "body") break
         val classes = node.classTokens()
-        val semantics = node.hasSemantics("footnote", "footnotes", "endnote", "endnotes", "rearnote",
-            "doc-footnote", "doc-endnote", "doc-endnotes") || classes.any {
+        val semantics = node.hasSemantics(noteContainerSemantics) || classes.any {
             "footnote" in it || "endnote" in it || "rearnote" in it || it == "noteref" || it == "doc-noteref"
         }
         if (semantics || node.isNoteParagraph(classes)) return depth
@@ -580,17 +586,20 @@ private fun EpubElement.elementChain(path: List<Int>, checkCancellation: () -> U
 
 private fun EpubElement.noteLink(path: List<Int>, insideDefinition: Boolean, checkCancellation: () -> Unit): EpubLink? {
     val href = if (tag == "a" || tag == "area") (attributes["href"] ?: attributes["xlink:href"])?.trim() else null
-    val direct = directNote()
+    val hasDirectAttributes = hasDirectNoteAttributes()
+    if (href.isNullOrEmpty() && !hasDirectAttributes) return null
+    val backlink = isBacklink()
+    val direct = if (hasDirectAttributes && !backlink) parseDirectNote() else null
     if (href.isNullOrEmpty() && direct == null) return null
     val label = noteText(includeBacklinks = true, checkCancellation = checkCancellation)
         .replace("\uFFFC", "").replace(whitespace, " ").trim()
     // 定义内带正文摘录的回链不能反过来把正文段落当作脚注隐藏。
-    if (isBacklink() || insideDefinition && href?.startsWith("#") == true && direct != null) {
+    if (backlink || insideDefinition && href?.startsWith("#") == true && direct != null) {
         return EpubLink(path.toList(), href, label, EpubLinkKind.Backlink)
     }
     val kind = when {
-        hasSemantics("endnote", "rearnote", "doc-endnote") -> EpubLinkKind.Endnote
-        hasSemantics("noteref", "footnote", "doc-noteref", "doc-footnote") ||
+        hasSemantics(endnoteReferenceSemantics) -> EpubLinkKind.Endnote
+        hasSemantics(footnoteReferenceSemantics) ||
             classTokens().any { "noteref" in it || "footnote" in it } -> EpubLinkKind.Footnote
         else -> EpubLinkKind.Link
     }
@@ -605,30 +614,32 @@ private fun EpubElement.noteLink(path: List<Int>, insideDefinition: Boolean, che
 internal fun EpubElement.isNoteParagraph(classes: List<String>) =
     tag == "p" && classes.any { it == "kindle-cn-note" || it == "fncontent" }
 
-private fun EpubElement.definitionKind(): EpubLinkKind? = when {
-    tag in setOf("a", "img", "image", "span", "sup", "sub") -> null
-    hasSemantics("endnote", "endnotes", "rearnote", "doc-endnote", "doc-endnotes") ||
-        classTokens().any { "endnote" in it } -> EpubLinkKind.Endnote
-    isNoteParagraph(classTokens()) || hasSemantics("footnote", "footnotes", "doc-footnote") || classTokens().any {
-        it in definitionClasses || it == "footnote" && tag == "aside"
-    } || epubNoteLikeId.matches(attributes["id"].orEmpty().trim().lowercase()) -> EpubLinkKind.Footnote
-    else -> null
+private fun EpubElement.definitionKind(): EpubLinkKind? {
+    if (tag in nonDefinitionTags) return null
+    val classes = classTokens()
+    return when {
+        hasSemantics(endnoteDefinitionSemantics) || classes.any { "endnote" in it } -> EpubLinkKind.Endnote
+        isNoteParagraph(classes) || hasSemantics(footnoteDefinitionSemantics) || classes.any {
+            it in definitionClasses || it == "footnote" && tag == "aside"
+        } || attributes["id"]?.let { epubNoteLikeId.matches(it.trim().lowercase()) } == true -> EpubLinkKind.Footnote
+        else -> null
+    }
 }
 
-private fun EpubElement.isNoteGroup(): Boolean = hasSemantics("footnotes", "endnotes", "doc-endnotes") ||
-    classTokens().any { it in setOf("footnotes", "endnotes", "duokan-footnote-content", "reeden-footnote-content") }
+private fun EpubElement.isNoteGroup(): Boolean = hasSemantics(noteGroupSemantics) ||
+    classTokens().any { it in noteGroupClasses }
 
-private fun EpubElement.hasSemantics(vararg names: String): Boolean = attributes.any { (key, value) ->
-    if (key == "role") value.lowercase().takeIf { it.startsWith("doc-") } in names
+private fun EpubElement.hasSemantics(names: Set<String>): Boolean = attributes.any { (key, value) ->
+    if (key == "role") value.lowercase().let { it.startsWith("doc-") && it in names }
     else (key == "epub:type" || key.substringAfterLast(':') == "type" &&
         ("noteref" in value || "footnote" in value || "endnote" in value)) &&
         value.lowercase().split(whitespace).any { it in names }
 }
 
-private fun EpubElement.classTokens(): List<String> = attributes["class"].orEmpty().lowercase().split(whitespace)
+private fun EpubElement.classTokens(): List<String> = attributes["class"]?.lowercase()?.split(whitespace).orEmpty()
 
-private fun EpubElement.isBacklink(): Boolean = hasSemantics("backlink", "doc-backlink") ||
-    classTokens().any { it in setOf("duokan-footnote-back", "footnote-backref") }
+private fun EpubElement.isBacklink(): Boolean = hasSemantics(backlinkSemantics) ||
+    classTokens().any { it == "duokan-footnote-back" || it == "footnote-backref" }
 
 /** 链接失效时只显示提示文字，不能把正文中的图片注号投影成注文。 */
 private fun EpubElement.fallbackNote(): EpubFootnote? {
@@ -642,10 +653,16 @@ private fun EpubElement.fallbackNote(): EpubFootnote? {
 
 private data class DirectNote(val text: String?, val imageSource: String?, val titleOnly: Boolean)
 
-private fun EpubElement.directNote(): DirectNote? {
-    if (attributes.isEmpty()) return null
-    if (tag != "a" && tag != "img" && tag != "image" && attributes.keys.none { it.lowercase() in directNoteAttributes }) return null
-    if (isBacklink()) return null
+private fun EpubElement.hasDirectNoteAttributes(): Boolean = attributes.keys.any { key ->
+    val name = key.lowercase()
+    name in directNoteAttributes || tag == "a" && name == "title" ||
+        (tag == "img" || tag == "image") && (name == "alt" || name == "title")
+}
+
+private fun EpubElement.directNote(): DirectNote? =
+    if (hasDirectNoteAttributes() && !isBacklink()) parseDirectNote() else null
+
+private fun EpubElement.parseDirectNote(): DirectNote? {
     val attributes = attributes.mapKeys { it.key.lowercase() }
     val values = directNoteAttributes.mapNotNull { name ->
         attributes[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { name to it }
@@ -654,7 +671,7 @@ private fun EpubElement.directNote(): DirectNote? {
         name !in directImageAttributes || !value.isNoteImageSource()
     }?.second
         ?: if (tag == "a") attributes["title"]?.trim()?.takeIf { it.isNotEmpty() }
-        else if (tag in setOf("img", "image") && classTokens().any { "footnote" in it }) {
+        else if ((tag == "img" || tag == "image") && classTokens().any { "footnote" in it }) {
             listOfNotNull(attributes["alt"], attributes["title"]).firstOrNull { it.isNotBlank() }?.trim()
         } else null
     val image = values.firstOrNull { it.first in directImageAttributes && it.second.isNoteImageSource() }?.second
@@ -754,6 +771,15 @@ internal val directNoteAttributes = listOf(
 )
 private val directImageAttributes = setOf("data-wr-footernote", "reader_footer_note", "js_readerfooternote", "zy-footnote")
 private val noteImageExtension = Regex("\\.(?:apng|avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#].*)?$", RegexOption.IGNORE_CASE)
+private val nonDefinitionTags = setOf("a", "img", "image", "span", "sup", "sub")
+private val endnoteReferenceSemantics = setOf("endnote", "rearnote", "doc-endnote")
+private val footnoteReferenceSemantics = setOf("noteref", "footnote", "doc-noteref", "doc-footnote")
+private val endnoteDefinitionSemantics = setOf("endnote", "endnotes", "rearnote", "doc-endnote", "doc-endnotes")
+private val footnoteDefinitionSemantics = setOf("footnote", "footnotes", "doc-footnote")
+private val noteContainerSemantics = footnoteDefinitionSemantics + endnoteDefinitionSemantics
+private val noteGroupSemantics = setOf("footnotes", "endnotes", "doc-endnotes")
+private val noteGroupClasses = setOf("footnotes", "endnotes", "duokan-footnote-content", "reeden-footnote-content")
+private val backlinkSemantics = setOf("backlink", "doc-backlink")
 private val definitionClasses = setOf(
     "duokan-footnote-content", "duokan-footnote-item", "reeden-footnote-content", "reeden-footnote-item",
     "qqreader-footnote", "zhangyue-footnote", "epub-footnote", "footnotes",
