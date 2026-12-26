@@ -23,11 +23,16 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     }
 }
 
-internal class CssCascade(private val readingScale: Float = 1f, private val tag: String? = null) {
+internal class CssCascade(
+    private val reading: CssReadingDeclarations? = null,
+    private val tag: String? = null,
+    private val trace: Boolean = false,
+) {
     private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
     private val uaWinners = HashMap<CssProperty, CssCandidate<CssDeclaration>>()
     private val customWinners = mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
+    private var rawDeclarations: MutableMap<Int, CssDeclaration>? = null
     private var deferred: MutableList<CssProperty>? = null
     private var order = 0
 
@@ -121,31 +126,42 @@ internal class CssCascade(private val readingScale: Float = 1f, private val tag:
             if (winner.declaration.value is T) {
                 val resolved = winner.copy(declaration = resolve(winner.declaration))
                 winners[key] = resolved
+                rememberOriginal(winner)
                 if (ua === winner) uaWinners[property] = resolved
             }
             if (ua != null && ua !== winner && ua.declaration.value is T) {
                 uaWinners[property] = ua.copy(declaration = resolve(ua.declaration))
+                rememberOriginal(ua)
             }
         }
     }
 
-    /** 作者同时固定 px 宽高的块级版面框随阅读字号缩放到与已缩放边距、文字相配的高度。 */
-    private val scalesFixedBox: Boolean by lazy(LazyThreadSafetyMode.NONE) {
-        if (readingScale == 1f || tag in REPLACED_BOX_TAGS) false
-        else winningCandidate(Display, null)?.declaration?.value == CssDisplay.Block &&
-            isFixedPxDimension(Width) && isFixedPxDimension(Height)
+    private fun rememberOriginal(candidate: CssCandidate<CssDeclaration>) {
+        if (!trace) return
+        val declarations = rawDeclarations ?: mutableMapOf<Int, CssDeclaration>().also { rawDeclarations = it }
+        declarations.getOrPut(candidate.order) { candidate.declaration }
     }
 
-    private fun isFixedPxDimension(property: CssProperty): Boolean {
-        val measure = winningCandidate(property, null)?.declaration?.value as? CssMeasure ?: return false
-        return measure.unit == CssUnit.Px && measure.amount > 0.0
+    private val scalesFixedBox: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        reading?.scalesFixedBox(tag, this) == true
     }
+
+    /** 作者赢家经变量和元素上下文处理后的值，保留阅读策略介入前的单位和值。 */
+    fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
+        winningCandidate(property, logical)?.declaration
 
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
-        if (readingScale == 1f || candidate.origin == CssOrigin.UserAgent) return declaration
-        return declaration.forReading(readingScale, scalesFixedBox)
+        if (reading == null || candidate.origin == CssOrigin.UserAgent) return declaration
+        return reading.apply(declaration, scalesFixedBox)
+    }
+
+    /** 仅在当前节点开启诊断时读取，不复制候选声明列表。 */
+    fun traceWinner(property: CssProperty, logical: CssProperty?): CssWinningDeclaration? {
+        val candidate = winningCandidate(property, logical) ?: return null
+        val original = rawDeclarations?.get(candidate.order) ?: candidate.declaration
+        return CssWinningDeclaration(original, candidate.declaration, candidate.origin, candidate.specificity, candidate.order)
     }
 
     fun hasLocalDeclarations(): Boolean = winners.any { it != null } || customWinners.isNotEmpty()
@@ -180,41 +196,6 @@ internal class CssCascade(private val readingScale: Float = 1f, private val tag:
         second == null || first > second -> first
         else -> second
     }
-}
-
-private val REPLACED_BOX_TAGS = setOf("img", "svg", "image", "object", "video", "canvas", "iframe")
-
-/** 每次从原始赢家读取，首行、首字再次求值时不会重复缩放，也不改写共享规则。 */
-private fun CssDeclaration.forReading(scale: Float, scaleFixedBox: Boolean): CssDeclaration {
-    val scaled = when (property) {
-        FontSize, LineHeight, TextIndent, LetterSpacing, WordSpacing, VerticalAlign, RowGap, ColumnGap,
-        MarginTop, MarginRight, MarginBottom, MarginLeft, MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
-        PaddingTop, PaddingRight, PaddingBottom, PaddingLeft, PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd ->
-            (value as? CssMeasure)?.scaled(scale) ?: return this
-        Height -> if (scaleFixedBox) (value as? CssMeasure)?.scaled(scale) ?: return this else return this
-        BorderSpacing -> {
-            val spacing = value as? CssBorderSpacingSpec ?: return this
-            CssBorderSpacingSpec(spacing.horizontal.scaled(scale), spacing.vertical.scaled(scale))
-        }
-        else -> return this
-    }
-    return if (scaled === value) this else copy(value = scaled)
-}
-
-private fun CssMeasure.scaled(scale: Float): CssMeasure = when (unit) {
-    CssUnit.Px -> if (amount == 0.0) this else copy(amount = amount * scale)
-    CssUnit.Calc -> copy(calculation = checkNotNull(calculation).scaled(scale))
-    else -> this
-}
-
-// 混合表达式只换算绝对长度，百分比、相对单位和无单位乘数保留原义。
-private fun CssCalcExpression.scaled(scale: Float): CssCalcExpression = when (this) {
-    is CssCalcExpression.Number -> when (unit) {
-        "", "%", "em", "rem", "ex" -> this
-        else -> copy(amount = amount * scale)
-    }
-    is CssCalcExpression.Operation -> copy(left = left.scaled(scale), right = right.scaled(scale))
-    else -> this
 }
 
 /** 无单位行高按子元素字号重新解算，长度和百分比继承已求出的固定像素。 */
@@ -257,8 +238,11 @@ internal class CssStyleComputer(
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
-    private val fontSize = fontSize(chapterRootFont ?: baseFontSize)
+    // 字号自身先以父字号求值，随后本元素长度统一使用已确定的字号和根字号。
+    private val fontSize = resolveFontSize(chapterRootFont ?: baseFontSize)
     private val rootFont = chapterRootFont ?: fontSize
+
+    private fun CssMeasure.elementLength(): CssLength = length(fontSize, rootFont)
     private val direction = computed(Direction, inherited.direction, CssDirection.Ltr)
     private val writingMode = computed(WritingMode, inherited.writingMode, CssWritingMode.HorizontalTb)
     private val textOrientation = computed(TextOrientation, inherited.textOrientation, CssTextOrientation.Mixed)
@@ -543,14 +527,14 @@ internal class CssStyleComputer(
         val declaration = cascade.winner(property)
         if (declaration.inherits(property)) return inheritedValue
         val measure = declaration?.value as? CssMeasure ?: return 0f
-        return (measure.length(fontSize, rootFont).resolveOrNull(0f) ?: 0f).coerceAtLeast(0f)
+        return (measure.elementLength().resolveOrNull(0f) ?: 0f).coerceAtLeast(0f)
     }
 
     private fun spacing(property: CssProperty, parentValue: Float, percentBase: Float): Float {
         val declaration = cascade.winner(property)
         val measure = declaration?.value as? CssMeasure
         if (measure == null) return if (declaration.inherits(property)) parentValue else 0f
-        return measure.length(fontSize, rootFont).resolveOrNull(percentBase) ?: parentValue
+        return measure.elementLength().resolveOrNull(percentBase) ?: parentValue
     }
 
     /** `column-gap: normal` 与显式长度在 flex 中共用数值，但多栏需要区分 1em 默认值。 */
@@ -558,7 +542,7 @@ internal class CssStyleComputer(
         val declaration = cascade.winner(ColumnGap)
         val measure = declaration?.value as? CssMeasure
         return when {
-            measure != null -> (measure.length(fontSize, rootFont).resolveOrNull(0f) ?: 0f) to false
+            measure != null -> (measure.elementLength().resolveOrNull(0f) ?: 0f) to false
             declaration.inherits(ColumnGap) -> inherited.columnGap to inherited.columnGapNormal
             else -> 0f to true
         }
@@ -573,12 +557,12 @@ internal class CssStyleComputer(
     private fun columnWidth(): CssLength? {
         val declaration = cascade.winner(ColumnWidth)
         if (declaration.inherits(ColumnWidth)) return inherited.columnWidth
-        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)?.let {
+        return (declaration?.value as? CssMeasure)?.elementLength()?.let {
             if (it.calculation != null) it.resolveOrNull(0f)?.let(::CssLength) else it
         }
     }
 
-    private fun fontSize(root: Float): Float {
+    private fun resolveFontSize(root: Float): Float {
         val declaration = cascade.winner(FontSize)
         val measure = declaration?.value as? CssMeasure
         if (measure == null) return if (declaration.inherits(FontSize)) inherited.fontSize else baseFontSize
@@ -621,7 +605,7 @@ internal class CssStyleComputer(
             measure.calculation != null -> measure.calculation.evaluate(fontSize, rootFont, fontSize)?.let {
                 CssLineHeight(it.coerceAtLeast(0f), proportional = measure.calculation.lengthPower == 0)
             }
-            else -> measure.length(fontSize, rootFont).resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
+            else -> measure.elementLength().resolveOrNull(fontSize)?.let { CssLineHeight(it, proportional = false) }
         }
     }
 
@@ -818,7 +802,7 @@ internal class CssStyleComputer(
         val decoration = cascade.boxDecoration(parentDecoration.box, color, fontSize, rootFont)
         val thickness = when (val value = cascade.winner(TextDecorationThickness)?.value) {
             CssKeyword.Inherit -> parentDecoration.thickness
-            is CssMeasure -> value.length(fontSize, rootFont).resolve(fontSize).coerceAtLeast(0f)
+            is CssMeasure -> value.elementLength().resolve(fontSize).coerceAtLeast(0f)
             else -> null
         }
         val offset = length(TextUnderlineOffset) { parentDecoration.underlineOffset }
@@ -849,8 +833,8 @@ internal class CssStyleComputer(
             val raw = cascade.winner(property)?.value
             val parent = inherited.borderRadiusClip.takeIf { raw == CssKeyword.Inherit }
             val radius = raw as? CssCornerRadius
-            x += radius?.x?.length(fontSize, rootFont) ?: parent?.insetRadiiX?.get(index) ?: zero
-            y += radius?.y?.length(fontSize, rootFont) ?: parent?.insetRadiiY?.get(index) ?: zero
+            x += radius?.x?.elementLength() ?: parent?.insetRadiiX?.get(index) ?: zero
+            y += radius?.y?.elementLength() ?: parent?.insetRadiiY?.get(index) ?: zero
         }
         if ((x + y).all { it.value == 0f && it.calculation == null }) return null
         return CssClipPath(CssClipPathKind.Inset, insetRadiiX = x, insetRadiiY = y)
@@ -922,8 +906,8 @@ internal class CssStyleComputer(
         val spec = declaration?.value as? CssBorderSpacingSpec
         return when {
             spec != null -> CssBorderSpacing(
-                spec.horizontal.length(fontSize, rootFont).let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
-                spec.vertical.length(fontSize, rootFont).let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
+                spec.horizontal.elementLength().let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
+                spec.vertical.elementLength().let { if (it.calculation == null) it else CssLength(it.resolveOrNull(0f) ?: 0f) },
             )
             declaration.inherits(BorderSpacing) -> inherited.borderSpacing
             else -> CssBorderSpacing()
@@ -948,7 +932,7 @@ internal class CssStyleComputer(
             val flexItem = inherited.display == CssDisplay.Flex || inherited.isInlineFlex
             return if (flexItem || property == MarginLeft || property == MarginRight) autoMargin else null
         }
-        return (declaration?.value as? CssMeasure)?.length(fontSize, rootFont)
+        return (declaration?.value as? CssMeasure)?.elementLength()
     }
 
     private fun parentDimension(property: CssProperty): CssLength? = when (property) {

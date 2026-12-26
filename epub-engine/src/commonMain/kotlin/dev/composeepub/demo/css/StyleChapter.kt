@@ -244,6 +244,7 @@ internal class ChapterStyleOptions(
     val parsedAuthor: CssAuthorStyles? = null,
     val baseFontSize: Float = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f,
     val baseLineHeight: Float? = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null,
+    val diagnostics: CssStyleDiagnostics? = null,
 )
 
 internal fun ChapterDocumentIndex.prepareStyles(
@@ -271,7 +272,8 @@ internal fun ChapterDocumentIndex.prepareStyles(
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
-    val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation, viewport, definitionPath)
+    val styler = ChapterStyler(rules, baseFontSize, readerStyle, this, popupContext, checkCancellation,
+        viewport, definitionPath, options.diagnostics)
     val root = styler.styleRoot(chapter.root, defaults)
     checkCancellation()
     return StyledChapter(root, author.fontFaces, chapter.resourcePaths)
@@ -339,8 +341,9 @@ private class ChapterStyler(
     private val checkCancellation: () -> Unit,
     private val viewport: CssViewport? = null,
     private val definitionPath: List<Int>? = null,
+    private val diagnostics: CssStyleDiagnostics? = null,
 ) {
-    private val readingScale = readerStyle?.fontSize?.let { it / 16f } ?: 1f
+    private val reading = CssReadingDeclarations.from(readerStyle, disableFixedFrame = diagnostics?.disableFixedFrame == true)
     private val chapterPath = index.chapter.path
     private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
     private val resourcePaths = index.chapter.resourcePaths
@@ -418,7 +421,7 @@ private class ChapterStyler(
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
             val rules = if (source == StyledElementSource.After && popupContext?.element === context.element) {
-                matchRules(popupContext)[source]
+                matchRules(popupContext, path)[source]
             } else matched[source]
             if (rules == null) return null
             val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
@@ -449,7 +452,7 @@ private class ChapterStyler(
         context: CssElementContext, path: List<Int>, parent: ComputedCss, chapterRootFont: Float?,
     ): Pair<ComputedCss, Map<StyledElementSource?, CssCascade>> {
         checkCancellation()
-        val matched = matchRules(context)
+        val matched = matchRules(context, path)
         val cascade = matched.getValue(StyledElementSource.Document)
         cascade.add(presentationalHints(context), CssOrigin.Presentation)
         checkCancellation()
@@ -478,8 +481,10 @@ private class ChapterStyler(
         }
         val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
         rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
-        if (line != null && readerStyle != null) {
-            readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = matched[null] ?: cascade
+        if (line != null) {
+            val lineCascade = matched[null] ?: cascade
+            if (readerStyle != null) readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = lineCascade
+            else traceStyle(path, null, lineCascade, line.style)
         }
         return styled to matched
     }
@@ -524,6 +529,15 @@ private class ChapterStyler(
         path: List<Int>, source: StyledElementSource, computed: ComputedCss, cascade: CssCascade,
     ) {
         if (readerStyle != null) readerStyles[path to source] = ReaderStyleEntry(computed, cascade)
+        else traceStyle(path, source, cascade, computed.style)
+    }
+
+    private fun traceStyle(
+        path: List<Int>, source: StyledElementSource?, cascade: CssCascade, computed: CssStyle,
+        effective: CssStyle = computed, text: CssReaderTextStyle? = null,
+    ) {
+        val sink = diagnostics ?: return
+        if (sink.matches(path, source)) sink.collect(cascade, computed, effective, readerStyle, text)
     }
 
     // 级联已计算字号和盒模型，这里只处理阅读模式下的段距、行高与特殊文字列。
@@ -562,7 +576,8 @@ private class ChapterStyler(
     ): StyledElement {
         checkCancellation()
         val path = node.sourcePath ?: ownerPath
-        val text = readerStyles[path to node.source]?.text
+        val entry = readerStyles[path to node.source]
+        val text = entry?.text
         val local = text?.localLineHeight
         val authored = if (local == null) authoredParent else local.value
         val used = when {
@@ -593,6 +608,15 @@ private class ChapterStyler(
                 current.copy(lineHeight = used?.resolve(current.fontSize))
             } else current
         }
+        if (diagnostics != null && entry != null) {
+            traceStyle(path, node.source, entry.cascade, entry.computed.style, style, text)
+            if (node.source == StyledElementSource.Document) {
+                if (line != null) entry.firstLineCascade?.let { traceStyle(path, null, it, line.style) }
+                if (letter != null) readerStyles[path to StyledElementSource.FirstLetter]?.let {
+                    traceStyle(path, StyledElementSource.FirstLetter, it.cascade, it.computed.style, letter)
+                }
+            }
+        }
         if (!childrenChanged && style === node.style && letter == node.firstLetterStyle) return node
         return node.copy(style = style, children = if (childrenChanged) children else node.children,
             firstLetterStyle = letter)
@@ -614,15 +638,18 @@ private class ChapterStyler(
         return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
-    private fun matchRules(context: CssElementContext): Map<StyledElementSource?, CssCascade> {
+    private fun matchRules(context: CssElementContext, path: List<Int>): Map<StyledElementSource?, CssCascade> {
+        fun cascade(source: StyledElementSource?): CssCascade = CssCascade(reading, context.tag,
+            trace = diagnostics?.matches(path, source) == true ||
+                source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
         val matched = mutableMapOf<StyledElementSource?, CssCascade>(
-            StyledElementSource.Document to CssCascade(readingScale, context.element.tag),
+            StyledElementSource.Document to cascade(StyledElementSource.Document),
         )
         for (i in 0 until ruleIndex.collect(context)) {
             checkCancellation()
             val rule = rules[ruleIndex[i]]
             if (!rule.selector.matches(context)) continue
-            matched.getOrPut(rule.selector.source) { CssCascade(readingScale, context.element.tag) }.add(
+            matched.getOrPut(rule.selector.source) { cascade(rule.selector.source) }.add(
                 rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
             )
         }

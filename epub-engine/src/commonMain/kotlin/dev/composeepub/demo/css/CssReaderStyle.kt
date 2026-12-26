@@ -39,10 +39,10 @@ internal class CssReaderScope(
     private val captionedFrame = element.hasRaisedCaption()
     private val titleFrame = reader.fontSize != null && css.display == CssDisplay.Block &&
         css.width != null && css.float == CssFloat.None && css.writingMode == CssWritingMode.HorizontalTb &&
-        (cascade.winner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
+        (cascade.unscaledWinner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
         element.hasNarrowTitleColumns()
     private val splitFragment: Boolean = parent?.let { it.splitFragment || it.css.display == CssDisplay.Inline } == true
-    private val lineHeightDeclaration = cascade.winner(CssProperty.LineHeight)
+    private val lineHeightDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
     private val hasAuthorHeight: Boolean = lineHeightDeclaration != null || parent?.hasAuthorHeight == true
     private val componentLineHeight: Boolean = parent?.componentLineHeight == true ||
         (tag != "html" && tag != "body" && lineHeightDeclaration != null)
@@ -55,7 +55,7 @@ internal class CssReaderScope(
     } else null
     // 单字宽的浮动文字用逐字换行模拟竖排，列宽和行距都应跟随该列字号。
     private val floatingWidth = if (css.float == CssFloat.None) null else
-        (cascade.winner(CssProperty.Width)?.value as? CssMeasure)?.takeIf { it.unit == CssUnit.Em }
+        (cascade.unscaledWinner(CssProperty.Width)?.value as? CssMeasure)?.takeIf { it.unit == CssUnit.Em }
     private val textLength = flow?.text?.toString()?.cssFontValueTrim()?.length ?: 0
     private val narrowFloat = flow != null &&
         (!flow.hasImage || textLength > 0) &&
@@ -71,7 +71,7 @@ internal class CssReaderScope(
             listOf(css.border.top, css.border.right, css.border.bottom, css.border.left)
                 .any { it.style != CssBorderStyle.None && it.width > 0f })
 
-    private val sizeDeclaration = cascade.winner(CssProperty.FontSize)
+    private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
     private val relativeSizePx: Double? = when {
         fontMeasure?.unit == CssUnit.Em -> {
@@ -85,10 +85,10 @@ internal class CssReaderScope(
 
     fun textStyle(children: List<StyledNode>): CssReaderTextStyle {
         val style = if (reader.fontSize != null && heading && css.textAlign == CssTextAlign.Center &&
-            css.writingMode == CssWritingMode.HorizontalTb && cascade.winner(CssProperty.TextIndent) == null &&
+            css.writingMode == CssWritingMode.HorizontalTb && cascade.unscaledWinner(CssProperty.TextIndent) == null &&
             flow?.text?.contains('\n') == true) css.copy(textIndent = 0f, textIndentLength = CssLength(0f)) else css
         if (titleTable && css.display == CssDisplay.TableCell && !hasAuthorHeight) {
-            val width = cascade.winner(CssProperty.Width)?.value as? CssMeasure
+            val width = cascade.unscaledWinner(CssProperty.Width)?.value as? CssMeasure
             if (width?.unit == CssUnit.Em) return resolved(style).withSquareLines(width)
         }
         val flow = flow ?: return resolved(style)
@@ -109,7 +109,7 @@ internal class CssReaderScope(
     // 只含块级子列的定高外框在放大时需要把上下留白计入外框高度。
     private fun CssStyle.withReadingEmFrame(): CssStyle {
         if ((reader.fontSize ?: 16f) <= 16f || width?.unit != CssLengthUnit.Percent) return this
-        val measure = cascade.winner(CssProperty.Height)?.value as? CssMeasure ?: return this
+        val measure = cascade.unscaledWinner(CssProperty.Height)?.value as? CssMeasure ?: return this
         if (measure.unit != CssUnit.Em || height == null) return this
         return copy(
             height = CssLength(height.value + padding.top.resolve(0f) + padding.bottom.resolve(0f) + border.vertical),
@@ -134,7 +134,7 @@ internal class CssReaderScope(
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int): Double? {
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
-            val measure = cascade.winner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
+            val measure = cascade.unscaledWinner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
             if (measure?.unit != CssUnit.Em || measure.value == 0f) return null
             return measure.value.toString().toDouble() * (relativeSizePx ?: css.fontSize.toString().toDouble())
         }
@@ -154,7 +154,7 @@ internal class CssReaderScope(
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade) = CssReaderTextStyle(
         computed.style.copy(allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true),
-        computed.localReaderLineHeight(cascade.winner(CssProperty.LineHeight)),
+        computed.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight)),
     )
 
     private fun hasTightLineHeight(): Boolean = authored.lineHeight?.let {
