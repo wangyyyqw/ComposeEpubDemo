@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from css_compatibility import choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
+from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
 from css_compatibility_geometry import geometry_checks
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
 from css_compatibility_paint import color_counts, image_checks
@@ -21,6 +21,12 @@ from epub_adapt import png_decode
 
 ROOT = Path(__file__).resolve().parents[1]
 CJK = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]+")
+RUNTIME_RULES = {
+    "15": {".sc": {"FontVariantCaps"}, ".st": {"FontStretch"},
+           ".lig": {"FontVariantLigatures", "FontFeatureSettings"}},
+    "60": {".bleed": {"DuokanBleed"}, ".bleed-r": {"DuokanBleed"}},
+}
+FEATURE = re.compile(r"""['"]?([a-zA-Z0-9_]{4})['"]?(?:\s+(on|off|\d+))?""")
 KOTLIN_CASES = """
 CaptureFontSizeTest: 01
 WordSpacingLayoutTest: 02
@@ -290,11 +296,123 @@ def paint_combination(values, pages, config, directory):
     ]
 
 
+def runtime_samples(path):
+    if path is None:
+        return {}
+    runtime = read_json(path)
+    if runtime["schemaVersion"] != 1:
+        raise ValueError("运行时规则证据的版本必须为 1")
+    samples = {}
+    for session in runtime["sessions"]:
+        if not session["case"] or not session["preset"]:
+            continue
+        key = session["case"], session["preset"], session["chapter"]
+        if key in samples:
+            raise ValueError(f"运行时规则证据中样例重复：{key}")
+        samples[key] = {**session, "evidenceFile": str(path.resolve()),
+                        "composeSourceSha256": runtime["composeSourceSha256"]}
+    return samples
+
+
+def runtime_rule_checks(case, preset, chapter, config, session):
+    specs = RUNTIME_RULES.get(case["id"], {})
+    comparable = bool(session and session["status"] == "已采集"
+                      and session["bookSha256"] == case["epubSha256"]
+                      and (session["case"], session["preset"], session["chapter"]) == (
+                          case["name"], preset, chapter["index"])
+                      and (session["view"]["width"], session["view"]["height"]) == (
+                          config["contentWidth"], config["contentHeight"])
+                      and any(event["path"] == chapter["path"] for event in session["events"].get("chapter", []))
+                      and any(event["path"] == CSS and event["state"] == "loaded"
+                              and event["textSha256"] == case["entries"][CSS]
+                              for event in session["events"].get("sheet", [])))
+    results = []
+    for selector, declarations in specs.items():
+        records = [rule for rule in session["events"].get("rule", []) if rule["selector"] == selector
+                   and rule["path"] == CSS] if comparable else []
+        expected = {"元素数": 1, "解析声明": sorted(declarations)}
+        passed = (len(records) == 1 and records[0]["state"] == "parsed" and records[0]["elements"] == 1
+                  and declarations <= set(records[0]["properties"])) if comparable else None
+        result = check(selector + " 作者规则命中", "选择器命中", expected, records if comparable else None, passed)
+        if session:
+            result["evidence"] = {"path": session["evidenceFile"], "composeSourceSha256": session["composeSourceSha256"]}
+        results.append(result)
+    return results
+
+
+def features_at(diagnostic, offset):
+    effective = diagnostic.get("fontFeatureSettings")
+    for span in diagnostic.get("featureSpans", []):
+        start, end = span["layoutRange"]
+        if start <= offset < end:
+            effective = span["fontFeatureSettings"]
+    features = {}
+    for token in (effective or "").split(","):
+        if feature := FEATURE.fullmatch(token.strip()):
+            tag, setting = feature.groups()
+            features[tag] = int(setting) if setting and setting.isdecimal() else int(setting != "off")
+    return features
+
+
+def typography_checks(lines):
+    results = []
+    specs = (("Small Caps", "Abc", {"smcp": 1}), ("Ligatures off", "fi fl ffi", {"liga": 0, "clig": 0}))
+    for prefix, text, expected in specs:
+        line = next((line for line in lines if line["displayText"].startswith(prefix)), {})
+        diagnostics = line.get("typographyDiagnostics")
+        start = line.get("displayText", "").find(text)
+        features = []
+        if diagnostics is not None and start >= 0:
+            offset = len(line["displayText"][:start].encode("utf-16-le")) // 2
+            features = [features_at(diagnostics, offset + index) for index, character in enumerate(text)
+                        if character.isascii() and character.isalpha()]
+        passed = all(expected.items() <= values.items() for values in features) if features else None
+        results.append(check(prefix + " 排版输入的 OpenType 特性", "布局", expected, features, passed))
+    narrow = next((line for line in lines if line["displayText"].startswith("Condensed")), {})
+    width = (narrow.get("typographyDiagnostics") or {}).get("fontStretch")
+    results.append(check("Condensed 计算字宽百分比", "级联", 75, width, width == 75 if width is not None else None))
+    return results
+
+
+def bleed_checks(image, config, lines):
+    labels = ("duokan-bleed: left", "-duokan-bleed: right", "普通段落对照")
+    starts = [next((index for index, line in enumerate(lines) if line["displayText"].startswith(label)), None)
+              for label in labels]
+    if any(index is None for index in starts) or starts != sorted(set(starts)):
+        return [check("定位三个纯文字段落", "布局", labels, starts, False)]
+    width = config["contentWidth"]
+    _, right, _, left = config["insets"]
+    paper = tuple(config["paperArgb"] >> bit & 255 for bit in (16, 8, 0))
+    results = []
+    for label, start, end in zip(labels, starts, [*starts[1:], len(lines)]):
+        batch = [line["rect"] for line in lines[start:end]]
+        edges = min(rect[0] for rect in batch), max(rect[0] + rect[2] for rect in batch)
+        results.append(check(label + " 的文字行框", "布局", "文字行框保留在正文区", edges,
+                             edges[0] >= -0.5 and edges[1] <= width + 0.5))
+        top = min(rect[1] for rect in batch)
+        height = max(rect[1] + rect[3] for rect in batch) - top
+        interior = color_counts(image, config, (0, top, width, height))
+        margins = [color_counts(image, config, (x, top, size, height)) for x, size in ((-left, left), (width, right))]
+        ink = [sum(sample.values()) - sample[paper] for sample in (*margins, interior)]
+        passed = ink[0] == ink[1] == 0 and ink[2] > 0 if all(margins) else None
+        results.append(check(label + " 的纸面像素", "实绘", "两侧留白与纸色一致，正文确有墨迹",
+                             {"左侧非纸色": ink[0], "右侧非纸色": ink[1], "正文非纸色": ink[2]}, passed))
+    return results
+
+
 def case_checks(case, chapter, config, directory, preset):
     pages = chapter["pages"]
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
     results = checks_for_case(number, pages, config) + geometry_checks(number, pages, config)
+    if number == "15":
+        results.extend(typography_checks(lines))
+    if number == "60":
+        results = [item for item in results if item["name"] != "专属行为证据"]
+        results.append(check("装饰实际出血范围", "实绘", "需带背景、边框或图片的独立出血对照",
+                             "本样例仅含纯文字", None))
+        if len(pages) == 1:
+            results.extend(bleed_checks(png_decode((directory / pages[0]["png"]).read_bytes()), config, lines))
     results.extend(image_checks(number, pages, config, directory, png_decode))
     if number in PAINT_SWATCHES:
         results.extend(paint_swatches(number, pages, directory, png_decode))
@@ -348,8 +466,8 @@ def case_checks(case, chapter, config, directory, preset):
     return results
 
 
-def inspect_case(suite, roots, case, preset, regression):
-    result = {"case": case["name"], "batch": case["batch"], "preset": preset, "kotlinBehaviorTests": regression,
+def inspect_case(suite, roots, case, preset, linked):
+    result = {"case": case["name"], "batch": case["batch"], "preset": preset, "kotlinBehaviorTests": linked["regression"],
               "kotlinStatus": "关联源码，执行状态需核对对应 JUnit",
               "verificationScope": "各断言单独判定，未覆盖声明继续标记为未验证"}
     case_path = Path(preset) / case["name"] / "layout.json"
@@ -361,6 +479,7 @@ def inspect_case(suite, roots, case, preset, regression):
         chapter = layout["chapters"][0]
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
         result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
+        result["independentChecks"].extend(runtime_rule_checks(case, preset, chapter, layout["config"], linked["runtime"]))
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError) as exc:
         result["problem"] = str(exc)
         result["status"] = "缺证据"
@@ -411,6 +530,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
+    parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--preset", action="append")
@@ -418,6 +538,7 @@ def main():
     try:
         manifest = read_json(args.suite / "manifest.json")
         cases = choose_cases(manifest, args.case, None)
+        runtime = runtime_samples(args.runtime)
         regression, files = kotlin_sources()
         out = output_directory(args.out)
         results = []
@@ -426,7 +547,8 @@ def main():
             if combination := case.get("combination"):
                 name = "ReaderPagePaintSpanOrderTest" if "跨页" in combination else "CssCalculationPaginationTest"
                 related = [files[name]]
-            results.append(inspect_case(args.suite, args.capture, case, preset, related))
+            linked = {"regression": related, "runtime": runtime.get((case["name"], preset, 0))}
+            results.append(inspect_case(args.suite, args.capture, case, preset, linked))
         scope, metrics, report = make_report(results)
         with TemporaryDirectory(prefix=".css-evidence-", dir=out.parent) as temp:
             staged = Path(temp)

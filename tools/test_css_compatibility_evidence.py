@@ -6,6 +6,7 @@ import css_compatibility_evidence as evidence
 import css_compatibility_geometry as geometry
 import css_compatibility_paint as paint
 import css_compatibility_mechanisms as mechanisms
+import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
@@ -91,6 +92,60 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         self.assertEqual(["通过", "通过"], [check["status"] for check in checks])
         line["rect"][0] = 58
         self.assertEqual("失败", evidence.width_combination(values, chapter, [line], config)[1]["status"])
+
+    def test_font_diagnostics_distinguish_missing_values_and_native_measurement_override(self):
+        lines = [
+            {"displayText": "Small Caps Abc", "typographyDiagnostics": {
+                "fontFeatureSettings": "smcp", "featureSpans": [{"layoutRange": [11, 12], "fontFeatureSettings": "smcp 0"}],
+            }},
+            {"displayText": "Condensed ABC", "typographyDiagnostics": {"fontStretch": 75}},
+            {"displayText": "Ligatures off: fi fl ffi"},
+        ]
+        items = evidence.typography_checks(lines)
+        self.assertEqual(["失败", "未验证", "通过"], [item["status"] for item in items])
+        lines[0]["typographyDiagnostics"]["featureSpans"].clear()
+        lines[2]["typographyDiagnostics"] = {"fontFeatureSettings": "'liga' off, clig 0"}
+        self.assertEqual(["通过"] * 3, [item["status"] for item in evidence.typography_checks(lines)])
+
+    def test_rule_match_evidence_needs_book_stylesheet_and_viewport_identity(self):
+        case = {"id": "60", "name": "60-duokan-bleed", "epubSha256": "book", "entries": {evidence.CSS: "sheet"}}
+        chapter = {"index": 0, "path": "EPUB/chapter.xhtml"}
+        config = {"contentWidth": 358, "contentHeight": 812}
+        rules = [{"path": evidence.CSS, "selector": selector, "state": "parsed", "elements": 1,
+                  "properties": ["DuokanBleed"]} for selector in (".bleed", ".bleed-r")]
+        sheet = {"path": evidence.CSS, "state": "loaded", "textSha256": "sheet"}
+        session = {"status": "已采集", "case": case["name"], "preset": "snapshot", "chapter": 0,
+                   "bookSha256": "book", "evidenceFile": "runtime.json", "composeSourceSha256": "sources",
+                   "view": {"width": 358, "height": 812},
+                   "events": {"chapter": [chapter], "sheet": [sheet], "rule": rules}}
+        checks = evidence.runtime_rule_checks(case, "snapshot", chapter, config, session)
+        self.assertEqual(["通过", "通过"], [item["status"] for item in checks])
+        rules[1]["elements"] = 0
+        checks = evidence.runtime_rule_checks(case, "snapshot", chapter, config, session)
+        self.assertEqual(["通过", "失败"], [item["status"] for item in checks])
+        sheet["textSha256"] = "错误摘要"
+        checks = evidence.runtime_rule_checks(case, "snapshot", chapter, config, session)
+        self.assertEqual(["未验证"] * 2, [item["status"] for item in checks])
+
+    def test_plain_bleed_requires_ink_in_text_area_and_no_ink_in_paper_insets(self):
+        white, black = b"\xff\xff\xff", b"\0\0\0"
+        config = {"insets": [1, 1, 1, 1], "contentWidth": 8, "dpr": 1, "paperArgb": 0xFFFFFFFF}
+        labels = ("duokan-bleed: left", "-duokan-bleed: right", "普通段落对照")
+        lines = [{"displayText": text, "rect": [0, y, 8, 1]} for y, text in enumerate(labels)]
+        measured = [white * 10, *[white * 3 + black + white * 6 for _ in labels], white * 10]
+        self.assertEqual(["通过"] * 6,
+                         [item["status"] for item in evidence.bleed_checks((10, 5, 3, measured), config, lines)])
+        measured[1] = black + measured[1][3:]
+        measured[3] = white * 10
+        self.assertEqual(["通过", "失败", "通过", "通过", "通过", "失败"],
+                         [item["status"] for item in evidence.bleed_checks((10, 5, 3, measured), config, lines)])
+
+    def test_typography_diagnostics_do_not_enter_existing_layout_comparison(self):
+        base = dict.fromkeys(compare_layout.LINE_FIELDS + compare_layout.LINE_DETAILS)
+        base["sourceRanges"] = []
+        page = {"lines": [base]}
+        measured = {"lines": [{**base, "typographyDiagnostics": {"fontStretch": 75}}]}
+        compare_layout.compare_lines(page, measured, "正式采集", 0, compare_layout.LINE_FIELDS + compare_layout.LINE_DETAILS)
 
 
 if __name__ == "__main__":

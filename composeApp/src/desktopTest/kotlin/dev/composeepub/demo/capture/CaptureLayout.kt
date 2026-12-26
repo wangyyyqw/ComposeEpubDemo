@@ -217,6 +217,7 @@ private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: Reader
         "rtl" to (input.style.textDirection == TextDirection.Rtl),
         "generated" to generatedContent(line, text, ::offset),
         "style" to styles.line(line, painted),
+        "typographyDiagnostics" to styles.typography(line),
         "layoutSpans" to styles.layoutSpans(line, painted.layoutFor(line.textLayout)),
         "sourceMarkers" to line.sourceMarkers.map { marker ->
             mapOf("kind" to marker.kind.name, "range" to listOf(marker.firstOffset, marker.endOffset))

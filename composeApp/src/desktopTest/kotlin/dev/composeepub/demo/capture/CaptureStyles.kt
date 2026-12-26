@@ -117,6 +117,24 @@ internal class CaptureStyles(
             line.writingMode.name.replaceFirstChar(Char::lowercaseChar))
     }
 
+    // 独立诊断保留排版输入，避免旧布局对照把新增字段视作样式变化。
+    fun typography(line: ReaderLine): CaptureJson {
+        val input = line.textLayout.layoutInput
+        return mapOf(
+            "fontStretch" to line.block()?.style?.css?.fontStretch,
+            "fontFeatureSettings" to input.style.fontFeatureSettings,
+            "featureSpans" to input.text.spanStyles.mapNotNull { range ->
+                val settings = range.item.fontFeatureSettings ?: return@mapNotNull null
+                val start = maxOf(range.start, line.layoutStart)
+                val end = minOf(range.end, line.layoutEnd)
+                if (start >= end) null else mapOf(
+                    "layoutRange" to listOf(start - line.layoutStart, end - line.layoutStart),
+                    "fontFeatureSettings" to settings,
+                )
+            },
+        )
+    }
+
     private fun CssStyle.baseColor(painted: ReaderPagePaint): Color {
         val base = color?.let { Color(it.toInt()) } ?: painted.palette.text
         return if (visibility == CssVisibility.Visible) base else base.copy(alpha = 0f)
