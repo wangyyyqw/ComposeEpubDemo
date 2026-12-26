@@ -6,9 +6,11 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextSpacingTrim
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
@@ -99,6 +101,34 @@ class SpacedParagraphIndentTest {
             assertTrue(a.first().line.spacing != null)
             assertTrue(a.first().line.textLayout.multiParagraph === b.first().line.textLayout.multiParagraph)
             assertTrue(lines(60f).size > a.size)
+        }
+    }
+
+    @Test
+    fun `末行对齐复用相同自然排版并区分限宽和原显示串`() {
+        withFixture("甲，乙", "white-space:nowrap") { fixture ->
+            val measured = fixture.layout.measure(fixture.inline, fixture.p.style, FlowBox(0f, 100f, 400f, false)).single()
+            val line = measured.line
+            assertNotNull(line.spacing)
+            val css = fixture.p.style.copy(textAlignLast = CssTextAlign.Left)
+            val justification = CjkJustification(fixture.measurer)
+            fun align(source: ReaderLine) = justification.apply(listOf(measured.copy(line = source)),
+                css, 100f, fixture.inline).single().line
+
+            val reused = align(line)
+            assertSame(line.textLayout, reused.textLayout)
+            val input = line.textLayout.layoutInput
+            val bounded = fixture.measurer.measure(input.text, input.style, overflow = input.overflow,
+                softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = 100), density = input.density)
+            val remeasured = align(line.copy(textLayout = bounded))
+            assertNotSame(bounded, remeasured.textLayout)
+            assertEquals(reused.rect, remeasured.rect)
+            assertEquals(reused.firstCfi to reused.endCfi, remeasured.firstCfi to remeasured.endCfi)
+
+            val original = AnnotatedString("甲，丙")
+            val restored = align(line.copy(originalDisplayText = original))
+            assertNotSame(line.textLayout, restored.textLayout)
+            assertEquals(original, restored.textLayout.layoutInput.text)
         }
     }
 

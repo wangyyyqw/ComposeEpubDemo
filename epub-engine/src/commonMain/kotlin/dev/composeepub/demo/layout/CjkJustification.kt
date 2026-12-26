@@ -10,6 +10,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssStyle
@@ -101,12 +102,11 @@ internal class CjkJustification(
     ): MeasuredLine {
         val line = measured.line
         val input = line.textLayout.layoutInput
-        // 冻结对齐与行绘制消费原显示串；SHY 与测量副本 ZWSP 的 gap 合同不同。
-        val text = line.originalDisplayText ?: input.text.subSequence(line.layoutStart, line.layoutEnd)
-        val placeholders = input.placeholders.filter { it.start >= line.layoutStart && it.end <= line.layoutEnd }
-            .map { AnnotatedString.Range(it.item, it.start - line.layoutStart, it.end - line.layoutStart) }
-        val singleInput = input.copyForJustification(text, placeholders)
-        val natural = measureLine(text, singleInput, css.textJustify)
+        val singleInput = line.justificationInput(input)
+        val text = singleInput.text
+        val natural = if (singleInput === input && input.isNaturalJustificationInput() &&
+            !line.textLayout.multiParagraph.intrinsics.hasStaleResolvedFonts
+        ) line.textLayout else measureLine(text, singleInput, css.textJustify)
         val naturalWidth = natural.justifyBounds(checkCancellation).width
         val indent = if (measured.flowStart == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
             css.textIndentLength.resolve(width)
@@ -255,6 +255,20 @@ private fun Int.isProseHan(): Boolean = this in 0x3400..0x4dbf || this in 0x4e00
 
 private fun TextLayoutInput.copyForJustification(text: AnnotatedString, placeholders: List<AnnotatedString.Range<androidx.compose.ui.text.Placeholder>>) =
     TextLayoutInput(text, style, placeholders, maxLines, softWrap, overflow, density, layoutDirection, fontFamilyResolver, constraints)
+
+// 冻结对齐与行绘制消费原显示串；SHY 与测量副本 ZWSP 的 gap 合同不同。
+private fun ReaderLine.justificationInput(input: TextLayoutInput): TextLayoutInput {
+    if (originalDisplayText == null && layoutStart == 0 && layoutEnd == input.text.length) return input
+    val text = originalDisplayText ?: input.text.subSequence(layoutStart, layoutEnd)
+    val placeholders = input.placeholders.filter { it.start >= layoutStart && it.end <= layoutEnd }
+        .map { AnnotatedString.Range(it.item, it.start - layoutStart, it.end - layoutStart) }
+    return input.copyForJustification(text, placeholders)
+}
+
+// 上游单行已用同一自然测量输入塑形时，保留现有字形和占位几何。
+private fun TextLayoutInput.isNaturalJustificationInput(): Boolean =
+    !softWrap && maxLines == 1 && overflow == TextOverflow.Visible && constraints == Constraints() &&
+        style.textAlign == TextAlign.Left && style.textIndent == TextIndent.None
 
 private fun TextLayoutResult.justifyBounds(checkCancellation: () -> Unit) =
     lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
