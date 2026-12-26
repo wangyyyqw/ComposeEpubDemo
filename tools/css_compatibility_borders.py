@@ -6,9 +6,9 @@ import math
 from statistics import median
 
 from css_compatibility_mechanisms import check
-from css_compatibility_paint import color_counts
+from css_compatibility_paint import color_bounds, color_counts, physical_rect
 
-CASES = {"25", "48", "49", "63", "70", "111"}
+CASES = {"25", "48", "49", "63", "70", "74", "111"}
 SIDES = ("上", "右", "下", "左")
 BLUE, RED = (51, 102, 204), (204, 51, 102)
 PAPER = (255, 255, 255)
@@ -230,6 +230,8 @@ def authored_border_checks(number, image, config, lines):
         return column_rule_checks(image, config, lines)
     if number == "111":
         return horizontal_rule_checks(image, config, lines)
+    if number == "74":
+        return outline_checks(image, config, lines)
     boxes = border_boxes(number, config, lines)
     if not boxes:
         return [check("定位单侧边框的两个正文盒", "布局", "两个作者盒均有正文行", None, False)]
@@ -363,3 +365,86 @@ def horizontal_rule_checks(image, config, lines):
             ink = sum(colors.values()) - colors[PAPER]
             result.append(check(label + "分隔盒", "实绘", "分隔盒只含纸色", ink, bool(colors) and ink == 0))
     return result
+
+
+def outline_checks(image, config, lines):
+    split = next((i for i, line in enumerate(lines) if line["displayText"].startswith("outline 虚线")), 0)
+    if not split:
+        return [check("定位两段轮廓正文", "布局", "实线段与虚线段", None, False)]
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    font_height = 16 * scale * config["overrides"]["lineHeight"]
+    padding_x, padding_y = 8 * scale, 6 * scale
+    x, width = 24 * scale, 220 + 2 * (padding_x + 2)
+    y = 0
+    results = []
+    specs = (("outline 实线", 28, 7, Edge("solid", 4, (192, 57, 43)), (139, 107, 61)),
+             ("outline 虚线", 42, 3, Edge("dashed", 3, (20, 92, 58)), (55, 106, 159)))
+    for (label, margin, offset, edge, border), group in zip(specs, (lines[:split], lines[split:])):
+        y += margin * scale
+        height = len(group) * font_height + 2 * (padding_y + 2)
+        expected = [[x + padding_x + 2, y + padding_y + 2 + i * font_height] for i in range(len(group))]
+        actual = [line["rect"][:2] for line in group]
+        results.append(check(label + "不改变正文占位", "布局", expected, actual,
+                             all(abs(a - b) <= 0.25 for pair, positions in zip(expected, actual)
+                                 for a, b in zip(pair, positions))))
+        box = BorderBox(label, (x, y, width, height), (Edge("solid", 2, border),) * 4)
+        results.extend(outline_pixels(image, config, box, edge, offset))
+        y += height
+    return results
+
+
+def outline_pixels(image, config, box, edge, offset):
+    x, y, width, height = box.rect
+    extra = offset + edge.width
+    outer = (x - extra, y - extra, width + 2 * extra, height + 2 * extra)
+    actual = color_bounds(image, config, (0, 0, config["contentWidth"], config["contentHeight"]), edge.color)
+    expected = [outer[0], outer[1], outer[0] + outer[2], outer[1] + outer[3]]
+    guard = 1 / config["dpr"]
+    title = box.label
+    results = [check(title + "外缘宽度及颜色", "实绘", expected, actual, actual is not None and
+                     all(abs(a - b) <= guard + 1e-6 for a, b in zip(actual, expected)))]
+    outline = BorderBox(title, outer, (edge,) * 4)
+    for side, length in enumerate((width, height, width, height)):
+        along = length / 2
+        observed = [pixel(image, config, box, side, along, d) for d in
+                    (-offset + guard, -offset / 2, -guard, guard)]
+        colors = [PAPER] * 3 + [box.edges[side].color]
+        results.append(check(title + SIDES[side] + "侧轮廓偏移留白及内边框", "实绘", colors, observed,
+                             observed == colors))
+        if edge.style == "solid":
+            results.extend([band_check(image, config, outline, side),
+                            edge_limits(image, config, outline, side, along + extra)])
+        else:
+            # 线型取样沿直边并留出两端圆角，四角另外核对径向像素。
+            radius = 10 + extra
+            flat = (outer[0] + radius, outer[1], outer[2] - 2 * radius, outer[3]) if side % 2 == 0 else (
+                    outer[0], outer[1] + radius, outer[2], outer[3] - 2 * radius)
+            results.extend(pattern_check(image, config, BorderBox(title, flat, (edge,) * 4), side))
+    if edge.style == "dashed":
+        results.extend(outline_arcs(image, config, outline, 10 + extra))
+        fallback = color_counts(image, config, outer)[(31, 111, 74)]
+        results.append(check(title + "长属性覆盖简写颜色", "实绘", 0, fallback, fallback == 0))
+    return results
+
+
+def outline_arcs(image, config, box, radius):
+    x, y, w, h = box.rect
+    _, _, channels, rows = image
+    top, _, _, left = config["insets"]
+    dpr = config["dpr"]
+    edge = box.edges[0]
+    results = []
+    for index, (dx, dy) in enumerate(((0, 0), (w - radius, 0), (w - radius, h - radius), (0, h - radius))):
+        x0, y0, x1, y1 = physical_rect(image, config, (x + dx, y + dy, radius, radius))
+        cx = x + (radius if dx == 0 else w - radius)
+        cy = y + (radius if dy == 0 else h - radius)
+        ink = invalid = 0
+        for py in range(y0, y1):
+            for px in range(x0, x1):
+                if tuple(rows[py][px * channels:px * channels + 3]) == edge.color:
+                    distance = math.hypot((px + 0.5) / dpr - left - cx, (py + 0.5) / dpr - top - cy)
+                    ink += 1
+                    invalid += not radius - edge.width - 1 / dpr <= distance <= radius + 1 / dpr
+        results.append(check(f"{box.label}第 {index + 1} 个圆角", "实绘", "作者覆盖色仅出现在圆角轮廓的圆环内",
+                             {"轮廓像素": ink, "圆环外像素": invalid}, ink > 0 and invalid == 0))
+    return results

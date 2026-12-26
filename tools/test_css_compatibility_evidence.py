@@ -54,6 +54,20 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
             statuses.append(borders.thin_dot_check((96, 18, 3, rows), config, box, 0)["status"])
         self.assertEqual(["通过", "失败"], statuses)
 
+    def test_outline_arc_rejects_single_pixel_in_the_square_corner(self):
+        color = (20, 92, 58)
+        edge = borders.Edge("dashed", 3, color)
+        box = borders.BorderBox("虚线轮廓", (6, 7, 30, 24), (edge,) * 4)
+        rows = [bytearray(b"\xff" * 150) for _ in range(40)]
+        for x, y in ((10, 11), (32, 11), (32, 27), (10, 27)):
+            rows[y][3 * x:3 * x + 3] = bytes(color)
+        image = (50, 40, 3, rows)
+        config = {"insets": [0, 0, 0, 0], "dpr": 1}
+        self.assertEqual(["通过"] * 4, [item["status"] for item in borders.outline_arcs(image, config, box, 8)])
+        rows[7][18:21] = bytes(color)
+        self.assertEqual(["失败", "通过", "通过", "通过"],
+                         [item["status"] for item in borders.outline_arcs(image, config, box, 8)])
+
     def test_media_exact_boundary_requires_both_conditions(self):
         near = {"displayText": "偏移默认 auto", "rect": [0, 0, 80, 22]}
         inherited = {"displayText": "显式继承左偏移", "rect": [30, 0, 80, 22]}
