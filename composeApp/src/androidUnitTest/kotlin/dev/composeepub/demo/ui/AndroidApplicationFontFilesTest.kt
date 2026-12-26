@@ -6,6 +6,7 @@ import dev.composeepub.demo.css.CssFontSource
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -16,11 +17,26 @@ import kotlin.test.assertTrue
 
 class AndroidApplicationFontFilesTest {
     @Test
+    fun `打包字体按EOF读全并接受不准确的容量提示和短读`() {
+        val bytes = ByteArray(17000) { it.toByte() }
+        for (hint in listOf(0, bytes.size - 1, bytes.size, bytes.size + 1)) {
+            val input = object : ByteArrayInputStream(bytes) {
+                override fun available() = hint
+                override fun read(destination: ByteArray, offset: Int, length: Int): Int =
+                    super.read(destination, offset, minOf(length, 113))
+            }
+            assertContentEquals(bytes, input.use { it.readBundledFontBytes() }, "容量提示 $hint")
+        }
+    }
+
+    @Test
     fun `应用工作副本保留到最后lease且只删除工作副本`() {
         val directory = Files.createTempDirectory("application-font-files").toFile()
         val bytes = applicationSfnt(1)
         val input = directory.resolve("input.ttf").apply { writeBytes(bytes) }
-        val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) { input.readBytes() }
+        val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) {
+            input.inputStream().use { it.readBundledFontBytes() }
+        }
         val fonts = BookFonts(supply) { request -> cacheBookFont(directory, request.bytes) { Font(1, request.weight, request.style) } }
         try {
             val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(
@@ -47,7 +63,9 @@ class AndroidApplicationFontFilesTest {
         val bytes = applicationSfnt(1)
         val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), emptyList())
         for (badInput in listOf(true, false)) {
-            val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) { if (badInput) applicationSfnt(2) else bytes }
+            val supply = ApplicationFontSupply(listOf(applicationAsset(bytes))) {
+                ByteArrayInputStream(if (badInput) applicationSfnt(2) else bytes).use { it.readBundledFontBytes() }
+            }
             val fonts = BookFonts(supply) { request ->
                 try { cacheBookFont(directory, request.bytes) { error("平台不支持") } } catch (_: IllegalStateException) { null }
             }
