@@ -6,6 +6,7 @@ import css_compatibility_evidence as evidence
 import css_compatibility_geometry as geometry
 import css_compatibility_paint as paint
 import css_compatibility_mechanisms as mechanisms
+import css_compatibility_rounding as rounding
 import compare_layout
 
 
@@ -81,6 +82,56 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         config = {"insets": [1, 0, 0, 1], "dpr": 1}
         self.assertEqual([1, 0, 4, 1], paint.color_bounds((8, 3, 3, rows), config, (0, 0, 5, 2), paint.SOURCE_BLUE))
         self.assertIsNone(paint.color_bounds((8, 3, 3, rows), config, (4, 0, 3, 2), paint.SOURCE_BLUE))
+
+    def test_elliptical_corner_and_square_corner_reject_wrong_pixels(self):
+        width, height = 40, 32
+        paper, fill, stroke = (255, 255, 255), (204, 229, 255), rounding.BLUE
+        rows = []
+        for y in range(height):
+            row = bytearray()
+            dy = max(0, 12 - (y + 0.5))
+            outer = 8 - 8 * (1 - (dy / 12) ** 2) ** 0.5
+            inner = 8 - 5 * max(0, 1 - (dy / 9) ** 2) ** 0.5
+            for x in range(width):
+                if x + 0.5 < outer:
+                    row.extend(paper)
+                elif x + 0.5 < inner or x >= width - 3 or y < 3 or y >= height - 3:
+                    row.extend(stroke)
+                else:
+                    row.extend(fill)
+            rows.append(row)
+        box = rounding.RoundedBox("椭圆对照", (0, 0, width, height), ((8, 12), (0, 0), (0, 0), (0, 0)),
+                                  fill, border=3)
+        config = {"insets": [0, 0, 0, 0], "dpr": 1, "paperArgb": 0xFFFFFFFF}
+        image = (width, height, 3, rows)
+        self.assertEqual(["通过"] * 4, [rounding.corner_pixels(image, config, box, i, [])["status"] for i in range(4)])
+        rows[1][3:6] = bytes(stroke)
+        rows[1][-6:-3] = bytes(paper)
+        self.assertEqual(["失败", "失败", "通过", "通过"],
+                         [rounding.corner_pixels(image, config, box, i, [])["status"] for i in range(4)])
+
+    def test_authored_circles_keep_both_dimensions_at_larger_reader_font_size(self):
+        config = {"baseFontSize": 16, "overrides": {"fontSize": 18, "lineHeight": 1.6}, "contentWidth": 358}
+        lines = [{"displayText": "圆形头像", "rect": [0, 0, 100, 20]},
+                 {"displayText": "四角百分比圆角", "rect": [0, 0, 200, 20]}]
+        bordered = rounding.case_boxes("24", config, [])[-1]
+        avatar, card = rounding.case_boxes("69", config, lines)
+        self.assertEqual((64, 64), bordered.rect[2:])
+        self.assertEqual(((32, 32),) * 4, bordered.radii)
+        self.assertEqual((100, 100), avatar.rect[2:])
+        self.assertEqual(((50, 50),) * 4, avatar.radii)
+        self.assertAlmostEqual(148.6, card.rect[1])
+
+    def test_circle_silhouette_rejects_ink_beyond_authored_edge(self):
+        config = {"insets": [0, 0, 0, 0], "contentWidth": 90, "contentHeight": 90, "dpr": 1}
+        circle = rounding.RoundedBox("圆形", (0, 0, 64, 64), ((32, 32),) * 4, rounding.BLUE)
+        statuses = []
+        for radius_y in (32, 36):
+            rows = [b"".join(bytes(rounding.BLUE) if ((x + 0.5 - 32) / 32) ** 2 +
+                             ((y + 0.5 - radius_y) / radius_y) ** 2 <= 1 else b"\xff\xff\xff"
+                             for x in range(90)) for y in range(90)]
+            statuses.append(rounding.circle_bounds_check((90, 90, 3, rows), config, circle, 0)["status"])
+        self.assertEqual(["通过", "失败"], statuses)
 
     def test_width_combination_uses_author_units_and_box_sizing(self):
         values = {"字号来源": "inherit", "父宽": "190px", "宽度": "50%", "内边距": "9px",

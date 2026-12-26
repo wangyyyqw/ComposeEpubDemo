@@ -17,6 +17,7 @@ from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, 
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
 from css_compatibility_paint import color_bounds, color_counts, image_checks
+from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from epub_adapt import png_decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -601,6 +602,10 @@ def case_checks(case, chapter, config, directory, preset):
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
     results = checks_for_case(number, pages, config) + geometry_checks(number, pages, config)
+    if number in ROUNDING_CASES and len(pages) == 1:
+        results = [item for item in results if item["name"] != "专属行为证据"]
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        results.extend(rounded_box_checks(number, png, config, lines))
     if number in {"21", "23", "76"} and len(pages) == 1:
         results = [item for item in results if item["name"] != "专属行为证据"]
         png = png_decode((directory / pages[0]["png"]).read_bytes())
