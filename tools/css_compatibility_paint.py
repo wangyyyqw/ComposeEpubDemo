@@ -1,0 +1,241 @@
+"""基于作者资源颜色和几何关系核对实际 PNG。"""
+
+from collections import Counter
+from itertools import groupby
+import math
+
+from css_compatibility_geometry import find_line
+from css_compatibility_mechanisms import check
+
+PAINT_CASES = {"21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
+SOURCE_BLUE = (51, 102, 204)
+
+
+def physical_rect(image, config, rect):
+    width, height, _, _ = image
+    x, y, w, h = rect
+    top, _, _, left = config["insets"]
+    scale = config["dpr"]
+    x0, x1 = (min(width, max(0, int((value + left) * scale))) for value in (x, x + w))
+    y0, y1 = (min(height, max(0, int((value + top) * scale))) for value in (y, y + h))
+    return x0, y0, x1, y1
+
+
+def color_counts(image, config, rect):
+    _, _, channels, rows = image
+    x0, y0, x1, y1 = physical_rect(image, config, rect)
+    return Counter(tuple(row[i:i + 3]) for row in rows[y0:y1] for i in range(x0 * channels, x1 * channels, channels))
+
+
+def color_bounds(image, config, rect, color):
+    _, _, channels, rows = image
+    x0, y0, x1, y1 = physical_rect(image, config, rect)
+    positions = []
+    pixel = bytes(color)
+    for y in range(y0, y1):
+        row = rows[y]
+        indexes = [x for x in range(x0, x1) if row[x * channels:x * channels + 3] == pixel]
+        if indexes:
+            positions.append((indexes[0], y, indexes[-1] + 1))
+    if not positions:
+        return None
+    top, _, _, left = config["insets"]
+    dpr = config["dpr"]
+    return [min(p[0] for p in positions) / dpr - left, positions[0][1] / dpr - top,
+            max(p[2] for p in positions) / dpr - left, (positions[-1][1] + 1) / dpr - top]
+
+
+def painted_box_width(image, config, lines):
+    colors = (("content-box", SOURCE_BLUE, 200 + 2 * 10 * config["overrides"]["fontSize"] / config["baseFontSize"] + 6),
+              ("border-box", (204, 51, 102), 200))
+    result = []
+    for prefix, color, expected in colors:
+        line = find_line(lines, prefix)
+        limits = color_bounds(image, config, (0, line["rect"][1], config["contentWidth"], 8), color) if line else None
+        actual = limits[2] - limits[0] if limits else None
+        result.append(check(prefix + "外框颜色跨度", "实绘", expected, actual,
+                            actual is not None and math.isclose(actual, expected, abs_tol=1)))
+    return result
+
+
+def filtered_color(image, config, lines):
+    result = []
+    for label in ("grayscale", "opacity 0.4"):
+        line = find_line(lines, label)
+        swatch = color_counts(image, config, (230, line["rect"][1] + 4, 8, 8)) if line else Counter()
+        actual = next(iter(swatch.most_common(1)), (None,))[0]
+        if label == "grayscale":
+            expected = "三个 RGB 通道相同，且不是纸色"
+            passed = actual is not None and len(set(actual)) == 1 and max(actual) < 245
+        else:
+            paper = config["paperArgb"]
+            backdrop = ((paper >> 16) & 255, (paper >> 8) & 255, paper & 255)
+            expected = [round(ink * 0.4 + background * 0.6) for ink, background in zip(SOURCE_BLUE, backdrop)]
+            passed = actual is not None and all(abs(a - b) <= 2 for a, b in zip(actual, expected))
+        result.append(check(label + "的实际绘制颜色", "实绘", expected, actual, passed))
+    return result
+
+
+def hidden_ink(image, config, lines):
+    topics = ["可见段落对照", "visibility hidden", "隐藏段落之后"]
+    targets = [find_line(lines, label) for label in topics]
+    if not all(targets):
+        return [check("隐藏文本保留版面且无墨迹", "实绘", "三个对照段均可定位", [], False)]
+    d, hidden, after = targets
+    paper = config["paperArgb"]
+    color = ((paper >> 16) & 255, (paper >> 8) & 255, paper & 255)
+    visible, hidden_colors = [color_counts(image, config, item["rect"]) for item in (d, hidden)]
+    return [
+        check("隐藏段落仍在前后段之间占位", "布局", "隐藏段落 y 大于前段，小于后段",
+              [item["rect"][1] for item in targets], d["rect"][1] < hidden["rect"][1] < after["rect"][1]),
+        check("隐藏段落不绘制，正常段落有墨迹", "实绘", "隐藏行只有纸色且正常行有非纸色",
+              {"隐藏非纸色": sum(hidden_colors.values()) - hidden_colors[color],
+               "可见非纸色": sum(visible.values()) - visible[color]},
+              bool(hidden_colors) and hidden_colors[color] == sum(hidden_colors.values())
+              and visible[color] < sum(visible.values())),
+    ]
+
+
+def background_origin(image, config, lines):
+    labels = ("border-box", "padding-box", "content-box")
+    starts = []
+    for label in labels:
+        line = find_line(lines, label)
+        if line is None:
+            starts.append(None)
+            continue
+        x, y = line["rect"][:2]
+        # 虚线框和背景图恰好同色，只取左边框右侧的窗口，并比较蓝色的顶部相对基线。
+        box = color_bounds(image, config, (9, y - 19, max(0, x + 14 - 9), 34), SOURCE_BLUE)
+        starts.append(round(box[1] - y, 1) if box else None)
+    return [check("三个背景原点的取样高度", "实绘", "边框盒、内边距盒的色块先于内容盒",
+                  starts, all(item is not None for item in starts) and starts[0] < starts[2] and starts[1] < starts[2])]
+
+
+def background_position(image, config, lines):
+    labels = ("top center", "center top", "bottom center", "center bottom",
+              "center left", "left center", "center right", "right center")
+    positions = []
+    for label in labels:
+        line = find_line(lines, label)
+        if line is None:
+            positions.append(None)
+            continue
+        x, y = line["rect"][:2]
+        box = color_bounds(image, config, (x, y - 1, 280, 73), SOURCE_BLUE)
+        positions.append([box[0] - x, box[1] - y] if box else None)
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    available = 72 * scale - 32
+    expected = [(116, 0), (116, 0), (116, available), (116, available), (0, available / 2),
+                (0, available / 2), (232, available / 2), (232, available / 2)]
+    return [check(label + "的背景图左上角", "实绘", [x, y], actual,
+                  actual is not None and all(abs(a - b) <= 1 for a, b in zip(actual, (x, y))))
+            for label, actual, (x, y) in zip(labels, positions, expected)]
+
+
+def author_overflow_ink(image, config, lines):
+    hidden = find_line(lines, "外的第三行")
+    visible = next((item for item in lines if "第三行文字仍" in item["displayText"]), None)
+    if not hidden or not visible:
+        return [check("定高盒外的墨迹", "实绘", "找到裁切与可见两组第三行", [], None)]
+    counts = []
+    for line in (hidden, visible):
+        x, y = line["rect"][:2]
+        # 只取位于后续普通段落开始前的窄行条，避免把后续正文错当溢出行。
+        swatch = color_counts(image, config, (x + 6, y + 1, 70, 7))
+        counts.append(sum(count for rgb, count in swatch.items() if max(rgb) < 70))
+    return [check("裁切和可见溢出有不同墨迹", "实绘", "隐藏侧黑色像素为零，可见侧有黑色墨迹",
+                  counts, counts[0] == 0 and counts[1] > 0)]
+
+
+def flex_colors(image, config):
+    _, _, channels, rows = image
+    target = bytes((216, 229, 235))
+    def runs(row):
+        hits = [offset // channels for offset in range(0, len(row), channels) if row[offset:offset + 3] == target]
+        grouped = [list(group) for _, group in groupby(enumerate(hits), key=lambda entry: entry[1] - entry[0])]
+        return tuple(round(len(group) / config["dpr"], 2) for group in grouped if len(group) >= 6)
+    groups = [value for value, matches in groupby(rows, key=runs) if value and sum(1 for _ in matches) > 8]
+    if len(groups) != 4 or any(len(group) != 3 for group in groups):
+        return [check("四组弹性子盒各绘制三块", "实绘", "四组且每组三块", groups, False)]
+    grow, shrink, equal, percent = groups
+    return [
+        check("flex-grow 的 1:2 增量与固定第三项", "实绘", "第二项比第一项宽，第三项约 58px 净绘制宽度",
+              grow, grow[1] > grow[0] > grow[2] and abs(grow[2] - 58) <= 1),
+        check("flex-shrink 2 与 1 的净绘制宽度", "实绘", "第一项较窄，另两项等宽",
+              shrink, shrink[0] < shrink[1] and abs(shrink[1] - shrink[2]) <= 1),
+        check("等份及百分比弹性基准", "实绘", "等份组各宽相差至多 1px，百分比组首项约 58px",
+              [equal, percent], max(equal) - min(equal) <= 1 and abs(percent[0] - 58) <= 1),
+    ]
+
+
+def tile_and_layers(number, image, config, lines):
+    width = config["contentWidth"]
+    if number == "27":
+        first = lines[0]["rect"]
+        bounds = color_bounds(image, config, (0, first[1] + 24, width, 47), SOURCE_BLUE)
+        size = [bounds[2] - bounds[0], bounds[3] - bounds[1]] if bounds else None
+        return [check("不重复背景的作者尺寸", "实绘", "一个 20px×20px 色块", size,
+                      size is not None and all(abs(x - 20) <= 1 for x in size))]
+    if number == "29":
+        y = lines[0]["rect"][1] + 35
+        left = color_counts(image, config, (100, y, 5, 5)).most_common(1)
+        right = color_counts(image, config, (230, y, 5, 5)).most_common(1)
+        rgb_left = left[0][0] if left else (0, 0, 0)
+        rgb_right = right[0][0] if right else (0, 0, 0)
+        return [check("左侧前景层与右侧后景层", "实绘", "左侧同时有红蓝且无绿色；右侧只有绿色通道",
+                      [rgb_left, rgb_right], rgb_left[0] > 0 and rgb_left[1] == 0 and rgb_left[2] > 0
+                      and rgb_right[0] == 0 and rgb_right[1] > 0 and rgb_right[2] == 0)]
+    # 两种写法必须有相同输入色的实际着色区域；先核对色块确实存在，变换与滤镜别名继续挂未验证项。
+    swatch = color_counts(image, config, (0, 0, width, config["contentHeight"]))
+    return [check("别名对照的作者底色确有实绘", "实绘", "至少 100 个作者色像素",
+                  swatch[(31, 111, 120)], swatch[(31, 111, 120)] >= 100)]
+
+
+def border_lighting(image, config, lines):
+    result = []
+    for name, brighter in (("内嵌边框", False), ("外凸边框", True)):
+        target = find_line(lines, name)
+        if not target:
+            result.append(check(name, "实绘", "存在可定位的边框目标", [], None))
+            continue
+        x, y, _, h = target["rect"]
+        samples = [color_counts(image, config, (x + 50, sample_y, 6, 3)).most_common(1)
+                   for sample_y in (y - 17, y + h + 13)]
+        values = [sample[0][0] for sample in samples if sample]
+        compared = len(values) == 2 and (sum(values[0]) > sum(values[1]) if brighter else sum(values[0]) < sum(values[1]))
+        result.append(check(name + "上下侧明暗", "实绘", "上侧更明" if brighter else "上侧更暗", values, compared))
+    return result
+
+
+def backdrop_grayscale(image, config, lines):
+    target = find_line(lines, "blur + grayscale")
+    if not target:
+        return [check("玻璃卡片采样背板", "实绘", "先定位灰度玻璃卡片", [], None)]
+    x, y = target["rect"][:2]
+    inside = color_counts(image, config, (x + 125, y + 30, 25, 15))
+    outside = color_counts(image, config, (290, 5, 30, 9))
+    original = ((249, 229, 210), (231, 243, 255))
+    muted = sum(count for rgb, count in inside.items() if max(rgb) - min(rgb) < 8 and min(rgb) < 250)
+    return [
+        check("卡片外保留内嵌背板双色", "实绘", original, {str(rgb): outside[rgb] for rgb in original},
+              all(outside[rgb] > 0 for rgb in original)),
+        check("卡片内出现灰度滤镜后的低饱和背板", "实绘", "超过半数像素为低饱和且非纸白",
+              {"低饱和像素": muted, "全部像素": sum(inside.values())}, muted * 2 > sum(inside.values())),
+    ]
+
+
+def image_checks(number, pages, config, directory, decode):
+    if number not in PAINT_CASES:
+        return []
+    page = pages[0]
+    lines = page["lines"]
+    image = decode((directory / page["png"]).read_bytes())
+    if number == "94":
+        return flex_colors(image, config)
+    evaluators = {"21": painted_box_width, "37": filtered_color, "52": background_origin,
+                  "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
+                  "83": backdrop_grayscale, "105": background_position}
+    if number in evaluators:
+        return evaluators[number](image, config, lines)
+    return tile_and_layers(number, image, config, lines)

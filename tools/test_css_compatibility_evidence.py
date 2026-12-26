@@ -3,6 +3,8 @@
 import unittest
 
 import css_compatibility_evidence as evidence
+import css_compatibility_geometry as geometry
+import css_compatibility_paint as paint
 import css_compatibility_mechanisms as mechanisms
 
 
@@ -53,6 +55,28 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         painted[9] = white * 4 + red + white * 15
         self.assertEqual("通过", evidence.emphasis_pixels((20, 30, 3, painted), config, [line])[0]["status"])
         self.assertEqual("失败", evidence.emphasis_pixels((20, 30, 3, blank), config, [line])[0]["status"])
+
+    def test_bottom_inset_uses_scaled_fixed_height(self):
+        line = {"displayText": "bottom 生效", "rect": [40, 724, 106, 28]}
+        config = {"contentWidth": 358, "contentHeight": 812, "baseFontSize": 16,
+                  "overrides": {"fontSize": 18}}
+        self.assertEqual("通过", geometry.fixed_positions("75", [line], config)[-1]["status"])
+        line["rect"][1] = 730
+        self.assertEqual("失败", geometry.fixed_positions("75", [line], config)[-1]["status"])
+
+    def test_nested_q_requires_author_quote_pairs(self):
+        line = {"displayText": "外层引用内层引用第三层结束继续正文", "generated": []}
+        page = {"lines": [line]}
+        self.assertEqual("失败", mechanisms.text_mechanism("20", [page])[0]["status"])
+        line["displayText"] = "外层引用「内层引用『第三层』结束」继续正文"
+        self.assertEqual("通过", mechanisms.text_mechanism("20", [page])[0]["status"])
+
+    def test_pixel_bounds_respect_capture_insets(self):
+        white, blue = bytes((255, 255, 255)), bytes(paint.SOURCE_BLUE)
+        rows = [white * 8, white * 2 + blue * 3 + white * 3, white * 8]
+        config = {"insets": [1, 0, 0, 1], "dpr": 1}
+        self.assertEqual([1, 0, 4, 1], paint.color_bounds((8, 3, 3, rows), config, (0, 0, 5, 2), paint.SOURCE_BLUE))
+        self.assertIsNone(paint.color_bounds((8, 3, 3, rows), config, (4, 0, 3, 2), paint.SOURCE_BLUE))
 
     def test_width_combination_uses_author_units_and_box_sizing(self):
         values = {"字号来源": "inherit", "父宽": "190px", "宽度": "50%", "内边距": "9px",

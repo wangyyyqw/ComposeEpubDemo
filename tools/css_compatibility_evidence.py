@@ -14,7 +14,9 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from css_compatibility import choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
+from css_compatibility_geometry import geometry_checks
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
+from css_compatibility_paint import color_counts, image_checks
 from epub_adapt import png_decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,16 +150,6 @@ def chapter_checks(epub, chapter, directory):
         check("链接点击", "命中", "点击应返回同一 href 或 CFI",
               {"作者链接": links, "捕获定位字段": "页、行 CFI"}, None),
     ]
-
-
-def color_counts(png, config, rect):
-    width, height, channels, rows = png
-    x, y, w, h = rect
-    top, _, _, left = config["insets"]
-    scale = config["dpr"]
-    x0, x1 = (min(width, max(0, int((value + left) * scale))) for value in (x, x + w))
-    y0, y1 = (min(height, max(0, int((value + top) * scale))) for value in (y, y + h))
-    return Counter(tuple(row[i:i + 3]) for row in rows[y0:y1] for i in range(x0 * channels, x1 * channels, channels))
 
 
 def logical_sides(lines):
@@ -302,7 +294,8 @@ def case_checks(case, chapter, config, directory, preset):
     pages = chapter["pages"]
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
-    results = checks_for_case(number, pages, config)
+    results = checks_for_case(number, pages, config) + geometry_checks(number, pages, config)
+    results.extend(image_checks(number, pages, config, directory, png_decode))
     if number in PAINT_SWATCHES:
         results.extend(paint_swatches(number, pages, directory, png_decode))
     if number == "68":
