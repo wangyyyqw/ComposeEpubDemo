@@ -24,8 +24,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNotSame
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -104,9 +104,9 @@ class SpacedParagraphIndentTest {
 
     @Test
     fun `单脚注短行共享塑形并保留各自图片位置与原文命中`() {
-        val parts = listOf(12 to "top", 12 to "bottom", 18 to "top")
-        val body = parts.joinToString("</p><p>") { (width, alignment) ->
-            "甲，乙<sup><a href='#tip'><img src='note.png' " +
+        val parts = listOf(Triple("first", 12, "top"), Triple("second", 12, "bottom"), Triple("wider", 18, "top"))
+        val body = parts.joinToString("</p><p>") { (name, width, alignment) ->
+            "甲，乙<sup><a href='#tip'><img src='$name.png' " +
                 "style='width:${width}px;height:10px;vertical-align:$alignment'/></a></sup>"
         }
         withFixture(body, "white-space:nowrap") { fixture ->
@@ -123,6 +123,7 @@ class SpacedParagraphIndentTest {
             assertEquals(18f, assertNotNull(wider.placeholderRects.single()).width)
             val relativeTops = page.images.zip(page.lines).map { (image, line) -> image.rect.top - line.baseline }
             assertNotEquals(relativeTops[0], relativeTops[1])
+            assertEquals(listOf("first.png", "second.png", "wider.png"), page.images.map { it.resourcePath?.substringAfterLast('/') })
             assertEquals(3, page.images.map { it.cfi }.toSet().size)
             page.images.forEach { image ->
                 assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, fixture.index)?.cfi)
