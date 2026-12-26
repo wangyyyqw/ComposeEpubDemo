@@ -7,6 +7,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import dev.composeepub.demo.ui.PickedBook
 import dev.composeepub.demo.ui.PickedBookSelection
 import dev.composeepub.demo.ui.ReaderApp
+import dev.composeepub.demo.ui.planSkiaCover
 import kotlin.coroutines.resume
 import kotlin.native.ref.WeakReference
 import kotlinx.coroutines.CancellableContinuation
@@ -41,6 +42,7 @@ fun createReaderViewController(): UIViewController {
         ReaderApp(
             libraryDirectory = support.toPath() / "ComposeEpubDemo" / "library",
             pickBook = { null },
+            planCoverDecode = ::planSkiaCover,
             decodeImage = { bytes -> runCatching { bytes.decodeToImageBitmap() }.getOrNull() },
             pickBooks = picker::pick,
             exportEpub = picker::export,

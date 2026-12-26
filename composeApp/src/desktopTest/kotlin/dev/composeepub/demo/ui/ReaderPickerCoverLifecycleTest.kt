@@ -97,6 +97,19 @@ class ReaderPickerCoverLifecycleTest {
         }
 
     @Test
+    fun `仅为封面配置解码规划时仍按预算加载并释放`() =
+        withPickerCovers(PickerCoverOptions(plannerPresent = false, useManagedCovers = true)) { f ->
+            val entry = f.library.importBook(f.writeBook("独立封面"))
+            f.load()
+            val bitmap = assertNotNull(f.picker.shelf.covers[entry.id])
+            assertEquals(IntSize(60, 40), IntSize(bitmap.width, bitmap.height))
+            assertEquals(0, f.legacyCalls.get())
+            assertEquals(9_600L, f.pool.usage.estimatedBitmapBytes)
+            f.picker.close()
+            assertEquals(0L, f.pool.usage.estimatedBitmapBytes)
+        }
+
+    @Test
     fun `传入资源池但没有正式planner仍兼容原始解码分支`() =
         withPickerCovers(PickerCoverOptions(plannerPresent = false)) { f ->
             val entry = f.library.importBook(f.writeBook("旧平台"))
@@ -275,6 +288,7 @@ class ReaderPickerCoverLifecycleTest {
 
 private data class PickerCoverOptions(
     val plannerPresent: Boolean = true,
+    val useManagedCovers: Boolean = plannerPresent,
     val pixelLimit: Long = 57_600,
     val files: FileSystem = FileSystem.SYSTEM,
     val decode: (IntSize, Int) -> ImageBitmap? = { size, _ -> ImageBitmap(size.width, size.height) },
@@ -302,7 +316,8 @@ private class PickerCoverFixture(val root: Path, val parent: Job, scope: Corouti
     val pool = BookshelfCoverResources(planner, BookshelfCoverPolicy(IntSize(60, 40), options.pixelLimit))
     private val newPicker: (LibraryStore, Path) -> ReaderPicker = { store, directory ->
         ReaderPicker(scope, store, { options.legacyDecode(legacyCalls.incrementAndGet()) }, directory / "images",
-            ReaderPreferencesStore(directory), planImageDecode = planner.takeIf { options.plannerPresent }, coverResources = pool)
+            ReaderPreferencesStore(directory), planImageDecode = planner.takeIf { options.plannerPresent },
+            coverResources = pool, useManagedCovers = options.useManagedCovers)
     }
     val picker = createPicker(library, root / "library")
 

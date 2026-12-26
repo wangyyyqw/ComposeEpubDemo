@@ -24,6 +24,10 @@ kotlin {
     }
 
     sourceSets {
+        // 桌面和 iOS 使用相同的 Skia 封面解码器，Android 保留原生采样。
+        matching { it.name == "desktopMain" || it.name == "iosMain" }.configureEach {
+            kotlin.srcDir("src/skiaMain/kotlin")
+        }
         commonMain.dependencies {
             implementation(project(":epub-compose"))
             implementation(compose.runtime)

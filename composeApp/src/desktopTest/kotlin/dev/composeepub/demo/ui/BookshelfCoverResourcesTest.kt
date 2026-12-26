@@ -3,10 +3,13 @@ package dev.composeepub.demo.ui
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.library.BookEntry
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.imageio.ImageIO
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -24,8 +27,33 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** 假 bounds 计划配合小真实 bitmap，只验证接线和所有权，不代表 Android codec 实测。 */
+/** 桌面 Skia 使用真实图片，其余计划只验证接线和所有权，不代表 Android codec 实测。 */
 class BookshelfCoverResourcesTest {
+    @Test
+    fun Skia封面按解码峰值准入且换库后能复用额度() = runBlocking {
+        val stream = ByteArrayOutputStream()
+        ImageIO.write(BufferedImage(1200, 1800, BufferedImage.TYPE_INT_RGB), "jpeg", stream)
+        val bytes = stream.toByteArray()
+        val thumbnail = 512L * 768 * 4
+        val limit = 1200L * 1800 * 4 + thumbnail
+        val pool = BookshelfCoverResources(::planSkiaCover, BookshelfCoverPolicy(maxEstimatedPixelBytes = limit))
+        try {
+            for (id in listOf("旧库", "新库")) {
+                val owner = pool.openLibrary()
+                val books = listOf(coverEntry("损坏"), coverEntry(id), coverEntry("超额"))
+                pool.refresh(owner, books, { if (it.id == "损坏") byteArrayOf(1) else bytes }) { covers ->
+                    assertEquals(setOf(id), covers.keys)
+                    val cover = covers.getValue(id)
+                    assertEquals(IntSize(512, 768), IntSize(cover.width, cover.height))
+                }
+                assertEquals(thumbnail, pool.usage.estimatedBitmapBytes)
+                assertEquals(0, pool.usage.tasks)
+                owner.close()
+                assertEquals(0L, pool.usage.estimatedBitmapBytes)
+            }
+        } finally { closeCoverPool(pool) }
+    }
+
     @Test
     fun `默认双轴fit保留比例且小图不放大`() = runBlocking {
         val examples = listOf(IntSize(1000, 3000) to IntSize(256, 768),

@@ -112,14 +112,16 @@ fun ReaderApp(
     onLifecycleReady: (((suspend () -> Unit)?, (suspend () -> String?)?) -> Unit)? = null,
     exportEpub: (suspend (Path, String) -> Boolean)? = null,
     sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
+    planCoverDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = planImageDecode,
 ) {
     val scope = rememberCoroutineScope()
-    val coverResources = remember(planImageDecode != null) { planImageDecode?.let { BookshelfCoverResources(it) } }
+    val coverResources = remember(planCoverDecode) { planCoverDecode?.let { BookshelfCoverResources(it) } }
     DisposableEffect(coverResources) { onDispose { coverResources?.close() } }
     val picker = remember(libraryDirectory, coverResources) {
         ReaderPicker(
             scope, LibraryStore(libraryDirectory), decodeImage, libraryDirectory / "images", ReaderPreferencesStore(libraryDirectory),
             sampleImage, planImageDecode, coverResources, sampleFullPage = sampleFullPage,
+            useManagedCovers = coverResources != null,
             txtRuleStore = TxtRuleStore(libraryDirectory), exportEpub = exportEpub,
         )
     }
@@ -184,6 +186,7 @@ internal class ReaderPicker(
     private val txtRuleStore: TxtRuleStore? = null,
     private val exportEpub: (suspend (Path, String) -> Boolean)? = null,
     private val sampleFullPage: ((ByteArray, Int) -> ImageBitmap?)? = null,
+    useManagedCovers: Boolean = planImageDecode != null,
 ) {
     var session by mutableStateOf<ReaderSession?>(null)
         private set
@@ -207,7 +210,7 @@ internal class ReaderPicker(
     private var txtRuleJob: Job? = null
     private var txtPreviewDecision: CompletableDeferred<Boolean>? = null
     private var closed = false
-    private val coverOwner = coverResources?.takeIf { planImageDecode != null }
+    private val coverOwner = coverResources?.takeIf { useManagedCovers }
         ?.openLibrary { !closed && operation?.isCancelled != true }
 
     fun loadLibrary() = run("正在载入书架…", "无法载入书架，请重试。") {
