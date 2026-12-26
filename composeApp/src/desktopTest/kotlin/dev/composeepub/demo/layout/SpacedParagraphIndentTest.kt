@@ -87,8 +87,10 @@ class SpacedParagraphIndentTest {
             })
             val lines = assertNotNull(SpacedParagraph(SpacedParagraphInput(text, baseline.layoutInput,
                 Float.POSITIVE_INFINITY, true, emptyMap()), plan, fixture.measurer, {}).lines(baseline))
-            assertEquals(0f, lines.single().indent)
-            assertEquals(56f, lines.single().layout.spacingWidth(), .05f)
+            val line = lines.single()
+            assertEquals(0f, line.indent)
+            assertEquals(56f, line.width, .05f)
+            assertEquals(line.layout.spacingWidth(), line.width)
         }
     }
 
@@ -164,7 +166,7 @@ class SpacedParagraphIndentTest {
     @Test
     fun `标点扩边反复试宽仍按各段宽度分行并保留脚注占位和来源`() {
         val body = "甲乙丙，丁戊<sup><a href='#tip'><img src='note.png' style='width:12px;height:10px'/></a></sup>。己庚辛"
-        withFixture("$body</p><p style='width:126px'>$body", "width:74px") { fixture ->
+        withFixture("$body</p><p style='width:126px;text-align:right'>$body", "width:74px") { fixture ->
             val page = fixture.pages.single()
             val depth = assertNotNull(fixture.p.sourcePath).size
             val blocks = page.lines.groupBy { line ->
@@ -172,8 +174,14 @@ class SpacedParagraphIndentTest {
             }.values.toList()
             assertEquals(2, blocks.size)
             assertTrue(blocks[0].first().layoutEnd < blocks[1].first().layoutEnd)
+            assertTrue(blocks[1].any { it.layoutOrigin.x > 0f })
             for (lines in blocks) {
                 assertTrue(lines.all { it.spacing != null })
+                for (line in lines) {
+                    val bounds = line.textLayout.lineRect(0, line.layoutOrigin.x, {}, trimWhitespace = false, usePlaceholders = true)
+                    assertEquals(bounds.left.toRawBits(), line.rect.left.toRawBits())
+                    assertEquals(bounds.right.toRawBits(), line.rect.right.toRawBits())
+                }
                 assertEquals("甲乙丙，丁戊\uFFFC。己庚辛", lines.joinToString("") { line ->
                     line.textLayout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
                 })

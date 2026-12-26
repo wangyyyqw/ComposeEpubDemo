@@ -1360,7 +1360,7 @@ private class LineSources(
                 layout.layoutInput.style.textIndent?.firstLine?.value ?: 0f
             } else 0f
             lineRange(layout, index, start, end, left, index == count - 1, continuationSafe, null,
-                false, end, indent = indent, offsetX = left + layout.getLineLeft(index))
+                end, indent = indent, offsetX = left + layout.getLineLeft(index))
         }
     }
 
@@ -1391,20 +1391,19 @@ private class LineSources(
             checkCancellation()
             val end = spaced.end
             val localEnd = end - spaced.start
-            val naturalWidth = spaced.layout.spacingWidth()
-            val left = spaced.indent + (width - spaced.indent - naturalWidth) * css.alignmentFraction(false)
+            val left = spaced.indent + (width - spaced.indent - spaced.width) * css.alignmentFraction(false)
             lineRange(spaced.layout, 0, spaced.start, end, left, index == lines.lastIndex,
-                spaced.layout.supportsContinuationBands(), spaced.spacing, true, localEnd,
+                spaced.layout.supportsContinuationBands(), spaced, localEnd,
                 indent = spaced.indent, offsetX = left)
         }
     }
 
     private fun lineRange(
         layout: TextLayoutResult, index: Int, paragraphStart: Int, paragraphEnd: Int, left: Float, last: Boolean,
-        continuationSafe: Boolean, spacing: LineSpacing?,
-        paragraphLocal: Boolean, layoutEnd: Int,
+        continuationSafe: Boolean, spaced: SpacedLine?, layoutEnd: Int,
         indent: Float, offsetX: Float,
     ): MeasuredLine {
+        val paragraphLocal = spaced != null
         val start = if (paragraphLocal) 0 else paragraphStart
         val end = if (paragraphLocal) layoutEnd else paragraphEnd
         val runs = if (paragraphLocal) paragraph.sourceRuns.mapNotNull { it.intersectLayout(paragraphStart, paragraphEnd, paragraphStart) }
@@ -1430,14 +1429,21 @@ private class LineSources(
             val until = minOf(paragraphEnd, range.end)
             if (from < until) AnnotatedString.Range(range.item, from - paragraphStart, until - paragraphStart) else null
         } else sourceStyles
+        val rect = if (!vertical && images.isNotEmpty() && boxes.isEmpty() && paragraph.sourceText.isEmpty()) {
+            Rect(left + images.minOf { it.left }, layout.getLineTop(index),
+                left + images.maxOf { it.left + it.item.outerWidth }, layout.getLineBottom(index))
+        } else {
+            val usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()
+            val bounds = spaced?.bounds
+            val positioned = if (!vertical && bounds != null && (usePlaceholders || layout.layoutInput.placeholders.isEmpty())) {
+                Rect(left + bounds.left, bounds.top, left + bounds.right, bounds.bottom)
+            } else layout.lineRect(index, left, checkCancellation, trimWhitespace = false, usePlaceholders = usePlaceholders)
+            positioned.withContentBoxes(boxes, left)
+        }
         val line = ReaderLine(
             firstOffset = offset,
             endOffset = endOffset,
-            rect = if (!vertical && images.isNotEmpty() && boxes.isEmpty() && paragraph.sourceText.isEmpty()) {
-                Rect(left + images.minOf { it.left }, layout.getLineTop(index),
-                    left + images.maxOf { it.left + it.item.outerWidth }, layout.getLineBottom(index))
-            } else layout.lineRect(index, left, checkCancellation, trimWhitespace = false,
-                usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()).withContentBoxes(boxes, left),
+            rect = rect,
             baseline = layout.getLineBaseline(index),
             sourceRuns = runs,
             sourceMarkers = markers,
@@ -1448,7 +1454,7 @@ private class LineSources(
             layoutEnd = end,
             textLayout = layout,
             layoutOrigin = Offset(left, 0f),
-            spacing = spacing,
+            spacing = spaced?.spacing,
             continuationSafe = continuationSafe,
             emphasisRuns = styles.mapNotNull { range ->
                 range.item.emphasis?.let {

@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.SpanStyle
@@ -20,8 +21,11 @@ internal data class SpacedLine(
     val end: Int,
     val layout: TextLayoutResult,
     val spacing: LineSpacing,
+    val bounds: Rect,
     val indent: Float,
-)
+) {
+    val width: Float get() = bounds.width
+}
 
 internal data class SpacedParagraphInput(
     val text: AnnotatedString,
@@ -107,7 +111,7 @@ internal class SpacedParagraph(
         if (previous <= start) return end
         var until = nextCluster(slot.end)
         while (until < text.length && text[until] in prohibitedLineStart) until = nextCluster(until)
-        if (measure(previous, until).layout.spacingWidth() > width + .01f) return end
+        if (measure(previous, until).width > width + .01f) return end
         return previous
     }
 
@@ -127,15 +131,15 @@ internal class SpacedParagraph(
         val nextQuote = input.quoteBreaks.binarySearch(end + 1).let { if (it < 0) -it - 1 else it }
         val candidate = input.quoteBreaks.getOrNull(nextQuote)
         if (candidate != null && candidate < limit && (end until candidate).none { text[it] == '\n' } &&
-            measure(start, candidate).layout.spacingWidth() <= width + .01f) return candidate
+            measure(start, candidate).width <= width + .01f) return candidate
         extend(start, end, limit, width)?.let { return it }
-        var measured = measure(start, end)
-        while (measured.layout.spacingWidth() > width + .01f && end > start) {
-            val narrower = (width - (measured.layout.spacingWidth() - width) - .01f).coerceAtLeast(.01f)
+        var measuredWidth = measure(start, end).width
+        while (measuredWidth > width + .01f && end > start) {
+            val narrower = (width - (measuredWidth - width) - .01f).coerceAtLeast(.01f)
             val next = start + probe(start, limit, narrower).getLineEnd(0, visibleEnd = false)
             if (next >= end || next <= start) break
             end = if (text.text.getOrNull(next - 1) == '\n') next - 1 else next
-            measured = measure(start, end)
+            measuredWidth = measure(start, end).width
         }
         return end
     }
@@ -147,8 +151,7 @@ internal class SpacedParagraph(
         for (candidate in wider downTo end + 1) {
             checkCancellation()
             if (!spacing.canTrimEnd(candidate - 1)) continue
-            val measured = measure(start, candidate)
-            if (measured.layout.spacingWidth() <= width + .01f && legalBoundary(start, candidate, limit)) return candidate
+            if (measure(start, candidate).width <= width + .01f && legalBoundary(start, candidate, limit)) return candidate
         }
         return null
     }
@@ -177,7 +180,8 @@ internal class SpacedParagraph(
         // 硬换行仍保留在来源和最终文字中，单行指标只读取其前一行。
         val source = withoutTrailingAutospace(applyTextSpacing(text.subSequence(start, end), base, plan), start, contentEnd)
         val layout = native(source, slots(start, end), Float.POSITIVE_INFINITY, false)
-        val result = SpacedLine(start, end, layout, plan, 0f)
+        // 断行和对齐共用同一个含占位的原生行框。
+        val result = SpacedLine(start, end, layout, plan, layout.spacingBounds(checkCancellation), indent = 0f)
         if (measurements.size >= 256) measurements.remove(measurements.keys.first())
         measurements[key] = result
         return result
@@ -228,6 +232,7 @@ internal class SpacedParagraph(
     }
 }
 
-internal fun TextLayoutResult.spacingWidth(): Float = lineRect(
-    0, 0f, trimWhitespace = false, usePlaceholders = true, checkCancellation = {},
-).width
+internal fun TextLayoutResult.spacingWidth(): Float = spacingBounds {}.width
+
+private fun TextLayoutResult.spacingBounds(checkCancellation: () -> Unit): Rect =
+    lineRect(0, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
