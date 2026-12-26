@@ -3,6 +3,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderScrollPaperTest {
@@ -81,6 +83,67 @@ class ReaderScrollPaperTest {
             paper.list.requestScrollToItem(0)
             paper.settle()
             assertTrue(original.contentEquals(pixels()))
+        }
+    }
+
+    @Test
+    fun 滚动窗口共享切片键并拒绝同位置的旧章节键() = withScrollSession(
+        listOf("<p>首章原文。</p>"),
+    ) { reader, _, _, _ ->
+        withPaperScene(reader) { paper ->
+            paper.settle()
+            val page = reader.scrollPages.single()
+            val window = ScrollPaperWindow(listOf(page))
+            val key = window.keyAt(0)
+            val visible = paper.list.layoutInfo.visibleItemsInfo
+            assertSame(key, window.keyAt(0))
+            assertEquals(key, visible.single().key)
+            assertTrue(window.matches(0, key))
+            assertFalse(window.matches(1, key))
+
+            val nextChapter = ScrollPaperWindow(listOf(page.copy(chapterIndex = page.chapterIndex + 1)))
+            assertFalse(nextChapter.matches(0, key))
+            assertTrue(nextChapter.matches(0, nextChapter.keyAt(0)))
+
+            fun itemAt(itemIndex: Int) = object : LazyListItemInfo by visible.single() {
+                override val index = itemIndex
+                override val key = nextChapter.keyAt(0)
+            }
+            val afterPrepend = ScrollPaperWindow(listOf(page, nextChapter.pages.single()))
+            assertNull(afterPrepend.pageAt(0, nextChapter.keyAt(0)))
+            assertSame(nextChapter.pages.single(), afterPrepend.pageAt(1, nextChapter.keyAt(0)))
+            val expected = ReaderScrollViewport(page.chapterIndex + 1, page.pageIndex, 14f, reader.navigationVersion)
+            assertEquals(expected, nextChapter.viewportAt(0, listOf(itemAt(0)), 14f, reader.navigationVersion))
+            assertNull(afterPrepend.viewportAt(0, listOf(itemAt(0)), 14f, reader.navigationVersion))
+            assertEquals(expected, afterPrepend.viewportAt(1, listOf(itemAt(1)), 14f, reader.navigationVersion))
+        }
+    }
+
+    @Test
+    fun 可见边界跳过两端旧切片且支持单项和空结果() = withScrollSession(
+        listOf("<p>滚动窗口正文。</p>"),
+    ) { reader, _, _, _ ->
+        withPaperScene(reader) { paper ->
+            paper.settle()
+            val template = paper.list.layoutInfo.visibleItemsInfo.single()
+            val page = reader.scrollPages.single()
+            val window = ScrollPaperWindow(List(4) { page.copy(pageIndex = it) })
+            fun item(pageIndex: Int, itemKey: String) = object : LazyListItemInfo by template {
+                override val index = pageIndex
+                override val key = itemKey
+            }
+            val staleFirst = item(0, "旧首项")
+            val staleLast = item(3, "旧尾项")
+            val first = item(1, window.keyAt(1))
+            val last = item(2, window.keyAt(2))
+            fun check(visible: List<LazyListItemInfo>, start: Int, end: Int) {
+                assertEquals(start, window.visibleBoundary(visible, fromEnd = false))
+                assertEquals(end, window.visibleBoundary(visible, fromEnd = true))
+            }
+            check(listOf(staleFirst, first, last, staleLast), 1, 2)
+            check(listOf(staleFirst, last, staleLast), 2, 2)
+            check(listOf(staleFirst, staleLast), -1, -1)
+            check(emptyList(), -1, -1)
         }
     }
 
