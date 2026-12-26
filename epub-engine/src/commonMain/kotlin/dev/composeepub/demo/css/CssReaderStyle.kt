@@ -25,7 +25,7 @@ internal data class CssLocalLineHeight(val value: CssLineHeight?)
 internal class CssReaderScope(
     element: StyledElement,
     private val authored: ComputedCss,
-    private val cascade: CssCascade,
+    private val cascade: CssReaderWinners,
     private val parent: CssReaderScope?,
     private val reader: CssReaderStyle,
     checkCancellation: () -> Unit,

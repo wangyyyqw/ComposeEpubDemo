@@ -23,11 +23,16 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     }
 }
 
+internal interface CssReaderWinners {
+    fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration?
+    fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
+}
+
 internal class CssCascade(
     private val reading: CssReadingDeclarations? = null,
     private val tag: String? = null,
     private val trace: Boolean = false,
-) {
+) : CssReaderWinners {
     private var winners: Array<CssCandidate<CssDeclaration>?>? = null
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
     private var uaWinners: MutableMap<CssProperty, CssCandidate<CssDeclaration>>? = null
@@ -153,8 +158,14 @@ internal class CssCascade(
     private var scalesFixedBox: Boolean? = null
 
     /** 作者赢家经变量和元素上下文处理后的值，保留阅读策略介入前的单位和值。 */
-    fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
+    override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
         winningCandidate(property, logical)?.declaration
+
+    /** 正文级联完整求值后转交赢家表。阅读后处理只能查询，没有可写的共享入口。 */
+    fun takeReaderWinners(): CssReaderWinners = SavedReaderWinners(winners, uaWinners).also {
+        winners = null
+        uaWinners = null
+    }
 
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
         val candidate = winningCandidate(property, logical) ?: return null
@@ -174,10 +185,8 @@ internal class CssCascade(
 
     fun hasLocalDeclarations(): Boolean = winners != null || customWinners != null
 
-    fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean {
-        val winner = winningCandidate(property, logical) ?: return false
-        return winner.origin == CssOrigin.Inline || winner.origin == CssOrigin.Author && winner.locallyScoped
-    }
+    override fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
+        winningCandidate(property, logical).isLocalAuthor()
 
     fun hasExplicitColorWinner(): Boolean {
         val winner = winningCandidate(Color, null) ?: return false
@@ -192,19 +201,41 @@ internal class CssCascade(
     fun hasDeclaredTextWinner(property: CssProperty): Boolean =
         winningCandidate(property, null)?.origin?.let { it == CssOrigin.Author || it == CssOrigin.Inline } ?: false
 
-    private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
-        val slots = winners ?: return null
-        val authored = best(slots[property.ordinal], logical?.let { slots[it.ordinal] })
-        if (authored?.declaration?.value != CssKeyword.Revert) return authored
-        val defaults = uaWinners ?: return null
-        val ua = best(defaults[property], logical?.let { defaults[it] })
-        return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
+    private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? =
+        winningCandidate(winners, uaWinners, property, logical)
+
+    private class SavedReaderWinners(
+        private val slots: Array<CssCandidate<CssDeclaration>?>?,
+        private val defaults: Map<CssProperty, CssCandidate<CssDeclaration>>?,
+    ) : CssReaderWinners {
+        override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
+            winningCandidate(slots, defaults, property, logical)?.declaration
+
+        override fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
+            winningCandidate(slots, defaults, property, logical).isLocalAuthor()
     }
 
-    private fun <T : CssParsedDeclaration> best(first: CssCandidate<T>?, second: CssCandidate<T>?): CssCandidate<T>? = when {
-        first == null -> second
-        second == null || first > second -> first
-        else -> second
+    private companion object {
+        fun winningCandidate(
+            slots: Array<CssCandidate<CssDeclaration>?>?, defaults: Map<CssProperty, CssCandidate<CssDeclaration>>?,
+            property: CssProperty, logical: CssProperty?,
+        ): CssCandidate<CssDeclaration>? {
+            slots ?: return null
+            val authored = best(slots[property.ordinal], logical?.let { slots[it.ordinal] })
+            if (authored?.declaration?.value != CssKeyword.Revert) return authored
+            defaults ?: return null
+            val ua = best(defaults[property], logical?.let { defaults[it] })
+            return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
+        }
+
+        fun CssCandidate<CssDeclaration>?.isLocalAuthor(): Boolean =
+            this != null && (origin == CssOrigin.Inline || origin == CssOrigin.Author && locallyScoped)
+
+        fun <T : CssParsedDeclaration> best(first: CssCandidate<T>?, second: CssCandidate<T>?): CssCandidate<T>? = when {
+            first == null -> second
+            second == null || first > second -> first
+            else -> second
+        }
     }
 }
 

@@ -14,6 +14,38 @@ import kotlin.test.assertTrue
 
 class CssRepeatedLeafStyleTest {
     @Test
+    fun 重复的脚注图片引用复用级联并保留各自的链接与样式身份() {
+        val chapter = chapter("""
+            body { --size:17px; --ink:#223344 }
+            p { font-size:var(--size); margin:.35em 0 }
+            sup { color:var(--ink) }
+            a:any-link > img.icon { width:18px; height:12px }
+            p[data-md] > sup { color:blue }
+            p[data-css]::first-line { font-size:1.5em }
+        """, (1..18).map { reference("#note$it") } + listOf(
+            reference(null), reference("#note", mapOf("data-md" to "")), reference("#note", mapOf("data-css" to "")),
+        ))
+        for (reader in listOf(null, CssReaderStyle(fontSize = 20f, paragraphSpacing = 7f))) {
+            var reusedChecks = 0
+            val reused = prepare(chapter, reader) { reusedChecks++ }
+            var separateChecks = 0
+            val separate = prepare(chapter, reader, withoutReuse) { separateChecks++ }
+            assertEquals(separate, reused)
+            assertTrue(reusedChecks < separateChecks, "$reusedChecks / $separateChecks")
+            val body = reused.child(0)
+            val first = body.child(0).child(1)
+            val second = body.child(1).child(1)
+            assertEquals(CssVerticalAlign.Superscript, first.style.verticalAlign)
+            assertNotSame(first.style, second.style)
+            assertNotSame(first.child(0).child(0).style, second.child(0).child(0).style)
+            assertEquals("#note2", second.child(0).attributes["href"])
+            assertEquals(null, body.child(18).child(1).child(0).child(0).style.width)
+            assertEquals(0xFF0000FFu, body.child(19).child(1).style.color)
+            assertTrue(body.child(20).child(1).style.firstLine != null)
+        }
+    }
+
+    @Test
     fun 相同规则的文本块减少变量计算且仍保留独立CSS与DOM身份() {
         val chapter = chapter("""
             body { --size:17px; --ink:#223344; --gap:.35em }
@@ -110,6 +142,11 @@ class CssRepeatedLeafStyleTest {
 
     private fun paragraph(text: String, id: String, attributes: Map<String, String> = emptyMap()) =
         element("p", attributes + ("id" to id), EpubText(text))
+
+    private fun reference(href: String?, attributes: Map<String, String> = emptyMap()) =
+        element("p", attributes, EpubText("正文"), element("sup", emptyMap(),
+            element("a", if (href == null) emptyMap() else mapOf("href" to href),
+                element("img", mapOf("class" to "icon", "src" to "signal.png")))))
 
     private fun element(tag: String, attributes: Map<String, String>, vararg children: EpubNode) =
         EpubElement(tag, attributes, children.toList())
