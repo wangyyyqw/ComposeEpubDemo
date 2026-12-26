@@ -17,10 +17,12 @@ from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, 
 from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
 from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasis_checks
+from css_compatibility_font_metrics import CASES as FONT_CASES, authored_font_metric_checks
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
 from css_compatibility_paint import color_bounds, color_counts, image_checks
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
+from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
 from epub_adapt import png_decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -698,7 +700,24 @@ def case_checks(case, chapter, config, directory, preset):
     return results
 
 
-def inspect_case(suite, roots, case, preset, linked):
+def author_layout_checks(number, epub, layout, directory, fonts):
+    chapter = layout["chapters"][0]
+    document = author_document(epub, chapter["path"])
+    pages, config = chapter["pages"], layout["config"]
+    if number in TABLE_CASES:
+        return authored_table_layout_checks(number, pages, config, document)
+    with ZipFile(epub) as archive:
+        css = archive.read(CSS).decode("utf-8")
+    assets = {}
+    if number == "80" and fonts:
+        font = fonts / "SourceHanSerifSC-Regular.otf"
+        if font.is_file():
+            assets["font"] = font.read_bytes()
+            assets["pages"] = {p["png"]: png_decode((directory / p["png"]).read_bytes()) for p in pages}
+    return authored_font_metric_checks(number, pages, config, (document, css), assets)
+
+
+def inspect_case(suite, roots, case, preset, linked, fonts=None):
     result = {"case": case["name"], "batch": case["batch"], "preset": preset, "kotlinBehaviorTests": linked["regression"],
               "kotlinStatus": "关联源码，执行状态需核对对应 JUnit",
               "verificationScope": "各断言单独判定，未覆盖声明继续标记为未验证"}
@@ -711,6 +730,11 @@ def inspect_case(suite, roots, case, preset, linked):
         chapter = layout["chapters"][0]
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
         result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
+        if case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
+            checks = author_layout_checks(case["id"], epub, layout, directory, fonts)
+            if checks:
+                result["independentChecks"] = [item for item in result["independentChecks"]
+                                               if item["name"] != "专属行为证据"] + checks
         result["independentChecks"].extend(runtime_rule_checks(case, preset, chapter, layout["config"], linked["runtime"]))
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError) as exc:
         result["problem"] = str(exc)
@@ -762,6 +786,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
+    parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
@@ -780,7 +805,7 @@ def main():
                 name = "ReaderPagePaintSpanOrderTest" if "跨页" in combination else "CssCalculationPaginationTest"
                 related = [files[name]]
             linked = {"regression": related, "runtime": runtime.get((case["name"], preset, 0))}
-            results.append(inspect_case(args.suite, args.capture, case, preset, linked))
+            results.append(inspect_case(args.suite, args.capture, case, preset, linked, args.fonts))
         scope, metrics, report = make_report(results)
         with TemporaryDirectory(prefix=".css-evidence-", dir=out.parent) as temp:
             staged = Path(temp)
