@@ -698,10 +698,12 @@ internal class ReaderPaintPlan(page: ReaderPage) {
         val direct = group?.matrix != null
         var ancestor = group
         while (ancestor != null && ancestor.matrix == null) ancestor = groups[ancestor.group.parentId]
-        // 共用布局的切片即使横坐标相同，也可能按行校正基线。整段重绘会让旋转文字出现重影。
-        val bandOnly = ancestor != null && page.textSlices.any {
-            it !== slice && it.layout === slice.layout && it.paintGroupId == slice.paintGroupId
-        }
+        // 即使本页只有一个切片，变换也可能把同一布局中属于邻页的行移回视口。
+        val layout = slice.layout
+        val bandOnly = ancestor != null && layout.lineCount > 1 && (
+            slice.top > slice.origin.y + layout.getLineTop(0) + .01f ||
+                slice.bottom < slice.origin.y + layout.getLineBottom(layout.lineCount - 1) - .01f
+            )
         val clip = when {
             bandOnly -> ReaderPaintStep.TextClip.Band
             direct -> ReaderPaintStep.TextClip.None

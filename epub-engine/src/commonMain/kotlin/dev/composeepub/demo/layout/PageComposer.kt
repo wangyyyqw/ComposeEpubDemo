@@ -1796,6 +1796,7 @@ internal class PageComposer(
         val shift = textPaintShift(line, ascent)
         val last = draft.slices.lastOrNull()
         if (!hasInlineDecoration && last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
+            last.paintGroupId == line.paintGroupId &&
             abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.bottom - top) < 0.01f
         ) {
@@ -2094,7 +2095,7 @@ internal class PageComposer(
         val last = draft.slices.lastOrNull()
         // 合并会沿用前一行的绘制序。本行有背景或底边时，文字必须排在这些装饰之后。
         if (measured.inlineBackgrounds.isEmpty() && last?.layout === line.textLayout &&
-            last.origin.x == origin.x && last.paintBaseline == baseline &&
+            last.paintGroupId == line.paintGroupId && last.origin.x == origin.x && last.paintBaseline == baseline &&
             abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
         ) {
