@@ -293,6 +293,31 @@ class PageBleedTest {
     }
 
     @Test
+    fun `多看双写法仅扩展各自一侧背景且不改变纯文字行框`() {
+        val body = "<p class='left'>左侧正文</p><p class='right'>右侧正文</p><p>普通正文</p>"
+        val declarations = ".left{duokan-bleed:left}.right{-duokan-bleed:right}"
+        val plain = pages(body, declarations).single()
+        val colored = pages(body, "$declarations .left{background:blue}.right{background:green}").single()
+        assertFalse(plain.hasBleed)
+        assertTrue(colored.hasBleed)
+        assertEquals(plain.lines.map { it.rect }, colored.lines.map { it.rect })
+        assertEquals(plain.sourceText, colored.sourceText)
+        val (left, right, control) = colored.lines.map { (it.rect.center.y - paper.top).toInt() }
+        pixels(plain) { color ->
+            assertEquals(Color.White, color(6, left))
+            assertEquals(Color.White, color(232, right))
+        }
+        pixels(colored) { color ->
+            assertEquals(Color.Blue, color(6, left))
+            assertEquals(Color.White, color(232, left))
+            assertEquals(Color.White, color(6, right))
+            assertEquals(Color(0xff008000), color(232, right))
+            assertEquals(Color.White, color(6, control))
+            assertEquals(Color.White, color(232, control))
+        }
+    }
+
+    @Test
     fun 窄背景不能跨过正文空白且有顶部间距的头图保留高度() {
         val narrow = pages("<div></div><p>A</p>", "div{width:80px;height:40px;background:red;duokan-bleed:leftright}").single()
         assertFalse(narrow.hasBleed)

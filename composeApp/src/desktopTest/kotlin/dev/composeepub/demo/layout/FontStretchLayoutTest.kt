@@ -24,6 +24,24 @@ class FontStretchLayoutTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun `字体简写小型大写与窄体和关闭连字分别进入正式测量`() {
+        val text = "Abc ffi"
+        val content = "<p class='caps'>$text</p><p class='narrow'>$text</p>" +
+            "<p class='off'>$text</p><p>$text</p>"
+        val result = layout(content, ".caps{font-variant:small-caps}.narrow{font-stretch:condensed}" +
+            ".off{font-variant-ligatures:none;font-feature-settings:'liga' 0}")
+        val page = result.pages.single()
+        val (caps, narrow, off, control) = page.lines.map { it.textLayout.layoutInput.style }
+        assertEquals(text.repeat(4), page.sourceText)
+        assertEquals("smcp", caps.fontFeatureSettings)
+        assertEquals(setOf("liga 0", "clig 0"), off.fontFeatureSettings.orEmpty().split(", ").toSet())
+        assertEquals("", control.fontFeatureSettings.orEmpty())
+        assertTrue(result.resolver.requests.any { it.second == 75f })
+        assertEquals(FontFamily.Serif, narrow.fontFamily)
+        assertEquals(FontFamily.SansSerif, control.fontFamily)
+    }
+
+    @Test
     fun `正式同段宽度切换进入字形测量且回到原宽复用正确字体`() {
         val f = layout("<p>iiii<span style='font-stretch:125%'>iiii</span>iiii</p>", "p{font-stretch:75%}")
         val line = f.pages.single().lines.single()
