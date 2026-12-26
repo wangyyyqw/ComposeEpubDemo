@@ -189,8 +189,9 @@ def text_mechanism(number, pages):
         return [check("列表生成独立标记", "布局", "至少两个作者列表条目产生标记记录",
                       generated, len(generated) >= 2)]
     if number == "20":
-        quote = next((line["displayText"] for line in lines if "外层引用" in line["displayText"]), "")
         expected = "外层引用「内层引用『第三层』结束」继续正文"
+        start = text.find("外层引用")
+        quote = text[start:start + len(expected)] if start >= 0 else ""
         return [check("嵌套 q 呈现两级作者引号", "布局", expected, quote, quote == expected)]
     if number in {"62", "78"}:
         return [check("伪元素生成字串并独立记录", "布局", "页面行含有 CSS 生成内容",

@@ -70,6 +70,9 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         self.assertEqual("失败", mechanisms.text_mechanism("20", [page])[0]["status"])
         line["displayText"] = "外层引用「内层引用『第三层』结束」继续正文"
         self.assertEqual("通过", mechanisms.text_mechanism("20", [page])[0]["status"])
+        line["displayText"] = "前段外层引用「内层引用『第三层』结束」继"
+        pages = [page, {"lines": [{"displayText": "续正文后段", "generated": []}]}]
+        self.assertEqual("通过", mechanisms.text_mechanism("20", pages)[0]["status"])
 
     def test_pixel_bounds_respect_capture_insets(self):
         white, blue = bytes((255, 255, 255)), bytes(paint.SOURCE_BLUE)
