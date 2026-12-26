@@ -1727,7 +1727,8 @@ class ReaderSession internal constructor(
             if (result.complete && !skipEmptyChapter(request, result)) failNavigation(request)
             return
         }
-        readingDirection = 1
+        // 目录跳转不代表翻页沿新章号的方向，分页预排沿用最近一次真实翻页方向。
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingDirection = 1
         chapterIndex = index
         pageIndex = page
         confirmedScroll = null

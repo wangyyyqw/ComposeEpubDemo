@@ -350,6 +350,53 @@ class ReaderSessionTest {
     }
 
     @Test
+    fun `目录跳转保留最近翻页方向并在书首仍准备唯一邻章`() {
+        val reverseNeighbor = CompletableDeferred<Int>()
+        val forwardNeighbor = CompletableDeferred<Int>()
+        withSession(
+            List(13) { "<p>章$it 首页</p><img src='marker$it.png'/>" +
+                "<p style='page-break-before:always'>章$it 末页</p>" },
+            "img { display:block; width:8px; height:8px }",
+            initialCfi = "epubcfi(/6/10[chapter4]!/4/2/1:0)",
+            decodeImage = { bytes ->
+                val chapter = bytes.single().toInt()
+                if (chapter == 6 || chapter == 8) reverseNeighbor.complete(chapter)
+                if (chapter == 10 || chapter == 12) forwardNeighbor.complete(chapter)
+                null
+            },
+        ) { reader, _, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            awaitPage(reader)
+            assertEquals(4, reader.currentChapterIndex)
+            assertTrue(reader.turnPage(false))
+            assertEquals(3, reader.currentChapterIndex)
+
+            reader.jumpToChapter(7)
+            awaitNavigation(reader)
+            assertEquals(7, reader.currentChapterIndex)
+            assertEquals(6, withTimeout(5_000) { reverseNeighbor.await() })
+            val last = awaitPage(reader, PageTarget(6, null))
+            assertTrue(last.sourceText.contains("章6 末页"))
+            assertTrue(reader.turnPage(false))
+            assertSame(last, reader.currentPage)
+            assertEquals(assertNotNull(last.firstCfi), reader.readingCfi)
+
+            reader.jumpToChapter(0)
+            awaitNavigation(reader)
+            assertEquals(0, reader.currentChapterIndex)
+            awaitPage(reader, PageTarget(1, 0))
+            assertTrue(reader.turnPage(true))
+            assertEquals(0, reader.currentChapterIndex)
+            assertEquals(1, reader.currentPageIndex)
+
+            reader.jumpToChapter(11)
+            awaitNavigation(reader)
+            assertEquals(11, reader.currentChapterIndex)
+            assertEquals(12, withTimeout(5_000) { forwardNeighbor.await() })
+        }
+    }
+
+    @Test
     fun `取消无动画跨章请求后释放目标保护且原页仍可继续翻页`() {
         val started = CompletableDeferred<Unit>()
         val gate = CountDownLatch(1)
