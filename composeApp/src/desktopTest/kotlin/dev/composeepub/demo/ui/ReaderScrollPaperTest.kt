@@ -27,9 +27,13 @@ import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterScrollIndex
+import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlin.test.Test
@@ -258,6 +262,82 @@ class ReaderScrollPaperTest {
             assertEquals(0, paper.viewport().chapterIndex, "反向拖动应让第一章重新进入视口顶部")
         }
     }
+
+    @Test
+    fun `前章尾页延迟时真实回拖不能跳入已发布的前章头部`() {
+        val gated = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val section = "<p style='break-before:page'>" + "补排期间反向拖动必须保留连续原文。".repeat(6) + "</p>"
+        val previous = section.repeat(9) + "<p style='break-before:page'><img src='gate.png'/></p>" + section.repeat(8)
+        val entries = progressBookEntries(listOf(previous, section.repeat(12)), "p{margin:0;padding:0;text-align:left}") +
+            ("OPS/gate.png" to byteArrayOf(7))
+        withScrollSession(entries, ChapterCacheBudget(0), decodeImage = {
+            if (gated.get()) {
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+            }
+            null
+        }) { reader, _, _, _ ->
+            try {
+                withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+                    paper.settle()
+                    reader.prepareScrollChapter(1)
+                    paper.until { reader.pageAt(PageTarget(1, 5)) != null }
+                    gated.set(true)
+                    reader.commit(PageTarget(1, 5))
+                    paper.settle()
+                    assertEquals(1, paper.viewport().chapterIndex)
+                    assertTrue(paper.viewport().pageIndex in 4..5)
+                    assertNull(reader.pageAt(PageTarget(0, 0)))
+                    repeat(8) { if (entered.count != 0L && reader.currentChapterIndex == 1) paper.dragBackward() }
+                    paper.until { entered.count == 0L && reader.pageAt(PageTarget(0, 0)) != null }
+                    assertNull(reader.pageAt(PageTarget(0, null)), "闸门应拦住前章末页")
+                    paper.dragBackward()
+                    assertEquals(1, reader.currentChapterIndex, "前章头部不能冒充相邻章尾")
+                    assertFalse(reader.scrollPages.any { it.chapterIndex == 0 })
+
+                    release.countDown()
+                    val tail = paper.awaitPreviousTailAtSeam()
+                    var entry: Int? = null
+                    repeat(6) {
+                        if (entry == null) paper.dragBackward {
+                            val visible = paper.viewport()
+                            if (entry == null && visible.chapterIndex == 0) entry = visible.pageIndex
+                        }
+                    }
+                    assertEquals(0, paper.viewport().chapterIndex)
+                    assertTrue(assertNotNull(entry) >= tail - 1, "首次入章应接入已完成的前章章尾")
+                }
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    private suspend fun ScrollPaperScene.dragBackward(observe: () -> Unit = {}) {
+        drag(Offset(size.width / 2f, size.height * .2f), Offset(size.width / 2f, size.height * .8f), observe)
+        until {
+            observe()
+            !list.isScrollInProgress
+        }
+    }
+
+    private suspend fun ScrollPaperScene.awaitPreviousTailAtSeam(): Int {
+        val target = PageTarget(0, null)
+        until { reader.pageAt(target) != null && list.layoutInfo.totalItemsCount == reader.scrollPages.size }
+        settle()
+        val window = ScrollPaperWindow(reader.scrollPages)
+        val first = list.firstVisibleItemIndex
+        val visible = list.layoutInfo.visibleItemsInfo.first { it.index == first }
+        val current = assertNotNull(window.pageAt(first, visible.key))
+        assertEquals(1, current.chapterIndex, "前章前插时应保持当前可见切片")
+        assertEquals(0, current.pageIndex)
+        val preceding = window.pages[first - 1]
+        assertEquals(0, preceding.chapterIndex)
+        assertEquals(assertNotNull(reader.pageAt(target)?.endCfi), preceding.segment.content.endCfi)
+        return preceding.pageIndex
+    }
 }
 
 private fun paperPreferences() = ReaderPreferences(
@@ -379,14 +459,17 @@ internal class ScrollPaperScene(
         frame()
     }
 
-    suspend fun drag(from: Offset, to: Offset) {
+    suspend fun drag(from: Offset, to: Offset, observe: () -> Unit = {}) {
         send(PointerEventType.Press, from, true)
         frame()
+        observe()
         repeat(5) { index ->
             send(PointerEventType.Move, from + (to - from) * ((index + 1) / 5f), true)
             frame()
+            observe()
         }
         send(PointerEventType.Release, to, false)
         frame()
+        observe()
     }
 }

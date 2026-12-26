@@ -264,6 +264,8 @@ class ReaderSession internal constructor(
     private inline fun forEachScrollChapter(visit: (Int, List<ScrollPageSegment>) -> Unit) {
         for (index in nearbyChapterIndices()) {
             val ready = chapters[index] as? ChapterPages.Ready ?: continue
+            // 前章只在真实章尾就绪时接入，避免将正在补排的章首拼到本章前面。
+            if (index < chapterIndex && !ready.complete) continue
             if (ready.firstPageIndex == 0) visit(index, scrollState(index, ready).layout.segments)
         }
     }
@@ -909,6 +911,7 @@ class ReaderSession internal constructor(
         if (chapterIndex !in nearbyChapterIndices()) return
         if (!offset.isFinite() || offset < 0f) return
         val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return
+        if (chapterIndex < this.chapterIndex && !ready.complete) return
         val state = scrollState(chapterIndex, ready)
         val segment = state.layout.segmentAt(pageIndex) ?: return
         if (offset > segment.extent || expected != null && expected !== segment) return

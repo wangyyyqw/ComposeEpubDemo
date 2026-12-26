@@ -175,8 +175,8 @@ internal fun ReaderScrollPaper(
             if (reader.navigationVersion == actual.navigationVersion) reader.flushScrollPosition()
         }
     }
-    LaunchedEffect(reader, list) {
-        snapshotFlow { scrollPreparationChapter(reader, list, latestWindow.value) }.collectLatest { chapter ->
+    LaunchedEffect(reader, list, density.density) {
+        snapshotFlow { scrollPreparationChapter(reader, list, latestWindow.value, density.density) }.collectLatest { chapter ->
             if (chapter == null) return@collectLatest
             if (chapter == reader.currentChapterIndex) reader.prepareTarget(PageTarget(chapter, 0))
             else reader.prepareScrollChapter(chapter)
@@ -257,25 +257,31 @@ internal fun ReaderScrollPaper(
     }
 }
 
-/** 章界已进入视口时请求尚无切片的邻章，离开章界后恢复普通预排与预算淘汰。 */
-private fun scrollPreparationChapter(reader: ReaderSession, list: LazyListState, window: ScrollPaperWindow): Int? {
+/** 前章需准备到章尾，回拖接近章首时提前请求；离开章界后恢复普通预算策略。 */
+private fun scrollPreparationChapter(reader: ReaderSession, list: LazyListState, window: ScrollPaperWindow, density: Float): Int? {
     if (reader.currentPage == null || reader.navigationState is ReaderNavigationState.Loading ||
         reader.scrollRestorePosition != null) return null
-    val visible = list.layoutInfo.visibleItemsInfo
+    val layout = list.layoutInfo
+    val visible = layout.visibleItemsInfo
     val first = window.visibleBoundary(visible, fromEnd = false)
     if (first < 0) return null
     val last = if (visible.size == 1) first else window.visibleBoundary(visible, fromEnd = true)
     val pages = window.pages
     val current = reader.currentChapterIndex
+    val backward = list.lastScrolledBackward
+    val nearingStart = current > 0 && backward && pages[first].chapterIndex == current &&
+        first == list.firstVisibleItemIndex && window.withinChapterStart(
+            first, (layout.viewportSize.height - list.firstVisibleItemScrollOffset) / density,
+        )
     val previous = (current - 1).takeIf {
-        it >= 0 && (pages[first].chapterIndex < current || pages[first].chapterIndex == current &&
+        it >= 0 && (nearingStart || pages[first].chapterIndex < current || pages[first].chapterIndex == current &&
             pages.getOrNull(first - 1)?.chapterIndex != current)
     }
     val next = (current + 1).takeIf {
         it < reader.chapterCount && (pages[last].chapterIndex > current || pages[last].chapterIndex == current &&
             reader.currentChapterPageCount != null && pages.getOrNull(last + 1)?.chapterIndex != current)
     }
-    return if (list.lastScrolledBackward) previous ?: next ?: current else next ?: previous ?: current
+    return if (backward) previous ?: next ?: current else next ?: previous ?: current
 }
 
 internal fun continuousContentBottomDp(
@@ -430,6 +436,18 @@ internal class ScrollPaperWindow(val pages: List<ReaderScrollPage>) {
             position += step
         }
         return -1
+    }
+
+    fun withinChapterStart(index: Int, available: Float): Boolean {
+        var remaining = available
+        val chapter = pages[index].chapterIndex
+        for (position in index - 1 downTo 0) {
+            val page = pages[position]
+            if (page.chapterIndex != chapter) break
+            remaining -= page.segment.extent
+            if (remaining <= 0f) return false
+        }
+        return remaining > 0f
     }
 }
 

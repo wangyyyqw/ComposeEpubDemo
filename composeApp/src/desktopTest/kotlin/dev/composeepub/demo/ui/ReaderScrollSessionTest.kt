@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
@@ -275,15 +276,22 @@ internal fun withScrollSession(
     missingFirst: Boolean = false,
     cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
     test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
-) = withEpubBook(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }").let {
+) = withScrollSession(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }").let {
     if (missingFirst) it - "OPS/chapter0.xhtml" else it
-}) { book ->
+}, cacheBudget, test = test)
+
+internal fun withScrollSession(
+    entries: Map<String, ByteArray>,
+    cacheBudget: ChapterCacheBudget,
+    decodeImage: (ByteArray) -> ImageBitmap? = { null },
+    test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
+) = withEpubBook(entries) { book ->
     runBlocking {
         val job = Job(coroutineContext[Job])
         val fonts = BookFonts { null }
         val resolver = createFontFamilyResolver()
         val positions = mutableListOf<String>()
-        val reader = ReaderSession(book, { _: ByteArray -> null }, fonts, lazyOf(resolver),
+        val reader = ReaderSession(book, decodeImage, fonts, lazyOf(resolver),
             CoroutineScope(coroutineContext + job), onPositionChanged = { positions += it }, cacheBudget = cacheBudget)
         try {
             test(reader, book, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), positions)
