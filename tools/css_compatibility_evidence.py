@@ -335,6 +335,109 @@ def box_model_checks(number, image, lines, config):
     return absolute_box_checks(image, config, region, scale)
 
 
+def dashed_edges(image, config, y, line_height, width):
+    brown = (153, 102, 51)
+    dash_width = 2
+    step = 1 / config["dpr"]
+    result = []
+    for label, center in (("块首", y - dash_width / 2), ("块尾", y + line_height + dash_width / 2)):
+        pixels = color_counts(image, config, (width / 4, center, width / 2, step))
+        total = sum(pixels.values())
+        result.append(check("固定宽盒" + label + "虚线", "实绘", "横向中段同时存在棕色线段和间隙",
+                            {"棕色": pixels[brown], "全部": total}, 0 < pixels[brown] < total))
+    return result
+
+
+def minimum_block_edges(image, config, y, viewport, tolerance):
+    # 自然行高小于 60px。块高从块首边框的内缘计至块尾边框的内缘。
+    min_height = 60
+    top = y - 2 - tolerance
+    region = (0, top, viewport, config["contentHeight"] - top)
+    borders = (("块首蓝色边框", (51, 102, 153), [y - 2, y]),
+               ("块尾棕色边框", (153, 102, 51), [y + min_height, y + min_height + 4]))
+    results = []
+    for label, color, edges in borders:
+        bounds = color_bounds(image, config, region, color)
+        results.append(measured_edges(label, "实绘", edges, bounds[1::2] if bounds else None, tolerance))
+    return results
+
+
+def logical_box_checks(image, config, lines):
+    labels = ("注释边框与固定行宽", "标题左右双色边框", "上下边框与最小高度")
+    selected = [find_line(lines, label) for label in labels]
+    if any(line is None for line in selected):
+        return [check("定位三个逻辑盒", "布局", labels, [line["displayText"] if line else None for line in selected],
+                      False)]
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    viewport = config["contentWidth"]
+    padding = 8 * scale
+    # 内容盒宽 + 两侧内边距。左右边框另外占空间。
+    widths = (210 + 2 * padding, min(240 + 2 * padding, viewport - 3 - 7), 0.80 * viewport + 2 * padding)
+    left_borders = (6, 3, 0)
+    right_borders = (1, 7, 0)
+    background, blue, brown = (238, 243, 255), (51, 102, 153), (153, 102, 51)
+    tolerance = 1 / config["dpr"] + 1e-6
+    results = []
+    for index, (label, line, width, left, right) in enumerate(zip(labels, selected, widths, left_borders, right_borders)):
+        _, y, _, height = line["rect"]
+        center = (0, y + height / 2, viewport, tolerance)
+        bounds = color_bounds(image, config, center, background)
+        results.extend([
+            measured_edges(label + "背景横向边缘", "实绘", [left, left + width],
+                           bounds[::2] if bounds else None, tolerance),
+            x_coordinate(lines, label, left + padding),
+        ])
+        if index < 2:
+            for side, color, expected in (("行首", blue, [0, left]),
+                                          ("行尾", (170, 170, 170) if index == 0 else brown,
+                                           [left + width, left + width + right])):
+                edges = color_bounds(image, config, center, color)
+                results.append(measured_edges(label + side + "边框", "实绘", expected,
+                                              edges[::2] if edges else None, tolerance))
+    _, y, _, height = selected[0]["rect"]
+    results.extend(dashed_edges(image, config, y, height, widths[0]))
+    results.extend(minimum_block_edges(image, config, selected[2]["rect"][1], viewport, tolerance))
+    return results
+
+
+def relative_font_checks(lines, config):
+    base = config["baseFontSize"]
+    scale = config["overrides"]["fontSize"] / base
+    sizes = (("1.4em", 17 * 1.4), ("120%", 17 * 1.2), ("1.2rem", base * 1.2))
+    results = []
+    for prefix, size in sizes:
+        line = find_line(lines, prefix)
+        actual = [line["style"].get(key) for key in ("fontSize", "usedFontSize")] if line else None
+        results.append(measured_edges(prefix + " 相对字号的计算值及布局用值", "布局与级联",
+                                      [size * scale] * 2, actual if actual and None not in actual else None, 0.25))
+    return results
+
+
+def flex_distribution_checks(paint_results, config):
+    if len(paint_results) != 3:
+        return []
+    grow, shrink, paired = (item["observed"] for item in paint_results)
+    if len(paired) != 2:
+        return []
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    width, gap, stroke = 300, 10 * scale, 1
+    available = width - 2 * gap
+    cases = (
+        ("正剩余空间按 1:2 分配", (40, 40, 60), (1, 2, 0)),
+        ("负剩余空间按缩减因子与基准宽分配", (180, 180, 180), (2 * 180, 180, 180)),
+        ("零基准三等分", (0, 0, 0), (1, 1, 1)),
+        ("百分比基准按容器宽解析后分配", (0.20 * width, 0.40 * width, 0.20 * width), (0, 1, 2)),
+    )
+    # 两侧抗锯齿各容许一个物理像素，另计实测保留两位小数的取整。
+    tolerance = 2 / config["dpr"] + 0.005
+    results = []
+    for (name, bases, weights), observed in zip(cases, (grow, shrink, *paired)):
+        free = available - sum(bases)
+        inner = [base + free * weight / sum(weights) - 2 * stroke for base, weight in zip(bases, weights)]
+        results.append(measured_edges(name, "实绘", inner, observed, tolerance))
+    return results
+
+
 def vertical_groups(pages):
     groups = []
     for page in pages:
@@ -502,6 +605,12 @@ def case_checks(case, chapter, config, directory, preset):
         results = [item for item in results if item["name"] != "专属行为证据"]
         png = png_decode((directory / pages[0]["png"]).read_bytes())
         results.extend(box_model_checks(number, png, lines, config))
+    if number == "117" and len(pages) == 1:
+        results = [item for item in results if item["name"] != "专属行为证据"]
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        results.extend(logical_box_checks(png, config, lines))
+    if number == "39":
+        results.extend(relative_font_checks(lines, config))
     if number == "15":
         results.extend(typography_checks(lines))
     if number == "60":
@@ -510,7 +619,13 @@ def case_checks(case, chapter, config, directory, preset):
                              "本样例仅含纯文字", None))
         if len(pages) == 1:
             results.extend(bleed_checks(png_decode((directory / pages[0]["png"]).read_bytes()), config, lines))
-    results.extend(image_checks(number, pages, config, directory, png_decode))
+    paint_results = image_checks(number, pages, config, directory, png_decode)
+    if number == "94" and len(pages) == 1:
+        distribution = flex_distribution_checks(paint_results, config)
+        if len(distribution) == 4:
+            results = [item for item in results if item["name"] != "专属行为证据"]
+            results.extend(distribution)
+    results.extend(paint_results)
     if number in PAINT_SWATCHES:
         results.extend(paint_swatches(number, pages, directory, png_decode))
     if number == "68":

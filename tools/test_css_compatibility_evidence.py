@@ -115,6 +115,44 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         self.assertEqual(["失败", "通过", "通过", "失败", "通过", "通过"],
                          [item["status"] for item in evidence.box_model_checks("23", image, lines, config)])
 
+    def test_minimum_logical_block_size_rejects_moved_bottom_border(self):
+        blue = bytes((51, 102, 153)) * 20
+        brown = bytes((153, 102, 51)) * 20
+        blank = b"\xff" * 60
+        rows = [blank] * 80
+        rows[2:4] = [blue] * 2
+        rows[64:68] = [brown] * 4
+        config = {"contentHeight": 80, "insets": [0, 0, 0, 0], "dpr": 1}
+        image = (20, 80, 3, rows)
+        self.assertEqual(["通过", "通过"], [item["status"] for item in
+                                         evidence.minimum_block_edges(image, config, 4, 20, 1)])
+        rows[64:72] = [blank] * 4 + [brown] * 4
+        self.assertEqual(["通过", "失败"], [item["status"] for item in
+                                         evidence.minimum_block_edges(image, config, 4, 20, 1)])
+
+    def test_relative_font_sizes_reject_using_the_parent_as_the_rem_base(self):
+        config = {"baseFontSize": 16, "overrides": {"fontSize": 20}}
+        lines = [{"displayText": label, "style": {"fontSize": size, "usedFontSize": size}}
+                 for label, size in (("1.4em", 29.75), ("120%", 25.5), ("1.2rem", 24))]
+        self.assertEqual(["通过"] * 3, [item["status"] for item in evidence.relative_font_checks(lines, config)])
+        lines[2]["style"]["usedFontSize"] = 25.5
+        self.assertEqual(["通过", "通过", "失败"], [item["status"] for item in evidence.relative_font_checks(lines, config)])
+
+    def test_flex_distribution_rejects_distortion_with_same_total_width(self):
+        config = {"baseFontSize": 16, "overrides": {"fontSize": 16}, "dpr": 3}
+        paint_results = [
+            {"observed": (84 + 2 / 3, 131 + 1 / 3, 58)},
+            {"observed": (48, 113, 113)},
+            {"observed": [(91 + 1 / 3,) * 3, (58, 131 + 1 / 3, 84 + 2 / 3)]},
+        ]
+        self.assertEqual(["通过"] * 4,
+                         [item["status"] for item in evidence.flex_distribution_checks(paint_results, config)])
+        paint_results[0]["observed"] = (86 + 2 / 3, 129 + 1 / 3, 58)
+        self.assertEqual(["失败", "通过", "通过", "通过"],
+                         [item["status"] for item in evidence.flex_distribution_checks(paint_results, config)])
+        paint_results[2]["observed"].pop()
+        self.assertEqual([], evidence.flex_distribution_checks(paint_results, config))
+
     def test_font_diagnostics_distinguish_missing_values_and_native_measurement_override(self):
         lines = [
             {"displayText": "Small Caps Abc", "typographyDiagnostics": {
