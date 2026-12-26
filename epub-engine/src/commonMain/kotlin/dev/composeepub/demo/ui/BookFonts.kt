@@ -160,11 +160,12 @@ internal class BookFontRequest(
     val assetPath: String? = null,
 ) {
     val bytes get() = resource.bytes
+    val sha256 get() = resource.sha256
     val variations = if (variable) FontVariation.Settings(FontVariation.weight(weight.weight)) else FontVariation.Settings()
 
     fun inMemory(create: (String, () -> ByteArray, FontWeight, FontStyle, FontVariation.Settings) -> Font): LoadedBookFont {
         // Compose 缓存会比较字体标识。同一路径的不同书籍可以带不同字体。
-        val identity = "epub:${resource.sha256}:$variable"
+        val identity = "epub:$sha256:$variable"
         var data: ByteArray? = bytes
         val font = create(identity, { checkNotNull(data) }, weight, style, variations)
         return LoadedBookFont(font) { data = null }

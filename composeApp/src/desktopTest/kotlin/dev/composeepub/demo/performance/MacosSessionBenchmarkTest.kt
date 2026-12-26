@@ -85,7 +85,7 @@ private class SessionProbe(directory: File) {
     private val fonts = BookFonts(platform.applicationFonts, platform.buildChain, platform.systemFont) { request ->
         platform.load(request, resolver.value)?.let { loaded ->
             fontLoads.incrementAndGet()
-            fontBytes[digest(request.bytes)] = request.bytes.size
+            fontBytes[request.sha256] = request.bytes.size
             LoadedBookFont(loaded.font) { loaded.release(); fontReleases.incrementAndGet() }.also { it.covers = loaded.covers }
         }
     }.also { it.fontRunClusters = platform.fontRunClusters }
