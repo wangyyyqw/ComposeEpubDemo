@@ -237,6 +237,8 @@ internal val UA_RULES: List<CssRule> = buildList {
         u, ins { text-decoration: underline }
         del, s, strike { text-decoration: line-through }
         abbr[title] { text-decoration: dotted underline }
+        q::before { content: open-quote }
+        q::after { content: close-quote }
         rt { font-size: 50%; text-indent: 0 }
         big { font-size: larger }
         h1, h2, h3, h4, h5, h6 { font-weight: bold; page-break-after: avoid }
