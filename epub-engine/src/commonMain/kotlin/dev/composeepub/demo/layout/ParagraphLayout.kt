@@ -1404,24 +1404,15 @@ private class LineSources(
         indent: Float, offsetX: Float,
     ): MeasuredLine {
         val paragraphLocal = spaced != null
-        val start = if (paragraphLocal) 0 else paragraphStart
+        val rebase = if (paragraphLocal) paragraphStart else 0
+        val start = paragraphStart - rebase
         val end = if (paragraphLocal) layoutEnd else paragraphEnd
-        val runs = if (paragraphLocal) paragraph.sourceRuns.mapNotNull { it.intersectLayout(paragraphStart, paragraphEnd, paragraphStart) }
-            else runsInLine(start, end)
+        val runs = runsInLine(paragraphStart, paragraphEnd, rebase)
         val images = if (paragraphLocal) imagesInSegment(layout, paragraphStart, paragraphEnd)
             else imagesInLine(layout, end)
         val boxes = if (paragraphLocal) boxesInSegment(layout, paragraphStart, paragraphEnd)
             else boxesInLine(layout, end)
-        val markers = if (paragraphLocal) paragraph.sourceMarkers.filter { it.layoutOffset in paragraphStart until paragraphEnd }
-            .map { it.copy(layoutOffset = it.layoutOffset - paragraphStart) }
-            else markersInLine(end)
-        // 绘制来源按行归零；CFI 对象锚点则与段内绝对 box.layoutOffset 比较。
-        val anchorRuns = if (paragraphLocal) paragraph.sourceRuns.mapNotNull {
-            it.intersectLayout(paragraphStart, paragraphEnd)
-        } else runs
-        val anchorMarkers = if (paragraphLocal) paragraph.sourceMarkers.filter {
-            it.layoutOffset in paragraphStart until paragraphEnd
-        } else markers
+        val markers = markersInLine(paragraphEnd, rebase)
         val endOffset = paragraph.sourceBoundaryAt(paragraphEnd)
         val sourceStyles = stylesInLine(paragraphStart, paragraphEnd)
         val styles = if (paragraphLocal) sourceStyles.mapNotNull { range ->
@@ -1448,8 +1439,8 @@ private class LineSources(
             sourceRuns = runs,
             sourceMarkers = markers,
             hardBreak = paragraph.text.text.getOrNull(paragraphEnd - 1) == '\n' && paragraphEnd > paragraphStart,
-            firstCfi = firstAnchor(anchorRuns, anchorMarkers, boxes),
-            endCfi = endAnchor(anchorRuns, anchorMarkers, boxes),
+            firstCfi = firstAnchor(runs, markers, boxes, rebase),
+            endCfi = endAnchor(runs, markers, boxes, rebase),
             layoutStart = start,
             layoutEnd = end,
             textLayout = layout,
@@ -1498,31 +1489,38 @@ private class LineSources(
         return copy(left = if (width > 0f) minOf(left, start) else start, right = maxOf(right, end))
     }
 
-    private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
+    private fun firstAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>,
+        boxes: List<Pair<InlineBox, Float>>, rebase: Int): String? {
         val text = runs.firstOrNull()
-        val objectMarker = markers.firstOrNull { it.isObjectAnchor(boxes) && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE) }
-        return objectMarker?.let { objectAnchor(it, boxes, false) } ?:
+        val objectMarker = markers.firstOrNull {
+            it.isObjectAnchor(boxes, rebase) && it.layoutOffset < (text?.layoutStart ?: Int.MAX_VALUE)
+        }
+        return objectMarker?.let { objectAnchor(it, boxes, rebase, false) } ?:
             text?.let { cfi.pointAt(it.domPath, it.domStart) } ?: boxes.firstOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
-    private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>, boxes: List<Pair<InlineBox, Float>>): String? {
+    private fun endAnchor(runs: List<ReaderSourceRun>, markers: List<ReaderSourceMarker>,
+        boxes: List<Pair<InlineBox, Float>>, rebase: Int): String? {
         val text = runs.lastOrNull()
-        val objectMarker = markers.lastOrNull { it.isObjectAnchor(boxes) && it.layoutOffset >= (text?.layoutEnd ?: 0) }
-        return objectMarker?.let { objectAnchor(it, boxes, true) } ?: text?.let { run ->
+        val objectMarker = markers.lastOrNull {
+            it.isObjectAnchor(boxes, rebase) && it.layoutOffset >= (text?.layoutEnd ?: 0)
+        }
+        return objectMarker?.let { objectAnchor(it, boxes, rebase, true) } ?: text?.let { run ->
             val alias = run.aliases.lastOrNull { it.layoutOffset == run.layoutEnd - 1 }
             if (alias != null) cfi.pointAt(alias.domPath, alias.domEnd) else cfi.pointAt(run.domPath, run.domEnd)
         } ?: boxes.lastOrNull()?.first?.domPath?.let { cfi.pointAt(it) }
     }
 
-    private fun objectAnchor(marker: ReaderSourceMarker, boxes: List<Pair<InlineBox, Float>>, end: Boolean): String? {
-        val content = boxes.firstOrNull { it.first.layoutOffset == marker.layoutOffset }?.first?.content
+    /** CFI 复用行内来源；只有对象盒查询需要恢复段内偏移。 */
+    private fun objectAnchor(marker: ReaderSourceMarker, boxes: List<Pair<InlineBox, Float>>, rebase: Int, end: Boolean): String? {
+        val content = boxes.firstOrNull { it.first.layoutOffset == marker.layoutOffset + rebase }?.first?.content
         return (if (end) content?.endCfi else content?.firstCfi)
             ?: marker.domPath?.let { cfi.pointAt(it) }
     }
 
-    private fun ReaderSourceMarker.isObjectAnchor(boxes: List<Pair<InlineBox, Float>>): Boolean = domPath != null &&
+    private fun ReaderSourceMarker.isObjectAnchor(boxes: List<Pair<InlineBox, Float>>, rebase: Int): Boolean = domPath != null &&
         (kind == ReaderSourceMarkerKind.Image || kind == ReaderSourceMarkerKind.InlineBox &&
-            boxes.any { it.first.layoutOffset == layoutOffset && it.first.content != null })
+            boxes.any { it.first.layoutOffset == layoutOffset + rebase && it.first.content != null })
 
     private fun stylesInLine(start: Int, end: Int): List<AnnotatedString.Range<InlineStyle>> {
         val styles = paragraph.styles
@@ -1532,17 +1530,19 @@ private class LineSources(
         return styles.subList(styleIndex, limit)
     }
 
-    private fun markersInLine(end: Int): List<ReaderSourceMarker> = buildList {
+    private fun markersInLine(end: Int, rebase: Int): List<ReaderSourceMarker> = buildList {
         while (markerIndex < paragraph.sourceMarkers.size && paragraph.sourceMarkers[markerIndex].layoutOffset < end) {
-            add(paragraph.sourceMarkers[markerIndex++])
+            val marker = paragraph.sourceMarkers[markerIndex++]
+            if (rebase == 0) add(marker)
+            else if (marker.layoutOffset >= rebase) add(marker.copy(layoutOffset = marker.layoutOffset - rebase))
         }
     }
 
-    private fun runsInLine(start: Int, end: Int): List<ReaderSourceRun> = buildList {
+    private fun runsInLine(start: Int, end: Int, rebase: Int): List<ReaderSourceRun> = buildList {
         val runs = paragraph.sourceRuns
         while (runIndex < runs.size && runs[runIndex].layoutStart < end) {
             val run = runs[runIndex]
-            if (run.layoutEnd > start) run.intersectLayout(start, end)?.let(::add)
+            if (run.layoutEnd > start) run.intersectLayout(start, end, rebase)?.let(::add)
             if (run.layoutEnd > end) break
             runIndex++
         }

@@ -189,6 +189,24 @@ class TextSpacingTrimLayoutTest {
     }
 
     @Test
+    fun `续行末尾非空原子盒以盒内原文作为结束CFI`() {
+        val source = "甲乙丙！丁戊，己庚辛。"
+        val result = fixture("<p>甲乙丙！<span class='atom'>丁</span>戊，己庚辛。</p>",
+            ".atom{display:inline-block;width:18px;height:28px;margin:0 2px;vertical-align:baseline}",
+            width = 72)
+        val page = result.pages.single()
+        val box = page.inlineBoxes.single()
+        val line = page.lines.single { it.textLayout.layoutInput.placeholders.isNotEmpty() }
+        assertEquals(1, page.lines.indexOf(line))
+        assertEquals("丙！\uFFFC", displayText(line))
+        assertEquals(2, line.sourceMarkers.single { it.kind == ReaderSourceMarkerKind.InlineBox }.layoutOffset)
+        val cfi = ChapterCfiIndex(result.chapter)
+        val content = assertNotNull(cfi.resolve(assertNotNull(box.contentCfi)))
+        assertEquals(cfi.pointAt(content.sourcePath, 1), line.endCfi)
+        assertEquals(source, page.sourceText)
+    }
+
+    @Test
     fun `压缩标点续页不丢失行内局部来源和CFI`() {
         val text = "甲乙丙！丁戊己？庚辛壬。".repeat(6)
         val result = fixture("<p>$text</p>", width = 72, height = 64)
