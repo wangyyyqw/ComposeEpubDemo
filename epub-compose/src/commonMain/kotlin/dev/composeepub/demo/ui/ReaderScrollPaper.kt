@@ -175,10 +175,11 @@ internal fun ReaderScrollPaper(
         }
     }
     LaunchedEffect(reader, list) {
-        snapshotFlow {
-            val currentPages = latestPages.value
-            list.layoutInfo.visibleItemsInfo.mapNotNull { currentPages.getOrNull(it.index)?.chapterIndex }.distinct()
-        }.collectLatest { chapters -> chapters.forEach(reader::prepareScrollChapter) }
+        snapshotFlow { scrollPreparationChapter(reader, list, latestPages.value) }.collectLatest { chapter ->
+            if (chapter == null) return@collectLatest
+            if (chapter == reader.currentChapterIndex) reader.prepareTarget(PageTarget(chapter, 0))
+            else reader.prepareScrollChapter(chapter)
+        }
     }
 
     val tapHandler = rememberUpdatedState<(Offset) -> Unit> { position ->
@@ -252,6 +253,27 @@ internal fun ReaderScrollPaper(
             }
         }
     }
+}
+
+/** 章界已进入视口时请求尚无切片的邻章，离开章界后恢复普通预排与预算淘汰。 */
+private fun scrollPreparationChapter(reader: ReaderSession, list: LazyListState, pages: List<ReaderScrollPage>): Int? {
+    if (reader.currentPage == null || reader.navigationState is ReaderNavigationState.Loading ||
+        reader.scrollRestorePosition != null) return null
+    val visible = list.layoutInfo.visibleItemsInfo.filter { item ->
+        pages.getOrNull(item.index)?.let(::scrollPageKey) == item.key
+    }
+    val first = visible.firstOrNull()?.index ?: return null
+    val last = visible.last().index
+    val current = reader.currentChapterIndex
+    val previous = (current - 1).takeIf {
+        it >= 0 && (pages[first].chapterIndex < current || pages[first].chapterIndex == current &&
+            pages.getOrNull(first - 1)?.chapterIndex != current)
+    }
+    val next = (current + 1).takeIf {
+        it < reader.chapterCount && (pages[last].chapterIndex > current || pages[last].chapterIndex == current &&
+            reader.currentChapterPageCount != null && pages.getOrNull(last + 1)?.chapterIndex != current)
+    }
+    return if (list.lastScrolledBackward) previous ?: next ?: current else next ?: previous ?: current
 }
 
 internal fun continuousContentBottomDp(

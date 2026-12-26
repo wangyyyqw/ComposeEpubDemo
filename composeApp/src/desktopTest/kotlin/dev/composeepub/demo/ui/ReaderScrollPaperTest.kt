@@ -164,6 +164,28 @@ class ReaderScrollPaperTest {
             assertTrue(positions.size > notifications, "恢复后的用户位置仍应保存")
         }
     }
+
+    @Test
+    fun `紧预算下到达章尾会准备缺失邻章且真实拖动可跨章`() = withScrollSession(
+        List(2) { index -> "<p>${"第${index}章连续正文文字。".repeat(160)}</p>" },
+        cacheBudget = ChapterCacheBudget(0),
+    ) { reader, _, _, _ ->
+        withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+            paper.settle()
+            assertNull(reader.pageAt(PageTarget(1, 0)), "远离章尾时邻章预排应受预算限制")
+            reader.commit(PageTarget(0, null))
+            paper.until { reader.pageAt(PageTarget(1, 0)) != null && reader.scrollRestorePosition == null }
+            assertEquals(0, reader.currentChapterIndex)
+            repeat(6) {
+                if (reader.currentChapterIndex != 0) return@repeat
+                paper.drag(Offset(paper.size.width / 2f, paper.size.height * .8f),
+                    Offset(paper.size.width / 2f, paper.size.height * .2f))
+                paper.settle()
+            }
+            assertEquals(1, reader.currentChapterIndex)
+            assertEquals(1, paper.viewport().chapterIndex)
+        }
+    }
 }
 
 private fun paperPreferences() = ReaderPreferences(

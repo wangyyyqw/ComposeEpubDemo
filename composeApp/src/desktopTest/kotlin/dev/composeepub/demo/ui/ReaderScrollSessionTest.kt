@@ -164,6 +164,25 @@ class ReaderScrollSessionTest {
     }
 
     @Test
+    fun `滚动宿主报告当前章时保留预算外的显式邻章`() = withScrollSession(
+        List(2) { index -> "<p>${"第${index}章连续滚动。".repeat(60)}</p>" },
+        cacheBudget = ChapterCacheBudget(0),
+    ) { reader, _, measurer, _ ->
+        reader.setViewport(IntSize(170, 100), measurer)
+        awaitScrollPage { reader.currentChapterPageCount != null }
+        reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+        reader.prepareScrollChapter(1)
+        awaitScrollPage { reader.pageAt(PageTarget(1, 0)) != null }
+        assertTrue(reader.cacheUsage.overBudget)
+        reader.commit(PageTarget(0, null))
+        reader.prepareScrollChapter(0)
+        val next = reader.scrollPages.first { it.chapterIndex == 1 }
+        reader.stageScrollPosition(1, next.pageIndex, 0f, reader.navigationVersion)
+        assertEquals(1, reader.currentChapterIndex)
+        assertNull(reader.pageAt(PageTarget(0, 0)))
+    }
+
+    @Test
     fun `邻章切片链接解析使用显式章节上下文`() = withScrollSession(
         listOf(
             "<p>第一章普通正文。</p>",
@@ -254,6 +273,7 @@ private fun scrollHit(
 internal fun withScrollSession(
     bodies: List<String>,
     missingFirst: Boolean = false,
+    cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
     test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
 ) = withEpubBook(progressBookEntries(bodies, "p { margin:0; padding:0; text-align:left; }").let {
     if (missingFirst) it - "OPS/chapter0.xhtml" else it
@@ -264,7 +284,7 @@ internal fun withScrollSession(
         val resolver = createFontFamilyResolver()
         val positions = mutableListOf<String>()
         val reader = ReaderSession(book, { _: ByteArray -> null }, fonts, lazyOf(resolver),
-            CoroutineScope(coroutineContext + job), onPositionChanged = { positions += it })
+            CoroutineScope(coroutineContext + job), onPositionChanged = { positions += it }, cacheBudget = cacheBudget)
         try {
             test(reader, book, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), positions)
         } finally {

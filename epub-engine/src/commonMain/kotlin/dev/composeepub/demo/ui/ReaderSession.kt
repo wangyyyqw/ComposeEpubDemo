@@ -892,6 +892,7 @@ class ReaderSession internal constructor(
     /** 为列表边缘准备邻章，失败或预算拒绝时允许下次再次尝试。 */
     fun prepareScrollChapter(index: Int) {
         if (index !in nearbyChapterIndices()) return
+        if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll && index == chapterIndex) return
         prepareTarget(PageTarget(index, 0))
     }
 
