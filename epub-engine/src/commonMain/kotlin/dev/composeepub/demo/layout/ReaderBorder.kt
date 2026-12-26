@@ -117,9 +117,11 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     if (side.style == CssBorderStyle.Dashed || side.style == CssBorderStyle.Dotted) {
         val center = outer.deflate(width / 2f)
         if (center.isEmpty) return false
-        val stroke = Stroke(width, pathEffect = PathEffect.dashPathEffect(side.dashIntervals()))
+        val path = shape.shape(center, -width / 2f)
         clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-            drawPath(shape.shape(center, -width / 2f), color, style = stroke, blendMode = blend)
+            if (side.style == CssBorderStyle.Dotted) drawRoundDots(path, width, color, blend, closed = true)
+            else drawPath(path, color, style = Stroke(width, pathEffect = PathEffect.dashPathEffect(side.dashIntervals())),
+                blendMode = blend)
         }
         return true
     }
@@ -397,7 +399,8 @@ private fun DrawScope.drawBorderSide(side: CssBorderSide, box: Rect, index: Int)
             stripe(0f, width / 3f)
             stripe(width * 2f / 3f, width / 3f)
         }
-        CssBorderStyle.Dashed, CssBorderStyle.Dotted -> drawPattern(side, box, index, length)
+        CssBorderStyle.Dashed -> drawDashes(side, box, index, length)
+        CssBorderStyle.Dotted -> drawSideDots(box, index, width, color)
         else -> {
             if (width < 2f) stripe(0f, width) else {
                 stripe(0f, width / 2f, borderShade(side.style, color, index, true))
@@ -407,11 +410,40 @@ private fun DrawScope.drawBorderSide(side: CssBorderSide, box: Rect, index: Int)
     }
 }
 
-private fun DrawScope.drawPattern(side: CssBorderSide, box: Rect, index: Int, length: Float) {
+private fun DrawScope.drawSideDots(box: Rect, side: Int, width: Float, color: Color) {
+    val radius = width / 2f
+    val length = if (side % 2 == 0) box.width else box.height
+    // 保持直边的起点相位。短边仍有一个居中圆点，并按边框盒裁切。
+    val first = minOf(radius, length / 2f)
+    val path = Path().apply {
+        when (side) {
+            0 -> {
+                moveTo(box.left + first, box.top + radius)
+                lineTo(box.right, box.top + radius)
+            }
+            1 -> {
+                moveTo(box.right - radius, box.top + first)
+                lineTo(box.right - radius, box.bottom)
+            }
+            2 -> {
+                moveTo(box.left + first, box.bottom - radius)
+                lineTo(box.right, box.bottom - radius)
+            }
+            else -> {
+                moveTo(box.left + radius, box.top + first)
+                lineTo(box.left + radius, box.bottom)
+            }
+        }
+    }
+    clipRect(box.left, box.top, box.right, box.bottom) {
+        drawRoundDots(path, width, color, BlendMode.SrcOver)
+    }
+}
+
+private fun DrawScope.drawDashes(side: CssBorderSide, box: Rect, index: Int, length: Float) {
     val width = side.effectiveWidth
-    val dotted = side.style == CssBorderStyle.Dotted
-    val dash = width * if (dotted) 1f else if (width < 3f) 3f else 2f
-    val gap = width * if (!dotted && width < 3f) 2f else 1f
+    val dash = width * if (width < 3f) 3f else 2f
+    val gap = width * if (width < 3f) 2f else 1f
     val color = Color((side.color ?: 0xFF000000u).toInt())
     var position = 0f
     while (position < length) {

@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StampedPathEffectStyle
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -17,6 +19,7 @@ import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxShadow
 import dev.composeepub.demo.css.CssLength
+import kotlin.math.floor
 
 /** 圆角取自原边框盒，轮廓扩张时直角仍保持直角。 */
 internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: Boolean = false): Path {
@@ -121,11 +124,22 @@ internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Bo
 
 internal fun CssBorderSide.dashIntervals(): FloatArray {
     val width = effectiveWidth
-    return when {
-        style == CssBorderStyle.Dotted -> floatArrayOf(width, width)
-        width < 3f -> floatArrayOf(width * 3f, width * 2f)
-        else -> floatArrayOf(width * 2f, width)
-    }
+    return if (width < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
+}
+
+internal fun DrawScope.drawRoundDots(path: Path, width: Float, color: Color, blend: BlendMode, closed: Boolean = false) {
+    val period = width * 2f
+    if (period <= 0f || !period.isFinite()) return
+    // 闭合轮廓均匀分配余量，避免最后一个点在接缝处与首点重叠。
+    val advance = if (closed) {
+        val length = PathMeasure().apply { setPath(path, false) }.length
+        if (length <= 0f || !length.isFinite()) return
+        (length / floor(length.toDouble() / period).coerceAtLeast(1.0)).toFloat()
+    } else period
+    val radius = width / 2f
+    val dot = Path().apply { addOval(Rect(-radius, -radius, radius, radius)) }
+    val effect = PathEffect.stampedPathEffect(dot, advance, 0f, StampedPathEffectStyle.Translate)
+    drawPath(path, color, style = Stroke(width, pathEffect = effect), blendMode = blend)
 }
 
 private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: Boolean) {
@@ -136,9 +150,13 @@ private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: 
     val delta = decoration.offset + width / 2f
     val rect = background.paintRect(density, prepared).inflate(delta)
     if (width <= 0f || rect.isEmpty) return
+    if (line.style == CssBorderStyle.Dotted) {
+        val color = Color(checkNotNull(line.color).toInt())
+        return drawRoundDots(box.shape(rect, delta, outline = true), width, color, BlendMode.SrcOver, closed = true)
+    }
     val dash = when (line.style) {
         CssBorderStyle.Solid -> null
-        CssBorderStyle.Dashed, CssBorderStyle.Dotted -> line.dashIntervals()
+        CssBorderStyle.Dashed -> line.dashIntervals()
         else -> {
             val border = ReaderBorder(CssBorders(line, line, line, line), rect.inflate(width / 2f), true, true)
             return drawReaderBorder(border, BlendMode.SrcOver)

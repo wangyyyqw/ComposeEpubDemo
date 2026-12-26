@@ -12,9 +12,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
 import dev.composeepub.demo.css.CssBorders
+import dev.composeepub.demo.css.CssClipPath
+import dev.composeepub.demo.css.CssClipPathKind
+import dev.composeepub.demo.css.CssInsets
+import dev.composeepub.demo.css.CssLength
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
 import java.security.MessageDigest
@@ -95,9 +100,58 @@ class UniformBorderPaintTest {
         }
     }
 
-    private fun raster(draw: DrawScope.() -> Unit): ByteArray =
-        Surface.makeRasterN32Premul(192, 150).use { surface ->
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(192f, 150f)) {
+    @Test
+    fun `四边混合线型保留虚线方端和双线间隙并绘制圆点`() {
+        fun side(style: CssBorderStyle) = CssBorderSide(4f, style, 0xFF000000u)
+        val sides = CssBorders(side(CssBorderStyle.Solid), side(CssBorderStyle.Dashed),
+            side(CssBorderStyle.Dotted), side(CssBorderStyle.Double))
+        val box = Rect(4f, 5f, 176.5f, 42.7f)
+        val pixels = raster(width = 600) { drawReaderBorder(ReaderBorder(sides, box, true, true), BlendMode.SrcOver) }
+        fun ink(x: Int, y: Int) = channel(pixels, x, y, 600)
+        assertEquals(0, ink(60, 16))
+        assertEquals(0, ink(528, 51))
+        assertEquals(255, ink(528, 43))
+        assertEquals(0, ink(13, 60))
+        assertEquals(255, ink(18, 60))
+        assertEquals(0, ink(23, 60))
+        assertEquals(0, ink(42, 122))
+        assertEquals(255, ink(36, 127))
+        assertEquals(255, ink(54, 122))
+    }
+
+    @Test
+    fun `圆角点线在分页续片只绘制有效侧边`() {
+        val side = CssBorderSide(4f, CssBorderStyle.Dotted, 0xFF000000u)
+        val sides = CssBorders(side, side, side, side)
+        val radius = CssClipPath(CssClipPathKind.Inset, insetRadiiX = List(4) { CssLength(8f) },
+            insetRadiiY = List(4) { CssLength(8f) })
+        val rounded = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.BorderBox, radius)
+        val border = ReaderBorder(sides, Rect(4f, 5f, 54f, 41f), true, true, roundedBox = rounded)
+        val full = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+        val continued = raster { drawReaderBorder(border.copy(starts = false, ends = false), BlendMode.SrcOver) }
+        val top = (42..138).map { channel(full, it, 21) }
+        assertTrue(0 in top && 255 in top)
+        assertTrue((42..138).all { channel(continued, it, 21) == 255 && channel(continued, it, 117) == 255 })
+        assertTrue((39..98).any { channel(continued, 18, it) == 0 })
+    }
+
+    @Test
+    fun `单独短侧边保留居中圆点并裁切到盒范围`() {
+        val side = CssBorderSide(4f, CssBorderStyle.Dotted, 0xFF000000u)
+        val border = ReaderBorder(CssBorders(left = side), Rect(4f, 5f, 8f, 8f), true, true)
+        val pixels = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+        assertEquals(0, channel(pixels, 18, 19))
+        assertEquals(255, channel(pixels, 18, 14))
+        assertEquals(255, channel(pixels, 18, 24))
+    }
+
+    private fun channel(pixels: ByteArray, x: Int, y: Int, width: Int = 192): Int =
+        pixels[(y * width + x) * 4].toInt() and 255
+
+    private fun raster(width: Int = 192, height: Int = 150, draw: DrawScope.() -> Unit): ByteArray =
+        Surface.makeRasterN32Premul(width, height).use { surface ->
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+                Size(width.toFloat(), height.toFloat())) {
                 drawRect(Color.White)
                 scale(3f, pivot = Offset.Zero, block = draw)
             }
