@@ -6,7 +6,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from benchmark_probes import instrument, instrument_pagination
+from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare
@@ -46,6 +46,9 @@ class BenchmarkTest(unittest.TestCase):
             code = (project / UI / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
             self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
+            layout = project / UI.parent / "layout"
+            self.assertIn("benchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
+            self.assertNotIn("withTextStyleCache", (layout / "BenchmarkTextMeasurement.kt").read_text())
 
     def test_benchmark_probe_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,6 +57,11 @@ class BenchmarkTest(unittest.TestCase):
             ui.mkdir(parents=True)
             for name in ("ReaderSession.kt", "BookFonts.kt"):
                 (ui / name).write_text((ROOT / UI / name).read_text())
+            layout = ui.parent / "layout"
+            layout.mkdir()
+            for name in TEXT_MEASURE_FILES:
+                path = layout / f"{name}.kt"
+                path.write_text((ROOT / UI.parent / "layout" / path.name).read_text())
             instrument(project)
             code = (ui / "ReaderSession.kt").read_text()
             self.assertIn("fun benchmarkUsage()", code)
@@ -64,6 +72,11 @@ class BenchmarkTest(unittest.TestCase):
                             code.index("private fun prepareDisplayChapter(")))
             self.assertIn('if (cached != null) timer.sample("cascade")', code)
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
+            self.assertIn("withBenchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
+            self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epub-engine/src/androidMain/kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.android.kt").read_text())
+            path = "kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.kt"
+            self.assertTrue((project / "epub-engine/src/commonMain" / path).is_file())
+            self.assertFalse((project / "epub-engine/src/androidMain" / path).exists())
 
     def test_first_nonempty_batch_is_measured_before_delivery(self):
         source = (ROOT / UI / "ReaderSession.kt").read_text()
@@ -75,6 +88,9 @@ class BenchmarkTest(unittest.TestCase):
         guard = code.index("if (!firstPageMeasured && added.isNotEmpty())", callback)
         self.assertLess(code.index("firstPageMeasured = true", guard), code.index(sample))
         self.assertLess(code.index(sample), code.index("pending.addAll(added)", callback))
+        self.assertLess(code.index("val permitStart"), code.index("rendering.acquire(owner, priority)"))
+        self.assertLess(code.index("benchmark.firstStable()", guard), code.index("benchmark.reportText()", guard))
+        self.assertIn("acceptPages(index, result)\n                batch.content.benchmark.published(", code)
 
     def test_missing_or_duplicate_pagination_marker_aborts(self):
         source = (ROOT / UI / "ReaderSession.kt").read_text()
@@ -173,6 +189,20 @@ class BenchmarkTest(unittest.TestCase):
             {"name": "firstPage", "durationMs": 60},
         ]}, tail["slowest"])
         self.assertEqual([], result["after"]["tailSamples"]["notes/reflow"]["p95"]["stages"])
+
+    def test_text_measurements_keep_counts_separate_and_ignore_other_chapter_and_warmup(self):
+        before, after = report(100_000_000), report(75_000_000)
+        next(row for row in after["samples"] if row[:2] == ["notes-2", "open"])[2] = 90_000_000
+        after["textMeasurements"] = [
+            ["notes-0", "open", 0, 999, 900_000_000],
+            ["notes-2", "open", 1, 99, 90_000_000],
+            ["notes-2", "open", 0, 7, 3_000_000],
+            ["notes-3", "open", 0, 0, 0],
+        ]
+        result = compare(before, after)["after"]
+        self.assertEqual([{"calls": 7, "wallMs": 3}], result["tailSamples"]["notes/open"]["slowest"]["textMeasurements"])
+        self.assertEqual({"count": 2, "p50": 3.5, "p95": 7, "p99": 7}, result["textMeasurements"]["notes/open"]["calls"])
+        self.assertEqual(1.5, result["textMeasurements"]["notes/open"]["wall"]["p50Ms"])
 
     def test_incomplete_frames(self):
         after = report(78)

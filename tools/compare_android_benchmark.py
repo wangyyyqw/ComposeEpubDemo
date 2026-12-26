@@ -47,6 +47,12 @@ def summarize(data):
     for label, phase, index, name, duration in stages:
         if index == 0 and phase in ("open", "reflow"):
             first_chapter_stages.setdefault((label, phase), []).append({"name": name, "durationMs": duration / 1e6})
+    text = {}
+    for label, phase, index, calls, wall in data.get("textMeasurements", []):
+        if calls < 0 or wall < 0 or (calls == 0 and wall != 0):
+            raise ValueError(f"无效的同步文字测量 {label}/{phase}")
+        if index == 0 and phase in ("open", "reflow") and not label.endswith("-0"):
+            text.setdefault((label, phase), []).append((calls, wall))
     timed = {}
     warmup = {}
     tail = {}
@@ -59,21 +65,42 @@ def summarize(data):
                 raise ValueError(f"{key} 缺少完整测量轮次")
             warmup[key] = rounds.pop(book + "-0") / 1e6
             timed[key] = percentiles(list(rounds.values()))
-            tail[key] = tail_samples(rounds, phase, first_chapter_stages)
-    return dict(source=data["source"], revision=data["revision"], warmupMs=warmup, timed=timed, tailSamples=tail,
-                peakPssKiB=data["peakPssKiB"],
-                actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in (*ACTIONS, "wait")},
-                crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
-                resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
-                frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
+            tail[key] = tail_samples(rounds, phase, first_chapter_stages, text)
+    result = dict(source=data["source"], revision=data["revision"], warmupMs=warmup, timed=timed, tailSamples=tail,
+                  peakPssKiB=data["peakPssKiB"],
+                  actions={a: percentiles([ns for _, phase, ns in samples if phase == a]) for a in (*ACTIONS, "wait")},
+                  crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
+                  resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
+                  frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
+    if text:
+        result["textMeasurements"] = text_measurement_stats(text)
+    return result
 
 
-def tail_samples(rounds, phase, stages):
+def tail_samples(rounds, phase, stages, text):
     ordered = sorted(rounds.items(), key=lambda sample: sample[1])
     selected = {"p95": ordered[percentile_index(len(ordered), .95)], "slowest": ordered[-1]}
     # 阶段可能重复或包含其他阶段，保留同一轮的原始记录顺序。
-    return {key: {"label": label, "totalMs": duration / 1e6, "stages": stages.get((label, phase), [])}
-            for key, (label, duration) in selected.items()}
+    result = {}
+    for key, (label, duration) in selected.items():
+        sample = {"label": label, "totalMs": duration / 1e6, "stages": stages.get((label, phase), [])}
+        if measures := text.get((label, phase)):
+            sample["textMeasurements"] = [{"calls": calls, "wallMs": wall / 1e6} for calls, wall in measures]
+        result[key] = sample
+    return result
+
+
+def text_measurement_stats(text):
+    groups = {}
+    for (label, phase), measurements in text.items():
+        groups.setdefault(f"{label.split('-')[0]}/{phase}", []).extend(measurements)
+    result = {}
+    for key, measurements in groups.items():
+        calls = sorted(count for count, _ in measurements)
+        result[key] = dict(wall=percentiles([wall for _, wall in measurements]), calls=dict(
+            count=len(calls), p50=statistics.median(calls), p95=calls[percentile_index(len(calls), .95)],
+            p99=calls[percentile_index(len(calls), .99)]))
+    return result
 
 
 def resource_stats(records):

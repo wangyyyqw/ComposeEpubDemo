@@ -36,6 +36,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val frames = JSONArray()
     private val samples = JSONArray()
     private val stages = JSONArray()
+    private val textMeasurements = JSONArray()
     private val usage = JSONArray()
     private val scrollDiagnostics = JSONArray()
     private val frameThread = HandlerThread("EPUB 帧采集")
@@ -48,6 +49,7 @@ class BenchmarkActivity : ComponentActivity() {
     private var status by mutableStateOf("准备采集")
     private var peak = 0L
     private var closedReader: EpubSession? = null
+    private var pagePublication: Pair<Any, Long>? = null
     private fun recordUsage(reader: EpubSession, whenObserved: String) {
         val row = JSONArray().put(label).put(whenObserved)
         reader.benchmarkUsage().forEach { row.put(it) }
@@ -102,11 +104,9 @@ class BenchmarkActivity : ComponentActivity() {
             .put("os", android.os.Build.FINGERPRINT).put("viewport", windowManager.currentWindowMetrics.bounds.toShortString())
             .put("density", resources.displayMetrics.densityDpi)
             .put("samples", samples).put("frames", frames).put("resources", usage).put("stages", stages)
-            .put("scrollDiagnostics", scrollDiagnostics)
-        BenchmarkEvents.record = { chapter, stage, time ->
-            val row = JSONArray().put(label).put(phase).put(chapter).put(stage).put(time)
-            synchronized(stages) { stages.put(row) }
-        }
+            .put("scrollDiagnostics", scrollDiagnostics).put("textMeasurements", textMeasurements)
+        BenchmarkEvents.record = { chapter, stage, time -> recordStage(label, phase, chapter, stage, time) }
+        BenchmarkEvents.capture = ::captureFirstPagePhase
         val memory = launch {
             while (isActive) {
                 peak = maxOf(peak, withContext(Dispatchers.IO) { Debug.getPss() })
@@ -131,6 +131,8 @@ class BenchmarkActivity : ComponentActivity() {
             report.put("error", "$label $phase " + error.stackTraceToString())
         } finally {
             BenchmarkEvents.record = null
+            BenchmarkEvents.capture = null
+            pagePublication = null
             memory.cancelAndJoin()
             session = null
             phase = ""
@@ -152,14 +154,14 @@ class BenchmarkActivity : ComponentActivity() {
             val controller = PageTurn(reader, this)
             turn = controller
             session = reader
-            ready { reader.currentPage != null }
+            ready(observedPage = { reader.currentPage }) { reader.currentPage != null }
             finish(started)
             recordUsage(reader, "open")
             val page = reader.currentPage
             val cfi = checkNotNull(reader.readingCfi)
             val reflow = start("reflow")
             options = options.copy(fontSizePx = 20f)
-            ready { reader.currentPage != null && reader.currentPage !== page }
+            ready(observedPage = { reader.currentPage }) { reader.currentPage != null && reader.currentPage !== page }
             finish(reflow)
             recordUsage(reader, "reflow")
             check(reader.isCfiOnCurrentPage(cfi))
@@ -355,12 +357,44 @@ class BenchmarkActivity : ComponentActivity() {
 
     private fun start(name: String): Long {
         phase = name
+        pagePublication = null
         return System.nanoTime().also { stamp -> synchronized(intervals) { intervals.add(Interval(label, name, stamp)) } }
     }
 
-    private suspend fun ready(condition: () -> Boolean) {
+    private fun captureFirstPagePhase(): BenchmarkPhaseRecorder? {
+        val round = label
+        val action = phase
+        if (action != "open" && action != "reflow") return null
+        return BenchmarkPhaseRecorder(
+            { chapter, stage, time -> recordStage(round, action, chapter, stage, time) },
+            { chapter, calls, nanos ->
+                val row = JSONArray().put(round).put(action).put(chapter).put(calls).put(nanos)
+                synchronized(textMeasurements) { textMeasurements.put(row) }
+            },
+            { page ->
+                // 发布与等待界面均在调用方界面协程，仅关联同一轮的同一个已公开页对象。
+                if (label == round && phase == action && pagePublication?.first !== page) {
+                    pagePublication = page to System.nanoTime()
+                }
+            },
+        )
+    }
+
+    private fun recordStage(round: String, action: String, chapter: Int, stage: String, time: Long) {
+        val row = JSONArray().put(round).put(action).put(chapter).put(stage).put(time)
+        synchronized(stages) { stages.put(row) }
+    }
+
+    private suspend fun ready(observedPage: (() -> Any?)? = null, condition: () -> Boolean) {
         snapshotFlow(condition).first { it }
+        val observedAt = if (observedPage == null) 0L else System.nanoTime()
+        val page = observedPage?.invoke()
+        val publication = pagePublication
+        if (observedPage != null && publication != null && publication.first === page) {
+            recordStage(label, phase, 0, "publishToReady", observedAt - publication.second)
+        }
         awaitPaperFrame()
+        if (observedPage != null) recordStage(label, phase, 0, "readyToPaperCommit", System.nanoTime() - observedAt)
     }
 
     private suspend fun awaitPaperFrame() {

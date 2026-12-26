@@ -1,5 +1,13 @@
 """仅为独立基准工程添加观察点。遇到未知代码结构应停止构建。"""
 from pathlib import Path
+import re
+
+
+TEXT_MEASURE_FILES = ("ParagraphLayout", "SpacedParagraph", "CjkJustification", "TextLineMetrics", "VerticalParagraphLayout")
+KOTLIN_MEASURE_TOKENS = re.compile(
+    r'''""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/\*.*?\*/|//[^\n]*|\b(?:measurer|probes)\.measure\(|[()]''',
+    re.S,
+)
 
 
 def split_once(source, marker):
@@ -44,11 +52,55 @@ private class BenchmarkClock(val index: Int) {
 
 object BenchmarkEvents {
     var record: ((Int, String, Long) -> Unit)? = null
+    var capture: (() -> BenchmarkPhaseRecorder?)? = null
+}
+
+class BenchmarkPhaseRecorder(
+    val stage: (Int, String, Long) -> Unit,
+    val textMeasure: (Int, Int, Long) -> Unit,
+    val pagePublished: (Any) -> Unit,
+)
+
+internal class BenchmarkFirstPage(private val index: Int) {
+    private val recorder = if (index == 0) BenchmarkEvents.capture?.invoke() else null
+    private var stableAt: kotlin.time.TimeMark? = null
+    private var published = false
+    private var calls = 0
+    private var wallNanos = 0L
+    var measuring = false
+        private set
+
+    fun startText() { measuring = recorder != null }
+
+    fun recordText(nanos: Long) {
+        calls++
+        wallNanos += nanos
+    }
+
+    fun firstStable() {
+        measuring = false
+        if (recorder != null) stableAt = kotlin.time.TimeSource.Monotonic.markNow()
+    }
+
+    fun reportText() { recorder?.textMeasure?.invoke(index, calls, wallNanos) }
+
+    fun permit(stage: String, started: kotlin.time.TimeMark) {
+        recorder?.stage?.invoke(index, stage, started.elapsedNow().inWholeNanoseconds)
+    }
+
+    fun published(page: ReaderPage?) {
+        if (page != null) recorder?.pagePublished?.invoke(page)
+        val stable = stableAt ?: return
+        if (published) return
+        published = true
+        recorder?.stage?.invoke(index, "firstStableToPublish", stable.elapsedNow().inWholeNanoseconds)
+    }
 }
 ''')
     fonts = root / "ui/BookFonts.kt"
     fonts.write_text(insert(fonts.read_text(), "    private val loaded = mutableMapOf<FontSourceKey, FontSource>()",
                             "    fun benchmarkBytes(): Long = loaded.values.sumOf { it.bytes }\n"))
+    instrument_text_measurements(project, root)
 
 
 def instrument_pagination(code):
@@ -58,15 +110,139 @@ def instrument_pagination(code):
                   '            chapterTimer.sample("prepare")\n')
     code = insert(code, "            val meter = ChapterPayloadMeter(",
                   '            chapterTimer.sample("images")\n')
+    code = instrument_first_page_pipeline(code)
     # 首次非空稳定页已经产出，即使通道繁忙或只有最终批次，也只计一次。
     code = insert(code, "            var pending = mutableListOf<ReaderPage>()",
-                  "            val pageTimer = BenchmarkClock(index)\n            var firstPageMeasured = false\n")
+                  "            val pageTimer = BenchmarkClock(index)\n            var firstPageMeasured = false\n"
+                  "            benchmark.startText()\n")
     callback = "                onStablePages = { added, complete ->"
     return replace_once(code, callback, callback + '''
                     if (!firstPageMeasured && added.isNotEmpty()) {
                         firstPageMeasured = true
+                        benchmark.firstStable()
                         pageTimer.sample("firstPage")
+                        benchmark.reportText()
                     }''')
+
+
+def instrument_first_page_pipeline(code):
+    code = insert(code, "            producer = launch(Dispatchers.IO) {",
+                  "            val benchmark = BenchmarkFirstPage(index)\n")
+    pattern = r"try \{ producePages\(hints, request, preparation, prepared\?\.images, updates(, resume)?\) \}"
+    code, found = re.subn(pattern, r"try {\n                    withBenchmarkTextTiming(benchmark) {\n"
+                          r"                        producePages(hints, request, preparation, prepared?.images, updates\1, benchmark = benchmark)\n"
+                          r"                    }\n                }", code)
+    if found != 1:
+        raise ValueError("首次稳定页生产调用不唯一")
+    prefix, producer = split_once(code, "    private suspend fun producePages(")
+    producer = insert(producer, "    ) {\n        val (chapter, styled, coordinates, lease) = preparation",
+                      "        benchmark: BenchmarkFirstPage,\n")
+    producer = replace_once(producer, ", pageBreaks)", ", pageBreaks, benchmark = benchmark)")
+    if "        rendering.acquire(owner, priority)" in producer:
+        marker = "        rendering.acquire(owner, priority)\n        val finalBatch = try {"
+        producer = replace_once(producer, marker, "        val permitStart = TimeSource.Monotonic.markNow()\n"
+                                + marker + '\n            benchmark.permit("renderPermitWait", permitStart)')
+    else:
+        marker = "        val finalBatch = worker.withLock {\n            val context = currentCoroutineContext()"
+        producer = replace_once(producer, marker, "        val permitStart = TimeSource.Monotonic.markNow()\n"
+                                + marker + '\n            benchmark.permit("paginationWorkerWait", permitStart)')
+    prefix = replace_once(prefix, "\n)\nprivate data class ChapterPageBatch(",
+                          "\n    val benchmark: BenchmarkFirstPage,\n)\nprivate data class ChapterPageBatch(")
+    pre_delivery, delivery = split_once(prefix, "    private suspend fun deliverChapter(")
+    delivery, post_delivery = split_once(delivery, "    private suspend fun priorityPage(")
+    delivery, found = re.subn(r"(?m)^([ ]+)acceptPages\(index, result\)$",
+                               r"\g<0>\n\1batch.content.benchmark.published(currentPage?.takeIf { it.spineIndex == index })",
+                               delivery)
+    if found not in (1, 2):
+        raise ValueError("会话发布首次稳定页的位置未知")
+    return (pre_delivery + "    private suspend fun deliverChapter(" + delivery + "    private suspend fun priorityPage("
+            + post_delivery + "    private suspend fun producePages(" + producer)
+
+
+def instrument_text_measurements(project, root):
+    uses_text_style_cache = False
+    for name in TEXT_MEASURE_FILES:
+        path = root / "layout" / f"{name}.kt"
+        source = path.read_text()
+        source, found = re.subn(r"withTextStyleCache(\s*\{\s*(?:measurer|probes)\.measure\()",
+                               r"withBenchmarkTextMeasurement\1", source)
+        if found:
+            uses_text_style_cache = True
+        else:
+            source, found = wrap_direct_measurements(source)
+        if not found:
+            raise ValueError(f"缺少同步文字测量调用 {name}")
+        path.write_text(source)
+    helper = '''package dev.composeepub.demo.layout
+
+import dev.composeepub.demo.ui.BenchmarkFirstPage
+
+internal expect fun activeBenchmarkTextTiming(): BenchmarkFirstPage?
+internal expect suspend fun <T> withBenchmarkTextTiming(timing: BenchmarkFirstPage, block: suspend () -> T): T
+
+internal inline fun <T> benchmarkTextMeasurement(block: () -> T): T {
+    val timing = activeBenchmarkTextTiming()
+    return if (timing == null || !timing.measuring) block() else {
+        // 这里只包围同步 TextMeasurer 调用；不跨挂起点累计，也不报称原生缓存未命中次数。
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        try { block() } finally { timing.recordText(started.elapsedNow().inWholeNanoseconds) }
+    }
+}
+'''
+    if uses_text_style_cache:
+        helper += '''
+internal inline fun <T> withBenchmarkTextMeasurement(block: () -> T): T =
+    withTextStyleCache { benchmarkTextMeasurement(block) }
+'''
+    (root / "layout/BenchmarkTextMeasurement.kt").write_text(helper)
+    source_sets = project / "epub-engine/src"
+    for target in ("androidMain", "desktopMain", "iosMain"):
+        path = source_sets / target / f"kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.{target.removesuffix('Main')}.kt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        header = "package dev.composeepub.demo.layout\n\nimport dev.composeepub.demo.ui.BenchmarkFirstPage\n"
+        if target == "androidMain":
+            actual = '''import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
+
+private val benchmarkThreadTiming = ThreadLocal<BenchmarkFirstPage?>()
+
+internal actual fun activeBenchmarkTextTiming(): BenchmarkFirstPage? = benchmarkThreadTiming.get()
+
+internal actual suspend fun <T> withBenchmarkTextTiming(timing: BenchmarkFirstPage, block: suspend () -> T): T =
+    withContext(benchmarkThreadTiming.asContextElement(timing)) { block() }
+'''
+        else:
+            actual = '''
+internal actual fun activeBenchmarkTextTiming(): BenchmarkFirstPage? = null
+internal actual suspend fun <T> withBenchmarkTextTiming(timing: BenchmarkFirstPage, block: suspend () -> T): T = block()
+'''
+        path.write_text(header + actual)
+    session = root / "ui/ReaderSession.kt"
+    session.write_text(insert(session.read_text(), "import dev.composeepub.demo.layout.ReaderPage\n",
+                              "import dev.composeepub.demo.layout.withBenchmarkTextTiming\n"))
+
+
+def wrap_direct_measurements(source):
+    """旧基线在同步调用外没有样式缓存锁。按括号边界包裹原调用。"""
+    calls = []
+    depth = 0
+    for token in KOTLIN_MEASURE_TOKENS.finditer(source):
+        value = token[0]
+        if value in ("measurer.measure(", "probes.measure("):
+            if depth == 0:
+                start = token.start()
+            depth += 1
+        elif depth and value == "(":
+            depth += 1
+        elif depth and value == ")":
+            depth -= 1
+            if depth == 0:
+                calls.append((start, token.end()))
+    if depth:
+        raise ValueError("旧基线文字测量调用缺少结束括号")
+    for start, end in reversed(calls):
+        source = source[:start] + "benchmarkTextMeasurement { " + source[start:end] + " }" + source[end:]
+    return source, len(calls)
 
 
 def instrument_preparation(code):
