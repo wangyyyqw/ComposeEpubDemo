@@ -78,19 +78,28 @@ class DesktopFontStretchTest {
     }
 
     @Test
-    fun `静态字体和只有wght的可变字体不被几何拉伸`() {
-        val static = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")?.let { File(it, "SourceHanSerifSC-Regular.otf") }
-            ?: File("../Spectacular/test_fonts/SourceHanSerifSC-Regular.otf")
-        val weightOnly = macFont("COMPOSE_EPUB_STRETCH_WEIGHT_FONT", "/System/Library/Fonts/Supplemental/STIXTwoText.ttf")
-        for ((file, variable) in listOf(static to false, weightOnly to true)) {
-            assertTrue(file.isFile, "离线字体缺失：$file")
-            DesktopStretchFixture().use { fixture ->
-                val font = fixture.load(file, variable = variable)
-                assertTrue(fixture.native(FontFamily(font)).variationAxes.orEmpty().none { it.tag == "wdth" })
-                val expected = fixture.advance(FontFamily(font))
-                for (width in listOf(75f, 125f, 100f, 75f)) {
-                    assertEquals(expected, fixture.advance(fixture.chain(listOf(listOf(font)), width)), .0001f, file.name)
-                }
+    fun `固定思源宋体不被几何拉伸`() {
+        val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")?.takeIf { it.isNotBlank() }
+        val message = "固定思源宋体验证需设置 COMPOSE_EPUB_CAPTURE_FONTS，指向包含 SourceHanSerifSC-Regular.otf 的目录"
+        if (java.lang.Boolean.getBoolean("portableDesktopTests")) assumeTrue(message, directory != null)
+        val file = File(checkNotNull(directory) { message }, "SourceHanSerifSC-Regular.otf")
+        assertTrue(file.isFile, "$message，当前缺少 $file")
+        assertNoStretch(file, variable = false)
+    }
+
+    @Test
+    fun `只有wght的可变字体不被几何拉伸`() {
+        val file = macFont("COMPOSE_EPUB_STRETCH_WEIGHT_FONT", "/System/Library/Fonts/Supplemental/STIXTwoText.ttf")
+        assertNoStretch(file, variable = true)
+    }
+
+    private fun assertNoStretch(file: File, variable: Boolean) {
+        DesktopStretchFixture().use { fixture ->
+            val font = fixture.load(file, variable = variable)
+            assertTrue(fixture.native(FontFamily(font)).variationAxes.orEmpty().none { it.tag == "wdth" })
+            val expected = fixture.advance(FontFamily(font))
+            for (width in listOf(75f, 125f, 100f, 75f)) {
+                assertEquals(expected, fixture.advance(fixture.chain(listOf(listOf(font)), width)), .0001f, file.name)
             }
         }
     }

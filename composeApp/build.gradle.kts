@@ -49,10 +49,18 @@ kotlin {
     }
 }
 
+// 切换思源字体目录时，不能复用上一次跳过字体验证的结果。
+tasks.withType<Test>().configureEach {
+    if (name == "desktopTest") {
+        inputs.property("captureFonts", providers.environmentVariable("COMPOSE_EPUB_CAPTURE_FONTS").orElse(""))
+    }
+}
+
 // Windows 构建机没有 macOS 系统字体和仓外验收样本。完整桌面任务默认仍执行全部断言。
 if (providers.gradleProperty("portableDesktopTests").orNull == "true") {
     tasks.withType<Test>().configureEach {
         if (name == "desktopTest") {
+            systemProperty("portableDesktopTests", true)
             val fixtureSuites = listOf(
                 "CaptureListMarkerTest", "FallbackLineHeightC19Test", "PageEdgeTrimC20Test",
                 "InlineBaselineExtentC23Test", "InlineImageMiddleAlignmentTest", "VerticalPaintedOverlapTest",
