@@ -61,9 +61,9 @@ internal fun CssStyle.resolveBlockMargins(containingWidth: Float, borderWidth: F
     val rightAuto = margin.right == autoMargin
     if (!leftAuto && !rightAuto) return margin
     if (!allowsAutoMargins(replaced)) return margin
-    val remaining = (containingWidth - borderWidth).coerceAtLeast(0f)
+    val remaining = containingWidth - borderWidth
     val share = when {
-        leftAuto && rightAuto -> CssLength(remaining / 2f)
+        leftAuto && rightAuto -> CssLength(remaining.coerceAtLeast(0f) / 2f)
         leftAuto -> CssLength((remaining - margin.right.resolve(containingWidth)).coerceAtLeast(0f))
         else -> CssLength((remaining - margin.left.resolve(containingWidth)).coerceAtLeast(0f))
     }
