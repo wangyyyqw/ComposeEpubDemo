@@ -969,6 +969,7 @@ fun onNoteClosed(session: EpubSession) = session.links.dismissFootnote()
 ```
 
 - 在 `withBook` 的接收作用域中调用一次 `observeNotes`，或在自建 Compose 界面中收集 `session.links.footnote`。空值表示关闭。非空时用 `label`、`isEndnote`、`styledText` 或纯文本 `text` 展示。图片按原书顺序保留位置，先显示文字，后续快照逐张更新。图片的 `loading` 为假且 `bitmap` 为空表示该图不可用。
+- 开发快照中，`label` 保留原注号，`text` 按当前日夜条件应用 `text-transform`。生成的注释整段转换，链接注释按目标章节各片段的样式转换。直接注释无可用生成内容时，先尝试引用处的可见文字，剥离注号后没有正文才使用属性中的注文。弹窗只沿用作者的字体、字号和文字颜色，背景与行高由宿主控制。
 - 普通正文、外链及无法解析到书内文档的点击返回 `Unhandled`，宿主可继续判断菜单或翻页手势。引擎不会自动打开外链。`Navigated` 表示已交付目标页，重新读取 `session.currentPage`。沿用目录导航规则，可读章节缺少指定锚点时回到章首。目标章节加载失败沿用 `awaitPage` 的异常语义。
 - `Footnote` 表示已打开脚注或尾注，不移动原位置。`Unavailable` 表示页面已失效、正在导航或注释无法显示，应忽略此次点击。连续滚动使用 `session.setReadingLayoutMode(EpubLayoutMode.ContinuousScroll)`，绘制 `session.scrollPages` 中的 `slice.segment.content`，点击时调用 `session.links.openAt(point, slice)`，坐标相对该切片。
 - 点击关闭按钮时调用 `dismissFootnote()`，可重复调用。新点击、换页、重排、导航、退出或取消会话都会撤销旧脚注并归还资源。不要跨弹窗缓存样式文字或位图。被替换的脚注准备任务会收到协程取消。已打开的弹窗由会话管理，点击协程返回后仍可显示。

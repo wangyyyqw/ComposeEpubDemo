@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import dev.composeepub.engine.EpubLinkResult
 import dev.composeepub.engine.EpubPageHint
 import dev.composeepub.engine.EpubPosition
@@ -122,6 +123,34 @@ class ReadingApiTest {
                 val start = night.sourceText.indexOf("MiXeD")
                 assertEquals(EpubLinkResult.Footnote, night.openLinkAt(night.boundsForRange(start, start + 1).first().center))
                 assertEquals("MIXED", book.footnote.value?.text)
+                assertEquals("MiXeD", book.footnote.value?.label)
+                val day = book.layoutForColorScheme(IntSize(240, 240), dark = false)
+                assertEquals(EpubLinkResult.Footnote, day.openLinkAt(day.boundsForRange(start, start + 1).first().center))
+                assertEquals("说明", book.footnote.value?.text)
+            }
+        }
+    }
+
+    @Test
+    fun 生成脚注按整段转换文字且弹窗不继承背景和行高() = withFixture(
+        firstBody = """<style>
+            a:hover::after { content:'Note ' attr(reader_footer_note); color:red; background:lime; line-height:80px }
+            @media(prefers-color-scheme:dark){ a:hover::after { text-transform:uppercase } }
+            </style><p><a reader_footer_note="MiXeD">星</a></p>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                for (dark in listOf(false, true, false)) {
+                    val page = book.layoutForColorScheme(IntSize(240, 240), dark)
+                    assertEquals(EpubLinkResult.Footnote, page.openLinkAt(page.boundsForRange(0, 1).first().center))
+                    val popup = assertNotNull(book.footnote.value)
+                    assertEquals("星", popup.label)
+                    assertEquals(if (dark) "NOTE MIXED" else "Note MiXeD", popup.text)
+                    val style = popup.styledText.spanStyles.single().item
+                    assertEquals(Color.Red, style.color)
+                    assertEquals(Color.Unspecified, style.background)
+                    assertTrue(popup.styledText.paragraphStyles.none { it.item.lineHeight == 80.sp })
+                }
             }
         }
     }

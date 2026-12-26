@@ -34,8 +34,8 @@ internal fun readerGeneratedFootnoteDisplay(
         }
     }
     if (!generated.contains(noteText)) return null
+    val text = transformText(generated, popup.style.textTransform, checkCancellation)
     val style = if (dialog) popup.style.dialogStyle() else popup.style
-    val text = transformText(generated, style.textTransform, checkCancellation)
     val normalized = when (style.whiteSpace) {
         CssWhiteSpace.Pre, CssWhiteSpace.PreWrap -> text
         CssWhiteSpace.PreLine -> text.split('\n').joinToString("\n") {
@@ -117,7 +117,7 @@ internal data class ReaderFootnoteDisplayImage(
     val src: String, val style: CssStyle, val alignment: CssVerticalAlign,
 ) : ReaderFootnoteDisplayItem
 
-// 弹窗只采用作者字体、字号和文字颜色。独立解析接口继续提供完整样式。
+// 弹窗只采用作者字体、字号和文字颜色。文字转换始终读取原元素样式。
 private fun CssStyle.dialogStyle() = CssStyle(
     fontFamilies = fontFamilies, fontSize = fontSize, color = color, hasExplicitTextColor = hasExplicitTextColor,
 )
@@ -141,7 +141,7 @@ private class FootnoteTextCollector(
         for (child in element.children) {
             checkCancellation()
             when (child) {
-                is StyledText -> append(child.text, style)
+                is StyledText -> append(transformText(child.text, element.style.textTransform, checkCancellation), style)
                 is StyledElement -> {
                     if (child.source != StyledElementSource.Document || child.isFootnoteBacklink() ||
                         (returnId != null && child.tag == "a" && child.attributes["id"] == returnId && "href" in child.attributes) || child.style.display == CssDisplay.None ||
@@ -163,7 +163,7 @@ private class FootnoteTextCollector(
     }
 
     private fun append(text: String, style: CssStyle) {
-        var display = transformText(text, style.textTransform, checkCancellation).replace(footnoteWhitespace, " ")
+        var display = text.replace(footnoteWhitespace, " ")
         val lastText = current.lastOrNull { it is FootnoteFlowText } as? FootnoteFlowText
         if ((lastText == null && display.startsWith(' ')) || lastText?.text?.endsWith(' ') == true) {
             display = display.trimStart(::isFootnoteTrim)
