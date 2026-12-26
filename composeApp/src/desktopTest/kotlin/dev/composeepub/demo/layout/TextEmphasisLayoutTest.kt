@@ -23,6 +23,7 @@ import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 强调标记走正式章节入口、最终 TLR 和页坐标；不伪造 TLR 或 CFI。 */
@@ -90,9 +91,11 @@ class TextEmphasisLayoutTest {
             assertTrue(abs(markSize - 10f) < .01f, "$declaration 标记字号应为主文字一半，实际 $markSize")
             assertTrue(hasRed(page, prepareReaderPagePaint(page, night)), declaration)
         }
-        val custom = pages("<p>甲<span class='e'>乙</span>丙</p>", ".e {text-emphasis:'😀X' #ff0000}")
-            .single().lines.single().emphasisRuns.single()
-        assertEquals("😀", custom.item.mark?.layout?.layoutInput?.text?.text)
+        for (expected in listOf("😀", "🇨🇳", "e\u0301")) {
+            val custom = pages("<p>甲<span class='e'>乙</span>丙</p>", ".e {text-emphasis:'${expected}X' #ff0000}")
+                .single().lines.single().emphasisRuns.single()
+            assertEquals(expected, custom.item.mark?.layout?.layoutInput?.text?.text)
+        }
     }
 
     @Test
@@ -115,6 +118,22 @@ class TextEmphasisLayoutTest {
         assertEquals("甲乙丙", page.sourceText)
         assertTrue(page.lines.single().emphasisRuns.single().item.visible.not())
         assertTrue(!hasRed(page, prepareReaderPagePaint(page, night)))
+    }
+
+    @Test
+    fun 横排行内继承与取消跨行保留各自颜色和位置() {
+        val css = "p{width:84px;text-emphasis:circle red}.alternate{text-emphasis-color:blue;text-emphasis-position:under}"
+        val body = "<p>前<span style='text-emphasis:none'>取消</span><span class='alternate'>加重</span>后续文字</p>"
+        val page = pages(body, css).single()
+        assertEquals("前取消加重后续文字", page.sourceText)
+        assertTrue(page.lines.size > 1)
+        val runs = page.lines.flatMap { line -> line.emphasisRuns.map { range ->
+            line.textLayout.layoutInput.text.text.substring(range.start, range.end) to range.item
+        } }
+        assertEquals("前后续文字", runs.filter { it.second.color == 0xFFFF0000u }.joinToString("") { it.first })
+        val blue = runs.filter { it.second.color == 0xFF0000FFu }
+        assertEquals("加重", blue.joinToString("") { it.first })
+        assertTrue(blue.all { it.second.position.isUnder })
     }
 
     @Test
@@ -147,6 +166,38 @@ class TextEmphasisLayoutTest {
             for (glyph in glyphs) drawReaderVerticalEmphasis(glyph, null)
         }
         assertTrue(top != Int.MAX_VALUE && bottom >= top)
+    }
+
+    @Test
+    fun 竖排标点豁免继承取消和隐藏遵守同一着重号筛选() {
+        val body = "<p class='v'>甲 ，<span style='visibility:hidden'>乙</span>" +
+            "<span style='text-emphasis:none'>丙</span>#%@<br/>丁。</p>"
+        val css = ".v{writing-mode:vertical-rl;text-emphasis:circle red}"
+        val page = pages(body, css).single()
+        val unmarked = pages(body, css + ".v{text-emphasis:none}").single()
+        assertEquals(unmarked.sourceText, page.sourceText)
+        assertEquals(unmarked.lines.map { it.rect to (it.firstCfi to it.endCfi) }, page.lines.map { it.rect to (it.firstCfi to it.endCfi) })
+        val glyphs = page.lines.flatMap { it.verticalGlyphs }.associateBy { it.layout.layoutInput.text.text }
+        for (text in listOf(" ", "，", "。", "丙")) assertNull(glyphs.getValue(text).emphasis, text)
+        for (text in listOf("甲", "#", "%", "@", "丁")) assertTrue(glyphs.getValue(text).emphasis?.visible == true, text)
+        val hidden = glyphs.getValue("乙")
+        assertEquals(false, hidden.emphasis?.visible)
+        assertEquals(Int.MIN_VALUE, redBounds(page, null) { drawReaderVerticalEmphasis(hidden, null) }.second)
+        assertTrue(hasRed(page, prepareReaderPagePaint(page, night)))
+    }
+
+    @Test
+    fun 竖排几何着重号与标记字体使用同一墨水主题颜色() {
+        val body = "<p class='v'>甲<span style='text-emphasis-color:red'>乙</span></p>"
+        val page = pages(body, ".v{writing-mode:vertical-rl;color:red;text-emphasis:circle}").single()
+        val ink = prepareReaderPagePaint(page, night.copy(inkMode = true))
+        for (glyph in page.lines.single().verticalGlyphs) {
+            val mark = checkNotNull(glyph.emphasis?.mark).layout
+            assertEquals(Color.White, ink.layoutFor(mark).layoutInput.text.spanStyles.last().item.color)
+            val raw = redBounds(page, null) { drawReaderVerticalEmphasis(glyph, null) }
+            assertTrue(raw.first <= raw.second)
+            assertEquals(Int.MIN_VALUE, redBounds(page, ink) { drawReaderVerticalEmphasis(glyph, ink) }.second)
+        }
     }
 
     @Test

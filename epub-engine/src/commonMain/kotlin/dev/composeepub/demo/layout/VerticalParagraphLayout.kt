@@ -278,7 +278,8 @@ private class VerticalColumnLayout(
                 decorationRootPaint, source.color ?: 0xFF24211Eu)
         return ReaderVerticalGlyph(start, end, Rect(0f, 0f, 0f, advance), layout, Offset.Zero,
             if (upright) 0f else 90f, combined = combined, decoration = style.span.textDecoration,
-            emphasis = style.emphasis, decorationFontSize = style.computedFontSize ?: css.fontSize,
+            emphasis = style.emphasis?.takeIf { receivesTextEmphasis(text, start, end) },
+            decorationFontSize = style.computedFontSize ?: css.fontSize,
             decorationSource = decoration)
     }
 

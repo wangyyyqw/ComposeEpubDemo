@@ -55,8 +55,8 @@ internal fun ReaderTextEmphasis.glyphText(): String? = when (style) {
     CssTextEmphasisStyle.OpenTriangle -> "\u25B3"
     CssTextEmphasisStyle.Sesame -> "\uFE45"
     CssTextEmphasisStyle.OpenSesame -> "\uFE46"
-    CssTextEmphasisStyle.Custom -> customGlyph?.takeIf(String::isNotEmpty)?.let {
-        it.substring(0, textEmphasisClusterEnd(it, 0, it.length))
+    CssTextEmphasisStyle.Custom -> customGlyph?.takeIf(String::isNotEmpty)?.let { glyph ->
+        glyph.substring(0, justifyGraphemeBoundaries(glyph) {}.getOrElse(1) { glyph.length })
     }
 }
 
@@ -120,7 +120,9 @@ private fun ReaderLine.emphasisAt(offset: Int): ReaderTextEmphasis? =
     emphasisRuns.lastOrNull { offset >= it.start && offset < it.end }?.item
 
 internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?) {
-    val emphasis = glyph.emphasis ?: return
+    val emphasis = glyph.emphasis?.takeIf { it.visible } ?: return
+    val mark = emphasis.mark ?: return
+    val markLayout = paint?.layoutFor(mark.layout) ?: mark.layout
     val fontSize = glyph.layout.layoutInput.style.fontSize.value
     val geometric = emphasis.style in setOf(
         CssTextEmphasisStyle.Dot, CssTextEmphasisStyle.OpenDot,
@@ -132,7 +134,9 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
                 CssTextEmphasisStyle.Dot, CssTextEmphasisStyle.OpenDot,
                 CssTextEmphasisStyle.Sesame, CssTextEmphasisStyle.OpenSesame,
             )) max(1f, fontSize * .08f) else max(1f, fontSize * .16f)
-        val color = emphasis.color?.let { Color(it.toInt()) } ?: glyphTextColor(glyph, paint) ?: return
+        // 手绘形状沿用标记字形的有效色，保留整页作者色和墨水主题的同一规则。
+        val input = markLayout.layoutInput
+        val color = input.text.spanStyles.lastOrNull { it.item.color != Color.Unspecified }?.item?.color ?: input.style.color
         val centerX = if (emphasis.position.isVerticalLeft) glyph.rect.left + radius + 1f
         else glyph.rect.right - radius - 1f
         val center = Offset(centerX, glyph.rect.center.y)
@@ -150,8 +154,6 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
         }
         return
     }
-    val mark = emphasis.mark ?: return
-    val markLayout = paint?.layoutFor(mark.layout) ?: mark.layout
     val centerX = if (emphasis.position.isVerticalLeft) {
         glyph.rect.left + markLayout.size.width / 2f + 1f
     } else {
@@ -163,19 +165,12 @@ internal fun DrawScope.drawReaderVerticalEmphasis(glyph: ReaderVerticalGlyph, pa
     ) }
 }
 
-private fun glyphTextColor(glyph: ReaderVerticalGlyph, paint: ReaderPagePaint?): Color? {
-    val source = glyph.layout.layoutInput.text.getStringAnnotations(ReaderPaintAnnotation, 0, 1)
-        .lastOrNull()?.item?.let(ReaderPaintStyle::decode)
-    if (source == null) return glyph.layout.layoutInput.style.color.takeIf { it != Color.Unspecified }
-    return paint?.palette?.textColor(source, preserveExplicit = false) ?: Color(source.color.toInt())
-}
-
 private val EMPHASIS_PUNCTUATION_EXCEPTIONS = "#%‰‱٪؉؊&⁊@§¶⁋⁓〽＃％＆＠﹟﹠﹪﹫".toSet()
 private val EMPHASIS_MARK_CATEGORIES = setOf(
     CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK,
 )
 
-private fun receivesTextEmphasis(text: String, start: Int, end: Int): Boolean {
+internal fun receivesTextEmphasis(text: String, start: Int, end: Int): Boolean {
     if (start >= end) return false
     val code = text.codePointAt(start)
     if (code == 0xFFFC) return false
