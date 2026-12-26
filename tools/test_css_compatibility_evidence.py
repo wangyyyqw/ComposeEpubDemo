@@ -93,6 +93,28 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         line["rect"][0] = 58
         self.assertEqual("失败", evidence.width_combination(values, chapter, [line], config)[1]["status"])
 
+    def test_percentage_box_checks_reject_wrong_vertical_layout_and_paint(self):
+        config = {"contentWidth": 200, "contentHeight": 150, "dpr": 1, "insets": [0, 0, 0, 12],
+                  "baseFontSize": 16, "overrides": {"fontSize": 16, "lineHeight": 1}}
+        green, pink, purple = b"\xee\xff\xee", b"\xff\xee\xee", b"\xee\xee\xff"
+        rows = [b"\xff" * (212 * 3)] * 150
+        for x, y, right, bottom, color in ((10, 4, 190, 58, green), (20, 64, 190, 101, pink),
+                                           (-10, 107, 200, 124, purple)):
+            row = b"\xff" * ((x + 12) * 3) + color * (right - x) + b"\xff" * ((200 - right) * 3)
+            rows[y:bottom] = [row] * (bottom - y)
+        lines = [
+            {"displayText": "百分比 padding", "style": {"backgroundArgb": 0xFFEEFFEE}, "rect": [30, 14, 140, 17]},
+            {"displayText": "续行", "style": {"backgroundArgb": 0xFFEEFFEE}, "rect": [30, 31, 140, 17]},
+            {"displayText": "左右百分比外边距", "style": {"backgroundArgb": 0xFFFFEEEE}, "rect": [20, 84, 170, 17]},
+            {"displayText": "负外边距", "style": {"backgroundArgb": 0xFFEEEEFF}, "rect": [-10, 107, 210, 17]},
+        ]
+        image = (212, 150, 3, rows)
+        self.assertEqual(["通过"] * 6, [item["status"] for item in evidence.box_model_checks("23", image, lines, config)])
+        lines[2]["rect"][1] += 2
+        rows[4:6] = [rows[0]] * 2
+        self.assertEqual(["失败", "通过", "通过", "失败", "通过", "通过"],
+                         [item["status"] for item in evidence.box_model_checks("23", image, lines, config)])
+
     def test_font_diagnostics_distinguish_missing_values_and_native_measurement_override(self):
         lines = [
             {"displayText": "Small Caps Abc", "typographyDiagnostics": {

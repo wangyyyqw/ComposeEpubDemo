@@ -14,9 +14,9 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
-from css_compatibility_geometry import geometry_checks
+from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
-from css_compatibility_paint import color_counts, image_checks
+from css_compatibility_paint import color_bounds, color_counts, image_checks
 from epub_adapt import png_decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -242,6 +242,99 @@ def relative_width(lines, config):
             for label, size in (("窄框小字", 18), ("窄框大字", 24), ("宽框小字", 18), ("宽框大字", 24))]
 
 
+def measured_edges(name, layer, expected, actual, tolerance):
+    return check(name, layer, expected, actual, actual is not None and len(actual) == len(expected) and
+                 all(math.isclose(a, b, rel_tol=0, abs_tol=tolerance) for a, b in zip(actual, expected)))
+
+
+def box_sizing_checks(image, lines, config, region, scale):
+    # 宽度与边框按 CSS px，普通 padding 随阅读字号缩放。
+    cases = (
+        ("content-box", (51, 102, 204), (238, 243, 255), 200, 10 * scale, 3),
+        ("border-box", (204, 51, 102), (255, 238, 243), 200 - 2 * (10 * scale + 3), 10 * scale, 3),
+        ("auto 宽度", (51, 51, 51), None, config["contentWidth"] - 2 * (20 * scale + 2), 20 * scale, 2),
+    )
+    result = []
+    tolerance = 1 / config["dpr"] + 1e-6
+    for label, border, background, content, padding, stroke in cases:
+        outer = content + 2 * (padding + stroke)
+        border_box = color_bounds(image, config, region, border)
+        result.append(measured_edges(label + "外框左右边缘", "实绘", [0, outer],
+                                     border_box[::2] if border_box else None, tolerance))
+        if background:
+            padding_box = color_bounds(image, config, region, background)
+            result.append(measured_edges(label + "两侧边框内缘", "实绘", [stroke, outer - stroke],
+                                         padding_box[::2] if padding_box else None, tolerance))
+        result.append(x_coordinate(lines, label, stroke + padding))
+    return result
+
+
+def percentage_box_checks(image, lines, config, region, scale):
+    width = config["contentWidth"]
+    line_height = 17 * scale * config["overrides"]["lineHeight"]
+    paragraph_margin = 6 * scale
+    first_margin = 0.02 * width
+    # 前两段的相邻正外边距折叠，取较大值。负左边距独立于垂直折叠。
+    cases = (
+        ("百分比 padding", (238, 255, 238), 0.05 * width, 0.95 * width, first_margin,
+         0.05 * width, 0.05 * width),
+        ("左右百分比外边距", (255, 238, 238), 0.10 * width, 0.95 * width, max(first_margin, paragraph_margin),
+         0.10 * width, 0),
+        ("负外边距", (238, 238, 255), -10 * scale, width, paragraph_margin, 0, 0),
+    )
+    bottom = 0
+    result = []
+    tolerance = 1 / config["dpr"] + 1e-6
+    for label, rgb, left, right, margin, before, after in cases:
+        argb = int.from_bytes(bytes((255, *rgb)), "big")
+        count = sum(line["style"].get("backgroundArgb") == argb for line in lines)
+        top = bottom + margin
+        bottom = top + before + count * line_height + after
+        actual = color_bounds(image, config, region, rgb) if count else None
+        result.append(measured_edges(label + "背景外缘和相邻外边距", "实绘",
+                                     [left, top, right, bottom], actual, tolerance))
+        line = find_line(lines, label)
+        result.append(measured_edges(label + "正文与背景顶边间距", "布局", [top + before],
+                                     [line["rect"][1]] if line else None, 0.25))
+    return result
+
+
+def absolute_box_checks(image, config, region, scale):
+    width, height = config["contentWidth"], config["contentHeight"]
+    cases = (
+        ("left/top", (51, 102, 153), 24, 18, 118, 52 * scale),
+        ("right/top", (122, 79, 53), width - 20 - 112 - 6 * scale, 94 + 4 * scale, 112, 50 * scale),
+        ("left/bottom", (71, 107, 63), 42 + 4 * scale, height - 28 - (54 + 8) * scale, 126, 54 * scale),
+    )
+    stroke = 3
+    tolerance = 1 / config["dpr"] + 1e-6
+    # 三个盒的边框同色，在由各盒声明间距分开的纵向区域中分别测量。
+    cuts = [region[1], *((a[3] + a[5] + b[3]) / 2 for a, b in zip(cases, cases[1:])),
+            region[1] + region[3]]
+    results = []
+    for (label, color, x, y, w, h), top, bottom in zip(cases, cuts, cuts[1:]):
+        band = (region[0], top, region[2], bottom - top)
+        results.extend([
+            measured_edges(label + "定位外框边缘", "实绘", [x, y, x + w, y + h],
+                           color_bounds(image, config, band, (38, 56, 74)), tolerance),
+            measured_edges(label + "定位边框内的背景边缘", "实绘",
+                           [x + stroke, y + stroke, x + w - stroke, y + h - stroke],
+                           color_bounds(image, config, band, color), tolerance),
+        ])
+    return results
+
+
+def box_model_checks(number, image, lines, config):
+    top, right, bottom, left = config["insets"]
+    region = (-left, -top, config["contentWidth"] + left + right, config["contentHeight"] + top + bottom)
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    if number == "21":
+        return box_sizing_checks(image, lines, config, region, scale)
+    if number == "23":
+        return percentage_box_checks(image, lines, config, region, scale)
+    return absolute_box_checks(image, config, region, scale)
+
+
 def vertical_groups(pages):
     groups = []
     for page in pages:
@@ -405,6 +498,10 @@ def case_checks(case, chapter, config, directory, preset):
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
     results = checks_for_case(number, pages, config) + geometry_checks(number, pages, config)
+    if number in {"21", "23", "76"} and len(pages) == 1:
+        results = [item for item in results if item["name"] != "专属行为证据"]
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        results.extend(box_model_checks(number, png, lines, config))
     if number == "15":
         results.extend(typography_checks(lines))
     if number == "60":
