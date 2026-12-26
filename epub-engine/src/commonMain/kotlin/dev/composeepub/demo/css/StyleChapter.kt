@@ -281,7 +281,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
 }
 
 /** 每条规则只入一条链。按源序号倒序建链，合并多个匹配链后恢复样式表顺序。 */
-private class ChapterRuleIndex(rules: List<CssRule>, checkCancellation: () -> Unit) {
+private class ChapterRuleIndex(private val rules: List<CssRule>, private val checkCancellation: () -> Unit) {
     private val ids = HashMap<String, Int>()
     private val classes = HashMap<String, Int>()
     private val tags = HashMap<String, Int>()
@@ -318,7 +318,7 @@ private class ChapterRuleIndex(rules: List<CssRule>, checkCancellation: () -> Un
     }
 
     // 暂存区仅供本章单次元素匹配，不能交给作者规则缓存或样式树。
-    fun collect(context: CssElementContext): Int {
+    private fun collect(context: CssElementContext): Int {
         var count = append(fallback, 0)
         count = append(tags[context.tag] ?: -1, count)
         context.id?.let { count = append(ids[it] ?: -1, count) }
@@ -329,6 +329,21 @@ private class ChapterRuleIndex(rules: List<CssRule>, checkCancellation: () -> Un
         }
         return count
     }
+
+    fun match(context: CssElementContext): Int {
+        var matched = 0
+        for (i in 0 until collect(context)) {
+            checkCancellation()
+            val position = candidates[i]
+            if (rules[position].selector.matches(context)) candidates[matched++] = position
+        }
+        return matched
+    }
+
+    fun sameMatches(positions: IntArray, count: Int): Boolean =
+        positions.size == count && (0 until count).all { positions[it] == candidates[it] }
+
+    fun matchedPositions(count: Int): IntArray = candidates.copyOf(count)
 
     operator fun get(index: Int): Int = candidates[index]
 }
@@ -349,6 +364,8 @@ private class ChapterStyler(
     private val chapterPath = index.chapter.path
     private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
     private val resourcePaths = index.chapter.resourcePaths
+    private val reuseLeafStyles = diagnostics == null && runtimeObserver == null && popupContext == null && definitionPath == null
+    private var previousLeaf: CachedLeafStyle? = null
     private var footnote = false
     private val hiddenNotes = index.hidden
     private val readerStyles = mutableMapOf<Pair<List<Int>, StyledElementSource>, ReaderStyleEntry>()
@@ -454,11 +471,44 @@ private class ChapterStyler(
         context: CssElementContext, path: List<Int>, parent: ComputedCss, chapterRootFont: Float?,
     ): Pair<ComputedCss, Map<StyledElementSource?, CssCascade>?> {
         checkCancellation()
-        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
-        val matched = matchRules(context, path, cascade)
-        cascade.add(presentationalHints(context), CssOrigin.Presentation)
-        checkCancellation()
+        val count = ruleIndex.match(context)
+        val hints = presentationalHints(context)
         val inline = context.element.attributes["style"]
+        val leafOwner = leafStyleOwner(context, parent, hints.isEmpty() && inline.isNullOrBlank())
+        val cached = previousLeaf
+        if (leafOwner != null && cached != null && cached.owner === leafOwner && cached.parent === parent &&
+            cached.tag == context.tag && cached.rootFont == chapterRootFont && ruleIndex.sameMatches(cached.positions, count)
+        ) {
+            checkCancellation()
+            // 排版和脚注会比较样式对象身份，复用计算仍为每个来源节点建立样式对象。
+            val computed = cached.computed.copy(style = cached.computed.style.copy())
+            rememberReaderInput(path, StyledElementSource.Document, computed, cached.cascade)
+            return computed to null
+        }
+        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
+        val matched = matchRules(context, path, count, cascade)
+        addElementDeclarations(cascade, hints, inline, path)
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
+            .compute(hasParent = path.isNotEmpty())
+        checkCancellation()
+        val pseudoLine = matched?.get(null)
+        val line = computeFirstLine(cascade, pseudoLine, computed, parent, chapterRootFont)
+        val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
+        rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
+        previousLeaf = if (leafOwner != null && matched == null && computed.canReuseAsLeaf()) {
+            CachedLeafStyle(leafOwner, parent, context.tag, chapterRootFont, ruleIndex.matchedPositions(count), computed, cascade)
+        } else null
+        if (line != null) {
+            val lineCascade = pseudoLine ?: cascade
+            if (readerStyle != null) readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = lineCascade
+            else traceStyle(path, null, lineCascade, line.style)
+        }
+        return styled to matched
+    }
+
+    private fun addElementDeclarations(cascade: CssCascade, hints: List<CssDeclaration>, inline: String?, path: List<Int>) {
+        cascade.add(hints, CssOrigin.Presentation)
+        checkCancellation()
         if (!inline.isNullOrBlank()) {
             checkCancellation()
             val declarations = parseCssDeclarations(
@@ -470,28 +520,23 @@ private class ChapterStyler(
             runtimeObserver?.record(CssRuntimeEvent.Inline(path, declarations.runtimePropertyNames()))
         }
         checkCancellation()
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
-            .compute(hasParent = path.isNotEmpty())
-        checkCancellation()
-        val pseudoLine = matched?.get(null)
-        val line = when {
-            pseudoLine != null && computed.style.display != CssDisplay.Inline ->
-                CssStyleComputer(pseudoLine, computed, chapterRootFont, baseFontSize, checkCancellation).compute()
-            computed.style.display == CssDisplay.Inline -> parent.style.firstLine?.let {
-                // 行内作者声明仍以首行使用值为父级重算，不能用首行样式整体盖掉局部字号和颜色。
-                CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
-            }
-            else -> null
-        }
-        val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
-        rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
-        if (line != null) {
-            val lineCascade = pseudoLine ?: cascade
-            if (readerStyle != null) readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = lineCascade
-            else traceStyle(path, null, lineCascade, line.style)
-        }
-        return styled to matched
     }
+
+    private fun computeFirstLine(
+        cascade: CssCascade, pseudoLine: CssCascade?, computed: ComputedCss, parent: ComputedCss, chapterRootFont: Float?,
+    ): ComputedCss? = when {
+        pseudoLine != null && computed.style.display != CssDisplay.Inline ->
+            CssStyleComputer(pseudoLine, computed, chapterRootFont, baseFontSize, checkCancellation).compute()
+        computed.style.display == CssDisplay.Inline -> parent.style.firstLine?.let {
+            // 行内作者声明仍以首行使用值为父级重算，不能用首行样式整体盖掉局部字号和颜色。
+            CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
+        }
+        else -> null
+    }
+
+    private fun leafStyleOwner(context: CssElementContext, parent: ComputedCss, noLocalInput: Boolean): CssElementContext? =
+        if (reuseLeafStyles && !footnote && noLocalInput && parent.style.firstLine == null && context.siblingCount > 1 &&
+            context.element.children.singleOrNull() is EpubText) context.parent else null
 
     /** 简单横排项复用行内盒。需要独立构流的子树仍由块级弹性布局处理。 */
     private fun StyledElement.resolveInlineFlex(): StyledElement {
@@ -648,14 +693,13 @@ private class ChapterStyler(
 
     /** 文档规则直接进入正文级联。只有实际命中伪元素时才分配额外的表。 */
     private fun matchRules(
-        context: CssElementContext, path: List<Int>, document: CssCascade? = null,
+        context: CssElementContext, path: List<Int>, count: Int = ruleIndex.match(context), document: CssCascade? = null,
     ): Map<StyledElementSource?, CssCascade>? {
         var pseudos: MutableMap<StyledElementSource?, CssCascade>? = null
-        for (i in 0 until ruleIndex.collect(context)) {
+        for (i in 0 until count) {
             checkCancellation()
             val rulePosition = ruleIndex[i]
             val rule = rules[rulePosition]
-            if (!rule.selector.matches(context)) continue
             if (runtimeObserver != null && rule.origin == CssOrigin.Author) runtimeObserver.matched(rulePosition - UA_RULES.size, path)
             val source = rule.selector.source
             val cascade = if (source == StyledElementSource.Document) document ?: continue else {
@@ -791,7 +835,15 @@ private class ChapterStyler(
         var firstLineCascade: CssCascade? = null
         var text: CssReaderTextStyle? = null
     }
+
+    private class CachedLeafStyle(
+        val owner: CssElementContext, val parent: ComputedCss, val tag: String, val rootFont: Float?,
+        val positions: IntArray, val computed: ComputedCss, val cascade: CssCascade,
+    )
 }
+
+private fun ComputedCss.canReuseAsLeaf(): Boolean = style.display == CssDisplay.Block &&
+    content == null && counterReset == null && counterIncrement == null && style.components.text.fill?.scope == null
 
 private fun StyledElement.inheritsInlineLineHeight(): Boolean = source != StyledElementSource.Document ||
     style.display == CssDisplay.Inline || style.display == CssDisplay.InlineBlock
