@@ -1,8 +1,14 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.VerbatimTtsAnnotation
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.StyledElement
@@ -35,6 +41,32 @@ class CjkCancellationTest {
         val style = RubyStyle(paragraph.styles.first().item, css.rubyPosition, css.rubyAlign, css.direction)
         val rubies = (0 until 512 step 2).map { InlineRuby(it, it + 1, "shan", style) }
         assertCancellable(css, lines, 4096.6f, paragraph.copy(rubies = rubies))
+    }
+
+    @Test
+    fun `拉伸探针复用原文字串并保留混合注解顺序`() = withFixture(50, 240.6f) { css, lines, paragraph ->
+        val measured = lines.first()
+        val line = measured.line
+        val input = line.textLayout.layoutInput
+        val original = AnnotatedString.Builder(input.text.subSequence(line.layoutStart, line.layoutEnd)).apply {
+            addLink(LinkAnnotation.Url("https://example.com/"), 1, 4)
+            addStyle(SpanStyle(letterSpacing = .5.sp), 2, 5)
+            addTtsAnnotation(VerbatimTtsAnnotation("语音"), 3, 6)
+            addStringAnnotation("来源", "值", 4, 7)
+            addStyle(ParagraphStyle(lineHeight = 24.sp), 0, length)
+        }.toAnnotatedString()
+        val natural = measurer.measure(original, input.style, softWrap = false, maxLines = 1, density = cssDensity)
+        val target = natural.lineRect(0, 0f).width + 24f
+        val source = measured.copy(line = line.copy(layoutStart = 0, layoutEnd = original.length, textLayout = natural))
+        val aligned = CjkJustification(measurer).apply(listOf(source), css.copy(textAlignLast = CssTextAlign.Justify),
+            target, paragraph).single().line
+        val text = aligned.textLayout.layoutInput.text
+        assertSame(original.text, text.text)
+        assertTrue(aligned.spacing?.justifyGaps.orEmpty().isNotEmpty())
+        assertTrue(aligned.rect.width > natural.lineRect(0, 0f).width)
+        val preceding = annotationRanges(original)
+        assertEquals(preceding, annotationRanges(text).take(preceding.size))
+        assertEquals(line.firstCfi to line.endCfi, aligned.firstCfi to aligned.endCfi)
     }
 
     @Test
@@ -86,6 +118,13 @@ class CjkCancellationTest {
             line.rect, line.baseline, line.hardBreak, line.layoutStart, line.layoutEnd, line.layoutOrigin,
             line.textLayout.layoutInput, line.textLayout.size,
             (line.layoutStart until line.layoutEnd).map(line.textLayout::getBoundingBox))
+    }
+
+    private fun annotationRanges(text: AnnotatedString): List<AnnotatedString.Range<out AnnotatedString.Annotation>> = buildList {
+        text.mapAnnotations { range ->
+            add(range)
+            range
+        }
     }
 
     private fun withFixture(length: Int, width: Float, test: (CssStyle, List<MeasuredLine>, InlineParagraph) -> Unit) {

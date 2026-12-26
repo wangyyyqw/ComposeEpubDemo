@@ -20,6 +20,8 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.hangEnd
 
+private typealias TextAnnotationRange = AnnotatedString.Range<out AnnotatedString.Annotation>
+
 /** 原断点及垂直行盒确定后，最终单行 TLR 共同驱动绘制、盒位置与原文命中。 */
 internal class CjkJustification(
     private val measurer: TextMeasurer,
@@ -175,18 +177,24 @@ internal class CjkJustification(
     ): TextLayoutResult = cached(MeasureKey(input.text, input, mode, gaps, extra)) {
         val text = input.text
         val styles = text.gapStyles(gaps, input.style.toSpanStyle())
-        // 两次采样都保留逐间隙的跨度和连字状态，只缓存最终用于排版的结果。
-        val zero = measure(text.withGapSpacing(0f, styles), input)
+        // 公共注解遍历保留全部类型和顺序。后续探针只追加逐间隙跨度，复用原文字串。
+        val annotations = ArrayList<TextAnnotationRange>()
+        text.mapAnnotations { range ->
+            checkCancellation()
+            annotations += range
+            range
+        }
+        val zero = measure(text.withGapSpacing(0f, styles, annotations), input)
         val zeroWidth = zero.justifyBounds(checkCancellation).width
         val spacing = maxOf(extra / gaps.size, 1f)
-        val sample = measure(text.withGapSpacing(spacing, styles), input)
+        val sample = measure(text.withGapSpacing(spacing, styles, annotations), input)
         val growth = sample.justifyBounds(checkCancellation).width - zeroWidth
         if (growth <= 0f) return@cached zero
         val corrected = spacing * (naturalWidth + extra - zeroWidth) / growth
         when (corrected) {
             0f -> zero
             spacing -> sample
-            else -> measure(text.withGapSpacing(corrected, styles), input)
+            else -> measure(text.withGapSpacing(corrected, styles, annotations), input)
         }
     }
 
@@ -235,18 +243,21 @@ internal class CjkJustification(
             GapStyle(offset, end, current, features)
         }
 
-    private fun AnnotatedString.withGapSpacing(spacing: Float, styles: List<GapStyle>): AnnotatedString {
-        val builder = AnnotatedString.Builder(this)
+    private fun AnnotatedString.withGapSpacing(
+        spacing: Float, styles: List<GapStyle>, original: List<TextAnnotationRange>,
+    ): AnnotatedString {
+        val annotations = ArrayList<TextAnnotationRange>(original.size + styles.size)
+        for (range in original) annotations += range
         var previous: SpanStyle? = null
         for (gap in styles) {
             checkCancellation()
             val value = (gap.spacing + spacing).sp
             val style = previous?.takeIf { it.letterSpacing == value && it.fontFeatureSettings == gap.features }
                 ?: SpanStyle(letterSpacing = value, fontFeatureSettings = gap.features)
-            builder.addStyle(style, gap.start, gap.end)
+            annotations += AnnotatedString.Range(style, gap.start, gap.end)
             previous = style
         }
-        return builder.toAnnotatedString()
+        return AnnotatedString(text, annotations)
     }
 }
 
