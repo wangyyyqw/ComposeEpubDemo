@@ -10,6 +10,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
+import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -80,25 +81,41 @@ class FontSizeAdjustLayoutTest {
 
     @Test
     fun `着重号沿用调整后半字号而under尾留白保持原CSS字号`() {
-        fun page(position: String): ReaderPage {
+        fun page(position: String? = null): ReaderPage {
             val body = EpubElement("body", emptyMap(), listOf(
                 EpubElement("p", emptyMap(), listOf(EpubText("甲乙"))),
                 EpubElement("p", emptyMap(), listOf(EpubText("丙"))),
             ))
+            val emphasis = position?.let { "text-emphasis:filled circle;text-emphasis-position:$it" }.orEmpty()
             val chapter = EpubChapter(0, "OPS/emphasis.xhtml", EpubElement("html", emptyMap(), listOf(body)), listOf(
                 EpubStyleSheet("OPS/emphasis.xhtml", "html,body,p{margin:0;padding:0} " +
-                    "p{font:18px/30px serif;font-size-adjust:.75;text-emphasis:filled circle;text-emphasis-position:$position}"),
+                    "p{font:18px/30px serif;font-size-adjust:.75;$emphasis}"),
             ))
             return paginateChapter(chapter, styleChapter(chapter, baseLineHeight = null), 240, 300, measurer,
                 trimTextEdges = false).single()
         }
 
+        val plain = page()
         val over = page("over")
         val under = page("under")
         val mark = assertNotNull(under.lines.first().emphasisRuns.single().item.mark)
         assertEquals(13.5.sp, mark.layout.layoutInput.style.fontSize)
         assertEquals(27f, mark.baseFontSize)
-        assertEquals(18f * .12f, under.lines[1].rect.top - over.lines[1].rect.top, .001f)
+        fun rowDistance(page: ReaderPage): Float = page.lines[1].rect.top - page.lines[0].rect.top
+        assertEquals(rowDistance(plain), rowDistance(over), .001f)
+        assertEquals(18f * .12f, rowDistance(under) - rowDistance(over), .001f)
+        assertEquals(plain.lines[0].rect.top, under.lines[0].rect.top, .001f)
+        assertEquals(plain.lines[0].baseline, under.lines[0].baseline, .001f)
+
+        // 以无标记正文的基线推算上方标记原先越过页首的距离。
+        val overMark = assertNotNull(over.lines.first().emphasisRuns.single().item.mark)
+        val emAscent = (overMark.baseAscent - overMark.baseDescent + overMark.baseFontSize) / 2f
+        val markBaseline = overMark.layout.firstBaseline
+        val unprotectedTop = plain.lines[0].baseline +
+            floor(-emAscent - (overMark.layout.size.height - markBaseline)) - markBaseline
+        assertTrue(unprotectedTop < 0f, "此样例的上方着重号应能重现页首越界")
+        assertEquals(-unprotectedTop, over.lines[0].rect.top - plain.lines[0].rect.top, .001f)
+        assertEquals(-unprotectedTop, over.lines[0].baseline - plain.lines[0].baseline, .001f)
     }
 
     @Test
