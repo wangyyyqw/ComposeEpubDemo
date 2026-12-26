@@ -15,6 +15,7 @@ from capture_validation import validate_capture
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "dev.composeepub.demo.capture.DesktopLayoutCaptureTest"
+AUTHOR_VIEWPORT = (350, 800, 16)
 
 
 def source_digest(sources):
@@ -47,7 +48,7 @@ def capture(args):
     fonts = args.fonts.resolve(strict=True)
     head = subprocess.check_output(["git", "--no-optional-locks", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     digest, capture_digest = source_digests()
-    width, height, font_size = PRESETS[args.preset]
+    width, height, font_size = AUTHOR_VIEWPORT if args.author_style and args.preset is None else PRESETS[args.preset or "snapshot"]
     out.parent.mkdir(parents=True, exist_ok=True)
     env = dict(
         os.environ,
@@ -59,6 +60,7 @@ def capture(args):
         COMPOSE_EPUB_CAPTURE_WIDTH=str(width),
         COMPOSE_EPUB_CAPTURE_HEIGHT=str(height),
         COMPOSE_EPUB_CAPTURE_FONT_SIZE=str(font_size),
+        COMPOSE_EPUB_CAPTURE_STYLE_MODE="author" if args.author_style else "reader",
     )
     gradle = [str(ROOT / "gradlew"), "--console=plain"]
     if not args.online:
@@ -81,7 +83,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--epub", type=Path, action="append", required=True, help="本地 EPUB，可重复指定")
     parser.add_argument("--fonts", type=Path, required=True, help="冻结基线的四个 SourceHan OTF 所在目录")
-    parser.add_argument("--preset", choices=PRESETS, default="snapshot", help="正文区视口与阅读字号，默认 snapshot")
+    parser.add_argument("--preset", choices=PRESETS, help="正文区视口与阅读字号，普通采集默认 snapshot")
+    parser.add_argument("--author-style", action="store_true", help="无阅读覆盖，默认正文区 350×800 CSS px")
     parser.add_argument("--out", type=Path, required=True, help="工程外尚不存在的证据目录")
     parser.add_argument("--online", action="store_true", help="本地 Gradle 缓存缺少依赖时允许联网获取")
     try:

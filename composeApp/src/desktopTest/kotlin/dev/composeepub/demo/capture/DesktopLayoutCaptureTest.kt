@@ -18,10 +18,21 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.CssPosition
+import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.CssViewport
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.css.resolveBlockMargins
+import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubFont
@@ -121,10 +132,12 @@ internal fun EpubBook.paginateCaptureChapter(
 private class CaptureViewport {
     val width = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_WIDTH")).toInt()
     val height = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_HEIGHT")).toInt()
-    val readerStyle = CssReaderStyle(
+    val author = System.getenv("COMPOSE_EPUB_CAPTURE_STYLE_MODE") == "author"
+    val readerStyle = if (author) null else CssReaderStyle(
         fontSize = checkNotNull(System.getenv("COMPOSE_EPUB_CAPTURE_FONT_SIZE")).toFloat(),
         lineHeightMultiplier = LINE_HEIGHT,
     )
+    val baseLineHeight = DEFAULT_LINE_HEIGHT.takeIf { author }
     val pageSize = Size((width + INSET * 2).toFloat(), (height + INSET * 2).toFloat())
 }
 
@@ -244,7 +257,7 @@ private fun captureChapters(
     val chapter = book.loadChapter(index)
     val styled = prepareStyledChapter(
         chapter, readerStyle = viewport.readerStyle, baseFontSize = BASE_FONT_SIZE,
-        baseLineHeight = null, loadResource = book::readResource, popupContext = null,
+        baseLineHeight = viewport.baseLineHeight, loadResource = book::readResource, popupContext = null,
         checkCancellation = {}, viewport = CssViewport(IntSize(viewport.width, viewport.height)),
     )
     val projected = captureProjectedChapter(styled)
@@ -254,11 +267,72 @@ private fun captureChapters(
         val styles = CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver, viewport.width,
             fonts.embeddedNames(book.opfPath, styled, index))
         val warnings = chapter.captureLayoutWarnings(projected, viewport.width)
-        captureChapter(chapter, pages, styles, warnings) { page, name ->
+        val record = captureChapter(chapter, pages, styles, warnings) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
+        if (viewport.author) record + ("authorNodes" to captureAuthorNodes(styled.root, pages, viewport.width.toFloat())) else record
     }
 }
+
+private data class AuthorBox(
+    val contentWidth: Float, val borderWidth: Float, val left: Float?, val margin: List<Float>, val insetLeft: Float,
+)
+
+/** 作者计算值取自级联结果；宽度只在规则已知的普通横排块中使用正式盒求解器。 */
+private fun captureAuthorNodes(root: StyledElement, pages: List<ReaderPage>, width: Float): List<CaptureJson> = buildList {
+    val lines = linkedMapOf<List<Int>, CaptureJson>()
+    for ((pageIndex, page) in pages.withIndex()) for (line in capturePaintedLines(page)) {
+        val owner = line.sourceRuns.firstOrNull()?.domPath?.dropLast(1) ?: continue
+        lines.putIfAbsent(owner, mapOf("page" to pageIndex, "x" to line.rect.left, "y" to line.rect.top,
+            "width" to line.rect.width, "height" to line.rect.height))
+    }
+    fun visit(node: StyledElement, path: String, box: AuthorBox?) {
+        add(mapOf("path" to path, "tag" to node.tag, "class" to node.attributes["class"].orEmpty(),
+            "domPath" to node.sourcePath, "text" to node.children.filterIsInstance<StyledText>().joinToString("") { it.text },
+            "css" to authorFields(node.style), "horizontalBox" to box?.fields(), "firstTextLine" to lines[node.sourcePath]))
+        val children = node.children.filterIsInstance<StyledElement>().filter { it.source == StyledElementSource.Document }
+        for ((index, child) in children.withIndex()) {
+            val childBox = box?.let { child.style.authorBox(it.contentWidth, it.left?.plus(it.insetLeft)) }
+            visit(child, "$path/${child.tag}[${index + 1}]", childBox)
+        }
+    }
+    val body = if (root.tag == "body") root else root.children.filterIsInstance<StyledElement>().firstOrNull { it.tag == "body" }
+    if (body != null) {
+        val parent = if (root === body) AuthorBox(width, width, 0f, emptyList(), 0f) else root.style.authorBox(width, 0f)
+        visit(body, "body", parent?.let { body.style.authorBox(it.contentWidth, it.left?.plus(it.insetLeft)) })
+    }
+}
+
+private fun CssStyle.authorBox(containing: Float, origin: Float?): AuthorBox? {
+    if (display != CssDisplay.Block || float != CssFloat.None || position in setOf(CssPosition.Absolute, CssPosition.Fixed) ||
+        writingMode != CssWritingMode.HorizontalTb || aspectRatio != null || columnWidth != null || (columnCount ?: 1) > 1 ||
+        transforms.isNotEmpty()) return null
+    val content = resolveBoxWidth(containing)
+    val outer = content + padding.left.resolve(containing) + padding.right.resolve(containing) + border.horizontal
+    val resolved = resolveBlockMargins(containing, outer, replaced = false)
+    val margins = listOf(resolved.top, resolved.right, resolved.bottom, resolved.left).map { it.resolve(containing) }
+    val left = if (position == CssPosition.Static) origin?.plus(margins[3]) else null
+    return AuthorBox(content, outer, left, margins, padding.left.resolve(containing) + border.left.effectiveWidth)
+}
+
+private fun AuthorBox.fields(): CaptureJson = mapOf(
+    "contentWidth" to contentWidth, "borderWidth" to borderWidth, "left" to left, "usedMargin" to margin,
+)
+
+private fun authorFields(css: CssStyle): CaptureJson = mapOf(
+    "fontSize" to css.fontSize, "lineHeight" to css.lineHeight, "fontFamilies" to css.fontFamilies,
+    "fontWeight" to css.fontWeight, "fontStyle" to if (css.italic) "italic" else "normal",
+    "direction" to css.direction.authorToken(), "writingMode" to css.writingMode.authorToken(),
+    "whiteSpace" to css.whiteSpace.authorToken(), "textAlign" to css.textAlign.authorToken(),
+    "display" to css.display.authorToken(), "boxSizing" to css.boxSizing.authorToken(),
+    "colorArgb" to (css.color ?: capturePalette.text.toArgb().toUInt()).toLong(),
+    "backgroundArgb" to (css.backgroundColor ?: 0u).toLong(),
+    "padding" to listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left)
+        .map { length -> length.resolveOrNull(0f).takeIf { length.calculation == null && length.unit.name == "Px" } },
+    "border" to listOf(css.border.top, css.border.right, css.border.bottom, css.border.left).map { it.effectiveWidth },
+)
+
+private fun Enum<*>.authorToken(): String = name.replace(Regex("(?<=[a-z])([A-Z])"), "-$1").lowercase(Locale.ROOT)
 
 /** 章节只记录固定版布局降级，图片解码诊断由实际绘制页持有。 */
 internal fun EpubChapter.captureLayoutWarnings(styled: StyledChapter, width: Int): List<String> {
@@ -355,18 +429,17 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
     "orientation" to if (viewport.width > viewport.height) "landscape" else "portrait",
     "trimTextEdges" to TRIM_TEXT_EDGES,
     "baseFontSize" to BASE_FONT_SIZE,
-    "baseFontFamilies" to viewport.readerStyle.defaultFontFamilies,
-    "baseLineHeight" to null,
-    "overrides" to mapOf(
-        "fontSize" to viewport.readerStyle.fontSize,
-        "lineHeight" to viewport.readerStyle.lineHeightMultiplier,
-        "justifyUnspecifiedProse" to viewport.readerStyle.justifyUnspecifiedProse,
-    ),
+    "baseFontFamilies" to viewport.readerStyle?.defaultFontFamilies.orEmpty(),
+    "baseLineHeight" to viewport.baseLineHeight,
+    "overrides" to viewport.readerStyle?.let { reader -> mapOf(
+        "fontSize" to reader.fontSize, "lineHeight" to reader.lineHeightMultiplier,
+        "justifyUnspecifiedProse" to reader.justifyUnspecifiedProse,
+    ) }.orEmpty(),
     "fonts" to fonts,
     "defaultFallback" to FrozenFontRequest.defaultChain,
     "sansFallback" to FrozenFontRequest.sansChain,
     "paperArgb" to capturePalette.background.toArgb().toUInt().toLong(),
-)
+) + if (viewport.author) mapOf("styleMode" to "author-css") else emptyMap()
 
 internal class CaptureFonts(directory: File) {
     val requests = linkedMapOf<List<String>, CaptureJson>()
