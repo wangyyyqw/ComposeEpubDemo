@@ -413,7 +413,7 @@ private class ChapterStyler(
             val attributes = context.element.attributes + ("src" to poster)
             return StyledElement("img", attributes, style, emptyList(), sourcePath = path)
         }
-        val firstLetterStyle = matched[StyledElementSource.FirstLetter]?.let { rules ->
+        val firstLetterStyle = matched?.get(StyledElementSource.FirstLetter)?.let { rules ->
             val result = CssStyleComputer(rules, computed.style.firstLine ?: computed, rootFont, baseFontSize, checkCancellation).compute()
             rememberReaderInput(path, StyledElementSource.FirstLetter, result, rules)
             result.style.copy(
@@ -423,8 +423,8 @@ private class ChapterStyler(
         fun pseudo(source: StyledElementSource): StyledElement? {
             checkCancellation()
             val rules = if (source == StyledElementSource.After && popupContext?.element === context.element) {
-                matchRules(popupContext, path)[source]
-            } else matched[source]
+                matchRules(popupContext, path)?.get(source)
+            } else matched?.get(source)
             if (rules == null) return null
             val result = CssStyleComputer(rules, computed, rootFont, baseFontSize, checkCancellation).compute()
             checkCancellation()
@@ -452,10 +452,10 @@ private class ChapterStyler(
 
     private fun computeElement(
         context: CssElementContext, path: List<Int>, parent: ComputedCss, chapterRootFont: Float?,
-    ): Pair<ComputedCss, Map<StyledElementSource?, CssCascade>> {
+    ): Pair<ComputedCss, Map<StyledElementSource?, CssCascade>?> {
         checkCancellation()
-        val matched = matchRules(context, path)
-        val cascade = matched.getValue(StyledElementSource.Document)
+        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
+        val matched = matchRules(context, path, cascade)
         cascade.add(presentationalHints(context), CssOrigin.Presentation)
         checkCancellation()
         val inline = context.element.attributes["style"]
@@ -473,9 +473,10 @@ private class ChapterStyler(
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
             .compute(hasParent = path.isNotEmpty())
         checkCancellation()
+        val pseudoLine = matched?.get(null)
         val line = when {
-            matched[null] != null && computed.style.display != CssDisplay.Inline ->
-                CssStyleComputer(matched.getValue(null), computed, chapterRootFont, baseFontSize, checkCancellation).compute()
+            pseudoLine != null && computed.style.display != CssDisplay.Inline ->
+                CssStyleComputer(pseudoLine, computed, chapterRootFont, baseFontSize, checkCancellation).compute()
             computed.style.display == CssDisplay.Inline -> parent.style.firstLine?.let {
                 // 行内作者声明仍以首行使用值为父级重算，不能用首行样式整体盖掉局部字号和颜色。
                 CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
@@ -485,7 +486,7 @@ private class ChapterStyler(
         val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
         rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
         if (line != null) {
-            val lineCascade = matched[null] ?: cascade
+            val lineCascade = pseudoLine ?: cascade
             if (readerStyle != null) readerStyles.getValue(path to StyledElementSource.Document).firstLineCascade = lineCascade
             else traceStyle(path, null, lineCascade, line.style)
         }
@@ -641,24 +642,29 @@ private class ChapterStyler(
         return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
-    private fun matchRules(context: CssElementContext, path: List<Int>): Map<StyledElementSource?, CssCascade> {
-        fun cascade(source: StyledElementSource?): CssCascade = CssCascade(reading, context.tag,
-            trace = diagnostics?.matches(path, source) == true ||
-                source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
-        val matched = mutableMapOf<StyledElementSource?, CssCascade>(
-            StyledElementSource.Document to cascade(StyledElementSource.Document),
-        )
+    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?): CssCascade = CssCascade(reading, tag,
+        trace = diagnostics?.matches(path, source) == true ||
+            source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
+
+    /** 文档规则直接进入正文级联。只有实际命中伪元素时才分配额外的表。 */
+    private fun matchRules(
+        context: CssElementContext, path: List<Int>, document: CssCascade? = null,
+    ): Map<StyledElementSource?, CssCascade>? {
+        var pseudos: MutableMap<StyledElementSource?, CssCascade>? = null
         for (i in 0 until ruleIndex.collect(context)) {
             checkCancellation()
             val rulePosition = ruleIndex[i]
             val rule = rules[rulePosition]
             if (!rule.selector.matches(context)) continue
-            if (rule.origin == CssOrigin.Author) runtimeObserver?.matched(rulePosition - UA_RULES.size, path)
-            matched.getOrPut(rule.selector.source) { cascade(rule.selector.source) }.add(
-                rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped,
-            )
+            if (runtimeObserver != null && rule.origin == CssOrigin.Author) runtimeObserver.matched(rulePosition - UA_RULES.size, path)
+            val source = rule.selector.source
+            val cascade = if (source == StyledElementSource.Document) document ?: continue else {
+                val matched = pseudos ?: mutableMapOf<StyledElementSource?, CssCascade>().also { pseudos = it }
+                matched.getOrPut(source) { cascadeFor(context.tag, path, source) }
+            }
+            cascade.add(rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped)
         }
-        return matched
+        return pseudos
     }
 
     private fun styleChildren(

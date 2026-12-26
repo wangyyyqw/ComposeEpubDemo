@@ -28,10 +28,10 @@ internal class CssCascade(
     private val tag: String? = null,
     private val trace: Boolean = false,
 ) {
-    private val winners = arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
+    private var winners: Array<CssCandidate<CssDeclaration>?>? = null
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
-    private val uaWinners = HashMap<CssProperty, CssCandidate<CssDeclaration>>()
-    private val customWinners = mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
+    private var uaWinners: MutableMap<CssProperty, CssCandidate<CssDeclaration>>? = null
+    private var customWinners: MutableMap<String, CssCandidate<CssCustomDeclaration>>? = null
     private var rawDeclarations: MutableMap<Int, CssDeclaration>? = null
     private var deferred: MutableList<CssProperty>? = null
     private var order = 0
@@ -45,7 +45,9 @@ internal class CssCascade(
             when (declaration) {
                 is CssCustomDeclaration -> {
                     val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
-                    customWinners[declaration.name] = checkNotNull(best(customWinners[declaration.name], candidate))
+                    val custom = customWinners ?: mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
+                        .also { customWinners = it }
+                    custom[declaration.name] = checkNotNull(best(custom[declaration.name], candidate))
                 }
                 is CssDeclaration -> {
                     if (declaration.value is CssPendingValue || declaration.value is CssElementValue) {
@@ -54,10 +56,13 @@ internal class CssCascade(
                     }
                     val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
                     val key = declaration.property.ordinal
-                    winners[key] = best(winners[key], candidate)
+                    val slots = winners ?: arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
+                        .also { winners = it }
+                    slots[key] = best(slots[key], candidate)
                     if (origin == CssOrigin.UserAgent) {
                         val property = declaration.property
-                        uaWinners[property] = checkNotNull(best(uaWinners[property], candidate))
+                        val ua = uaWinners ?: HashMap<CssProperty, CssCandidate<CssDeclaration>>().also { uaWinners = it }
+                        ua[property] = checkNotNull(best(ua[property], candidate))
                     }
                 }
             }
@@ -66,13 +71,14 @@ internal class CssCascade(
 
     fun resolveVariables(parent: Map<String, String>, checkCancellation: () -> Unit): Map<String, String> {
         // 父级的变量已经计算完毕。没有本地定义时，后代只需展开自身声明中的引用。
-        if (customWinners.isEmpty()) {
+        val local = customWinners
+        if (local == null) {
             resolveVariableValues(parent, checkCancellation)
             return parent
         }
         val resolved = buildMap {
             putAll(parent)
-            val pending = applyCustomProperties(this, checkCancellation)
+            val pending = applyCustomProperties(local, this, checkCancellation)
             if (pending != null) resolveCustomProperties(this, pending, checkCancellation)
         }
         resolveVariableValues(resolved, checkCancellation)
@@ -80,10 +86,10 @@ internal class CssCascade(
     }
 
     private fun applyCustomProperties(
-        values: MutableMap<String, String>, checkCancellation: () -> Unit,
+        local: Map<String, CssCandidate<CssCustomDeclaration>>, values: MutableMap<String, String>, checkCancellation: () -> Unit,
     ): MutableMap<String, Int>? {
         var pending: MutableMap<String, Int>? = null
-        for ((name, candidate) in customWinners) {
+        for ((name, candidate) in local) {
             checkCancellation()
             val value = candidate.declaration.value.cssTrim()
             when (value.lowercase()) {
@@ -91,7 +97,7 @@ internal class CssCascade(
                 "inherit", "unset" -> Unit
                 else -> when {
                     "var(" !in value -> values[name] = value
-                    customWinners.size == 1 -> values.resolveSingleProperty(name, value, checkCancellation)
+                    local.size == 1 -> values.resolveSingleProperty(name, value, checkCancellation)
                     else -> {
                         values[name] = value
                         val depths = pending ?: mutableMapOf<String, Int>().also { pending = it }
@@ -118,19 +124,21 @@ internal class CssCascade(
 
     /** 变量展开后仍可能需要按元素配色或字号求值，两次处理共用属性列表。 */
     private inline fun <reified T> resolveDeferred(checkCancellation: () -> Unit, resolve: (CssDeclaration) -> CssDeclaration) {
+        val slots = winners ?: return
+        val defaults = uaWinners
         for (property in deferred ?: return) {
             checkCancellation()
             val key = property.ordinal
-            val winner = winners[key] ?: continue
-            val ua = uaWinners[property]
+            val winner = slots[key] ?: continue
+            val ua = defaults?.get(property)
             if (winner.declaration.value is T) {
                 val resolved = winner.copy(declaration = resolve(winner.declaration))
-                winners[key] = resolved
+                slots[key] = resolved
                 rememberOriginal(winner)
-                if (ua === winner) uaWinners[property] = resolved
+                if (ua === winner) defaults?.set(property, resolved)
             }
             if (ua != null && ua !== winner && ua.declaration.value is T) {
-                uaWinners[property] = ua.copy(declaration = resolve(ua.declaration))
+                defaults?.set(property, ua.copy(declaration = resolve(ua.declaration)))
                 rememberOriginal(ua)
             }
         }
@@ -142,9 +150,7 @@ internal class CssCascade(
         declarations.getOrPut(candidate.order) { candidate.declaration }
     }
 
-    private val scalesFixedBox: Boolean by lazy(LazyThreadSafetyMode.NONE) {
-        reading?.scalesFixedBox(tag, this) == true
-    }
+    private var scalesFixedBox: Boolean? = null
 
     /** 作者赢家经变量和元素上下文处理后的值，保留阅读策略介入前的单位和值。 */
     fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? =
@@ -154,7 +160,9 @@ internal class CssCascade(
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
         if (reading == null || candidate.origin == CssOrigin.UserAgent) return declaration
-        return reading.apply(declaration, scalesFixedBox)
+        // 与以前一样，在第一次读取需应用阅读策略的赢家时冻结这个决定。
+        val fixedBox = scalesFixedBox ?: reading.scalesFixedBox(tag, this).also { scalesFixedBox = it }
+        return reading.apply(declaration, fixedBox)
     }
 
     /** 仅在当前节点开启诊断时读取，不复制候选声明列表。 */
@@ -164,7 +172,7 @@ internal class CssCascade(
         return CssWinningDeclaration(original, candidate.declaration, candidate.origin, candidate.specificity, candidate.order)
     }
 
-    fun hasLocalDeclarations(): Boolean = winners.any { it != null } || customWinners.isNotEmpty()
+    fun hasLocalDeclarations(): Boolean = winners != null || customWinners != null
 
     fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean {
         val winner = winningCandidate(property, logical) ?: return false
@@ -185,9 +193,11 @@ internal class CssCascade(
         winningCandidate(property, null)?.origin?.let { it == CssOrigin.Author || it == CssOrigin.Inline } ?: false
 
     private fun winningCandidate(property: CssProperty, logical: CssProperty?): CssCandidate<CssDeclaration>? {
-        val authored = best(winners[property.ordinal], logical?.let { winners[it.ordinal] })
+        val slots = winners ?: return null
+        val authored = best(slots[property.ordinal], logical?.let { slots[it.ordinal] })
         if (authored?.declaration?.value != CssKeyword.Revert) return authored
-        val ua = best(uaWinners[property], logical?.let { uaWinners[it] })
+        val defaults = uaWinners ?: return null
+        val ua = best(defaults[property], logical?.let { defaults[it] })
         return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
     }
 
