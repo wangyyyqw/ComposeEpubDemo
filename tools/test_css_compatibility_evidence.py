@@ -1,0 +1,70 @@
+"""验证证据脚本的独立阈值、坐标及像素反例。"""
+
+import unittest
+
+import css_compatibility_evidence as evidence
+import css_compatibility_mechanisms as mechanisms
+
+
+class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_media_exact_boundary_requires_both_conditions(self):
+        near = {"displayText": "偏移默认 auto", "rect": [0, 0, 80, 22]}
+        inherited = {"displayText": "显式继承左偏移", "rect": [30, 0, 80, 22]}
+        whitespace = [{"displayText": "甲  乙"}, {"displayText": "丙 丁 戊 己  庚"}]
+        green, red, blue = 0xFF008800, 0xFFFF0000, 0xFFDDEEFF
+        for width, foreground, background in ((399, green, blue), (400, red, blue), (401, red, 0)):
+            with self.subTest(width=width):
+                target = {"displayText": "嵌套媒体逐层合取",
+                          "style": {"colorArgb": foreground, "backgroundArgb": background}}
+                checks = evidence.media_checks([near, inherited, *whitespace, target], width)
+                self.assertEqual(["通过"] * 3, [check["status"] for check in checks])
+        target["style"]["backgroundArgb"] = blue
+        checks = evidence.media_checks([near, inherited, *whitespace, target], 401)
+        self.assertEqual("失败", checks[0]["status"])
+
+    def test_coverage_preserves_utf16_ranges_and_ignores_object_placeholder(self):
+        chapter = {
+            "sourceText": "甲📖乙\ufffc 丙", "utf16Length": 7,
+            "pages": [{"lines": [{"sourceRanges": [[0, 1], [3, 4], [6, 7]]}]}],
+        }
+        self.assertEqual([{"range": [1, 3], "text": "📖"}], evidence.uncovered_source(chapter))
+
+    def test_pixel_color_match_cannot_cross_pixel_boundary(self):
+        bad = (2, 1, 3, [bytes.fromhex("00aabbcc0000")])
+        good = (2, 1, 3, [bytes.fromhex("aabbcc000000")])
+        self.assertEqual(0, mechanisms.screenshot_color_count(bad, "aabbcc"))
+        self.assertEqual(1, mechanisms.screenshot_color_count(good, "aabbcc"))
+
+    def test_actual_last_line_must_be_centered_or_right_aligned(self):
+        center = {"displayText": "而不是贴着左边界。", "rect": [20, 20, 60, 20]}
+        right = {"displayText": "正确处理末行对齐。", "rect": [30, 60, 70, 20]}
+        config = {"contentWidth": 100}
+        self.assertEqual("通过", mechanisms.last_line_alignment([center, right], config)["status"])
+        right["rect"][0] = 20
+        self.assertEqual("失败", mechanisms.last_line_alignment([center, right], config)["status"])
+
+    def test_wrong_pixel_color_does_not_pass_even_if_text_matches(self):
+        red = bytes((204, 0, 0))
+        white = bytes((255, 255, 255))
+        config = {"insets": [1, 1, 1, 1], "dpr": 1}
+        line = {"displayText": "简写颜色：空心红圆。", "rect": [1, 20, 10, 4]}
+        blank = [white * 20 for _ in range(30)]
+        painted = blank.copy()
+        painted[9] = white * 4 + red + white * 15
+        self.assertEqual("通过", evidence.emphasis_pixels((20, 30, 3, painted), config, [line])[0]["status"])
+        self.assertEqual("失败", evidence.emphasis_pixels((20, 30, 3, blank), config, [line])[0]["status"])
+
+    def test_width_combination_uses_author_units_and_box_sizing(self):
+        values = {"字号来源": "inherit", "父宽": "190px", "宽度": "50%", "内边距": "9px",
+                  "盒模型": "border-box", "左右外边距": "auto"}
+        chapter = {"sourceText": "前置段。固定含"}
+        config = {"overrides": {"fontSize": 18}, "baseFontSize": 16}
+        line = {"rect": [57.625, 20, 90, 40], "style": {"fontSize": 21.375}, "sourceRanges": [[4, 7]]}
+        checks = evidence.width_combination(values, chapter, [line], config)
+        self.assertEqual(["通过", "通过"], [check["status"] for check in checks])
+        line["rect"][0] = 58
+        self.assertEqual("失败", evidence.width_combination(values, chapter, [line], config)[1]["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()

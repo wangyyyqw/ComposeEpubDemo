@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""按样例核对独立的原文、版式、分页和像素断言，汇总已取得的证据。"""
+
+import argparse
+from collections import Counter
+from itertools import groupby
+import html
+import math
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+from css_compatibility import choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
+from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
+from epub_adapt import png_decode
+
+ROOT = Path(__file__).resolve().parents[1]
+CJK = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]+")
+KOTLIN_CASES = """
+CaptureFontSizeTest: 01
+WordSpacingLayoutTest: 02
+TextJustifyProductTest: 03 17 18 62
+TextDecorationPropagationTest: 04 104
+InlineAtomicLineHeightTest: 05 106 108
+TextSpacingTrimLayoutTest: 06 40 57 71
+CssFontPropertiesTest: 07 15
+TextTransformPublicationTest: 08
+BoxModelPaginationTest: 09 21 22 23 39 46 47 58 99 113 117
+GradientPaintTest: 10 26 29
+CaptureListMarkerTest: 11 12 30 31
+OverlapPaintTest: 13 68 70 74
+FloatPaginationTest: 14 38
+BlockFloatPaginationTest: 93 112
+FontFeatureSettingsLayoutTest: 16 89 95
+TextEmphasisLayoutTest: 19 55
+HyphensStyleTest: 20
+UniformBorderPaintTest: 24 25 48 49 50 51 69
+BackgroundImagePaintTest: 27 28 52 60 82 105
+AuthorBackgroundLayersTest: 82
+TableGridTest: 32 33 86
+VerticalColumnFlowTest: 34 63 64 66 67
+CaptureVerticalTest: 35 56
+TransformPaginationTest: 36 79
+FilterPaginationTest: 37
+PageSliceCompatibilityTest: 41 42 59
+TablePaginationTest: 43
+PunctuationFontMetricsTest: 44
+InitialLetterCssTest: 45
+CssPositionTest: 53 75 76 97 115
+StyleChapterTest: 54 61
+InlineImageMiddleAlignmentTest: 110
+HorizontalRubyLayoutTest: 77
+CssQuotesTest: 78
+FontSizeAdjustLayoutTest: 80
+CssFontShapingStyleTest: 81
+BorderImagePaginationTest: 82
+BackdropFilterPaginationTest: 83
+CssTextCombineUprightTest: 84
+BlockAspectRatioTest: 88
+FlexPaginationTest: 90 91 92 94
+ClipPathCssTest: 96
+CssStructuralSelectorTest: 98
+TextEmphasisCssTest: 100 101 102
+AtomicInlineBoxPaginationTest: 103
+NarrowFloatPaginationTest: 107 109
+UniformBorderPaintTest: 111
+ReaderBackgroundSyntaxPaintTest: 114
+TextSpacingTrimLayoutTest: 116
+CssCalculationPaginationTest: 118
+ObjectFitPaintTest: 72
+PageBleedTest: 60 73
+"""
+
+
+def kotlin_sources():
+    files = {path.stem: str(path.relative_to(ROOT)) for module in ("composeApp", "epub-engine", "epub-compose")
+             for test in ("commonTest", "desktopTest") for path in (ROOT / module / "src" / test).rglob("*Test.kt")}
+    cases = {}
+    for row in KOTLIN_CASES.strip().splitlines():
+        name, numbers = row.split(":", 1)
+        if name not in files:
+            continue
+        for number in numbers.split():
+            cases.setdefault(number, []).append(files[name])
+    return cases, files
+
+
+def author_document(epub, path):
+    with ZipFile(epub) as archive:
+        return ElementTree.fromstring(archive.read(path))
+
+
+def text_without_markup(node, chunks):
+    local = node.tag.rsplit("}", maxsplit=1)[-1]
+    if local in {"head", "style", "script", "rt", "rp"} or "hidden" in node.attrib:
+        return
+    if node.text:
+        chunks.append(node.text)
+    for child in node:
+        text_without_markup(child, chunks)
+        if child.tail:
+            chunks.append(child.tail)
+
+
+def uncovered_source(chapter):
+    source = chapter["sourceText"].encode("utf-16-le")
+    gaps, last = [], 0
+    ranges = sorted(bounds for page in chapter["pages"] for line in page["lines"] for bounds in line["sourceRanges"])
+    for start, end in [*ranges, (chapter["utf16Length"], chapter["utf16Length"])]:
+        if start > last:
+            text = source[2 * last:2 * start].decode("utf-16-le")
+            if text.replace("\ufffc", "").strip():
+                gaps.append({"range": [last, start], "text": text[:40]})
+        last = max(last, end)
+    return gaps
+
+
+def chapter_checks(epub, chapter, directory):
+    xml = author_document(epub, chapter["path"])
+    chunks = []
+    text_without_markup(xml, chunks)
+    actual = re.sub(r"\s+", "", chapter["sourceText"])
+    # 作者正文的连续汉字用于跨空白、空元素和同章注音的粗筛。
+    needles = dict.fromkeys(word for chunk in chunks for word in CJK.findall(chunk) if len(word) >= 4)
+    missing = [word for word in needles if word not in actual]
+    pages = chapter["pages"]
+    lines = [line for page in pages for line in page["lines"]]
+    cfis = [(page["startCfi"], page["endCfi"]) for page in pages if any(line["sourceRanges"] for line in page["lines"])]
+    links = [node.get("href") for node in xml.iter() if node.tag.endswith("}a") and node.get("href")]
+    gaps = uncovered_source(chapter)
+    optional = (any(item["kind"] == "inlineBox" for page in pages for item in page["objects"])
+                or any(item["text"] == "…" for line in lines for item in line["generated"]))
+    return [
+        check("作者正文汉字片段", "原文", "作者 XHTML 正文的连续汉字片段在章原文可见",
+              {"片段数": len(needles), "缺片段": missing[:12]}, not missing if needles else None),
+        check("UTF-16 可见范围", "原文", "章原文除空白和对象标记外均可定位到行",
+              {"缺区间数": len(gaps), "样本": gaps[:8], "行外对象或省略标记": optional},
+              None if gaps and optional else not gaps),
+        check("页首尾 CFI", "分页", "含有带来源行的页面均包含两个 CFI",
+              {"有来源页": len(cfis), "有效页界": sum(bool(first and last) for first, last in cfis)},
+              all(first and last for first, last in cfis) if cfis else None),
+        check("行框尺寸与页图", "采集完整性", "行框尺寸非负，逐页 PNG 通过校验",
+              {"行数": len(lines), "页图": [str(directory / page["png"]) for page in pages]},
+              all(min(line["rect"][2:]) >= 0 for line in lines)),
+        check("链接点击", "命中", "点击应返回同一 href 或 CFI",
+              {"作者链接": links, "捕获定位字段": "页、行 CFI"}, None),
+    ]
+
+
+def color_counts(png, config, rect):
+    width, height, channels, rows = png
+    x, y, w, h = rect
+    top, _, _, left = config["insets"]
+    scale = config["dpr"]
+    x0, x1 = (min(width, max(0, int((value + left) * scale))) for value in (x, x + w))
+    y0, y1 = (min(height, max(0, int((value + top) * scale))) for value in (y, y + h))
+    return Counter(tuple(row[i:i + 3]) for row in rows[y0:y1] for i in range(x0 * channels, x1 * channels, channels))
+
+
+def logical_sides(lines):
+    ltr = next((line for line in lines if line["displayText"].startswith("逻辑属性")), None)
+    rtl = next((line for line in lines if line["displayText"].startswith("RTL 对照")), None)
+    if ltr is None or rtl is None:
+        return [check("LTR / RTL 盒侧镜像", "级联和布局", "找到 LTR 与 RTL 目标行", [], False)]
+    a, b = ltr["style"], rtl["style"]
+    mirrored = a["margin"][::2] == b["margin"][::2][::-1] and a["padding"][::2] == b["padding"][::2][::-1]
+    return [
+        check("LTR / RTL 盒侧镜像", "级联和布局", "内外边距镜像且左右有区分",
+              [a["margin"], b["margin"], a["padding"], b["padding"]],
+              mirrored and a["margin"][0] != a["margin"][2] and a["padding"][0] != a["padding"][2]),
+        check("RTL 方向已作用", "布局", [False, True], [ltr["rtl"], rtl["rtl"]], not ltr["rtl"] and rtl["rtl"]),
+    ]
+
+
+def border_pixels(png, cfg, lines):
+    if len(lines) < 2:
+        return [check("边框图与 fill", "实绘", "存在两个作者边框目标", len(lines), False)]
+    upper, lower = lines[:2]
+    red, backdrop = (230, 40, 40), (244, 242, 236)
+    first = color_counts(png, cfg, (26, upper["rect"][1] - 20, 4, 4))
+    empty = color_counts(png, cfg, (185, upper["rect"][1] + 21, 4, 4))
+    filled = color_counts(png, cfg, (160, lower["rect"][1] + 28, 40, 4))
+    return [
+        check("边框资源红色上角", "实绘", "上角可见内嵌资源的红色",
+              first[red], first[red] > 0),
+        check("无 fill 中央保有底色", "实绘", "中心仍是源图定义的底色",
+              empty[backdrop], bool(empty) and empty[backdrop] == sum(empty.values())),
+        check("fill 覆盖中央底色", "实绘", "中心存在边框图原色且无底色",
+              {"填充色像素": filled[red], "固定背景像素": filled[backdrop]}, filled[red] > 0 and filled[backdrop] == 0),
+    ]
+
+
+def emphasis_pixels(png, cfg, lines):
+    tests = {"简写颜色": (204, 0, 0), "默认空心": (0, 102, 204), "简写重置": (0, 128, 0),
+             "后写长属性": (0, 102, 204), "无效值": (0, 102, 204), "继承当前色": (0, 128, 0), "重置为无": None}
+    result = []
+    for phrase, color in tests.items():
+        line = next((item for item in lines if item["displayText"].startswith(phrase)), None)
+        if line is None:
+            result.append(check(phrase, "实绘", "存在作者对照行", [], False))
+            continue
+        x, y, w, h = line["rect"]
+        colors = color_counts(png, cfg, (x, y - 18, w, 18))
+        if color:
+            observed = colors[color]
+        else:
+            below = color_counts(png, cfg, (x, y, w, h + 12))
+            # 前例继承的下侧芝麻标记为蓝色，正文是黑色，包含下侧绘制区一并判定。
+            blue_pixels = sum(count for (r, g, b), count in below.items() if g > r + 20 and b > g + 20)
+            observed = sum(count for rgb, count in colors.items() if rgb != (255, 255, 255)) + blue_pixels
+        result.append(check(phrase, "实绘", {"标记 RGB": color}, observed, observed > 0 if color else observed == 0))
+    return result
+
+
+def media_checks(lines, width):
+    by_text = {line["displayText"]: line for line in lines}
+    media = by_text.get("嵌套媒体逐层合取", {}).get("style", {})
+    foreground = 0xFFFF0000 if width >= 400 else 0xFF008800
+    background = 0xFFDDEEFF if width <= 400 else 0
+    expected = [foreground, background]
+    actual = [media.get("colorArgb"), media.get("backgroundArgb")]
+    auto = by_text.get("偏移默认 auto", {}).get("rect", [None])[0]
+    inherited = by_text.get("显式继承左偏移", {}).get("rect", [None])[0]
+    texts = ("甲  乙", "丙 丁 戊 己  庚")
+    return [
+        check("嵌套媒体条件与阈值", "级联", expected, actual, expected == actual),
+        check("相对左移默认值和继承值", "布局", [0, 30], [auto, inherited],
+              auto is not None and inherited is not None and
+              math.isclose(auto, 0, abs_tol=0.25) and math.isclose(inherited, 30, abs_tol=0.25)),
+        check("段落保留空白且子节点归一空白", "布局", texts, list(by_text), all(text in by_text for text in texts)),
+    ]
+
+
+def relative_width(lines, config):
+    # 来自样例中的两个字号及 width: calc(100% - 2em); margin: 0 auto。
+    # 左侧余额为一个当前有效 em，只能由本采集断言起点位置，盒宽本身仍待验证。
+    positions = {item["displayText"]: item["rect"][0] for item in lines}
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    return [check(label + "的自动左边距", "布局", size * scale, positions.get(label),
+                  label in positions and math.isclose(positions[label], size * scale, abs_tol=0.25))
+            for label, size in (("窄框小字", 18), ("窄框大字", 24), ("宽框小字", 18), ("宽框大字", 24))]
+
+
+def vertical_groups(pages):
+    groups = []
+    for page in pages:
+        columns = (line for line in page["lines"] if line["writingMode"] == "verticalRl")
+        for _, group in groupby(columns, key=lambda line: round(line["rect"][1], 2)):
+            groups.append([line["rect"][0] for line in group])
+    return groups
+
+
+def width_combination(values, chapter, lines, config):
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    font = (19 if values["字号来源"] == "inherit" else 24) * scale
+    parent = float(values["父宽"][:-2])
+    padding = float(values["内边距"].removesuffix("px")) * scale
+    declared_width = {
+        "72px": 72, "50%": parent / 2, "9em": 9 * font, "9rem": 9 * 17 * scale,
+        "calc(100% - 2em)": parent - 2 * font,
+    }[values["宽度"]]
+    outer = declared_width + (2 * padding if values["盒模型"] == "content-box" else 0)
+    margin = max(0, (parent - outer) / 2) if values["左右外边距"] == "auto" else 4 * scale
+    prefix, marker, _ = chapter["sourceText"].partition("固定含")
+    offset = len(prefix.encode("utf-16-le")) // 2
+    target = next((line for line in lines if any(a <= offset < b for a, b in line["sourceRanges"])), None) if marker else None
+    actual_font = target["style"].get("fontSize") if target else None
+    actual_x = target["rect"][0] if target else None
+    return [
+        check("目标字号来源", "级联", font, actual_font,
+              actual_font is not None and math.isclose(font, actual_font, abs_tol=0.25)),
+        check("盒模型、父宽和左右外边距的起点", "布局", margin + padding, actual_x,
+              actual_x is not None and math.isclose(margin + padding, actual_x, abs_tol=0.25)),
+    ]
+
+
+def paint_combination(values, pages, config, directory):
+    color = 0xFFF6DC7D
+    has_color = ["行内背景基线" in "".join(line["displayText"] for line in page["lines"]) for page in pages]
+    painted = [any(run["style"].get("backgroundArgb") == color for line in page["lines"] for run in line["runs"])
+               for page in pages]
+    expects = values["行内底色"]
+    page = pages[0]
+    line = next((item for item in page["lines"] if "行内背景" in item["displayText"]), None)
+    pixels = 0
+    if line:
+        decoded = png_decode((directory / page["png"]).read_bytes())
+        pixels = color_counts(decoded, config, line["rect"])[(246, 220, 125)]
+    return [
+        check("跨页行内底色样式区间", "级联", expects, painted,
+              any(has_color) and all(actual == expects for actual, marker in zip(painted, has_color) if marker)),
+        check("首页目标行底色像素", "实绘", "应有底色像素" if expects else "底色像素为 0", pixels,
+              line is not None and (pixels > 0 if expects else pixels == 0)),
+        check("行内变换最终几何及命中", "命中", "采集命中并与归属片段配对", {"作者声明": values["变换"]}, None),
+    ]
+
+
+def case_checks(case, chapter, config, directory, preset):
+    pages = chapter["pages"]
+    lines = [line for page in pages for line in page["lines"]]
+    number = case["id"]
+    results = checks_for_case(number, pages, config)
+    if number in PAINT_SWATCHES:
+        results.extend(paint_swatches(number, pages, directory, png_decode))
+    if number == "68":
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        overlap = color_counts(png, config, (100, 80, 4, 4))
+        blue_only = color_counts(png, config, (180, 130, 4, 4))
+        results.extend([
+            check("交叠区前景为更高 z-index 的红盒", "实绘", "重叠区域只含红盒",
+                  overlap[(255, 0, 0)], bool(overlap) and overlap[(255, 0, 0)] == sum(overlap.values())),
+            check("非重叠区低层蓝盒仍可见", "实绘", "独立蓝盒区域只有蓝色",
+                  blue_only[(0, 0, 255)], bool(blue_only) and blue_only[(0, 0, 255)] == sum(blue_only.values())),
+        ])
+    if number == "61":
+        results.extend(logical_sides(lines))
+    elif number in {"82", "101"} and preset == "snapshot":
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        verify = border_pixels if number == "82" else emphasis_pixels
+        results.extend(verify(png, config, lines))
+    elif number == "115":
+        results.extend(media_checks(lines, config["contentWidth"]))
+    elif number == "118":
+        results.extend(relative_width(lines, config))
+    if case.get("multipage"):
+        results.append(check("跨页样例产生多页", "分页", "至少 2 页", len(pages), len(pages) >= 2))
+    if case.get("expect") and case["expect"].get("pages") is not None:
+        expected = case["expect"]
+        results.append(check("明确预期的页数", "分页",
+                             {"页数": expected["pages"], "容差": expected.get("pagesTolerance", 0)}, len(pages),
+                             abs(len(pages) - expected["pages"]) <= expected.get("pagesTolerance", 0)))
+    if number in {"64", "66", "67", "84"}:
+        columns = vertical_groups(pages)
+        results.append(check("竖排块内沿右到左推进", "布局", "存在多列组且各组内列位置递减",
+                             [len(items) for items in columns],
+                             any(len(items) > 1 for items in columns) and
+                             all(all(a > b for a, b in zip(items, items[1:])) for items in columns)))
+    if number in {"40", "93"}:
+        generated = [item["text"] for line in lines for item in line["generated"]]
+        results.append(check("省略行生成省略符", "布局", "生成文本包含省略号", generated, "…" in generated))
+    if number == "84":
+        combined = [glyph["text"] for line in lines for glyph in line.get("glyphs", []) if glyph.get("combined")]
+        results.append(check("直排部分数字合并", "布局", ["2024", "12", "3456"], combined,
+                             combined == ["2024", "12", "3456"]))
+    if values := case.get("combination"):
+        if "跨页" in values:
+            results.extend(paint_combination(values, pages, config, directory))
+            if not values["跨页"]:
+                results.append(check("短句组合保留单页", "分页", 1, len(pages), len(pages) == 1))
+        else:
+            results.extend(width_combination(values, chapter, lines, config))
+    return results
+
+
+def inspect_case(suite, roots, case, preset, regression):
+    result = {"case": case["name"], "batch": case["batch"], "preset": preset, "kotlinBehaviorTests": regression,
+              "kotlinStatus": "关联源码，执行状态需核对对应 JUnit",
+              "verificationScope": "各断言单独判定，未覆盖声明继续标记为未验证"}
+    case_path = Path(preset) / case["name"] / "layout.json"
+    root = next((root for root in roots if (root / case_path).is_file()), roots[0])
+    result["layout"] = str(root / case_path)
+    try:
+        epub = epub_input(suite, case)
+        layout, directory = load_sample(root, preset, epub, case)
+        chapter = layout["chapters"][0]
+        result["commonChecks"] = chapter_checks(epub, chapter, directory)
+        result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
+    except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError) as exc:
+        result["problem"] = str(exc)
+        result["status"] = "缺证据"
+    else:
+        if any(check["status"] == "失败" for key in ("commonChecks", "independentChecks") for check in result[key]):
+            result["status"] = "待复核"
+        elif any(item["status"] == "通过" for item in result["independentChecks"]):
+            result["status"] = "指定行为部分验证" if any(item["status"] == "未验证" for item in
+                                                     result["independentChecks"]) else "指定行为已验证"
+        elif result["independentChecks"]:
+            result["status"] = "专属行为缺证据"
+        else:
+            result["status"] = "仅核对通用项"
+    return result
+
+
+def make_report(results):
+    scope = {"全选": Counter(result["status"] for result in results)}
+    metrics = {}
+    for result in results:
+        label = f'批次 {result["batch"]}' if result["batch"] else "组合"
+        scope.setdefault(label, Counter())[result["status"]] += 1
+        for key in ("commonChecks", "independentChecks"):
+            for item in result.get(key, []):
+                metrics.setdefault(item["layer"], Counter())[item["status"]] += 1
+    rows = []
+    for result in results:
+        failures = [check["name"] for key in ("commonChecks", "independentChecks")
+                    for check in result.get(key, []) if check["status"] == "失败"]
+        summary = result.get("problem") or "、".join(failures)
+        cells = [result["case"], result["preset"], result["status"], summary]
+        rows.append("<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>")
+    summary = "".join(f"<li>{html.escape(label)}　"
+                      + "、".join(f"{html.escape(status)} {count}" for status, count in counts.items()) + "</li>"
+                      for label, counts in scope.items())
+    return scope, metrics, (
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>样式逐例证据</title>'
+        '<style>body{font:16px system-ui;margin:24px}table{border-collapse:collapse}'
+        'td,th{border:1px solid #ccc;padding:8px;text-align:left}</style>'
+        '<h1>样式逐例证据</h1><p><a href="evidence.json">查看断言、逐页图、关联 Kotlin 测试和批次汇总</a></p>'
+        f'<ul>{summary}</ul><table><thead><tr><th>样例</th><th>预设</th><th>状态</th><th>需复核项</th>'
+        '</tr></thead><tbody>'
+        + "\n".join(rows) + "</tbody></table></html>\n"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, required=True)
+    parser.add_argument("--capture", type=Path, required=True, action="append")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--preset", action="append")
+    args = parser.parse_args()
+    try:
+        manifest = read_json(args.suite / "manifest.json")
+        cases = choose_cases(manifest, args.case, None)
+        regression, files = kotlin_sources()
+        out = output_directory(args.out)
+        results = []
+        for case, preset in planned(cases, args.preset):
+            related = regression.get(case["id"], [])
+            if combination := case.get("combination"):
+                name = "ReaderPagePaintSpanOrderTest" if "跨页" in combination else "CssCalculationPaginationTest"
+                related = [files[name]]
+            results.append(inspect_case(args.suite, args.capture, case, preset, related))
+        scope, metrics, report = make_report(results)
+        with TemporaryDirectory(prefix=".css-evidence-", dir=out.parent) as temp:
+            staged = Path(temp)
+            dump(staged / "evidence.json", {"schemaVersion": 1, "summary": scope, "layerSummary": metrics, "results": results})
+            (staged / "report.html").write_text(report, encoding="utf-8")
+            staged.rename(out)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"核对证据失败：{exc}", file=sys.stderr)
+        return 2
+    print(f"已核对 {len(results)} 个样例/预设：{out / 'report.html'}")
+    return int(any(item["status"] in {"缺证据", "专属行为缺证据", "待复核"} for item in results))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
