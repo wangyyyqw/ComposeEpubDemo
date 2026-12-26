@@ -25,7 +25,7 @@ internal class ChapterScrollIndex(
         val source = first.start.sourceOrder(last.start)
         if (source != 0) source else first.pageIndex.compareTo(last.pageIndex)
     }
-    private val byPage = mutableMapOf<Int, List<ScrollSourceAnchor>>()
+    private val byPage = mutableMapOf<Int, PageAnchors>()
     private var lastAnchor: ScrollSourceAnchor? = null
     private var lastCfi: String? = null
 
@@ -43,7 +43,7 @@ internal class ChapterScrollIndex(
                 }
             }
             anchors.sortWith(order)
-            byPage[segment.pageIndex] = anchors
+            byPage[segment.pageIndex] = PageAnchors(anchors)
         }
     }
 
@@ -68,12 +68,13 @@ internal class ChapterScrollIndex(
         }
         if (exact != null || !allowNearest) return exact
         return firstInSourceOrder { it.start.sourceOrder(normalized) >= 0 }
-            ?: byPage.values.asSequence().mapNotNull { it.lastOrNull() }.maxWithOrNull(order)
+            ?: byPage.values.asSequence().mapNotNull { it.sources.lastOrNull() }.maxWithOrNull(order)
     }
 
     private inline fun firstInSourceOrder(matches: (ScrollSourceAnchor) -> Boolean): ScrollSourceAnchor? {
         var first: ScrollSourceAnchor? = null
-        for (page in byPage.values) {
+        for (anchors in byPage.values) {
+            val page = anchors.sources
             if (page.isEmpty() || first != null && order.compare(page.first(), first) >= 0) continue
             val candidate = page.firstOrNull(matches) ?: continue
             if (first == null || order.compare(candidate, first) < 0) first = candidate
@@ -85,16 +86,45 @@ internal class ChapterScrollIndex(
     fun cfiAt(pageIndex: Int, offset: Float): String? {
         if (!offset.isFinite()) return null
         val page = byPage[pageIndex] ?: return null
-        var visible: ScrollSourceAnchor? = null
-        for (anchor in page) {
-            if (anchor.offset + anchor.height > offset && (visible == null || anchor.offset < visible.offset)) visible = anchor
-        }
-        val selected = visible ?: page.maxByOrNull(ScrollSourceAnchor::offset) ?: return null
+        val selected = page.firstVisible(offset) ?: page.sources.maxByOrNull(ScrollSourceAnchor::offset) ?: return null
         if (selected === lastAnchor) return lastCfi
         val point = selected.start
         lastAnchor = selected
         lastCfi = cfiIndex.pointAt(point.sourcePath, point.offset)
         return lastCfi
+    }
+
+    private class PageAnchors(val sources: List<ScrollSourceAnchor>) {
+        // 只在原文顺序同时保持行顶、行底单调时二分，混排继续按实际可见几何选择。
+        private val ordered = run {
+            var top = Float.NEGATIVE_INFINITY
+            var bottom = Float.NEGATIVE_INFINITY
+            sources.all { anchor ->
+                val nextBottom = anchor.bottom
+                val ascending = anchor.offset.isFinite() && nextBottom.isFinite() &&
+                    anchor.offset >= top && nextBottom >= bottom
+                top = anchor.offset
+                bottom = nextBottom
+                ascending
+            }
+        }
+
+        fun firstVisible(offset: Float): ScrollSourceAnchor? {
+            if (ordered) {
+                var low = 0
+                var high = sources.size
+                while (low < high) {
+                    val middle = (low + high) ushr 1
+                    if (sources[middle].bottom > offset) high = middle else low = middle + 1
+                }
+                return sources.getOrNull(low)
+            }
+            var visible: ScrollSourceAnchor? = null
+            for (anchor in sources) {
+                if (anchor.bottom > offset && (visible == null || anchor.offset < visible.offset)) visible = anchor
+            }
+            return visible
+        }
     }
 
     private data class ScrollSourceAnchor(
@@ -103,7 +133,9 @@ internal class ChapterScrollIndex(
         val end: DocumentPoint,
         val offset: Float,
         val height: Float,
-    )
+    ) {
+        val bottom: Float get() = offset + height
+    }
 
     private fun MutableList<ScrollSourceAnchor>.addPageAnchors(
         chapter: EpubChapter,

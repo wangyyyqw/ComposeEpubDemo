@@ -32,6 +32,48 @@ class ScrollChapterLayoutTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun `单调页的行间隙和下沿选择下一行且页尾同顶部保留首个来源`() {
+        val (chapter, page) = anchorPage(listOf(0f to 10f, 20f to 30f, 35f to 45f, 35f to 50f))
+        val index = ChapterScrollIndex(chapter, ScrollChapterLayout.fromPages(0, listOf(page)))
+        val checks = mapOf(0f to 0, 9.99f to 0, 10f to 1, 19.99f to 1,
+            30f to 2, 45f to 3, 49.99f to 3, 50f to 2, 100f to 2)
+        for ((offset, line) in checks) {
+            assertEquals(assertNotNull(page.lines[line].firstCfi), index.cfiAt(0, offset), "偏移 $offset")
+        }
+        assertNull(index.cfiAt(0, Float.NaN))
+    }
+
+    @Test
+    fun `非单调混排按实际可见高度选源且不误用普通页顺序`() {
+        val cases = listOf(
+            listOf(20f to 40f, 0f to 30f, 10f to 35f, 30f to 50f) to mapOf(0f to 1, 30f to 2, 35f to 0, 40f to 3),
+            listOf(0f to 40f, 10f to 15f, 20f to 25f, 30f to 50f) to mapOf(0f to 0, 20f to 0, 39f to 0, 40f to 3),
+        )
+        for ((ranges, checks) in cases) {
+            val (chapter, page) = anchorPage(ranges)
+            val index = ChapterScrollIndex(chapter, ScrollChapterLayout.fromPages(0, listOf(page)))
+            for ((offset, line) in checks) {
+                assertEquals(assertNotNull(page.lines[line].firstCfi), index.cfiAt(0, offset), "行框 $ranges，偏移 $offset")
+            }
+        }
+    }
+
+    @Test
+    fun `增量替换末片同步更新二分边界并保留末端并列顺序`() {
+        val (chapter, page) = anchorPage(listOf(0f to 10f, 20f to 30f, 35f to 45f, 35f to 50f), tailTrim = 8f)
+        val scroll = ScrollChapterLayout.fromPages(0, listOf(page))
+        val index = ChapterScrollIndex(chapter, scroll)
+        val earlier = assertNotNull(page.lines[2].firstCfi)
+        val last = assertNotNull(page.lines[3].firstCfi)
+        assertEquals(earlier, index.cfiAt(0, 51f))
+        val changed = scroll.appendPublished(listOf(page, page))
+        assertEquals(0, changed)
+        index.updateFrom(changed)
+        assertEquals(last, index.cfiAt(0, 51f))
+        assertEquals(earlier, index.cfiAt(0, 58f))
+    }
+
+    @Test
     fun `分页追加跨空页只调整原末片且接缝和来源与完整排版一致`() {
         val chapter = chapter("p {margin:0;font-size:16px;line-height:40px}") {
             listOf(EpubElement("p", emptyMap(), listOf(EpubText("滚动😀正文与接缝".repeat(40)))))
@@ -228,6 +270,22 @@ class ScrollChapterLayoutTest {
     private fun paginate(chapter: EpubChapter, width: Int, height: Int) = paginateChapter(
         chapter, styleChapter(chapter), width, height, measurer,
     )
+
+    private fun anchorPage(ranges: List<Pair<Float, Float>>, tailTrim: Float = 0f): Pair<EpubChapter, ReaderPage> {
+        val chapter = chapter("p{margin:0}") {
+            ranges.indices.map { EpubElement("p", emptyMap(), listOf(EpubText("正文第${it + 1}行"))) }
+        }
+        val original = paginate(chapter, 260, 220).single()
+        assertEquals(ranges.size, original.lines.size)
+        val lines = original.lines.zip(ranges).map { (line, range) ->
+            line.copy(rect = line.rect.copy(top = range.first, bottom = range.second))
+        }
+        return chapter to ReaderPage(
+            0, chapter.path, 260, 220, original.firstOffset, original.endOffset, original.sourceText,
+            original.firstCfi, original.endCfi, lines, emptyList(), emptyList(), emptyList(),
+            tailTextTrim = tailTrim,
+        )
+    }
 
     private fun chapter(css: String, content: List<EpubNode>): EpubChapter {
         val path = "EPUB/scroll.xhtml"
