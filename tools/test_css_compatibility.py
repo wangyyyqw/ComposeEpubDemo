@@ -60,6 +60,13 @@ class CssCompatibilityTest(unittest.TestCase):
         self.assertTrue((out / "report.html").is_file())
         return status, matrix.read_json(out / "differences.json")
 
+    def test_capture_preserves_reader_mode_for_all_media_widths(self):
+        with patch.dict(matrix.PRESETS), patch.object(matrix.capture_compose, "capture") as run:
+            self.assertEqual(0, self.run_cli("capture", "--suite", self.suite, "--fonts", self.root,
+                                             "--out", self.root / "reader"))
+        self.assertEqual([(preset, False) for preset in self.case["presets"]],
+                         [(call.args[0].preset, call.args[0].author_style) for call in run.call_args_list])
+
     def test_import_preserves_author_input_and_preset_boundaries(self):
         case = self.case
         self.assertEqual(self.sample["expect"], case["expect"])

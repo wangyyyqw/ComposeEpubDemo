@@ -287,7 +287,7 @@ def capture_suite(args):
             # 复用现有正式采集入口，临时预设仅在本进程生效。
             PRESETS[preset] = (width, height, font_size)
             capture_compose.capture(argparse.Namespace(epub=books, fonts=args.fonts, out=staged / preset,
-                                                       online=args.online, preset=preset))
+                                                       online=args.online, preset=preset, author_style=False))
         dump(staged / "manifest.json", {
             "schemaVersion": 1, "suiteSha256": manifest["inputSha256"],
             "runs": {preset: [path.stem for path in paths] for preset, paths in runs.items()},
