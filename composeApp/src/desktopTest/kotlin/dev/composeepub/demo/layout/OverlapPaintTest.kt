@@ -102,6 +102,36 @@ class OverlapPaintTest {
     }
 
     @Test
+    fun 表格和行内弹性项的第二行背景不盖住本行文字() {
+        val text = "<span>OOOO<br/>OO</span>"
+        val css = "*{font:24px/60px monospace}span{background:lime;padding:3px 0}"
+        for (body in listOf("<table><tr><td>$text</td></tr></table>",
+            "<p><i style='display:inline-flex'><b>$text</b></i></p>")) {
+            val page = pages(body, css).single()
+            val plan = ReaderPaintPlan(page)
+            val backgrounds = page.backgrounds.filter { it.color == Color.Green }
+            assertEquals(2, backgrounds.size, body)
+            for (box in backgrounds) {
+                val steps = plan.stepsFor(box.paintGroupId)
+                val bg = steps.indexOfFirst { it is ReaderPaintStep.Background && it.item === box }
+                val ink = steps.indexOfFirst { it is ReaderPaintStep.Text && it.order == box.inlineOrder }
+                assertTrue(bg >= 0 && ink > bg, "行内背景必须先于所属行文字：$body")
+            }
+        }
+    }
+
+    @Test
+    fun 浮动子页平移后行内背景和底边仍跟随所属文字行() {
+        val page = pages("<p>前文</p><div><p><span>OOOO<br/>OO</span></p></div>", """
+            *{font:24px/60px monospace}div{float:left;width:140px}
+            span{background:lime;padding:3px 0;border-bottom:1px solid red}
+        """).single()
+        val orders = page.lines.takeLast(2).map { it.paintOrder }
+        assertEquals(orders, page.backgrounds.mapNotNull { it.inlineOrder })
+        assertEquals(orders, page.borders.mapNotNull { it.inlineOrder })
+    }
+
+    @Test
     fun `负边距普通背景位于图片下方而定位盒和合成组整体覆盖图片`() {
         val body = "<img src='tile.png'/><div></div>"
         for ((extra, expected) in listOf("" to Color.Green, "position:relative" to Color.Blue,

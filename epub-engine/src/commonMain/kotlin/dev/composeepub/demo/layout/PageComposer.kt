@@ -758,7 +758,7 @@ internal class PageComposer(
                 val line = part.line.translated(origin).copy(paintGroupId = owner.id, paintOrder = draft.nextOrder())
                 draft.tableLines += line
                 addInlineBackgrounds(line, Offset(line.layoutOrigin.x, line.baseline), part.inlineBackgrounds)
-                addTableSlice(line, line.rect)
+                addTableSlice(line, line.rect, hasInlineDecoration = part.inlineBackgrounds.isNotEmpty())
                 placeInlineBoxes(part.boxes, origin, owner.id)
                 for (image in part.images) draft.images += image.withGeometry(
                     rect = image.rect.translate(origin), drawRect = image.drawRect?.translate(origin),
@@ -1303,12 +1303,13 @@ internal class PageComposer(
         }
         draft.tableBackgrounds += page.backgrounds.map {
             it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
-                decorationClip = it.decorationClip?.translate(origin),
+                decorationClip = it.decorationClip?.translate(origin), inlineOrder = it.inlineOrder?.let(orderFor),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
         draft.tableBorders += page.borders.map {
             it.copy(rect = it.rect.translate(origin), scrollRect = it.scrollRect?.translate(origin),
                 clipBottom = it.clipBottom?.plus(origin.y), decorationClip = it.decorationClip?.translate(origin),
+                inlineOrder = it.inlineOrder?.let(orderFor),
                 paintGroupId = groupFor(it.paintGroupId), paintOrder = orderFor(it.paintOrder))
         }
     }
@@ -1760,7 +1761,7 @@ internal class PageComposer(
             addInlineBackgrounds(pageLine, Offset(pageLine.layoutOrigin.x, pageLine.baseline), line.inlineBackgrounds, visible)
             line.images.forEach { addTableImage(it, origin, visible) }
             placeInlineBoxes(line.boxes, origin, pageLine.paintGroupId, visible)
-            addTableSlice(pageLine, clip)
+            addTableSlice(pageLine, clip, hasInlineDecoration = line.inlineBackgrounds.isNotEmpty())
             if (area.repeated || !area.starts(cell) && (collectSource || line.line.rect.top < area.top)) continue
             draft.tableLines += pageLine
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)
@@ -1786,7 +1787,7 @@ internal class PageComposer(
         }
     }
 
-    private fun addTableSlice(line: ReaderLine, clip: Rect) {
+    private fun addTableSlice(line: ReaderLine, clip: Rect, hasInlineDecoration: Boolean = false) {
         val top = maxOf(line.rect.top, clip.top)
         val bottom = minOf(line.rect.bottom, clip.bottom)
         if (bottom <= top) return
@@ -1794,7 +1795,7 @@ internal class PageComposer(
         val ascent = (line.baseline - line.rect.top).takeIf { line.textLayout.layoutInput.placeholders.isEmpty() }
         val shift = textPaintShift(line, ascent)
         val last = draft.slices.lastOrNull()
-        if (last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
+        if (!hasInlineDecoration && last?.layout === line.textLayout && last.origin == line.layoutOrigin &&
             abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.bottom - top) < 0.01f
         ) {
@@ -2091,7 +2092,9 @@ internal class PageComposer(
             return
         }
         val last = draft.slices.lastOrNull()
-        if (last?.layout === line.textLayout && last.origin.x == origin.x && last.paintBaseline == baseline &&
+        // 合并会沿用前一行的绘制序。本行有背景或底边时，文字必须排在这些装饰之后。
+        if (measured.inlineBackgrounds.isEmpty() && last?.layout === line.textLayout &&
+            last.origin.x == origin.x && last.paintBaseline == baseline &&
             abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
         ) {

@@ -208,7 +208,22 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 此入口保留宿主底图，不铺纸色。在 Android 上，不透明整纸与单独绘制文字带使用不同的混合模式，字形边缘可能有一个通道值的舍入差。需要对照两种绘制结果时，可让宿主先铺相同底色，再使用透明纸色绘制整页。
 
-宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。需要底色时，先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。需要完整的书内叠放与裁剪时使用 `paint.draw`。
+宿主可在绘制前后按 `boundsForRange` 叠加高亮。横排正文的普通行内底色已从文字带分离。行间没有重叠时，可以先绘制相应的 `data.backgrounds`，再绘制文字带。表格内的普通底色仍可由原生文字跨度绘制。其他独立背景、图片、注音、列表标记、强调点、断词尾标记、竖排字形与祖先变换等需另行处理。图集文字使用 `galleryPages` 各分片自己的 `data` 和坐标。
+
+小行高或大内边距可能使后一行的背景盖住上一行的文字。开发快照按“上一行文字 → 本行背景和底边 → 本行文字”绘制。需要保留这个顺序时，直接使用 `paint.draw`，或按下例在原位置接管背景。行、文字带和背景的下标没有一一对应关系。
+
+```kotlin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import dev.composeepub.engine.EpubPagePaint
+
+fun DrawScope.drawInBookOrder(paint: EpubPagePaint) {
+    val ordered = paint.withDecorations(background = { box ->
+        box.draw(this)
+        true
+    })
+    ordered.draw(this)
+}
+```
 
 ### 区分排版框和可见坐标
 

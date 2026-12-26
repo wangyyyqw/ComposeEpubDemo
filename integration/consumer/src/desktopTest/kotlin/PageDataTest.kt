@@ -357,6 +357,51 @@ class PageDataTest {
     }
 
     @Test
+    fun 跨行背景按原序接管时只覆盖前行重叠的字形() {
+        for (padding in listOf(0, 3, 45)) {
+            withFixture(firstBody = """<style>p{margin:0;font:24px/60px monospace}
+                span{background:lime;padding:${padding}px 0}</style><p><span>OOOO<br/>OO</span></p>""",
+            ) { file, cache ->
+                runBlocking {
+                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                        checkInlineOrder(book.layout(336, 384).data, overlaps = padding == 45)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkInlineOrder(data: EpubPageData, overlaps: Boolean) {
+        assertEquals(2, data.backgrounds.size)
+        assertEquals(2, data.textSlices.size)
+        val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
+        val full = raster { paint.draw(this) }.toPixelMap()
+        val custom = paint.withDecorations(background = { box -> box.draw(this); true })
+        val replaced = raster { custom.draw(this) }.toPixelMap()
+        val ordered = raster {
+            drawRect(Color.White)
+            for (i in 0..1) {
+                data.backgrounds[i].draw(this)
+                paint.drawTextSlice(this, i)
+            }
+        }.toPixelMap()
+        val ink = raster {
+            drawRect(Color.White)
+            for (i in 0..1) paint.drawTextSlice(this, i)
+        }.toPixelMap()
+        var covered = false
+        var secondLineVisible = false
+        for (y in 0 until 120) for (x in 0 until 80) {
+            assertEquals(ordered[x, y], full[x, y])
+            assertEquals(ordered[x, y], replaced[x, y])
+            if (y < 60 && ink[x, y] == Color.Black && full[x, y] == Color.Green) covered = true
+            if (y >= 60 && full[x, y] == Color.Black) secondLineVisible = true
+        }
+        assertEquals(overlaps, covered)
+        assertTrue(secondLineVisible)
+    }
+
+    @Test
     fun 横排混合字号按各字体分配行距并保留段落基线() = withFixture(
         firstBody = """<style>
             p { margin:0; background:white; font:36px/64.5px monospace }
