@@ -4,6 +4,7 @@ import dev.composeepub.demo.epub.MAX_EPUB_FILE_BYTES
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
@@ -19,6 +20,9 @@ import okio.ByteString.Companion.toByteString
 
 internal const val MAX_TXT_IMPORT_BYTES = 32L * 1024 * 1024
 private const val MAX_TXT_LINES = 250_000
+// 与引擎内部的 MAX_EPUB_METADATA_BYTES 保持一致，OPF、导航文档分别计量。
+private const val MAX_TXT_METADATA_BYTES = 2L * 1024 * 1024
+private const val TXT_FIXED_ZIP_ENTRIES = 5 // mimetype、容器、目录、样式、OPF
 
 internal data class ConvertedTxtEpub(val path: Path, val sourceDigest: String)
 
@@ -180,7 +184,13 @@ private fun isLeadingIndent(char: Char): Boolean = char == ' ' || char == '\t' |
 private fun isInvalidXmlCharacter(char: Char): Boolean =
     char.code in 0x00..0x08 || char.code in 0x0b..0x0c || char.code in 0x0e..0x1f || char == '\uFFFE' || char == '\uFFFF'
 
+internal fun txtBookTitle(displayName: String): String = displayName.substringAfterLast('/').substringAfterLast('\\')
+    .substringBeforeLast('.').ifBlank { "未命名书籍" }
+
+// 固定到秒，避免预览与实际转换因小数秒位数不同而跨越 OPF 字节上限。
 @OptIn(ExperimentalTime::class)
+private fun txtModified(): String = Instant.fromEpochSeconds(Clock.System.now().epochSeconds).toString()
+
 internal suspend fun convertTxtFile(source: Path, title: String, expectedSourceDigest: String? = null): ConvertedTxtEpub {
     var temporary: Path? = null
     try {
@@ -191,7 +201,7 @@ internal suspend fun convertTxtFile(source: Path, title: String, expectedSourceD
         return withContext(Dispatchers.IO) {
             val files = FileSystem.SYSTEM
             currentCoroutineContext().ensureActive()
-            val epub = createTxtEpubBytes(title, parsed.digest, parsed.chapters, Clock.System.now().toString())
+            val epub = createTxtEpubBytes(title, parsed.digest, parsed.chapters, txtModified())
             if (epub.size.toLong() > MAX_EPUB_FILE_BYTES) throw TxtImportException("生成的 EPUB 超过 512 MiB。")
             val target = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "txt-import-${Random.nextLong().toULong().toString(16)}.epub"
             temporary = target
@@ -204,8 +214,9 @@ internal suspend fun convertTxtFile(source: Path, title: String, expectedSourceD
     }
 }
 
-internal suspend fun previewTxtFile(source: Path): TxtChapterPreview = withContext(Dispatchers.IO) {
+internal suspend fun previewTxtFile(source: Path, title: String): TxtChapterPreview = withContext(Dispatchers.IO) {
     val parsed = parseTxtFile(source)
+    txtMetadata(title, parsed.digest, parsed.chapters, txtModified())
     TxtChapterPreview(parsed.chapters.map(TxtChapter::title), parsed.digest)
 }
 
@@ -225,33 +236,58 @@ private suspend fun parseTxtFile(source: Path): ParsedTxt = withContext(Dispatch
 }
 
 internal fun createTxtEpubBytes(title: String, sourceDigest: String, chapters: List<TxtChapter>, modified: String): ByteArray {
-    require(chapters.isNotEmpty())
-    require(sourceDigest.matches(Regex("[0-9a-f]{64}")))
+    val metadata = txtMetadata(title, sourceDigest, chapters, modified)
     val entries = mutableListOf<Pair<String, ByteArray>>()
     entries += "mimetype" to "application/epub+zip".encodeToByteArray()
     entries += "META-INF/container.xml" to """<?xml version="1.0" encoding="UTF-8"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".encodeToByteArray()
-    val chapterFiles = chapters.indices.map { "chapter${(it + 1).toString().padStart(5, '0')}.xhtml" }
-    entries += "OEBPS/nav.xhtml" to navDocument(chapters, chapterFiles).encodeToByteArray()
+    entries += "OEBPS/nav.xhtml" to metadata.nav
     entries += "OEBPS/styles.css" to "p { text-indent: 2em; text-align: justify; } h1 { text-align: center; }".encodeToByteArray()
     chapters.forEachIndexed { index, chapter ->
-        entries += "OEBPS/${chapterFiles[index]}" to chapterDocument(chapter).encodeToByteArray()
+        entries += "OEBPS/${metadata.files[index]}" to chapterDocument(chapter).encodeToByteArray()
     }
-    val manifest = buildString {
-        append("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"style\" href=\"styles.css\" media-type=\"text/css\"/>")
-        chapterFiles.forEachIndexed { index, file ->
-            append("<item id=\"chapter-${index + 1}\" href=\"").append(file).append("\" media-type=\"application/xhtml+xml\"/>")
-        }
-    }
-    val spine = chapterFiles.indices.joinToString("") { "<itemref idref=\"chapter-${it + 1}\"/>" }
-    val opf = """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="source-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="source-id">urn:sha256:$sourceDigest</dc:identifier><dc:title>${escapeXml(title)}</dc:title><dc:language>zh-CN</dc:language><meta property="dcterms:modified">$modified</meta></metadata><manifest>$manifest</manifest><spine>$spine</spine></package>"""
-    entries += "OEBPS/content.opf" to opf.encodeToByteArray()
+    entries += "OEBPS/content.opf" to metadata.opf
     return writeStoredZip(entries)
 }
 
-private fun navDocument(chapters: List<TxtChapter>, files: List<String>): String = buildString {
-    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>目录</title></head><body><nav epub:type=\"toc\" id=\"toc\"><h1>目录</h1><ol>")
-    chapters.forEachIndexed { index, chapter -> append("<li><a href=\"").append(files[index]).append("\">").append(escapeXml(chapter.title)).append("</a></li>") }
-    append("</ol></nav></body></html>")
+private data class TxtMetadata(val files: List<String>, val opf: ByteArray, val nav: ByteArray)
+
+private fun txtMetadata(title: String, sourceDigest: String, chapters: List<TxtChapter>, modified: String): TxtMetadata {
+    require(chapters.isNotEmpty())
+    require(sourceDigest.matches(Regex("[0-9a-f]{64}")))
+    if (chapters.size > 0xffff - TXT_FIXED_ZIP_ENTRIES) {
+        throw TxtImportException("TXT 分章后 ZIP 条目超过 65535 个，请拆分文件后重试。")
+    }
+    val files = chapters.indices.map { "chapter${(it + 1).toString().padStart(5, '0')}.xhtml" }
+    val opf = metadataBytes("书籍清单（OPF）") { append ->
+        append("""<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="source-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="source-id">urn:sha256:$sourceDigest</dc:identifier><dc:title>${escapeXml(title)}</dc:title><dc:language>zh-CN</dc:language><meta property="dcterms:modified">$modified</meta></metadata><manifest>""")
+        append("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"style\" href=\"styles.css\" media-type=\"text/css\"/>")
+        files.forEachIndexed { index, file ->
+            append("""<item id="chapter-${index + 1}" href="$file" media-type="application/xhtml+xml"/>""")
+        }
+        append("</manifest><spine>")
+        files.indices.forEach { append("""<itemref idref="chapter-${it + 1}"/>""") }
+        append("</spine></package>")
+    }
+    val nav = metadataBytes("目录（nav.xhtml）") { append ->
+        append("""<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc" id="toc"><h1>目录</h1><ol>""")
+        chapters.forEachIndexed { index, chapter ->
+            append("""<li><a href="${files[index]}">${escapeXml(chapter.title)}</a></li>""")
+        }
+        append("</ol></nav></body></html>")
+    }
+    return TxtMetadata(files, opf, nav)
+}
+
+// 预览与打包共用序列化结果。按转义后的 UTF-8 字节逐项检查，超限时不再生成后续章节。
+private fun metadataBytes(name: String, build: ((String) -> Unit) -> Unit): ByteArray {
+    val bytes = Buffer()
+    build { fragment ->
+        bytes.writeUtf8(fragment)
+        if (bytes.size > MAX_TXT_METADATA_BYTES) {
+            throw TxtImportException("TXT 分章后$name 超过 2 MiB，请拆分文件后重试。")
+        }
+    }
+    return bytes.readByteArray()
 }
 
 private fun chapterDocument(chapter: TxtChapter): String = buildString {

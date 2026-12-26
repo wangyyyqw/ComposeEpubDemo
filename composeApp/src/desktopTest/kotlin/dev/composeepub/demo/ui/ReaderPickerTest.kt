@@ -28,6 +28,7 @@ import okio.Path.Companion.toPath
 import okio.SYSTEM
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -202,6 +203,40 @@ class ReaderPickerTest {
         assertTrue(error.contains("尚未加入书架"))
         assertTrue(error.contains("重新选择导入"))
         assertNull(fixture.picker.shelf.txtImportPreview)
+    }
+
+    @Test
+    fun 分章后清单超限在预览和批量转换时均提示原因并保留书库() = withPicker { fixture ->
+        val root = fixture.directory.parent!!
+        val original = writePickerEpub(root, "已入架.epub", "正文")
+        val existing = fixture.library.importBook(original)
+        val index = fixture.directory / "index.xml"
+        val before = FileSystem.SYSTEM.read(index) { readByteArray() }
+        val oversized = writePickerTxt(root, "多章.txt", buildString {
+            for (i in 1..20_000) append("第${i}章\n段落\n")
+        })
+        var released = 0
+        val picker = fixture.picker
+        picker.loadLibrary()
+        awaitPicker { picker.shelf.ready && picker.shelf.loading == null }
+        picker.importBook { PickedBook(oversized, cleanup = { released++ }) }
+        awaitPicker { picker.shelf.loading == null || picker.shelf.txtImportPreview != null }
+        assertNull(picker.shelf.txtImportPreview)
+        assertTrue(picker.shelf.error.orEmpty().contains("OPF"))
+        assertEquals(1, released)
+
+        picker.importBooks {
+            listOf(
+                PickedBookSelection(PickedBook(oversized, cleanup = { released++ }), oversized.name),
+                PickedBookSelection(PickedBook(original), original.name),
+            )
+        }
+        awaitPicker { picker.shelf.loading == null }
+        assertTrue(picker.shelf.importSummary.orEmpty().contains("OPF"))
+        assertEquals(2, released)
+        assertEquals(listOf(existing), fixture.library.books())
+        assertContentEquals(before, FileSystem.SYSTEM.read(index) { readByteArray() })
+        assertEquals(setOf(existing.id, "index.xml"), FileSystem.SYSTEM.list(fixture.directory).map { it.name }.toSet())
     }
 
     @Test

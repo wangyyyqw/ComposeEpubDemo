@@ -1,6 +1,7 @@
 package dev.composeepub.demo.library
 
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.EpubTocSource
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,19 +59,64 @@ class TxtEpubImportTest {
     @Test
     fun generatedEpubOpensAndKeepsEachSourceHeadingOnceInTheBody() {
         val chapters = splitTxtChapters("第一章 起点\n正文 & <标记>\n第二章 终点\n末段")
-        val bytes = createTxtEpubBytes("书名 & 书", "a".repeat(64), chapters, "2026-12-05T00:00:00Z")
+        withTxtBook("书名 & 书", chapters) { book ->
+            assertEquals("书名 & 书", book.title)
+            assertEquals(listOf("第一章 起点", "第二章 终点"), book.chapters.map { it.title })
+            val body = book.loadChapter(0).root.children.filterIsInstance<dev.composeepub.demo.epub.EpubElement>()
+                .single { it.tag == "body" }
+            val text = body.collectText()
+            assertEquals(1, text.windowed("第一章 起点".length).count { it == "第一章 起点" })
+            assertTrue(text.contains("正文 & <标记>"))
+        }
+    }
+
+    @Test
+    fun 书名转义后清单恰好达到上限仍能回读再多一个字节拒绝() {
+        val chapters = splitTxtChapters("第一章\n开篇\n第二章\n末段")
+        val name = "中文 & <书>"
+        val limit = 2 * 1024 * 1024
+        val size = withTxtBook(name, chapters) { it.readResource("OEBPS/content.opf")!!.size }
+        val title = name + "a".repeat(limit - size)
+        withTxtBook(title, chapters) { book ->
+            assertEquals(limit, book.readResource("OEBPS/content.opf")!!.size)
+            assertTrue(book.title == title)
+            assertEquals(EpubTocSource.Nav, book.tocSource)
+            assertEquals(listOf("第一章", "第二章"), book.toc.map { it.title })
+            assertTrue(book.loadChapter(0).root.collectText().contains("开篇"))
+            assertTrue(book.loadChapter(1).root.collectText().contains("末段"))
+        }
+        val error = assertFailsWith<TxtImportException> {
+            createTxtEpubBytes(title + "a", "a".repeat(64), chapters, "2026-12-05T00:00:00Z")
+        }
+        assertTrue(error.message.orEmpty().contains("OPF"))
+    }
+
+    @Test
+    fun 目录按转义后的字节数独立限额() {
+        val chapters = List(4_000) { TxtChapter("第${it + 1}章" + "&".repeat(110), emptyList()) }
+        val error = assertFailsWith<TxtImportException> {
+            createTxtEpubBytes("书", "a".repeat(64), chapters, "2026-12-05T00:00:00Z")
+        }
+        assertTrue(error.message.orEmpty().contains("nav.xhtml"))
+    }
+
+    @Test
+    fun 章节加五个固定条目超过十六位时拒绝写入() {
+        val chapter = TxtChapter("章", emptyList())
+        val error = assertFailsWith<TxtImportException> {
+            createTxtEpubBytes("书", "a".repeat(64), List(65_531) { chapter }, "2026-12-05T00:00:00Z")
+        }
+        assertTrue(error.message.orEmpty().contains("ZIP"))
+    }
+
+    private fun <T> withTxtBook(title: String, chapters: List<TxtChapter>, check: (EpubBook) -> T): T {
+        val bytes = createTxtEpubBytes(title, "a".repeat(64), chapters, "2026-12-05T00:00:00Z")
         val path = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "txt-generated-${Random.nextLong().toULong().toString(16)}.epub"
         FileSystem.SYSTEM.write(path, mustCreate = true) { write(bytes) }
         try {
             val book = EpubBook.open(path)
             try {
-                assertEquals("书名 & 书", book.title)
-                assertEquals(listOf("第一章 起点", "第二章 终点"), book.chapters.map { it.title })
-                val body = book.loadChapter(0).root.children.filterIsInstance<dev.composeepub.demo.epub.EpubElement>()
-                    .single { it.tag == "body" }
-                val text = body.collectText()
-                assertEquals(1, text.windowed("第一章 起点".length).count { it == "第一章 起点" })
-                assertTrue(text.contains("正文 & <标记>"))
+                return check(book)
             } finally {
                 book.close()
             }

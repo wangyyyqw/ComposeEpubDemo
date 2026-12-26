@@ -43,6 +43,7 @@ import dev.composeepub.demo.library.convertTxtFile
 import dev.composeepub.demo.library.extractEpubPreviewText
 import dev.composeepub.demo.library.previewTxtFile
 import dev.composeepub.demo.library.previewTxtChapters
+import dev.composeepub.demo.library.txtBookTitle
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import dev.composeepub.demo.position.ReaderPosition
@@ -277,7 +278,7 @@ internal class ReaderPicker(
         try {
             val book = checkNotNull(selection.book)
             val preview = try {
-                previewTxtFile(book.path)
+                previewTxtFile(book.path, txtBookTitle(selection.displayName))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -402,8 +403,7 @@ internal class ReaderPicker(
             "txt" -> {
                 var delegatedCleanup = false
                 try {
-                    val title = selection.displayName.substringAfterLast('/').substringAfterLast('\\')
-                        .substringBeforeLast('.').ifBlank { "未命名书籍" }
+                    val title = txtBookTitle(selection.displayName)
                     val output = convertTxtFile(book.path, title, expectedTxtDigest)
                     delegatedCleanup = true
                     library.importBook(
