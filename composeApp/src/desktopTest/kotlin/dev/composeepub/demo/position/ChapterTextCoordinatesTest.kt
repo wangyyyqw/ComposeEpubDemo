@@ -10,6 +10,30 @@ import kotlin.test.assertTrue
 
 class ChapterTextCoordinatesTest {
     @Test
+    fun `五百段连续正文的起止比例及段内CFI不受批量记录影响`() {
+        val paragraphs = List(500) { "清晨的江水穿过城北的石桥😀第${it + 1}段" }
+        val html = paragraphs.mapIndexed { index, text -> "<p id='part$index'>$text</p>" }.joinToString("")
+        withEpubBook(progressBookEntries(listOf(html))) { book ->
+            val chapter = book.loadChapter(0)
+            val cfi = ChapterCfiIndex(chapter)
+            val coordinates = ChapterTextCoordinates(chapter, styleChapter(chapter))
+            assertEquals(paragraphs.joinToString(""), coordinates.text)
+            var start = 0
+            for ((index, value) in paragraphs.withIndex()) {
+                val path = chapter.resolveFragment("part$index") + 0
+                val contentOffset = value.indexOf('第')
+                val anchor = assertNotNull(cfi.pointAt(path, contentOffset))
+                val ratio = (start + contentOffset).toDouble() / coordinates.text.length
+                assertEquals(ratio, coordinates.ratioForCfi(anchor), "第${index + 1}段段内比例")
+                assertEquals(anchor, coordinates.cfiForRatio(ratio), "第${index + 1}段段内 CFI")
+                start += value.length
+                val end = assertNotNull(cfi.pointAt(path, value.length))
+                assertEquals(start.toDouble() / coordinates.text.length, coordinates.ratioForCfi(end))
+            }
+        }
+    }
+
+    @Test
     fun `作者可见原文保留折叠空白多来源并排除生成隐藏与注释定义`() = withEpubBook(progressBookEntries(listOf(
         """<p id="p">A<span id="space"> &#9; </span> <em id="last">  B</em><b style="display:none">DROP</b><i id="hidden" style="visibility:hidden">H<b style="visibility:visible">C</b></i><a epub:type="noteref" href="#n1">1</a></p><div><span id="n1">注释</span><a epub:type="backlink" href="#p">返回</a></div><aside epub:type="footnote">定义</aside><p style="white-space:pre-wrap"> D&#10;&#10;😀E </p>""",
     ), "p::before { content: '生成'; }")) { book ->

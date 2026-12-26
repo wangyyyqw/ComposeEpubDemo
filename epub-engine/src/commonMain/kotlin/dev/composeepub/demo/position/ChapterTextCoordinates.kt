@@ -180,8 +180,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
 
     fun flush() {
         checkCancellation()
-        val value = block.text.toString()
-        checkCancellation()
+        val value = block.text
         val hasText = value.any { checkCancellation(); !it.isWhitespace() && it != '\uFFFC' }
         val first = if (hasText && cellStart != null) value.indexOfFirst { checkCancellation(); !it.isWhitespace() }.coerceAtLeast(0) else 0
         val end = if (hasText && cellStart != null) value.indexOfLast { checkCancellation(); !it.isWhitespace() } + 1 else value.length
@@ -193,7 +192,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         }
         if (hasText) {
             checkCancellation()
-            text.append(value.substring(first, end))
+            text.appendRange(value, first, end)
             checkCancellation()
             for (run in block.runs) {
                 checkCancellation()
@@ -259,21 +258,44 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
 
     fun addText(node: StyledText, mode: CssWhiteSpace) {
         val path = checkNotNull(node.sourcePath)
+        val source = node.text
         val preserve = mode == CssWhiteSpace.Pre || mode == CssWhiteSpace.PreWrap
         var index = 0
-        while (index < node.text.length) {
+        var start = 0
+        while (index < source.length) {
             checkCancellation()
-            val raw = node.text[index]
-            val end = index + if (raw == '\r' && node.text.getOrNull(index + 1) == '\n') 2 else 1
-            val char = if (raw == '\r' || raw == '\u000C') '\n' else raw
-            when {
-                char == '\n' && (preserve || mode == CssWhiteSpace.PreLine) -> { emitSpace(); if (text.isNotEmpty()) append('\n', path, index, end) }
-                !preserve && char in " \t\n" -> queueSpace(path, index, end)
-                else -> { emitSpace(); append(char, path, index, end) }
+            val raw = source[index]
+            val needsHandling = when (raw) {
+                '\r', '\n', '\u000C' -> true
+                ' ', '\t' -> !preserve
+                else -> false
+            }
+            if (!needsHandling) {
+                index++
+                continue
+            }
+            appendDirectText(source, path, start, index)
+            val end = index + if (raw == '\r' && source.getOrNull(index + 1) == '\n') 2 else 1
+            val lineBreak = raw != ' ' && raw != '\t'
+            if (lineBreak && (preserve || mode == CssWhiteSpace.PreLine)) {
+                emitSpace()
+                if (text.isNotEmpty()) append('\n', path, index, end)
+            } else {
+                queueSpace(path, index, end)
             }
             index = end
+            start = end
         }
+        appendDirectText(source, path, start, index)
         checkCancellation()
+    }
+
+    private fun appendDirectText(source: String, path: List<Int>, start: Int, end: Int) {
+        if (start == end) return
+        emitSpace()
+        recordRun(path, start, end, end - start)
+        text.appendRange(source, start, end)
+        inlineBoxBoundary = false
     }
 
     fun breakAt(path: List<Int>?) {
@@ -315,13 +337,18 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
     }
 
     private fun append(char: Char, path: List<Int>, from: Int?, until: Int?) {
-        val previous = runs.lastOrNull()
-        if (from != null && until == from + 1 && previous != null && previous.path == path &&
-            previous.end == text.length && previous.until == from && previous.end - previous.start == from - checkNotNull(previous.from)) {
-            runs[runs.lastIndex] = previous.copy(end = previous.end + 1, until = until)
-        } else runs += CoordinateRun(text.length, text.length + 1, path, from, until)
+        recordRun(path, from, until, 1)
         text.append(char)
         inlineBoxBoundary = false
+    }
+
+    private fun recordRun(path: List<Int>, from: Int?, until: Int?, length: Int) {
+        val end = text.length + length
+        val previous = runs.lastOrNull()
+        if (from != null && until == from + length && previous != null && previous.path == path &&
+            previous.end == text.length && previous.until == from && previous.end - previous.start == from - checkNotNull(previous.from)) {
+            runs[runs.lastIndex] = previous.copy(end = end, until = until)
+        } else runs += CoordinateRun(text.length, end, path, from, until)
     }
 }
 

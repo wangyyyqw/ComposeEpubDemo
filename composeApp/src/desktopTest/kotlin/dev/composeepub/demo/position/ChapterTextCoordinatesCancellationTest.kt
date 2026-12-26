@@ -51,6 +51,15 @@ class ChapterTextCoordinatesCancellationTest {
     }
 
     @Test
+    fun `单个长连续正文范围扫描中途可取消且重试不改变原文坐标`() {
+        val text = "江水穿过城北石桥😀".repeat(2500)
+        withCoordinates("<p id='long'>$text</p>") { f ->
+            assertEquals(text, f.expected.text)
+            f.cancelAndRetry { listOf(text.length / 2) }
+        }
+    }
+
+    @Test
     fun `整章不可见时注释链接与DOM预扫描仍可取消`() = withCoordinates(
         (0 until 512).joinToString("") {
             "<a epub:type='noteref' href='chapter1.xhtml#n$it'>$it</a>" +
