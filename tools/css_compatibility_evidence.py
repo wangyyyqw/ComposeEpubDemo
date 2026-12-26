@@ -16,6 +16,7 @@ from zipfile import ZipFile
 from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
 from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
+from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasis_checks
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
 from css_compatibility_paint import color_bounds, color_counts, image_checks
@@ -604,6 +605,10 @@ def case_checks(case, chapter, config, directory, preset):
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
     results = checks_for_case(number, pages, config) + geometry_checks(number, pages, config)
+    if number in EMPHASIS_CASES and len(pages) == 1:
+        results = [item for item in results if item["name"] != "专属行为证据"]
+        png = png_decode((directory / pages[0]["png"]).read_bytes())
+        results.extend(authored_emphasis_checks(number, png, config, pages[0]))
     if number in BACKGROUND_CASES and len(pages) == 1:
         results = [item for item in results if item["name"] != "专属行为证据"]
         png = png_decode((directory / pages[0]["png"]).read_bytes())
