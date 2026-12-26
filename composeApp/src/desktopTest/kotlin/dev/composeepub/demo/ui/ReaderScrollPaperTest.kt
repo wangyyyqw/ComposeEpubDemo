@@ -184,6 +184,15 @@ class ReaderScrollPaperTest {
             }
             assertEquals(1, reader.currentChapterIndex)
             assertEquals(1, paper.viewport().chapterIndex)
+
+            repeat(8) {
+                if (reader.currentChapterIndex != 1) return@repeat
+                paper.drag(Offset(paper.size.width / 2f, paper.size.height * .2f),
+                    Offset(paper.size.width / 2f, paper.size.height * .8f))
+                paper.settle()
+            }
+            assertEquals(0, reader.currentChapterIndex, "反向拖动应恢复第一章原文位置")
+            assertEquals(0, paper.viewport().chapterIndex, "反向拖动应让第一章重新进入视口顶部")
         }
     }
 }
