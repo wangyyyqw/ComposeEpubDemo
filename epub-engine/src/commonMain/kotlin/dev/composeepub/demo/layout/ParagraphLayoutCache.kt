@@ -76,7 +76,7 @@ internal class ParagraphLayoutCache(
                 text.text,
                 text.spanStyles,
                 text.paragraphStyles,
-                text.getStringAnnotations(0, text.length).map { AnnotatedString.Range(it.item, it.start, it.end) },
+                text.getStringAnnotations(0, text.length),
             ),
             style, softWrap, constraints, direction, density, placeholders,
         )
