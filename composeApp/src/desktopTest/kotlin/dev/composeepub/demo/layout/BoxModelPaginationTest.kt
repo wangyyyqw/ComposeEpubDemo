@@ -185,9 +185,7 @@ class BoxModelPaginationTest {
         val dashed = pixels("2px dashed red")
         assertEquals(red, dashed.getRGB(2, 0))
         assertEquals(white, dashed.getRGB(8, 0))
-        val dotted = pixels("2px dotted red")
-        assertEquals(red, dotted.getRGB(8, 0))
-        assertEquals(white, dotted.getRGB(10, 0))
+        assertDottedPixels(pixels("2px dotted red"), pixels("8px dotted red"), red, white)
         val inset = pixels("6px inset black")
         assertEquals(0xFF545454.toInt(), inset.getRGB(20, 1))
         assertTrue((inset.getRGB(20, 40) and 0xFF) in 167..169)
@@ -199,6 +197,25 @@ class BoxModelPaginationTest {
         assertEquals(groove.getRGB(20, 1), ridge.getRGB(20, 4))
         assertEquals(inset.getRGB(20, 40), pixels("6px outset black").getRGB(20, 1))
         assertFalse(pixels("4px hidden red").getRGB(20, 1) == red)
+    }
+
+    private fun assertDottedPixels(dotted: BufferedImage, largeDot: BufferedImage, red: Int, white: Int) {
+        for (y in 0..1) {
+            for (x in 8..9) {
+                // 直径 2px 的圆点在这四个像素内各覆盖约四分之一圆。
+                val pixel = dotted.getRGB(x, y)
+                val green = (pixel ushr 8) and 0xFF
+                assertEquals(red ushr 16, pixel ushr 16)
+                assertEquals(green, pixel and 0xFF)
+                assertTrue(green in 48..80, "圆点覆盖 ($x, $y) 的绿色分量为 $green")
+            }
+            assertEquals(white, dotted.getRGB(7, y))
+            for (x in 10..11) assertEquals(white, dotted.getRGB(x, y))
+        }
+        assertEquals(red, largeDot.getRGB(20, 4))
+        for (x in listOf(16, 23)) {
+            for (y in listOf(0, 7)) assertEquals(white, largeDot.getRGB(x, y))
+        }
     }
 
     private fun pages(chapter: EpubChapter, height: Int = 300, imageFor: (String) -> ImageBitmap? = { null }) = paginateChapter(
