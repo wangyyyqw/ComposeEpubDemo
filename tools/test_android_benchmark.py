@@ -18,7 +18,7 @@ def report(duration):
     samples = [[f"{book}-{i}", phase, duration if i else 200_000_000]
                for book in BOOKS for phase in ("open", "reflow") for i in range(21)]
     samples.extend([["notes-20", "wait", duration] for _ in range(20)])
-    samples.append(["mixed-20", "crossed", 1])
+    samples.append(["notes-20", "crossed", 1])
     resources = [[f"{name}-{i}", "closed", 1, 0, 0, 0, 0, 0] for name in BOOKS for i in range(21)]
     frames = [["mixed-20", phase, 12_000_000, 10_000_000, 0, 0] for phase in ACTIONS for _ in range(300)]
     return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
@@ -95,6 +95,50 @@ class BenchmarkTest(unittest.TestCase):
                     self.assertEqual(len(chapters), 2 if name == "mixed" else 5)
                     for item in chapters:
                         ET.fromstring(book.read("EPUB/" + entries[item.get("idref")]))
+
+    def test_scroll_prepares_published_neighbour_before_measured_swipes(self):
+        code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()
+        start = code.index("private suspend fun scrollAcrossChapters(")
+        gate = code.index("private suspend fun scrollReady(", start)
+        setup, gestures = code[start:gate].split('val started = start("scroll")', 1)
+        request = setup.index("reader.prepareScrollChapter(nextChapter)")
+        published = setup.index("reader.publishedScrollHeight(nextChapter) > viewport")
+        self.assertLess(request, published)
+        commit = setup.index("reader.commit(lastPage)")
+        self.assertLess(setup.index("awaitScrollNeighbour(reader, nextChapter)"), commit)
+        self.assertLess(commit, setup.rindex("awaitScrollNeighbour(reader, nextChapter)"))
+        self.assertNotIn("PageTarget(1, null)", setup)
+        self.assertIn("reader.currentPage === reader.pageAt(lastPage) && reader.scrollRestorePosition == null", setup)
+        self.assertIn("repeat(4)", gestures)
+        self.assertIn("repeat(6)", gestures)
+        self.assertIn("reader.currentChapterIndex == nextChapter", gestures)
+        self.assertLess(gestures.index("swipe(direction, observe)"), gestures.index("settleScroll(reader, observe)"))
+        self.assertIn("InputDevice.SOURCE_TOUCHSCREEN", code)
+        self.assertIn("MotionEvent.TOOL_TYPE_FINGER", code)
+        diagnostics = code[gate:code.index("private suspend fun turnOnce(", gate)]
+        self.assertIn("withTimeoutOrNull", diagnostics)
+        self.assertIn("等待纸面提交", diagnostics)
+
+    def test_scroll_without_crossing_is_insufficient_evidence(self):
+        before, after = report(100), report(75)
+        next(row for row in after["samples"] if row[1] == "crossed")[2] = 0
+        result = compare(before, after)
+        self.assertEqual("证据不足", result["status"])
+        self.assertEqual(["滚动跨章"], result["insufficientFrames"])
+
+    def test_lost_hit_report_cannot_be_replaced_with_more_timed_hits(self):
+        before, after = report(100), report(75)
+        next(row for row in before["frames"] if row[1] == "hit")[-1] = 1
+        before["samples"].extend([["mixed-20", "hit", 120] for _ in range(40)])
+        result = compare(before, after)
+        self.assertEqual(300, result["before"]["frames"]["hit"]["count"])
+        self.assertEqual(40, result["before"]["actions"]["hit"]["count"])
+        self.assertEqual(["hit"], result["insufficientFrames"])
+        code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()
+        start = code.index("private suspend fun interactions(")
+        end = code.index("private suspend fun scrollAcrossChapters(", start)
+        crossing = code[start:end].split("reader.commit(PageTarget(0, null))", 1)[1]
+        self.assertLess(crossing.index("reader.pageAt(next) != null"), crossing.index("turnOnce("))
 
     def test_warmup_and_deadlines(self):
         result = compare(report(100_000_000), report(80_000_000))

@@ -5,10 +5,11 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.FrameMetrics
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.Window
 import android.view.WindowManager
@@ -36,6 +37,9 @@ class BenchmarkActivity : ComponentActivity() {
     private val samples = JSONArray()
     private val stages = JSONArray()
     private val usage = JSONArray()
+    private val scrollDiagnostics = JSONArray()
+    private val frameThread = HandlerThread("EPUB 帧采集")
+    private var collectingFrames = false
     @Volatile private var phase = ""
     @Volatile private var label = ""
     private var session by mutableStateOf<EpubSession?>(null)
@@ -55,7 +59,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val monitor = Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
         // 回调可能晚于页面提交，按帧实际起始时间归属，避免把上一帧算给下一次操作。
         val stamp = frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP)
-        val interval = intervals.lastOrNull { stamp >= it.start && stamp < it.end }
+        val interval = synchronized(intervals) { intervals.lastOrNull { stamp >= it.start && stamp < it.end } }
         if (interval != null) frames.put(JSONArray().put(interval.label).put(interval.phase)
             .put(frame.getMetric(FrameMetrics.TOTAL_DURATION)).put(frame.getMetric(FrameMetrics.DEADLINE))
             .put(frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME)).put(dropped))
@@ -64,7 +68,9 @@ class BenchmarkActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.addOnFrameMetricsAvailableListener(monitor, Handler(Looper.getMainLooper()))
+        frameThread.start()
+        window.addOnFrameMetricsAvailableListener(monitor, Handler(frameThread.looper))
+        collectingFrames = true
         setContent {
             val fonts = rememberReaderFontPlatform(useBundledFonts = true)
             val reader = session
@@ -79,8 +85,15 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        window.removeOnFrameMetricsAvailableListener(monitor)
+        stopFrameCollection()
         super.onDestroy()
+    }
+
+    private fun stopFrameCollection() {
+        if (!collectingFrames) return
+        collectingFrames = false
+        window.removeOnFrameMetricsAvailableListener(monitor)
+        frameThread.quitSafely()
     }
 
     private suspend fun collect(engine: EpubEngine) = coroutineScope {
@@ -89,6 +102,7 @@ class BenchmarkActivity : ComponentActivity() {
             .put("os", android.os.Build.FINGERPRINT).put("viewport", windowManager.currentWindowMetrics.bounds.toShortString())
             .put("density", resources.displayMetrics.densityDpi)
             .put("samples", samples).put("frames", frames).put("resources", usage).put("stages", stages)
+            .put("scrollDiagnostics", scrollDiagnostics)
         BenchmarkEvents.record = { chapter, stage, time ->
             val row = JSONArray().put(label).put(phase).put(chapter).put(stage).put(time)
             synchronized(stages) { stages.put(row) }
@@ -121,10 +135,13 @@ class BenchmarkActivity : ComponentActivity() {
             session = null
             phase = ""
         }
-        window.removeOnFrameMetricsAvailableListener(monitor)
+        stopFrameCollection()
         report.put("peakPssKiB", peak)
         val name = "EPUB-perf-" + report.getString("source").take(8) + ".json"
-        withContext(Dispatchers.IO) { save(name, report) }
+        withContext(Dispatchers.IO) {
+            frameThread.join()
+            save(name, report)
+        }
         status = "采集完成 $name " + report.optString("error")
     }
 
@@ -171,32 +188,113 @@ class BenchmarkActivity : ComponentActivity() {
         ready { (reader.currentChapterPageCount ?: 0) > 1 }
         repeat(40) { turnOnce(reader, controller, if (it % 2 == 0) 1 else -1) }
         reader.commit(PageTarget(0, null))
-        ready { reader.adjacent(1)?.chapterIndex == 1 }
+        val next = PageTarget(1, 0)
+        reader.prepareTarget(next)
+        ready { reader.adjacent(1) == next && reader.pageAt(next) != null }
         repeat(40) { turnOnce(reader, controller, if (it % 2 == 0) 1 else -1) }
     }
 
     private suspend fun scrollAcrossChapters(reader: EpubSession) {
-        ready { reader.currentChapterIndex == 0 && reader.adjacent(1)?.chapterIndex == 1 }
-        options = options.copy(readingLayoutMode = ReadingLayoutMode.ContinuousScroll)
-        // 切换模式会重新分页。固定延时可能让慢设备在恢复完成前就消耗整组手势。
-        ready {
-            reader.readingLayoutMode == ReadingLayoutMode.ContinuousScroll &&
-                reader.currentPage != null && reader.pageAt(PageTarget(0, null)) != null &&
-                reader.pageAt(PageTarget(1, null)) != null && reader.scrollRestorePosition == null
+        val lastPage = PageTarget(0, null)
+        val nextChapter = 1
+        scrollReady(reader, "分页模式章尾") {
+            reader.currentChapterIndex == 0 && reader.adjacent(1)?.chapterIndex == nextChapter
         }
-        reader.commit(PageTarget(0, null))
-        ready { reader.scrollRestorePosition == null && reader.currentChapterIndex == 0 }
+        options = options.copy(readingLayoutMode = ReadingLayoutMode.ContinuousScroll)
+        // 纸面尺寸可能随模式变化。先等本章末页和初次回位，再请求邻章。
+        scrollReady(reader, "连续滚动初次回位") {
+            reader.readingLayoutMode == ReadingLayoutMode.ContinuousScroll &&
+                reader.currentChapterIndex == 0 && reader.pageAt(lastPage) != null && reader.scrollRestorePosition == null
+        }
+        awaitScrollNeighbour(reader, nextChapter)
+        // 邻章尚未交付时，列表可能将章尾回位钳制在前一片。现在重新定位到章尾。
+        reader.commit(lastPage)
+        scrollReady(reader, "章尾可滚动回位") {
+            reader.currentChapterIndex == 0 && reader.currentPage != null &&
+                reader.currentPage === reader.pageAt(lastPage) && reader.scrollRestorePosition == null
+        }
+        // 回位会更新可见章和缓存保护范围，必须在回位后按当前纸面复核邻章。
+        awaitScrollNeighbour(reader, nextChapter)
+        recordScrollProgress(reader, 0, 0, true)
+        measureScroll(reader, nextChapter)
+    }
+
+    private suspend fun awaitScrollNeighbour(reader: EpubSession, nextChapter: Int) {
+        reader.prepareScrollChapter(nextChapter)
+        scrollReady(reader, "第二章可滚范围至少一屏") {
+            val viewport = reader.currentPage?.viewportHeight ?: return@scrollReady false
+            reader.publishedScrollHeight(nextChapter) > viewport
+        }
+    }
+
+    private suspend fun measureScroll(reader: EpubSession, nextChapter: Int) {
         val started = start("scroll")
-        // 从第一章末页向后滚入第二章再回滚，避免在中央来回刷同几行。
-        val startChapter = reader.currentChapterIndex
         var crossed = false
-        repeat(24) {
-            swipe(if (it % 12 < 6) 1 else -1)
-            reader.flushScrollPosition()
-            crossed = crossed || reader.currentChapterIndex != startChapter
+        val observe = { crossed = crossed || reader.currentChapterIndex == nextChapter }
+        repeat(4) { batch ->
+            val direction = if (batch % 2 == 0) 1 else -1
+            var handled = 0
+            repeat(6) {
+                handled += swipe(direction, observe)
+                reader.flushScrollPosition()
+                observe()
+            }
+            val settled = settleScroll(reader, observe)
+            recordScrollProgress(reader, direction, handled, settled)
         }
         samples.put(JSONArray().put(label).put("crossed").put(if (crossed) 1 else 0))
         finish(started)
+    }
+
+    private fun EpubSession.publishedScrollHeight(chapter: Int): Double =
+        scrollPages.asSequence().filter { it.chapterIndex == chapter }.sumOf { it.segment.extent.toDouble() }
+
+    private fun recordScrollProgress(reader: EpubSession, direction: Int, handled: Int, settled: Boolean) {
+        scrollDiagnostics.put(JSONObject().put("label", label).put("direction", direction)
+            .put("handledTouchEvents", handled).put("settled", settled)
+            .put("chapter", reader.currentChapterIndex).put("page", reader.currentPageIndex)
+            .put("cfi", reader.readingCfi).put("nextChapterExtent", reader.publishedScrollHeight(1)))
+    }
+
+    private suspend fun settleScroll(reader: EpubSession, observe: () -> Unit): Boolean {
+        val settled = withTimeoutOrNull(3_000L) {
+            var previous = reader.readingCfi
+            var stableSince = SystemClock.uptimeMillis()
+            while (SystemClock.uptimeMillis() - stableSince < 300L) {
+                withFrameNanos { }
+                observe()
+                val current = reader.readingCfi
+                if (current != previous) {
+                    previous = current
+                    stableSince = SystemClock.uptimeMillis()
+                }
+            }
+            true
+        }
+        reader.flushScrollPosition()
+        observe()
+        return settled == true
+    }
+
+    private suspend fun scrollReady(reader: EpubSession, step: String, condition: () -> Boolean) {
+        var waiting = "等待状态"
+        val settled = withTimeoutOrNull(30_000L) {
+            do {
+                waiting = "等待状态"
+                snapshotFlow(condition).first { it }
+                waiting = "等待纸面提交"
+                awaitPaperFrame()
+            } while (!condition())
+            true
+        }
+        check(settled == true) {
+            val nextSlices = reader.scrollPages.count { it.chapterIndex == 1 }
+            "滚动准备「$step」$waiting 超时。模式=${reader.readingLayoutMode}，" +
+                "当前章页=${reader.currentChapterIndex}/${reader.currentPageIndex}，回位=${reader.scrollRestorePosition}，" +
+                "首章末页就绪=${reader.pageAt(PageTarget(0, null)) != null}，次章切片=$nextSlices，" +
+                "次章已发布高度=${reader.publishedScrollHeight(1)}，" +
+                "次章失败=${reader.failed(PageTarget(1, 0))}，导航=${reader.navigationState}"
+        }
     }
 
     private suspend fun turnOnce(reader: EpubSession, controller: PageTurn, direction: Int) {
@@ -221,9 +319,20 @@ class BenchmarkActivity : ComponentActivity() {
         finish(started)
     }
 
-    private suspend fun swipe(direction: Int) {
+    private suspend fun swipe(direction: Int, observe: () -> Unit): Int {
         val view = window.decorView
+        val pointer = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coordinate = MotionEvent.PointerCoords().apply {
+            x = view.width / 2f
+            size = 1f
+        }
+        val pointers = arrayOf(pointer)
+        val coordinates = arrayOf(coordinate)
         val start = SystemClock.uptimeMillis()
+        var handled = 0
         for (i in 0..24) {
             withFrameNanos { }
             val action = when (i) {
@@ -231,20 +340,30 @@ class BenchmarkActivity : ComponentActivity() {
                 24 -> MotionEvent.ACTION_UP
                 else -> MotionEvent.ACTION_MOVE
             }
-            val y = view.height * (.5f + direction * (.32f - i * .64f / 24))
-            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, view.width / 2f, y, 0)
-            try { dispatchTouchEvent(event) } finally { event.recycle() }
+            coordinate.y = view.height * (.5f + direction * (.32f - i * .64f / 24))
+            coordinate.pressure = if (action == MotionEvent.ACTION_UP) 0f else 1f
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 1, pointers, coordinates,
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try {
+                if (dispatchTouchEvent(event)) handled++
+            } finally { event.recycle() }
+            observe()
         }
         delay(120)
+        return handled
     }
 
     private fun start(name: String): Long {
         phase = name
-        return System.nanoTime().also { intervals.add(Interval(label, name, it)) }
+        return System.nanoTime().also { stamp -> synchronized(intervals) { intervals.add(Interval(label, name, stamp)) } }
     }
 
     private suspend fun ready(condition: () -> Boolean) {
         snapshotFlow(condition).first { it }
+        awaitPaperFrame()
+    }
+
+    private suspend fun awaitPaperFrame() {
         withFrameNanos { }
         val committed = CompletableDeferred<Unit>()
         val view = window.decorView
@@ -255,7 +374,7 @@ class BenchmarkActivity : ComponentActivity() {
 
     private fun finish(started: Long) {
         val end = System.nanoTime()
-        intervals.last().end = end
+        synchronized(intervals) { intervals.last().end = end }
         samples.put(JSONArray().put(label).put(phase).put(end - started))
         phase = ""
     }
