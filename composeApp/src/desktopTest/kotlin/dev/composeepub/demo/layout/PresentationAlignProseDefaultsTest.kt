@@ -8,10 +8,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** HTML align 仍参与作者树计算，但按冻结 UA 提示处理，不屏蔽正式正文默认。 */
+/** HTML align 参与作者树计算，正式正文继续按结构块资格判断默认对齐和挤压。 */
 class PresentationAlignProseDefaultsTest {
     private val harness = ProseSpacingDefaultsHarness()
     private val text = "甲乙丙丁戊己庚辛壬癸".repeat(6)
+    private val punctuatedText = "甲乙，丙丁戊己庚辛癸".repeat(5)
 
     @Test
     fun `长正文align展示提示在正式分页中等价于显式justify与trimAll`() {
@@ -29,6 +30,38 @@ class PresentationAlignProseDefaultsTest {
                 assertProseSpacingSource(actual, text)
             }
         }
+    }
+
+    @Test
+    fun `居中提示在四十字到四十一字时切换正文默认并保留阅读间距`() {
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 10f)
+        for (preset in listOf(null, reader, reader.copy(justifyUnspecifiedProse = false))) {
+            for (length in 40..41) {
+                val source = punctuatedText.take(length)
+                val actual = harness.fixture("<p align='center'>$source</p>", reader = preset)
+                val align = if (length > 40 && preset?.justifyUnspecifiedProse != false) "justify" else "center"
+                val trim = if (length > 40) "trim-all" else "trim-adjacent"
+                val font = if (preset == null) "" else "body{font-size:25px;line-height:40px}"
+                val expected = harness.fixture("<p>$source</p>",
+                    "$font p{text-align:$align;text-spacing-trim:$trim}")
+                assertEquivalent(expected, actual, "字数 $length，阅读预设 $preset")
+                val style = paragraph(actual.styled).style
+                assertEquals(0f, style.margin.top.value)
+                assertEquals(0f, style.margin.bottom.value)
+                assertProseSpacingSource(actual, source)
+            }
+        }
+    }
+
+    @Test
+    fun `显式CSS居中继续保留对齐和标点挤压`() {
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = null)
+        val actual = harness.fixture("<p align='center'>$punctuatedText</p>", "p{text-align:center}", reader = reader)
+        val explicit = harness.fixture("<p>$punctuatedText</p>",
+            "body{font-size:25px;line-height:40px}p{text-align:center;text-spacing-trim:trim-adjacent}")
+        assertTrue(paragraph(actual.styled).style.hasDeclaredTextAlign)
+        assertEquivalent(explicit, actual)
+        assertProseSpacingSource(actual, punctuatedText)
     }
 
     @Test

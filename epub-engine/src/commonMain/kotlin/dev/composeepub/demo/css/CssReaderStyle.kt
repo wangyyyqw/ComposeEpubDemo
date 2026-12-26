@@ -60,13 +60,16 @@ internal class CssReaderScope(
     private val narrowFloat = flow != null &&
         (!flow.hasImage || textLength > 0) &&
         floatingWidth != null && floatingWidth.value >= 1f && floatingWidth.value < 2f
-    // 阅读行高和段距只看排版角色，普通正文的边框和字数不参与。
-    private val preserveSpacing = parent?.titleFrame == true || parent?.captionedFrame == true ||
-        flow != null && !flow.hasImage && (css.textAlign == CssTextAlign.Center || narrowFloat ||
+    private val centeredText = flow?.hasImage == false && css.textAlign == CssTextAlign.Center
+    private val componentSpacing = parent?.titleFrame == true || parent?.captionedFrame == true ||
+        flow?.hasImage == false && (narrowFloat ||
             parent != null && parent.css.float != CssFloat.None && lineHeightDeclaration != null)
+    // 阅读行高和段距只看排版角色，普通正文的边框和字数不参与。
+    private val preserveSpacing = centeredText || componentSpacing
 
-    // 短装饰标签仍保留原来的标点挤压、对齐和行尾补齐规则。
-    private val structured = preserveSpacing || flow != null && !flow.hasImage && textLength <= 40 &&
+    // 长居中展示提示仍保留间距，但允许补齐未声明的正文对齐和标点挤压。
+    private val structured = componentSpacing || centeredText && (css.hasDeclaredTextAlign || textLength <= 40) ||
+        flow?.hasImage == false && textLength <= 40 &&
         (css.padding.left.value + css.padding.right.value > 0f ||
             listOf(css.border.top, css.border.right, css.border.bottom, css.border.left)
                 .any { it.style != CssBorderStyle.None && it.width > 0f })
@@ -148,7 +151,7 @@ internal class CssReaderScope(
             relativeFontSizePx = relativeSizePx,
             scaledVerticalMargins = if (flow != null && style.margin == css.margin) verticalMargins() else null,
             authoredProseCompact = compact, authoredProseStructured = structured,
-            readerTypographyApplied = !heading && !compact && !structured)
+            readerTypographyApplied = !heading && !compact && !centeredText && !structured)
         return CssReaderTextStyle(finalStyle, authored.localReaderLineHeight(lineHeightDeclaration), overrideHeight)
     }
 
