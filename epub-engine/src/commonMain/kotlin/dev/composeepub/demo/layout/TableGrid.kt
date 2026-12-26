@@ -339,6 +339,7 @@ internal fun measureTableGrid(
     checkCancellation: () -> Unit = {},
 ): TableGridResult {
     val columnCount = columnSpecified.size
+    val spacingX = max(0f, borderSpacingX)
     val inputs = rows.map { row ->
         row.map { TableSlotInput(it.colspan, it.rowspan) }
     }
@@ -363,12 +364,13 @@ internal fun measureTableGrid(
             checkCancellation()
             if (slot.colspan > 1) {
                 val cell = rows[slot.row][slot.cellIndex]
-                spreadDeficit(columnMax, slot, cell.maximum, checkCancellation)
-                spreadDeficit(columnMin, slot, cell.minWidth ?: cell.naturalWidth, checkCancellation)
+                // 合并格已覆盖跨列的内部间距，只有其余宽度才需要由列占用。
+                val internalSpacing = spacingX * max(0, min(slot.endColumn, columnCount) - slot.startColumn - 1)
+                spreadDeficit(columnMax, slot, cell.maximum - internalSpacing, checkCancellation)
+                spreadDeficit(columnMin, slot, (cell.minWidth ?: cell.naturalWidth) - internalSpacing, checkCancellation)
             }
         }
     }
-    val spacingX = max(0f, borderSpacingX)
     val spacingY = max(0f, borderSpacingY)
     val columns = fixedColumns ?: measureTableColumns(
         naturalWidths = listOf(columnMax),

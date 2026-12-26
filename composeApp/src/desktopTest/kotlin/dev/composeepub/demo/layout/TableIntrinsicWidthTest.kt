@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -8,6 +9,7 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
@@ -124,6 +126,27 @@ class TableIntrinsicWidthTest {
         val image = page.images.single()
         assertEquals(60f, image.rect.width, .01f)
         assertNotNull(ChapterCfiIndex(result.chapter).resolve(assertNotNull(image.cfi)))
+    }
+
+    @Test
+    fun `自动跨列格的固有宽包含内部间距并保留图片命中`() {
+        fun renderSpan(span: Int) = render(
+            "<table><tr><td colspan='$span'>甲<img src='mark.png'/>乙</td></tr></table>",
+            "table{border-collapse:separate;border-spacing:10px 0;background:blue} img{width:100px;height:14px}",
+        )
+        val naturalWidth = renderSpan(1).pages.single().tableFlowLines.single().cells.single().rect.width
+        val result = renderSpan(2)
+        assertSource(result, "甲\uFFFC乙")
+        val page = result.pages.single()
+        val cell = page.tableFlowLines.single().cells.single().rect
+        val table = page.backgrounds.single { it.color == Color.Blue }.rect
+        assertEquals(naturalWidth, cell.width, .01f)
+        assertEquals(naturalWidth + 20f, table.width, .01f)
+        assertEquals(10f, cell.left - table.left, .01f)
+        assertEquals(10f, table.right - cell.right, .01f)
+        val image = page.images.single()
+        assertEquals(100f, image.rect.width, .01f)
+        assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, ChapterCfiIndex(result.chapter))?.cfi)
     }
 
     @Test
