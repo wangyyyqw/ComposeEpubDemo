@@ -208,6 +208,9 @@ private class ChapterHitProbe(
         }
         return mapOf("status" to status, "reason" to reason, "point" to listOf(point.x, point.y),
             "bounds" to candidate.visible.record(), "selection" to selection.map { it.record() },
+            "localBounds" to candidate.local.record(),
+            "localCenterHitsSameRange" to if (candidate.group == null) null else
+                (page.hitTest(candidate.local.center, cfi)?.point?.let(range::contains) == true),
             "actual" to hit?.record(link), "cfiRoundTrip" to roundTrip, "pointerExcluded" to pointerExcluded,
             "pointerProjected" to pointerProjected,
             "cfiPage" to cfiPage)
@@ -218,6 +221,7 @@ private data class ProbeIdentity(val kind: String, val range: DocumentRange)
 
 private data class Candidate(
     val identity: ProbeIdentity, val link: EpubLink?, val visible: Rect, val point: Offset?,
+    val local: Rect, val group: Int?,
 ) {
     val kind get() = identity.kind
 }
@@ -232,7 +236,7 @@ private fun ReaderPage.candidates(links: Map<List<Int>, EpubLink>): List<Candida
         }
         val path = range.start.sourcePath
         val link = (path.size downTo 1).firstNotNullOfOrNull { links[path.take(it)] }
-        add(Candidate(ProbeIdentity(kind, range), link, screen, point))
+        add(Candidate(ProbeIdentity(kind, range), link, screen, point, local, group))
     }
     for (line in positionLines()) line.glyphSamples { range, local -> append("text", range, local, line.paintGroupId) }
     for (image in images) image.domPath?.let { path ->
@@ -284,7 +288,8 @@ private fun interiorProbe(rect: Rect, accepts: (Offset) -> Boolean): Offset? {
 }
 
 private fun List<Candidate>.selectSamples(): List<Candidate> = buildList {
-    val groups = this@selectSamples.groupBy { it.link?.sourcePath ?: it.kind }
+    // 同一页的各个绘制组可能有不同的变换，按组取样避免中间的旋转或缩放块被跳过。
+    val groups = this@selectSamples.groupBy { it.link?.sourcePath ?: (it.kind to it.group) }
     for (group in groups.values) {
         val visible = group.filter { it.point != null }
         if (visible.isEmpty()) add(group.first())

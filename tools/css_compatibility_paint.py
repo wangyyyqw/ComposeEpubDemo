@@ -45,6 +45,104 @@ def color_bounds(image, config, rect, color):
             max(p[2] for p in positions) / dpr - left, (positions[-1][1] + 1) / dpr - top]
 
 
+def combined_glyph_check(image, config, first, last):
+    # 两行使用同字体的 translate 前缀。首行只平移，可作为组合变换后仍可见笔画的对照。
+    width = config["contentWidth"]
+    prefix = first.get("typographyDiagnostics", {}).get("wordCenters", [])
+    if not prefix or prefix[0].get("layoutRange") != [0, 9]:
+        return check("组合变换共享字形配准", "实绘", "存在 translate 的词内位置", [], None)
+    center = width / 2
+    end = center + (prefix[0]["lastX"] - center) * 1.2 - 10
+    if end <= 0:
+        return check("组合变换共享字形配准", "实绘", "至少部分前缀未被裁掉", end, None)
+    dpr = config["dpr"]
+    inset_y, _, _, inset_x = config["insets"]
+    _, _, channels, rows = image
+
+    def ink(x, y):
+        i = int((x + inset_x) * dpr) * channels
+        return max(rows[int((y + inset_y) * dpr)][i:i + 3]) < 110
+
+    _, top, _, height = last["rect"]
+
+    def similarity(scale, dx):
+        both = either = 0
+        for iy in range(math.ceil(top * dpr), int((top + height) * dpr)):
+            y = (iy + .5) / dpr
+            for ix in range(int(end * dpr)):
+                x = (ix + .5) / dpr
+                u = center + (x - dx - center) / scale
+                ref = ink(first["rect"][0] + 20 + u, y - last["baseline"] + first["baseline"] + 10)
+                seen = ink(x, y)
+                both += ref and seen
+                either += ref or seen
+        return round(both / max(either, 1), 3)
+
+    scores = {name: similarity(scale, dx) for name, scale, dx in
+              (("作者顺序", 1.2, -10), ("倒序", 1.2, -12), ("仅缩放", 1.2, 0), ("仅平移", 1, -10))}
+    match = scores["作者顺序"]
+    return check("组合变换可见前缀笔画按作者顺序配准", "实绘", "共享前缀墨迹交并比过半，且优于倒序及单项",
+                 scores, match > .5 and all(match > score for key, score in scores.items() if key != "作者顺序"))
+
+
+def rotated_box_check(image, config, rect, next_top):
+    angle = math.radians(15)
+    width, dpr = config["contentWidth"], config["dpr"]
+    cy = rect[1] + rect[3] / 2
+    slices = []
+    matches = True
+    for fraction in (.22, .35, .5):
+        x = math.floor(width * fraction * dpr) / dpr
+        mid = cy + (x + .5 / dpr - width / 2) * math.tan(angle)
+        half = rect[3] / (2 * math.cos(angle))
+        # 仅选未受后画黄色块遮挡的截面，比较旋转后上下边而非整张图的外接矩形。
+        if mid + half >= next_top:
+            continue
+        observed = color_bounds(image, config, (x, 0, 1.01 / dpr, next_top), (224, 255, 224))
+        expected = [mid - half, mid + half]
+        edges = [observed[1], observed[3]] if observed else []
+        slices.append([x, expected, edges])
+        matches = matches and len(edges) == 2 and all(abs(a - b) <= 1 / dpr + .1 for a, b in zip(edges, expected))
+    return check("绕盒中心顺时针旋转 15 度的上下边", "实绘", "至少两处截面同时符合角度、中心及厚度",
+                 slices, len(slices) >= 2 and matches)
+
+
+def transform_checks(image, config, lines):
+    labels = ("translate 位移", "scale 0.8", "rotate 15deg", "translateX 与 scaleX")
+    targets = [find_line(lines, label) for label in labels]
+    if not all(targets):
+        return [check("四个作者变换块", "布局", labels, [line["displayText"] for line in lines], False)]
+    first, _, _, last = targets
+    width, dpr = config["contentWidth"], config["dpr"]
+    factor = config["overrides"]["fontSize"] / config["baseFontSize"]
+    margin, padding = 8 * factor, 4 * factor
+    rects = [line["rect"] for line in targets]
+    flow = [margin + padding]
+    for index, rect in enumerate(rects[:-1]):
+        flow.append(flow[-1] + rect[3] + (padding if index == 0 else 0) + margin)
+    result = [check("变换前的四段行框保留正常流间距", "布局", flow, [r[:2] for r in rects],
+                    all(abs(r[1] - y) < .1 and abs(r[0] - (padding if i == 0 else 0)) < .1
+                        for i, (r, y) in enumerate(zip(rects, flow))))]
+    colors = ((204, 229, 255), (255, 224, 224), (224, 255, 224), (255, 240, 204))
+    full = (0, 0, width, min(config["contentHeight"], flow[-1] + rects[-1][3] + width / 2))
+
+    def box(label, rgb, expected):
+        measured = color_bounds(image, config, full, rgb)
+        return check(label, "实绘", expected, measured, measured is not None and
+                     all(abs(actual - want) <= 1 / dpr + .02 for actual, want in zip(measured, expected)))
+
+    top = flow[0] - padding + 10
+    result.append(box("平移 20/10 后的可见四边", colors[0],
+                      [20, top, width, top + rects[0][3] + 2 * padding]))
+    result.append(box("左上原点保持位置且宽高各缩至 0.8", colors[1],
+                      [0, flow[1], width * .8, flow[1] + rects[1][3] * .8]))
+    result.append(rotated_box_check(image, config, rects[2], flow[3]))
+    result.append(box("组合变换的裁后可见黄底", colors[3], [0, flow[3], width, flow[3] + rects[3][3]]))
+    result.append(combined_glyph_check(image, config, first, last))
+    result.append(check("变换逆向命中", "命中", "独立输入坐标及交互结果", "冻结输入仅提供行框和截图", None))
+    return result
+
+
 def painted_box_width(image, config, lines):
     colors = (("content-box", SOURCE_BLUE, 200 + 2 * 10 * config["overrides"]["fontSize"] / config["baseFontSize"] + 6),
               ("border-box", (204, 51, 102), 200))

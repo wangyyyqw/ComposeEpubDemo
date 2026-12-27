@@ -10,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from capture_compose import source_digests
 from css_compatibility import MATRIX_PRESETS, ROOT, choose_cases, epub_input, read_json
 
 
@@ -117,6 +118,7 @@ def capture(args):
         command = [str(ROOT / "gradlew"), "--console=plain", "-PportableDesktopTests=true"]
         if not args.online:
             command.append("--offline")
+        production, probe = source_digests()
         subprocess.run([*command, ":composeApp:desktopTest", "--rerun", "--tests", TEST],
                        cwd=ROOT, env=env, check=True)
         report = read_json(temporary)
@@ -131,6 +133,8 @@ def capture(args):
             for mode in MODES for status in ("hit", "rejected", "uncovered")
         }
         report["controlSummary"] = controls
+        report["productionSourceSha256"] = production
+        report["captureSourceSha256"] = probe
         report["suiteSha256"] = manifest["inputSha256"]
         report["preset"] = args.preset
         report["inputs"] = [{"name": case["name"], "epubSha256": case["epubSha256"],
