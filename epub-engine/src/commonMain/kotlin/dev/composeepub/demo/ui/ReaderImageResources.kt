@@ -366,10 +366,14 @@ internal class ReaderImageResources(
         if (reference is EpubImageReference.Inline && owner != null && planImageDecode != null) {
             return prepareInlineDisplaySource(key, keys, usages, owner)
         }
-        if (reference !is EpubImageReference.Archive || intrinsic == null) {
+        if (reference !is EpubImageReference.Archive) {
             return DisplaySource(keys, image(reference, readArchive), null)
         }
         val controlled = owner != null && planImageDecode != null
+        if (intrinsic == null) {
+            if (!controlled) return DisplaySource(keys, image(reference, readArchive), null)
+            return prepareUnknownArchiveDisplaySource(key, keys, usages, facts, checkNotNull(owner), readArchive)
+        }
         val request = if (controlled) readerImageDecodeRequest(intrinsic, null) else null
         if (usages.none { it.body }) {
             if (controlled && request == null) return DisplaySource(keys, null, null)
@@ -399,6 +403,53 @@ internal class ReaderImageResources(
             return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, encoded, intrinsic, original))
                 .also { delivered = true }
         } finally { if (!delivered) encoded?.close() }
+    }
+
+    /** 受控显示盒图片若 EPUB 头信息不可用，也须先取得 planner bounds 再申请像素预算。 */
+    private suspend fun prepareUnknownArchiveDisplaySource(
+        key: String,
+        keys: List<String>,
+        usages: List<ReaderImageUsage>,
+        facts: EpubImageMetadata?,
+        owner: ReaderImageOwnership.Lease,
+        readArchive: suspend (String) -> ByteArray?,
+    ): DisplaySource {
+        val encoded = readEncodedArchive(key, facts?.uncompressedBytes, readArchive)
+            ?: return DisplaySource(keys, null, null)
+        var delivered = false
+        try {
+            val bytes = encoded.bytes ?: return DisplaySource(keys, null, null)
+            val bounds = try {
+                planImageDecode?.invoke(bytes, null)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            } ?: return DisplaySource(keys, null, null)
+            currentCoroutineContext().ensureActive()
+            val request = readerImageDecodeRequest(bounds.sourceSize, null) ?: return DisplaySource(keys, null, null)
+            if (bounds.outputSize != request.outputSize || bounds.peakEstimatedPixelBytes !in 1L..request.peakEstimatedPixelBytes) {
+                return DisplaySource(keys, null, null)
+            }
+            val intrinsic = bounds.sourceSize
+            val intrinsicMetadata = facts?.copy(headerReadable = true, intrinsicSize = intrinsic)
+                ?: EpubImageMetadata(key, entryExists = true, headerReadable = true, intrinsicSize = intrinsic)
+            if (usages.none { it.body }) {
+                val bitmap = sharedImage(ImageDecodeKey(key, pixelPlanned = true), owner, encoded, decodeRequest = request) { pin, task ->
+                    pin?.bytes?.let { decodePlanned(it, null, request, task) }
+                }
+                return DisplaySource(keys, bitmap, null, intrinsicMetadata)
+            }
+            val original = if (usages.any { it.decoration }) {
+                sharedImage(ImageDecodeKey(key, pixelPlanned = true), owner, encoded, decodeRequest = request) { pin, task ->
+                    pin?.bytes?.let { decodePlanned(it, null, request, task) }
+                }
+            } else null
+            return DisplaySource(keys, original, ReaderDisplayBoxSource(key, keys, encoded, intrinsic, original), intrinsicMetadata)
+                .also { delivered = true }
+        } finally {
+            if (!delivered) encoded.close()
+        }
     }
 
     /** 正文data URI没有Archive头元数据；用无分配bounds计划取得几何，再交给同一像素账本。 */

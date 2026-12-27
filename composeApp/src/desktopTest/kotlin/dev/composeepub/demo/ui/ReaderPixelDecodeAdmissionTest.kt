@@ -46,6 +46,40 @@ import kotlin.test.assertTrue
 /** common 假计划只验证准入、页面消费和真实任务生命周期，不代表 Android BitmapFactory 验收。 */
 class ReaderPixelDecodeAdmissionTest {
     @Test
+    fun `未知归档尺寸先走bounds计划且像素预算拒绝时不调用旧解码`() {
+        withPixelResources(limit = 0) { f ->
+            val owner = f.lease()
+            val prepared = f.prepare(owner, probe = { key ->
+                EpubImageMetadata(key, entryExists = true, headerReadable = false, intrinsicSize = null)
+            })
+            assertTrue(f.plans.get() > 0, "未知尺寸应先由无分配 planner 探测 bounds")
+            val image = f.bind(prepared).flatMap { it.images }.single()
+            assertNull(image.bitmap, "像素预算为零时不应交给旧解码器分配")
+            assertEquals(0, f.legacyCalls.get())
+        }
+    }
+
+    @Test
+    fun `延迟头JPEG按planner bounds受像素预算控制`() {
+        val spec = ownershipSpec().copy(picture = displayBoxLateHeaderJpeg())
+        val planner: (ByteArray, Int?) -> ReaderImageDecodePlan? = { _, width ->
+            readerImageDecodeRequest(IntSize(120, 80), width)?.let { request ->
+                PixelTestPlan(request.expectedSourceSize, request.outputSize, request.peakEstimatedPixelBytes) { bytes ->
+                    if (width == null) decodeDisplayBoxOriginal(bytes) else sampleDisplayBoxBitmap(bytes, request.outputSize.width)
+                }
+            }
+        }
+        for (limit in listOf(0L, 1024L * 1024L)) {
+            withPixelResources(spec, limit, planner = planner) { f ->
+                val prepared = f.prepare(f.lease())
+                val image = f.bind(prepared).flatMap { it.images }.single()
+                if (limit == 0L) assertNull(image.bitmap) else assertNotNull(image.bitmap)
+                assertEquals(0, f.legacyCalls.get())
+            }
+        }
+    }
+
+    @Test
     fun 正文默认像素预算与原字节预算独立() {
         val limits = dev.composeepub.engine.EpubImageLimits()
         assertEquals(128L * 1024 * 1024, limits.maxEstimatedPixelBytes)
@@ -734,10 +768,7 @@ class ReaderPixelDecodeAdmissionTest {
             assertEquals(1, f.legacyCalls.get())
             assertEquals(0, f.plans.get())
         }
-        val cases = listOf(
-            ownershipSpec().copy(picture = displayBoxLateHeaderJpeg()),
-            DisplayBoxBookSpec("<img src='picture.png'/>", layout = "fixed-page"),
-        )
+        val cases = listOf(DisplayBoxBookSpec("<img src='picture.png'/>", layout = "fixed-page"))
         for (spec in cases) withPixelResources(spec, 0) { f ->
             withDisplayBoxSession(f.book, f.resources) { reader, measurer ->
                 reader.setViewport(IntSize(200, 250), measurer)
