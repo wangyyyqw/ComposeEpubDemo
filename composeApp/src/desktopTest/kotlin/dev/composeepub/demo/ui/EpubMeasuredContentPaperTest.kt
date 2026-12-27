@@ -9,9 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.compose.EpubReader
+import dev.composeepub.demo.layout.ReaderPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -19,6 +21,7 @@ import org.jetbrains.skia.Surface
 import kotlin.coroutines.coroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -31,6 +34,28 @@ class EpubMeasuredContentPaperTest {
 
     @Test
     fun `连续滚动纸面实测正文进入正式下限且不重复扣边距`() = checkPaper(ReadingLayoutMode.ContinuousScroll)
+
+    @Test
+    fun `正式入口旋转视口只在几何变化时重排并保留阅读锚点`() =
+        withDisplayBoxBook(DisplayBoxBookSpec("<p>${"旋转正文 ".repeat(240)}</p>")) { book ->
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+            try {
+                withDisplayBoxSession(book, resources) { reader, _ -> checkRotatedViewport(reader) }
+            } finally { resources.close(); removeDisplayBoxCache(directory) }
+        }
+
+    @Test
+    fun `固定版面满版图切换模式复用同几何分页且纸面原点变化重排`() =
+        withDisplayBoxBook(DisplayBoxBookSpec(
+            "<img src='picture.png'/>", layout = "fixed-page", flags = "duokan-page-fullscreen",
+        )) { book ->
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+            try {
+                withDisplayBoxSession(book, resources) { reader, _ -> checkFullscreenPaper(reader) }
+            } finally { resources.close(); removeDisplayBoxCache(directory) }
+        }
 
     @Test
     fun `正式阅读组件模式切换保留同测量条件页面并记录反向失效`() = withDisplayBoxBook(DisplayBoxBookSpec("<p>${"模式切换正文 ".repeat(120)}</p>")) { book ->
@@ -97,6 +122,97 @@ class EpubMeasuredContentPaperTest {
                 for (density in listOf(1f, 2.5f)) renderMeasuredPaper(reader, mode, density)
             }
         } finally { resources.close(); removeDisplayBoxCache(directory) }
+    }
+}
+
+private fun measuredPreferences(margins: ReaderContentMargins = ReaderContentMargins(0f, 0f, 0f, 0f)) =
+    ReaderPreferences(
+        readingLayoutMode = ReadingLayoutMode.Paged,
+        margins = margins, showDeviceStatus = false,
+        cornerInfo = ReaderCornerInfo(ReaderCornerContent.Hidden, ReaderCornerContent.Hidden,
+            ReaderCornerContent.Hidden, ReaderCornerContent.Hidden),
+    )
+
+private suspend fun withMeasuredScene(
+    reader: ReaderSession, size: IntSize,
+    test: suspend (ComposeScene, PageTurn, () -> Unit) -> Unit,
+) {
+    val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
+    val edge = maxOf(size.width, size.height)
+    val surface = Surface.makeRasterN32Premul(edge, edge)
+    val turn = PageTurn(reader, CoroutineScope(coroutineContext))
+    try {
+        test(scene, turn) { scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()) }
+    } finally { scene.close(); surface.close() }
+}
+
+private suspend fun awaitMeasuredPage(
+    reader: ReaderSession, frame: () -> Unit, ready: (ReaderPage) -> Boolean,
+): ReaderPage = withTimeout(5_000) {
+    var page: ReaderPage?
+    do {
+        frame()
+        delay(1)
+        page = reader.currentPage
+    } while (page == null || reader.currentChapterPending || !ready(page))
+    page
+}
+
+private fun ReaderPage.measuredViewport() = IntSize(viewportWidth, viewportHeight)
+
+private suspend fun checkRotatedViewport(reader: ReaderSession) {
+    val portrait = IntSize(220, 320)
+    val landscape = IntSize(portrait.height, portrait.width)
+    val preferences = measuredPreferences()
+    val enabled = mutableStateOf(true)
+    withMeasuredScene(reader, portrait) { scene, turn, frame ->
+        scene.setContent { EpubReader(reader, Modifier.fillMaxSize(), preferences, turn, enabled.value) }
+        awaitMeasuredPage(reader, frame) { it.measuredViewport() == portrait }
+        reader.commit(PageTarget(0, 1))
+        assertEquals(1, reader.currentPageIndex)
+        val page = assertNotNull(reader.currentPage)
+        val anchor = assertNotNull(reader.readingCfi)
+        val version = reader.navigationVersion
+        enabled.value = false
+        assertSame(page, awaitMeasuredPage(reader, frame) { it.measuredViewport() == portrait })
+        assertEquals(version, reader.navigationVersion)
+
+        scene.size = landscape
+        val rotated = awaitMeasuredPage(reader, frame) { it.measuredViewport() == landscape }
+        assertEquals(version + 1, reader.navigationVersion)
+        assertNotSame(page, rotated)
+        assertEquals(anchor, reader.readingCfi)
+        assertTrue(reader.isCfiOnCurrentPage(anchor))
+    }
+}
+
+private suspend fun checkFullscreenPaper(reader: ReaderSession) {
+    val preferences = mutableStateOf(measuredPreferences(ReaderContentMargins(0f, 0f, 20f, 0f)))
+    val viewport = IntSize(220, 180)
+    withMeasuredScene(reader, IntSize(240, 180)) { scene, turn, frame ->
+        scene.setContent { EpubReader(reader, Modifier.fillMaxSize(), preferences.value, turn) }
+        val page = awaitMeasuredPage(reader, frame) { it.measuredViewport() == viewport }
+        val image = page.images.single()
+        val anchor = assertNotNull(image.cfi)
+        assertNotNull(image.bitmap)
+        assertFalse(assertNotNull(image.fullPagePaint).contain)
+        val version = reader.navigationVersion
+
+        preferences.value = preferences.value.copy(readingLayoutMode = ReadingLayoutMode.ContinuousScroll)
+        val scroll = awaitMeasuredPage(reader, frame) { reader.navigationVersion > version }
+        assertSame(page, scroll)
+        val scrollVersion = reader.navigationVersion
+        assertEquals(version + 1, scrollVersion)
+
+        // 正文宽高保持不变，左右边距交换只移动出血纸面相对正文的原点。
+        preferences.value = preferences.value.copy(margins = ReaderContentMargins(20f, 0f, 0f, 0f))
+        val shifted = awaitMeasuredPage(reader, frame) { reader.navigationVersion > scrollVersion }
+        assertEquals(scrollVersion + 1, reader.navigationVersion)
+        assertNotSame(page, shifted)
+        assertEquals(viewport, shifted.measuredViewport())
+        assertEquals(image.rect, shifted.images.single().rect)
+        assertEquals(anchor, shifted.images.single().cfi)
+        assertFalse(assertNotNull(shifted.images.single().fullPagePaint).contain)
     }
 }
 

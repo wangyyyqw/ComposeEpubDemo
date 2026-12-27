@@ -230,6 +230,21 @@ class ReaderSearchSessionTest {
 
 class ReaderSearchHighlightTest {
     @Test
+    fun 关闭会话立即撤下已发布搜索高亮() = searchSession(listOf("<p>before needle after</p>")) { fixture ->
+        fixture.layout()
+        val reader = fixture.reader
+        val hit = reader.searchChapter(0, "needle").single()
+        val cfi = assertNotNull(reader.resolveSearchHit(hit))
+        reader.navigate(ReaderNavigationTarget.Cfi(cfi))
+        reader.highlightSearchHit(hit, cfi)
+        awaitSearch { reader.searchHighlightRects.isNotEmpty() }
+
+        assertNotNull(fixture.scope.coroutineContext[Job]).cancelAndJoin()
+        assertNull(reader.searchHighlight)
+        assertTrue(reader.searchHighlightRects.isEmpty())
+    }
+
+    @Test
     fun `未缓存跨章导航仅在正式提交后发布高亮并保留成功收层计时`() = searchSession(listOf(
         "<p>old</p>", "<p>middle</p>", "<p>before needle after</p>",
     )) { fixture ->
