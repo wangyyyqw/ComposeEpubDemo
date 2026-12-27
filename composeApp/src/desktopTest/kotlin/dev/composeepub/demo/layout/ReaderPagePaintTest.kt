@@ -651,7 +651,8 @@ class ReaderPagePaintTest {
             val right = box.right.toInt()
             assertEquals(Color.Red.toArgb(), image.getRGB(right - 1, y), rule)
             assertEquals(Color.Blue.toArgb(), image.getRGB(right + 1, y), rule)
-            assertEquals(Color.Black.toArgb(), image.getRGB(right + 10, y), rule)
+            val outside = if (rule == "overflow-y:clip") Color.Red else Color.Black
+            assertEquals(outside.toArgb(), image.getRGB(right + 10, y), rule)
         }
     }
 

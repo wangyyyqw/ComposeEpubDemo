@@ -70,7 +70,8 @@ class HeightOverflowPaginationTest {
     @Test
     fun 阅读模式短框按行高增高且保留明确裁剪与定位() {
         for ((extra, expected) in listOf("" to 60f, "overflow:hidden" to 20f, "overflow:clip" to 20f,
-            "position:relative" to 20f, "overflow-y:hidden" to 20f, "overflow:visible hidden" to 20f,
+            "position:relative" to 20f, "overflow-y:hidden" to 20f, "overflow-x:clip" to 60f,
+            "overflow-y:clip" to 20f, "overflow:visible hidden" to 20f,
             "overflow:visible hidden;overflow-y:visible" to 60f,
             "overflow-y:hidden!important;overflow:visible" to 20f)) {
             withChapter("<p id='limited'>甲\n乙</p><p>后</p>", "#limited { height:20px;$extra }") { chapter ->

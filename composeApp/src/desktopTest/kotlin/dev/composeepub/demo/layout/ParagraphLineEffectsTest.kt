@@ -101,7 +101,7 @@ class ParagraphLineEffectsTest {
         val source = "A\u0301甲乙丙𠀀丁戊己庚辛壬癸"
         val base = "p{white-space:nowrap}"
         val original = page(source, base, 89)
-        for (overflow in listOf("", "overflow:visible;")) {
+        for (overflow in listOf("", "overflow:visible;", "overflow-y:clip;")) {
             val actual = page(source, base + "p{${overflow}text-overflow:ellipsis}", 89)
             val line = actual.lines.single()
             assertEquals(source, line.textLayout.layoutInput.text.text)
@@ -120,7 +120,7 @@ class ParagraphLineEffectsTest {
         val source = "天地玄黄宇宙洪荒日月盈昃"
         val base = "p{writing-mode:vertical-rl;height:100px;text-orientation:upright;white-space:nowrap}"
         val original = page(source, base, 150)
-        for (overflow in listOf("", "overflow:visible;")) {
+        for (overflow in listOf("", "overflow:visible;", "overflow-x:clip;")) {
             val actual = page(source, base + "p{${overflow}text-overflow:ellipsis}", 150)
             val line = actual.lines.single()
             assertEquals(source, line.verticalGlyphs.joinToString("") { it.layout.layoutInput.text.text })

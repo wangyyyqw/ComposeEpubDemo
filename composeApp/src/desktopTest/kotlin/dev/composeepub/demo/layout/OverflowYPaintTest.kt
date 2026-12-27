@@ -16,6 +16,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
@@ -37,6 +38,22 @@ class OverflowYPaintTest {
         assertTrue(visibleInk > 0, "overflow-y:visible 应在盒外保留正文墨迹")
     }
 
+    @Test
+    fun 单轴裁剪保留另一轴的可见溢出() {
+        val red = java.awt.Color.RED.rgb
+        val white = java.awt.Color.WHITE.rgb
+        for ((rule, right, below) in listOf(
+            Triple("visible", red, red), Triple("visible clip", red, white),
+            Triple("clip visible", white, red), Triple("clip", white, white),
+            Triple("hidden visible", white, white), Triple("visible auto", white, white),
+        )) {
+            val image = paint(overflowPage(rule))
+            assertEquals(red, image.getRGB(20, 10), rule)
+            assertEquals(right, image.getRGB(72, 10), rule)
+            assertEquals(below, image.getRGB(20, 36), rule)
+        }
+    }
+
     private fun page(overflow: String): ReaderPage {
         val text = "甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己"
         val body = EpubElement("body", mapOf("style" to "margin:0"), listOf(
@@ -47,6 +64,18 @@ class OverflowYPaintTest {
             listOf(EpubStyleSheet("OPS/style.css",
                 "body{margin:0}div{width:48px;height:24px;line-height:24px;font-size:16px;" +
                     "margin-bottom:100px;overflow-y:$overflow}p{margin:0;font-size:16px;line-height:24px}")))
+        return paginateChapter(chapter, styleChapter(chapter), 180, 240, measurer, trimTextEdges = false).single()
+    }
+
+    private fun overflowPage(overflow: String): ReaderPage {
+        val body = EpubElement("body", mapOf("style" to "margin:0"), listOf(
+            EpubElement("div", mapOf("class" to "outer"), listOf(
+                EpubElement("div", mapOf("class" to "inner"), emptyList()),
+            )),
+        ))
+        val chapter = EpubChapter(0, "OPS/overflow-x.xhtml", EpubElement("html", emptyMap(), listOf(body)),
+            listOf(EpubStyleSheet("OPS/style.css",
+                ".outer{width:48px;height:24px;overflow:$overflow}.inner{width:100px;height:48px;background:#ff0000}")))
         return paginateChapter(chapter, styleChapter(chapter), 180, 240, measurer, trimTextEdges = false).single()
     }
 

@@ -822,10 +822,20 @@ internal class CssStyleComputer(
 
     private fun positionProperties(): CssPositionProperties {
         val z = computed(ZIndex, inherited.zIndex, 0)
-        val clip = computed(OverflowX, inherited.clipOverflow, false) || computed(OverflowY, inherited.clipOverflow, false)
+        val parent = inherited.overflow
+        val x = computed(OverflowX, parent.x, CssOverflowAxis.Visible)
+        val y = computed(OverflowY, parent.y, CssOverflowAxis.Visible)
+        // 一轴为 hidden、auto 或 scroll 时，另一轴的 visible 和 clip 分别计算为 auto 和 hidden。
+        val overflow = when {
+            x == CssOverflowAxis.ScrollContainer || y == CssOverflowAxis.ScrollContainer -> CssOverflow.ScrollContainer
+            x == CssOverflowAxis.Clip && y == CssOverflowAxis.Clip -> CssOverflow.ClipBoth
+            x == CssOverflowAxis.Clip -> CssOverflow.ClipX
+            y == CssOverflowAxis.Clip -> CssOverflow.ClipY
+            else -> CssOverflow.Visible
+        }
         val offsets = positionOffsets()
-        if (z == 0 && !clip && offsets == null) return defaultPositionProperties
-        return CssPositionProperties(z, clip, offsets)
+        if (z == 0 && overflow == CssOverflow.Visible && offsets == null) return defaultPositionProperties
+        return CssPositionProperties(z, overflow, offsets)
     }
 
     private fun boxProperties(): CssBoxProperties {

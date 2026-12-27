@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBleed
+import dev.composeepub.demo.css.CssOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -187,6 +188,9 @@ internal data class ReaderGallery(
     }.takeIf { it >= 0 }
 }
 
+// 保持裁剪路径坐标有限，取 Float 可连续表达整数的边界。
+private const val OPEN_CLIP_EDGE = 16_777_216f
+
 /** 同页同元素片段的合成组；子组嵌套在父组 saveLayer 内。 */
 internal data class ReaderPaintGroup(
     val id: Int,
@@ -208,15 +212,22 @@ internal data class ReaderPaintGroup(
     /** 正式滚动的自然效果参考盒；分页合成仍使用 [borderBox]。 */
     val scrollRect: Rect? = null,
     val zIndex: Int = 0,
-    val clipOverflow: Boolean = false,
+    val overflow: CssOverflow = CssOverflow.Visible,
     /** 固定定位的子树按纸面测量，绘制时也使用纸面裁剪，仍服从祖先的局部裁剪。 */
     val fixedToPaper: Boolean = false,
     /** 背景滤镜按本片的外圆角裁切，透明盒也可能有圆角。 */
     val backdropBox: ReaderBackgroundBox? = null,
     val stickyTop: Float? = null,
 ) {
+    val clipOverflow get() = overflow != CssOverflow.Visible
     val descendantClip: Rect? = if (clipOverflow) {
-        val padding = paddingBounds()
+        // 未裁剪轴延伸到局部坐标边界，最终仍由纸面及祖先限制。
+        val box = paddingBounds()
+        val padding = when (overflow) {
+            CssOverflow.ClipX -> box.copy(top = -OPEN_CLIP_EDGE, bottom = OPEN_CLIP_EDGE)
+            CssOverflow.ClipY -> box.copy(left = -OPEN_CLIP_EDGE, right = OPEN_CLIP_EDGE)
+            else -> box
+        }
         contentClip?.intersect(padding) ?: padding
     } else contentClip
 }

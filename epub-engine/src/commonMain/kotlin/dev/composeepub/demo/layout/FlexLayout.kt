@@ -26,7 +26,7 @@ import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.alignSelf
 import dev.composeepub.demo.css.autoMargin
-import dev.composeepub.demo.css.clipOverflow
+import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.resolveContentWidth
@@ -590,7 +590,7 @@ internal class FlexLayout(
         val pages = if (available > 0) nestedContent?.invoke(item.element, box, content.startOffset, available).orEmpty()
             else emptyList()
         val style = item.element.style
-        val fixed = style.height != null || style.maxHeight != null || style.clipOverflow || style.clipPath != null
+        val fixed = style.height != null || style.maxHeight != null || style.overflow.clipsY || style.clipPath != null
         if (pages.lastOrNull()?.endOffset != content.endOffset || pages.size > 1 && fixed ||
             pages.any { it.flowExtent > available + .01f }
         ) {

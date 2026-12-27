@@ -18,9 +18,22 @@ internal data class CssTextProperties(
     val bidiEmbed: Boolean = false,
 )
 
+internal enum class CssOverflowAxis { Visible, Clip, ScrollContainer }
+
+internal enum class CssOverflow(val x: CssOverflowAxis, val y: CssOverflowAxis) {
+    Visible(CssOverflowAxis.Visible, CssOverflowAxis.Visible),
+    ClipX(CssOverflowAxis.Clip, CssOverflowAxis.Visible),
+    ClipY(CssOverflowAxis.Visible, CssOverflowAxis.Clip),
+    ClipBoth(CssOverflowAxis.Clip, CssOverflowAxis.Clip),
+    ScrollContainer(CssOverflowAxis.ScrollContainer, CssOverflowAxis.ScrollContainer);
+
+    val clipsX get() = x != CssOverflowAxis.Visible
+    val clipsY get() = y != CssOverflowAxis.Visible
+}
+
 internal data class CssPositionProperties(
     val zIndex: Int = 0,
-    val clipOverflow: Boolean = false,
+    val overflow: CssOverflow = CssOverflow.Visible,
     val offsets: CssPositionOffsets? = null,
 )
 

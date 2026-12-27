@@ -626,8 +626,9 @@ internal enum class CssBreakAfter { Auto, Force, Avoid }
 
 private fun parseBoxLength(property: CssProperty, value: String): Any? {
     if (property == OverflowX || property == OverflowY) return when (value) {
-        "hidden", "clip", "auto", "scroll" -> true
-        "visible" -> false
+        "hidden", "auto", "scroll" -> CssOverflowAxis.ScrollContainer
+        "clip" -> CssOverflowAxis.Clip
+        "visible" -> CssOverflowAxis.Visible
         else -> null
     }
     if (value == "normal" && (property == RowGap || property == ColumnGap)) return CssKeyword.Normal

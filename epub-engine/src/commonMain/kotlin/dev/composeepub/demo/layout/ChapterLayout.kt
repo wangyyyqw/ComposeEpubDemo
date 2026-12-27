@@ -38,6 +38,7 @@ import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.fitContentWidth
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
+import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.clipOverflow
 import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.hasCssToken
@@ -664,7 +665,7 @@ private class ChapterFlow(
             bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
             openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
                 style.position == CssPosition.Static && style.float == CssFloat.None,
-            clipOverflow = style.clipOverflow, relativeOffset = activeBox.relativeOffset,
+            overflow = style.overflow, relativeOffset = activeBox.relativeOffset,
             backgroundBleed = if (activeBox.coversPageViewport) allEdges else bleed,
         )
     }
@@ -970,7 +971,7 @@ private class ChapterFlow(
         val available = (viewportHeight - parent.pageInsets - top - box.insetTop - box.insetBottom - maxOf(bottom, 0f)).toInt()
         val pages = measureFloatBlocks(node, localBox, available) ?: return false
         if (pages.size > 1 && (singleImage || style.height != null || style.maxHeight != null ||
-            style.clipOverflow || style.minHeight != null)) return false
+            style.overflow.clipsY || style.minHeight != null)) return false
         val page = pages.first()
         // 包含块高度不确定时，浮动图片容器的百分比高度由图片自然高度决定。
         val sizing = if (singleImage && parent.definiteHeight == null && style.height?.unit == CssLengthUnit.Percent)
@@ -1607,7 +1608,7 @@ private class BlockBox(
     fun resolveHeight(measured: Float, verticalHeightResolved: Boolean): Float {
         if (replaced) return measured
         // 可见溢出且最小高度为 auto 时，内容可将按比例计算的高度撑开。
-        if (ratioHeight != null && (style.clipOverflow || style.minHeight != null || measured <= ratioHeight)) {
+        if (ratioHeight != null && (style.overflow.clipsY || style.minHeight != null || measured <= ratioHeight)) {
             return ratioHeight
         }
         val heightStyle = if (verticalHeightResolved) sizing.copy(height = null) else sizing

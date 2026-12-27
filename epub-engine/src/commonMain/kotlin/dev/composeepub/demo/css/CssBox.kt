@@ -107,7 +107,7 @@ internal class CssRatioBox(
 /** 阅读文字按实测行框保留空间。定位、浮动和显式裁剪仍由作者控制。 */
 internal val CssStyle.canGrowForReaderText: Boolean
     get() = usesReaderStyle && position == CssPosition.Static && float == CssFloat.None &&
-        writingMode == CssWritingMode.HorizontalTb && !clipOverflow && clipPath == null &&
+        writingMode == CssWritingMode.HorizontalTb && !overflow.clipsY && clipPath == null &&
         (height != null || maxHeight != null)
 
 /** 百分比内边距基于包含块宽；未确定的包含块高度沿用原引擎的宽度基准。 */

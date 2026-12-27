@@ -1664,7 +1664,8 @@ internal val CssStyle.objectPosition get() = components.box.objectPosition ?: de
 
 internal val defaultObjectPosition = CssObjectPosition()
 
-internal val CssStyle.clipOverflow get() = components.position.clipOverflow
+internal val CssStyle.overflow get() = components.position.overflow
+internal val CssStyle.clipOverflow get() = overflow != CssOverflow.Visible
 internal val CssStyle.zIndex get() = components.position.zIndex
 
 internal val DEFAULT_GRADIENT_CENTER =

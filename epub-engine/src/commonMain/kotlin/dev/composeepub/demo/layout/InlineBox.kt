@@ -13,7 +13,7 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.canGrowForReaderText
-import dev.composeepub.demo.css.clipOverflow
+import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 
@@ -137,7 +137,7 @@ internal inline fun StyledElement.measureTextInlineBox(
     val last = lines.lastOrNull()?.box
     val shift = if (style.isInlineFlex && table == null) style.flexTextOffset(width, height, lines, natural) else Offset.Zero
     val baseline = table?.inlineBaseline() ?: (natural - (last?.height ?: 0f) + (last?.ascent ?: 0f))
-    val canPaginate = height > declared || table != null && style.height == null && !style.clipOverflow && style.clipPath == null
+    val canPaginate = height > declared || table != null && style.height == null && !style.overflow.clipsY && style.clipPath == null
     return empty.copy(width = width + insets.left + insets.right, height = height + insets.top + insets.bottom,
         content = InlineBoxContent(paragraph, lines, insets.left + shift.x, insets.top + shift.y, insets.top + shift.y + baseline,
             Rect(insets.left, insets.top, insets.left + width, insets.top + height).takeIf { natural > height }, canPaginate, table))

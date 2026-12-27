@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssBleed
+import dev.composeepub.demo.css.CssOverflow
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderSide
 import dev.composeepub.demo.css.CssBorderStyle
@@ -26,6 +27,7 @@ import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.clipOverflow
 import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.CssTransform
@@ -62,11 +64,12 @@ internal class PageBand(
     val openingHeading: Boolean = false,
     val paper: Rect = Rect.Zero,
     val zIndex: Int = 0,
-    val clipOverflow: Boolean = false,
+    val overflow: CssOverflow = CssOverflow.Visible,
     val relativeOffset: Offset = Offset.Zero,
     /** 仅约束背景绘制；正文盒铺满视口时背景覆盖整纸，边框和图片仍沿用 [bleed]。 */
     val backgroundBleed: CssBleed = bleed,
 ) {
+    val clipOverflow get() = overflow != CssOverflow.Visible
     var container: RetainedContainer? = null
     var stretchBorders: List<CssStyle> = emptyList()
     /** 定位、合成效果和需要整体绘制的元素独立分组。 */
@@ -1051,7 +1054,7 @@ internal class PageComposer(
         val box = active.box
         val style = box.node.style
         if (active.continued || box.node.tag == "html" || box.node.tag == "body" || style.height == null ||
-            style.clipOverflow || active.start - box.insetTop > .5f
+            style.overflow.clipsY || active.start - box.insetTop > .5f
         ) false else abs(box.insetTop + box.resolveHeight(0f) + box.insetBottom - height) <= .5f
     }
 
@@ -1230,7 +1233,7 @@ internal class PageComposer(
     private fun addFloat(float: FloatBand) {
         draft.hasFloats = true
         floats.add(float)
-        val owner = activeBands.lastOrNull { it.band.clipOverflow } ?: return
+        val owner = activeBands.lastOrNull { it.band.overflow == CssOverflow.ScrollContainer } ?: return
         if (owner.box.node.style.height == null) owner.floatBottom = maxOf(owner.floatBottom, float.bottom)
     }
 
@@ -1379,7 +1382,7 @@ internal class PageComposer(
                 id, band.parentGroupId, band.opacity, draft.nextOrder(), band.clipPath,
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = rect.top, bottom = rect.bottom), band.border, band.padding, band.margin,
-                band.backdropFilters, zIndex = band.zIndex, clipOverflow = band.clipOverflow,
+                band.backdropFilters, zIndex = band.zIndex, overflow = band.overflow,
                 backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null },
             )
         }
@@ -1391,7 +1394,7 @@ internal class PageComposer(
             nextPaintGroupId++, parentId, style.opacity, draft.nextOrder(), style.clipPath,
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY, rect,
             style.border, style.padding, style.margin, style.backdropFilters,
-            zIndex = style.zIndex, clipOverflow = style.clipOverflow,
+            zIndex = style.zIndex, overflow = style.overflow,
             backdropBox = style.takeIf { it.backdropFilters.isNotEmpty() && it.hasBorderRadius }?.readerBackgroundBox(),
         ).also { draft.floatPaintGroups += it }
 
@@ -2299,7 +2302,7 @@ internal class PageComposer(
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
-                zIndex = band.zIndex, clipOverflow = band.clipOverflow,
+                zIndex = band.zIndex, overflow = band.overflow,
                 stickyTop = band.stickyTop.takeIf { range.starts && range.ends && band.container?.clone != true },
                 backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null }
                     ?.let { box ->
