@@ -87,10 +87,10 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 
 ## 第五阶段 · 架构与排版质量（P2）
 
-- [ ] **27 拆分 `ReaderSession`。** 保留会话入口和公开签名。先固定事件顺序测试，再逐步抽出调度与任务所有权、章节缓存与淘汰、位置捕获与恢复。每次只迁移一项职责，明确谁可以更新导航代次、发布页面、写进度和关闭租约。对照连续跳转、失败重试、换书、退出的回调序列。同步检查 `benchmark_probes.py` 的源码插入点，避免重构后基准包失效。
-- [ ] **28 修复表格、浮动、Flex 和多栏跨页问题。** 先读[排版差异审计的复验部分](Spectacular排版差异审计.md)。已有超高格续排和重复表头支持，优先复现不可拆超高单行裁剪、嵌套表格降级、跨页浮动栏组和多页嵌套 Flex。分别从 [TableLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableLayout.kt)、[ChapterLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt)、[FlexLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt)、[MulticolLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt) 跟到 `PageComposer`。每例构造最小 EPUB，对照恰好放下、差一行、跨多页三种高度。重复表头可多次显示，原文只计一次，图片和正文命中仍归真实来源。
-- [ ] **29 校正 RTL、竖排、注音和混合字体。** 从 `ParagraphLayout.alignRtlWrap`、`VerticalParagraphLayout.kt`、`HorizontalRubyLayout.kt` 与 `FontSubsetResolver.kt` 入手。先统一字体文件、字簇覆盖和后备字体。历史 RTL 样本有参照端缺阿拉伯字形的问题，保留可见正文。逐项复验双向文本的逻辑顺序、竖排行内替换对象宽度与图片可见性、注音跨行和混合字体基线。逐行对照显示文本、UTF-16 来源、行框、点击及选区，避免为像素接近而丢失字形。
-- [ ] **30 固化基准与回归。** 将下方命令纳入可重复的验证流程。为长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章各保留确定性样本。输出输入身份、结果校验值、时间分布和分配量。第一阶段临时探针未入库，需补正式用例。桌面负责功能和局部成本，Android 隔离 Release 负责真机帧与 PSS，两者独立报告。
+- [ ] **27 拆分 `ReaderSession`。** 当前 `ReaderSession` 保持公开会话 facade；任务调度、事件、章节缓存、位置追踪和样式缓存已有独立组件。事件顺序与旧代次已有回归。源码仍约 2,100 行，导航/脚注/搜索和分页生命周期交织；任何 producer 提取须同步更新依赖方法体形状的 `benchmark_probes.py`，并保留请求 owner、回调和字体/图片租约退出顺序。下一次应选单一职责提取并加 benchmark 插桩 smoke test，不做大面积机械搬迁。
+- [ ] **28 修复表格、浮动、Flex 和多栏跨页问题。** `NestedTableLayout`、多栏、Flex 与 float 已有跨页回归；最明确未修差异是整页都放不下的不可拆超高表格单行会在页首强制消费并被裁切。需先确定该行的降级呈现策略（超高纸面、局部缩放或允许裁切），再按恰好放下、差一行和跨多页做最小 EPUB，核对行框、像素、来源范围、命中与重复表头。此行为会改变可读性/页面几何，选定策略前不改算法。
+- [ ] **29 校正 RTL、竖排、注音和混合字体。** 当前逻辑顺序、逐字框/点击、竖排行内对象、补充平面和 ruby 跨行已有回归；历史参照端 Source Han 字体不覆盖阿拉伯文，不能用于判断 RTL ink 差异。继续调整算法前需有授权且 SHA 固定、确实覆盖阿拉伯/组合标记、CJK 与 emoji 的字体输入；随后逐字符核对实际选中字体、可见字形、行框、UTF-16 来源、CFI、点击和选区。缺固定字体时保留现有实现，不以无字形截图作为验收。
+- [ ] **30 固化基准与回归。** `StageFiveDeterministicBenchmarkTest` 和独立 JVM 汇总脚本已覆盖长章分批、带 `contentRevision` 的同行滚动、500 章搜索、模式往返和反向跨章；工具单测 26 项通过。本轮已有当前源码五轮桌面基线，仍需记录/比较 Android 隔离 Release 的真机帧、PSS、持续开关书残留和图像分配。桌面局部成本与 Android 指标分开报告。
 
 优先回归 `TablePageFlowRegressionTest`、`RepeatedSourceScrollIndexTest`、`FloatOccupancyTest`、`FlexColumnParityTest`、`MulticolPaginationTest`、`VerticalPagePositionTest`、`HorizontalRubyLayoutTest`、`RunFontClusterSelectionTest`。最后一项依赖外部字体，便携套件会排除它。排版修复允许有明确原因的页界变化，提交时列出受影响的样书、页码、修复前后截图和 CFI 核对结果。
 
@@ -155,6 +155,8 @@ python3 tools/compare_android_benchmark.py "$OUT/before.json" "$OUT/after.json"
 ### 5. 第30项桌面确定性基准
 
 第 30 项的长章分批交付、带 `contentRevision` 的同行滚动、500 章高频搜索、模式往返和反向跨章样本由 [StageFiveDeterministicBenchmarkTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/performance/StageFiveDeterministicBenchmarkTest.kt) 执行，经 [run_stage5_benchmark.py](../tools/run_stage5_benchmark.py) 以独立测试 JVM 重复测量。第 2 版报告将 SHA-256 校验移出计时区，反向跨章只累计三次未命中末页的翻页等待和提交，排除前置跳转。搜索必须返回 216 个带来源的命中。旧报告需重新采集。
+
+当前源桌面基线（5 个独立 JVM，每类 25 个样本；输入/校验值一致）报告在仓外 `/tmp/ComposeEpubStage5-baseline-20261227/summary.json`，输入集合摘要 SHA-256 为 `2b43ef5398ae0afcfe3f421523f77a3d6fed354bec9a9a0dc2d983d8d0f17a94`。长章分批 P50/P95 为 0.54/1.02 ms，同行滚动 3.09/4.34 ms，500 章搜索 53.64/67.74 ms，模式往返 0.23/0.29 ms，反向跨章 11.79/13.96 ms。每轮均输出调用线程和 JVM 全线程分配；报告留在仓外，不提交生成物。该基线不代表 Android 帧率或 PSS。
 
 每轮 JSON 单列调用线程 `allocatedBytes` 和 JVM 全线程 `jvmAllocatedBytes`。后者包含异步搜索、分页及同期其他 JVM 线程的分配。汇总要求各轮校验值与输入一致，并输出耗时和两类分配量的中位数、P95、最小值和最大值。脚本回归用 `python3 -m unittest discover -s tools -p 'test_*benchmark.py'`。桌面结果只报告功能和局部成本，Android 隔离 Release 的真机帧与 PSS 继续按第 3 节单独采集，无真机时明确标记待测。
 
