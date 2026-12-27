@@ -49,4 +49,20 @@ class AuthorStyleCacheTest {
         assertEquals(1, parse(rules).rules.size)
         assertEquals(2, reads)
     }
+
+    @Test
+    fun 样式表内容或媒体条件变化时不复用旧解析结果() {
+        val rules = AuthorRules()
+        fun read(sheet: EpubStyleSheet): CssAuthorStyles = rules.read(listOf(sheet), portrait) {
+            reads++
+            CssStyleSheets(viewport = portrait) { null }.readAuthor(listOf(sheet))
+        }
+
+        val original = EpubStyleSheet("OPS/base.css", "p { color: blue }")
+        val first = read(original)
+        assertNotSame(first, read(original.copy(text = "p { color: red }")))
+        assertNotSame(first, read(original.copy(media = "print")))
+        assertSame(first, read(original))
+        assertEquals(3, reads)
+    }
 }

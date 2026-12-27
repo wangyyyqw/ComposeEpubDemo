@@ -84,7 +84,7 @@ class ReaderPhaseThreeCacheTest {
     }
 
     @Test
-    fun `同会话往返章节复用解析结果且淘汰后重新进入不重复读章`() {
+    fun `同会话往返章节复用解析结果且只读取章节一次`() {
         val entries = progressBookEntries((0..3).map { "<p>章节${it}正文</p>" }, baseCss())
         withEpubBook(entries) { book ->
             val reads = ChapterSourceReads(book)
