@@ -517,6 +517,36 @@ class ReaderSessionTest {
     }
 
     @Test
+    fun 快速跨章折返只提交目标位置且复用两章热页() {
+        val saved = mutableListOf<String>()
+        withSession(
+            (0..3).map { "<p>章节$it</p>" },
+            initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
+            onPositionChanged = saved::add,
+        ) { reader, _, measurer ->
+            reader.setViewport(IntSize(200, 80), measurer)
+            val left = awaitPage(reader, PageTarget(1, null))
+            val right = awaitPage(reader, PageTarget(2, null))
+            assertSame(left, reader.currentPage)
+            saved.clear()
+            val expected = mutableListOf<String>()
+            repeat(8) { step ->
+                val forward = step % 2 == 0
+                val target = if (forward) PageTarget(2, 0) else PageTarget(1, null)
+                assertEquals(target, reader.adjacent(if (forward) 1 else -1))
+                assertTrue(reader.turnPage(forward))
+                assertSame(if (forward) right else left, reader.currentPage)
+                expected += assertNotNull(reader.currentCfi)
+                assertEquals(expected, saved)
+            }
+            awaitPage(reader, PageTarget(0, null))
+            assertEquals(setOf(0, 1, 2), reader.cacheUsage.retainedChapters)
+            assertNull(reader.pageAt(PageTarget(3, 0)))
+            assertEquals(expected, saved)
+        }
+    }
+
+    @Test
     fun `跨章翻页只保留当前前后章且返回淘汰章节会重新加载`() {
         val loads = AtomicIntegerArray(6)
         withSession(
