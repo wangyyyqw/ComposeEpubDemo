@@ -230,6 +230,44 @@ class ReaderScrollPaperTest {
         }
 
     @Test
+    fun 邻章预排先回收离屏纸面后恢复预算() {
+        val entries = progressBookEntries(List(2) { chapter ->
+            (0..7).joinToString("") { index ->
+                "<p style='break-before:page'>章$chapter 页$index ${"预算时序文字".repeat(22)}" +
+                    "<img src='picture.png' style='width:42px;height:28px'/> 页尾</p>"
+            }
+        }, "p{margin:0;padding:0;text-align:left}") + ("OPS/picture.png" to displayBoxPng(240, 160))
+        // 该预算可容纳两章与四层纸面。进入次章时第五层尚未归还。
+        val budget = ChapterCacheBudget(2_300_000)
+        withImageScrollSession(budget, entries) { reader ->
+            val probe = ReaderScrollPaperProbe()
+            withPaperScene(reader, probe = probe) { paper ->
+                paper.settle()
+                reader.prepareScrollChapter(1)
+                paper.until { reader.pageAt(PageTarget(1, 0)) != null }
+                val first = assertNotNull(reader.pageAt(PageTarget(0, 0)))
+                val start = reader.scrollPages.indexOfFirst { it.chapterIndex == 1 }
+                assertTrue(start >= 0)
+                paper.list.requestScrollToItem(start)
+                paper.settle()
+                paper.drag(Offset(paper.size.width / 2f, paper.size.height * .75f),
+                    Offset(paper.size.width / 2f, paper.size.height * .25f))
+                paper.settle()
+                assertEquals(1, reader.currentChapterIndex)
+                assertSame(first, reader.pageAt(PageTarget(0, 0)), "切章时应先归还离屏层，保留原首章")
+                val second = assertNotNull(reader.pageAt(PageTarget(1, 0)))
+                repeat(10) { if (reader.currentChapterIndex == 1) paper.dragBackward() }
+                paper.settle()
+                assertEquals(0, reader.currentChapterIndex)
+                assertSame(second, reader.pageAt(PageTarget(1, 0)), "返回时应复用原次章")
+                assertTrue(assertNotNull(probe.paperLayers).stats.evictions > 0)
+                assertFalse(reader.scrollLayerOverBudget())
+                assertTrue(reader.memoryUsage.totalManagedBytes <= budget.maxBytes)
+            }
+        }
+    }
+
+    @Test
     fun 常规预算滚动仍保留六层纸面缓存() =
         withImageScrollSession(ChapterCacheBudget()) { reader ->
             val probe = ReaderScrollPaperProbe()
@@ -810,11 +848,15 @@ internal suspend fun withPaperScene(
     }
 }
 
-private fun withImageScrollSession(budget: ChapterCacheBudget, test: suspend (ReaderSession) -> Unit) {
+private fun withImageScrollSession(
+    budget: ChapterCacheBudget,
+    entries: Map<String, ByteArray> = resourceScrollEntries(),
+    test: suspend (ReaderSession) -> Unit,
+) {
     val directory = displayBoxCacheDirectory()
     val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
     try {
-        withScrollSession(resourceScrollEntries(), budget, imageResources = resources) { reader, _, _, _ ->
+        withScrollSession(entries, budget, imageResources = resources) { reader, _, _, _ ->
             test(reader)
         }
     } finally {

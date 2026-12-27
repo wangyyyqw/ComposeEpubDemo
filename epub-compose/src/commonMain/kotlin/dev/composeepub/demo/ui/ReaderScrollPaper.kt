@@ -109,6 +109,13 @@ internal fun ReaderScrollPaper(
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val paints = remember(reader, windowVersion, palette) { PaperPaintCache(palette) }
+    val layers = rememberPaperLayers(reader, paints)
+    // 撤销邻章保护或切章会立即检查共享预算，不能等待预绘协程下一次收到窗口。
+    val beforeChapterBudget = rememberUpdatedState {
+        window.visibleRange(list.layoutInfo.visibleItemsInfo)?.let { range ->
+            evictOffscreenPaperLayers(window, range, galleries.takeIf { interaction.enabled }, layers)
+        }
+    }
     val scrollLayoutState = remember(list) { derivedStateOf { list.layoutInfo } }
     val sticky = remember(reader, window, scrollLayoutState, density.density) {
         // 无吸顶内容时，滚动不需要遍历章节或跟踪视口偏移。
@@ -190,6 +197,7 @@ internal fun ReaderScrollPaper(
             if (actual == null) return@collectLatest
             if (restoreInFlight != null || reader.scrollRestorePosition != null) return@collectLatest
             footnotes.dismiss()
+            if (actual.chapterIndex != reader.currentChapterIndex) beforeChapterBudget.value()
             reader.stageScrollPosition(actual.chapterIndex, actual.pageIndex, actual.offset, actual.navigationVersion)
             delay(300)
             if (reader.navigationVersion == actual.navigationVersion) reader.flushScrollPosition()
@@ -198,6 +206,7 @@ internal fun ReaderScrollPaper(
     LaunchedEffect(reader, list, density.density) {
         snapshotFlow { scrollPreparationChapter(reader, list, latestWindow.value, density.density) }.collectLatest { chapter ->
             if (chapter == null) return@collectLatest
+            beforeChapterBudget.value()
             if (chapter == reader.currentChapterIndex) reader.prepareTarget(PageTarget(chapter, 0))
             else reader.prepareScrollChapter(chapter)
         }
@@ -268,6 +277,7 @@ internal fun ReaderScrollPaper(
             originX = geometry.contentOrigin.x,
             sticky = sticky,
             paints = paints,
+            layers = layers,
             probe = probe,
             modifier = Modifier.fillMaxSize()
                 .nestedScroll(userScroll)
@@ -374,13 +384,13 @@ private fun ScrollPaperList(
     originX: Float,
     sticky: State<List<StickyPlacement>>,
     paints: PaperPaintCache,
+    layers: PaperLayers,
     probe: ReaderScrollPaperProbe?,
     modifier: Modifier,
 ) {
     val pages = window.pages
     val density = LocalDensity.current.density
     if (probe != null) androidx.compose.runtime.SideEffect { probe.listCompositionCommits++ }
-    val layers = rememberPaperLayers(reader, paints)
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, layers, window, galleries) {
         if (probe != null) probe.prefetchEffectStarts++
@@ -388,15 +398,7 @@ private fun ScrollPaperList(
             snapshotFlow { window.visibleRange(list.layoutInfo.visibleItemsInfo) }.collectLatest { range ->
                 if (range == null) return@collectLatest
                 // 切片随列表平移时不重绘，按真实可见键刷新已有图层的使用顺序。
-                val visiblePages = buildSet {
-                    for (index in range) {
-                        val source = pages[index].segment.content
-                        val page = galleries?.displayed(source) ?: source
-                        add(page)
-                        layers.touch(page)
-                    }
-                }
-                layers.evictOffscreenForBudget(visiblePages)
+                evictOffscreenPaperLayers(window, range, galleries, layers)
                 suspend fun prefetch(index: Int) {
                     val page = pages.getOrNull(index)?.segment?.content ?: return
                     probe?.prefetchGate?.invoke(page)
@@ -422,6 +424,23 @@ private fun ScrollPaperList(
             }
         }
     }
+}
+
+private fun evictOffscreenPaperLayers(
+    window: ScrollPaperWindow,
+    range: IntRange,
+    galleries: ReaderGallerySelection?,
+    layers: PaperLayers,
+) {
+    val visiblePages = buildSet {
+        for (index in range) {
+            val source = window.pages[index].segment.content
+            val page = galleries?.displayed(source) ?: source
+            add(page)
+            layers.touch(page)
+        }
+    }
+    layers.evictOffscreenForBudget(visiblePages)
 }
 
 /** 桌面回归用的连续滚动 effect 与可见项提交计数。 */
