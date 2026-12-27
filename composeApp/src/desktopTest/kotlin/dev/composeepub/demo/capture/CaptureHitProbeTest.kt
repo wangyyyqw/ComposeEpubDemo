@@ -12,10 +12,14 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.EpubLink
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderPaintStep
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.ScrollPageSegment
 import dev.composeepub.demo.layout.cssDensity
@@ -137,7 +141,8 @@ private class ChapterHitProbe(
     private fun capturePage(index: Int, page: ReaderPage): CaptureJson {
         val candidates = page.candidates(linkIndex)
         val segment = scroll.segmentAt(index)
-        val targets = segment?.content?.candidates(linkIndex).orEmpty().groupBy(Candidate::identity)
+        val scrollCandidates = segment?.content?.candidates(linkIndex).orEmpty()
+        val targets = scrollCandidates.groupBy(Candidate::identity)
         val selected = candidates.selectSamples()
         return mapOf("page" to index, "offsets" to listOf(page.firstOffset, page.endOffset),
             "firstCfi" to page.firstCfi, "endCfi" to page.endCfi,
@@ -161,7 +166,45 @@ private class ChapterHitProbe(
                     "rangeRoundTrip" to if (candidate.kind == "text") end?.let { cfi.resolveRange(it) == expected } == true else null,
                     "link" to candidate.link?.record(), "paged" to paged,
                     "scroll" to checkScroll(segment, scrollTarget, start))
-            })
+            }) + if (page.paintGroups.any { it.clipPath != null } || segment?.content?.paintGroups?.any { it.clipPath != null } == true) {
+            mapOf("clipProbes" to mapOf("paged" to clipProbes(page, candidates),
+                "scroll" to segment?.let { clipProbes(it.content, scrollCandidates) }.orEmpty()))
+        } else emptyMap()
+    }
+
+    private fun clipProbes(page: ReaderPage, candidates: List<Candidate>): List<CaptureJson> = buildList {
+        for ((id, groupCandidates) in candidates.filter { it.kind == "text" && !it.local.isEmpty }.groupBy { it.group }) {
+            val chain = generateSequence(id?.let(page.paintPlan::group)) { it.group.parentId?.let(page.paintPlan::group) }.toList()
+            val clip = chain.firstOrNull { it.group.clipPath != null } ?: continue
+            for ((path, glyphs) in groupCandidates.groupBy { it.identity.range.start.sourcePath }) {
+                var node: EpubNode? = chapter.root
+                for (index in path) node = (node as? EpubElement)?.children?.getOrNull(index)
+                val sourceText = (node as? EpubText)?.text ?: continue
+                // 长链接只取首尾及中间均匀分布的字形；短文本保留每一个字形。
+                val selected = if (glyphs.size <= 8) glyphs else (0..7).map { glyphs[it * glyphs.lastIndex / 7] }
+                for (glyph in selected) {
+                    val range = glyph.identity.range
+                    val start = checkNotNull(range.start.offset)
+                    val end = checkNotNull(range.end.offset)
+                    add(mapOf("source" to path, "domStart" to start, "domEnd" to end,
+                        "text" to sourceText.substring(start, end), "cfi" to cfi.pointAt(path, start),
+                        "localBounds" to glyph.local.record(), "clipGroup" to clip.group.id,
+                        "borderBox" to clip.group.borderBox.record(), "points" to clipPoints(page, chain, glyph.local)))
+                }
+            }
+        }
+    }
+
+    private fun clipPoints(page: ReaderPage, chain: List<ReaderPaintStep.Group>, local: Rect): List<CaptureJson> = buildList {
+        // 不查询裁剪后的选区或轮廓。仅施加各组变换，将字形原框的内点送入独立的真实命中入口。
+        for (fy in listOf(.1f, .5f, .9f)) for (fx in listOf(.1f, .5f, .9f)) {
+            val localPoint = Offset(local.left + local.width * fx, local.top + local.height * fy)
+            val point = chain.fold(localPoint) { position, step -> step.matrix?.map(position) ?: position }
+            val hit = page.hitTest(point, cfi)
+            add(mapOf("point" to listOf(point.x, point.y),
+                "actual" to hit?.let { it.record(coordinates.nearestLink(it.point.sourcePath)) },
+                "cfiRoundTrip" to (hit != null && hit.cfi?.let { cfi.resolve(it) } == hit.point)))
+        }
     }
 
     private fun checkScroll(segment: ScrollPageSegment?, candidate: Candidate?, expectedCfi: String?): CaptureJson {

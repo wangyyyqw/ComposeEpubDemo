@@ -25,6 +25,7 @@ from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case,
 from css_compatibility_paint import color_bounds, color_counts, image_checks, physical_rect, transform_checks
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
+from css_clip_hits import clip_hit_checks
 from css_transform_hits import transform_hit_checks
 from epub_adapt import png_decode
 
@@ -918,11 +919,15 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != "专属行为证据"] + checks
-        if case["id"] == "36" and linked.get("hits") and preset == "snapshot":
-            checks = transform_hit_checks(read_json(linked["hits"]), case, preset, layout)
-            result["hits"] = str(linked["hits"])
+        if linked.get("hits") and preset == "snapshot" and case["id"] in {"36", "96"}:
+            if case["id"] == "36":
+                checker, missing = transform_hit_checks, "变换逆向命中"
+            else:
+                checker, missing = clip_hit_checks, "专属行为证据"
+            checks = checker(linked["hits"], case, preset, layout)
+            result["hits"] = str(linked["hitsPath"])
             result["independentChecks"] = [item for item in result["independentChecks"]
-                                           if item["name"] != "变换逆向命中"] + checks
+                                           if item["name"] != missing] + checks
         result["independentChecks"].extend(runtime_rule_checks(case, preset, chapter, layout["config"], linked["runtime"]))
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError) as exc:
         result["problem"] = str(exc)
@@ -975,7 +980,7 @@ def main():
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
-    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换命中报告")
+    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换与裁剪命中报告")
     parser.add_argument("--controls", type=Path, help="可选独立列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
@@ -986,6 +991,8 @@ def main():
         manifest = read_json(args.suite / "manifest.json")
         cases = choose_cases(manifest, args.case, None)
         runtime = runtime_samples(args.runtime)
+        hits = read_json(args.hits) if args.hits else None
+        hit_names = {item["name"] for item in hits["inputs"]} if hits else set()
         regression, files = kotlin_sources()
         out = output_directory(args.out)
         results = []
@@ -994,7 +1001,8 @@ def main():
             if combination := case.get("combination"):
                 name = "ReaderPagePaintSpanOrderTest" if "跨页" in combination else "CssCalculationPaginationTest"
                 related = [files[name]]
-            linked = {"hits": args.hits, "controls": args.controls, "regression": related, "runtime": runtime.get((case["name"], preset, 0))}
+            linked = {"hits": hits if case["name"] in hit_names else None, "hitsPath": args.hits,
+                      "controls": args.controls, "regression": related, "runtime": runtime.get((case["name"], preset, 0))}
             results.append(inspect_case(args.suite, args.capture, case, preset, linked, args.fonts))
         scope, metrics, report = make_report(results)
         with TemporaryDirectory(prefix=".css-evidence-", dir=out.parent) as temp:

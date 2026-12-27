@@ -2,7 +2,8 @@
 
 import unittest
 
-from css_transform_hits import matching_samples, overlap_hit, visible_hit
+from css_hit_probe import matching_page
+from css_transform_hits import overlap_hit, visible_hit
 
 
 class TransformHitsTest(unittest.TestCase):
@@ -34,8 +35,8 @@ class TransformHitsTest(unittest.TestCase):
         report = dict(engine, schemaVersion=1, unit="css-px / dom-utf16", preset="snapshot",
                       config=dict(width=358, height=812, fonts=[], fontSize=18, lineHeight=1.6),
                       inputs=[case], cases=[dict(name=case["name"], chapters=[chapter])])
-        self.assertEqual([], matching_samples(report, case, "snapshot", layout))
+        self.assertEqual(chapter["pages"][0], matching_page(report, case, "snapshot", layout))
         for edit in [dict(productionSourceSha256="other"), dict(captureSourceSha256="other"),
                      dict(inputs=[dict(case, epubSha256="other")])]:
             with self.assertRaises(ValueError):
-                matching_samples(report | edit, case, "snapshot", layout)
+                matching_page(report | edit, case, "snapshot", layout)

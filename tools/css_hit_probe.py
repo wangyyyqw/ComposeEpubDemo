@@ -20,6 +20,24 @@ OUTCOMES = ("hit", "rejected", "uncovered", "mismatch")
 MODES = ("paged", "scroll")
 
 
+def matching_page(report, case, preset, layout):
+    config = layout["config"]
+    expected = dict(width=config["contentWidth"], height=config["contentHeight"], fonts=config["fonts"],
+                    fontSize=config["overrides"]["fontSize"], lineHeight=config["overrides"]["lineHeight"])
+    if (report["schemaVersion"] != 1 or report["unit"] != "css-px / dom-utf16" or report["preset"] != preset
+            or report["config"] != expected or any(report[key] != layout["engine"][key]
+                                                   for key in ("productionSourceSha256", "captureSourceSha256"))):
+        raise ValueError("命中报告和页面采集的源码、探针、字体或视口不一致")
+    entry, = [item for item in report["inputs"] if item["name"] == case["name"]]
+    book, = [item for item in report["cases"] if item["name"] == case["name"]]
+    chapter, = book["chapters"]
+    page, = chapter["pages"]
+    if (entry["epubSha256"] != case["epubSha256"] or chapter["path"] != layout["chapters"][0]["path"]
+            or chapter["index"] != 0 or page["page"] != 0):
+        raise ValueError("命中报告与冻结原书或章节不一致")
+    return page
+
+
 def validate_result(sample, mode):
     result = sample[mode]
     status = result["status"]

@@ -3,7 +3,7 @@
 import math
 
 from css_compatibility_mechanisms import check
-from css_hit_probe import MODES, validate_result
+from css_hit_probe import MODES, matching_page, validate_result
 
 
 def projected_center(index, bounds, half_width):
@@ -18,24 +18,6 @@ def projected_center(index, bounds, half_width):
         angle = math.radians(15)
         return half_width + (x - half_width) * math.cos(angle), y + (x - half_width) * math.sin(angle)
     return half_width + (x - half_width) * 1.2 - 10, y
-
-
-def matching_samples(report, case, preset, layout):
-    config = layout["config"]
-    expected = dict(width=config["contentWidth"], height=config["contentHeight"], fonts=config["fonts"],
-                    fontSize=config["overrides"]["fontSize"], lineHeight=config["overrides"]["lineHeight"])
-    if (report["schemaVersion"] != 1 or report["unit"] != "css-px / dom-utf16" or report["preset"] != preset
-            or report["config"] != expected or any(report[key] != layout["engine"][key]
-                                                   for key in ("productionSourceSha256", "captureSourceSha256"))):
-        raise ValueError("命中报告和页面采集的源码、探针、字体或视口不一致")
-    entry, = [item for item in report["inputs"] if item["name"] == case["name"]]
-    book, = [item for item in report["cases"] if item["name"] == case["name"]]
-    chapter, = book["chapters"]
-    page, = chapter["pages"]
-    if (entry["epubSha256"] != case["epubSha256"] or chapter["path"] != layout["chapters"][0]["path"]
-            or chapter["index"] != 0 or page["page"] != 0):
-        raise ValueError("命中报告与冻结原书或章节不一致")
-    return page["samples"]
 
 
 def visible_hit(sample, mode, index, half_width):
@@ -65,7 +47,7 @@ def overlap_hit(hit, half_width, rotated):
 
 
 def transform_hit_checks(report, case, preset, layout):
-    samples = matching_samples(report, case, preset, layout)
+    samples = matching_page(report, case, preset, layout)["samples"]
     half_width = layout["config"]["contentWidth"] / 2
     results = []
     # 选取变换前后位置明确分离的可见字，避开首字被裁切和后绘制块遮挡的位置。
