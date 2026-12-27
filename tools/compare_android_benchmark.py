@@ -100,7 +100,8 @@ def summarize(data):
                   scrollDiagnostics=scroll_protocol(samples, data.get("scrollDiagnostics")),
                   resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
                   frames={a: frame_stats(data["frames"], a) for a in ACTIONS},
-                  pss=pss_stats(data.get("pssSamples")))
+                  pss=pss_stats(data.get("pssSamples")),
+                  memoryDiagnostics=memory_diagnostic_stats(data.get("memoryDiagnostics")))
     if text:
         result["textMeasurements"] = text_measurement_stats(text)
     return result
@@ -159,6 +160,35 @@ def pss_stats(records):
                 afterClose=dict(count=len(closed), p50KiB=statistics.median(closed) if closed else None,
                                 p95KiB=sorted(closed)[percentile_index(len(closed), .95)] if closed else None,
                                 maxKiB=max(closed) if closed else None))
+
+
+def memory_diagnostic_stats(records):
+    if records is None:
+        return dict(available=False, points={})
+    if not isinstance(records, list):
+        raise ValueError("无效的内存诊断记录")
+    groups = {}
+    fields = ("pssKiB", "javaHeapUsedBytes", "nativeHeapAllocatedBytes", "gcCount")
+    for row in records:
+        if (not isinstance(row, dict) or not isinstance(row.get("label"), str) or
+                row.get("point") not in ("immediate", "250ms", "1000ms")):
+            raise ValueError("无效的内存诊断记录")
+        for field in fields:
+            value = row.get(field)
+            if value is not None and (not isinstance(value, int) or value < 0):
+                raise ValueError("无效的内存诊断记录")
+        groups.setdefault(row["point"], []).append(row)
+    points = {}
+    for point, rows in groups.items():
+        values = {}
+        for field in fields:
+            samples = [row[field] for row in rows if row.get(field) is not None]
+            if samples:
+                ordered = sorted(samples)
+                values[field] = dict(count=len(samples), p50=statistics.median(samples),
+                                     p95=ordered[percentile_index(len(ordered), .95)], max=max(samples))
+        points[point] = dict(count=len(rows), **values)
+    return dict(available=True, points=points)
 
 
 def stage_stats(records):

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
-from compare_android_benchmark import ACTIONS, BOOKS, compare, pss_stats
+from compare_android_benchmark import ACTIONS, BOOKS, compare, memory_diagnostic_stats, pss_stats
 
 UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
 
@@ -221,6 +221,17 @@ class BenchmarkTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pss_stats([["plain-0", "closed", 0]])
 
+    def test_memory_diagnostic_reports_each_close_delay_and_heap_metrics(self):
+        rows = [dict(label=f"book-{i}", point=point, pssKiB=1000 + i,
+                     javaHeapUsedBytes=2000 + i, nativeHeapAllocatedBytes=3000 + i,
+                     gcCount=i) for point in ("immediate", "250ms", "1000ms") for i in range(2)]
+        stats = memory_diagnostic_stats(rows)
+        self.assertEqual(2, stats["points"]["immediate"]["count"])
+        self.assertEqual(1001, stats["points"]["1000ms"]["pssKiB"]["p95"])
+        self.assertEqual(1, stats["points"]["250ms"]["gcCount"]["max"])
+        with self.assertRaises(ValueError):
+            memory_diagnostic_stats([dict(label="bad", point="later", pssKiB=-1)])
+
     def test_close_pss_p95_is_a_regression_gate(self):
         before, after = report(100), report(80)
         after["pssSamples"] = [[f"book-{i}", "closed", 1060] for i in range(63)]
@@ -235,12 +246,17 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual("证据不足", result["status"])
         self.assertIn("关书后 PSS", result["insufficientFrames"])
 
-    def test_device_report_samples_pss_at_startup_and_after_each_close(self):
+    def test_device_report_samples_pss_and_heap_at_startup_and_after_close(self):
         code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()
         self.assertIn('recordPss("startup", "startup")', code)
         close = code[code.index('recordUsage(checkNotNull(closedReader), "closed")'):]
-        self.assertLess(close.index("turn = null"), close.index('recordPss(label, "closed")'))
-        self.assertLess(close.index("withFrameNanos { }"), close.index('recordPss(label, "closed")'))
+        self.assertLess(close.index("pagePublication = null"), close.index("awaitPaperFrame()"))
+        self.assertLess(close.index("awaitPaperFrame()"), close.index('recordPss(label, "closed")'))
+        for point in ('"immediate"', '"250ms"', '"1000ms"'):
+            self.assertIn(f'recordMemoryDiagnostic(label, {point})', close)
+        self.assertIn('Debug.getNativeHeapAllocatedSize()', code)
+        self.assertIn('Debug.getRuntimeStat("art.gc.gc-count")', code)
+        self.assertIn('.put("memoryDiagnostics", memoryDiagnostics)', code)
         self.assertIn('.put("pssSamples", pssSamples)', code)
 
     def test_tail_samples_keep_only_the_selected_round_and_chapter_stages(self):

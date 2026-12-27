@@ -39,6 +39,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val textMeasurements = JSONArray()
     private val usage = JSONArray()
     private val pssSamples = JSONArray()
+    private val memoryDiagnostics = JSONArray()
     private val scrollDiagnostics = JSONArray()
     private val frameThread = HandlerThread("EPUB 帧采集")
     private var collectingFrames = false
@@ -108,6 +109,7 @@ class BenchmarkActivity : ComponentActivity() {
             .put("density", resources.displayMetrics.densityDpi)
             .put("samples", samples).put("frames", frames).put("resources", usage).put("stages", stages)
             .put("scrollDiagnostics", scrollDiagnostics).put("textMeasurements", textMeasurements)
+            .put("memoryDiagnostics", memoryDiagnostics)
         BenchmarkEvents.record = { chapter, stage, time -> recordStage(label, phase, chapter, stage, time) }
         BenchmarkEvents.capture = ::captureFirstPagePhase
         val memory = launch {
@@ -190,8 +192,14 @@ class BenchmarkActivity : ComponentActivity() {
         recordUsage(checkNotNull(closedReader), "closed")
         closedReader = null
         turn = null
-        withFrameNanos { }
+        pagePublication = null
+        awaitPaperFrame()
         recordPss(label, "closed")
+        recordMemoryDiagnostic(label, "immediate")
+        delay(250)
+        recordMemoryDiagnostic(label, "250ms")
+        delay(750)
+        recordMemoryDiagnostic(label, "1000ms")
     }
 
     private suspend fun recordPss(observedLabel: String, observedPhase: String) {
@@ -202,6 +210,18 @@ class BenchmarkActivity : ComponentActivity() {
             peakLabel = observedLabel
             peakPhase = observedPhase
         }
+    }
+
+    private suspend fun recordMemoryDiagnostic(observedLabel: String, point: String) {
+        val pssKiB = withContext(Dispatchers.IO) { Debug.getPss() }
+        val runtime = Runtime.getRuntime()
+        memoryDiagnostics.put(JSONObject()
+            .put("label", observedLabel)
+            .put("point", point)
+            .put("pssKiB", pssKiB)
+            .put("javaHeapUsedBytes", runtime.totalMemory() - runtime.freeMemory())
+            .put("nativeHeapAllocatedBytes", Debug.getNativeHeapAllocatedSize())
+            .put("gcCount", Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()))
     }
 
     private suspend fun interactions(reader: EpubSession, controller: PageTurn) {
