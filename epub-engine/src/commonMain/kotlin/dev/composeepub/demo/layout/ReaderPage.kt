@@ -660,8 +660,25 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepar
 
 private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: Rect, fixedViewport: Rect?) {
     val rowClip = background.decorationClip.takeIf { background.tableRow }
+    val blend = background.mixBlendMode.toPaintBlendMode()
+    if (blend == BlendMode.SrcOver || background.image == null && background.gradient == null) {
+        drawBackgroundFill(background, rect, rowClip, blend)
+        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
+        return
+    }
+    // 先在透明层内叠加底色与所有背景图，再将结果与背板混合一次。
+    val canvas = drawContext.canvas
+    canvas.saveLayer(rowClip ?: rect, Paint().apply { blendMode = blend })
+    try {
+        drawBackgroundFill(background, rect, rowClip, BlendMode.SrcOver)
+        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
+    } finally {
+        canvas.restore()
+    }
+}
+
+private fun DrawScope.drawBackgroundFill(background: ReaderBackground, rect: Rect, rowClip: Rect?, blend: BlendMode) {
     background.color?.let { fill ->
-        val blend = background.mixBlendMode.toPaintBlendMode()
         if (rowClip != null) {
             // 相邻表格行共用小数边界，硬边填充避免同一像素被两行分别混合。
             drawContext.canvas.drawRect(rowClip, Paint().apply {
@@ -676,7 +693,6 @@ private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: 
             }
         }
     }
-    drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
 }
 
 /** 组自身的底和框先于负层级子组。普通块按文档序逐盒画底和框，文字、替换图及定位组在前景叠放。 */

@@ -50,6 +50,28 @@ class MixBlendModePaginationTest {
     }
 
     @Test
+    fun `纯渐变背景与实色加半透明渐变均在合成后混合一次`() {
+        val opaque = "background-image:linear-gradient(#4080c0, #4080c0)"
+        val translucent = "background-color:#80c040; " +
+            "background-image:linear-gradient(rgba(64,128,192,0.5), rgba(64,128,192,0.5))"
+        // 第二组先将渐变叠到元素底色，得到 (96,160,128)，再与页面底色相乘。
+        for ((background, mode, expected) in listOf(
+            Triple(opaque, "normal", Color(64, 128, 192)),
+            Triple(opaque, "multiply", Color(48, 64, 48)),
+            Triple(translucent, "normal", Color(96, 160, 128)),
+            Triple(translucent, "multiply", Color(72, 80, 32)),
+        )) {
+            val page = pages(
+                "body { background:#c08040 } #box { width:80px; height:40px; $background; mix-blend-mode:$mode }",
+                element("div", "box"),
+            ).single()
+            val image = paint(page)
+            assertNear(image, 40, 20, expected, 3)
+            assertNear(image, 90, 20, Color(192, 128, 64), 1)
+        }
+    }
+
+    @Test
     fun `表格行背景应用行样式混合模式`() {
         val table = EpubElement("table", mapOf("id" to "grid"), listOf(
             EpubElement("tbody", emptyMap(), listOf(
