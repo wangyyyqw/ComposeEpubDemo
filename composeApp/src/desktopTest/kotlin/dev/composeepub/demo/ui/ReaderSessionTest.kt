@@ -311,6 +311,15 @@ class ReaderSessionTest {
         awaitNavigation(reader)
         assertTrue(reader.isCfiOnCurrentPage(far))
         assertFalse(reader.isCfiOnCurrentPage(cfi))
+        val targetPage = assertNotNull(reader.currentPage)
+        awaitPage(reader, PageTarget(0, null))
+        val completedPages = chapterPages(reader, 0)
+        assertTrue(completedPages.size > 1)
+        assertTrue(completedPages.any { it === targetPage })
+        assertSame(targetPage, reader.currentPage)
+        assertTrue(completedPages.zipWithNext().all { (previous, next) ->
+            previous.firstOffset < next.firstOffset && previous.endOffset <= next.endOffset
+        }, "目标导航后的已交付页必须保持原文边界递增，不能重复或跳过页面")
         for (width in listOf(240, 95, 140)) {
             reader.setViewport(IntSize(width, 80), measurer)
             awaitPage(reader)
