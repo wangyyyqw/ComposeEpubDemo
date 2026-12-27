@@ -212,14 +212,7 @@ class ReaderSession internal constructor(
         if (version == navigationVersion && chapter == chapterIndex && readingCfi == cfi)
             (chapters[chapter] as? ChapterPages.Ready)?.index else null
     }
-    private var stagedScroll by mutableStateOf<ReaderScrollViewport?>(null)
-    // 程序恢复的目标与实际钳制视口分开；ack 不能逐次改写已保存的精确偏移。
-    private var confirmedScroll: ReaderScrollViewport? = null
-    private var scrollPositionDirty = false
-    private var pendingScrollNotification: String? = null
-    private var viewportSnapshotProvider: (() -> ReaderScrollViewport?)? = null
-    private var scrollRestore by mutableStateOf<ReaderScrollViewport?>(null)
-    private var scrollRestorePending = true
+    private val scrollPosition = ReaderScrollPositionCoordinator()
     var navigationState: ReaderNavigationState by mutableStateOf(ReaderNavigationState.Idle)
         private set
     /** UI 在发起菜单跳转时应重置已有翻页手势；等待期间 commit 不接收旧翻页结果。 */
@@ -260,7 +253,7 @@ class ReaderSession internal constructor(
     }
 
     /** 仅由程序化导航、重排和模式切换设置；用户 stage 不产生新的回位目标。 */
-    val scrollRestorePosition: ReaderScrollViewport? get() = scrollRestore?.takeIf {
+    val scrollRestorePosition: ReaderScrollViewport? get() = scrollPosition.restore?.takeIf {
         readingLayoutMode == ReadingLayoutMode.ContinuousScroll && navigation == null && currentPage != null &&
             it.navigationVersion == navigationVersion
     }
@@ -310,8 +303,8 @@ class ReaderSession internal constructor(
         get() {
             if (currentPage == null) return null
             if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
-                val viewport = stagedScroll?.takeIf { it.navigationVersion == navigationVersion }
-                    ?: scrollRestore?.takeIf { it.navigationVersion == navigationVersion }
+                val viewport = scrollPosition.staged?.takeIf { it.navigationVersion == navigationVersion }
+                    ?: scrollPosition.restore?.takeIf { it.navigationVersion == navigationVersion }
                 if (viewport != null) {
                     val ready = chapters[viewport.chapterIndex] as? ChapterPages.Ready ?: return null
                     return scrollState(viewport.chapterIndex, ready).index.cfiAt(viewport.pageIndex, viewport.offset)
@@ -328,8 +321,8 @@ class ReaderSession internal constructor(
         get() {
             val committed = currentPage ?: return ""
             val viewport = if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
-                stagedScroll?.takeIf { it.navigationVersion == navigationVersion }
-                    ?: scrollRestore?.takeIf { it.navigationVersion == navigationVersion }
+                scrollPosition.staged?.takeIf { it.navigationVersion == navigationVersion }
+                    ?: scrollPosition.restore?.takeIf { it.navigationVersion == navigationVersion }
             } else null
             val index = viewport?.chapterIndex ?: chapterIndex
             val ready = chapters[index] as? ChapterPages.Ready ?: return ""
@@ -667,7 +660,7 @@ class ReaderSession internal constructor(
     fun isCfiOnCurrentPage(cfi: String): Boolean {
         if (currentPage == null) return false
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
-            val viewport = stagedScroll ?: scrollRestore ?: return false
+            val viewport = scrollPosition.staged ?: scrollPosition.restore ?: return false
             val height = pagination?.viewport?.height?.toFloat() ?: return false
             return isCfiVisibleInScroll(cfi, viewport.chapterIndex, viewport.pageIndex, viewport.offset, height)
         }
@@ -707,16 +700,13 @@ class ReaderSession internal constructor(
             applyBudget()
             preloadNeighbors()
         }
-        scrollRestore = null
-        confirmedScroll = null
-        scrollRestorePending = true
+        scrollPosition.resetRestoreState()
         val hasResumedPages = chapters.values.any { it is ChapterPages.Ready && it.firstPageIndex > 0 } ||
             tasks.hasPrefixJobs()
         if (mode == ReadingLayoutMode.ContinuousScroll && hasResumedPages) {
             resetChapters()
         } else {
             if (navigation == null) readingCfi?.let { setScrollRestoreForCfi(chapterIndex, it) }
-            stagedScroll = scrollRestore
             if (positionReady) confirmPosition(notifyLegacy = false)
         }
     }
@@ -746,9 +736,7 @@ class ReaderSession internal constructor(
         val segment = state.layout.segmentAt(pageIndex) ?: return
         if (offset > segment.extent || expected != null && expected !== segment) return
         val viewport = ReaderScrollViewport(chapterIndex, pageIndex, offset, navigationVersion)
-        stagedScroll = viewport
-        scrollRestore = null
-        scrollRestorePending = false
+        scrollPosition.stage(viewport)
         val cfi = state.index.cfiAt(pageIndex, offset) ?: return
         stageScrollAnchor(viewport, cfi, ready)
     }
@@ -767,14 +755,11 @@ class ReaderSession internal constructor(
         pendingPageHint = null
         anchorInitialized = true
         positionReady = true
-        confirmedScroll = viewport
         // 同一行滚动只更新像素偏移，避免反复解析相同原文位置。
         if (changedChapter || changedCfi) updateProgress(ready)
-        capturePosition()
-        if (positions.currentPosition != previousPosition) scrollPositionDirty = true
-        if (changedCfi) {
-            scrollPositionDirty = true
-            pendingScrollNotification = cfi
+        scrollPosition.confirm(viewport, changedCfi, cfi) {
+            capturePosition()
+            positions.currentPosition != previousPosition
         }
         if (changedChapter) {
             retainNearbyChapters(retrySkipped = true)
@@ -786,43 +771,33 @@ class ReaderSession internal constructor(
     fun acknowledgeScrollRestore(actual: ReaderScrollViewport, expected: ReaderScrollViewport): Boolean {
         if (readingLayoutMode != ReadingLayoutMode.ContinuousScroll || !positionReady || navigation != null ||
             scope.coroutineContext[Job]?.isActive == false ||
-            expected.navigationVersion != navigationVersion || scrollRestore !== expected ||
+            expected.navigationVersion != navigationVersion || scrollPosition.restore !== expected ||
             actual.navigationVersion != navigationVersion || actual.offset < 0f || !actual.offset.isFinite() ||
             actual.chapterIndex !in nearbyChapterIndices()
         ) return false
         val ready = chapters[actual.chapterIndex] as? ChapterPages.Ready ?: return false
         val segment = scrollState(actual.chapterIndex, ready).layout.segmentAt(actual.pageIndex) ?: return false
         if (actual.offset > segment.extent) return false
-        stagedScroll = actual
-        scrollRestore = null
-        scrollRestorePending = false
+        scrollPosition.stage(actual)
         return true
     }
 
     /** 保存前同步读取实际列表，补齐尚未进入帧合并窗口的最后一次位移。 */
     fun registerViewportSnapshotProvider(provider: () -> ReaderScrollViewport?) {
-        viewportSnapshotProvider = provider
+        scrollPosition.registerSnapshotProvider(provider)
     }
 
     /** 旧纸面卸载只能解除自己的回调，不能删除接替它的新宿主。 */
     fun unregisterViewportSnapshotProvider(provider: () -> ReaderScrollViewport?) {
-        if (viewportSnapshotProvider === provider) viewportSnapshotProvider = null
+        scrollPosition.unregisterSnapshotProvider(provider)
     }
 
     /** 先同步取得最后视口，再将当前滚动位置一次性通知宿主。 */
     fun flushScrollPosition() {
-        val latest = try {
-            viewportSnapshotProvider?.invoke()
-        } catch (_: Exception) {
-            // 视图已解绑或暂时无法采样时保留最后确认快照，继续原保存链。
-            null
-        }
+        val latest = scrollPosition.latestSnapshot()
         latest?.let { stageScrollPosition(it.chapterIndex, it.pageIndex, it.offset, it.navigationVersion) }
-        if (!scrollPositionDirty) return
-        val cfi = pendingScrollNotification
-        scrollPositionDirty = false
-        pendingScrollNotification = null
-        cfi?.let(onPositionChanged)
+        val dirty = scrollPosition.takeDirtyPosition() ?: return
+        dirty.notificationCfi?.let(onPositionChanged)
         confirmPosition(notifyLegacy = false)
     }
 
@@ -978,7 +953,7 @@ class ReaderSession internal constructor(
         clearSearchHighlight()
         pagination = request
         advanceNavigation()
-        scrollRestore = null
+        scrollPosition.clearRestore()
         resetChapters()
     }
 
@@ -989,7 +964,7 @@ class ReaderSession internal constructor(
         navigation = null
         navigationState = ReaderNavigationState.Idle
         advanceNavigation()
-        scrollRestore = null
+        scrollPosition.clearRestore()
         chapterIndex = book.chapterIndexForCfi(cfi) ?: 0
         readingDirection = 1
         pageIndex = 0
@@ -1003,10 +978,7 @@ class ReaderSession internal constructor(
         tasks.cancelAll()
         chapterCache.clearChapters()
         scrollLayouts.clear()
-        scrollRestore = null
-        confirmedScroll = null
-        scrollRestorePending = true
-        stagedScroll = null
+        scrollPosition.resetRestoreState()
         positionReady = false
         explicitChapter = null
         prepareChapter(chapterIndex)
@@ -1019,10 +991,7 @@ class ReaderSession internal constructor(
         clearSearchHighlight()
         pendingPageHint = null
         advanceNavigation()
-        confirmedScroll = confirmedScroll?.copy(navigationVersion = navigationVersion)
-        scrollRestore = null
-        scrollRestorePending = true
-        stagedScroll = null
+        scrollPosition.beginNavigation(navigationVersion)
         val request = navigationRequest(target)
         navigation = request
         explicitChapter = null
@@ -1065,8 +1034,7 @@ class ReaderSession internal constructor(
         navigation = null
         navigationState = ReaderNavigationState.Idle
         advanceNavigation()
-        scrollRestore = null
-        confirmedScroll = confirmedScroll?.copy(navigationVersion = navigationVersion)
+        scrollPosition.cancelRestore(navigationVersion)
         retainNearbyChapters()
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
@@ -1158,7 +1126,7 @@ class ReaderSession internal constructor(
         if (direction != 0) readingDirection = direction
         chapterIndex = target.chapterIndex
         pageIndex = nextPage
-        confirmedScroll = null
+        scrollPosition.clearConfirmed()
         anchorCfi = ready.index.cfiForPage(pageIndex)
         pendingCfi = null
         pendingPageHint = null
@@ -1217,7 +1185,7 @@ class ReaderSession internal constructor(
         val ready = chapters[index] as? ChapterPages.Ready ?: return
         if (ready.pageForCfi(cfi) == null) return
         val state = scrollState(index, ready)
-        val retained = confirmedScroll?.takeIf { viewport ->
+        val retained = scrollPosition.confirmed?.takeIf { viewport ->
             viewport.chapterIndex == index && viewport.navigationVersion == navigationVersion &&
                 ready.index.containsCfi(viewport.pageIndex, cfi) &&
                 state.layout.segmentAt(viewport.pageIndex)?.let { viewport.offset <= it.extent } == true
@@ -1226,10 +1194,7 @@ class ReaderSession internal constructor(
             val target = state.index.positionForCfi(cfi) ?: return
             ReaderScrollViewport(index, target.pageIndex, target.offset, navigationVersion)
         }
-        scrollRestore = position
-        confirmedScroll = position
-        stagedScroll = scrollRestore
-        scrollRestorePending = false
+        scrollPosition.requestRestore(position)
     }
 
     private fun nearbyChapterIndices(): IntRange = (chapterIndex - 1).coerceAtLeast(0)..
@@ -1444,7 +1409,7 @@ class ReaderSession internal constructor(
             chapterCache.trimAuxiliaryCaches()
         }
         if (navigation?.chapterIndex == index) finishNavigation(index, result)
-        if (scrollRestorePending && index == chapterIndex && navigation == null) {
+        if (scrollPosition.restorePending && index == chapterIndex && navigation == null) {
             anchorCfi?.let { setScrollRestoreForCfi(index, it) }
         }
         if (index == chapterIndex && result is ChapterPages.Ready) {
@@ -1487,7 +1452,7 @@ class ReaderSession internal constructor(
                     anchorCfi = candidate?.takeIf { restoredPage != null } ?: result.index.cfiForPage(pageIndex)
                     if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll && result.complete &&
                         hint?.layoutFingerprint != null && hint.scrollOffset != null && restoredPage == hint.pageIndex
-                    ) confirmedScroll = ReaderScrollViewport(index, hint.pageIndex, hint.scrollOffset, navigationVersion)
+                    ) scrollPosition.rememberConfirmed(ReaderScrollViewport(index, hint.pageIndex, hint.scrollOffset, navigationVersion))
                     pendingCfi = null
                     pendingPageHint = null
                     anchorInitialized = true
@@ -1570,7 +1535,7 @@ class ReaderSession internal constructor(
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingDirection = 1
         chapterIndex = index
         pageIndex = page
-        confirmedScroll = null
+        scrollPosition.clearConfirmed()
         anchorCfi = cfi
         pendingCfi = null
         pendingPageHint = null
@@ -1618,7 +1583,7 @@ class ReaderSession internal constructor(
     }
 
     private fun capturePosition(): ReaderPosition? = positions.capture(
-        readingLayoutMode, navigationVersion, confirmedScroll,
+        readingLayoutMode, navigationVersion, scrollPosition.confirmed,
     ) { index -> (chapters[index] as? ChapterPages.Ready)?.layoutFingerprint }
 
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
