@@ -52,7 +52,8 @@ internal fun softHyphenPlan(
             for (position in positions) { checkCancellation(); breaks[start + position] = automatic && !anywhere }
             content = true
         } else {
-            if (char == '\u00AD' && manual) breaks[offset] = true
+            // 段尾没有后续文字可换行，保留原软连字符的末边界，避免生成额外的可见短横。
+            if (char == '\u00AD' && manual && offset < text.lastIndex) breaks[offset] = true
             if (char == '\n' || char == '\r') content = false
             else if (char != ' ' && char != '\t' && char != '\u000C') content = true
             offset++

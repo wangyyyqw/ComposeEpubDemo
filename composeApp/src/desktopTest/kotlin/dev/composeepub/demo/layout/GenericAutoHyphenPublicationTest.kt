@@ -230,9 +230,10 @@ class GenericAutoHyphenPublicationTest {
 
     @Test
     fun `混合auto与SHY跨DOM边界逐run保留原文offset和CFI`() {
-        // 段尾 SHY 的 sourceText 丢失已由独立探针证实，作为未闭合风险记录；
-        // 这里仅保留跨 DOM run 且冻结正文仍可回环的公共正例。
-        val cases = listOf(Triple("hyphen\u00ADation", "hyphen&#173;", "ation"))
+        val cases = listOf(
+            Triple("hyphen\u00ADation", "hyphen&#173;", "ation"),
+            Triple("hyphenation\u00AD", "hyphen", "ation&#173;"),
+        )
         for ((source, left, right) in cases) {
             val body = "<p><span class='authored'>$left</span><span style='color:red'>$right</span></p>"
             val result = fixture(body, height = 48)
