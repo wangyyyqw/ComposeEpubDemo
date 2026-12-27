@@ -59,20 +59,31 @@ def painted_box_width(image, config, lines):
 
 
 def filtered_color(image, config, lines):
+    # CSS Filter Effects 1 的 sepia 矩阵，先按作者强度插值，再合成到纸色。
+    matrix = ((.393, .769, .189), (.349, .686, .168), (.272, .534, .131))
+    sepia = [v * .4 + .6 * sum(a * b for a, b in zip(row, SOURCE_BLUE))
+             for row, v in zip(matrix, SOURCE_BLUE)]
+    paper = [(config["paperArgb"] >> shift) & 255 for shift in (16, 8, 0)]
+    gray = sum(a * b for a, b in zip((.2126, .7152, .0722), SOURCE_BLUE))
     result = []
-    for label in ("grayscale", "opacity 0.4"):
+    for label, ink, alpha in (("blur", SOURCE_BLUE, 1), ("grayscale", [gray] * 3, 1), ("sepia", sepia, 1),
+                              ("opacity 0.4", SOURCE_BLUE, .4), ("opacity 与 filter", sepia, .7)):
         line = find_line(lines, label)
         swatch = color_counts(image, config, (230, line["rect"][1] + 4, 8, 8)) if line else Counter()
-        actual = next(iter(swatch.most_common(1)), (None,))[0]
-        if label == "grayscale":
-            expected = "三个 RGB 通道相同，且不是纸色"
-            passed = actual is not None and len(set(actual)) == 1 and max(actual) < 245
-        else:
-            paper = config["paperArgb"]
-            backdrop = ((paper >> 16) & 255, (paper >> 8) & 255, paper & 255)
-            expected = [round(ink * 0.4 + background * 0.6) for ink, background in zip(SOURCE_BLUE, backdrop)]
-            passed = actual is not None and all(abs(a - b) <= 2 for a, b in zip(actual, expected))
-        result.append(check(label + "的实际绘制颜色", "实绘", expected, actual, passed))
+        expected = [round(v * alpha + bg * (1 - alpha)) for v, bg in zip(ink, paper)]
+        passed = bool(swatch) and all(abs(a - b) <= 2 for rgb in swatch for a, b in zip(rgb, expected))
+        result.append(check(label + " 的背景色", "实绘", expected, swatch.most_common(2), passed))
+    blur = find_line(lines, "blur")
+    samples = []
+    if blur:
+        _, y, _, h = blur["rect"]
+        edge = y + h + 6 * config["overrides"]["fontSize"] / config["baseFontSize"]
+        for delta in (-3, -1, 1, 3):
+            colors = color_counts(image, config, (230, edge + delta, 8, 1))
+            if colors:
+                samples.append(round(sum(rgb[0] * n for rgb, n in colors.items()) / sum(colors.values())))
+    result.append(check("模糊边缘的红色通道", "实绘", "从蓝底向白纸连续过渡", samples,
+                        len(samples) == 4 and SOURCE_BLUE[0] <= samples[0] < samples[1] < samples[2] < samples[3] <= paper[0]))
     return result
 
 

@@ -1,6 +1,6 @@
 import unittest
 
-from css_compatibility_paint import author_overflow_ink, hidden_ink
+from css_compatibility_paint import author_overflow_ink, filtered_color, hidden_ink
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -36,3 +36,20 @@ class OverflowPaintTest(unittest.TestCase):
         self.assertEqual("失败", self.evaluate({1, 50, 97, 145}))
         self.assertEqual("失败", self.evaluate({1, 97, 169}))
         self.assertEqual("失败", self.evaluate({97, 145}))
+
+
+class FilterPaintTest(unittest.TestCase):
+    def evaluate(self, combined, edge):
+        labels = ["blur", "grayscale", "sepia", "opacity 0.4", "opacity 与 filter"]
+        lines = [{"displayText": name, "rect": [0, i * 30, 100, 16]} for i, name in enumerate(labels)]
+        colors = [(51, 102, 204), (99, 99, 99), (103, 114, 139), (172, 193, 234), combined]
+        rows = [bytes(color) * 240 for color in colors for _ in range(30)]
+        for y, red in zip((19, 21, 23, 25), edge):
+            rows[y] = bytes((red, 200, 240)) * 240
+        config = {"paperArgb": 0xffffffff, "dpr": 1, "insets": [0] * 4,
+                  "baseFontSize": 16, "overrides": {"fontSize": 16}}
+        return [item["status"] for item in filtered_color((240, 150, 3, rows), config, lines)]
+
+    def test_sepia_opacity_and_blur(self):
+        self.assertEqual(["通过"] * 6, self.evaluate((148, 155, 173), (63, 116, 197, 245)))
+        self.assertEqual(["失败", "失败"], self.evaluate((103, 114, 139), (51, 51, 255, 255))[-2:])
