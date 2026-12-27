@@ -11,6 +11,26 @@ import kotlin.test.assertNull
 
 class EpubAttributeEntityFallbackTest {
     @Test
+    fun `空单项属性和子节点加载保持内容顺序`() {
+        val markup = """<html><body><section><empty/><aside><!--ignored--></aside>
+            <p title="A&amp;fooBar;B">single text</p>
+            <span data-first="1" title="two" data-last="3">left<em id="inner">inside</em>right<!--skip--></span>
+        </section></body></html>"""
+        withEpubBook(documentEntries(markup)) { book ->
+            val section = book.loadChapter(0).root.children.filterIsInstance<EpubElement>()
+                .single { it.tag == "body" }.children.filterIsInstance<EpubElement>().single { it.tag == "section" }
+            val elements = section.children.filterIsInstance<EpubElement>()
+            assertEquals(EpubElement("empty", emptyMap(), emptyList()), elements[0])
+            assertEquals(EpubElement("aside", emptyMap(), emptyList()), elements[1])
+            assertEquals(EpubElement("p", mapOf("title" to "A&fooBar;B"), listOf(EpubText("single text"))), elements[2])
+            val span = elements[3]
+            assertEquals(listOf("data-first", "title", "data-last"), span.attributes.keys.toList())
+            assertEquals(listOf(EpubText("left"), EpubElement("em", mapOf("id" to "inner"), listOf(EpubText("inside"))),
+                EpubText("right")), span.children)
+        }
+    }
+
+    @Test
     fun `带引号title与style及id中的未知命名实体回退为空格`() {
         val unknown = "A&foo" + "Bar;B"
         val markup = """<html><body><p id="p&fooBar;" title="$unknown" style='color:&fooBar;;'>ATTR_BODY</p></body></html>"""

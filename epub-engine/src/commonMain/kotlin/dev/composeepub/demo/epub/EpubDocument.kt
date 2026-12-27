@@ -5,6 +5,7 @@ import com.fleeksoft.ksoup.nodes.DataNode
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Entities
+import com.fleeksoft.ksoup.nodes.Node
 import com.fleeksoft.ksoup.nodes.TextNode
 import com.fleeksoft.ksoup.parser.Parser
 import dev.composeepub.demo.css.matchesReadingMedia
@@ -244,21 +245,37 @@ private fun Element.toEpubElement(
     }
     val rawAttributes = attributes().asList()
     checkCancellation()
-    val attributes = rawAttributes.associate { checkCancellation(); it.key to it.withEpubEntityFallback(sourceMarkup) }
+    val attributes = when (rawAttributes.size) {
+        0 -> emptyMap()
+        1 -> rawAttributes.single().let { attribute ->
+            checkCancellation()
+            mapOf(attribute.key to attribute.withEpubEntityFallback(sourceMarkup))
+        }
+        else -> rawAttributes.associate { checkCancellation(); it.key to it.withEpubEntityFallback(sourceMarkup) }
+    }
     val rawChildren = childNodes()
     checkCancellation()
-    val children = rawChildren.mapNotNull { node ->
-        checkCancellation()
-        when (node) {
-            is Element -> node.toEpubElement(path, depth + 1, sourceMarkup, checkCancellation)
-            // 保留文本节点边界、空白与 UTF-16 字符序列，供原文定位使用。
-            is TextNode -> EpubText(node.getWholeText().withEpubEntityFallback(node, sourceMarkup))
-            is DataNode -> EpubText(node.getWholeData())
-            else -> null
-        }
+    val children = when (rawChildren.size) {
+        0 -> emptyList()
+        1 -> rawChildren.single().toEpubChild(path, depth, sourceMarkup, checkCancellation)
+            ?.let(::listOf) ?: emptyList()
+        else -> rawChildren.mapNotNull { node -> node.toEpubChild(path, depth, sourceMarkup, checkCancellation) }
     }
     checkCancellation()
     return EpubElement(tag, attributes, children)
+}
+
+private fun Node.toEpubChild(
+    path: String, depth: Int, sourceMarkup: String?, checkCancellation: () -> Unit,
+): EpubNode? {
+    checkCancellation()
+    return when (this) {
+        is Element -> toEpubElement(path, depth + 1, sourceMarkup, checkCancellation)
+        // 保留文本节点边界、空白与 UTF-16 字符序列，供原文定位使用。
+        is TextNode -> EpubText(getWholeText().withEpubEntityFallback(this, sourceMarkup))
+        is DataNode -> EpubText(getWholeData())
+        else -> null
+    }
 }
 
 private fun Attribute.withEpubEntityFallback(sourceMarkup: String?): String {
