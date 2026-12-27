@@ -36,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseTwoSchedulingTest {
@@ -220,8 +221,11 @@ class ReaderPhaseTwoSchedulingTest {
     }
 
     @Test
-    fun `正文图片延后到所在页绑定再读取且清除前保留额度`() = withDisplayBoxBook(
-        DisplayBoxBookSpec("<p style='break-after:page'>前页无图</p><img src='picture.png' width='60'/><p>后页有图</p>"),
+    fun `正文图片跨页按需读取一次且升级采样时复用原字节`() = withDisplayBoxBook(
+        DisplayBoxBookSpec("<p style='break-after:page'>前页无图</p>" +
+            listOf(60, 100, 100).joinToString("") { width ->
+                "<p style='break-before:page'><img src='picture.png' width='$width'/>图宽$width</p>"
+            }),
     ) { book ->
         val directory = displayBoxCacheDirectory()
         val reads = AtomicInteger()
@@ -247,19 +251,27 @@ class ReaderPhaseTwoSchedulingTest {
             val pages = paginateChapterWithImageMetadata(chapter, styled.root, 200, 250, measurer,
                 checkCancellation = {}, imageMetadataFor = result.images.metadata::get,
                 fullscreenVariant = result.images.fullscreenVariant, imageFor = result.images.bitmaps::get)
-            assertEquals(2, pages.size)
-            val textPage = pages.single { it.images.isEmpty() }
-            val imagePage = pages.single { it.images.isNotEmpty() }
+            assertEquals(4, pages.size)
+            val textPage = pages.first()
+            assertTrue(textPage.images.isEmpty())
             val binding = assertNotNull(result.displayBoxes)
             binding.bind(listOf(textPage), 1f)
             assertEquals(0, reads.get())
             assertEquals(0, samples.get())
             assertEquals(0L, resources.encodedImageBytes)
-            val bound = binding.bind(listOf(imagePage), 1f).single()
+            val bound = binding.bind(listOf(pages[1]), 1f).single()
             assertEquals(1, reads.get())
             assertEquals(1, samples.get())
             assertEquals(60, assertNotNull(bound.images.single().bitmap).width)
-            assertTrue(resources.encodedImageBytes > 0)
+            val heldBytes = resources.encodedImageBytes
+            assertTrue(heldBytes > 0)
+            val larger = binding.bind(listOf(pages[2]), 1f).single().images.single()
+            val repeated = binding.bind(listOf(pages[3]), 1f).single().images.single()
+            assertEquals(100, assertNotNull(larger.bitmap).width)
+            assertSame(larger.bitmap, repeated.bitmap)
+            assertEquals(1, reads.get(), "升级采样和同宽复用都不应重读归档")
+            assertEquals(2, samples.get())
+            assertEquals(heldBytes, resources.encodedImageBytes)
             binding.clear()
             prepared = null
             assertEquals(0L, resources.encodedImageBytes)
