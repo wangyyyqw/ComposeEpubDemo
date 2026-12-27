@@ -99,7 +99,8 @@ def summarize(data):
                   crossed=any(phase == "crossed" and value == 1 for _, phase, value in samples),
                   scrollDiagnostics=scroll_protocol(samples, data.get("scrollDiagnostics")),
                   resources=resource_stats(data.get("resources", [])), phases=stage_stats(stages),
-                  frames={a: frame_stats(data["frames"], a) for a in ACTIONS})
+                  frames={a: frame_stats(data["frames"], a) for a in ACTIONS},
+                  pss=pss_stats(data.get("pssSamples")))
     if text:
         result["textMeasurements"] = text_measurement_stats(text)
     return result
@@ -138,6 +139,26 @@ def resource_stats(records):
     # 关书观察点持有最后的只读页面快照，另行报告快照估值，不能将其当成活跃租约。
     return dict(peaks=peaks, closed=len(closed), retainedSnapshots=max((r[2] for r in closed), default=0),
                 outstanding=[r[0] for r in closed if any(r[3:])])
+
+
+def pss_stats(records):
+    if records is None:
+        return dict(available=False)
+    if not isinstance(records, list) or any(
+        not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str) or
+        not isinstance(row[1], str) or not isinstance(row[2], int) or row[2] <= 0
+        for row in records
+    ):
+        raise ValueError("无效的 PSS 采样记录")
+    if not records:
+        return dict(available=True, count=0, peak=None, afterClose=dict(count=0))
+    peak = max(records, key=lambda row: row[2])
+    closed = [row[2] for row in records if row[1] == "closed"]
+    return dict(available=True, count=len(records),
+                peak=dict(label=peak[0], phase=peak[1], pssKiB=peak[2]),
+                afterClose=dict(count=len(closed), p50KiB=statistics.median(closed) if closed else None,
+                                p95KiB=sorted(closed)[percentile_index(len(closed), .95)] if closed else None,
+                                maxKiB=max(closed) if closed else None))
 
 
 def stage_stats(records):

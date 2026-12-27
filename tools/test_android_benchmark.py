@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
-from compare_android_benchmark import ACTIONS, BOOKS, compare
+from compare_android_benchmark import ACTIONS, BOOKS, compare, pss_stats
 
 UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
 
@@ -27,7 +27,9 @@ def report(duration):
                    for direction, chapter in ((0, 0), (1, 1), (-1, 0), (1, 1), (-1, 0))]
     return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
                 density=480, probe="采集器", books={name: name for name in BOOKS}, peakPssKiB=1000,
-                frames=frames, samples=samples, resources=resources, scrollDiagnostics=diagnostics)
+                frames=frames, samples=samples, resources=resources, scrollDiagnostics=diagnostics,
+                pssSamples=[["startup", "startup", 900], ["mixed-0", "open", 1400],
+                            ["mixed-0", "closed", 1100]])
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -210,6 +212,20 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual("达标", result["status"])
         self.assertEqual(80, result["after"]["timed"]["mixed/open"]["p95Ms"])
         self.assertEqual(300, result["after"]["frames"]["turn"]["overBudget"])
+
+    def test_pss_peak_and_close_samples_are_reported_separately(self):
+        stats = pss_stats([["startup", "startup", 900], ["plain-0", "open", 1400],
+                           ["plain-0", "closed", 1100], ["plain-1", "closed", 1200]])
+        self.assertEqual({"label": "plain-0", "phase": "open", "pssKiB": 1400}, stats["peak"])
+        self.assertEqual({"count": 2, "p50KiB": 1150, "p95KiB": 1200, "maxKiB": 1200}, stats["afterClose"])
+        with self.assertRaises(ValueError):
+            pss_stats([["plain-0", "closed", 0]])
+
+    def test_device_report_samples_pss_at_startup_and_after_each_close(self):
+        code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()
+        self.assertIn('recordPss("startup", "startup")', code)
+        self.assertIn('recordPss(label, "closed")', code)
+        self.assertIn('.put("pssSamples", pssSamples)', code)
 
     def test_tail_samples_keep_only_the_selected_round_and_chapter_stages(self):
         before, after = report(100_000_000), report(75_000_000)

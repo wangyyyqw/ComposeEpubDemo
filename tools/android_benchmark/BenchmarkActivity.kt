@@ -38,6 +38,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val stages = JSONArray()
     private val textMeasurements = JSONArray()
     private val usage = JSONArray()
+    private val pssSamples = JSONArray()
     private val scrollDiagnostics = JSONArray()
     private val frameThread = HandlerThread("EPUB 帧采集")
     private var collectingFrames = false
@@ -48,6 +49,8 @@ class BenchmarkActivity : ComponentActivity() {
     private var options by mutableStateOf(ReaderPreferences(fontSizePx = 18f))
     private var status by mutableStateOf("准备采集")
     private var peak = 0L
+    private var peakLabel = ""
+    private var peakPhase = ""
     private var closedReader: EpubSession? = null
     private var pagePublication: Pair<Any, Long>? = null
     private fun recordUsage(reader: EpubSession, whenObserved: String) {
@@ -109,10 +112,11 @@ class BenchmarkActivity : ComponentActivity() {
         BenchmarkEvents.capture = ::captureFirstPagePhase
         val memory = launch {
             while (isActive) {
-                peak = maxOf(peak, withContext(Dispatchers.IO) { Debug.getPss() })
+                recordPss(label, phase.ifBlank { "idle" })
                 delay(250)
             }
         }
+        recordPss("startup", "startup")
         try {
             for (name in listOf("mixed", "notes", "plain")) {
                 val file = File(cacheDir, "$name.epub")
@@ -138,7 +142,8 @@ class BenchmarkActivity : ComponentActivity() {
             phase = ""
         }
         stopFrameCollection()
-        report.put("peakPssKiB", peak)
+        report.put("peakPssKiB", peak).put("peakPssLabel", peakLabel).put("peakPssPhase", peakPhase)
+            .put("pssSamples", pssSamples)
         val name = "EPUB-perf-" + report.getString("source").take(8) + ".json"
         withContext(Dispatchers.IO) {
             frameThread.join()
@@ -184,6 +189,17 @@ class BenchmarkActivity : ComponentActivity() {
         }
         recordUsage(checkNotNull(closedReader), "closed")
         closedReader = null
+        recordPss(label, "closed")
+    }
+
+    private suspend fun recordPss(observedLabel: String, observedPhase: String) {
+        val value = withContext(Dispatchers.IO) { Debug.getPss() }
+        pssSamples.put(JSONArray().put(observedLabel).put(observedPhase).put(value))
+        if (value > peak) {
+            peak = value
+            peakLabel = observedLabel
+            peakPhase = observedPhase
+        }
     }
 
     private suspend fun interactions(reader: EpubSession, controller: PageTurn) {
