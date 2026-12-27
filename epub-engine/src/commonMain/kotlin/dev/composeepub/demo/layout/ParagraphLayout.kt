@@ -1772,7 +1772,14 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily, usedFontSize:
 )
 
 /** 特性先按冻结优先级合并；空串在 Compose 中显式清除父样式的特性。 */
-internal fun CssStyle.fontFeatureSettings(forEmphasis: Boolean = false): String = buildMap<String, Long> {
+internal fun CssStyle.fontFeatureSettings(forEmphasis: Boolean = false): String {
+    if (!forEmphasis && fontVariantCaps == CssFontVariantCaps.Normal &&
+        fontVariantLigatures != CssFontVariantLigatures.None && fontKerning != CssFontKerning.None &&
+        fontFeatureSettings.isEmpty()) return ""
+    return mergedFontFeatures(forEmphasis)
+}
+
+private fun CssStyle.mergedFontFeatures(forEmphasis: Boolean): String = buildMap<String, Long> {
     when (fontVariantCaps) {
         CssFontVariantCaps.Normal -> Unit
         CssFontVariantCaps.SmallCaps -> put("smcp", 1L)
