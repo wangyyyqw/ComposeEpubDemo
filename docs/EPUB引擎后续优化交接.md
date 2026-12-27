@@ -44,7 +44,7 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 
 ### 长章与首屏
 
-- [ ] **12 长章节分段执行与恢复。** [PageComposer.publishStable](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt) 已限制发布范围，避开可能回滚的试排。分批发送页面本身不会让出资源锁。先在普通横排段落边界保留同一任务的遍历位置、待处理事件、页面草稿、原文偏移和已发布计数，在锁外挂起后续工作。遇到未决浮动、表格续格、嵌套容器、孤行控制或回滚区间，延迟到安全边界。对同一长章在多个边界暂停再继续，逐页与一次顺排比较，并记录恢复前重复测量的段数。
+- [ ] **12 长章节分段执行与恢复。** 现有 `ChapterFlow.block` 在块完成后触发可挂起 checkpoint；`ReaderSession.producePages` 仅在有稳定页发布后让出 `PaginationScheduler`，同一协程保留遍历栈、composer 草稿和字体租约继续运行。`PageComposer.publishStable` 以 rollback floor 阻止未决 `avoid` 试排泄漏。磁盘恢复点是另一条路径，只接受普通正文直属纯文本。`StableChapterPagesTest`、`ReaderPhaseTwoSchedulingTest`、`ChapterCancellationTest` 与 `ChapterPaginationResumeTest` 共 22 项通过，覆盖稳定前缀、调度让出、取消和纯文本恢复。仍未覆盖同一长章多次暂停后的逐页等价与重复测量计数；单个超长块及隔离测量的嵌套 flow 也不会内部让出。完成这些边界与量化验证前不勾选。
 - [ ] **13 取消与抢占。** 区分“任务稍后继续”和“重排、关书、旧导航导致任务永久失效”。核对 `yieldPrefetchTo`、`prepareChapter` 的 `finally` 和 `paginate` 的生产者退出顺序。在长循环和昂贵测量前后检查取消，保留 `pagination` 和 `jobs[index]` 身份校验。等待生产者退出时释放共享锁，随后归还租约。用可控挂起点测试连续改字号、跳章、反向翻页、关书，断言无过期回调、重复释放或已取消任务占用目标队列。
 - [ ] **14 减少首屏前的资源等待。** `preparePageImages` 先于 `producePages`，检查 [ReaderImageResources.prepareForDisplayBoxes](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderImageResources.kt) 中整章探测和读取的代价。先用“首屏纯文、章尾慢图”区分影响几何的固有尺寸与仅后页绘制需要的字节。只延迟后者，按稳定页绑定。保留满版图、背景、尺寸未知图片和会改变断行的字体依赖。比较首屏提交和图片最终可见时间，检查无跳版、漏图及重复下载。
 
