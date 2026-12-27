@@ -325,6 +325,81 @@ class StageFiveDeterministicBenchmarkTest {
         }
     }
 
+    @Test
+    fun compareReversePreparation() = runBlocking {
+        val output = System.getenv("COMPOSE_EPUB_REVERSE_WAIT_OUT")?.let(::File)
+        check(output?.exists() != true) { "不能覆盖既有反向等待报告：$output" }
+        val entries = probeEntries(List(5) { chapter ->
+            (1..24).joinToString("") { "<p>${"A甲 ".repeat(8)}<a epub:type='noteref' href='#n'>1</a></p>" } +
+                "<aside id='n' epub:type='footnote'>注释</aside><p style='break-before:page'>末页$chapter</p>"
+        })
+        val samples = mutableListOf<ReverseWaitSample>()
+        val reference = mutableMapOf<Int, String>()
+        // 第一次三组均预热并丢弃。此后轮换三组顺序，每组新建会话并实际跳到第5、2章。
+        for (round in 0..6) {
+            val order = ReverseStrategy.entries.let { it.drop(round % 3) + it.take(round % 3) }
+            for (strategy in order) withProbeSession(entries, cacheBudget = ChapterCacheBudget(1)) { session ->
+                val reader = session.reader
+                reader.setEpubContentSize(IntSize(180, 130), session.measurer, CssReaderStyle(fontSize = 18f))
+                awaitUntil(reader) { reader.currentPage != null && !reader.currentChapterPending }
+                for (origin in listOf(4, 1)) {
+                    val sample = reverseGesture(reader, origin, strategy)
+                    assertEquals(reference.getOrPut(origin) { sample.checksum }, sample.checksum)
+                    if (round > 0) samples += sample
+                }
+            }
+        }
+        val groups = samples.groupBy { it.strategy }.mapValues { (_, rows) ->
+            val misses = rows.filterNot { it.hit }
+            mapOf("samples" to rows.map { it.report() }, "hitRate" to (rows.size - misses.size).toDouble() / rows.size,
+                "missWaitNs" to misses.takeIf { it.isNotEmpty() }?.let { stats(it.map { row -> row.readyNs }, "ns") },
+                "gestureToCommitNs" to stats(rows.map { it.commitNs }, "ns"))
+        }
+        val report = encodeJson(mapOf("inputSha256" to entriesDigest(entries), "host" to host(),
+            "viewport" to listOf(180, 130), "cacheBudgetBytes" to 1, "leadIntervalMs" to ReverseStrategy.entries.associate { it.name to it.leadMs },
+            "originChapters" to listOf(5, 2), "groups" to groups))
+        if (output == null) println(report) else output.writeText(report + "\n")
+    }
+
+    private enum class ReverseStrategy(val leadMs: Long) {
+        EarlyRequest(32), GestureRequest(32), Immediate(0),
+    }
+
+    private data class ReverseWaitSample(
+        val strategy: String, val chapter: Int, val hit: Boolean, val leadNs: Long,
+        val readyNs: Long, val commitNs: Long, val checksum: String,
+    ) {
+        fun report() = mapOf("originChapter" to chapter, "readyAtGesture" to hit,
+            "observedLeadNs" to leadNs, "gestureToReadyNs" to readyNs,
+            "gestureToCommitNs" to commitNs, "lastPageChecksum" to checksum)
+    }
+
+    private suspend fun reverseGesture(reader: ReaderSession, origin: Int, strategy: ReverseStrategy): ReverseWaitSample {
+        reader.jumpToChapter(origin)
+        awaitUntil(reader) { reader.navigationState == ReaderNavigationState.Idle && reader.currentChapterIndex == origin &&
+            reader.currentPageIndex == 0 && reader.currentPage != null }
+        val target = PageTarget(origin - 1, null)
+        check(reader.adjacent(-1) == target && reader.pageAt(target) == null)
+        val leadStart = System.nanoTime()
+        if (strategy == ReverseStrategy.EarlyRequest) reader.prepareTarget(target)
+        delay(strategy.leadMs) // 除立即翻页外，两组都保留相同的手势前时间。
+        val hit = reader.pageAt(target) != null
+        check(strategy == ReverseStrategy.EarlyRequest || !hit)
+        val gesture = System.nanoTime()
+        var ready = 0L
+        check(reader.turnPageWithPreview(false) {
+            ready = System.nanoTime()
+            true
+        })
+        val committed = System.nanoTime()
+        val page = checkNotNull(reader.currentPage)
+        val count = checkNotNull(reader.currentChapterPageCount)
+        check(ready >= gesture && reader.currentChapterIndex == target.chapterIndex && reader.pageAt(target) === page)
+        check(count > 1 && reader.currentPageIndex == count - 1 && page.sourceText.endsWith("末页${target.chapterIndex}"))
+        val checksum = digestString("$count|${checkNotNull(page.firstCfi)}|${checkNotNull(page.endCfi)}|${page.sourceText}")
+        return ReverseWaitSample(strategy.name, origin + 1, hit, gesture - leadStart, ready - gesture, committed - gesture, checksum)
+    }
+
     private fun scenario(
         name: String, input: Map<String, Any?>, definition: String, run: Run, details: Map<String, Any?>,
     ): Map<String, Any?> = linkedMapOf(
