@@ -69,6 +69,17 @@ class ClipPathPaintTest {
         assertColor(image, 16, 61, Color.White)
     }
 
+    @Test
+    fun `祖先平移同时移动裁剪形状与绘制背景`() {
+        val image = paint(page(
+            "div{width:100px;height:60px;margin:16px;background:#4569a8;" +
+                "clip-path:inset(0 20px 0 0);transform:translateX(30px)}",
+        ))
+        assertColor(image, 20, 35, Color.White)
+        assertColor(image, 50, 35, Color(0x45, 0x69, 0xa8))
+        assertColor(image, 135, 35, Color.White)
+    }
+
     private fun page(css: String): ReaderPage {
         val path = "OPS/clip.xhtml"
         val chapter = EpubChapter(0, path,
