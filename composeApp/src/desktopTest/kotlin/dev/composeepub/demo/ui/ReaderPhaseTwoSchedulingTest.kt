@@ -10,10 +10,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ChapterLayoutContract
+import dev.composeepub.demo.layout.ParagraphLayoutCache
+import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.cssDensity
+import dev.composeepub.demo.layout.paginateChapterCooperatively
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.position.progressBookEntries
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +39,87 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReaderPhaseTwoSchedulingTest {
+    @Test
+    fun `长章在多个稳定页边界让出并恢复后页界原文CFI及测量次数不变`() {
+        val body = (1..64).joinToString("") {
+            "<p style='break-after:page'>稳定页第${it}页 ${"文字".repeat(8)}</p>"
+        }
+        withEpubBook(progressBookEntries(listOf(body), baseCss())) { book -> runBlocking {
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter)
+            val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+            suspend fun paginate(cache: ParagraphLayoutCache, checkpoint: (suspend () -> Unit)? = null,
+                                 emitted: MutableList<ReaderPage> = mutableListOf()) = paginateChapterCooperatively(
+                chapter = chapter,
+                styledRoot = styled.root,
+                viewportWidth = 200,
+                viewportHeight = 120,
+                textMeasurer = measurer,
+                fontFamilyFor = { null },
+                checkCancellation = {},
+                onStablePages = { pages, _ -> emitted.addAll(pages) },
+                imageMetadataFor = { null },
+                fullscreenVariant = null,
+                paperBounds = null,
+                layoutContract = ChapterLayoutContract.RawViewport,
+                pageBreaks = null,
+                paragraphCache = cache,
+                paragraphFontKey = "checkpoint-regression",
+                resume = null,
+                onResumePoints = null,
+                checkpoint = checkpoint,
+                imageFor = { null },
+            )
+            fun signature(pages: List<ReaderPage>) = pages.map { page ->
+                listOf(page.sourceText, page.firstOffset, page.endOffset, page.firstCfi, page.endCfi,
+                    page.lines.map { it.rect })
+            }
+
+            val baselineCache = ParagraphLayoutCache()
+            val baselineEmitted = mutableListOf<ReaderPage>()
+            val baseline = paginate(baselineCache, emitted = baselineEmitted)
+            assertEquals(64, baseline.size)
+            assertEquals(signature(baseline), signature(baselineEmitted))
+
+            val resumedCache = ParagraphLayoutCache()
+            val resumedEmitted = mutableListOf<ReaderPage>()
+            val scheduler = PaginationScheduler()
+            val owner = Any()
+            val yieldAt = setOf(4, 12, 24, 48)
+            var checkpoints = 0
+            var resumes = 0
+            var competingGrants = 0
+            scheduler.acquire(owner) { 0 }
+            val resumed = try {
+                paginate(resumedCache, checkpoint = {
+                    checkpoints++
+                    if (checkpoints in yieldAt) {
+                        val competitor = Any()
+                        val waiter = launch(start = CoroutineStart.UNDISPATCHED) {
+                            scheduler.acquire(competitor) { 1 }
+                            competingGrants++
+                            scheduler.release(competitor)
+                        }
+                        scheduler.checkpoint(owner) { 0 }
+                        waiter.join()
+                        resumes++
+                    }
+                }, emitted = resumedEmitted)
+            } finally {
+                scheduler.release(owner)
+            }
+
+            assertEquals(yieldAt.size, resumes, "目标分页必须在多个稳定页边界实际让出并恢复")
+            assertEquals(resumes, competingGrants, "每次让出都应把排版权交给等待者")
+            assertEquals(64, resumed.size)
+            assertEquals(signature(baseline), signature(resumed), "恢复后每页原文、页界、CFI 与行框须逐页一致")
+            assertEquals(signature(resumed), signature(resumedEmitted), "稳定页回调不得重复、遗漏或重排")
+            assertTrue(baselineCache.stats.misses >= 64L, "基线必须覆盖全部段落的缓存查询")
+            assertEquals(baselineCache.stats.misses, resumedCache.stats.misses, "恢复不能重复执行段落测量")
+            assertEquals(0L, resumedCache.stats.hits, "恢复不能重新进入已完成的段落布局")
+        } }
+    }
+
     @Test
     fun `本章已有余页时下一章首页可在本章末段前交付`() {
         val gate = FontGate()
