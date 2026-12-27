@@ -205,7 +205,7 @@ private fun AnnotatedString.paintText(
     }
     if (sources.none { overrides[it.item] != null }) return base
     val builder = AnnotatedString.Builder(base)
-    val spans = base.spanStyles.sortedBy { it.start }
+    val spans = base.spanStyles.filterNot { it.item.isCjkGapStyle() }.sortedBy { it.start }
     val boundaries = IntArray(2 * (spans.size + sources.size))
     var index = 0
     fun add(range: AnnotatedString.Range<*>) {
@@ -231,6 +231,11 @@ private fun AnnotatedString.paintText(
     }
     return builder.toAnnotatedString()
 }
+
+/** CJK 对齐只追加字距和固定连字开关；颜色映射无需在这些纯字距跨度处分段。 */
+private fun SpanStyle.isCjkGapStyle(): Boolean =
+    fontFeatureSettings == CjkGapFontFeatureSettings && letterSpacing.isSp &&
+        this == SpanStyle(letterSpacing = letterSpacing, fontFeatureSettings = CjkGapFontFeatureSettings)
 
 internal data class ReaderUnderline(
     val start: Int, val end: Int, val rect: Rect, val color: Color,

@@ -20,6 +20,8 @@ import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.hangEnd
 
+internal const val CjkGapFontFeatureSettings = "liga 0, clig 0"
+
 private typealias TextAnnotationRange = AnnotatedString.Range<out AnnotatedString.Annotation>
 
 /** 原断点及垂直行盒确定后，最终单行 TLR 共同驱动绘制、盒位置与原文命中。 */
@@ -248,7 +250,8 @@ internal class CjkJustification(
             val end = offset + if (text.justifyCodePointAt(offset) > 0xffff) 2 else 1
             // 无显式值时固定采样的连字状态；有效作者特性后置，仍可覆盖临时关闭值。
             val authored = style.fontFeatureSettings
-            val features = if (authored.isNullOrEmpty()) "liga 0, clig 0" else "liga 0, clig 0, $authored"
+            val features = if (authored.isNullOrEmpty()) CjkGapFontFeatureSettings
+                else "$CjkGapFontFeatureSettings, $authored"
             GapStyle(offset, end, current, features)
         }
 

@@ -82,6 +82,37 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `CJK纯字距边界色彩映射保留作者色透明与布局`() {
+        val body = "<p id='gap'>${"甲乙丙丁戊己庚辛壬癸".repeat(3)}" +
+            "<span style='color:#225950'>作者色</span><span style='color:transparent'>透明字</span>" +
+            "${"甲乙丙丁戊己庚辛壬癸".repeat(3)}</p>"
+        withFixture(body, "p{text-align:justify;font-size:29px}") { _, page ->
+            for (palette in listOf(white.copy(text = Color(0xFF333333)), night)) {
+                val paint = prepareReaderPagePaint(page, palette)
+                var sharedColor = false
+                for (slice in page.textSlices) {
+                    val result = paint.layoutFor(slice.layout)
+                    assertGeometry(slice.layout, result)
+                    val original = slice.layout.layoutInput.text
+                    val painted = result.layoutInput.text
+                    assertEquals(original.getStringAnnotations(ReaderPaintAnnotation, 0, original.length),
+                        painted.getStringAnnotations(ReaderPaintAnnotation, 0, painted.length))
+                    assertEquals(original.spanStyles, painted.spanStyles.take(original.spanStyles.size))
+                    val gaps = original.spanStyles.filter { it.item.fontFeatureSettings == CjkGapFontFeatureSettings }
+                    val added = painted.spanStyles.drop(original.spanStyles.size)
+                    if (added.any { color -> gaps.any { color.start < it.end && it.end < color.end } }) {
+                        sharedColor = true
+                    }
+                }
+                assertTrue(sharedColor, "相邻字距应共用配色跨度")
+                val image = raster(page, paint)
+                assertToken(page, image, "作者色", Color(0xFF225950))
+                assertBlank(page, image, "透明字", palette.background)
+            }
+        }
+    }
+
+    @Test
     fun `普通与上标链接在同一原文位置实绘下划线并保留命中`() {
         val body = "<p id='target'>正文<a href='#target'>HHHH</a></p>" +
             "<p>正文<sup><a href='#target'>TTTT</a></sup></p>"
