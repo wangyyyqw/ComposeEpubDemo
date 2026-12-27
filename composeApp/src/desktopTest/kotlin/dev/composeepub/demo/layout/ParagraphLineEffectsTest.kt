@@ -66,7 +66,7 @@ class ParagraphLineEffectsTest {
     @Test
     fun `单行省略号占据实测宽度且不向原文和选区伪造字符`() {
         val text = "A\u0301甲乙丙𠀀丁戊己庚辛壬癸"
-        val css = "p{white-space:nowrap;text-overflow:ellipsis}"
+        val css = "p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
         val page = page(text, css, 89)
         val line = page.lines.single()
         val display = line.textLayout.layoutInput.text.text
@@ -86,7 +86,7 @@ class ParagraphLineEffectsTest {
     @Test
     fun `竖排按实际列长截断且省略字形没有原文占位`() {
         val source = "天地玄黄宇宙洪荒日月盈昃"
-        val style = "p{writing-mode:vertical-rl;height:100px;text-orientation:upright;white-space:nowrap;text-overflow:ellipsis}"
+        val style = "p{writing-mode:vertical-rl;height:100px;text-orientation:upright;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
         val page = page(source, style, 150)
         val line = page.lines.single()
         assertEquals(source, page.sourceText)
@@ -94,6 +94,44 @@ class ParagraphLineEffectsTest {
         assertEquals(96f, line.rect.height, .01f)
         assertEquals(5, line.sourceRuns.maxOf { it.layoutEnd })
         assertEquals(source.length, line.endOffset)
+    }
+
+    @Test
+    fun `横排可见溢出不生成省略号且保留完整来源与CFI`() {
+        val source = "A\u0301甲乙丙𠀀丁戊己庚辛壬癸"
+        val base = "p{white-space:nowrap}"
+        val original = page(source, base, 89)
+        for (overflow in listOf("", "overflow:visible;")) {
+            val actual = page(source, base + "p{${overflow}text-overflow:ellipsis}", 89)
+            val line = actual.lines.single()
+            assertEquals(source, line.textLayout.layoutInput.text.text)
+            assertEquals(source, actual.sourceText)
+            assertEquals(0, line.firstOffset)
+            assertEquals(source.length, line.endOffset)
+            assertEquals(source.length, line.sourceRuns.maxOf { it.layoutEnd })
+            assertEquals(original.firstCfi, actual.firstCfi)
+            assertEquals(original.endCfi, actual.endCfi)
+            assertNotNull(actual.endCfi)
+        }
+    }
+
+    @Test
+    fun `竖排可见溢出不生成省略号且保留完整来源与CFI`() {
+        val source = "天地玄黄宇宙洪荒日月盈昃"
+        val base = "p{writing-mode:vertical-rl;height:100px;text-orientation:upright;white-space:nowrap}"
+        val original = page(source, base, 150)
+        for (overflow in listOf("", "overflow:visible;")) {
+            val actual = page(source, base + "p{${overflow}text-overflow:ellipsis}", 150)
+            val line = actual.lines.single()
+            assertEquals(source, line.verticalGlyphs.joinToString("") { it.layout.layoutInput.text.text })
+            assertEquals(source, actual.sourceText)
+            assertEquals(0, line.firstOffset)
+            assertEquals(source.length, line.endOffset)
+            assertEquals(source.length, line.sourceRuns.maxOf { it.layoutEnd })
+            assertEquals(original.firstCfi, actual.firstCfi)
+            assertEquals(original.endCfi, actual.endCfi)
+            assertNotNull(actual.endCfi)
+        }
     }
 
     @Test

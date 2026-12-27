@@ -39,6 +39,7 @@ import dev.composeepub.demo.css.CssTextDecorationLine
 import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.ellipsis
+import dev.composeepub.demo.css.clipOverflow
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextAutospace
 import dev.composeepub.demo.css.CssTextSpacingTrim
@@ -578,7 +579,7 @@ internal class ParagraphLayout(
         } else alignBlockLines(measured, css, box)
         checkCancellation()
         val restored = if (css.writingMode == CssWritingMode.HorizontalTb) original.map { restoreDisplay(it, input, css) } else original
-        if (css.ellipsis && css.writingMode == CssWritingMode.HorizontalTb && restored.size == 1 &&
+        if (css.ellipsis && css.clipOverflow && css.writingMode == CssWritingMode.HorizontalTb && restored.size == 1 &&
             restored.single().line.rect.width > box.width && '\n' !in input.text.text
         ) return listOf(ellipsize(input, css, box, restored.single()).second)
         val alignedParagraph = if (restored.any { it.line.originalDisplayText != null }) input else paragraph
@@ -947,7 +948,7 @@ internal class ParagraphLayout(
             val content = if (runFonts == null && subsets == null) prepared else prepared.copy(text = projectedText(prepared.text, css, prepared.styles))
             val column = box.copy(width = height, trimTextEdges = false)
             val lines = measuredLines(paragraph, css, column, plan = plan).first
-            if (css.ellipsis && lines.size == 1 && '\n' !in paragraph.text.text &&
+            if (css.ellipsis && css.clipOverflow && lines.size == 1 && '\n' !in paragraph.text.text &&
                 vertical.apply(content, css, lines).single().line.rect.height > height
             ) {
                 val (shortened, visible) = ellipsize(paragraph, css, column, lines.single(), vertical)
