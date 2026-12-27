@@ -4,7 +4,9 @@
 
 **本次实测**　Spectacular `45b1154f` 的 `tool/css_parity/cases` 共 115 个 JSON 样例。读取其中 1,776 次声明，保留前缀和原始取值后得到 171 个属性名、736 组不同的属性与值。Compose `ffe3728c` 的桌面解析器对其中 733 组返回了非空声明。342 组不同的选择器文本均能生成选择器。这里只验证了解析入口，尚未逐例检查选择器是否命中正确节点、简写是否完整展开、级联、排版、分页和像素。
 
-## 先处理三组未生成声明的输入
+## 首次探测基线中的三组未生成声明
+
+以下数字是 `ffe3728c` 上的历史解析快照，不代表当前分支。当前复核结果见后文“当前状态与重复采集”。
 
 | 样例 | 输入 | 对照结论 | 下一步 |
 | --- | --- | --- | --- |
@@ -13,6 +15,14 @@
 | 101 · 着重号简写 | `text-emphasis: circle bogus` | 样例主动注入非法值，忽略该条符合该反例目的 | 检查前一条 `sesame #0066cc` 在级联和实绘中保留，避免为追求全部非空而接收非法值 |
 
 即使返回非空声明，行为仍可能缺失。例如 97 只检查静态分页中 `position:sticky` 的初始位置，不能推断连续滚动已实现吸顶。118 的 `calc(100% - 2em)` 还需要验证父宽、有效字号和边距。
+
+## 当前状态与重复采集 · 2026-12-27
+
+当前分支 `a4c04707` 已包含后续实现和专项回归：#61 的 `unicode-bidi:embed` 可解析，横排行内双向嵌入进入测量串且保持原文映射；#101 的非法 `text-emphasis` 简写会被忽略，前一条合法芝麻标记与颜色继续生效；#82 的固定背景已覆盖静态分页定位，但原样例的纯色底图不能证明固定相位，连续滚动仍是缺口。对应行为测试见 [`CssCompatibilityRenderingTest`](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/CssCompatibilityRenderingTest.kt)、[`CssParsingProbeTest`](../epub-engine/src/desktopTest/kotlin/dev/composeepub/demo/css/CssParsingProbeTest.kt) 和 [`AuthorBackgroundLayersTest`](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/AuthorBackgroundLayersTest.kt)。三套定向回归共 24 项通过。
+
+使用本清单冻结的 Spectacular 样例目录，从 61、82、101、115、118 导入 5 个最小 EPUB；使用固定版本的四份 Source Han 测试字体经正式 Compose 桌面入口连续采集两轮。差异报告检查 8 组样例与预设，布局和页面 PNG 均一致；独立证据报告判定 7 组达到所选样例的指定行为，82 部分验证。115 在 399、400、401 CSS px 三个视口都进入采集。结果证明导入和重放稳定，不代表 Chrome 等价，也没有验证点击、真机像素或完整 115 例。
+
+仓外复现入口：`python3 tools/css_compatibility.py import --cases ../Spectacular/tool/css_parity/cases --out <新目录> --source-ref 45b1154f4a2390e84bad76acb08e02387796180c`。全量导入后，用 `capture` 分别指定两个新输出目录、同一 `--suite`、同一 `--fonts ../Spectacular/test_fonts`，以及 `--case 61 --case 82 --case 101 --case 115 --case 118`；再以 `report --baseline <首轮> --candidate <复采>` 比较。`css_compatibility_evidence.py` 对首轮独立核对样例断言。不要把同版本重复结果记作新旧版本改善。
 
 ## 按优先级批量复验
 
