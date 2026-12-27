@@ -22,7 +22,10 @@ internal fun androidReaderFontPlatform(context: Context, useBundledFonts: Boolea
     if (Build.VERSION.SDK_INT >= 29) androidBookFontChainBuilder(context) else null,
     if (useBundledFonts) applicationFontSupply(context.assets.open("reader-fonts/manifest.tsv").bufferedReader().use { it.readText() }) { path ->
         context.assets.open("reader-fonts/$path").use { it.readBundledFontBytes() }
-    }.also { it.assetsPool = AssetFontPool() } else null,
+    }.also {
+        it.assetsPool = AssetFontPool()
+        it.fontWeightAdjustment = { fontWeightAdjustment(context) }
+    } else null,
 ) { request ->
     val path = request.assetPath
     if (path != null) {

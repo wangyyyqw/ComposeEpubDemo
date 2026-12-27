@@ -12,9 +12,11 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFontFace
 import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
+import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.unicodeRanges
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.detectEpubFontMediaType
 import dev.composeepub.demo.layout.composeFamily
@@ -425,15 +427,23 @@ internal class BookFonts(
         if (chapter.fontFaces.isEmpty() && applicationFonts == null) return { null }
         val faces = chapter.fontFaces.groupBy { it.family.lowercase() }
         val applicationFaces = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
-        val styles = chapter.root.fontStyles()
+        val fontStyles = chapter.root.fontStyleUsage()
+        val styles = fontStyles.styles
         val weights = styles.mapTo(hashSetOf()) { it.first.weight }
+        val regularSong = if (chapter.fontFaces.isEmpty() && fontStyles.onlyNormal400)
+            applicationFonts?.regularSongAsset() else null
         val families = mutableMapOf<RequestedFontFamily, List<Font>?>()
         val resolved = mutableMapOf<List<String>, FontFamily?>()
         val requests = mutableMapOf<Identity<FontFamily>, List<RequestedFontFamily>>()
         fun fonts(key: RequestedFontFamily): List<Font>? {
-            if (key !in families) families[key] = (if (key.domain == FontSourceDomain.Book) faces else applicationFaces)[key.name]
+            if (key in families) return families[key]
+            val book = key.domain == FontSourceDomain.Book
+            // 常规字体仍走清单校验和平台加载，失败时保留完整字体族的回退顺序。
+            val regular = if (!book && key.name == "builtin_song" && regularSong != null) resolve(regularSong) else null
+            val result = regular?.let { listOf(it) } ?: (if (book) faces else applicationFaces)[key.name]
                 ?.let { family(it, weights, key.domain, applicationFaces, resolve) }
-            return families[key]
+            families[key] = result
+            return result
         }
         val resolveNames: (List<String>) -> FontFamily? = { names ->
             val keys = names.map(String::lowercase)
@@ -542,7 +552,7 @@ internal class BookFonts(
     ) : FontRunResolver {
         private val book = chapter.fontFaces.groupBy { it.family.lowercase() }
         private val application = applicationFonts?.faces.orEmpty().groupBy { it.family.lowercase() }
-        private val styles = chapter.root.fontStyles()
+        private val styles = chapter.root.fontStyleUsage().styles
         private val weights = styles.mapTo(hashSetOf()) { it.first.weight }
         private val families = mutableMapOf<Pair<String, FontSourceDomain>, List<Font>>()
         private val resolved = mutableMapOf<FontFamilyRequest, FontFamily?>()
@@ -854,11 +864,24 @@ private val nativeBookFontTypes = setOf("font/otf", "font/ttf", "font/collection
 
 private fun String.genericFamily(): FontFamily? = listOf(this).composeFamily().takeUnless { it == FontFamily.Default }
 
-private fun StyledElement.fontStyles(): Set<Pair<FontWeight, FontStyle>> = buildSet {
+private data class ChapterFontStyleUsage(
+    val styles: Set<Pair<FontWeight, FontStyle>>,
+    val onlyNormal400: Boolean,
+)
+
+/** 一次遍历同时收集实际字重，并保守排除独立首字、首行和伪元素样式。 */
+private fun StyledElement.fontStyleUsage(): ChapterFontStyleUsage {
+    val styles = linkedSetOf<Pair<FontWeight, FontStyle>>()
+    var onlyNormal400 = true
     fun visit(node: StyledElement) {
         if (node.style.display == CssDisplay.None) return
-        add(FontWeight(node.style.fontWeight) to if (node.style.italic) FontStyle.Italic else FontStyle.Normal)
-        node.children.filterIsInstance<StyledElement>().forEach(::visit)
+        val style = node.style
+        styles += FontWeight(style.fontWeight) to if (style.italic) FontStyle.Italic else FontStyle.Normal
+        if (node.source != StyledElementSource.Document || node.firstLetterStyle != null ||
+            style.firstLine != null || style.fontWeight != 400 || style.italic
+        ) onlyNormal400 = false
+        for (child in node.children) if (child is StyledElement) visit(child)
     }
-    visit(this@fontStyles)
+    visit(this)
+    return ChapterFontStyleUsage(styles, onlyNormal400)
 }

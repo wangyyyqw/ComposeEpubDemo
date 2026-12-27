@@ -7,8 +7,11 @@ import androidx.compose.ui.text.font.FontWeight
 import dev.composeepub.demo.css.CssFontFace
 import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
+import dev.composeepub.demo.css.ComputedCss
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.StyledChapter
+import dev.composeepub.demo.css.StyledElementSource
+import dev.composeepub.demo.css.withFirstLine
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubFont
 import kotlinx.coroutines.CancellationException
@@ -21,6 +24,73 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ApplicationBookFontsTest {
+    private class SongFixture(regularAvailable: Boolean = true) {
+        private val regular = applicationSfnt(1)
+        private val bold = applicationSfnt(3)
+        val reads = mutableListOf<String>()
+        val supply = ApplicationFontSupply(listOf(
+            applicationAsset(regular), applicationAsset(bold, "bold.ttf", weight = 700),
+        )) { path ->
+            reads += path
+            if (path == "bold.ttf") bold else regular.takeIf { regularAvailable }
+        }.also { it.assetsPool = AssetFontPool() }
+
+        fun weights(chapter: StyledChapter): Set<Int> {
+            val fonts = BookFonts(supply) { request ->
+                LoadedBookFont(ApplicationTestFont(request.bytes.last().toInt(), request.weight, request.style)) {}
+            }
+            val lease = fonts.chapterLease(chapter) { null }
+            try {
+                assertNotNull(lease.resolve(listOf("宋体")))
+                return lease.sourceBytes.keys.mapTo(mutableSetOf()) { it.weight.weight }
+            } finally { lease.close(); fonts.close() }
+        }
+    }
+
+    @Test
+    fun `常规章省去粗体读取且后续粗体章仍加载双字重`() {
+        val fixture = SongFixture()
+        fixture.supply.fontWeightAdjustment = { 0 }
+        val plain = applicationChapter()
+        assertEquals(setOf(400), fixture.weights(plain))
+        assertEquals(listOf("shared.ttf"), fixture.reads)
+        val strong = StyledElement("strong", emptyMap(), CssStyle(fontWeight = 700), emptyList())
+        assertEquals(setOf(400, 700), fixture.weights(plain.copy(root = plain.root.copy(children = listOf(strong)))))
+        assertEquals(listOf("shared.ttf", "bold.ttf"), fixture.reads)
+        assertEquals(setOf(400), fixture.weights(plain))
+    }
+
+    @Test
+    fun `首字首行与生成内容及书内字体保留完整应用字族`() {
+        val fixture = SongFixture()
+        fixture.supply.fontWeightAdjustment = { 0 }
+        val plain = applicationChapter()
+        val bold = CssStyle(fontWeight = 700)
+        val root = plain.root
+        for (node in listOf(
+            root.copy(firstLetterStyle = bold),
+            root.copy(style = root.style.withFirstLine(ComputedCss(bold, null))),
+            root.copy(source = StyledElementSource.Before),
+            root.copy(style = CssStyle(italic = true)),
+        )) assertEquals(setOf(400, 700), fixture.weights(plain.copy(root = node)))
+        assertEquals(setOf(400, 700), fixture.weights(applicationChapter("作者字体")))
+    }
+
+    @Test
+    fun `常规资源缺失时回退粗体且每章重新检查系统字重`() {
+        val plain = applicationChapter()
+        val missing = SongFixture(regularAvailable = false)
+        missing.supply.fontWeightAdjustment = { 0 }
+        assertEquals(setOf(700), missing.weights(plain))
+        val fixture = SongFixture()
+        assertEquals(setOf(400, 700), fixture.weights(plain))
+        var adjustment = 0
+        fixture.supply.fontWeightAdjustment = { adjustment }
+        assertEquals(setOf(400), fixture.weights(plain))
+        adjustment = 300
+        assertEquals(setOf(400, 700), fixture.weights(plain))
+    }
+
     @Test
     fun `同路径字体按本次内容登记缓存标识且归还后重验清单`() {
         var bytes = applicationSfnt(1)

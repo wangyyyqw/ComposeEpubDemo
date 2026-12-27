@@ -183,7 +183,7 @@ private fun FontVariation.Settings.nativeAxes(density: Density, adjustment: Int)
     return axes.map { (name, value) -> FontVariationAxis(name, value) }.toTypedArray()
 }
 
-private fun fontWeightAdjustment(context: Context): Int = if (Build.VERSION.SDK_INT >= 31) {
+internal fun fontWeightAdjustment(context: Context): Int = if (Build.VERSION.SDK_INT >= 31) {
     context.resources.configuration.fontWeightAdjustment.takeUnless {
         it == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED
     } ?: 0

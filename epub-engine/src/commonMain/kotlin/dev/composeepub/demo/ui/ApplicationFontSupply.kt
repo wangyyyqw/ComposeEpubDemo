@@ -1,6 +1,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import dev.composeepub.demo.css.CssFontFace
 import dev.composeepub.demo.css.CssFontFaceStyle
 import dev.composeepub.demo.css.CssFontSource
@@ -41,6 +42,17 @@ internal class ApplicationFontSupply private constructor(
 
     // 仅由打包字体平台显式启用。宿主回调和书内来源必须重新检查真实字节。
     var assetsPool: AssetFontPool? = null
+
+    // Android 在解析章节时读取当前配置，避免沿用上次开书时的辅助功能字重。
+    var fontWeightAdjustment: (() -> Int)? = null
+
+    fun regularSongAsset(): FontSourceKey? {
+        if (fontWeightAdjustment?.invoke() != 0) return null
+        val song = assets?.values?.filter { it.family.equals("builtin_song", ignoreCase = true) } ?: return null
+        if (song.size != 2 || song.any { it.style != FontStyle.Normal } || song.none { it.weight == 700 }) return null
+        val regular = song.singleOrNull { it.weight == 400 } ?: return null
+        return FontSourceKey(regular.path, FontWeight.Normal, FontStyle.Normal, false, FontSourceDomain.Application)
+    }
 
     // 宿主按声明名称匹配，避免自定义字族被内置别名抢先改写。
     val hostFamilies = if (assets == null) faces.mapTo(hashSetOf()) { it.family.lowercase() } else emptySet()
