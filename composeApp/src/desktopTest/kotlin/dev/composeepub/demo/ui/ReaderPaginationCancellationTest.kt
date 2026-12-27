@@ -65,6 +65,74 @@ class ReaderPaginationCancellationTest {
         } }
     }
 
+    @Test
+    fun `连续重排抢占图片准备后字体等待期间再抢占只发布最终代次`() {
+        val body = "<p>首页<img src='picture.png' style='width:30px;height:20px'/></p>" +
+            (2..11).joinToString("") { "<p class='${if (it == 4) "after" else ""}' style='break-before:page'>第${it}页</p>" } +
+            "<p id='late' style='break-before:page'>最终字体闸门</p>"
+        val entries = cancellationBook(body, "@media (min-width:180px){#late{font-family:two;font-style:italic}}") +
+            ("OPS/picture.png" to displayBoxPng(300, 200))
+        withEpubBook(entries) { book -> runBlocking {
+            val started = listOf(30, 60, 90).associateWith { CompletableDeferred<Unit>() }
+            val releaseImage = CountDownLatch(1)
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal, sampleImage = { bytes, width ->
+                started.getValue(width).complete(Unit)
+                check(releaseImage.await(10, TimeUnit.SECONDS)) { "测试未释放图片解码闸门" }
+                sampleDisplayBoxBitmap(bytes, width)
+            })
+            val job = Job(coroutineContext[Job])
+            val fixture = CancellationFixture(book, CoroutineScope(coroutineContext + job), job, resources)
+            try {
+                preemptGenerations(fixture, started, releaseImage)
+            } finally {
+                releaseImage.countDown()
+                fixture.gate.release.countDown()
+                job.cancelAndJoin()
+                resources.close()
+                resources.awaitClosed()
+                removeDisplayBoxCache(directory)
+                try {
+                    assertEquals(0, fixture.fonts.active)
+                    assertEquals(0, fixture.fonts.duplicateReleases.get())
+                    assertEquals(0, resources.imageUsage.tasks)
+                    assertTrue(resources.imageUsage.owners.isEmpty())
+                } finally {
+                    fixture.fonts.bookFonts.close()
+                }
+            }
+        } }
+    }
+
+    private suspend fun preemptGenerations(
+        fixture: CancellationFixture,
+        started: Map<Int, CompletableDeferred<Unit>>,
+        releaseImage: CountDownLatch,
+    ) {
+        // 每代采样宽度不同，必须等到该代真正开始解码才重排。
+        for ((i, width) in started.keys.withIndex()) {
+            fixture.reader.setViewport(IntSize(120 + i * 30, 100), fixture.measurer,
+                devicePixelRatio = (i + 1).toFloat())
+            withTimeout(5_000) { started.getValue(width).await() }
+            assertNull(fixture.reader.currentPage)
+        }
+        // 第三代首次命中媒体查询，字体与三次图片回调都在最终重排后才放行。
+        withTimeout(5_000) { fixture.gate.started.await() }
+        assertTrue(fixture.positions.isEmpty())
+        assertTrue(fixture.fonts.active > 0)
+
+        // 字体回调仍在旧代次中阻塞时继续重排，释放后只接受最终尺寸的页面。
+        fixture.reader.setViewport(IntSize(220, 120), fixture.measurer)
+        assertNull(fixture.reader.currentPage)
+        releaseImage.countDown()
+        fixture.gate.release.countDown()
+        val first = awaitDisplayBoxChapter(fixture.reader).first()
+        assertEquals(220, first.viewportWidth)
+        assertEquals(30, assertNotNull(first.images.single().bitmap).width)
+        assertEquals(220, fixture.reader.currentPage?.viewportWidth)
+        assertEquals(listOf(fixture.reader.currentCfi), fixture.positions)
+    }
+
     private suspend fun reflowWithBufferedPages(fixture: CancellationFixture, release: CountDownLatch) {
         val reader = fixture.reader
         reader.setViewport(IntSize(120, 60), fixture.measurer)
@@ -210,7 +278,8 @@ private class CancellationFonts(gate: ParagraphFontGate) {
 
 private fun cancellationBook(
     body: String = "<p>首段正文</p><p id=\"gate\">第二段原生测量</p>" +
-        (0 until 240).joinToString("") { "<p class=\"after\">后续第${it}段正文</p>" }
+        (0 until 240).joinToString("") { "<p class=\"after\">后续第${it}段正文</p>" },
+    extraCss: String = "",
 ): Map<String, ByteArray> {
     val css = """
         @font-face { font-family: one; src: url(one.otf) }
@@ -218,7 +287,7 @@ private fun cancellationBook(
         @font-face { font-family: three; src: url(three.otf); font-weight:700 }
         html,body,p { margin:0; padding:0 } p { font-family: one; font-size:16px; line-height:20px }
         #gate { font-family:two; font-style:italic } .after { font-family:three; font-weight:bold }
-    """.trimIndent()
+    """.trimIndent() + extraCss
     return progressBookEntries(listOf(body), css).toMutableMap().apply {
         this["OPS/book.opf"] = getValue("OPS/book.opf").decodeToString().replace("</manifest>",
             "<item id=\"one\" href=\"one.otf\" media-type=\"font/otf\"/>" +
