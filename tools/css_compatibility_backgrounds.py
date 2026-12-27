@@ -177,3 +177,42 @@ def authored_background_checks(number, image, config):
     verify = {"10": simple_background_checks, "26": gradient_checks, "27": background_image_checks,
               "29": multilayer_checks, "105": background_position_checks}
     return verify[number](image, config, scale)
+
+
+def background_control_checks(number, image, config):
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    width = config["contentWidth"]
+    if number == "29":
+        # 背层高 80×50%=40，从顶部开始每 40px 由绿过渡到黑。前层不平铺且仍遮住左半部。
+        top = 10 * scale
+        back = [(width * .96, top + y, rgb_mix(GREEN, BLACK, (y % 40) / 40))
+                for y in (6, 18, 30, 38, 42, 46, 58, 70, 78)]
+        front = [(width * .35, top + y, rgb_mix(BLUE, RED, y / 80)) for y in (30, 42, 70)]
+        return [swatch_check("纵向特征渐变按 40px 周期重启并保持相位", image, config, back, 2),
+                swatch_check("派生后层仍位于不平铺前层之下", image, config, front, 2)]
+    if number != "27":
+        raise ValueError(f"无背景派生对照 {number}")
+    # 原书四盒高度各 64，边框各 1。非对称图在水平、垂直方向均以 1/3 为分界。
+    margin = 8 * scale
+    step = margin + 66
+    top = margin + 1
+    right = width - 1
+    yellow = (255, 255, 0)
+    def pattern(x, y, size):
+        return [(x + size * u, y + size * v, color) for u, v, color in
+                ((.16, .16, RED), (.67, .16, BLUE), (.16, .67, GREEN), (.67, .67, yellow))]
+    placed = pattern(right - 20, top + 44, 20) + [(right - 2, top + 62, yellow), (right - 22, top + 55, PAPER)]
+    # 避开左上方原有的文字，取完整的远端瓷砖和相邻周期。
+    tiled = []
+    col = int((width * .84 - 1) // 12)
+    for tile in (col, col + 1):
+        tiled.extend(pattern(1 + tile * 12, top + step, 12))
+    tiled.append((width * .88, top + step + 19, PAPER))
+    # cover 采用内容宽为正方形边长，自左上裁下 64px；中下部依然是源图的上方颜色。
+    cover = [(1 + (width-2)*u, top + 2*step + y, color)
+             for u, color in ((.18, RED), (.66, BLUE)) for y in (30, 57)]
+    contain = pattern((width-64)/2, top + 3*step, 64)
+    contain.extend([(width/2 + sign * 36, top + 3*step + 42, PAPER) for sign in (-1, 1)])
+    return [swatch_check(name, image, config, points) for name, points in (
+        ("非对称图在右下 20px 尺寸内保持方向", placed), ("非对称图横向平铺周期与相位", tiled),
+        ("cover 等比放大后裁剪源图上段", cover), ("contain 保留全部四区并在两侧留白", contain))]

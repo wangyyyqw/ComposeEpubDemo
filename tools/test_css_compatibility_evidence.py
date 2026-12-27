@@ -14,6 +14,23 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_bleed_requires_full_margin_and_matching_plain_layout(self):
+        paper, blue, green = bytes([255] * 3), bytes([0, 0, 255]), bytes([0, 128, 0])
+        config = dict(insets=[0, 2, 0, 2], paperArgb=0xffffffff, dpr=1, contentWidth=4)
+        page = {"lines": [dict(displayText=label, rect=[0, i, 4, 1], sourceRanges=[[i, i+1]])
+                          for i, label in enumerate(("duokan-bleed: left", "-duokan-bleed: right", "普通段落对照"))]}
+        plain = (8, 3, 3, [paper*2 + color*4 + paper*2 for color in (blue, green, paper)])
+        rows = [blue*6 + paper*2, paper*2 + green*6, paper*8]
+
+        def statuses(control, layout):
+            return {r["status"] for r in evidence.bleed_control_checks((8, 3, 3, rows), config, layout, page, control)}
+
+        self.assertEqual({"通过"}, statuses(plain, page))
+        self.assertIn("失败", statuses(plain, {"lines": []}))
+        self.assertIn("失败", statuses((8, 3, 3, rows), page))
+        rows[0] = paper + blue*5 + paper*2
+        self.assertIn("失败", statuses(plain, page))
+
     def test_stacking_requires_current_successful_control(self):
         report = {}
         with patch.object(evidence, "matching_page") as match:

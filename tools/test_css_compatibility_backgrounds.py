@@ -49,3 +49,45 @@ class CssCompatibilityBackgroundsTest(unittest.TestCase):
                 result = backgrounds.swatch_check("色标", (2, 2, 3, rows), config, [(*point, backgrounds.RED)])
                 self.assertEqual("失败", result["status"])
                 self.assertEqual({"RGB": [None], "缺失采样点": [point]}, result["observed"])
+
+    def test_pattern_detects_shift_stretch_and_missing_areas(self):
+        width = 358
+        rows = [bytearray(bytes(backgrounds.PAPER) * width) for _ in range(310)]
+        config = dict(contentWidth=width, insets=[0]*4, dpr=1, baseFontSize=16, overrides={"fontSize": 16})
+        image = (width, len(rows), 3, rows)
+        palette = ((backgrounds.RED, backgrounds.BLUE), (backgrounds.GREEN, (255, 255, 0)))
+
+        def tile(left, top, w, h, paint_height):
+            for y in range(min(h, paint_height)):
+                for x in range(w):
+                    i = (x + left)*3
+                    rows[top+y][i:i+3] = bytes(palette[y*3 >= h][x*3 >= w])
+        tile(337, 53, 20, 20, 20)
+        for x in range(1, width - 12, 12):
+            tile(x, 83, 12, 12, 12)
+        tile(1, 157, 356, 356, 64)
+        tile(147, 231, 64, 64, 64)
+        def statuses():
+            return [c["status"] for c in backgrounds.background_control_checks("27", image, config)]
+        self.assertEqual(["通过"]*4, statuses())
+        for row in rows[53:73]:
+            row[337*3:357*3] = bytes(backgrounds.PAPER) * 20
+        tile(337, 53, 16, 16, 16)
+        for x in range(7, width - 12, 12):
+            tile(x, 83, 12, 12, 12)
+        tile(1, 157, 356, 64, 64)
+        tile(147, 231, 64, 160, 64)
+        self.assertEqual(["失败"]*4, statuses())
+
+    def test_vertical_repeat_rejects_stretch_and_phase_shift(self):
+        width = 160
+        config = dict(contentWidth=width, insets=[0]*4, dpr=1, baseFontSize=16, overrides={"fontSize": 16})
+        for period, phase, status in ((40, 0, "通过"), (80, 0, "失败"), (40, 10, "失败")):
+            rows = [bytes(backgrounds.PAPER)*width for _ in range(10)]
+            for y in range(80):
+                red = round(255*y/80)
+                front = bytes((red, 0, 255-red))
+                back = bytes((0, round(255*(1-((y-phase) % period)/period)), 0))
+                rows.append(front*80 + back*80)
+            checks = backgrounds.background_control_checks("29", (width, 90, 3, rows), config)
+            self.assertEqual([status, "通过"], [c["status"] for c in checks])

@@ -1,4 +1,4 @@
-"""从冻结样例派生表格自然宽与行高对照，保留原始输入。"""
+"""从冻结样例派生背景、表格自然宽与行高对照，保留原始输入。"""
 
 import argparse
 from html import escape
@@ -10,6 +10,33 @@ from zipfile import ZipFile, ZipInfo
 from capture_compose import capture
 from capture_validation import validate_capture
 from css_compatibility import CHAPTER, CSS, choose_cases, epub_entries, epub_input, output_directory, read_json, xhtml
+
+
+# 24×24 位图：左侧八列、上方八行分别分区，四区依次为红蓝、绿黄。
+PATTERN_PNG = ("iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAJklEQVR4nGP4z8CAFeEQxo1GDRrRBuG0"
+               "gEQ0atCoQaMGjRpEoUEAa5I87t+u//QAAAAASUVORK5CYII=")
+
+
+def background_control_bytes(archive, number):
+    css = archive.read(CSS).decode()
+    original = ('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAIklEQVR4nGM0TjvDQApgIkk1w6gG4'
+                'gATkergYFQDMYBkDQB2OQGFVVAHNQAAAABJRU5ErkJggg==')
+    before, after = {
+        "27": (original, PATTERN_PNG),
+        "29": ("linear-gradient(90deg, #00ff00, #000000)", "linear-gradient(180deg, #00ff00, #000000)"),
+        "60": (".bleed {", ".bleed { background:blue; } .bleed-r { background:green; } .bleed {"),
+    }[number.removesuffix("-none")]
+    if number == "60-none":
+        css = css.replace("duokan-bleed: left;", "duokan-bleed: none;").replace(
+            "-duokan-bleed: right;", "-duokan-bleed: none;")
+    if css.count(before) != 1:
+        raise ValueError(f"{number} 冻结背景的对照目标不唯一或不存在")
+    output = BytesIO()
+    with ZipFile(output, "w") as derived:
+        for item in archive.infolist():
+            data = css.replace(before, after).encode() if item.filename == CSS else archive.read(item.filename)
+            derived.writestr(item, data)
+    return output.getvalue()
 
 
 def control_body(number, body):
@@ -34,6 +61,8 @@ def control_body(number, body):
 
 def control_bytes(epub, number):
     with ZipFile(epub) as archive:
+        if number in ("27", "29", "60", "60-none"):
+            return background_control_bytes(archive, number)
         chapter = archive.read(CHAPTER).decode()
         css = archive.read(CSS).decode()
     body = chapter.split("<body>")[1].split("</body>")[0]
@@ -72,7 +101,7 @@ def main():
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
     root = output_directory(args.out)
-    cases = choose_cases(read_json(args.suite / "manifest.json"), ["32", "33", "39"], None)
+    cases = choose_cases(read_json(args.suite / "manifest.json"), ["27", "29", "32", "33", "39", "60"], None)
     (root / "inputs").mkdir(parents=True)
     books = {}
     for case in cases:
@@ -80,6 +109,10 @@ def main():
         path = root / "inputs" / f"{number}.epub"
         path.write_bytes(control_bytes(epub_input(args.suite, case), number))
         books[number] = path
+        if number == "60":
+            plain = root / "inputs" / "60-none.epub"
+            plain.write_bytes(control_bytes(epub_input(args.suite, case), "60-none"))
+            books["60-none"] = plain
     for mode, paths in (("capture", list(books.values())), ("author", [books["39"]])):
         capture(argparse.Namespace(epub=paths, fonts=args.fonts, out=root / mode,
                                    author_style=mode == "author", preset="snapshot", online=False))

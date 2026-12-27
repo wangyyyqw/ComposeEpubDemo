@@ -2,6 +2,7 @@
 """按样例核对独立的原文、版式、分页和像素断言，汇总已取得的证据。"""
 
 import argparse
+import base64
 from collections import Counter
 from itertools import groupby
 import html
@@ -14,7 +15,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
-from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks
+from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks, background_control_checks, pixel
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
 from css_compatibility_cjk_spacing import CASES as CJK_SPACING_CASES, authored_cjk_spacing_checks
 from css_compatibility_controls import control_pages
@@ -665,7 +666,23 @@ def bleed_checks(image, config, lines):
     return results
 
 
-def case_checks(case, chapter, config, directory, preset):
+def fixed_root_background_pixels(epub, image, config):
+    with ZipFile(epub) as archive:
+        encoded, = re.findall(rb'background-image:\s*url\("data:image/png;base64,([A-Za-z0-9+/=]+)"\)', archive.read(CSS))
+    w, h, channels, rows = png_decode(base64.b64decode(encoded, validate=True))
+    if (w, h, channels) != (1, 1, 3):
+        raise ValueError("固定根背景应为单像素 RGB 位图")
+    source = tuple(rows[0][:3])
+    width, height = config["contentWidth"], config["contentHeight"]
+    points = [(4, height // 2), (width // 2, height // 2),
+              (width - 4, height // 2), (width - 4, height - 4)]
+    actual = [pixel(image, config, x, y) for x, y in points]
+    passed = all(sample == source for sample in actual)
+    return check("固定根背景远端视口采样色", "实绘", {"采样点": points, "1×1 源图 RGB": source}, actual,
+                 passed)
+
+
+def case_checks(case, chapter, config, directory, preset, epub):
     pages = chapter["pages"]
     lines = [line for page in pages for line in page["lines"]]
     number = case["id"]
@@ -737,6 +754,8 @@ def case_checks(case, chapter, config, directory, preset):
         png = png_decode((directory / pages[0]["png"]).read_bytes())
         verify = border_pixels if number == "82" else emphasis_pixels
         results.extend(verify(png, config, lines))
+        if number == "82":
+            results.append(fixed_root_background_pixels(epub, png, config))
     elif number == "115":
         results.extend(media_checks(lines, config["contentWidth"]))
     elif number == "118":
@@ -900,6 +919,46 @@ def author_layout_checks(number, epub, layout, directory, fonts, controls=None):
     return authored_font_metric_checks(number, pages, config, (document, css), assets)
 
 
+def bleed_control_checks(image, config, original, derived, plain_image):
+    def geometry(page):
+        return [(line["displayText"], line["rect"], line["sourceRanges"]) for line in page["lines"]]
+
+    same = geometry(original) == geometry(derived)
+    results = [check("相同背景下切换出血不改变文字与来源行框", "布局", True, same, same)]
+    paper = tuple(config["paperArgb"] >> bit & 255 for bit in (16, 8, 0))
+    _, right, _, left = config["insets"]
+    for label, colors in (("duokan-bleed: left", ((0, 0, 255), paper)),
+                          ("-duokan-bleed: right", (paper, (0, 128, 0))), ("普通段落对照", (paper, paper))):
+        rect, = [line["rect"] for line in derived["lines"] if line["displayText"].startswith(label)]
+        y = rect[1] + rect[3] / 2
+        if colors != (paper, paper):
+            fill = next(color for color in colors if color != paper)
+            interior = (0, y, config["contentWidth"], 1)
+            amounts = [color_counts(png, config, interior)[fill] for png in (image, plain_image)]
+            results.append(check(label + " 的正文背景", "实绘", "启用和禁用出血的正文均有等量底色",
+                                 amounts, amounts[0] == amounts[1] > 0))
+        for side, x, size, color in (("左", -left, left, colors[0]), ("右", config["contentWidth"], right, colors[1])):
+            counts = color_counts(image, config, (x, y, size, 1))
+            total = size * config["dpr"] ** 2
+            plain = color_counts(plain_image, config, (x, y, size, 1))
+            results.append(check(label + " 的" + side + "侧至纸边", "实绘", {"RGB": color, "像素数": total},
+                                 {"目标色": counts[color], "禁用出血时纸色": plain[paper]},
+                                 total > 0 and counts[color] == plain[paper] == total))
+    return results
+
+
+def background_comparison(number, root, epub, layout):
+    page, = control_pages(root, number, epub, layout)
+    image = png_decode((root / "capture" / number / page["png"]).read_bytes())
+    if number == "60":
+        # 页首纯文字会回收行距，保持两组背景相同，仅切换出血以隔离行框差异。
+        plain, = control_pages(root, "60-none", epub, layout)
+        plain_image = png_decode((root / "capture" / "60-none" / plain["png"]).read_bytes())
+        return "装饰实际出血范围", bleed_control_checks(image, layout["config"], plain, page, plain_image)
+    label = "后层纵向平铺相位" if number == "29" else "纯色位图的平铺相位和 cover 采样范围"
+    return label, background_control_checks(number, image, layout["config"])
+
+
 def z_index_hit_checks(report, case, preset, layout):
     matching_page(report, case, preset, layout)
     control = report.get("zIndexControl")
@@ -923,7 +982,7 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
         layout, directory = load_sample(root, preset, epub, case)
         chapter = layout["chapters"][0]
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
-        result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
+        result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset, epub)
         if case["id"] in {"34", "89", "95"} or case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
             controls = linked.get("controls") if preset == "snapshot" else None
             checks = author_layout_checks(case["id"], epub, layout, directory, fonts, controls)
@@ -932,6 +991,13 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != "专属行为证据"] + checks
+        if preset == "snapshot" and linked.get("controls") and case["id"] in {"27", "29", "60"}:
+            controls = linked["controls"]
+            if (controls / "inputs" / (case["id"] + ".epub")).exists():
+                missing, checks = background_comparison(case["id"], controls, epub, layout)
+                result["controls"] = str(controls)
+                result["independentChecks"] = [item for item in result["independentChecks"]
+                                               if item["name"] != missing] + checks
         hit_checks = {"36": transform_hit_checks, "68": z_index_hit_checks, "96": clip_hit_checks}
         if linked.get("hits") and preset == "snapshot" and case["id"] in hit_checks:
             checker = hit_checks[case["id"]]
@@ -993,7 +1059,7 @@ def main():
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
     parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换、叠放与裁剪命中报告")
-    parser.add_argument("--controls", type=Path, help="可选独立列宽和行高对照采集目录")
+    parser.add_argument("--controls", type=Path, help="可选独立背景、出血、列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])

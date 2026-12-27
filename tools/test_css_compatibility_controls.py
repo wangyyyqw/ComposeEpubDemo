@@ -1,4 +1,6 @@
+from base64 import b64decode
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -6,7 +8,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from css_compatibility import CHAPTER, CSS, xhtml
-from css_compatibility_controls import control_body, control_bytes, control_pages
+from css_compatibility_controls import PATTERN_PNG, control_body, control_bytes, control_pages
+from epub_adapt import png_decode
 
 
 class ControlTests(unittest.TestCase):
@@ -20,6 +23,34 @@ class ControlTests(unittest.TestCase):
         self.assertIn('>A&amp;B</p>', result)
         with self.assertRaises(ValueError):
             control_body("33", fixed)
+
+    def test_pattern_and_background_derivations_only_change_one_css_token(self):
+        width, height, channels, rows = png_decode(b64decode(PATTERN_PNG))
+        self.assertEqual((24, 24, 3), (width, height, channels))
+        for y, row in enumerate(rows):
+            left, right = ((255, 0, 0), (0, 0, 255)) if y < 8 else ((0, 255, 0), (255, 255, 0))
+            self.assertEqual(bytes(left)*8 + bytes(right)*16, row)
+        png = ("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAIklEQVR4nGM0TjvDQApgIkk1w6gG4"
+               "gATkergYFQDMYBkDQB2OQGFVVAHNQAAAABJRU5ErkJggg==")
+        for number, old, new in (("27", png, PATTERN_PNG),
+                                  ("29", "linear-gradient(90deg, #00ff00, #000000)",
+                                   "linear-gradient(180deg, #00ff00, #000000)")):
+            with self.subTest(number=number), TemporaryDirectory() as temp:
+                path = Path(temp) / "book.epub"
+                css = f".box{{background:{old};margin:12px}}"
+                with ZipFile(path, "w") as archive:
+                    archive.writestr(CSS, css)
+                    archive.writestr(CHAPTER, b"<p>fixture</p>")
+                    archive.writestr("EPUB/extra", bytes(range(255)))
+                with ZipFile(path) as original, ZipFile(BytesIO(control_bytes(path, number))) as derived:
+                    self.assertEqual(original.namelist(), derived.namelist())
+                    for entry in original.namelist():
+                        expected = css.replace(old, new).encode() if entry == CSS else original.read(entry)
+                        self.assertEqual(expected, derived.read(entry))
+                with ZipFile(path, "w") as archive:
+                    archive.writestr(CSS, css + css)
+                with self.assertRaisesRegex(ValueError, "不唯一"):
+                    control_bytes(path, number)
 
     def test_reject_modified_book_and_environment(self):
         with TemporaryDirectory() as temp:
