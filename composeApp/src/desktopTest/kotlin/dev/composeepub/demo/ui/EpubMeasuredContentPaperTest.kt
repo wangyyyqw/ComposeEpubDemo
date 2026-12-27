@@ -58,7 +58,33 @@ class EpubMeasuredContentPaperTest {
         }
 
     @Test
-    fun `正式阅读组件模式切换保留同测量条件页面并记录反向失效`() = withDisplayBoxBook(DisplayBoxBookSpec("<p>${"模式切换正文 ".repeat(120)}</p>")) { book ->
+    fun `分页首帧取得实测尺寸后启动分页且真实零宽仍暂停`() =
+        withDisplayBoxBook(DisplayBoxBookSpec("<p>首帧实测正文</p>")) { book ->
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+            try {
+                withDisplayBoxSession(book, resources) { reader, _ ->
+                    val size = IntSize(220, 160)
+                    val preferences = measuredPreferences()
+                    withMeasuredScene(reader, size) { scene, turn, frame ->
+                        scene.setContent { EpubReader(reader, Modifier.fillMaxSize(), preferences, turn) }
+                        frame()
+                        withTimeout(5_000) {
+                            while (reader.currentPage == null) delay(1)
+                        }
+                        assertEquals(size, assertNotNull(reader.currentPage).measuredViewport())
+                        scene.size = IntSize(0, size.height)
+                        frame()
+                        withTimeout(5_000) {
+                            while (reader.currentPage != null) delay(1)
+                        }
+                    }
+                }
+            } finally { resources.close(); removeDisplayBoxCache(directory) }
+        }
+
+    @Test
+    fun `正式阅读组件同尺寸模式往返复用原分页`() = withDisplayBoxBook(DisplayBoxBookSpec("<p>${"模式切换正文 ".repeat(120)}</p>")) { book ->
         val directory = displayBoxCacheDirectory()
         val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
         try {
@@ -104,9 +130,8 @@ class EpubMeasuredContentPaperTest {
                         }
                     }
                     val returnedPage = assertNotNull(reader.currentPage)
-                    // 返回分页时纸面视口与滚动正文视口不同，另触发一次分页请求失效。
-                    assertTrue(reader.navigationVersion > scrollVersion + 1)
-                    assertNotSame(page, returnedPage)
+                    assertEquals(scrollVersion + 1, reader.navigationVersion)
+                    assertSame(page, returnedPage)
                     assertEquals(ReadingLayoutMode.Paged, reader.readingLayoutMode)
                 } finally { scene.close(); surface.close() }
             }

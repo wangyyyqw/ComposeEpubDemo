@@ -25,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -79,6 +81,7 @@ import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 
 internal data class ReaderPaperGeometry(val viewport: IntSize, val contentOrigin: Offset)
@@ -126,20 +129,19 @@ internal fun ReaderPaper(
     }
     val density = LocalDensity.current
     // 安全区内实测分页尺寸，画布和翻页手势始终共用完整窗口坐标。
-    var safeSize by remember { mutableStateOf(IntSize.Zero) }
+    val measuredSize = remember { mutableStateOf<IntSize?>(null) }
+    val safeSize = measuredSize.value ?: IntSize.Zero
     val safeOrigin = Offset(
         contentInsets.getLeft(density, LocalLayoutDirection.current).toFloat(),
         contentInsets.getTop(density).toFloat(),
     )
-    val window = Rect(
-        -safeOrigin.x, -safeOrigin.y,
-        safeSize.width + contentInsets.getRight(density, LocalLayoutDirection.current).toFloat(),
-        safeSize.height + contentInsets.getBottom(density).toFloat(),
+    val windowEndInsets = Offset(
+        contentInsets.getRight(density, LocalLayoutDirection.current).toFloat(), contentInsets.getBottom(density).toFloat(),
     )
     val activeMeasurer = measurer ?: remember(reader) {
         TextMeasurer(reader.fontResolver, Density(1f, 1f), LayoutDirection.Ltr)
     }
-    val geometry = rememberPaperGeometry(reader, turn, safeSize, preferences, window, activeMeasurer)
+    val geometry = rememberPaperGeometry(reader, turn, measuredSize, preferences, safeOrigin, windowEndInsets, activeMeasurer)
     val scope = rememberCoroutineScope()
     val menuCallback = rememberUpdatedState(interaction.onOpenMenu)
     val footnotes = remember(reader, turn, scope) { ReaderFootnoteController(reader, turn, scope) }
@@ -165,7 +167,7 @@ internal fun ReaderPaper(
         ReaderPageCanvas(reader, turn, origin, palette, Rect(safeOrigin, safeSize.toSize()), galleries)
         val stationary by remember(turn) { derivedStateOf { turn.offset == 0f } }
         if (interaction.enabled && stationary) reader.currentPage?.let { galleries.Controls(it, origin) }
-        Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { safeSize = it }) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { measuredSize.value = it }) {
             PaperOverlays(reader, turn, preferences, palette)
         }
         visiblePopup?.let { popup ->
@@ -180,26 +182,34 @@ internal fun ReaderPaper(
 private fun rememberPaperGeometry(
     reader: ReaderSession,
     turn: PageTurn,
-    safeSize: IntSize,
+    measuredSize: State<IntSize?>,
     preferences: ReaderPreferences,
-    window: Rect,
+    safeOrigin: Offset,
+    windowEndInsets: Offset,
     measurer: TextMeasurer,
 ): ReaderPaperGeometry {
-    val density = LocalDensity.current
-    val geometry = readerPaperGeometry(safeSize, density.density, preferences.margins, preferences.cornerInfo,
-        preferences.showDeviceStatus)
+    val density = LocalDensity.current.density
+    val layoutForSize = remember(preferences.margins, preferences.cornerInfo, preferences.showDeviceStatus, density) {
+        { size: IntSize -> readerPaperGeometry(size, density, preferences.margins, preferences.cornerInfo, preferences.showDeviceStatus) }
+    }
     val readerStyle = remember(preferences.fontSizePx, preferences.lineHeightMultiplier, preferences.paragraphSpacingPx) {
         preferences.readerStyle()
     }
-    val paper = window.translate(-geometry.contentOrigin).let {
-        Rect(it.topLeft / density.density, it.bottomRight / density.density)
-    }
     val dark = !preferences.inkMode && preferences.appearance.resolve(isSystemInDarkTheme()).isDark
-    LaunchedEffect(reader, geometry.viewport, measurer, readerStyle, density.density, paper, dark) {
-        turn.reset()
-        reader.setEpubContentSize(geometry.viewport, measurer, readerStyle, density.density, paper, dark)
+    val measurement by rememberUpdatedState { size: IntSize ->
+        val layout = layoutForSize(size)
+        val window = Rect(-safeOrigin, Offset(size.width.toFloat(), size.height.toFloat()) + windowEndInsets)
+            .translate(-layout.contentOrigin)
+        layout.viewport to Rect(window.topLeft / density, window.bottomRight / density)
     }
-    return geometry
+    LaunchedEffect(reader, turn, measuredSize, readerStyle, density, dark, measurer) {
+        // 布局回调一旦给出尺寸即可排版。实际零尺寸仍通知会话暂停，首次尚未测量时保留已有分页。
+        snapshotFlow { measuredSize.value?.let(measurement) }.filterNotNull().collect { (viewport, paper) ->
+            turn.reset()
+            reader.setEpubContentSize(viewport, measurer, readerStyle, density, paper, dark)
+        }
+    }
+    return layoutForSize(measuredSize.value ?: IntSize.Zero)
 }
 
 @Composable
