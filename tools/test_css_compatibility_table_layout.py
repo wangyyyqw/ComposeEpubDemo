@@ -113,3 +113,42 @@ class TableLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NaturalWidthTests(unittest.TestCase):
+    def verify(self, number, page, control):
+        root = ElementTree.fromstring(AUTHOR_32 if number == "32" else AUTHOR_33)
+        checks = authored_table_layout_checks(number, [page], CONFIG, root, [control])
+        return {item["name"]: item["status"] for item in checks}
+
+    def line(self, text, width, weight=400):
+        return {"displayText": text, "rect": [0, 0, width, 23.4], "startCfi": "epubcfi(/6/2!/4/6/1:0)",
+                "style": {"fontFamily": "builtin_song", "fontSize": 14.625,
+                          "usedFontSize": 14.625, "fontWeight": weight}}
+
+    def test_merged_grid_can_pass_relative_checks_with_wrong_column_ratio(self):
+        page = merged_page()
+        lines = [self.line(line["displayText"], 28, 700 if i < 2 else 400)
+                 for i, line in enumerate(page["lines"])]
+        control = {"objects": [], "lines": lines}
+        result = self.verify("32", page, control)
+        self.assertEqual("通过", result["三列四行及横纵跨格"])
+        self.assertEqual("失败", result["精确自动列宽"])
+        lines[0]["rect"][2] = 100
+        self.assertEqual("失败", self.verify("32", page, control)["跨格自然宽"])
+
+    def test_fixed_override_and_auto_width_fail_independently(self):
+        page = fixed_page()
+        control = {"objects": deepcopy(page["objects"][:4]), "lines": page["lines"][:5] +
+                   [self.line(line["displayText"], 28) for line in page["lines"][5:]]}
+        result = self.verify("33", page, control)
+        self.assertEqual("通过", result["后续行宽度声明对照"])
+        self.assertEqual("失败", result["精确自动列宽"])
+        for obj, width in zip(page["objects"][4:], [143.2, 214.8]*2):
+            obj["rect"][2] = width
+        control["objects"][2]["rect"][2] += 1
+        result = self.verify("33", page, control)
+        self.assertEqual("失败", result["后续行宽度声明对照"])
+        self.assertEqual("通过", result["精确自动列宽"])
+        control["lines"][-1]["style"]["fontWeight"] = 700
+        self.assertEqual("失败", self.verify("33", page, control)["精确自动列宽"])

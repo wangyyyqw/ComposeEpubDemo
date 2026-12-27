@@ -196,7 +196,50 @@ def text_check(number, tables, lines, rects, config):
                  not errors and not invalid and not fragments)
 
 
-def authored_table_layout_checks(number, pages, config, author_root):
+def table_controls(number, tables, rects, config, pages):
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    available = config["contentWidth"]
+    table = tables[-1]
+    controls = cell_rects(obj for page in pages for obj in page["objects"] if obj["kind"] == "cell")
+    checks = []
+    if number == "33":
+        expected = {cell.path: [rects[cell.path]] for cell in tables[0]}
+        checks.append(check("后续行宽度声明对照", "布局", expected, dict(controls), controls == expected))
+    lines = [line for page in pages for line in page["lines"]]
+    if number == "33":
+        lines = [line for line in lines if not any(line["startCfi"].split("!")[-1].startswith(path + "/")
+                                                  for path in controls if path)]
+    observed = [line["displayText"] for line in lines]
+    texts = [cell.text for cell in table]
+    if observed != texts or len(pages) != 1:
+        return checks + [check("独立单行对照", "原文", texts, observed, False)]
+    inset = (10 if number == "32" else 8) * scale + 1
+    widths = [math.ceil(line["rect"][2]) + inset for line in lines]
+    minimum = [max(w for cell, w in zip(table, widths) if cell.column == col and cell.columns == 1)
+               for col in range(3 if number == "32" else 2)]
+    # 冻结的跨列表头未撑宽前两列，不把这个比例公式外推到需要重新分配的跨格。
+    if number == "32" and widths[0] > sum(minimum[:2]):
+        return [check("跨格自然宽", "布局", sum(minimum[:2]), widths[0], False)]
+    columns = ([available * w / sum(minimum) for w in minimum] if number == "32"
+               else [available * .4, available * .6])
+    expected = [sum(columns[cell.column:cell.column + cell.columns]) for cell in table]
+    measured = [rects[cell.path][2] for cell in table]
+    fits = all(width <= target for width, target in zip(widths, expected))
+    matches = all(near(a, b) for a, b in zip(expected, measured))
+    valid = all(valid_control_line(line, scale, number == "32" and cell.row == 0)
+                for cell, line in zip(table, lines))
+    return checks + [check("精确自动列宽", "独立单行测量", expected,
+                           {"实测": measured, "单格自然宽": widths, "字体匹配": valid}, valid and fits and matches)]
+
+
+def valid_control_line(line, scale, bold):
+    style = line["style"]
+    return (line["rect"][2] > 0 and style["fontFamily"] == "builtin_song" and
+            style["fontWeight"] == (700 if bold else 400) and near(style["fontSize"], 13 * scale)
+            and near(style["usedFontSize"], 13 * scale))
+
+
+def authored_table_layout_checks(number, pages, config, author_root, control_pages=None):
     if number not in CASES:
         return []
     tables = author_tables(author_root) if author_root is not None else []
@@ -215,8 +258,10 @@ def authored_table_layout_checks(number, pages, config, author_root):
         return [ownership]
     rects = {path: measured[path][0] for path in expected}
     checks = [ownership, *geometry_checks(number, tables, rects, config),
-              text_check(number, tables, page["lines"], rects, config),
-              check("精确自动列宽", "布局", "独立内在宽度参照", "样例只验证作者网格的相对约束", None)]
+              text_check(number, tables, page["lines"], rects, config)]
+    if control_pages is not None:
+        return checks + table_controls(number, tables, rects, config, control_pages)
+    checks.append(check("精确自动列宽", "布局", "独立内在宽度参照", "样例只验证作者网格的相对约束", None))
     if number == "33":
         checks.append(check("后续行宽度声明对照", "布局", "变更后续行宽度声明并保持首行布局", None, None))
     return checks

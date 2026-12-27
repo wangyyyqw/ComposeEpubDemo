@@ -50,6 +50,33 @@ def statuses(checks):
 
 
 class CssCompatibilityFontMetricsTest(unittest.TestCase):
+    def test_guarded_units_reject_wrong_edges_and_author_override(self):
+        sizes = [15, 23.8, 20.4, 44 / 3, 19.2, 17, 17, 17]
+        reader_sizes = [value * 1.125 for value in sizes]
+        reader_heights = [value * 1.6 for value in reader_sizes]
+        contents = [("正文",)] * 8
+        document, pages = layout_fixture(UNIT_CLASSES, contents, reader_sizes, reader_heights)
+        config = {"baseFontSize": 16, "overrides": {"fontSize": 18, "lineHeight": 1.6}, "trimTextEdges": True}
+
+        def guarded(fonts, heights):
+            return layout_fixture(("", *UNIT_CLASSES, ""), [("首部守卫",), *contents, ("尾部守卫",)],
+                                  [17, *fonts, 17], [27, *heights, 27])[1]
+
+        reader = guarded(reader_sizes, reader_heights)
+        author = guarded(sizes, [24, 38.08, 32.64, 23.466667, 30.72, None, 28, 25.5])
+
+        def verify():
+            assets = {"readerPages": reader, "authorPages": author}
+            return statuses(metrics.authored_font_metric_checks("39", pages, config, (document, UNITS_CSS), assets))
+
+        self.assertEqual({"通过"}, set(verify().values()))
+        reader[0]["lines"][1]["rect"][3] = 23
+        author[0]["lines"][-2]["rect"][3] = 27.2
+        author[0]["lines"][6]["style"]["lineHeight"] = 27.2
+        self.assertEqual("失败", verify()["阅读对照 .px 未裁减行盒高度"])
+        self.assertEqual("失败", verify()["作者对照 .lhpct 未裁减行盒高度"])
+        self.assertEqual("失败", verify()["作者对照 .lhn lineHeight"])
+
     def test_font_units_reject_wrong_relative_reference_point_conversion_and_run_size(self):
         size = [16.875, 26.775, 22.95, 16.5, 21.6, 19.125, 19.125, 19.125]
         heights = [27, 42.84, 36.72, 26.4, 34.56, 30.6, 30.6, 30.6]

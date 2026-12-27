@@ -36,10 +36,9 @@ def fontsize(value, scale, parent, root):
     return float(number) * factors[unit]
 
 
-def author_paragraphs(document, pages):
+def author_paragraphs(document, pages, start=0):
     """按作者节点的 UTF-16 区间找到首行和全部续行，跨页时保留每行的页身份。"""
     records = [(page, index, line) for page in pages for index, line in enumerate(page["lines"])]
-    start = 0
     for node in document.iter():
         if node.tag.rsplit("}", 1)[-1] != "p":
             continue
@@ -81,7 +80,7 @@ def line_height_check(label, lines, config, expected):
                  all(close_size(height, expected) for height in interior))
 
 
-def units_checks(paragraphs, rules, config):
+def units_checks(paragraphs, rules, config, controlled_edges=False, guarded=False):
     override = config["overrides"]
     base = config["baseFontSize"]
     scale = (override.get("fontSize") or base) / base
@@ -102,11 +101,32 @@ def units_checks(paragraphs, rules, config):
             height = size * multiplier
         else:
             continue
-        results.extend((metric_check(selector, lines, "lineHeight", height),
-                        line_height_check(selector, lines, config, height)))
-    if override.get("lineHeight") is not None:
+        results.append(metric_check(selector, lines, "lineHeight", height))
+        if guarded and height is None:
+            heights = [line["rect"][3] for _, _, line in lines]
+            results.append(check(selector + " 自然行高", "布局", "无指定行高且行盒为正", heights,
+                                 bool(heights) and all(value > 0 for value in heights)))
+        elif not (controlled_edges and selector in (".px", ".lhpct")):
+            results.append(line_height_check(selector, lines, config, height))
+    if override.get("lineHeight") is not None and not controlled_edges and not guarded:
         results.append(check("normal、28px 与 150% 的作者行高", "布局与级联", "无阅读行高覆盖的对照",
                              "当前使用阅读行高", None))
+    return results
+
+
+def units_control_checks(document, rules, config, reader_pages, author_pages):
+    """原书的八个正文段整体后移四个 UTF-16 单位，再按同一套作者规则逐行核对。"""
+    results = []
+    author_config = dict(config, overrides={}, baseLineHeight=1.6)
+    for mode, pages, settings in (("阅读", reader_pages, config), ("作者", author_pages, author_config)):
+        lines = [line for page in pages for line in page["lines"]]
+        guards = [lines[0]["displayText"], lines[-1]["displayText"]] if lines else []
+        results.append(check(mode + "首尾守卫", "原文", ["首部守卫", "尾部守卫"], guards,
+                             guards == ["首部守卫", "尾部守卫"]))
+        paragraphs = author_paragraphs(document, pages, start=len("首部守卫"))
+        for item in units_checks(paragraphs, rules, settings, guarded=True):
+            item["name"] = mode + "对照 " + item["name"]
+            results.append(item)
     return results
 
 
@@ -191,5 +211,9 @@ def authored_font_metric_checks(number, pages, config, author, assets=None):
         return [check("找到作者字号对照段", "原文", expected, actual, False)]
     rules = author_rules(css)
     if number == "39":
+        controls = (assets or {}).get("readerPages"), (assets or {}).get("authorPages")
+        if all(controls):
+            return units_checks(paragraphs, rules, config, controlled_edges=True) + \
+                units_control_checks(document, rules, config, *controls)
         return units_checks(paragraphs, rules, config)
     return adjustment_checks(paragraphs, rules, config, assets or {})

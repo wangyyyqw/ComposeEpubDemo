@@ -17,6 +17,7 @@ from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, 
 from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
 from css_compatibility_cjk_spacing import CASES as CJK_SPACING_CASES, authored_cjk_spacing_checks
+from css_compatibility_controls import control_pages
 from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasis_checks
 from css_compatibility_font_metrics import CASES as FONT_CASES, author_paragraphs, authored_font_metric_checks
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
@@ -865,7 +866,7 @@ def column_flow_checks(chapter, config, document, image=None):
     return results
 
 
-def author_layout_checks(number, epub, layout, directory, fonts):
+def author_layout_checks(number, epub, layout, directory, fonts, controls=None):
     chapter = layout["chapters"][0]
     document = author_document(epub, chapter["path"])
     pages, config = chapter["pages"], layout["config"]
@@ -875,7 +876,8 @@ def author_layout_checks(number, epub, layout, directory, fonts):
         image = png_decode((directory / pages[0]["png"]).read_bytes()) if len(pages) == 1 else None
         return column_flow_checks(chapter, config, document, image)
     if number in TABLE_CASES:
-        return authored_table_layout_checks(number, pages, config, document)
+        comparison = control_pages(controls, number, epub, layout) if controls and number in {"32", "33"} else None
+        return authored_table_layout_checks(number, pages, config, document, comparison)
     with ZipFile(epub) as archive:
         css = archive.read(CSS).decode("utf-8")
     assets = {}
@@ -884,6 +886,9 @@ def author_layout_checks(number, epub, layout, directory, fonts):
         if font.is_file():
             assets["font"] = font.read_bytes()
             assets["pages"] = {p["png"]: png_decode((directory / p["png"]).read_bytes()) for p in pages}
+    if controls and number == "39":
+        assets["readerPages"] = control_pages(controls, number, epub, layout)
+        assets["authorPages"] = control_pages(controls, number, epub, layout, "author")
     return authored_font_metric_checks(number, pages, config, (document, css), assets)
 
 
@@ -901,7 +906,10 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
         result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
         if case["id"] in {"34", "89", "95"} or case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
-            checks = author_layout_checks(case["id"], epub, layout, directory, fonts)
+            controls = linked.get("controls") if preset == "snapshot" else None
+            checks = author_layout_checks(case["id"], epub, layout, directory, fonts, controls)
+            if controls and case["id"] in {"32", "33", "39"}:
+                result["controls"] = str(controls)
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != "专属行为证据"] + checks
@@ -957,6 +965,7 @@ def main():
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
+    parser.add_argument("--controls", type=Path, help="可选独立列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
@@ -974,7 +983,7 @@ def main():
             if combination := case.get("combination"):
                 name = "ReaderPagePaintSpanOrderTest" if "跨页" in combination else "CssCalculationPaginationTest"
                 related = [files[name]]
-            linked = {"regression": related, "runtime": runtime.get((case["name"], preset, 0))}
+            linked = {"controls": args.controls, "regression": related, "runtime": runtime.get((case["name"], preset, 0))}
             results.append(inspect_case(args.suite, args.capture, case, preset, linked, args.fonts))
         scope, metrics, report = make_report(results)
         with TemporaryDirectory(prefix=".css-evidence-", dir=out.parent) as temp:
