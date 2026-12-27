@@ -58,11 +58,15 @@ def painted_box_width(image, config, lines):
     return result
 
 
+def sepia_color(source, strength):
+    matrix = ((.393, .769, .189), (.349, .686, .168), (.272, .534, .131))
+    return [min(255, v * (1 - strength) + strength * sum(a * b for a, b in zip(row, source)))
+            for row, v in zip(matrix, source)]
+
+
 def filtered_color(image, config, lines):
     # CSS Filter Effects 1 的 sepia 矩阵，先按作者强度插值，再合成到纸色。
-    matrix = ((.393, .769, .189), (.349, .686, .168), (.272, .534, .131))
-    sepia = [v * .4 + .6 * sum(a * b for a, b in zip(row, SOURCE_BLUE))
-             for row, v in zip(matrix, SOURCE_BLUE)]
+    sepia = sepia_color(SOURCE_BLUE, .6)
     paper = [(config["paperArgb"] >> shift) & 255 for shift in (16, 8, 0)]
     gray = sum(a * b for a, b in zip((.2126, .7152, .0722), SOURCE_BLUE))
     result = []
@@ -322,20 +326,34 @@ def border_lighting(image, config, lines):
     return result
 
 
-def backdrop_grayscale(image, config, lines):
-    target = find_line(lines, "blur + grayscale")
-    if not target:
-        return [check("玻璃卡片采样背板", "实绘", "先定位灰度玻璃卡片", [], None)]
-    x, y = target["rect"][:2]
-    inside = color_counts(image, config, (x + 125, y + 30, 25, 15))
-    outside = color_counts(image, config, (290, 5, 30, 9))
+def backdrop_cards(image, config, lines):
+    glass = find_line(lines, "blur + grayscale")
+    dark = find_line(lines, "sepia + brightness")
+    if not glass or not dark:
+        return [check("背板滤镜卡片", "实绘", "两张卡片及其正文", [], False)]
     original = ((249, 229, 210), (231, 243, 255))
-    muted = sum(count for rgb, count in inside.items() if max(rgb) - min(rgb) < 8 and min(rgb) < 250)
+    outside = color_counts(image, config, (290, 5, 30, 9))
+    x, y = glass["rect"][:2]
+    muted = color_counts(image, config, (x + 125, y + 30, 25, 15))
+    # 原图两种底色的亮度约为 232 和 241。模糊后应比两者单独去色并叠白更均匀。
+    levels = [sum(rgb) / 3 for rgb in muted]
+    smooth = bool(levels) and min(levels) >= 236 and max(levels) <= 248 and max(levels) - min(levels) < 4
+    x, y = dark["rect"][:2]
+    tinted = color_counts(image, config, (x + 125, y + 30, 25, 15))
+    targets = [tuple(round(.65 * min(255, v * 1.1) + .35 * fg)
+                     for v, fg in zip(sepia_color(rgb, .65), (20, 70, 90))) for rgb in original]
+    hits = [sum(n for rgb, n in tinted.items() if all(abs(a - b) <= 2 for a, b in zip(rgb, target)))
+            for target in targets]
+    ink = [color_counts(image, config, line["rect"])[rgb]
+           for line, rgb in ((glass, (22, 33, 42)), (dark, (255, 255, 255)))]
     return [
-        check("卡片外保留内嵌背板双色", "实绘", original, {str(rgb): outside[rgb] for rgb in original},
+        check("卡片外保留内嵌背板双色", "实绘", original, [outside[rgb] for rgb in original],
               all(outside[rgb] > 0 for rgb in original)),
-        check("卡片内出现灰度滤镜后的低饱和背板", "实绘", "超过半数像素为低饱和且非纸白",
-              {"低饱和像素": muted, "全部像素": sum(inside.values())}, muted * 2 > sum(inside.values())),
+        check("玻璃卡片内部模糊并降低饱和度", "实绘", "底纹亮度趋同且通道差小于 8", muted.most_common(4),
+              smooth and all(max(rgb) - min(rgb) < 8 for rgb in muted)),
+        check("深色卡片先执行怀旧与提亮再叠加半透明填充", "实绘", targets, hits,
+              bool(tinted) and min(hits) > sum(tinted.values()) * .15),
+        check("两张卡片各自的正文保留作者前景色", "实绘", ["#16212a", "#ffffff"], ink, min(ink) > 8),
     ]
 
 
@@ -349,7 +367,7 @@ def image_checks(number, pages, config, directory, decode):
         return flex_colors(image, config)
     evaluators = {"14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
                   "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
-                  "79": vendor_effects, "83": backdrop_grayscale, "105": background_position}
+                  "79": vendor_effects, "83": backdrop_cards, "105": background_position}
     if number in evaluators:
         return evaluators[number](image, config, lines)
     return tile_and_layers(number, image, config, lines)

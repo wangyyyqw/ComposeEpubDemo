@@ -1,6 +1,6 @@
 import unittest
 
-from css_compatibility_paint import author_overflow_ink, filtered_color, float_overflow, hidden_ink, vendor_effects
+from css_compatibility_paint import author_overflow_ink, backdrop_cards, filtered_color, float_overflow, hidden_ink, vendor_effects
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -116,3 +116,30 @@ class VendorEffectsTest(unittest.TestCase):
     def test_cascade_and_origin(self):
         self.assertEqual(["通过"] * 5, self.evaluate(False))
         self.assertEqual(["失败", "通过", "通过", "失败", "失败"], self.evaluate(True))
+
+
+class BackdropPaintTest(unittest.TestCase):
+    def evaluate(self, wrong):
+        lines = [{"displayText": "blur + grayscale", "rect": [0, 20, 30, 10]},
+                 {"displayText": "sepia + brightness", "rect": [0, 80, 30, 10]}]
+        rows = [bytearray(330 * 3) for _ in range(130)]
+
+        def stripe(y, x, first, second, height=8):
+            for row in rows[y:y + height]:
+                row[3 * x:3 * (x + 25)] = bytes(first) * 13 + bytes(second) * 12
+
+        stripe(5, 290, (249, 229, 210), (231, 243, 255))
+        stripe(20, 0, (22, 33, 42), (22, 33, 42))
+        stripe(50, 125, (242, 241, 241), (244, 242, 241), 15)
+        stripe(80, 0, (255, 255, 255), (255, 255, 255))
+        stripe(110, 125, (173, 190, 186), (173, 190, 197), 15)
+        if wrong:
+            stripe(50, 125, (237, 237, 237), (246, 246, 246))
+            stripe(80, 0, (181, 181, 181), (181, 181, 181))
+            stripe(110, 125, (173, 190, 186), (173, 190, 186), 15)
+        config = {"dpr": 1, "insets": [0] * 4}
+        return [item["status"] for item in backdrop_cards((330, 130, 3, rows), config, lines)]
+
+    def test_backdrop_and_foreground(self):
+        self.assertEqual(["通过"] * 4, self.evaluate(False))
+        self.assertEqual(["通过", "失败", "失败", "失败"], self.evaluate(True))
