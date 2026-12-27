@@ -42,6 +42,19 @@ class ChapterCfiIndexTest {
     }
 
     @Test
+    fun `排版行端点复用与逐点编码一致`() {
+        val cursor = index.TextCursor()
+        val path = mutableListOf(2, 0, 0)
+        // 使用同一可变列表切换相邻文本、替代来源和元素，检查前缀快照及 UTF-16 偏移。
+        for (leaf in listOf(0, 1, 3, 1, 2, 9, 0)) {
+            path[2] = leaf
+            for (offset in listOf(0, 1, -1, 3, null, 4, 0)) {
+                assertEquals(index.pointAt(path, offset), cursor.pointAt(path, offset), "$path@$offset")
+            }
+        }
+    }
+
+    @Test
     fun `图片位置使用元素步并校验章节与元素断言`() {
         val cfi = "epubcfi(/6/4!/4/2[a^]b!/1]/2[pic])"
         assertEquals(cfi, index.pointAt(listOf(2, 0, 2)))

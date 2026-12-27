@@ -38,7 +38,32 @@ class ChapterCfiIndex(chapter: EpubChapter) {
         return if (bodyIndex >= 0) DocumentPoint(listOf(bodyIndex), null) else null
     }
 
-    fun pointAt(sourcePath: List<Int>, offset: Int? = null): String? {
+    /** 由一次排版独占，连续行端点通常落在同一个原文文本节点。 */
+    internal inner class TextCursor {
+        private var path: List<Int>? = null
+        private var prefix = ""
+        private var base = 0
+        private var length = 0
+
+        fun pointAt(sourcePath: List<Int>, offset: Int? = null): String? {
+            if (sourcePath == path) {
+                return if (offset != null && offset in 0..length) "$prefix${base + offset})" else null
+            }
+            return encodePoint(sourcePath, offset) { encoded, preceding, textLength ->
+                path = sourcePath.toList()
+                prefix = encoded.toString()
+                base = preceding
+                length = textLength
+            }
+        }
+    }
+
+    fun pointAt(sourcePath: List<Int>, offset: Int? = null): String? =
+        encodePoint(sourcePath, offset) { _, _, _ -> }
+
+    private inline fun encodePoint(
+        sourcePath: List<Int>, offset: Int?, onText: (StringBuilder, Int, Int) -> Unit,
+    ): String? {
         if (sourcePath.isEmpty()) return null
         val result = StringBuilder("epubcfi(").append(packagePath).append('!')
         var parent = root
@@ -56,7 +81,9 @@ class ChapterCfiIndex(chapter: EpubChapter) {
                 is EpubText -> {
                     val character = offset ?: return null
                     if (!atEnd || character !in 0..child.text.length) return null
-                    result.append('/').append(step).append(':').append(precedingText + character)
+                    result.append('/').append(step).append(':')
+                    onText(result, precedingText, child.text.length)
+                    result.append(precedingText + character)
                 }
             }
         }

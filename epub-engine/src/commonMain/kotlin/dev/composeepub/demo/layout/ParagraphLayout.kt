@@ -59,7 +59,7 @@ internal val cssDensity = Density(1f, 1f)
 
 internal class ParagraphLayout(
     private val measurer: TextMeasurer,
-    private val cfi: ChapterCfiIndex,
+    cfi: ChapterCfiIndex,
     private val fontFamilyFor: (List<String>) -> FontFamily?,
     private val checkCancellation: () -> Unit = {},
     private val projectRuns: Boolean = false,
@@ -68,6 +68,7 @@ internal class ParagraphLayout(
     devicePixelRatio: Float = 1f,
     private val documentRoot: EpubElement? = null,
 ) {
+    private val textCursor = cfi.TextCursor()
     private val fontResolver = fontFamilyFor as? FontRunResolver
     private val subsets = fontResolver as? FontSubsetResolver
     private val runFonts = fontResolver?.takeIf { projectRuns && it.supportsFontRuns }
@@ -844,8 +845,8 @@ internal class ParagraphLayout(
             sourceRuns = capRuns,
             sourceMarkers = emptyList(),
             hardBreak = false,
-            firstCfi = cfi.pointAt(firstRun.domPath, firstRun.domStart),
-            endCfi = cfi.pointAt(lastRun.domPath, lastRun.domEnd),
+            firstCfi = textCursor.pointAt(firstRun.domPath, firstRun.domStart),
+            endCfi = textCursor.pointAt(lastRun.domPath, lastRun.domEnd),
             layoutStart = 0,
             layoutEnd = capText.length,
             textLayout = capLayout,
@@ -977,7 +978,7 @@ internal class ParagraphLayout(
         val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null, metricsCache) { font, text -> metricSample(font, text) }
-        val sources = LineSources(prepared, cfi, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
+        val sources = LineSources(prepared, textCursor, metrics, checkCancellation, css.writingMode != CssWritingMode.HorizontalTb, css)
         val quotes = if (result.lineCount > 1 && result.layoutInput.placeholders.isNotEmpty()) {
             chineseQuoteBreaks(resolved.text, css, checkCancellation)
         } else emptyList()
@@ -1318,7 +1319,7 @@ internal data class MeasuredLine(
 
 private class LineSources(
     private val paragraph: InlineParagraph,
-    private val cfi: ChapterCfiIndex,
+    private val cfi: ChapterCfiIndex.TextCursor,
     private val metrics: TextLineMetrics,
     private val checkCancellation: () -> Unit,
     private val vertical: Boolean,
@@ -1596,7 +1597,7 @@ private fun TextLayoutResult.supportsContinuationBands(): Boolean {
 
 internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, val height: Float = item.outerHeight) {
 
-    fun place(baseline: Float, line: LineBox, cfi: ChapterCfiIndex): ReaderImage {
+    fun place(baseline: Float, line: LineBox, cfi: ChapterCfiIndex.TextCursor): ReaderImage {
         val top = when (item.alignment.align) {
             CssVerticalAlign.Top -> baseline - line.ascent
             CssVerticalAlign.Bottom -> baseline - line.ascent + line.height - height
