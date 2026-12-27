@@ -35,6 +35,45 @@ import kotlin.test.assertTrue
 /** 正式 Session 的新 API 绿测；和 baseline-red 的旧 API 行为红测分开注入。 */
 class ReaderDisplayBoxSessionTest {
     @Test
+    fun `纯文首屏先发布且章尾正文图解码可稍后完成`() {
+        val imageStarted = CompletableDeferred<Unit>()
+        val firstPage = CompletableDeferred<ReaderPage>()
+        val releaseImage = CountDownLatch(1)
+        lateinit var activeReader: ReaderSession
+        try {
+            withSampledDisplayBoxSession(
+                DisplayBoxBookSpec(
+                    "<p style='break-after:page'>首屏纯文字</p><img src='picture.png' style='display:block;width:60px;height:40px'/><p>章尾文字</p>",
+                    picture = displayBoxPng(300, 200),
+                ),
+                sample = { bytes, width ->
+                    imageStarted.complete(Unit)
+                    check(releaseImage.await(5, TimeUnit.SECONDS)) { "未释放章尾图片解码闸门" }
+                    sampleDisplayBoxBitmap(bytes, width)
+                },
+                onPositionChanged = {
+                    activeReader.currentPage?.let(firstPage::complete)
+                },
+            ) { _, reader, measurer ->
+                activeReader = reader
+                reader.setViewport(IntSize(200, 80), measurer)
+                val first = withTimeout(5_000) { firstPage.await() }
+                assertTrue(first.sourceText.contains("首屏纯文字"))
+                assertNull(reader.pageAt(PageTarget(0, null)), "正文图完成前不能宣告整章完整")
+                withTimeout(5_000) { imageStarted.await() }
+                assertSame(first, reader.currentPage)
+                assertTrue(reader.currentChapterPending)
+                releaseImage.countDown()
+                val pages = awaitDisplayBoxChapter(reader)
+                assertTrue(pages.any { page -> page.images.any { it.bitmap != null } })
+                assertTrue(pages.joinToString("") { it.sourceText }.contains("章尾文字"))
+            }
+        } finally {
+            releaseImage.countDown()
+        }
+    }
+
+    @Test
     fun `非视口小数盒宽乘DPR后ceil且实际页面消费采样像素`() {
         val targets = CopyOnWriteArrayList<Int>()
         val originals = AtomicInteger()
