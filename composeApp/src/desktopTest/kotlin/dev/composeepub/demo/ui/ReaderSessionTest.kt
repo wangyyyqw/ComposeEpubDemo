@@ -484,16 +484,17 @@ class ReaderSessionTest {
     fun `显式后退取消尚未交付的正向预排且只提交上一章末页`() {
         val started = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
-        val reachedTail = AtomicBoolean()
+        val markerStarts = AtomicIntegerArray(3)
         withSession(
             listOf("<p>前章首页</p><p style='page-break-before:always'>前章末页</p>",
                 "<p>当前章</p>", "<img src='marker2.png'/><p>下一章</p><img src='marker1.png'/>"),
             initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
             decodeImage = {
                 if (it.single().toInt() == 2) {
+                    markerStarts.incrementAndGet(2)
                     started.complete(Unit)
                     check(release.await(5, TimeUnit.SECONDS))
-                } else reachedTail.set(true)
+                } else markerStarts.incrementAndGet(1)
                 null
             },
         ) { reader, _, measurer ->
@@ -507,7 +508,8 @@ class ReaderSessionTest {
                 release.countDown()
                 val last = awaitPage(reader, target)
                 assertSame(origin, reader.currentPage)
-                assertFalse(reachedTail.get(), "取消后不能继续解码反方向的章尾图片")
+                assertEquals(1, markerStarts[2], "应观察到一次已启动的相邻章预排")
+                assertEquals(0, markerStarts[1], "取消后不能继续解码反方向的章尾图片")
                 assertTrue(last.sourceText.contains("前章末页"))
                 reader.commit(target)
                 assertSame(last, reader.currentPage)
@@ -519,30 +521,88 @@ class ReaderSessionTest {
     @Test
     fun 快速跨章折返只提交目标位置且复用两章热页() {
         val saved = mutableListOf<String>()
+        val decodes = AtomicIntegerArray(4)
         withSession(
-            (0..3).map { "<p>章节$it</p>" },
+            (0..3).map { "<p>章节$it</p><img src='marker$it.png'/>" },
+            "img { display: block; width: 8px; height: 8px; }",
             initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
             onPositionChanged = saved::add,
+            decodeImage = { bytes -> decodes.incrementAndGet(bytes.single().toInt()); null },
         ) { reader, _, measurer ->
             reader.setViewport(IntSize(200, 80), measurer)
             val left = awaitPage(reader, PageTarget(1, null))
             val right = awaitPage(reader, PageTarget(2, null))
             assertSame(left, reader.currentPage)
+            val warmDecodeCounts = listOf(decodes[1], decodes[2])
+            assertTrue(warmDecodeCounts.all { it > 0 }, "两章热页都必须先完成一次图片解码")
             saved.clear()
             val expected = mutableListOf<String>()
+            val elapsedNanos = mutableListOf<Long>()
             repeat(8) { step ->
                 val forward = step % 2 == 0
                 val target = if (forward) PageTarget(2, 0) else PageTarget(1, null)
                 assertEquals(target, reader.adjacent(if (forward) 1 else -1))
+                val startedAt = System.nanoTime()
                 assertTrue(reader.turnPage(forward))
+                elapsedNanos += System.nanoTime() - startedAt
                 assertSame(if (forward) right else left, reader.currentPage)
                 expected += assertNotNull(reader.currentCfi)
                 assertEquals(expected, saved)
             }
+            assertEquals(warmDecodeCounts, listOf(decodes[1], decodes[2]),
+                "热页折返不得重复解码正文图片")
+            val sorted = elapsedNanos.sorted()
+            val medianNanos = (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2
+            println("热页折返耗时（纳秒）$elapsedNanos，中位数=$medianNanos，最大值=${sorted.last()}")
             awaitPage(reader, PageTarget(0, null))
             assertEquals(setOf(0, 1, 2), reader.cacheUsage.retainedChapters)
             assertNull(reader.pageAt(PageTarget(3, 0)))
             assertEquals(expected, saved)
+        }
+    }
+
+    @Test
+    fun 视口重排使已启动的邻章预排失效并只发布新视口页面() {
+        val oldStarted = CompletableDeferred<Unit>()
+        val newStarted = CompletableDeferred<Unit>()
+        val releaseOld = CountDownLatch(1)
+        val releaseNew = CountDownLatch(1)
+        val markerStarts = AtomicIntegerArray(4)
+        withSession(
+            listOf("<p>前章</p>", "<p>当前章</p>", "<img src='marker2.png'/><p>邻章正文</p><img src='marker3.png'/>", "<p>末章</p>"),
+            "img { display: block; width: 8px; height: 8px; }",
+            initialCfi = "epubcfi(/6/4[chapter1]!/4/2/1:0)",
+            decodeImage = { bytes ->
+                when (bytes.single().toInt()) {
+                    2 -> when (markerStarts.incrementAndGet(2)) {
+                        1 -> { oldStarted.complete(Unit); check(releaseOld.await(5, TimeUnit.SECONDS)) }
+                        2 -> { newStarted.complete(Unit); check(releaseNew.await(5, TimeUnit.SECONDS)) }
+                    }
+                    3 -> markerStarts.incrementAndGet(3)
+                }
+                null
+            },
+        ) { reader, _, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                awaitPage(reader, PageTarget(1, null))
+                withTimeout(5_000) { oldStarted.await() }
+
+                reader.setViewport(IntSize(240, 100), measurer)
+                releaseOld.countDown()
+                withTimeout(5_000) { newStarted.await() }
+                assertNull(reader.pageAt(PageTarget(2, 0)), "旧代次预排页不得在新代次解码期间发布")
+
+                releaseNew.countDown()
+                val neighbor = awaitPage(reader, PageTarget(2, 0))
+                assertEquals(240, neighbor.viewportWidth)
+                assertEquals(100, neighbor.viewportHeight)
+                assertEquals(2, markerStarts[2], "应分别观察到旧代次已启动和新代次重新预排")
+                assertEquals(1, markerStarts[3], "旧代次取消后不应继续解码邻章尾部图片")
+            } finally {
+                releaseOld.countDown()
+                releaseNew.countDown()
+            }
         }
     }
 
