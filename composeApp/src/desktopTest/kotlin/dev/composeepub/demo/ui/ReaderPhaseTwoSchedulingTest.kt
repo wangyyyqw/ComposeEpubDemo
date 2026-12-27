@@ -288,6 +288,95 @@ class ReaderPhaseTwoSchedulingTest {
     }
 
     @Test
+    fun `首章未满四页储备时不会提前尝试准入邻章`() {
+        val early = FontGate()
+        val tail = FontGate()
+        val body = (1..32).joinToString("") { number ->
+            val style = when (number) {
+                4 -> "font-family:Gate;font-style:italic"
+                32 -> "font-family:Tail;font-weight:bold"
+                else -> ""
+            }
+            "<p style='break-after:page;$style'>第${number}页</p>"
+        }
+        val css = baseCss() + gateFontCss() + "@font-face{font-family:Tail;src:url(gate.ttf);font-weight:bold}"
+        val entries = schedulingEntries(listOf(body, "<p>邻章</p>"), css)
+        val fonts = BookFonts { request ->
+            if (request.style == FontStyle.Italic) early.await()
+            if (request.weight == FontWeight.Bold) tail.await()
+            LoadedBookFont(Font("serif", request.weight, request.style)) {}
+        }
+        // 零预算将每次普通邻章准入变为同步、可观察的 skipped 状态，无需等待竞争任务跑起来。
+        withSchedulingReader(entries, fonts, budget = ChapterCacheBudget(0)) { reader, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                withTimeout(5_000) { early.started.await() }
+                awaitScheduling { reader.currentPage != null }
+                assertNull(reader.pageAt(PageTarget(0, 3)), "第四页尚未排完")
+                assertFalse(1 in reader.cacheUsage.skippedChapters, "第一批不足四页时不应尝试邻章")
+                early.release.countDown()
+                withTimeout(5_000) { tail.started.await() }
+                awaitScheduling { reader.pageAt(PageTarget(0, 3)) != null && 1 in reader.cacheUsage.skippedChapters }
+                assertNull(reader.pageAt(PageTarget(0, null)), "无需等待长章最后一页")
+            } finally {
+                early.release.countDown()
+                tail.release.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `首章储备未满时切到滚动立即恢复邻章预排`() {
+        val gate = FontGate()
+        val body = "<p style='break-after:page'>首页</p><p style='break-after:page'>第二页</p>" +
+            "<p style='font-family:Gate;font-style:italic'>末页</p>"
+        val entries = schedulingEntries(listOf(body, "<p>邻章</p>"), baseCss() + gateFontCss())
+        withSchedulingReader(entries, gatedFonts(gate), budget = ChapterCacheBudget(0)) { reader, measurer ->
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                withTimeout(5_000) { gate.started.await() }
+                awaitScheduling { reader.currentPage != null }
+                assertFalse(1 in reader.cacheUsage.skippedChapters)
+                reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+                assertTrue(1 in reader.cacheUsage.skippedChapters)
+            } finally { gate.release.countDown() }
+        }
+    }
+
+    @Test
+    fun `短章完成不足四页也会自动预排邻章`() {
+        val entries = progressBookEntries(listOf("<p>短首章</p>", "<p>短邻章</p>"), baseCss())
+        withSchedulingReader(entries, BookFonts { null }) { reader, measurer ->
+            reader.setViewport(IntSize(200, 120), measurer)
+            awaitScheduling { reader.pageAt(PageTarget(1, 0)) != null }
+            assertSame(reader.currentPage, reader.pageAt(PageTarget(0, null)))
+            assertEquals("短邻章", reader.pageAt(PageTarget(1, 0))?.sourceText)
+        }
+    }
+
+    @Test
+    fun `首章储备不足时显式邻章目标仍可在零预排预算下交付`() {
+        val gate = FontGate()
+        val body = "<p style='break-after:page'>首页</p><p style='break-after:page'>第二页</p>" +
+            "<p style='font-family:Gate;font-style:italic'>被闸门挡住的末页</p>"
+        val entries = schedulingEntries(listOf(body, "<p>显式目标</p>"), baseCss() + gateFontCss())
+        withSchedulingReader(entries, gatedFonts(gate), budget = ChapterCacheBudget(0)) { reader, measurer ->
+            val target = PageTarget(1, 0)
+            try {
+                reader.setViewport(IntSize(200, 120), measurer)
+                withTimeout(5_000) { gate.started.await() }
+                awaitScheduling { reader.currentPage != null }
+                assertNull(reader.pageAt(PageTarget(0, null)))
+                assertNull(reader.pageAt(target))
+                reader.prepareTarget(target)
+            } finally { gate.release.countDown() }
+            awaitScheduling { reader.pageAt(target) != null }
+            assertEquals("显式目标", reader.pageAt(target)?.sourceText)
+            assertEquals(0, reader.currentChapterIndex)
+        }
+    }
+
+    @Test
     fun `本章已有余页时下一章首页可在本章末段前交付`() {
         val gate = FontGate()
         val body = (1..240).joinToString("") { "<p style='break-after:page'>当前长章第${it}页</p>" } +
@@ -483,13 +572,14 @@ private fun withSchedulingReader(
     entries: Map<String, ByteArray>,
     fonts: BookFonts,
     initialCfi: String? = null,
+    budget: ChapterCacheBudget = ChapterCacheBudget(),
     test: suspend (ReaderSession, TextMeasurer) -> Unit,
 ) = withEpubBook(entries) { book ->
     runBlocking {
         val job = Job(coroutineContext[Job])
         val resolver = createFontFamilyResolver()
         val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver),
-            CoroutineScope(coroutineContext + job), initialCfi)
+            CoroutineScope(coroutineContext + job), initialCfi, cacheBudget = budget)
         try {
             test(reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
         } finally {

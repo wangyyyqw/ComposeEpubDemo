@@ -195,6 +195,7 @@ class ReaderSession internal constructor(
         get() = positions.readingDirection
         set(value) { positions.readingDirection = value }
     private var navigation: NavigationRequest? = null
+    private var initialNeighborPrefetchDeferred = false
     private val highlights = ReaderSearchHighlightController(scope) { chapter, version, cfi ->
         if (version == navigationVersion && chapter == chapterIndex && readingCfi == cfi)
             (chapters[chapter] as? ChapterPages.Ready)?.index else null
@@ -572,7 +573,7 @@ class ReaderSession internal constructor(
         if (positionReady || anchorInitialized) pendingPageHint = null
         layoutMode = mode
         advanceNavigation()
-        if (explicitChapter != null) {
+        if (explicitChapter != null || initialNeighborPrefetchDeferred) {
             explicitChapter = null
             applyBudget()
             preloadNeighbors()
@@ -852,6 +853,7 @@ class ReaderSession internal constructor(
     }
 
     private fun resetChapters() {
+        initialNeighborPrefetchDeferred = false
         tasks.cancelAll()
         chapterCache.clearChapters()
         scrollLayouts.clear()
@@ -1267,6 +1269,8 @@ class ReaderSession internal constructor(
 
     private fun acceptPages(index: Int, result: ChapterPages) {
         val firstBatch = chapters[index] == ChapterPages.Loading
+        val deferInitialPrefetch = shouldDeferInitialNeighborPrefetch(firstBatch, index, result)
+        if (deferInitialPrefetch) initialNeighborPrefetchDeferred = true
         val notifyPosition = publish(index, result)
         if (chapterCache.mayExceedBudget()) {
             applyBudget()
@@ -1279,11 +1283,27 @@ class ReaderSession internal constructor(
         if (index == chapterIndex && result is ChapterPages.Ready) {
             highlights.pagesPublished()
         }
-        if (firstBatch) preloadNeighbors()
+        if (firstBatch && !deferInitialPrefetch) preloadNeighbors()
+        else if (initialNeighborPrefetchDeferred && index == 0 && chapterIndex == 0) {
+            val ready = chapters[0] as? ChapterPages.Ready
+            if (ready?.firstPageIndex == 0 &&
+                (ready.complete || ready.lastPageIndex - pageIndex >= TurnReservePages)
+            ) {
+                preloadNeighbors()
+            }
+        }
         if (index == chapterIndex && result is ChapterPages.Ready && positionReady && navigation == null) {
             confirmPosition(notifyLegacy = notifyPosition)
         }
         events.publishPages()
+    }
+
+    private fun shouldDeferInitialNeighborPrefetch(firstBatch: Boolean, index: Int, result: ChapterPages): Boolean {
+        val ready = result as? ChapterPages.Ready ?: return false
+        return firstBatch && index == 0 && index == chapterIndex && readingLayoutMode == ReadingLayoutMode.Paged &&
+            readingDirection > 0 && !positionReady && !anchorInitialized && pendingCfi == null &&
+            pendingPageHint == null && navigation == null && explicitChapter == null && !ready.complete &&
+            ready.firstPageIndex == 0 && ready.lastPageIndex - pageIndex < TurnReservePages
     }
 
     private fun publish(index: Int, result: ChapterPages): Boolean {
@@ -1344,6 +1364,7 @@ class ReaderSession internal constructor(
 
     /** 首选邻章交付首批稳定页、失败或被预算拒绝后，再启动另一侧，避免抢占串行分页。 */
     private fun preloadNeighbors() {
+        initialNeighborPrefetchDeferred = false
         if (navigation != null || chapters[chapterIndex] !is ChapterPages.Ready) return
         val direction = explicitChapter?.compareTo(chapterIndex) ?: readingDirection
         val preferred = chapterIndex + direction
