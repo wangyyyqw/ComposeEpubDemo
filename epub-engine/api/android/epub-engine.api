@@ -2956,6 +2956,7 @@ public final class dev/composeepub/demo/ui/ReaderSession : dev/composeepub/demo/
 	public fun resolveSearchHit (Ldev/composeepub/demo/search/ReaderSearchHit;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun restoreCfi (Ljava/lang/String;)V
 	public final fun retainPresentedPages (Ljava/util/List;)Ldev/composeepub/demo/ui/ReaderImageOwnership$Lease;
+	public final fun scrollLayerOverBudget ()Z
 	public fun searchChapter (ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun seekToReadingPercent (D)V
 	public final fun setEpubContentSize-03bzQGs (JLandroidx/compose/ui/text/TextMeasurer;Ldev/composeepub/demo/css/CssReaderStyle;FLandroidx/compose/ui/geometry/Rect;)V

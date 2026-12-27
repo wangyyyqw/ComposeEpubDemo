@@ -135,9 +135,19 @@ internal class ReaderChapterCache(
 
     private val chapterLimit: Long get() {
         val images = imageResources ?: return budget.maxBytes
-        val layers = images.presentedLayers
+        return remainingChapterBytes(images, images.presentedLayers).coerceAtLeast(0L)
+    }
+
+    private fun remainingChapterBytes(images: ReaderImageResources, layers: Collection<ReaderImageOwnership.PresentedLayer>): Long {
         val shared = layers.sumOf { it.bytes } - separateLayers(layers)
-        return (budget.maxBytes - shared - images.encodedImageBytes - images.inlineEncodedImageBytes).coerceAtLeast(0L)
+        return budget.maxBytes - shared - images.encodedImageBytes - images.inlineEncodedImageBytes
+    }
+
+    fun scrollLayerOverBudget(): Boolean {
+        val images = imageResources ?: return false
+        val layers = images.presentedLayers
+        if (layers.none { it.turnWindow == null && it.bytes > 0L }) return false
+        return budget.usage(readyEstimates()).estimatedBytes > remainingChapterBytes(images, layers)
     }
 
     fun admitPrefetch(index: Int): Boolean {

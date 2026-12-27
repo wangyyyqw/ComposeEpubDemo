@@ -685,6 +685,10 @@ class ReaderSession internal constructor(
         return if (bytes <= cacheBudget.maxBytes / 2 / 3) 3 else 2
     }
 
+    /** 连续滚动窗口改变时核对已持有的纸面、章节和编码图片是否超出章节额度。 */
+    fun scrollLayerOverBudget(): Boolean =
+        readingLayoutMode == ReadingLayoutMode.ContinuousScroll && chapterCache.scrollLayerOverBudget()
+
     /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
     internal val cacheUsage: ChapterCacheUsage get() = chapterCache.cacheUsage
 

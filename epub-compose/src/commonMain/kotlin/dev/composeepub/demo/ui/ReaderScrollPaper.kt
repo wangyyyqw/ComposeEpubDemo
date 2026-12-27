@@ -385,16 +385,18 @@ private fun ScrollPaperList(
     LaunchedEffect(list, layers, window, galleries) {
         if (probe != null) probe.prefetchEffectStarts++
         try {
-            snapshotFlow {
-                val visible = list.layoutInfo.visibleItemsInfo
-                if (visible.isEmpty()) null else visible.first().index..visible.last().index
-            }.collectLatest { range ->
+            snapshotFlow { window.visibleRange(list.layoutInfo.visibleItemsInfo) }.collectLatest { range ->
                 if (range == null) return@collectLatest
                 // 切片随列表平移时不重绘，按真实可见键刷新已有图层的使用顺序。
-                for (item in list.layoutInfo.visibleItemsInfo) {
-                    val source = window.pageAt(item.index, item.key)?.segment?.content ?: continue
-                    layers.touch(galleries?.displayed(source) ?: source)
+                val visiblePages = buildSet {
+                    for (index in range) {
+                        val source = pages[index].segment.content
+                        val page = galleries?.displayed(source) ?: source
+                        add(page)
+                        layers.touch(page)
+                    }
                 }
+                layers.evictOffscreenForBudget(visiblePages)
                 suspend fun prefetch(index: Int) {
                     val page = pages.getOrNull(index)?.segment?.content ?: return
                     probe?.prefetchGate?.invoke(page)
@@ -618,6 +620,16 @@ internal class ScrollPaperWindow(val pages: List<ReaderScrollPage>) {
     fun matches(index: Int, key: Any): Boolean = index in pages.indices && keyAt(index) == key
 
     fun pageAt(index: Int, key: Any): ReaderScrollPage? = pages.getOrNull(index)?.takeIf { keyAt(index) == key }
+
+    // 章节前插时旧帧的下标可能仍指向其他切片，等整段键匹配后才允许回收离屏层。
+    fun visibleRange(visible: List<LazyListItemInfo>): IntRange? {
+        val first = visible.firstOrNull()?.index ?: return null
+        for (position in visible.indices) {
+            val item = visible[position]
+            if (item.index != first + position || !matches(item.index, item.key)) return null
+        }
+        return first..visible.last().index
+    }
 
     fun viewportAt(index: Int, visible: List<LazyListItemInfo>, offset: Float, version: Int): ReaderScrollViewport? {
         // 键校验和章节定位必须读同一份窗口，避免新章节前插时按新下标解释旧视口。

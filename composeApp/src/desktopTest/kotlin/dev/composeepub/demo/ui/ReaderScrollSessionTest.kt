@@ -165,6 +165,38 @@ class ReaderScrollSessionTest {
     }
 
     @Test
+    fun `滚动纸面租约超出剩余章节额度且归还后恢复`() =
+        withDisplayBoxBook(DisplayBoxBookSpec("<p>${"连续滚动预算。".repeat(2000)}</p>")) { book ->
+            val directory = displayBoxCacheDirectory()
+            val images = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+            try {
+                withDisplayBoxSession(book, images) { reader, measurer ->
+                    reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+                    reader.setViewport(IntSize(640, 520), measurer, devicePixelRatio = 3.5f)
+                    awaitScrollPage { reader.currentChapterPageCount != null }
+                    val pages = reader.scrollPages.take(6).map { it.segment.content }
+                    assertEquals(6, pages.size)
+                    assertFalse(reader.scrollLayerOverBudget())
+                    fun retain(from: Int, until: Int) = assertNotNull(reader.retainPresentedPages(pages.subList(from, until)))
+                    val first = retain(0, 3)
+                    try {
+                        assertFalse(reader.scrollLayerOverBudget())
+                        val next = retain(3, 6)
+                        try {
+                            assertTrue(reader.scrollLayerOverBudget())
+                            reader.setReadingLayoutMode(ReadingLayoutMode.Paged)
+                            assertFalse(reader.scrollLayerOverBudget())
+                            reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
+                            assertTrue(reader.scrollLayerOverBudget())
+                        } finally { next.close() }
+                        assertFalse(reader.scrollLayerOverBudget())
+                    } finally { first.close() }
+                    assertFalse(reader.scrollLayerOverBudget())
+                }
+            } finally { images.close(); removeDisplayBoxCache(directory) }
+        }
+
+    @Test
     fun `滚动宿主报告当前章时保留预算外的显式邻章`() = withScrollSession(
         List(2) { index -> "<p>${"第${index}章连续滚动。".repeat(60)}</p>" },
         cacheBudget = ChapterCacheBudget(0),
@@ -284,6 +316,7 @@ internal fun withScrollSession(
     entries: Map<String, ByteArray>,
     cacheBudget: ChapterCacheBudget,
     decodeImage: (ByteArray) -> ImageBitmap? = { null },
+    imageResources: ReaderImageResources? = null,
     test: suspend (ReaderSession, EpubBook, TextMeasurer, MutableList<String>) -> Unit,
 ) = withEpubBook(entries) { book ->
     runBlocking {
@@ -292,7 +325,8 @@ internal fun withScrollSession(
         val resolver = createFontFamilyResolver()
         val positions = mutableListOf<String>()
         val reader = ReaderSession(book, decodeImage, fonts, lazyOf(resolver),
-            CoroutineScope(coroutineContext + job), onPositionChanged = { positions += it }, cacheBudget = cacheBudget)
+            CoroutineScope(coroutineContext + job), onPositionChanged = { positions += it }, cacheBudget = cacheBudget,
+            imageResources = imageResources)
         try {
             test(reader, book, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr), positions)
         } finally {

@@ -420,6 +420,15 @@ internal class PaperLayers(
         recent[page] = entry
     }
 
+    /** 滚动窗口改变后按 LRU 归还离屏层，绝不释放本次快照中的可见纸面。 */
+    fun evictOffscreenForBudget(visible: Set<ReaderPage>) {
+        while (reader.scrollLayerOverBudget()) {
+            val victim = recent.keys.firstOrNull { it !in visible } ?: return
+            evictions++
+            forget(victim)
+        }
+    }
+
     fun forget(page: ReaderPage) {
         recent.remove(page)?.let(::release)
     }

@@ -116,30 +116,36 @@ class ReaderScrollPaperTest {
     }
 
     private suspend fun ScrollPaperScene.assertVisibleInkAfterEviction(probe: ReaderScrollPaperProbe) {
-        val geometry = readerPaperGeometry(size, density, paperPreferences().margins,
-            paperPreferences().cornerInfo, showDeviceStatus = false)
         var checkedAfterEviction = false
         for (index in 1..6) {
             val previous = list.layoutInfo.visibleItemsInfo.map { it.key }
             list.requestScrollToItem(index)
             frame()
             if (assertNotNull(probe.paperLayers).stats.evictions == 0L) continue
-            Bitmap().use { bitmap ->
-                assertTrue(bitmap.allocPixels(surface.imageInfo))
-                surface.makeImageSnapshot().use { assertTrue(it.readPixels(bitmap)) }
-                for (item in list.layoutInfo.visibleItemsInfo.filter { it.key in previous }) {
-                    val content = reader.scrollPages[item.index].segment.content
-                    val line = content.lines.first()
-                    val rect = line.rect.translate(geometry.contentOrigin + Offset(0f, item.offset.toFloat()))
-                    if (rect.top < geometry.contentOrigin.y || rect.bottom > size.height) continue
-                    assertTrue((rect.top.toInt() until rect.bottom.toInt()).any { y ->
-                        (rect.left.toInt() until rect.right.toInt()).any { x -> bitmap.getColor(x, y) and 255 < 128 }
-                    }, "切片 ${item.index} 留在屏幕上时仍应有正文笔画")
-                    checkedAfterEviction = true
-                }
-            }
+            if (checkVisibleInk(previous)) checkedAfterEviction = true
         }
         assertTrue(checkedAfterEviction)
+    }
+
+    private fun ScrollPaperScene.checkVisibleInk(previous: List<Any>? = null): Boolean {
+        val geometry = readerPaperGeometry(size, density, paperPreferences().margins,
+            paperPreferences().cornerInfo, showDeviceStatus = false)
+        var checked = false
+        Bitmap().use { bitmap ->
+            assertTrue(bitmap.allocPixels(surface.imageInfo))
+            surface.makeImageSnapshot().use { assertTrue(it.readPixels(bitmap)) }
+            for (item in list.layoutInfo.visibleItemsInfo) {
+                if (previous != null && item.key !in previous) continue
+                val line = reader.scrollPages[item.index].segment.content.lines.first()
+                val rect = line.rect.translate(geometry.contentOrigin + Offset(0f, item.offset.toFloat()))
+                if (rect.top < geometry.contentOrigin.y || rect.bottom > size.height) continue
+                assertTrue((rect.top.toInt() until rect.bottom.toInt()).any { y ->
+                    (rect.left.toInt() until rect.right.toInt()).any { x -> bitmap.getColor(x, y) and 255 < 128 }
+                }, "切片 ${item.index} 留在屏幕上时仍应有正文笔画")
+                checked = true
+            }
+        }
+        return checked
     }
 
     @Test
@@ -188,6 +194,56 @@ class ReaderScrollPaperTest {
             assertTrue(afterReturn.hits > afterForward.hits, "返回的可见切片应命中缓存图层")
         }
     }
+
+    @Test
+    fun 低预算滚动优先释放离屏层且返回首片首帧仍画正文() =
+        withImageScrollSession(ChapterCacheBudget(128_000)) { reader ->
+            val probe = ReaderScrollPaperProbe()
+            withPaperScene(reader, probe = probe) { paper ->
+                paper.settle()
+                assertTrue(reader.memoryUsage.overBudget, "图层和章节必须实际超过预算")
+                val initial = assertNotNull(probe.paperLayers).stats
+                for (index in 1..6) {
+                    paper.list.requestScrollToItem(index)
+                    paper.frame()
+                    paper.settle()
+                    assertTrue(paper.checkVisibleInk())
+                    val visible = paper.list.layoutInfo.visibleItemsInfo
+                    val stats = assertNotNull(probe.paperLayers).stats
+                    assertTrue(stats.retained <= visible.size,
+                        "超预算时只能保留在屏纸面：$stats visible=${visible.size}")
+                    assertTrue(reader.memoryUsage.presentedLayerBytes <= visible.sumOf {
+                        val page = reader.scrollPages[it.index].segment.content
+                        page.viewportWidth.toLong() * page.viewportHeight * 4L
+                    }, "预算外图层租约必须随离屏切片归还")
+                }
+                val afterScroll = assertNotNull(probe.paperLayers).stats
+                assertTrue(afterScroll.releases > initial.releases, "离屏层应在真实范围变化时归还")
+                paper.list.requestScrollToItem(0)
+                paper.frame()
+                assertTrue(paper.checkVisibleInk())
+                paper.settle()
+                assertTrue(paper.checkVisibleInk())
+                val afterReturn = assertNotNull(probe.paperLayers).stats
+                assertTrue(afterReturn.misses > afterScroll.misses, "归还后的首片应真实重新录制")
+            }
+        }
+
+    @Test
+    fun 常规预算滚动仍保留六层纸面缓存() =
+        withImageScrollSession(ChapterCacheBudget()) { reader ->
+            val probe = ReaderScrollPaperProbe()
+            withPaperScene(reader, probe = probe) { paper ->
+                paper.settle()
+                assertFalse(reader.memoryUsage.overBudget)
+                for (index in 1..7) {
+                    paper.list.requestScrollToItem(index)
+                    paper.settle()
+                }
+                assertEquals(6, assertNotNull(probe.paperLayers).stats.retained,
+                    "预算充足时仍使用六层常规滚动缓存")
+            }
+        }
 
     @Test
     fun 视口跨范围时collectLatest取消旧邻页预绘并启动新范围() = withScrollSession(
@@ -364,6 +420,10 @@ class ReaderScrollPaperTest {
                 assertEquals(start, window.visibleBoundary(visible, fromEnd = false))
                 assertEquals(end, window.visibleBoundary(visible, fromEnd = true))
             }
+            assertEquals(1..2, window.visibleRange(listOf(first, last)))
+            assertNull(window.visibleRange(listOf(first, staleLast)))
+            assertNull(window.visibleRange(listOf(item(0, window.keyAt(0)), last)))
+            assertNull(window.visibleRange(listOf(first, item(2, "旧中项"), item(3, window.keyAt(3)))))
             check(listOf(staleFirst, first, last, staleLast), 1, 2)
             check(listOf(staleFirst, last, staleLast), 2, 2)
             check(listOf(staleFirst, staleLast), -1, -1)
@@ -748,6 +808,32 @@ internal suspend fun withPaperScene(
         scene.close()
         surface.close()
     }
+}
+
+private fun withImageScrollSession(budget: ChapterCacheBudget, test: suspend (ReaderSession) -> Unit) {
+    val directory = displayBoxCacheDirectory()
+    val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+    try {
+        withScrollSession(resourceScrollEntries(), budget, imageResources = resources) { reader, _, _, _ ->
+            test(reader)
+        }
+    } finally {
+        resources.close()
+        runBlocking { resources.awaitClosed() }
+        removeDisplayBoxCache(directory)
+    }
+    assertTrue(resources.imageUsage.owners.isEmpty())
+    assertEquals(0, resources.imageUsage.tasks)
+    assertEquals(0, resources.imageUsage.bitmapCount)
+}
+
+private fun resourceScrollEntries(): Map<String, ByteArray> {
+    val body = (0..11).joinToString("") { index ->
+        "<p style='break-before:page'>第${index + 1}片正文 ${"可见文字".repeat(14)}" +
+            "<img src='picture.png' style='width:42px;height:28px'/> 片尾</p>"
+    }
+    return progressBookEntries(listOf(body), "p{margin:0;padding:0;text-align:left}") +
+        ("OPS/picture.png" to displayBoxPng(240, 160))
 }
 
 private class ScrollTestPlatform : PlatformContext by PlatformContext.Empty {
