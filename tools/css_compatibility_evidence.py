@@ -26,6 +26,7 @@ from css_compatibility_paint import color_bounds, color_counts, image_checks, ph
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
 from css_clip_hits import clip_hit_checks
+from css_hit_probe import matching_page, z_index_identity
 from css_transform_hits import transform_hit_checks
 from epub_adapt import png_decode
 
@@ -50,6 +51,7 @@ BoxModelPaginationTest: 09 21 22 23 39 46 47 58 99 113 117
 GradientPaintTest: 10 26 29
 CaptureListMarkerTest: 11 12 30 31
 OverlapPaintTest: 13 68 70 74
+ZIndexLinkHitTest: 68
 FloatPaginationTest: 14 38
 BlockFloatPaginationTest: 93 112
 FontFeatureSettingsLayoutTest: 16 89 95
@@ -898,6 +900,17 @@ def author_layout_checks(number, epub, layout, directory, fonts, controls=None):
     return authored_font_metric_checks(number, pages, config, (document, css), assets)
 
 
+def z_index_hit_checks(report, case, preset, layout):
+    matching_page(report, case, preset, layout)
+    control = report.get("zIndexControl")
+    if control is not None:
+        if control != {**z_index_identity(), "passed": True} or control["passed"] is not True:
+            raise ValueError("叠放链接对照未通过或与当前测试源码不一致")
+    return [check("独立叠放链接对照（原书为空色块）", "命中",
+                  "正反层级点击前景链接，前景禁用指针事件时命中下层链接", control,
+                  True if control is not None else None)]
+
+
 def inspect_case(suite, roots, case, preset, linked, fonts=None):
     result = {"case": case["name"], "batch": case["batch"], "preset": preset, "kotlinBehaviorTests": linked["regression"],
               "kotlinStatus": "关联源码，执行状态需核对对应 JUnit",
@@ -919,11 +932,10 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != "专属行为证据"] + checks
-        if linked.get("hits") and preset == "snapshot" and case["id"] in {"36", "96"}:
-            if case["id"] == "36":
-                checker, missing = transform_hit_checks, "变换逆向命中"
-            else:
-                checker, missing = clip_hit_checks, "专属行为证据"
+        hit_checks = {"36": transform_hit_checks, "68": z_index_hit_checks, "96": clip_hit_checks}
+        if linked.get("hits") and preset == "snapshot" and case["id"] in hit_checks:
+            checker = hit_checks[case["id"]]
+            missing = "变换逆向命中" if case["id"] == "36" else "专属行为证据"
             checks = checker(linked["hits"], case, preset, layout)
             result["hits"] = str(linked["hitsPath"])
             result["independentChecks"] = [item for item in result["independentChecks"]
@@ -980,7 +992,7 @@ def main():
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
-    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换与裁剪命中报告")
+    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换、叠放与裁剪命中报告")
     parser.add_argument("--controls", type=Path, help="可选独立列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)

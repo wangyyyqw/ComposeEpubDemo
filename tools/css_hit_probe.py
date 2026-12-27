@@ -3,12 +3,14 @@
 
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
 
 from capture_compose import source_digests
 from css_compatibility import MATRIX_PRESETS, ROOT, choose_cases, epub_input, read_json
@@ -18,6 +20,33 @@ TEST = "dev.composeepub.demo.capture.CaptureHitProbeTest"
 LINK_CONTROL = "transformed-link-and-pointer-events"
 OUTCOMES = ("hit", "rejected", "uncovered", "mismatch")
 MODES = ("paged", "scroll")
+
+
+Z_INDEX_TEST = "dev.composeepub.demo.layout.ZIndexLinkHitTest"
+Z_INDEX_METHOD = "正反层级和pointerEventsNone同时核对重叠像素与链接命中"
+
+
+def z_index_identity():
+    source = ROOT / "composeApp/src/desktopTest/kotlin" / (Z_INDEX_TEST.replace(".", "/") + ".kt")
+    return dict(className=Z_INDEX_TEST, methodName=Z_INDEX_METHOD, testSourceSha256=sha256(source.read_bytes()).hexdigest())
+
+
+def verify_z_index_result(directory):
+    xml = directory / f"TEST-{Z_INDEX_TEST}.xml"
+    if not xml.is_file():
+        raise ValueError("本轮未生成叠放命中对照的 JUnit XML")
+    try:
+        suite = ET.parse(xml).getroot()
+    except ET.ParseError as error:
+        raise ValueError("叠放命中对照的 JUnit XML 无效") from error
+    if (suite.tag != "testsuite" or suite.get("name") != Z_INDEX_TEST or suite.get("tests") != "1"
+            or any(suite.get(key) != "0" for key in ("skipped", "failures", "errors"))):
+        raise ValueError("叠放命中对照未取得唯一成功的测试结果")
+    cases = suite.findall("testcase")
+    if (len(cases) != 1 or cases[0].get("classname") != Z_INDEX_TEST
+            or cases[0].get("name") not in (Z_INDEX_METHOD, Z_INDEX_METHOD + "[desktop]")
+            or any(cases[0].find(key) is not None for key in ("skipped", "failure", "error"))):
+        raise ValueError("叠放命中对照的方法不匹配或未通过")
 
 
 def matching_page(report, case, preset, layout):
@@ -137,9 +166,28 @@ def capture(args):
         if not args.online:
             command.append("--offline")
         production, probe = source_digests()
-        subprocess.run([*command, ":composeApp:desktopTest", "--rerun", "--tests", TEST],
-                       cwd=ROOT, env=env, check=True)
+        filters = ["--tests", TEST]
+        verify_stacking = any(case["id"] == "68" for case in cases)
+        if verify_stacking:
+            identity = z_index_identity()
+            # 使用本轮独占的 XML 目录，避免将旧的成功报告归给本轮。
+            junit_dir = Path(directory) / "junit"
+            init_script = Path(directory) / "junit.gradle"
+            env["COMPOSE_EPUB_HIT_JUNIT"] = str(junit_dir)
+            init_script.write_text(
+                "gradle.projectsEvaluated {\n"
+                "  gradle.rootProject.project(':composeApp').tasks.named('desktopTest').configure {\n"
+                "    reports.junitXml.outputLocation.set(new File(System.getenv('COMPOSE_EPUB_HIT_JUNIT')))\n"
+                "  }\n}\n", encoding="utf-8")
+            command.extend(["--init-script", str(init_script)])
+            filters.extend(["--tests", Z_INDEX_TEST])
+        subprocess.run([*command, ":composeApp:desktopTest", "--rerun", *filters], cwd=ROOT, env=env, check=True)
         report = read_json(temporary)
+        if verify_stacking:
+            verify_z_index_result(junit_dir)
+            if identity != z_index_identity():
+                raise ValueError("采集期间叠放命中测试源码发生变化")
+            report["zIndexControl"] = {**identity, "passed": True}
         if any(report["config"].get(key) != value for key, value in
                (("width", width), ("height", height), ("fontSize", font_size))):
             raise ValueError("命中报告与请求的视口或字号不一致")

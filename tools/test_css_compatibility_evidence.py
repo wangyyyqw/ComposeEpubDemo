@@ -1,6 +1,7 @@
 """验证证据脚本的独立阈值、坐标及像素反例。"""
 
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 import css_compatibility_evidence as evidence
@@ -13,6 +14,22 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_stacking_requires_current_successful_control(self):
+        report = {}
+        with patch.object(evidence, "matching_page") as match:
+            def status():
+                return evidence.z_index_hit_checks(report, {}, "snapshot", {})[0]["status"]
+
+            self.assertEqual("未验证", status())
+            match.assert_called_once()
+            control = {**evidence.z_index_identity(), "passed": True}
+            report["zIndexControl"] = control
+            self.assertEqual("通过", status())
+            for change in ({"passed": False}, {"passed": 1}, {"testSourceSha256": "旧版"}):
+                report["zIndexControl"] = {**control, **change}
+                with self.assertRaises(ValueError):
+                    status()
+
     def test_kerning_geometry_requires_the_same_font_and_effective_features(self):
         def paragraph(label, settings, width):
             style = {"fontFamily": "builtin_song", "usedFontSize": 27, "fontWeight": 400,
