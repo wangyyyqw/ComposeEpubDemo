@@ -1,6 +1,7 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.ui.geometry.translate
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -40,6 +41,53 @@ import kotlinx.coroutines.withTimeout
 
 /** 正式脚注准备的获取交接、worker关闭门与末个呈现引用，不替换产品入口。 */
 class ReaderFootnoteFontLifecycleTest {
+    @Test
+    fun `邻章图片阻塞分页时脚注与搜索可并发交付且关书不遗留字体`() {
+        val samples = List(12) { slowChapterSample() }.drop(1)
+        for ((index, stage) in listOf("脚注", "搜索", "关书").withIndex()) {
+            val ms = samples.map { it[index] / 1_000_000.0 }.sorted()
+            println("邻章阻塞 $stage 样本数=${ms.size} P50=${ms[5]}ms P95=${ms.last()}ms")
+        }
+    }
+
+    private fun slowChapterSample(): List<Long> {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        lateinit var sample: List<Long>
+        withNoteFonts(slowImage = { bytes ->
+            started.complete(Unit)
+            check(release.await(5, TimeUnit.SECONDS)) { "邻章解码未放行" }
+            decodeDisplayBoxOriginal(bytes)
+        }) { f ->
+            try {
+                val page = f.page()
+                val hit = f.hit(page)
+                withTimeout(5_000) { started.await() }
+                val start = System.nanoTime()
+                val note = async {
+                    val result = f.reader.prepareFootnoteFromHit(hit, page, 0, f.reader.navigationVersion, f::own)
+                    assertEquals("AAAA", assertNotNull(result?.fonts).text.text)
+                    System.nanoTime() - start
+                }
+                val search = async {
+                    assertEquals(1, f.reader.searchChapter(0, "Body").size)
+                    System.nanoTime() - start
+                }
+                val elapsed = withTimeout(4_000) { listOf(note.await(), search.await()) }
+                assertEquals(1L, release.count)
+                assertEquals(1, f.active.get())
+                val closing = System.nanoTime()
+                f.job.cancel()
+                release.countDown()
+                f.close()
+                sample = elapsed + (System.nanoTime() - closing)
+            } finally {
+                release.countDown()
+            }
+        }
+        return sample
+    }
+
     @Test
     fun `准备者与两个呈现者独立归还且废弃组合与重复关闭只释放一次`() {
         var released = 0
@@ -207,7 +255,8 @@ class ReaderFootnoteFontLifecycleTest {
     }
 }
 
-private class NoteFontLifecycleFixture(val book: EpubBook, scope: CoroutineScope, beforeLoad: () -> Unit) {
+private class NoteFontLifecycleFixture(val book: EpubBook, scope: CoroutineScope, beforeLoad: () -> Unit,
+    slowImage: ((ByteArray) -> ImageBitmap?)?) {
     val loads = AtomicInteger()
     val releases = AtomicInteger()
     val active = AtomicInteger()
@@ -229,7 +278,7 @@ private class NoteFontLifecycleFixture(val book: EpubBook, scope: CoroutineScope
     }
     val fonts = platform.bookFonts(lazyOf(resolver))
     val job = Job(scope.coroutineContext[Job])
-    val reader = ReaderSession(book, { error("本夹具不含图片") }, fonts, lazyOf(resolver), CoroutineScope(scope.coroutineContext + job))
+    val reader = ReaderSession(book, slowImage ?: { error("本夹具不含图片") }, fonts, lazyOf(resolver), CoroutineScope(scope.coroutineContext + job))
     val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
 
     suspend fun page(): ReaderPage = withTimeout(5_000) {
@@ -270,12 +319,16 @@ private class NoteFontLifecycleFixture(val book: EpubBook, scope: CoroutineScope
     }
 }
 
-private fun withNoteFonts(beforeLoad: () -> Unit = {}, test: suspend CoroutineScope.(NoteFontLifecycleFixture) -> Unit) {
-    val entries = progressBookEntries(listOf("<p>Body <a epub:type='noteref' href='notes.xhtml#n'>[1]</a></p>"),
+private fun withNoteFonts(beforeLoad: () -> Unit = {}, slowImage: ((ByteArray) -> ImageBitmap?)? = null,
+    test: suspend CoroutineScope.(NoteFontLifecycleFixture) -> Unit) {
+    val chapters = mutableListOf("<p>Body <a epub:type='noteref' href='notes.xhtml#n'>[1]</a></p>")
+    if (slowImage != null) chapters += "<p>邻章</p><img src='slow.png' width='60'/>"
+    val entries = progressBookEntries(chapters,
         "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:22px;text-align:left}").toMutableMap()
     entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
         "<item id='notes' href='notes.xhtml' media-type='application/xhtml+xml'/>" +
             "<item id='font' href='note.ttf' media-type='font/ttf'/></manifest>").encodeToByteArray()
+    if (slowImage != null) entries["OPS/slow.png"] = displayBoxPng()
     entries["OPS/notes.xhtml"] = """
         <html xmlns:epub="http://www.idpf.org/2007/ops"><head><style>
         @font-face{font-family:NoteFace;src:url(note.ttf)}
@@ -284,7 +337,7 @@ private fun withNoteFonts(beforeLoad: () -> Unit = {}, test: suspend CoroutineSc
     """.trimIndent().encodeToByteArray()
     entries["OPS/note.ttf"] = syntheticTrueTypeFont()
     withEpubBook(entries) { book -> runBlocking {
-        val fixture = NoteFontLifecycleFixture(book, this, beforeLoad)
+        val fixture = NoteFontLifecycleFixture(book, this, beforeLoad, slowImage)
         try {
             fixture.reader.setViewport(IntSize(360, 500), fixture.measurer)
             test(fixture)
