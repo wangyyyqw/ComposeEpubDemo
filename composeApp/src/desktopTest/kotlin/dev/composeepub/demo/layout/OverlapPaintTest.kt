@@ -21,6 +21,7 @@ import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.drawPaperPage
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -158,6 +159,26 @@ class OverlapPaintTest {
                 assertEquals(Color.Red, color(60, 52))
                 assertEquals(expected, color(60, 92))
             }
+        }
+    }
+
+    @Test
+    fun `半透明高层按z-index压在不透明低层背景上合成`() {
+        val page = pages("<div class='low'></div><div class='high'></div>", """
+            .low{position:absolute;left:20px;top:20px;width:100px;height:100px;
+                z-index:1;background:#0000ff}
+            .high{position:absolute;left:60px;top:60px;width:100px;height:100px;
+                z-index:2;opacity:.5;background:#ff0000}
+        """).single()
+        pixels(page) { color ->
+            assertEquals(Color.Blue, color(45, 70), "低层盒的非重叠部分")
+            val overlap = color(90, 110)
+            assertTrue(abs(overlap.red - .5f) < .01f && overlap.green < .01f &&
+                abs(overlap.blue - .5f) < .01f, "叠色应为半红半蓝，实际为 $overlap")
+            val highOnly = color(150, 100)
+            assertTrue(abs(highOnly.red - 1f) < .01f &&
+                abs(highOnly.green - .5f) < .01f && abs(highOnly.blue - .5f) < .01f,
+                "高层盒单独覆盖纸色后应为半透明红，实际为 $highOnly")
         }
     }
 
