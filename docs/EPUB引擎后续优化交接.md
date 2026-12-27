@@ -62,7 +62,7 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 | 18 · 可验证的磁盘分页恢复点 | [ChapterPaginationStore](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterPaginationStore.kt) 在非空 `contentRevision` 下按书、版本、字体、章节和布局指纹校验完整页界与 CFI 摘要；`ChapterPaginationResumeTest` 对纯文本恢复点记录冷排与恢复的段落缓存 misses，断言恢复 misses 严格更少，同时目标页、全章页数、回填前缀和全部页面事实与基线一致。损坏恢复点另有回退用例。 | 当前只允许无跨页未决状态的普通正文直属纯文本恢复；仍需覆盖不同安全恢复点的测量量分布及复杂块/字体变化时拒绝恢复的成本对照。完整页界命中不单独视为性能收益。 |
 | 19 · 字体匹配与字形覆盖 | 书内字体 Compose identity 使用 SHA-256 与 variable 标志；来源键含路径、字重、样式和字体域；分片选择按 variant、Unicode 范围及完整字簇实际覆盖。`BookFontsTest` 验证同路径字节变化后旧租约释放并重新读取、摘要变化及覆盖复验；`BookFontSubsetsTest` 覆盖字重分片、缺字回退、组合音标与补充平面，应用字体另有内容身份测试。 | 仍需端到端核对同路径不同字节且旧租约仍活跃时不串源，并用具备完整字符覆盖的字体样本复验 RTL、混合字体基线和 emoji。缓存指标与字体检查成本未量化。 |
 | 20 · 图片按需解码与采样 | [ReaderDisplayBoxImages](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderDisplayBoxImages.kt) 按来源与目标宽去重，资源层合并同规格在途请求；已知固有尺寸使用像素准入。头信息未知时，受控显示盒路径现在先用无分配 bounds planner 取得尺寸，再申请既有预算；无 planner 的兼容路径不变。新增零像素预算回归，确认未知尺寸不回退旧解码器。 | 仍需在 Android 真机核对平台 planner 的真实解码输出、旋转图像尺寸和分配峰值；完整核验远程弱网/离线、取消后的重试和大图 PSS。不得放宽远程资源、编码字节或像素限制。 |
-| 21 · 协调内存预算 | [ChapterCacheBudget](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterCacheBudget.kt) 已对共享图片和字体去重。先统一统计章节、预排中间结果、编码字节、位图、字体与图层，区分可回收项和仍有租约的资源。预算紧张先停预排、淘汰非可见项。 | 小预算下当前页和显式目标仍可用。检查峰值 PSS、连续开关书后的残留和超限原因。磁盘限额单列，图层估值不能当作原生实占。 |
+| 21 · 协调内存预算 | `ChapterCacheBudget` 按引用身份去重共享位图/字体，并估算 DOM、坐标、页行来源、TextLayout、图片、字体和 gallery；`ReaderChapterCache.memoryUsage` 分列解析、预样式、段落缓存、编码/inline 字节、位图与呈现图层。预算压力优先拒绝邻章预排并淘汰独占辅助缓存；当前章和显式目标可超软预算继续。 | 这些数值是估算，不含完整 decoder scratch、RSS/native 或 GPU 实占；仍需 Android 真机 PSS、Bitmap 和图层数量校准，并验证连续开关书残留。磁盘配额独立。 |
 
 **18 的恢复规则**
 
@@ -77,7 +77,7 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 
 入口为 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt)，两条渲染路径分别在 [ReaderPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt) 和 [ReaderScrollPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderScrollPaper.kt)。用同书同页反复切换模式，分别统计测量器创建、`resetChapters`、实际分页、图层录制和可见项重组次数，先区分是重排慢还是绘制慢。
 
-- [ ] **22 共享 `TextMeasurer`。** 两个分支各自 `remember(reader)`。将测量器提升到模式分支之上，按会话和字体解析器复用，保持现有逻辑密度 `Density(1f, 1f)` 和方向设置，通过内部参数传入两个分支。核对第 08 项的并发边界，共用实例时避免并发测量。换书、更换解析器后验证旧对象不再使用。
+- [ ] **22 共享 `TextMeasurer`。** 正式入口 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt) 已在模式分支上方按 `(reader, fontResolver)` remember 唯一测量器，并传给分页和连续滚动分支；两组件只为直接独立调用保留 null fallback。逻辑密度与方向仍为 `Density(1f, 1f)` / `Ltr`。仍缺 UI 集成断言确认模式往返保持测量器 identity、不额外 reset；会话/解析器替换则由 remember key 失效。
 - [ ] **23 条件相同才复用分页。** `setReadingLayoutMode` 自身不清空分页，`setPagination` 在请求变化时调用 `resetChapters`。逐字段记录差异，先做测量器与几何完全相同的复用。分页的整纸安全区和滚动的纵向裁剪可能不同，保留对视口、纸面、布局合同、样式、密度、日夜及字体的校验。相同条件下切换不新增分页，真实几何变化时仍按 CFI 重排。覆盖全屏出血、固定版面、短末页和旋转。
 - [ ] **24 调整 `GraphicsLayer` 淘汰策略。** `PaperPaintCache` 和 `PaperLayers` 各保留最近 6 页。统计回翻命中、重新录制和持有的图片租约，再按可见页、阅读方向和第 21 项预算决定保留范围。尺寸、原点、配色、密度、绘制上下文或页面变化时核对失效。滚动超过容量再折返，逐页比图，检查淘汰和退出时图层与租约各释放一次。
 - [ ] **25 减少无关 Compose 重组。** 核查 `ReaderPageCanvas`、`ScrollPaperSegment` 和监听 `pages` 的 `LaunchedEffect`。已有 `derivedStateOf`、`snapshotFlow` 和稳定列表键，先找出每次位移导致哪些区域重组、哪些采集协程重启。将纯位移读取放到布局或绘制阶段，按可见范围变化触发预取。保留同一行内的小数偏移、300 ms 延迟保存、离开时刷新以及程序恢复与用户拖动的区分。
