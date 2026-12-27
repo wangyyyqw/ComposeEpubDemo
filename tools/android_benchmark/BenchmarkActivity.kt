@@ -316,12 +316,15 @@ class BenchmarkActivity : ComponentActivity() {
             reader.readingLayoutMode == ReadingLayoutMode.ContinuousScroll &&
                 reader.currentChapterIndex == 0 && reader.pageAt(lastPage) != null && reader.scrollRestorePosition == null
         }
+        // 以已完整发布的首章页数定位，给反向手势留出一页，避开两章交界处的落点歧义。
+        val pageCount = checkNotNull(reader.currentChapterPageCount)
+        check(pageCount >= 2) { "连续滚动基准的首章至少需要两页，实际为 $pageCount" }
+        val startPage = PageTarget(0, pageCount - 2)
         awaitScrollNeighbour(reader, nextChapter)
-        // 邻章尚未交付时，列表可能将章尾回位钳制在前一片。现在重新定位到章尾。
-        reader.commit(lastPage)
-        scrollReady(reader, "章尾可滚动回位") {
+        reader.commit(startPage)
+        scrollReady(reader, "首章倒数第二页可滚动回位") {
             reader.currentChapterIndex == 0 && reader.currentPage != null &&
-                reader.currentPage === reader.pageAt(lastPage) && reader.scrollRestorePosition == null
+                reader.currentPage === reader.pageAt(startPage) && reader.scrollRestorePosition == null
         }
         // 回位会更新可见章和缓存保护范围，必须在回位后按当前纸面复核邻章。
         awaitScrollNeighbour(reader, nextChapter)
