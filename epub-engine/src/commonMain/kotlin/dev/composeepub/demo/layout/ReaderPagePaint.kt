@@ -205,7 +205,7 @@ private fun AnnotatedString.paintText(
     }
     if (sources.none { overrides[it.item] != null }) return base
     val builder = AnnotatedString.Builder(base)
-    val spans = base.spanStyles.filterNot { it.item.isCjkGapStyle() }.sortedBy { it.start }
+    val spans = base.paintBoundarySpans()
     val boundaries = IntArray(2 * (spans.size + sources.size))
     var index = 0
     fun add(range: AnnotatedString.Range<*>) {
@@ -230,6 +230,20 @@ private fun AnnotatedString.paintText(
         builder.addStyle(style, start, end)
     }
     return builder.toAnnotatedString()
+}
+
+private fun AnnotatedString.paintBoundarySpans(): List<AnnotatedString.Range<SpanStyle>> {
+    val spans = ArrayList<AnnotatedString.Range<SpanStyle>>()
+    var previousGap: SpanStyle? = null
+    for (range in spanStyles) {
+        // 两端对齐会复用相邻字距的样式实例，每个连续区间只需构造一次对照样式。
+        if (range.item === previousGap) continue
+        previousGap = range.item.takeIf { it.isCjkGapStyle() }
+        if (previousGap == null) spans += range
+    }
+    // 稳定排序，保留相同起点的原注解顺序。
+    spans.sortBy { it.start }
+    return spans
 }
 
 /** CJK 对齐只追加字距和固定连字开关；颜色映射无需在这些纯字距跨度处分段。 */
