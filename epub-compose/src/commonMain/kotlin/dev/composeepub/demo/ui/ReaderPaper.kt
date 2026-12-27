@@ -457,6 +457,7 @@ private fun ReaderPageCanvas(
         val capacity = reader.pagedLayerCapacity(IntSize(constraints.maxWidth, constraints.maxHeight))
         val layers = rememberPaperLayers(reader, paints, capacity)
         val spare = layers.spareWindowPage(previous, next)
+        val currentPageState = rememberUpdatedState(current)
         if (observeLayers != null) SideEffect { observeLayers(layers) }
         val layerSide = when {
             capacity == 3 -> 0
@@ -485,13 +486,14 @@ private fun ReaderPageCanvas(
             key(page) {
                 val paint = remember(paints) { paints.paint(page) }
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
-                // 邻页切换为当前页只更新图层平移；高亮在绘制阶段读取，不触发组合重组。
+                // 热页换位只改平移。高亮随实际展示页变化，移到窗口外的备用页不绘制。
                 val parked = side == 2 || side == -2
-                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, side) {
-                    drawPage@{
-                        if (parked) return@drawPage
-                        val marks = if (side == 0) reader.searchHighlightRects else emptyList()
-                        layers.draw(this, page, inset, paint, marks)
+                val marks = remember(reader) {
+                    derivedStateOf { if (page === currentPageState.value) reader.searchHighlightRects else emptyList() }
+                }
+                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, parked) {
+                    {
+                        if (!parked) layers.draw(this, page, inset, paint, marks.value)
                     }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {

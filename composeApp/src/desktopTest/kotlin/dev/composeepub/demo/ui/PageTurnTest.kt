@@ -25,6 +25,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.progressBookEntries
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -188,7 +189,8 @@ class PageTurnTest {
                 await { reader.currentPageIndex == pageIndex + direction && !turn.waiting }
                 draw()
                 assertEquals(before.misses + 1, layers.stats.misses, "每次仅录制新入窗的邻页")
-                assertTrue(layers.stats.hits > before.hits, "复用换位的热页")
+                assertEquals(before.releases + 1, layers.stats.releases, "只归还移出窗口的纸面")
+                assertEquals(before.invalidations, layers.stats.invalidations, "换位后的热纸面不应失效")
                 assertEquals(3, layers.stats.retained)
             }
         }
@@ -227,6 +229,51 @@ class PageTurnTest {
                 assertEquals(warmOwners, presentingOwners(), "返回第二页应沿用相同数量的纸面租约")
                 assertEquals(warm.misses, layers.stats.misses, "返回第二页时第三页应仍为热页")
                 assertTrue(layers.paints.paint(third) === prepared, "复用第三页图层时不应重复准备文字配色")
+            }
+        }
+        assertEquals(0, layers.stats.retained)
+        assertEquals(layers.stats.misses, layers.stats.releases)
+    }
+
+    @Test
+    fun `书首热页换位沿用图片纸面且后层页色正确`() {
+        val data = Base64.getEncoder().encodeToString(displayBoxPng())
+        val body = "<div><img src='data:image/png;base64,$data' style='width:300px;height:280px'/></div>" +
+            "<div style='break-before:page;background:blue;height:280px'>第二页</div>" +
+            "<div style='break-before:page;background:lime;height:280px'>第三页</div>"
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf(body, "<p>下一章</p>"), decode = ::decodeDisplayBoxOriginal,
+            observeLayers = { layers = it }) { reader, turn, surface, draw ->
+            suspend fun render() { repeat(2) { draw(); yield() } }
+            suspend fun go(index: Int, direction: Int) {
+                assertTrue(turn.navigate(direction))
+                await { reader.currentPageIndex == index && reader.currentChapterIndex == 0 && !turn.waiting }
+                render()
+            }
+            val green = 0xff386641.toInt()
+            val purple = 0xff7353a5.toInt()
+            val blue = 0xff0000ff.toInt()
+            go(1, 1)
+            val warm = layers.stats
+            assertEquals(3, warm.retained)
+            val owners = assertNotNull(reader.imageOwnershipUsage).owners[ReaderImageOwnerKind.Presenting]
+            assertEquals(6, owners)
+            repeat(2) {
+                go(0, -1)
+                assertEquals(green, surface.sample(80))
+                assertEquals(purple, surface.sample(230))
+                turn.startDrag()
+                turn.dragBy(-.5f)
+                render()
+                assertEquals(purple, surface.sample(80), "首张图片左移后应露出右半图案")
+                assertEquals(blue, surface.sample(280), "露出的下层应是第二页")
+                turn.reset()
+                go(1, 1)
+                assertEquals(blue, surface.sample(80))
+                assertEquals(blue, surface.sample(280))
+                assertEquals(warm.misses, layers.stats.misses)
+                assertEquals(warm.releases, layers.stats.releases)
+                assertEquals(owners, assertNotNull(reader.imageOwnershipUsage).owners[ReaderImageOwnerKind.Presenting])
             }
         }
         assertEquals(0, layers.stats.retained)
@@ -757,8 +804,9 @@ class PageTurnTest {
         bodies: List<String>, budget: ChapterCacheBudget = ChapterCacheBudget(),
         readerCss: String = "p { margin:0; font-size:16px; line-height:20px; }",
         observeLayers: ((PaperLayers) -> Unit)? = null,
+        decode: (ByteArray) -> ImageBitmap? = { null },
         test: suspend (ReaderSession, PageTurn, Surface, () -> Unit) -> Unit,
-    ) = withTurn(bodies, mutableListOf(), readerCss = readerCss, budget = budget) { reader, turn, clock ->
+    ) = withTurn(bodies, mutableListOf(), readerCss = readerCss, budget = budget, decode = decode) { reader, turn, clock ->
         val scene = CanvasLayersComposeScene(size = IntSize(360, 480), density = Density(1f), coroutineContext = coroutineContext)
         try {
             Surface.makeRasterN32Premul(360, 480).use { surface ->
