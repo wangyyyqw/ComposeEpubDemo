@@ -13,6 +13,37 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_kerning_geometry_requires_the_same_font_and_effective_features(self):
+        def paragraph(label, settings, width):
+            style = {"fontFamily": "builtin_song", "usedFontSize": 27, "fontWeight": 400,
+                     "fontStyle": "normal", "letterSpacing": 0}
+            diag = {"fontFeatureSettings": settings, "wordCenters": [
+                {"layoutRange": [0, 2], "firstX": 10, "lastX": 10 + width},
+                {"layoutRange": [3, 9], "firstX": 50, "lastX": 50 + 5 * width}]}
+            line = {"displayText": "To AVATAR", "style": style, "typographyDiagnostics": diag}
+            return label, [(None, 0, line)], {"status": "通过"}
+
+        rows = [paragraph(".normal", "", 15), paragraph(".kern-off", "kern 0", 17),
+                paragraph(".kern-on", "kern", 15), paragraph(".multi", "liga, clig 0, kern 0, ss01", 17),
+                paragraph(".palt", "palt", 15)]
+
+        def statuses():
+            return {item["status"] for item in evidence.kerning_checks("95", rows)}
+
+        self.assertEqual({"通过"}, statuses())
+        line = rows[2][1][0][2]
+        line["style"]["usedFontSize"] = 26
+        self.assertIn("失败", statuses())
+        line["style"]["usedFontSize"] = 27
+        diag = line["typographyDiagnostics"]
+        diag["featureSpans"] = [{"layoutRange": [1, 2], "fontFeatureSettings": "kern 0"}]
+        self.assertIn("失败", statuses())
+        diag["featureSpans"] = []
+        diag["wordCenters"][0]["lastX"] = 27
+        self.assertIn("失败", statuses())
+        diag.pop("wordCenters")
+        self.assertEqual({"通过", "未验证"}, statuses())
+
     def test_authored_columns_check_gaps_order_and_source_independently(self):
         document = ElementTree.fromstring("<html><body><div class='c2'>甲乙丙丁</div>"
                                           "<div class='c3'>戊己庚辛壬癸</div><div class='rule'>子丑</div></body></html>")

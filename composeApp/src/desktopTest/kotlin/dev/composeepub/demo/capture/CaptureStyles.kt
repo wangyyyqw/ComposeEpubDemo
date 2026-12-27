@@ -37,6 +37,8 @@ import dev.composeepub.demo.layout.toSpanStyle
 import dev.composeepub.demo.layout.usedFontSize
 import dev.composeepub.demo.ui.BookFontResolution
 
+private val latinWord = Regex("[A-Za-z]{2,}")
+
 /** 只索引本次分页已消费的样式树；不解析 CSS，也不补造无法观测的渲染字段。 */
 internal class CaptureStyles(
     chapter: StyledChapter?,
@@ -121,6 +123,7 @@ internal class CaptureStyles(
     fun typography(line: ReaderLine): CaptureJson {
         val input = line.textLayout.layoutInput
         return mapOf(
+            "wordCenters" to wordCenters(line),
             "fontStretch" to line.block()?.style?.css?.fontStretch,
             "fontFeatureSettings" to input.style.fontFeatureSettings,
             "featureSpans" to input.text.spanStyles.mapNotNull { range ->
@@ -133,6 +136,22 @@ internal class CaptureStyles(
                 )
             },
         )
+    }
+
+    // 记录横排拉丁词首尾字形框中心的局部坐标，排除整行对齐与词间空格的影响。
+    private fun wordCenters(line: ReaderLine): List<CaptureJson> {
+        if (line.writingMode != CssWritingMode.HorizontalTb) return emptyList()
+        val layout = line.textLayout
+        val text = layout.layoutInput.text.text.substring(line.layoutStart, line.layoutEnd)
+        return latinWord.findAll(text).map { word ->
+            val start = word.range.first
+            val end = word.range.last
+            mapOf(
+                "layoutRange" to listOf(start, end + 1),
+                "firstX" to layout.getBoundingBox(line.layoutStart + start).center.x,
+                "lastX" to layout.getBoundingBox(line.layoutStart + end).center.x,
+            )
+        }.toList()
     }
 
     private fun CssStyle.baseColor(painted: ReaderPagePaint): Color {

@@ -34,6 +34,19 @@ import org.jetbrains.skia.Surface
 
 class CaptureStylesTest {
     @Test
+    fun 横排词距取自正式字形框且索引按行内UTF16计数() {
+        val text = "𠀀AVATAR To."
+        render("<p>$text</p>", "p{font-size:16px;text-align:left}", text) { data, pages ->
+            val captured = data.records("pages").single().records("lines").single()
+            val words = (captured["typographyDiagnostics"] as Map<*, *>).records("wordCenters")
+            val line = pages.single().lines.single()
+            assertEquals(listOf(listOf(2, 8), listOf(9, 11)), words.map { it["layoutRange"] })
+            assertEquals(line.textLayout.getBoundingBox(line.layoutStart + 2).center.x, words.first()["firstX"])
+            assertEquals(line.textLayout.getBoundingBox(line.layoutStart + 7).center.x, words.first()["lastX"])
+        }
+    }
+
+    @Test
     fun `无单位行高按子字号计算且固定像素与正常行高不参与乘法`() {
         render("<p>A<span>B</span><em>C</em><strong>D</strong></p>",
             "p{line-height:1.6} span{font-size:20px} em{line-height:27.125px} strong{line-height:normal}", "ABCD") { data, _ ->

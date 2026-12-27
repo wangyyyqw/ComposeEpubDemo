@@ -18,7 +18,7 @@ from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_ba
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
 from css_compatibility_cjk_spacing import CASES as CJK_SPACING_CASES, authored_cjk_spacing_checks
 from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasis_checks
-from css_compatibility_font_metrics import CASES as FONT_CASES, authored_font_metric_checks
+from css_compatibility_font_metrics import CASES as FONT_CASES, author_paragraphs, authored_font_metric_checks
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
 from css_compatibility_paint import color_bounds, color_counts, image_checks, physical_rect
@@ -557,6 +557,63 @@ def features_at(diagnostic, offset):
     return features
 
 
+def word_spacing_sample(records, word):
+    # 冻结 #89/#95 为横排 BMP 字符，使用实际布局串的 UTF-16 范围，不比较整行两端对齐后的宽度。
+    for _, _, line in reversed(records):
+        text = line["displayText"]
+        for item in line["typographyDiagnostics"].get("wordCenters", []):
+            start, end = item["layoutRange"]
+            if text[start:end] == word:
+                style = line["style"]
+                key = tuple(style[k] for k in ("fontFamily", "usedFontSize", "fontWeight", "fontStyle", "letterSpacing"))
+                return key, item["lastX"] - item["firstX"]
+    return None
+
+
+def kerning_geometry(number, paragraphs):
+    pairs = ((0, 1, "Ya"), (0, 1, "LT"), (2, 3, "AVATAR")) if number == "89" else (
+        (0, 1, "To"), (2, 1, "To"), (0, 1, "AVATAR"), (2, 1, "AVATAR"))
+    checks = []
+    for on, off, word in pairs:
+        samples = [word_spacing_sample(paragraphs[index][1], word) for index in (on, off)]
+        valid = None
+        if all(samples):
+            (first, active), (second, disabled) = samples
+            valid = (first == second and first[0] == "builtin_song" and first[1] > 0
+                     and 0 < active < disabled - .1)
+        checks.append(check(f"{word} 第 {on + 1}、{off + 1} 段字偶距", "布局",
+                            "同字体字号下，开启字偶距的首尾字形中心距离更小", samples, valid))
+    return checks
+
+
+def kerning_checks(number, paragraphs):
+    expected = ([(".normal", {}), (".none", {"kern": 0})] * 2 if number == "89" else [
+        (".normal", {}), (".kern-off", {"kern": 0}), (".kern-on", {"kern": 1}),
+        (".multi", {"liga": 1, "clig": 0, "kern": 0, "ss01": 1}), (".palt", {"palt": 1})])
+    labels = [label for label, _, _ in paragraphs]
+    if labels != [label for label, _ in expected]:
+        return [check("字偶距段落对应关系", "原文", expected, labels, False)]
+    results = []
+    for (label, records, coverage), (_, settings) in zip(paragraphs, expected):
+        results.append(coverage)
+        observed = []
+        wanted = {"kern": None, **settings}
+        for _, _, line in records:
+            diag = line.get("typographyDiagnostics")
+            if not diag or "fontFeatureSettings" not in diag:
+                return results + [check("字体特性采集", "布局", "全部段落和续行", None, None)]
+            for i, char in enumerate(line["displayText"]):
+                if not char.isalpha():
+                    continue
+                features = features_at(diag, i)
+                # 对齐间隙可临时关闭连字，只核对作者指定的特性与 kern 的默认状态。
+                values = {key: features.get(key) for key in wanted}
+                if values not in observed:
+                    observed.append(values)
+        results.append(check(label + " 排版输入与跨度覆盖", "布局", wanted, observed, observed == [wanted]))
+    return results + kerning_geometry(number, paragraphs)
+
+
 def typography_checks(lines):
     results = []
     specs = (("Small Caps", "Abc", {"smcp": 1}), ("Ligatures off", "fi fl ffi", {"liga": 0, "clig": 0}))
@@ -812,6 +869,8 @@ def author_layout_checks(number, epub, layout, directory, fonts):
     chapter = layout["chapters"][0]
     document = author_document(epub, chapter["path"])
     pages, config = chapter["pages"], layout["config"]
+    if number in {"89", "95"}:
+        return kerning_checks(number, list(author_paragraphs(document, pages)))
     if number == "34":
         image = png_decode((directory / pages[0]["png"]).read_bytes()) if len(pages) == 1 else None
         return column_flow_checks(chapter, config, document, image)
@@ -841,7 +900,7 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
         chapter = layout["chapters"][0]
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
         result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
-        if case["id"] == "34" or case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
+        if case["id"] in {"34", "89", "95"} or case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
             checks = author_layout_checks(case["id"], epub, layout, directory, fonts)
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
