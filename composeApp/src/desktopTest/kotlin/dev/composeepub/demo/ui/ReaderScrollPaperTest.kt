@@ -82,6 +82,20 @@ class ReaderScrollPaperTest {
     }
 
     @Test
+    fun 连续纸面卸载时取消邻页预绘effect() = withScrollSession(
+        listOf((1..8).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            assertTrue(probe.prefetchEffectStarts > 0)
+            val running = probe.prefetchEffectStarts
+            paper.scene.setContent {}
+            paper.until { probe.prefetchEffectStops == running }
+        }
+    }
+
+    @Test
     fun 唯一章节缺失时显示读取失败且不再显示排版提示() =
         withScrollSession(listOf(""), missingFirst = true) { reader, _, _, _ ->
             withPaperScene(reader) { paper ->
