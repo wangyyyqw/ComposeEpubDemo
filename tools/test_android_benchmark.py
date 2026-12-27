@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
-from compare_android_benchmark import ACTIONS, BOOKS, compare, memory_diagnostic_stats, pss_stats
+from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats
 
 PAPER = Path("epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt")
 UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
@@ -34,6 +34,20 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_frame_deadlines_use_the_same_valid_frames_per_action(self):
+        frames = [
+            ["a", "turn", 10_000_000, budget, 0, 0]
+            for budget in (8_000_000, 14_000_000, 14_000_001, 20_000_000)
+        ] + [
+            ["a", "turn", 10_000_000, 1_000_000, 1, 0],
+            ["a", "turn", 0, 1_000_000, 0, 0],
+            ["a", "turn", 10_000_000, 0, 0, 0],
+            ["a", "hit", 10_000_000, 6_000_000, 0, 0],
+        ]
+        deadline = frame_stats(frames, "turn")["deadline"]
+        self.assertEqual(dict(count=4, p50Ms=14.0000005, p95Ms=20, p99Ms=20, atOrBelow14Ms=2), deadline)
+        self.assertEqual(dict(count=0, atOrBelow14Ms=0), frame_stats([], "scroll")["deadline"])
+
     def test_paper_timing_is_partitioned_per_round_without_adding_overlapping_work(self):
         before, after = report(100_000_000), report(75_000_000)
         timings = {"readyToFrame": 7, "frameToCommit": 13, "readyToPaperCommit": 20,

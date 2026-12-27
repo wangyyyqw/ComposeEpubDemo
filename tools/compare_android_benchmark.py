@@ -36,7 +36,10 @@ def frame_stats(frames, action):
             streak = 0
         streak = streak + 1 if phase == action and first == 0 and total > budget > 0 else 0
         longest = max(streak, longest)
+    # 与耗时采用同一批有效帧。DEADLINE 是该帧的时间预算，单位为纳秒。
+    deadlines = [budget for _, budget in valid]
     return dict(percentiles([total for total, _ in valid]), droppedReports=lost,
+                deadline=dict(percentiles(deadlines), atOrBelow14Ms=sum(ns <= 14_000_000 for ns in deadlines)),
                 excluded=len(rows) - len(valid), firstDraw=sum(row[4] == 1 for row in rows),
                 consecutiveOverBudget=longest,
                 overBudget=sum(total > budget for total, budget in valid),
