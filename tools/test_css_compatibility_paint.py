@@ -1,7 +1,7 @@
 import unittest
 
 from css_compatibility_paint import (
-    author_overflow_ink, backdrop_cards, box_shadow, dot_emphasis, filtered_color, float_overflow,
+    author_overflow_ink, backdrop_cards, box_shadow, clip_contains, clip_shapes, dot_emphasis, filtered_color, float_overflow,
     glyph_shadow, half_opacity, hidden_ink, vendor_effects,
 )
 
@@ -208,3 +208,23 @@ class ShadowOpacityPaintTest(unittest.TestCase):
         self.assertEqual("通过", half_opacity(self.image, self.config, line)["status"])
         self.ink(4, 21, (0,)*3)
         self.assertEqual("失败", half_opacity(self.image, self.config, line)["status"])
+
+
+class ClipPaintTest(unittest.TestCase):
+    def test_shape_boundaries(self):
+        for name, inside, outside in (
+            ("inset", (26, 20), (19, 13)),
+            ("circle", (8, 55), (140, 55)),
+            ("ellipse", (174, 50), (108, 84)),
+            ("polygon", (124, 95), (150, 95)),
+        ):
+            self.assertTrue(clip_contains(name, *inside, 100), name)
+            self.assertFalse(clip_contains(name, *outside, 100), name)
+
+    def test_missing_ink_and_uncut_background(self):
+        config = {"overrides": {"fontSize": 18}, "baseFontSize": 16, "dpr": 1, "insets": [0]*4}
+        lines = [{"displayText": name} for name in ("inset", "circle", "ellipse", "polygon")]
+        for pixel in ("ffffff", "d94a3d"):
+            rows = [bytes.fromhex(pixel) * 220] * 500
+            checks = clip_shapes((220, 500, 3, rows), config, lines)
+            self.assertEqual("失败", checks[1]["status"])

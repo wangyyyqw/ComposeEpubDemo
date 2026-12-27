@@ -7,7 +7,7 @@ import math
 from css_compatibility_geometry import find_line
 from css_compatibility_mechanisms import check
 
-PAINT_CASES = {"13", "14", "21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
+PAINT_CASES = {"13", "14", "21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "96", "105"}
 SOURCE_BLUE = (51, 102, 204)
 
 
@@ -464,6 +464,50 @@ def backdrop_cards(image, config, lines):
     ]
 
 
+def clip_shapes(image, config, lines):
+    # 冻结样例的 180px 宽盒子中，纵向行高与内边距跟随阅读字号缩放。
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    height = 90 * scale
+    top, _, _, left = config["insets"]
+    dpr = config["dpr"]
+    _, _, channels, rows = image
+    palette = {"inset": "d94a3d", "circle": "2f7f78", "ellipse": "d7a83f", "polygon": "4569a8"}
+    checks = [check("四个裁剪盒原文", "布局", list(palette), [line["displayText"] for line in lines],
+                    [line["displayText"] for line in lines] == list(palette))]
+    for index, (name, color) in enumerate(palette.items()):
+        origin_y = 16 * scale + index * (16 * scale + height)
+        mismatches = []
+        counts = Counter()
+        for y in range(2, int(height), 4):
+            for x in range(2, 180, 4):
+                inside = {clip_contains(name, x + dx, y + dy, height)
+                          for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+                if len(inside) != 1:
+                    continue
+                visible = inside.pop()
+                counts[str(visible)] += 1
+                offset = int((left + 16 * scale + x) * dpr) * channels
+                row = rows[int((top + origin_y + y) * dpr)]
+                if row[offset:offset+3] != bytes.fromhex(color if visible else "ffffff"):
+                    mismatches.append((x, y))
+        checks.append(check(name + " 裁剪轮廓内外像素", "实绘", "内部为作者色，外部为纸色",
+                            {"采样": dict(counts), "不符": len(mismatches), "示例": mismatches[:3]},
+                            len(counts) == 2 and not mismatches))
+    return checks
+
+
+def clip_contains(name, x, y, height):
+    if name == "inset":
+        return math.hypot(max(abs(x - 90) - 54, 0), max(abs(y - height/2) - (height/2 - 30), 0)) <= 18
+    if name == "circle":
+        return math.hypot(x - 72, y - .55 * height) <= .45 * math.hypot(180, height) / math.sqrt(2)
+    if name == "ellipse":
+        return math.hypot((x - 108) / 68.4, (y / height - .5) / .32) <= 1
+    vertices = [(0, 0), (180, 0), (.72 * 180, height), (.18 * 180, .82 * height)]
+    return all((b - a) * (y - c) >= (d - c) * (x - a)
+               for (a, c), (b, d) in zip(vertices, vertices[1:] + vertices[:1]))
+
+
 def image_checks(number, pages, config, directory, decode):
     if number not in PAINT_CASES:
         return []
@@ -474,7 +518,7 @@ def image_checks(number, pages, config, directory, decode):
         return flex_colors(image, config)
     evaluators = {"13": shadow_opacity, "14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
                   "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
-                  "79": vendor_effects, "83": backdrop_cards, "105": background_position}
+                  "79": vendor_effects, "83": backdrop_cards, "96": clip_shapes, "105": background_position}
     if number in evaluators:
         return evaluators[number](image, config, lines)
     return tile_and_layers(number, image, config, lines)
