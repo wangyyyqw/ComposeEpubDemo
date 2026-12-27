@@ -25,9 +25,56 @@ import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
-/** 从正式 CSS、分页与页面绘制验证 backdrop-filter 的页面背景近似与裁剪。 */
+/** 从正式 CSS、分页与页面绘制验证 backdrop-filter 的背板采样与裁剪。 */
 class BackdropFilterPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 嵌套背板可透过定位父组但不能穿过半透明合成边界() {
+        for ((opacity, expected) in listOf("1" to Color.Yellow, "0.5" to Color.Blue)) {
+            val page = pages(
+                "body { background:red } #base { width:140px; height:60px; background:blue }" +
+                    "#parent { position:absolute; left:15px; top:0; z-index:1; width:90px; height:50px; opacity:$opacity }" +
+                    "#box { width:50px; height:30px; backdrop-filter:invert(1) }",
+                element("div", "container", element("div", "base"),
+                    element("div", "parent", element("div", "box"))),
+            ).single()
+            assertNear(paint(page), 30, 10, expected, 1)
+        }
+    }
+
+    @Test
+    fun 背板采样已有兄弟而不处理自身前景与后续叠层() {
+        val page = pages(
+            "body { background:red } #base { width:140px; height:60px; background:blue }" +
+                "#box { position:absolute; left:20px; top:0; width:80px; height:40px; backdrop-filter:invert(1) }" +
+                "#front { width:20px; height:20px; background:lime }" +
+                "#later { position:absolute; left:60px; top:0; width:10px; height:20px; background:black; z-index:2 }",
+            element("div", "container", element("div", "base"),
+                element("div", "box", element("div", "front")), element("div", "later")),
+        ).single()
+        val image = paint(page)
+        assertNear(image, 10, 10, Color.Blue, 1)
+        assertNear(image, 30, 10, Color.Green, 1)
+        assertNear(image, 65, 10, Color.Black, 1)
+        assertNear(image, 80, 10, Color.Yellow, 1)
+        assertNear(image, 150, 10, Color.Red, 1)
+    }
+
+    @Test
+    fun 平移的背板按目标位置采样且不吸入更高层() {
+        val page = pages(
+            "body { background:red } #base { position:absolute; left:90px; top:0; width:60px; height:50px; background:blue }" +
+                "#box { position:absolute; top:0; left:0; width:60px; height:40px; transform:translateX(70px);" +
+                "backdrop-filter:invert(1); z-index:1 }",
+            element("div", "container", element("div", "base"), element("div", "box")),
+        ).single()
+        val image = paint(page)
+        assertNear(image, 30, 10, Color.Red, 1)
+        assertNear(image, 80, 10, Color.Cyan, 1)
+        assertNear(image, 100, 10, Color.Yellow, 1)
+        assertNear(image, 140, 10, Color.Blue, 1)
+    }
 
     @Test
     fun `backdrop-filter 处理页面背景并裁剪在元素盒内`() {

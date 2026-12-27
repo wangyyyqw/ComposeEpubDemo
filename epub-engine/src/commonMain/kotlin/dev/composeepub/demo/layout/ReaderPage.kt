@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -552,7 +553,8 @@ fun DrawScope.drawReaderPage(
             val bounds = fullPageBounds.copy(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat())
             val plainText = if (paint.underlines.isEmpty() && page.images.isEmpty()) page.sourceText else null
             if (drawWhiteLinkLayer(bounds, plainText) {
-                    drawReaderGroupContent(page, drawPaint, null, imagesFirst = paint.underlines.isEmpty())
+                    val pass = if (paint.underlines.isEmpty()) imagesFirstPass else normalPass
+                    drawReaderGroupContent(page, drawPaint, null, pass = pass)
                 }) return@clipRect
         }
         drawReaderGroupContent(page, drawPaint, null, if (opaquePaper) BlendMode.SrcAtop else BlendMode.SrcOver)
@@ -572,7 +574,7 @@ fun DrawScope.drawReaderPage(
 
 /** 在宿主提供的视口坐标中重绘一个 sticky 组。 */
 fun DrawScope.drawReaderStickyGroup(page: ReaderPage, groupId: Int, paint: ReaderPagePaint) {
-    page.paintPlan.group(groupId)?.let { drawReaderPaintGroup(page, it, paint) }
+    page.paintPlan.group(groupId)?.let { drawReaderPaintGroup(page, it, paint, normalPass) }
 }
 
 // 透明预览、作者背景及依赖底图的混合仍直接画到原画布。
@@ -821,15 +823,22 @@ private fun ReaderPaintGroup.paddingBounds(): Rect {
         borderBox.right - sides.right.effectiveWidth, borderBox.bottom - sides.bottom.effectiveWidth)
 }
 
+private class PageDrawPass(val stop: ReaderPaintStep.Group? = null, val imagesFirst: Boolean = false)
+
+private val normalPass = PageDrawPass()
+private val imagesFirstPass = PageDrawPass(imagesFirst = true)
+
 private fun DrawScope.drawReaderGroupContent(
     page: ReaderPage, paint: ReaderPagePaint?, group: ReaderPaintGroup?, inkBlend: BlendMode = BlendMode.SrcOver,
-    imagesFirst: Boolean = false,
+    pass: PageDrawPass = normalPass,
 ) {
     val plan = page.paintPlan
     val clip = group?.takeIf { it.clipOverflow }?.descendantClip
     // 白纸行内图先于字形采样，仅在没有装饰和合成组时启用。
+    val imagesFirst = pass.imagesFirst
     if (imagesFirst) for (image in page.images) drawReaderImage(image, paint)
     for (step in plan.stepsFor(group?.id)) {
+        if (step === pass.stop) break
         if (imagesFirst && step is ReaderPaintStep.Image) continue
         val edges = when (step) {
             is ReaderPaintStep.Background -> step.item.bleed.withMargins(step.item.marginEdges)
@@ -845,9 +854,9 @@ private fun DrawScope.drawReaderGroupContent(
             if (clip != null && step.phase(group.order) != PaintPhase.OwnBox &&
                 !(step is ReaderPaintStep.Outline && step.order == group.order)) {
                 clipRect(clip.left, clip.top, clip.right, clip.bottom) {
-                    drawReaderStep(page, step, paint, inkBlend)
+                    drawReaderStep(page, step, paint, inkBlend, pass)
                 }
-            } else drawReaderStep(page, step, paint, inkBlend)
+            } else drawReaderStep(page, step, paint, inkBlend, pass)
         }
     }
 }
@@ -856,7 +865,7 @@ private fun ReaderBackground.onPaper(paper: Rect?): ReaderBackground =
     if (paper == null || !bleed.any) this else copy(rect = rect.expandedTo(paper, bleed))
 
 private fun DrawScope.drawReaderStep(
-    page: ReaderPage, step: ReaderPaintStep, paint: ReaderPagePaint?, inkBlend: BlendMode,
+    page: ReaderPage, step: ReaderPaintStep, paint: ReaderPagePaint?, inkBlend: BlendMode, pass: PageDrawPass,
 ) {
     val paper = paint?.bleedBounds
     when (step) {
@@ -893,7 +902,7 @@ private fun DrawScope.drawReaderStep(
         is ReaderPaintStep.Image -> drawReaderImage(step.image, paint, page.blockImageClips[step.order])
         is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint, page.contentBounds)
         is ReaderPaintStep.Group -> if (step.group.id !in paint?.suppressedGroupIds.orEmpty()) {
-            drawReaderPaintGroup(page, step, paint)
+            drawReaderPaintGroup(page, step, paint, pass)
         }
     }
 }
@@ -1011,36 +1020,42 @@ private fun DrawScope.drawReaderLineDecorations(
     if (clip == null) content() else clipRect(clip.left, clip.top, clip.right, clip.bottom) { content() }
 }
 
-private fun DrawScope.drawReaderPaintGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderPaintGroup(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?, pass: PageDrawPass,
+) {
     val group = step.group
     if (group.opacity <= 0f) return
     val bounds = paint?.bleedBounds ?: page.contentBounds
     if (group.opacity >= 1f) {
-        drawReaderTransformedGroup(page, step, paint)
+        drawReaderTransformedGroup(page, step, paint, pass)
         return
     }
     drawIntoCanvas { canvas -> canvas.saveLayer(bounds, Paint().apply { alpha = group.opacity }) }
     try {
-        drawReaderTransformedGroup(page, step, paint)
+        drawReaderTransformedGroup(page, step, paint, pass)
     } finally {
         drawIntoCanvas { it.restore() }
     }
 }
 
-private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderTransformedGroup(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?, pass: PageDrawPass,
+) {
     val matrix = step.matrix
     if (matrix != null) {
-        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, step, paint) }
+        withTransform({ transform(matrix) }) { drawReaderClippedGroup(page, step, paint, pass) }
     } else {
-        drawReaderClippedGroup(page, step, paint)
+        drawReaderClippedGroup(page, step, paint, pass)
     }
 }
 
-private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderClippedGroup(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?, pass: PageDrawPass,
+) {
     val group = step.group
     fun drawContent() {
-        if (group.clipPath == null) drawReaderFilterGroup(page, step, paint)
-        else step.shape?.let { path -> clipPath(path) { drawReaderFilterGroup(page, step, paint) } }
+        if (group.clipPath == null) drawReaderFilterGroup(page, step, paint, pass)
+        else step.shape?.let { path -> clipPath(path) { drawReaderFilterGroup(page, step, paint, pass) } }
     }
     val bounds = group.contentClip
     if (bounds != null) {
@@ -1048,18 +1063,20 @@ private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, step: ReaderPaint
     } else drawContent()
 }
 
-private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderFilterGroup(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?, pass: PageDrawPass,
+) {
     val group = step.group
     val filters = group.filters
     if (filters.isEmpty()) {
-        drawReaderPaintGroupBody(page, step, paint)
+        drawReaderPaintGroupBody(page, step, paint, pass)
         return
     }
     val bounds = Rect(
         -128f, -128f,
         page.viewportWidth.toFloat() + 128f, page.viewportHeight.toFloat() + 128f,
     )
-    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, step, paint) }
+    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, step, paint, pass) }
     for (filter in filters) {
         if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { drawBody(this) }
     }
@@ -1132,15 +1149,40 @@ private fun DrawScope.drawReaderDropShadow(
     }
 }
 
-private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
-    drawReaderBackdropFilter(page, step, paint)
-    drawReaderGroupContent(page, paint, step.group)
+private fun DrawScope.drawReaderPaintGroupBody(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?, pass: PageDrawPass,
+) {
+    // 重放早先的组时保留前景和常规滤镜，不再递归采样更早的背板。
+    if (pass.stop == null) drawReaderBackdropFilter(page, step, paint)
+    drawReaderGroupContent(page, paint, step.group, pass = pass)
 }
 
-/**
- * 冻结引擎的 backdrop 近似：用纸色与作者整页背景代替元素背后的已绘制内容，
- * 再套用自身滤镜链；该结果位于组内容下方，并继续受组 filter/opacity 合成。
- */
+/** 从当前组退回父坐标，按实际绘制次序重放到本组之前，不让后续内容进入背板。 */
+private fun DrawScope.drawBackdropPrefix(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?,
+) {
+    fun drawParent(scope: DrawScope) {
+        val parent = step.group.parentId?.let(page.paintPlan::group)
+        val owner = parent?.group
+        if (parent == null) {
+            val rect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+            paint?.let { scope.drawRect(it.palette.background, rect.topLeft, rect.size) }
+            scope.drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient,
+                page.authorPageBackgroundImage, page.authorPageOpacity, rect, paint?.fixedBackgroundViewport)
+        } else if (owner != null && owner.opacity >= 1f && owner.filters.isEmpty() &&
+            owner.backdropFilters.isEmpty() && owner.clipPath == null
+        ) {
+            scope.drawBackdropPrefix(page, parent, paint)
+        }
+        scope.drawReaderGroupContent(page, paint, owner, pass = PageDrawPass(stop = step))
+    }
+    val matrix = step.matrix
+    if (matrix == null) drawParent(this) else {
+        val inverse = Matrix(matrix.values.copyOf()).apply { invert() }
+        withTransform({ transform(inverse) }) { drawParent(this) }
+    }
+}
+
 private fun DrawScope.drawReaderBackdropFilter(
     page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?,
 ) {
@@ -1150,10 +1192,7 @@ private fun DrawScope.drawReaderBackdropFilter(
     if (bounds.width <= 0f || bounds.height <= 0f) return
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         val drawFiltered: DrawScope.() -> Unit = { drawReaderFilterChain(group.backdropFilters, bounds) {
-            val pageRect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
-            paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
-            page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
-            drawBackgroundLayers(pageRect, page.authorPageBackgroundImage, page.authorPageGradient)
+            drawBackdropPrefix(page, step, paint)
         } }
         val shape = step.backdropShape
         if (shape == null) drawFiltered() else {
