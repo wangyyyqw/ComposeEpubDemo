@@ -444,21 +444,21 @@ private fun ScrollPaperSegment(
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
     val paint = remember(content, paints) { paints.paint(content) }
+    val fixedBackground = remember(content, paint) {
+        paint.withFixedBackgroundViewport(Rect(0f, 0f, content.viewportWidth.toFloat(), content.viewportHeight.toFloat())) != null
+    }
     val description = remember(content) { content.paperDescription() }
     Canvas(
         Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
             .semantics { if (description.isNotEmpty()) text = description },
     ) {
-        val currentLayout = layoutInfo.value
-        val visible = currentLayout.visibleItemsInfo.firstOrNull { it.index == pageIndex }
-        val fixedViewport = visible?.let {
-            Rect(
-                0f,
-                (currentLayout.viewportStartOffset - it.offset) / density,
-                content.viewportWidth.toFloat(),
-                (currentLayout.viewportEndOffset - it.offset) / density,
-            )
-        }
+        val fixedViewport = if (fixedBackground) {
+            val currentLayout = layoutInfo.value
+            currentLayout.visibleItemsInfo.firstOrNull { it.index == pageIndex }?.let {
+                Rect(0f, (currentLayout.viewportStartOffset - it.offset) / density,
+                    content.viewportWidth.toFloat(), (currentLayout.viewportEndOffset - it.offset) / density)
+            }
+        } else null
         val sticky = stickyPlacements.value.filter {
             it.page.chapterIndex == page.chapterIndex && it.page.pageIndex == page.pageIndex
         }

@@ -86,16 +86,82 @@ class ReaderScrollPaperTest {
             assertEquals(starts, probe.prefetchEffectStarts, "逐帧偏移不应改变预绘 effect keys；$compositionCounts")
             assertEquals(stops, probe.prefetchEffectStops, "逐帧偏移不应取消或重启预绘 effect；$compositionCounts")
             assertEquals(commits, probe.segmentCommitEffects, "仅改变偏移不应重新提交可见项组合；$compositionCounts")
-            for (index in 1..6) {
-                paper.list.requestScrollToItem(index)
-                paper.frame()
-            }
+        }
+    }
+
+    @Test
+    fun 滚动往返复用热切片且淘汰后在屏正文仍可见() = withScrollSession(
+        listOf((1..8).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            val layers = assertNotNull(probe.paperLayers)
+            // 此视口同时展示四片；只移出首片，往返窗口仍可完整放进六层缓存。
+            paper.list.requestScrollToItem(1)
+            paper.settle()
+            val beforeReturn = layers.stats
+            paper.list.requestScrollToItem(0)
+            paper.settle()
+            assertTrue(layers.stats.hits > beforeReturn.hits, "返回未淘汰的原页应命中已有录制")
+            assertEquals(beforeReturn.misses, layers.stats.misses)
+            paper.assertVisibleInkAfterEviction(probe)
             paper.list.requestScrollToItem(0)
             paper.frame()
             val layerStats = assertNotNull(probe.paperLayers).stats
-            assertTrue(layerStats.hits > 0, "稳定重绘应命中纸面图层")
+            assertTrue(layerStats.hits > 0, "滚动往返应命中纸面图层")
             assertTrue(layerStats.evictions > 0, "跨过缓存容量后应记录淘汰")
             assertTrue(layerStats.misses > 0)
+        }
+    }
+
+    private suspend fun ScrollPaperScene.assertVisibleInkAfterEviction(probe: ReaderScrollPaperProbe) {
+        val geometry = readerPaperGeometry(size, density, paperPreferences().margins,
+            paperPreferences().cornerInfo, showDeviceStatus = false)
+        var checkedAfterEviction = false
+        for (index in 1..6) {
+            val previous = list.layoutInfo.visibleItemsInfo.map { it.key }
+            list.requestScrollToItem(index)
+            frame()
+            if (assertNotNull(probe.paperLayers).stats.evictions == 0L) continue
+            Bitmap().use { bitmap ->
+                assertTrue(bitmap.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { assertTrue(it.readPixels(bitmap)) }
+                for (item in list.layoutInfo.visibleItemsInfo.filter { it.key in previous }) {
+                    val content = reader.scrollPages[item.index].segment.content
+                    val line = content.lines.first()
+                    val rect = line.rect.translate(geometry.contentOrigin + Offset(0f, item.offset.toFloat()))
+                    if (rect.top < geometry.contentOrigin.y || rect.bottom > size.height) continue
+                    assertTrue((rect.top.toInt() until rect.bottom.toInt()).any { y ->
+                        (rect.left.toInt() until rect.right.toInt()).any { x -> bitmap.getColor(x, y) and 255 < 128 }
+                    }, "切片 ${item.index} 留在屏幕上时仍应有正文笔画")
+                    checkedAfterEviction = true
+                }
+            }
+        }
+        assertTrue(checkedAfterEviction)
+    }
+
+    @Test
+    fun 普通滚动切片在可见范围内移动时复用绘制指令() = withScrollSession(
+        listOf((1..8).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            paper.list.requestScrollToItem(0, 1)
+            paper.settle()
+            val keys = paper.list.layoutInfo.visibleItemsInfo.map { it.key }
+            val layers = assertNotNull(probe.paperLayers)
+            val before = layers.stats
+            assertTrue(before.retained > 0)
+            for (offset in 2..8) {
+                paper.list.requestScrollToItem(0, offset)
+                paper.frame()
+                assertEquals(offset, paper.list.firstVisibleItemScrollOffset)
+                assertEquals(keys, paper.list.layoutInfo.visibleItemsInfo.map { it.key })
+            }
+            assertEquals(before, layers.stats)
         }
     }
 
