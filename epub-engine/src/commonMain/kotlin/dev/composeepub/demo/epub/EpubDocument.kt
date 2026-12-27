@@ -270,6 +270,8 @@ private fun Attribute.withEpubEntityFallback(sourceMarkup: String?): String {
     if (start <= 0 || end >= sourceMarkup.length || start >= end) return parsedValue
     val quote = sourceMarkup[start - 1]
     if ((quote != '\'' && quote != '"') || sourceMarkup[end] != quote) return parsedValue
+    // 只检查当前属性的原始值，普通 id 和 style 可直接使用解析结果。
+    if ((start until end).none { sourceMarkup[it] == '&' }) return parsedValue
     val rawValue = sourceMarkup.substring(start, end)
     val rewritten = rawValue.replace(EPUB_ATTRIBUTE_NAMED_ENTITY) { match ->
         if (Entities.isNamedEntity(match.groupValues[1])) match.value else " "
