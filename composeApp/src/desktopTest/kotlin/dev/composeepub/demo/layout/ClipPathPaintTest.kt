@@ -49,6 +49,26 @@ class ClipPathPaintTest {
         assertColor(image, 20, 100, Color.White)
     }
 
+    @Test
+    fun `circle 百分比半径和中心按边框盒计算`() {
+        val image = paint(page(
+            "div{width:180px;height:90px;margin:16px;background:#2f7f78;" +
+                "clip-path:circle(45% at 40% 55%)}",
+        ))
+        assertColor(image, 88, 65, Color(0x2f, 0x7f, 0x78))
+        assertColor(image, 16, 16, Color.White)
+    }
+
+    @Test
+    fun `ellipse 指定半径中心与 padding-box 的外侧不绘制`() {
+        val image = paint(page(
+            "div{width:180px;height:90px;margin:16px;padding:10px;box-sizing:border-box;" +
+                "background:#d7a83f;clip-path:ellipse(38% 32% at 60% 50%) padding-box}",
+        ))
+        assertColor(image, 124, 61, Color(0xd7, 0xa8, 0x3f))
+        assertColor(image, 16, 61, Color.White)
+    }
+
     private fun page(css: String): ReaderPage {
         val path = "OPS/clip.xhtml"
         val chapter = EpubChapter(0, path,
