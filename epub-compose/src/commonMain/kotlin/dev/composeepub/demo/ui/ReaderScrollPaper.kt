@@ -81,6 +81,7 @@ internal fun ReaderScrollPaper(
     probe: ReaderScrollPaperProbe? = null,
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, volumeKeyPaging = false) { }
+    if (probe != null) androidx.compose.runtime.SideEffect { probe.paperCompositionCommits++ }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
@@ -109,8 +110,15 @@ internal fun ReaderScrollPaper(
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val paints = remember(reader, windowVersion, palette) { PaperPaintCache(palette) }
     val scrollLayoutState = remember(list) { derivedStateOf { list.layoutInfo } }
-    val scrollLayout by scrollLayoutState
-    val sticky = stickyPlacements(reader, window.pages, scrollLayout, density.density)
+    val sticky = remember(reader, window, scrollLayoutState, density.density) {
+        // 无吸顶内容时，滚动不需要遍历章节或跟踪视口偏移。
+        val hasSticky = window.pages.any { it.segment.content.stickyGroups.isNotEmpty() }
+        derivedStateOf {
+            if (hasSticky) stickyPlacements(reader, window.pages, scrollLayoutState.value, density.density)
+            else emptyList()
+        }
+    }
+    val showSticky by remember(sticky) { derivedStateOf { sticky.value.isNotEmpty() } }
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
     // 允许采样手势结束后的惯性，禁用交互或恢复位置后须等新的用户位移。
     var userScrollVersion by remember(reader, interaction.enabled) { mutableStateOf<Int?>(null) }
@@ -199,7 +207,7 @@ internal fun ReaderScrollPaper(
         val point = position - geometry.contentOrigin
         val layout = list.layoutInfo
         val viewport = layout.viewportSize
-        val stickyHit = sticky.firstNotNullOfOrNull { placement ->
+        val stickyHit = sticky.value.firstNotNullOfOrNull { placement ->
             stickySourcePoint(placement, position, geometry.contentOrigin, density.density)?.let { local ->
                 val source = placement.page.segment.content
                 reader.hitTestNoteTap(source, placement.page.chapterIndex, local) {
@@ -258,7 +266,7 @@ internal fun ReaderScrollPaper(
             layoutInfo = scrollLayoutState,
             palette = palette,
             originX = geometry.contentOrigin.x,
-            sticky = rememberUpdatedState(sticky),
+            sticky = sticky,
             paints = paints,
             probe = probe,
             modifier = Modifier.fillMaxSize()
@@ -266,14 +274,14 @@ internal fun ReaderScrollPaper(
                 .padding(top = (geometry.contentOrigin.y / density.density).dp,
                     bottom = continuousContentBottomDp(paperSize, density.density, geometry).dp),
         )
-        if (sticky.isNotEmpty()) {
+        if (showSticky) {
             Canvas(Modifier.fillMaxSize()) {
                 clipRect(
                     geometry.contentOrigin.x, geometry.contentOrigin.y,
                     geometry.contentOrigin.x + geometry.viewport.width * density.density,
                     geometry.contentOrigin.y + geometry.viewport.height * density.density,
                 ) {
-                    for (placement in sticky) {
+                    for (placement in sticky.value) {
                         val content = placement.page.segment.content
                         val pagePaint = paints.paint(content)
                         val originalMarks = reader.searchHighlight
@@ -371,6 +379,7 @@ private fun ScrollPaperList(
 ) {
     val pages = window.pages
     val density = LocalDensity.current.density
+    if (probe != null) androidx.compose.runtime.SideEffect { probe.listCompositionCommits++ }
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, paints, pages) {
         if (probe != null) probe.prefetchEffectStarts++
@@ -380,18 +389,23 @@ private fun ScrollPaperList(
                 if (visible.isEmpty()) null else visible.first().index..visible.last().index
             }.collectLatest { range ->
                 if (range == null) return@collectLatest
-                pages.getOrNull(range.last + 1)?.let { paints.prefetch(it.segment.content) }
-                pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
+                suspend fun prefetch(index: Int) {
+                    val page = pages.getOrNull(index)?.segment?.content ?: return
+                    probe?.prefetchGate?.invoke(page)
+                    paints.prefetch(page)
+                }
+                prefetch(range.last + 1)
+                prefetch(range.first - 1)
             }
         } finally {
             if (probe != null) probe.prefetchEffectStops++
         }
     }
     val layers = rememberPaperLayers(reader, paints)
-    androidx.compose.runtime.SideEffect { if (probe != null) probe.paperLayers = layers }
+    if (probe != null) androidx.compose.runtime.SideEffect { probe.paperLayers = layers }
     LazyColumn(modifier, state = list, userScrollEnabled = userScrollEnabled) {
         items(pages.size, key = window::keyAt) { index ->
-            androidx.compose.runtime.SideEffect { if (probe != null) probe.segmentCommitEffects++ }
+            if (probe != null) androidx.compose.runtime.SideEffect { probe.segmentCommitEffects++ }
             Box {
                 val page = pages[index]
                 val source = page.segment.content
@@ -407,7 +421,10 @@ private fun ScrollPaperList(
 internal class ReaderScrollPaperProbe {
     var prefetchEffectStarts: Int = 0
     var prefetchEffectStops: Int = 0
+    var paperCompositionCommits: Int = 0
+    var listCompositionCommits: Int = 0
     var segmentCommitEffects: Int = 0
+    internal var prefetchGate: (suspend (ReaderPage) -> Unit)? = null
     internal var paperLayers: PaperLayers? = null
 }
 

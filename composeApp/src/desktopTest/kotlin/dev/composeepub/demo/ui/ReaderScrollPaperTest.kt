@@ -23,12 +23,15 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.progressBookEntries
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
@@ -58,16 +61,24 @@ class ReaderScrollPaperTest {
             paper.settle()
             val starts = probe.prefetchEffectStarts
             val stops = probe.prefetchEffectStops
+            val paperBeforeOffsets = probe.paperCompositionCommits
+            val listBeforeOffsets = probe.listCompositionCommits
             val commits = probe.segmentCommitEffects
             assertTrue(starts > 0)
+            assertTrue(probe.paperCompositionCommits > 0)
+            assertTrue(probe.listCompositionCommits > 0)
             assertTrue(commits > 0)
             for (offset in 1..8) {
                 paper.list.requestScrollToItem(0, offset)
                 paper.frame()
             }
-            assertEquals(starts, probe.prefetchEffectStarts, "逐帧偏移不应改变预绘 effect keys")
-            assertEquals(stops, probe.prefetchEffectStops, "逐帧偏移不应取消或重启预绘 effect")
-            assertEquals(commits, probe.segmentCommitEffects, "仅改变偏移不应重新提交可见项组合")
+            val compositionCounts = "paper=$paperBeforeOffsets→${probe.paperCompositionCommits}, " +
+                "list=$listBeforeOffsets→${probe.listCompositionCommits}, items=$commits→${probe.segmentCommitEffects}"
+            assertEquals(paperBeforeOffsets, probe.paperCompositionCommits, compositionCounts)
+            assertEquals(listBeforeOffsets, probe.listCompositionCommits, compositionCounts)
+            assertEquals(starts, probe.prefetchEffectStarts, "逐帧偏移不应改变预绘 effect keys；$compositionCounts")
+            assertEquals(stops, probe.prefetchEffectStops, "逐帧偏移不应取消或重启预绘 effect；$compositionCounts")
+            assertEquals(commits, probe.segmentCommitEffects, "仅改变偏移不应重新提交可见项组合；$compositionCounts")
             for (index in 1..6) {
                 paper.list.requestScrollToItem(index)
                 paper.frame()
@@ -78,6 +89,40 @@ class ReaderScrollPaperTest {
             assertTrue(layerStats.hits > 0, "稳定重绘应命中纸面图层")
             assertTrue(layerStats.evictions > 0, "跨过缓存容量后应记录淘汰")
             assertTrue(layerStats.misses > 0)
+        }
+    }
+
+    @Test
+    fun 视口跨范围时collectLatest取消旧邻页预绘并启动新范围() = withScrollSession(
+        listOf((1..14).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        val oldPrefetchStarted = CompletableDeferred<Unit>()
+        val oldPrefetchCancelled = CompletableDeferred<Unit>()
+        var newRangePrefetches = 0
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            val oldRange = paper.list.layoutInfo.visibleItemsInfo
+            val firstRangeIndex = (oldRange.last().index + 4).coerceAtMost(reader.scrollPages.lastIndex - 2)
+            val secondRangeIndex = (firstRangeIndex + 4).coerceAtMost(reader.scrollPages.lastIndex - 1)
+            val blockedPrefetch = assertNotNull(reader.scrollPages.getOrNull(firstRangeIndex - 1)).segment.content
+            probe.prefetchGate = { page ->
+                if (page === blockedPrefetch) {
+                    oldPrefetchStarted.complete(Unit)
+                    try { awaitCancellation() } finally { oldPrefetchCancelled.complete(Unit) }
+                } else {
+                    newRangePrefetches++
+                }
+            }
+            paper.list.requestScrollToItem(firstRangeIndex)
+            paper.until { oldPrefetchStarted.isCompleted }
+            val newRangePrefetchesAtBlock = newRangePrefetches
+            paper.list.requestScrollToItem(secondRangeIndex)
+            paper.until {
+                oldPrefetchCancelled.isCompleted && newRangePrefetches > newRangePrefetchesAtBlock
+            }
+            assertTrue(oldPrefetchCancelled.isCompleted, "新可见范围应取消旧邻页的挂起预绘")
+            assertTrue(newRangePrefetches > newRangePrefetchesAtBlock, "取消后应开始处理新范围的邻页")
         }
     }
 
