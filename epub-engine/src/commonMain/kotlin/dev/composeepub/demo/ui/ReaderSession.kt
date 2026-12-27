@@ -136,17 +136,6 @@ private data class ChapterPageDraft(
     val fontBytes: Map<FontSourceKey, Long>, val complete: Boolean, val fontDependency: String,
 )
 
-/** 采用每个文本节点最终计算色；透明祖先下显式恢复可见色的后代仍可定位。 */
-private fun transparentTextPaths(root: StyledElement): Set<List<Int>> = buildSet {
-    fun collect(node: StyledElement) {
-        for (child in node.children) when (child) {
-            is StyledText -> if (node.style.color?.shr(24) == 0u) child.sourcePath?.let(::add)
-            is StyledElement -> collect(child)
-        }
-    }
-    collect(root)
-}
-
 class ReaderSession internal constructor(
     private val book: EpubBook,
     private val decodeImage: (ByteArray) -> ImageBitmap?,
@@ -179,6 +168,7 @@ class ReaderSession internal constructor(
     private val rendering = PaginationScheduler()
     private val contentCache = ReaderContentCache()
     private val paragraphCache = ParagraphLayoutCache()
+    private val searchResolver = ReaderSessionSearch(book, contentCache, ::prepareDisplayChapter)
     private val chapterCache = ReaderChapterCache(cacheBudget, contentCache, paragraphCache, imageResources)
     private var fontResourcesClosed = false
     private var pagination: Pagination? = null
@@ -749,49 +739,12 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 归档读取由 EpubBook 自己串行；UTF-8 解码和全文轻扫不占用字体 worker。 */
-    override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
-        val context = currentCoroutineContext()
-        context.ensureActive()
-        val path = book.chapters[index].path
-        val chapter = contentCache.chapterOrLoad(index, path) {
-            book.loadChapterWithCancellation(index) { context.ensureActive() }
-        }
-        val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
-        val title = book.chapters[index].title ?: "第 ${index + 1} 章"
-        ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
-    }
+    override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> =
+        searchResolver.searchChapter(index, query)
 
-    /** 点击时重新核验扫描串及全部真实来源；隐藏或不可映射命中拒绝导航，不借邻文回退。 */
     override suspend fun resolveSearchHit(hit: ReaderSearchHit): String? {
         val request = pagination
-        return withContext(Dispatchers.IO) {
-            val context = currentCoroutineContext()
-            context.ensureActive()
-            if (hit.chapterIndex !in book.chapters.indices) return@withContext null
-            val path = book.chapters[hit.chapterIndex].path
-            val chapter = contentCache.chapterOrLoad(hit.chapterIndex, path) {
-                book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
-            }
-            val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withContext null
-            val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withContext null
-            val viewport = request?.let { CssViewport(it.viewport, it.dark) }
-            val (styled, coordinates) = prepareDisplayChapter(chapter, ChapterStyleOptions(request?.readerStyle, viewport)) {
-                context.ensureActive()
-            }
-            val cfi = ChapterCfiIndex(chapter)
-            val transparent = transparentTextPaths(styled.root)
-            for (range in sources) {
-                context.ensureActive()
-                if (range.start.sourcePath in transparent) return@withContext null
-                val start = cfi.pointAt(range.start.sourcePath, range.start.offset) ?: return@withContext null
-                val end = cfi.pointAt(range.end.sourcePath, range.end.offset) ?: return@withContext null
-                if (cfi.resolve(start) != range.start || cfi.resolve(end, preferPrevious = true) != range.end ||
-                    coordinates.ratioForCfi(start) == null || coordinates.ratioForCfi(end) == null) return@withContext null
-            }
-            context.ensureActive()
-            sources.first().start.let { cfi.pointAt(it.sourcePath, it.offset) }
-        }
+        return searchResolver.resolveSearchHit(hit, request?.readerStyle, request?.let { CssViewport(it.viewport, it.dark) })
     }
 
     /** 只登记已验证命中；严格导航成功且代次未变时才从正式分页索引取得范围几何。 */
