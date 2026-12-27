@@ -1,0 +1,20 @@
+import unittest
+
+from css_compatibility_paint import hidden_ink
+
+
+class VisibilityPaintTest(unittest.TestCase):
+    def evaluate(self, ink, missing=False):
+        text = ["可见段落对照。", "visibility hidden：应保留占位但不可", "见。", "隐藏段落之后的位置观察。"]
+        lines = [{"rect": [0, y, 1, 1], "displayText": value} for y, value in enumerate(text)]
+        if missing:
+            del lines[2]
+        rows = [bytes([0 if y in ink else 255] * 3) for y in range(4)]
+        config = {"paperArgb": 0xffffffff, "dpr": 1, "insets": [0] * 4}
+        return [item["status"] for item in hidden_ink((1, 4, 3, rows), config, lines)]
+
+    def test_hidden_continuation(self):
+        self.assertEqual(["通过", "通过"], self.evaluate({0, 3}))
+        self.assertEqual(["通过", "失败"], self.evaluate({0, 2, 3}))
+        self.assertEqual(["通过", "失败"], self.evaluate({0}))
+        self.assertEqual("失败", self.evaluate({0, 3}, missing=True)[0])

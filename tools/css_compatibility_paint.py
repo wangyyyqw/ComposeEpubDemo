@@ -84,15 +84,23 @@ def hidden_ink(image, config, lines):
     d, hidden, after = targets
     paper = config["paperArgb"]
     color = ((paper >> 16) & 255, (paper >> 8) & 255, paper & 255)
-    visible, hidden_colors = [color_counts(image, config, item["rect"]) for item in (d, hidden)]
+    # 作者只隐藏中间一段，换行后的后续行必须保留原文且同样不着墨。
+    hidden_lines = lines[lines.index(hidden):lines.index(after)]
+    text = "".join(line["displayText"] for line in hidden_lines)
+    expected = "visibility hidden：应保留占位但不可见。"
+    start = d["rect"][1] + d["rect"][3]
+    for line in hidden_lines:
+        _, y, width, height = line["rect"]
+        if width <= 0 or height <= 0 or y < start - 0.5:
+            return [check("隐藏段落占位", "布局", "各行具有正面积且行框依次排列", line["rect"], False)]
+        start = y + height
+    samples = [color_counts(image, config, line["rect"]) for line in [d, *hidden_lines, after]]
+    ink = [sum(colors.values()) - colors[color] for colors in samples]
     return [
-        check("隐藏段落仍在前后段之间占位", "布局", "隐藏段落 y 大于前段，小于后段",
-              [item["rect"][1] for item in targets], d["rect"][1] < hidden["rect"][1] < after["rect"][1]),
-        check("隐藏段落不绘制，正常段落有墨迹", "实绘", "隐藏行只有纸色且正常行有非纸色",
-              {"隐藏非纸色": sum(hidden_colors.values()) - hidden_colors[color],
-               "可见非纸色": sum(visible.values()) - visible[color]},
-              bool(hidden_colors) and hidden_colors[color] == sum(hidden_colors.values())
-              and visible[color] < sum(visible.values())),
+        check("隐藏段落仍在前后段之间占位", "布局", expected,
+              {"原文": text, "行数": len(hidden_lines)}, text == expected and start <= after["rect"][1] + 0.5),
+        check("隐藏段落所有行无墨迹且前后段均可见", "实绘", "每个行框可采样，只有首尾两段有非纸色像素",
+              ink, all(samples) and ink[0] > 0 and ink[-1] > 0 and not any(ink[1:-1])),
     ]
 
 
