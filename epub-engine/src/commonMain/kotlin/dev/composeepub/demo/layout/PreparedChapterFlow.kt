@@ -377,16 +377,22 @@ internal class PreparedChapterFlow(
         emitContent(PreparedLine(line, left))
     }
 
-    fun paragraph(
+    suspend fun paragraph(
         paragraph: InlineParagraph,
         css: CssStyle,
         box: FlowBox,
         lines: List<MeasuredLine>,
+        checkpoint: (suspend () -> Unit)? = null,
         measureFrom: (Int, Float) -> List<MeasuredLine>,
     ) {
         if (lines.isEmpty()) return
         offset = lines.last().line.endOffset
-        emitContent(PreparedParagraph(paragraph, css, box, lines, measureFrom))
+        val event = PreparedParagraph(paragraph, css, box, lines, measureFrom)
+        registerContent(event)
+        // 只有立即消费的段落可以在稳定页边界让出。回滚、捕获和延迟事件仍由原队列消费。
+        emit(event) {
+            if (checkpoint == null) event.consume(pages) else pages.paragraphCooperatively(event, checkpoint)
+        }
     }
 
     fun dropCap(layout: DropCapLayout, box: FlowBox) {
@@ -454,6 +460,11 @@ internal class PreparedChapterFlow(
     }
 
     private fun emitContent(event: PreparedContent) {
+        registerContent(event)
+        emit(event)
+    }
+
+    private fun registerContent(event: PreparedContent) {
         // 只认正式输出块与真实容器链；行内声明和零输出候选不决定政策。
         if (event is PreparedVertical || event is PreparedMulticol || boxes.lastOrNull()?.node?.style?.hasSpecialAxis() == true ||
             event is PreparedImage && event.node.style.hasSpecialAxis() ||
@@ -466,7 +477,6 @@ internal class PreparedChapterFlow(
             box.lastContent = event
             box.hasContent = true
         }
-        emit(event)
     }
 
     fun breakPage() = emit(PreparedBreak())
@@ -509,7 +519,9 @@ internal class PreparedChapterFlow(
         report()
     }
 
-    private fun emit(event: PreparedEvent) {
+    private fun emit(event: PreparedEvent) = emit(event) { event.consume(pages) }
+
+    private inline fun emit(event: PreparedEvent, consumeNow: () -> Unit) {
         checkCancellation()
         val capture = captures.lastOrNull()
         if (capture != null) {
@@ -522,7 +534,7 @@ internal class PreparedChapterFlow(
             meter.add(event)
             if (policy != ChapterFitPolicy.Pending && preflight.pendingFixed <= 0) drain()
         } else {
-            event.consume(pages)
+            consumeNow()
             meter.remove(event)
         }
         report()

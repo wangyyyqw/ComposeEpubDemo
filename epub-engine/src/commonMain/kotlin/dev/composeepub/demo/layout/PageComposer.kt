@@ -480,7 +480,12 @@ internal class PageComposer(
         publishStable()
     }
 
-    private fun placeParagraphLines(paragraph: PreparedParagraph, endings: List<PreparedBox>, naturalHeight: Float) {
+    private inline fun placeParagraphLines(
+        paragraph: PreparedParagraph,
+        endings: List<PreparedBox>,
+        naturalHeight: Float,
+        afterStablePage: () -> Unit,
+    ) {
         val lines = paragraph.lines
         val left = paragraph.box.left
         val cuts = pageBreaks?.takeIf {
@@ -489,8 +494,10 @@ internal class PageComposer(
         var i = 0
         while (i < lines.size) {
             val measured = lines[i]
+            val publishedBefore = publishedCount
             line(measured, left, if (i == lines.lastIndex) endings else emptyList())
             i++
+            if (publishedCount > publishedBefore) afterStablePage()
             // 首行由正式路径消化页首裁边、外边距和前页发布。末行和跨段边界也交还正式路径。
             if (cuts == null || draft.lines.size != 1 || i + 1 >= lines.lastIndex || !measured.plainText()) continue
             if (draft.firstOffset != measured.line.firstOffset || activeBands.any { it.band !in draft.bands }) continue
@@ -551,6 +558,18 @@ internal class PageComposer(
     }
 
     fun paragraph(paragraph: PreparedParagraph, endings: List<PreparedBox>) {
+        paragraph(paragraph, endings) {}
+    }
+
+    suspend fun paragraphCooperatively(paragraph: PreparedParagraph, checkpoint: suspend () -> Unit) {
+        paragraph(paragraph, paragraph.endings) { checkpoint() }
+    }
+
+    private inline fun paragraph(
+        paragraph: PreparedParagraph,
+        endings: List<PreparedBox>,
+        afterStablePage: () -> Unit,
+    ) {
         checkCancellation()
         if (placeHeightOverflow(paragraph, endings)) return
         val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
@@ -558,7 +577,7 @@ internal class PageComposer(
         if (floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
             wrapParagraph(paragraph, endings)
         } else {
-            placeParagraphLines(paragraph, endings, height)
+            placeParagraphLines(paragraph, endings, height, afterStablePage)
         }
     }
 

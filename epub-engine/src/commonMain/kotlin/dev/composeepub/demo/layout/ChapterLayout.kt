@@ -1063,7 +1063,7 @@ private class ChapterFlow(
             checkCancellation()
         }
 
-        fun flush() {
+        suspend fun flush() {
             checkCancellation()
             val paragraph = takeParagraph()
             if (paragraph != null) {
@@ -1091,7 +1091,7 @@ private class ChapterFlow(
                 } else block.style
                 val lines = paragraphs.measure(paragraph, css, box).withListMarker(marker)
                 checkCancellation()
-                prepared.paragraph(paragraph, css, box, lines) { start, width ->
+                prepared.paragraph(paragraph, css, box, lines, checkpoint) { start, width ->
                     paragraphs.measureFrom(paragraph, css, box.copy(width = width), start).withListMarker(marker.takeIf { start == 0 })
                 }
             }
