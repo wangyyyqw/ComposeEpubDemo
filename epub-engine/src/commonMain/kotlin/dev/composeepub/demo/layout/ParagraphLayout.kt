@@ -51,6 +51,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.CssFontKerning
 import dev.composeepub.demo.css.CssFontVariantCaps
 import dev.composeepub.demo.css.CssFontVariantLigatures
+import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.position.ChapterCfiIndex
 import kotlin.math.ceil
 
@@ -65,6 +66,7 @@ internal class ParagraphLayout(
     private val layoutCache: ParagraphLayoutCache? = null,
     private val cacheFontKey: String = "",
     devicePixelRatio: Float = 1f,
+    private val documentRoot: EpubElement? = null,
 ) {
     private val fontResolver = fontFamilyFor as? FontRunResolver
     private val subsets = fontResolver as? FontSubsetResolver
@@ -527,14 +529,14 @@ internal class ParagraphLayout(
             css.whiteSpace != CssWhiteSpace.NoWrap && css.wordBreak == dev.composeepub.demo.css.CssWordBreak.Normal &&
             css.overflowWrap == dev.composeepub.demo.css.CssOverflowWrap.Normal &&
             css.lineBreak != dev.composeepub.demo.css.CssLineBreak.Anywhere && '\u00AD' !in paragraph.text.text
-        if (pureAutomatic) {
+        val plan = if (pureAutomatic) {
             val indent = css.textIndentLength.resolve(width).coerceIn(-width, maxOf(0f, width - 1f))
-            return pureAutomaticHyphenPlan(
+            pureAutomaticHyphenPlan(
                 paragraph.text.text, width, width - indent, measureAdvance("\u2010", css),
                 { measureAdvance(it, css) }, checkCancellation,
             )
-        }
-        return paragraph.softBreakPlan(css, width, { measureAdvance(it, css) }, checkCancellation)
+        } else paragraph.softBreakPlan(css, width, { measureAdvance(it, css) }, checkCancellation)
+        return plan.withCjkHyphenBreaks(paragraph, css, documentRoot, checkCancellation)
     }
 
     private fun measureAdvance(text: String, css: CssStyle): Float {
@@ -971,7 +973,7 @@ internal class ParagraphLayout(
         val left = (box.width - result.multiParagraph.width) * css.alignmentFraction(css.direction == CssDirection.Rtl)
         // 指标仍按计划行界读取，但片段必须映回原显示输入；原 TLR 的行数和断点不参与读取。
         // 原有独立 wrap 测量合同不在本段改写；真实 hyphens 计划才还原原显示行。
-        val changed = plan.quoteBreaks || plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
+        val changed = plan.restoreBreakText || plan.points.isNotEmpty() || css.hyphens == dev.composeepub.demo.css.CssHyphens.Auto && plan.map != null
         val sourceLayout = if (changed) layout(input, css, box.width, nativeWidth) else result
         val metrics = TextLineMetrics(measurer, sourceLayout, css, box.trimTextEdges, checkCancellation,
             if (changed) plan.map else null, metricsCache) { font, text -> metricSample(font, text) }

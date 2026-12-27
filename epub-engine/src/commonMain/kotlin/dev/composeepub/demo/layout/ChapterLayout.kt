@@ -286,7 +286,7 @@ internal suspend fun paginateChapterCooperatively(
         ChapterFlow(
             chapter, prepared, ParagraphLayout(textMeasurer, cfi, fontFamilyFor, checkCancellation,
                 projectRuns = layoutContract == ChapterLayoutContract.FrozenPublication, layoutCache = paragraphCache,
-                cacheFontKey = paragraphFontKey,
+                cacheFontKey = paragraphFontKey, documentRoot = chapter.root,
                 devicePixelRatio = if (layoutContract == ChapterLayoutContract.FrozenPublication) devicePixelRatio else 1f), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,

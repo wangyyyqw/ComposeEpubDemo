@@ -53,6 +53,43 @@ class WrapPolicyPublicationTest {
     }
 
     @Test
+    fun `中日文两种连字符的放宽边界不进入原文字形和命中`() {
+        for ((mark, language) in listOf("〜" to "lang='zh-Hant'", "゠" to "xml:lang='ja'")) {
+            val source = "甲乙${mark}丁"
+            for (mode in listOf("normal", "loose", "strict")) {
+                val f = fixture("<div $language><p>$source</p></div>", "p{line-break:$mode;text-align:left}", width = 34)
+                val fragments = lines(f).map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }
+                if (mode == "strict") {
+                    assertTrue(fragments.size > 1 && fragments.drop(1).none { it.startsWith(mark) }, "$mode $fragments")
+                } else {
+                    assertEquals("甲乙", fragments.first(), "$mode $mark")
+                    assertTrue(fragments[1].startsWith(mark), "$mode $fragments")
+                }
+                assertEquals(source, fragments.joinToString(""))
+                assertSource(f, source)
+                val page = f.pages.single()
+                val cfi = ChapterCfiIndex(f.chapter)
+                for (offset in source.indices) {
+                    val rect = page.boundsForRange(offset, offset + 1).single()
+                    val hit = assertNotNull(page.hitTest(rect.center, cfi))
+                    assertEquals(offset, hit.offset)
+                    assertEquals(hit.point, cfi.resolve(assertNotNull(hit.cfi)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `内层非中日语言覆盖祖先且保留原生断点`() {
+        fun fragments(mode: String): List<String> {
+            val f = fixture("<div lang='zh'><p xml:lang='en'>甲乙〜丁</p></div>",
+                "p{line-break:$mode;text-align:left}", width = 34)
+            return lines(f).map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }
+        }
+        assertEquals(fragments("strict"), fragments("normal"))
+    }
+
+    @Test
     fun `四种常态line-break同底层且pre与nowrap仍保硬换行`() {
         val source = "abcd 中文（天地），😀\nZ"
         val normal = fixture("<p>$source</p>", "p{white-space:pre-wrap}", width = 55)

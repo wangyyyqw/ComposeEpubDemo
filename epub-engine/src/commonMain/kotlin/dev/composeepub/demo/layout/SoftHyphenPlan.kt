@@ -4,7 +4,10 @@ import dev.composeepub.demo.css.CssHyphens
 import dev.composeepub.demo.css.CssLineBreak
 import dev.composeepub.demo.css.CssOverflowWrap
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWordBreak
+import dev.composeepub.demo.css.CssWritingMode
+import dev.composeepub.demo.epub.EpubElement
 
 /** 冻结 _softBreakSteps 的单次计划；测量副本与行尾标记共享同一边界映射。 */
 internal data class SoftHyphenPlan(
@@ -13,7 +16,7 @@ internal data class SoftHyphenPlan(
     val map: Utf16TextMap? = null,
     val replaced: Set<Int> = emptySet(),
     val forcedAutomatic: Boolean = false,
-    val quoteBreaks: Boolean = false,
+    val restoreBreakText: Boolean = false,
 ) {
     // 原生行末可能包含 ZWSP，也可能停在它之前；两种边界都属于同一断词点。
     fun hyphenated(end: Int): Boolean = end in points || end > 0 && end - 1 in points
@@ -83,7 +86,62 @@ internal fun chineseQuoteBreaks(text: String, css: CssStyle, checkCancellation: 
 private fun chineseQuotePlan(text: String, css: CssStyle, checkCancellation: () -> Unit): SoftHyphenPlan {
     val breaks = chineseQuoteBreaks(text, css, checkCancellation).associateWith { false }
     if (breaks.isEmpty()) return SoftHyphenPlan(text)
-    return buildSoftHyphenPlan(text, breaks, emptySet(), false, checkCancellation).copy(quoteBreaks = true)
+    return buildSoftHyphenPlan(text, breaks, emptySet(), false, checkCancellation).copy(restoreBreakText = true)
+}
+
+/** CSS Text §5.3：中文、日文的 normal/loose 可在波浪线及片假名双连字符之前断行。 */
+internal fun SoftHyphenPlan.withCjkHyphenBreaks(
+    paragraph: InlineParagraph, css: CssStyle, root: EpubElement?, checkCancellation: () -> Unit,
+): SoftHyphenPlan {
+    if (css.lineBreak != CssLineBreak.Normal && css.lineBreak != CssLineBreak.Loose ||
+        css.wordBreak != CssWordBreak.Normal || css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap ||
+        css.writingMode != CssWritingMode.HorizontalTb || paragraph.images.isNotEmpty() || paragraph.boxes.isNotEmpty()
+    ) return this
+    var offset = text.indexOfAny(cjkHyphenMarks, startIndex = 1)
+    if (offset < 0) return this
+    val breaks = mutableMapOf<Int, Boolean>()
+    while (offset >= 0) {
+        checkCancellation()
+        val source = map?.sourceAt(offset) ?: offset
+        val previous = text[offset - 1]
+        if ((previous.isLetterOrDigit() || previous.isLowSurrogate()) && paragraph.cjkWritingSystem(source, root)) {
+            breaks[offset] = false
+        }
+        offset = text.indexOfAny(cjkHyphenMarks, startIndex = offset + 1)
+    }
+    if (breaks.isEmpty()) return this
+    val inserted = buildSoftHyphenPlan(text, breaks, emptySet(), false, checkCancellation)
+    val extra = checkNotNull(inserted.map)
+    return copy(text = inserted.text, map = composeTextMaps(map, extra), restoreBreakText = true,
+        points = points.mapTo(mutableSetOf()) { extra.displayAt(it + 1) - 1 },
+        replaced = replaced.mapTo(mutableSetOf()) { extra.displayAt(it + 1) - 1 })
+}
+
+private val cjkHyphenMarks = charArrayOf('〜', '゠')
+
+private fun InlineParagraph.cjkWritingSystem(offset: Int, root: EpubElement?): Boolean {
+    val run = sourceRuns.firstOrNull { offset in it.layoutStart until it.layoutEnd }
+    var element = root
+    var language: String? = null
+    for (index in run?.domPath.orEmpty()) {
+        val current = element ?: break
+        language = current.attributes["xml:lang"] ?: current.attributes["lang"] ?: language
+        element = current.children.getOrNull(index) as? EpubElement
+    }
+    if (language != null) return when (language.substringBefore('-').lowercase()) {
+        "zh", "ja" -> true
+        else -> false
+    }
+    // 无声明时据相邻汉字或假名推断，避免改变拉丁和谚文段落的断词。
+    val source = text.text
+    val before = if (offset >= 2 && source[offset - 1].isLowSurrogate()) offset - 2 else offset - 1
+    fun hanOrKana(at: Int): Boolean {
+        if (at !in source.indices) return false
+        val code = source.justifyCodePointAt(at)
+        return code in 0x3400..0x4dbf || code in 0x4e00..0x9fff || code in 0xf900..0xfaff ||
+            code in 0x20000..0x323af || code in 0x3041..0x3096 || code in 0x30a1..0x30fa
+    }
+    return hanOrKana(before) || hanOrKana(offset + 1)
 }
 
 private fun buildSoftHyphenPlan(
