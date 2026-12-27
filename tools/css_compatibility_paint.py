@@ -272,10 +272,38 @@ def tile_and_layers(number, image, config, lines):
         return [check("左侧前景层与右侧后景层", "实绘", "左侧同时有红蓝且无绿色；右侧只有绿色通道",
                       [rgb_left, rgb_right], rgb_left[0] > 0 and rgb_left[1] == 0 and rgb_left[2] > 0
                       and rgb_right[0] == 0 and rgb_right[1] > 0 and rgb_right[2] == 0)]
-    # 两种写法必须有相同输入色的实际着色区域；先核对色块确实存在，变换与滤镜别名继续挂未验证项。
-    swatch = color_counts(image, config, (0, 0, width, config["contentHeight"]))
-    return [check("别名对照的作者底色确有实绘", "实绘", "至少 100 个作者色像素",
-                  swatch[(31, 111, 120)], swatch[(31, 111, 120)] >= 100)]
+    raise ValueError(f"未知平铺样例 {number}")
+
+
+def vendor_effects(image, config, lines):
+    # 冻结 #79 的块宽和位移以作者像素计，内边距及普通块高度随阅读字号缩放。
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    pad = 6 * scale
+    width = 150 + 2 * pad
+    teal = (31, 111, 120)
+    gray = round(sum(v * k for v, k in zip(teal, (.2126, .7152, .0722))))
+    results = []
+    for label, shift, color in (("标准名后声明", 8, teal), ("前缀名后声明", 24, teal),
+                                ("标准滤镜覆盖", 0, teal), ("前缀灰度覆盖", 0, (gray,) * 3)):
+        line = find_line(lines, label)
+        expected = [10 * scale + shift, 10 * scale + shift + width]
+        area = (0, line["rect"][1], config["contentWidth"], 5) if line else None
+        bounds = color_bounds(image, config, area, color) if area else None
+        actual = bounds[::2] if bounds else None
+        results.append(check(label + "的色块位置与颜色", "实绘", {"左右边": expected, "颜色": color},
+                             actual, actual is not None and all(abs(a - b) <= .5 for a, b in zip(actual, expected))))
+    line = find_line(lines, "前缀变换原点")
+    if not line:
+        return results + [check("左上角旋转原点", "实绘", "原点对照行", None, False)]
+    angle = math.radians(8)
+    height = 54 * scale
+    x, y = 10 * scale, line["rect"][1] - pad
+    expected = [x - height * math.sin(angle), y, x + width * math.cos(angle),
+                y + height * math.cos(angle) + width * math.sin(angle)]
+    bounds = color_bounds(image, config, (0, y - 12, config["contentWidth"], height + 55), teal)
+    results.append(check("以盒左上角为原点旋转 8 度", "实绘", expected, bounds,
+                         bounds is not None and all(abs(a - b) <= .5 for a, b in zip(bounds, expected))))
+    return results
 
 
 def border_lighting(image, config, lines):
@@ -321,7 +349,7 @@ def image_checks(number, pages, config, directory, decode):
         return flex_colors(image, config)
     evaluators = {"14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
                   "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
-                  "83": backdrop_grayscale, "105": background_position}
+                  "79": vendor_effects, "83": backdrop_grayscale, "105": background_position}
     if number in evaluators:
         return evaluators[number](image, config, lines)
     return tile_and_layers(number, image, config, lines)

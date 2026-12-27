@@ -1,6 +1,6 @@
 import unittest
 
-from css_compatibility_paint import author_overflow_ink, filtered_color, float_overflow, hidden_ink
+from css_compatibility_paint import author_overflow_ink, filtered_color, float_overflow, hidden_ink, vendor_effects
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -93,3 +93,26 @@ class FloatOverflowPaintTest(unittest.TestCase):
         for row in self.rows[119:124]:
             row[12:42] = bytes((255, 224, 224)) * 10
         self.assertEqual("失败", self.statuses()[-1])
+
+
+class VendorEffectsTest(unittest.TestCase):
+    def evaluate(self, wrong):
+        labels = ["标准名后声明", "前缀名后声明", "标准滤镜覆盖", "前缀灰度覆盖", "前缀变换原点"]
+        lines = [{"displayText": label, "rect": [16, 6 + i * 80, 140, 24]} for i, label in enumerate(labels)]
+        rows = [bytearray(240 * 3) for _ in range(420)]
+        teal = bytes((31, 111, 120))
+        for i, left in enumerate([34 if wrong else 18, 34, 10, 10]):
+            color = teal if i != 3 or wrong else bytes((95, 95, 95))
+            for y in range(i * 80, i * 80 + 54):
+                rows[y][3 * left:3 * (left + 162)] = color * 162
+        # 8 度旋转后的四角采样，错误对照模拟错误的旋转中心造成整体平移。
+        for x, y in ((10, 320), (169, 343), (162, 395), (2, 373)):
+            x += 4 if wrong else 0
+            rows[y][x * 3:x * 3 + 3] = teal
+        config = {"dpr": 1, "insets": [0] * 4, "contentWidth": 240,
+                  "baseFontSize": 16, "overrides": {"fontSize": 16}}
+        return [item["status"] for item in vendor_effects((240, 420, 3, rows), config, lines)]
+
+    def test_cascade_and_origin(self):
+        self.assertEqual(["通过"] * 5, self.evaluate(False))
+        self.assertEqual(["失败", "通过", "通过", "失败", "失败"], self.evaluate(True))
