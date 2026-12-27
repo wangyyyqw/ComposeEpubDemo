@@ -166,6 +166,30 @@ class ReaderScrollPaperTest {
     }
 
     @Test
+    fun 持续滚动跨多片后反向返回复用最近可见图层() = withScrollSession(
+        listOf((1..20).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            for (index in listOf(4, 3, 2, 3, 4)) {
+                paper.list.requestScrollToItem(index)
+                paper.settle()
+            }
+            val beforeForward = assertNotNull(probe.paperLayers).stats
+            paper.list.requestScrollToItem(5)
+            paper.settle()
+            val afterForward = assertNotNull(probe.paperLayers).stats
+            assertEquals(beforeForward.misses + 1, afterForward.misses, "新进入视口的切片应只录制一次")
+            paper.list.requestScrollToItem(4)
+            paper.settle()
+            val afterReturn = assertNotNull(probe.paperLayers).stats
+            assertEquals(afterForward.misses, afterReturn.misses, "返回刚离开的可见切片应复用原图层")
+            assertTrue(afterReturn.hits > afterForward.hits, "返回的可见切片应命中缓存图层")
+        }
+    }
+
+    @Test
     fun 视口跨范围时collectLatest取消旧邻页预绘并启动新范围() = withScrollSession(
         listOf((1..14).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
     ) { reader, _, _, _ ->

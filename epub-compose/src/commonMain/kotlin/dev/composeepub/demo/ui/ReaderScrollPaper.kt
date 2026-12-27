@@ -380,8 +380,9 @@ private fun ScrollPaperList(
     val pages = window.pages
     val density = LocalDensity.current.density
     if (probe != null) androidx.compose.runtime.SideEffect { probe.listCompositionCommits++ }
+    val layers = rememberPaperLayers(reader, paints)
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
-    LaunchedEffect(list, paints, pages) {
+    LaunchedEffect(list, layers, window, galleries) {
         if (probe != null) probe.prefetchEffectStarts++
         try {
             snapshotFlow {
@@ -389,6 +390,11 @@ private fun ScrollPaperList(
                 if (visible.isEmpty()) null else visible.first().index..visible.last().index
             }.collectLatest { range ->
                 if (range == null) return@collectLatest
+                // 切片随列表平移时不重绘，按真实可见键刷新已有图层的使用顺序。
+                for (item in list.layoutInfo.visibleItemsInfo) {
+                    val source = window.pageAt(item.index, item.key)?.segment?.content ?: continue
+                    layers.touch(galleries?.displayed(source) ?: source)
+                }
                 suspend fun prefetch(index: Int) {
                     val page = pages.getOrNull(index)?.segment?.content ?: return
                     probe?.prefetchGate?.invoke(page)
@@ -401,7 +407,6 @@ private fun ScrollPaperList(
             if (probe != null) probe.prefetchEffectStops++
         }
     }
-    val layers = rememberPaperLayers(reader, paints)
     if (probe != null) androidx.compose.runtime.SideEffect { probe.paperLayers = layers }
     LazyColumn(modifier, state = list, userScrollEnabled = userScrollEnabled) {
         items(pages.size, key = window::keyAt) { index ->

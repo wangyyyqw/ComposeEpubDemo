@@ -415,6 +415,11 @@ internal class PaperLayers(
         return page.takeIf(recent::containsKey)
     }
 
+    fun touch(page: ReaderPage) {
+        val entry = recent.remove(page) ?: return
+        recent[page] = entry
+    }
+
     fun forget(page: ReaderPage) {
         recent.remove(page)?.let(::release)
     }
