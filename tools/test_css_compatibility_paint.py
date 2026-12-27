@@ -1,6 +1,9 @@
 import unittest
 
-from css_compatibility_paint import author_overflow_ink, backdrop_cards, filtered_color, float_overflow, hidden_ink, vendor_effects
+from css_compatibility_paint import (
+    author_overflow_ink, backdrop_cards, box_shadow, dot_emphasis, filtered_color, float_overflow,
+    glyph_shadow, half_opacity, hidden_ink, vendor_effects,
+)
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -143,3 +146,65 @@ class BackdropPaintTest(unittest.TestCase):
     def test_backdrop_and_foreground(self):
         self.assertEqual(["通过"] * 4, self.evaluate(False))
         self.assertEqual(["通过", "失败", "失败", "失败"], self.evaluate(True))
+
+
+class ShadowOpacityPaintTest(unittest.TestCase):
+    def setUp(self):
+        self.config = {"contentWidth": 80, "dpr": 1, "insets": [0] * 4}
+        self.rows = [bytearray([255] * 80 * 3) for _ in range(60)]
+        self.image = (80, 60, 3, self.rows)
+
+    def ink(self, x, y, rgb):
+        self.rows[y][x * 3:x * 3 + 3] = bytes(rgb)
+
+    def test_red_shadow_offset_and_halo(self):
+        line = {"displayText": "红色描边", "rect": [0, 0, 30, 20]}
+        for x in (5, 15, 25):
+            self.ink(x, 7, (0, 0, 0))
+            self.ink(x+1, 8, (255, 0, 0))
+        def statuses():
+            return [c["status"] for c in glyph_shadow(self.image, self.config, line, 1, False)]
+        self.assertEqual(["通过", "通过"], statuses())
+        self.ink(8, 12, (255, 190, 190))
+        self.assertEqual(["通过", "失败"], statuses())
+        for x in (5, 15, 25):
+            self.ink(x+1, 8, (255, 255, 255))
+            self.ink(x-1, 6, (255, 0, 0))
+        self.assertEqual("失败", statuses()[0])
+
+    def test_hard_grey_shadow_lacks_blur(self):
+        line = {"displayText": "文字阴影", "rect": [0, 0, 25, 20]}
+        self.ink(8, 7, (0, 0, 0))
+        self.ink(10, 9, (153, 153, 153))
+        def statuses():
+            return [c["status"] for c in glyph_shadow(self.image, self.config, line, 2, True)]
+        self.assertEqual(["通过", "失败"], statuses())
+        for x, y, level in ((12, 9, 190), (8, 9, 204), (10, 11, 218), (10, 7, 230)):
+            self.ink(x, y, (level,)*3)
+        self.assertEqual(["通过", "通过"], statuses())
+
+    def test_box_gradient_and_offset(self):
+        line = {"rect": [3, 8, 30, 9], "style": {"padding": [3]*4}}
+        for y, level in ((21, 172), (23, 204), (26, 237), (29, 251)):
+            self.ink(40, y, (level,)*3)
+        for x, level in ((0, 240), (3, 214), (9, 174)):
+            self.ink(x, 21, (level,)*3)
+        def statuses():
+            return [c["status"] for c in box_shadow(self.image, self.config, line)]
+        self.assertEqual(["通过", "通过"], statuses())
+        self.ink(40, 26, (204,)*3)
+        self.ink(3, 21, (174,)*3)
+        self.assertEqual(["失败", "失败"], statuses())
+
+    def test_marks_and_half_opacity(self):
+        line = {"displayText": "着重号", "rect": [0, 12, 48, 16], "style": {"fontSize": 16}}
+        for x in (8, 24, 40):
+            self.ink(x, 9, (0,)*3)
+        self.assertEqual("通过", dot_emphasis(self.image, self.config, line)["status"])
+        self.ink(24, 9, (255,)*3)
+        self.assertEqual("失败", dot_emphasis(self.image, self.config, line)["status"])
+        for x in range(10):
+            self.ink(x, 21, (127,)*3)
+        self.assertEqual("通过", half_opacity(self.image, self.config, line)["status"])
+        self.ink(4, 21, (0,)*3)
+        self.assertEqual("失败", half_opacity(self.image, self.config, line)["status"])

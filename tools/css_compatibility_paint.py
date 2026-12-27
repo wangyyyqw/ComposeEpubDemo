@@ -7,7 +7,7 @@ import math
 from css_compatibility_geometry import find_line
 from css_compatibility_mechanisms import check
 
-PAINT_CASES = {"14", "21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
+PAINT_CASES = {"13", "14", "21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
 SOURCE_BLUE = (51, 102, 204)
 
 
@@ -154,6 +154,113 @@ def background_position(image, config, lines):
     return [check(label + "的背景图左上角", "实绘", [x, y], actual,
                   actual is not None and all(abs(a - b) <= 1 for a, b in zip(actual, (x, y))))
             for label, actual, (x, y) in zip(labels, positions, expected)]
+
+
+def glyph_shadow(image, config, line, offset, blurred):
+    x0, y0, x1, y1 = physical_rect(image, config, line["rect"])
+    width, height, channels, rows = image
+    def pixel(x, y):
+        return rows[y][x * channels:x * channels + 3]
+
+    step = round(config["dpr"] * offset)
+    core = {(x, y) for y in range(max(step, y0), min(height-step-round(config["dpr"]), y1))
+            for x in range(max(step, x0), min(width-step-round(config["dpr"]), x1)) if max(pixel(x, y)) < 32}
+    def shade(x, y):
+        r, g, b = pixel(x, y)
+        if blurred:
+            return 255-r if 153 <= r < 255 and r == g == b else 0
+        return 255-g if r == 255 and g == b else 0
+
+    scores = [round(sum(shade(x + dx, y + dy) for x, y in core) / max(1, len(core)), 2)
+              for dx, dy in ((step, step), (-step, step), (step, -step), (-step, -step), (0, step), (step, 0),
+                                 (max(0, step-round(config["dpr"])),)*2, (step+round(config["dpr"]),)*2)]
+    ok = scores[0] > 0 and scores[0] > 1.25 * max(scores[1:])
+    result = [check(line["displayText"] + "阴影方向和位移", "实绘",
+                    f"字形向右下平移 {offset}px 后，阴影匹配度高于镜像及单轴对照", scores, ok)]
+    if blurred:
+        shifted = {(x + step, y + step) for x, y in core}
+        # 避开正文和实心投影的抗锯齿边缘，检查外围是否还有多级灰阶。
+        near = core | shifted
+        for _ in range(max(1, round(config["dpr"] * .5))):
+            near |= {(x + dx, y + dy) for x, y in near for dx, dy in ((1,0), (-1,0), (0,1), (0,-1))}
+        halo = Counter(shade(x, y) for x, y in
+                       {(x + dx, y + dy) for x, y in shifted for dx, dy in
+                        ((step, 0), (-step, 0), (0, step), (0, -step))} - near
+                       if 0 <= x < width and 0 <= y < height)
+        levels = sum(k > 0 for k in halo)
+        result.append(check("灰色文字阴影有模糊外缘", "实绘", "实心笔画和投影之外有多级灰阶",
+                            levels, levels >= 4))
+    else:
+        # 去掉字形抗锯齿的一物理像素，零模糊阴影在预测轮廓外应无红色晕染。
+        silhouette = {(x + step, y + step) for y in range(y0, y1) for x in range(x0, x1)
+                      if pixel(x, y)[0] < 245}
+        outside = {(x, y) for y in range(y0, y1) for x in range(x0, x1)
+                   if pixel(x, y)[0] - pixel(x, y)[1] > 15}
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                outside.difference_update((x + dx, y + dy) for x, y in silhouette)
+        result.append(check("零模糊红影在投影轮廓外无色晕", "实绘", 0, len(outside), ok and not outside))
+    return result
+
+
+def box_shadow(image, config, line):
+    x, y, _, h = line["rect"]
+    width = config["contentWidth"]
+    bottom = y + h + line["style"]["padding"][2]
+    # 在盒子下方取样，避开底色、正文和左右内容裁边。
+    def value(x, y):
+        colors = color_counts(image, config, (x, y, 1/config["dpr"], 1/config["dpr"]))
+        return next((r for r, g, b in colors if r == g == b), None)
+    cx = width / 2
+    vertical = [value(cx, bottom + delta) for delta in (1, 3, 6, 9, 12)]
+    horizontal = [value(delta, bottom + 1) for delta in (0, 3, 9)]
+    mid = (153 + 255) / 2
+    vok = None not in vertical and all(a < b for a, b in zip(vertical[:3], vertical[1:4]))
+    hok = None not in horizontal and horizontal[0] > horizontal[1] > horizontal[2]
+    return [check("盒阴影向下偏移并逐渐淡出", "实绘", "3px 处接近半强度，之后渐变至纸白",
+                  vertical, vok and abs(vertical[1] - mid) < 12 and vertical[4] >= 254),
+            check("盒阴影向右偏移", "实绘", "左下水平渐变的半强度位置在距左边约 3px 处",
+                  horizontal, hok and vertical[0] is not None and abs(horizontal[1] - (255 + vertical[0])/2) < 10)]
+
+
+def dot_emphasis(image, config, line):
+    x, y, w, _ = line["rect"]
+    em = line["style"]["fontSize"]
+    dpr = config["dpr"]
+    x0, y0, x1, y1 = physical_rect(image, config, (x, y - em / 2, w, em / 2))
+    _, _, channels, rows = image
+    dark = [(xx, yy) for xx in range(x0, x1) for yy in range(y0, y1)
+            if max(rows[yy][xx*channels:xx*channels+3]) < 90]
+    dots = []
+    for _, group in groupby(enumerate(sorted({xx for xx, _ in dark})), lambda pair: pair[1] - pair[0]):
+        xs = [v for _, v in group]
+        ys = [yy for xx, yy in dark if xs[0] <= xx <= xs[-1]]
+        dots.append([round(((xs[0] + xs[-1] + 1)/2 - x0)/dpr, 2),
+                     (len(xs)/dpr), (max(ys) - min(ys) + 1)/dpr])
+    positions = all(abs(center - (i + .5)*em) <= 1.5 for i, (center, _, _) in enumerate(dots[:3]))
+    count = sum(not c.isspace() for c in line["displayText"])
+    ok = len(dots) == count and positions and all(0 < w <= em/4 and abs(w-h) <= 1/dpr+.01 for _, w, h in dots)
+    return check("着重号位于字形上方且每个非空白字符各有一圆点", "实绘", count, dots, ok)
+
+
+def half_opacity(image, config, line):
+    colors = color_counts(image, config, line["rect"])
+    grey = {r: count for (r, g, b), count in colors.items() if r == g == b}
+    darkest = min(grey, default=None)
+    coverage = sum(count for tone, count in grey.items() if abs(tone - 127.5) <= 2)
+    ok = darkest is not None and abs(darkest - 127.5) <= 2 and coverage > sum(colors.values()) * .01
+    return check("黑色正文以半透明叠加白纸", "实绘", "最深笔画约为 RGB(127,127,127)，覆盖至少 1% 行框",
+                 {"最深": darkest, "半透明笔画像素": coverage}, ok)
+
+
+def shadow_opacity(image, config, lines):
+    targets = [find_line(lines, text) for text in ("文字阴影", "半透明", "盒子阴影", "着重号", "红色描边")]
+    if not all(targets):
+        return [check("阴影、透明度和着重号原文", "布局", "五个作者样段", [], False)]
+    grey, alpha, box, dot, red = targets
+    result = glyph_shadow(image, config, grey, 2, True) + glyph_shadow(image, config, red, 1, False)
+    result.append(half_opacity(image, config, alpha))
+    return result + box_shadow(image, config, box) + [dot_emphasis(image, config, dot)]
 
 
 def float_wrap(lines, bottom, edge, width, left):
@@ -365,7 +472,7 @@ def image_checks(number, pages, config, directory, decode):
     image = decode((directory / page["png"]).read_bytes())
     if number == "94":
         return flex_colors(image, config)
-    evaluators = {"14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
+    evaluators = {"13": shadow_opacity, "14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
                   "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
                   "79": vendor_effects, "83": backdrop_cards, "105": background_position}
     if number in evaluators:
