@@ -3,6 +3,7 @@ package dev.composeepub.demo.ui
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.layout.ReaderPage
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +31,7 @@ class ReaderImageDeliveryBenchmarkTest {
         println("EPUB_IMAGE_DELIVERY tailImages firstPosition=${latencySummary(delivery.map { it.firstPositionMs })}")
         println("EPUB_IMAGE_DELIVERY allImagesBound=${latencySummary(delivery.map { it.allImagesBoundMs })}")
         println("EPUB_IMAGE_DELIVERY sameFirstScreenNoTail allImagesBound=${latencySummary(control.map { it.allImagesBoundMs })}")
+        println("EPUB_IMAGE_DELIVERY lastPagePixelReadback=${latencySummary(delivery.map { it.lastPagePixelMs })}")
         println("EPUB_IMAGE_DELIVERY newBookHeaders=${latencySummary(newBookHeaderProbes)} paths=${paths.size}")
     }
 
@@ -79,11 +81,15 @@ class ReaderImageDeliveryBenchmarkTest {
                         "首屏位置通知时，首屏图片应已完成显示盒绑定")
                     val pages = awaitDisplayBoxChapter(reader)
                     val readyMs = elapsedMillis(started)
+                    val lastPage = pages.last { it.images.isNotEmpty() }
+                    assertEquals(paths.last(), assertNotNull(lastPage.images.single().resourcePath).substringAfterLast('/'))
+                    checkImagePixels(lastPage)
+                    val lastPagePixelMs = elapsedMillis(started)
                     val visible = pages.flatMap { it.images }.filter { it.bitmap != null }
                         .map { assertNotNull(it.resourcePath).substringAfterLast('/') }.toSet()
                     assertTrue(visible.containsAll(paths), "所有正文图完成前不能结束样本")
                     assertEquals(paths.size, decoded.get(), "各图片路径应各完成一次采样解码")
-                    sample = ImageDeliverySample(firstPositionMs, readyMs)
+                    sample = ImageDeliverySample(firstPositionMs, readyMs, lastPagePixelMs)
                 }
             }
             return assertNotNull(sample)
@@ -94,7 +100,18 @@ class ReaderImageDeliveryBenchmarkTest {
         }
     }
 
-    private data class ImageDeliverySample(val firstPositionMs: Double, val allImagesBoundMs: Double)
+    // 终点包含桌面光栅化、PNG 编解码和像素回读，不能视作真机屏幕呈现时间。
+    private fun checkImagePixels(page: ReaderPage) {
+        val rect = page.images.single().contentRect
+        val pixels = paintDisplayBoxPage(page)
+        val y = rect.center.y.toInt()
+        assertEquals(0xff386641.toInt(), pixels.getRGB((rect.left + rect.width / 4).toInt(), y))
+        assertEquals(0xff7353a5.toInt(), pixels.getRGB((rect.right - rect.width / 4).toInt(), y))
+    }
+
+    private data class ImageDeliverySample(
+        val firstPositionMs: Double, val allImagesBoundMs: Double, val lastPagePixelMs: Double,
+    )
 
     private fun elapsedMillis(started: Long) = (System.nanoTime() - started) / 1_000_000.0
 
