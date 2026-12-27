@@ -131,6 +131,10 @@ def summarize(data):
                   pss=pss_stats(data.get("pssSamples")),
                   memoryDiagnostics=memory_diagnostic_stats(data.get("memoryDiagnostics")))
     result["paperLayers"] = paper_layer_stats(data["frames"], data.get("paperLayers"))
+    peak_diagnostic = data.get("peakMemoryDiagnostic")
+    if peak_diagnostic is not None:
+        result["peakMemoryDiagnostic"] = peak_memory_diagnostic_stats(
+            peak_diagnostic, data.get("pssSamples"), data["peakPssKiB"])
     if text:
         result["textMeasurements"] = text_measurement_stats(text)
     return result
@@ -242,6 +246,32 @@ def pss_stats(records):
                 afterClose=dict(count=len(closed), p50KiB=statistics.median(closed) if closed else None,
                                 p95KiB=sorted(closed)[percentile_index(len(closed), .95)] if closed else None,
                                 maxKiB=max(closed) if closed else None))
+
+
+def peak_memory_diagnostic_stats(record, pss_samples, peak_pss_kib):
+    """保留峰值附近的堆诊断，并核对它指向原始 PSS 峰值样本。"""
+    required = ("label", "phase", "sampleIndex", "pssKiB")
+    if (not isinstance(record, dict) or any(key not in record for key in required) or
+            not isinstance(record["label"], str) or not isinstance(record["phase"], str) or
+            type(record["sampleIndex"]) is not int or record["sampleIndex"] < 0 or
+            type(record["pssKiB"]) is not int or record["pssKiB"] <= 0):
+        raise ValueError("无效的峰值内存诊断")
+    optional = ("javaHeapUsedBytes", "nativeHeapAllocatedBytes", "gcCountBefore", "gcCountAfter")
+    for key in optional:
+        value = record.get(key)
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError("无效的峰值内存诊断")
+    index = record["sampleIndex"]
+    if (not isinstance(pss_samples, list) or index >= len(pss_samples) or
+            pss_samples[index] != [record["label"], record["phase"], record["pssKiB"]]):
+        raise ValueError("峰值内存诊断未匹配原始 PSS 样本")
+    if (not pss_samples or record["pssKiB"] != max(row[2] for row in pss_samples) or
+            record["pssKiB"] != peak_pss_kib):
+        raise ValueError("峰值内存诊断未指向全局 PSS 最高值")
+    result = {key: record[key] for key in (*required, *optional) if key in record}
+    before, after = record.get("gcCountBefore"), record.get("gcCountAfter")
+    result["gcChanged"] = before != after if before is not None and after is not None else None
+    return result
 
 
 def memory_diagnostic_stats(records):

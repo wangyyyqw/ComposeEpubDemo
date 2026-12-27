@@ -55,6 +55,7 @@ class BenchmarkActivity : ComponentActivity() {
     private var peak = 0L
     private var peakLabel = ""
     private var peakPhase = ""
+    private var peakMemoryDiagnostic: JSONObject? = null
     private var closedReader: EpubSession? = null
     private val paperWorkNanos = mutableMapOf<String, Long>()
     private var pagePublication: Pair<Any, Long>? = null
@@ -157,7 +158,7 @@ class BenchmarkActivity : ComponentActivity() {
         }
         stopFrameCollection()
         report.put("peakPssKiB", peak).put("peakPssLabel", peakLabel).put("peakPssPhase", peakPhase)
-            .put("pssSamples", pssSamples)
+            .put("pssSamples", pssSamples).put("peakMemoryDiagnostic", peakMemoryDiagnostic ?: JSONObject.NULL)
         val name = "EPUB-perf-" + report.getString("source").take(8) + ".json"
         withContext(Dispatchers.IO) {
             frameThread.join()
@@ -221,12 +222,31 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private suspend fun recordPss(observedLabel: String, observedPhase: String) {
-        val value = withContext(Dispatchers.IO) { Debug.getPss() }
+        val peakAtStart = peak
+        var diagnostic: JSONObject? = null
+        val value = withContext(Dispatchers.IO) {
+            val gcBefore = Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
+            val pssKiB = Debug.getPss()
+            if (pssKiB > peakAtStart) {
+                // 同线程相邻观察值，堆分配量与进程 PSS 的统计口径不同。
+                val runtime = Runtime.getRuntime()
+                val javaHeap = runtime.totalMemory() - runtime.freeMemory()
+                val nativeHeap = Debug.getNativeHeapAllocatedSize()
+                val gcAfter = Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
+                diagnostic = JSONObject().put("label", observedLabel).put("phase", observedPhase)
+                    .put("pssKiB", pssKiB).put("javaHeapUsedBytes", javaHeap)
+                    .put("nativeHeapAllocatedBytes", nativeHeap)
+                    .put("gcCountBefore", gcBefore ?: JSONObject.NULL).put("gcCountAfter", gcAfter ?: JSONObject.NULL)
+            }
+            pssKiB
+        }
+        val sampleIndex = pssSamples.length()
         pssSamples.put(JSONArray().put(observedLabel).put(observedPhase).put(value))
         if (value > peak) {
             peak = value
             peakLabel = observedLabel
             peakPhase = observedPhase
+            peakMemoryDiagnostic = checkNotNull(diagnostic).put("sampleIndex", sampleIndex)
         }
     }
 

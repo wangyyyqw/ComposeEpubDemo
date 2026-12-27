@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
-from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats
+from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats, summarize
 
 PAPER = Path("epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt")
 UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
@@ -299,6 +299,38 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual({"count": 2, "p50KiB": 1150, "p95KiB": 1200, "maxKiB": 1200}, stats["afterClose"])
         with self.assertRaises(ValueError):
             pss_stats([["plain-0", "closed", 0]])
+
+    def test_peak_memory_diagnostic_links_to_global_pss_sample_without_changing_pss(self):
+        data = report(100)
+        data["peakPssKiB"] = 1400
+        data["peakMemoryDiagnostic"] = dict(
+            label="mixed-0", phase="open", sampleIndex=1, pssKiB=1400,
+            javaHeapUsedBytes=2_000_000, nativeHeapAllocatedBytes=3_000_000,
+            gcCountBefore=4, gcCountAfter=5)
+        result = summarize(data)
+        self.assertEqual(1400, result["peakPssKiB"])
+        self.assertEqual({"label": "mixed-0", "phase": "open", "pssKiB": 1400}, result["pss"]["peak"])
+        self.assertTrue(result["peakMemoryDiagnostic"]["gcChanged"])
+        self.assertEqual(1, result["peakMemoryDiagnostic"]["sampleIndex"])
+
+    def test_peak_memory_diagnostic_is_optional_and_missing_gc_counts_are_compatible(self):
+        data = report(100)
+        self.assertNotIn("peakMemoryDiagnostic", summarize(data))
+        data["peakMemoryDiagnostic"] = dict(label="mixed-0", phase="open", sampleIndex=1, pssKiB=1400)
+        data["peakPssKiB"] = 1400
+        diagnostic = summarize(data)["peakMemoryDiagnostic"]
+        self.assertIsNone(diagnostic["gcChanged"])
+        self.assertNotIn("javaHeapUsedBytes", diagnostic)
+
+    def test_peak_memory_diagnostic_rejects_wrong_sample_or_non_global_peak(self):
+        data = report(100)
+        data["peakPssKiB"] = 1400
+        data["peakMemoryDiagnostic"] = dict(label="mixed-0", phase="open", sampleIndex=0, pssKiB=1400)
+        with self.assertRaisesRegex(ValueError, "原始 PSS"):
+            summarize(data)
+        data["peakMemoryDiagnostic"].update(sampleIndex=2, phase="closed", pssKiB=1000)
+        with self.assertRaisesRegex(ValueError, "全局 PSS"):
+            summarize(data)
 
     def test_memory_diagnostic_reports_each_close_delay_and_heap_metrics(self):
         rows = [dict(label=f"book-{i}", point=point, pssKiB=1000 + i,
