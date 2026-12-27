@@ -23,6 +23,7 @@ import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.clipOverflow
@@ -70,6 +71,8 @@ internal class PageBand(
     var stretchBorders: List<CssStyle> = emptyList()
     /** 定位、合成效果和需要整体绘制的元素独立分组。 */
     var effectGroupId: Int? = null
+    /** 连续滚动中可由宿主视口叠层绘制的、单页 body 直属 sticky top。 */
+    var stickyTop: Float? = null
     /** 最近效果组 id；非效果元素继承祖先组。 */
     var ownerGroupId: Int? = null
     /** 最近祖先效果组 id，用于构建嵌套合成层。 */
@@ -251,6 +254,7 @@ internal class PageComposer(
             clearMargin()
         }
         val parentGroup = activeBands.lastOrNull { it.band.effectGroupId != null }?.band?.effectGroupId
+        box.band.stickyTop = stickyTopInset(box)
         if (box.band.effectGroupId == null && box.paintsTogether()) {
             box.band.effectGroupId = nextPaintGroupId++
         }
@@ -258,6 +262,25 @@ internal class PageComposer(
         box.band.ownerGroupId = box.band.effectGroupId ?: parentGroup
         val start = if (publicationSpecialAxis) position + publicationPendingTop() + box.insetTop else position
         activeBands += ActiveBand(box, start, startLeading, pendingTop = publicationSpecialAxis)
+    }
+
+    private fun stickyTopInset(box: PreparedBox): Float? {
+        val node = box.node
+        val parent = activeBands.lastOrNull()?.box?.node ?: return null
+        val offsets = node.style.positionOffsets ?: return null
+        if (node.style.position != CssPosition.Sticky || node.tag == "body" || node.tag == "html" ||
+            node.sourcePath == null || parent.sourcePath == null || node.sourcePath.dropLast(1) != parent.sourcePath ||
+            parent.tag != "body" || node.style.display !in setOf(CssDisplay.Block, CssDisplay.ListItem) ||
+            node.style.float != CssFloat.None || node.style.writingMode != CssWritingMode.HorizontalTb ||
+            node.style.mixBlendMode != CssMixBlendMode.Normal ||
+            offsets.top == null || offsets.right != null || offsets.bottom != null || offsets.left != null
+        ) return null
+        if (activeBands.any { active ->
+                val style = active.box.node.style
+                style.transforms.isNotEmpty() || style.opacity < 1f || style.mixBlendMode != CssMixBlendMode.Normal ||
+                    style.clipPath != null || style.clipOverflow || style.filters.isNotEmpty() || style.backdropFilters.isNotEmpty()
+            }) return null
+        return offsets.top.resolve(height.toFloat())
     }
 
     fun endBlock(box: PreparedBox, endings: List<PreparedBox>) {
@@ -2258,6 +2281,7 @@ internal class PageComposer(
                 band.backdropFilters,
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
                 zIndex = band.zIndex, clipOverflow = band.clipOverflow,
+                stickyTop = band.stickyTop.takeIf { range.starts && range.ends && band.container?.clone != true },
                 backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null }
                     ?.let { box ->
                         val clone = band.container?.clone == true

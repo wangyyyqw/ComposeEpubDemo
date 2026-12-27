@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -33,7 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -48,6 +53,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.ReaderStickyGroup
+import dev.composeepub.demo.layout.drawReaderStickyGroup
 import dev.composeepub.engine.hitTestGalleryPage
 import dev.composeepub.demo.layout.ReaderPaintPalette
 import dev.composeepub.demo.navigation.ReaderNavigationState
@@ -99,6 +106,9 @@ internal fun ReaderScrollPaper(
     val latestWindow = rememberUpdatedState(window)
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
+    val paints = remember(reader, windowVersion, palette) { PaperPaintCache(palette) }
+    val scrollLayout by remember(list) { derivedStateOf { list.layoutInfo } }
+    val sticky = stickyPlacements(reader, window.pages, scrollLayout, density.density)
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
     // 允许采样手势结束后的惯性，禁用交互或恢复位置后须等新的用户位移。
     var userScrollVersion by remember(reader, interaction.enabled) { mutableStateOf<Int?>(null) }
@@ -187,6 +197,18 @@ internal fun ReaderScrollPaper(
         val point = position - geometry.contentOrigin
         val layout = list.layoutInfo
         val viewport = layout.viewportSize
+        val stickyHit = sticky.firstNotNullOfOrNull { placement ->
+            stickySourcePoint(placement, position, geometry.contentOrigin, density.density)?.let { local ->
+                val source = placement.page.segment.content
+                reader.hitTestNoteTap(source, placement.page.chapterIndex, local) {
+                    reader.hitTestScrollPage(placement.page.chapterIndex, placement.page.pageIndex, it)
+                }?.let { Triple(placement.page, source, it) }
+            }
+        }
+        if (stickyHit != null) {
+            footnotes.open(stickyHit.first, stickyHit.second, stickyHit.third, false, interaction.onOpenMenu)
+            return@tap
+        }
         val item = layout.visibleItemsInfo.firstOrNull {
             position.x >= 0f && position.x < viewport.width && point.y >= 0f && point.y < viewport.height &&
                 point.y >= it.offset && point.y < it.offset + it.size
@@ -233,11 +255,46 @@ internal fun ReaderScrollPaper(
             list = list,
             palette = palette,
             originX = geometry.contentOrigin.x,
+            sticky = sticky,
+            paints = paints,
             modifier = Modifier.fillMaxSize()
                 .nestedScroll(userScroll)
                 .padding(top = (geometry.contentOrigin.y / density.density).dp,
                     bottom = continuousContentBottomDp(paperSize, density.density, geometry).dp),
         )
+        if (sticky.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) {
+                clipRect(
+                    geometry.contentOrigin.x, geometry.contentOrigin.y,
+                    geometry.contentOrigin.x + geometry.viewport.width * density.density,
+                    geometry.contentOrigin.y + geometry.viewport.height * density.density,
+                ) {
+                    for (placement in sticky) {
+                        val content = placement.page.segment.content
+                        val pagePaint = paints.paint(content)
+                        val originalMarks = reader.searchHighlight
+                            ?.takeIf { it.chapterIndex == placement.page.chapterIndex }
+                            ?.rectsForPage(placement.page.pageIndex).orEmpty()
+                        val shift = reader.pageAt(PageTarget(placement.page.chapterIndex, placement.page.pageIndex))
+                            ?.let { scrollGeometryShift(content, it) } ?: 0f
+                        val marks = originalMarks.map { it.translate(Offset(0f, shift)) }
+                            .filter { it.overlaps(placement.group.bounds) }
+                        translate(
+                            left = geometry.contentOrigin.x,
+                            top = geometry.contentOrigin.y + placement.screenTop * density.density -
+                                placement.group.bounds.top * density.density,
+                        ) {
+                            scale(density.density, pivot = Offset.Zero) {
+                                drawReaderStickyGroup(content, placement.group.id, pagePaint)
+                                for (mark in marks) {
+                                    drawRect(Color(0xFFFFC107).copy(alpha = 0.35f), mark.topLeft, mark.size)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ReaderCornerOverlay(
             reader = reader,
             cornerInfo = continuousCornerInfo(preferences.cornerInfo),
@@ -302,12 +359,13 @@ private fun ScrollPaperList(
     list: LazyListState,
     palette: ReaderPaintPalette,
     originX: Float,
+    sticky: List<StickyPlacement>,
+    paints: PaperPaintCache,
     modifier: Modifier,
 ) {
     val pages = window.pages
     val density = LocalDensity.current.density
     val layoutInfo by remember(list) { derivedStateOf { list.layoutInfo } }
-    val paints = remember(reader, reader.navigationVersion, palette) { PaperPaintCache(palette) }
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, paints, pages) {
         snapshotFlow {
@@ -335,7 +393,8 @@ private fun ScrollPaperList(
                     )
                 }
                 ScrollPaperSegment(reader, page, layers, paints, originX,
-                    galleries?.displayed(source) ?: source, fixedViewport)
+                    galleries?.displayed(source) ?: source, fixedViewport,
+                    sticky.filter { it.page.chapterIndex == page.chapterIndex && it.page.pageIndex == page.pageIndex })
                 galleries?.Controls(source, Offset(originX, 0f))
             }
         }
@@ -351,6 +410,7 @@ private fun ScrollPaperSegment(
     originX: Float,
     content: ReaderPage,
     fixedViewport: Rect?,
+    sticky: List<StickyPlacement>,
 ) {
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
@@ -368,12 +428,88 @@ private fun ScrollPaperSegment(
                     ?.let { scrollGeometryShift(content, it) } ?: 0f
                 rects.map { it.translate(Offset(0f, shift)) }
             }.orEmpty()
-        val viewportPaint = fixedViewport?.let(paint::withFixedBackgroundViewport)
+        val pageMarks = if (sticky.isEmpty()) highlights else highlights.filterNot { mark ->
+            sticky.any { mark.overlaps(it.group.bounds) }
+        }
+        val suppressedPaint = sticky.fold(paint) { current, placement -> current.withoutStickyGroup(placement.group.id) }
+        val viewportPaint = fixedViewport?.let(suppressedPaint::withFixedBackgroundViewport)
         if (viewportPaint != null) {
             layers.forget(content)
-            drawPaperPage(content, 0f, Offset(originX, 0f), viewportPaint, highlights)
+            drawPaperPage(content, 0f, Offset(originX, 0f), viewportPaint, pageMarks)
+        } else if (sticky.isNotEmpty()) {
+            layers.forget(content)
+            drawPaperPage(content, 0f, Offset(originX, 0f), suppressedPaint, pageMarks)
+        } else layers.draw(this, content, Offset(originX, 0f), paint, pageMarks)
+    }
+}
+
+internal data class StickyPlacement(
+    val page: ReaderScrollPage,
+    val group: ReaderStickyGroup,
+    val screenTop: Float,
+)
+
+internal fun stickyScreenTop(pageTop: Float, viewportTop: Float, chapterExtent: Float, group: ReaderStickyGroup): Float? {
+    val elementTop = pageTop + group.bounds.top
+    val elementBottom = pageTop + group.bounds.bottom
+    val delta = minOf(
+        (viewportTop + group.topInset - elementTop).coerceAtLeast(0f),
+        (chapterExtent - elementBottom).coerceAtLeast(0f),
+    )
+    return if (delta > 0f) elementTop + delta - viewportTop else null
+}
+
+internal fun stickySourcePoint(
+    placement: StickyPlacement,
+    screenPoint: Offset,
+    contentOrigin: Offset,
+    density: Float,
+): Offset? {
+    if (density <= 0f) return null
+    val bounds = placement.group.bounds
+    val x = (screenPoint.x - contentOrigin.x) / density
+    val screenY = (screenPoint.y - contentOrigin.y) / density
+    if (!bounds.contains(Offset(x, screenY - placement.screenTop + bounds.top))) return null
+    return Offset(x, screenY - placement.screenTop + bounds.top)
+}
+
+internal fun stickyPlacements(
+    reader: ReaderSession,
+    pages: List<ReaderScrollPage>,
+    layout: LazyListLayoutInfo,
+    density: Float,
+): List<StickyPlacement> {
+    if (density <= 0f) return emptyList()
+    val pageTops = mutableMapOf<Int, MutableMap<Int, Float>>()
+    val chapterBottoms = mutableMapOf<Int, Float>()
+    for (page in pages) {
+        val top = chapterBottoms[page.chapterIndex] ?: 0f
+        pageTops.getOrPut(page.chapterIndex) { mutableMapOf() }[page.pageIndex] = top
+        chapterBottoms[page.chapterIndex] = top + page.segment.extent
+    }
+    val viewportTop = mutableMapOf<Int, Float>()
+    for (item in layout.visibleItemsInfo) {
+        val page = pages.getOrNull(item.index) ?: continue
+        if (page.chapterIndex in viewportTop) continue
+        val pageTop = pageTops[page.chapterIndex]?.get(page.pageIndex) ?: 0f
+        viewportTop[page.chapterIndex] = pageTop + (layout.viewportStartOffset - item.offset) / density
+    }
+    return buildList {
+        val chapterExtents = mutableMapOf<Int, Float?>()
+        for (page in pages) {
+            if (page.chapterIndex !in chapterExtents) {
+                chapterExtents[page.chapterIndex] = reader.completeScrollChapterExtent(page.chapterIndex)
+            }
+            val chapterExtent = chapterExtents[page.chapterIndex]?.takeIf { it.isFinite() && it > 0f } ?: continue
+            val top = viewportTop[page.chapterIndex] ?: continue
+            val pageTop = pageTops[page.chapterIndex]?.get(page.pageIndex) ?: continue
+            for (group in page.segment.content.stickyGroups) {
+                val screenTop = stickyScreenTop(pageTop, top, chapterExtent, group) ?: continue
+                if (screenTop + group.bounds.height > 0f && screenTop < layout.viewportSize.height / density) {
+                    add(StickyPlacement(page, group, screenTop))
+                }
+            }
         }
-        else layers.draw(this, content, Offset(originX, 0f), paint, highlights)
     }
 }
 

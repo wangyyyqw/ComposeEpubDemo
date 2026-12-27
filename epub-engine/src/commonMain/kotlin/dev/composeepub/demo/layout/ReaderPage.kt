@@ -78,6 +78,10 @@ class ReaderPage internal constructor(
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
 ) {
+    /** 仅包含可由连续滚动宿主动态定位的 CSS sticky 组。 */
+    val stickyGroups: List<ReaderStickyGroup> = paintGroups.mapNotNull { group ->
+        group.stickyTop?.let { ReaderStickyGroup(group.id, group.borderBox, it) }
+    }
     /** 同一页的组合和图层可能分别持有租约，计量标识不反向持有页面。 */
     internal val presentationKey = Any()
     private fun extendsTo(edge: (CssBleed) -> Boolean) =
@@ -209,12 +213,20 @@ internal data class ReaderPaintGroup(
     val fixedToPaper: Boolean = false,
     /** 背景滤镜按本片的外圆角裁切，透明盒也可能有圆角。 */
     val backdropBox: ReaderBackgroundBox? = null,
+    val stickyTop: Float? = null,
 ) {
     val descendantClip: Rect? = if (clipOverflow) {
         val padding = paddingBounds()
         contentClip?.intersect(padding) ?: padding
     } else contentClip
 }
+
+/** 单个切片内 sticky 元素的原始位置；组 ID 仅用于该 ReaderPage 的绘制 API。 */
+class ReaderStickyGroup internal constructor(
+    val id: Int,
+    val bounds: Rect,
+    val topInset: Float,
+)
 
 /** [layoutStart] 和 [layoutEnd] 是 [textLayout] 内的 UTF-16 位置。 */
 data class ReaderLine internal constructor(
@@ -547,6 +559,11 @@ fun DrawScope.drawReaderPage(
     }
 }
 
+/** 在宿主提供的视口坐标中重绘一个 sticky 组。 */
+fun DrawScope.drawReaderStickyGroup(page: ReaderPage, groupId: Int, paint: ReaderPagePaint) {
+    page.paintPlan.group(groupId)?.let { drawReaderPaintGroup(page, it, paint) }
+}
+
 // 透明预览、作者背景及依赖底图的混合仍直接画到原画布。
 private fun ReaderPage.canLayerWhiteInk(paint: ReaderPagePaint): Boolean {
     if (paint.palette.background != Color.White || authorPageBackground != null || authorPageGradient != null ||
@@ -864,7 +881,9 @@ private fun DrawScope.drawReaderStep(
         is ReaderPaintStep.Ruby -> withTextStyleCache { drawText(paint?.layoutFor(step.ruby.layout) ?: step.ruby.layout, topLeft = step.ruby.origin) }
         is ReaderPaintStep.Image -> drawReaderImage(step.image, paint, page.blockImageClips[step.order])
         is ReaderPaintStep.Gallery -> drawReaderGallery(step.gallery, paint, page.contentBounds)
-        is ReaderPaintStep.Group -> drawReaderPaintGroup(page, step, paint)
+        is ReaderPaintStep.Group -> if (step.group.id !in paint?.suppressedGroupIds.orEmpty()) {
+            drawReaderPaintGroup(page, step, paint)
+        }
     }
 }
 

@@ -261,6 +261,12 @@ class ReaderSession internal constructor(
         forEachScrollChapter { _, segments -> addAll(segments) }
     }
 
+    /** 已完整排版章节的连续滚动高度；章节仍在增量发布时返回 null。 */
+    fun completeScrollChapterExtent(chapterIndex: Int): Float? {
+        val ready = (chapters[chapterIndex] as? ChapterPages.Ready)?.takeIf { it.complete } ?: return null
+        return scrollState(chapterIndex, ready).layout.extent
+    }
+
     private inline fun forEachScrollChapter(visit: (Int, List<ScrollPageSegment>) -> Unit) {
         for (index in nearbyChapterIndices()) {
             val ready = chapters[index] as? ChapterPages.Ready ?: continue

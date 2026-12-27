@@ -2852,6 +2852,8 @@ final class dev.composeepub.demo.layout/ReaderPage { // dev.composeepub.demo.lay
         final fun <get-sourceText>(): kotlin/String // dev.composeepub.demo.layout/ReaderPage.sourceText.<get-sourceText>|<get-sourceText>(){}[0]
     final val spineIndex // dev.composeepub.demo.layout/ReaderPage.spineIndex|{}spineIndex[0]
         final fun <get-spineIndex>(): kotlin/Int // dev.composeepub.demo.layout/ReaderPage.spineIndex.<get-spineIndex>|<get-spineIndex>(){}[0]
+    final val stickyGroups // dev.composeepub.demo.layout/ReaderPage.stickyGroups|{}stickyGroups[0]
+        final fun <get-stickyGroups>(): kotlin.collections/List<dev.composeepub.demo.layout/ReaderStickyGroup> // dev.composeepub.demo.layout/ReaderPage.stickyGroups.<get-stickyGroups>|<get-stickyGroups>(){}[0]
     final val tableLines // dev.composeepub.demo.layout/ReaderPage.tableLines|{}tableLines[0]
         final fun <get-tableLines>(): kotlin.collections/List<dev.composeepub.demo.layout/ReaderLine> // dev.composeepub.demo.layout/ReaderPage.tableLines.<get-tableLines>|<get-tableLines>(){}[0]
     final val viewportHeight // dev.composeepub.demo.layout/ReaderPage.viewportHeight|{}viewportHeight[0]
@@ -2866,6 +2868,7 @@ final class dev.composeepub.demo.layout/ReaderPagePaint { // dev.composeepub.dem
 
     final fun layoutFor(androidx.compose.ui.text/TextLayoutResult): androidx.compose.ui.text/TextLayoutResult // dev.composeepub.demo.layout/ReaderPagePaint.layoutFor|layoutFor(androidx.compose.ui.text.TextLayoutResult){}[0]
     final fun withFixedBackgroundViewport(androidx.compose.ui.geometry/Rect): dev.composeepub.demo.layout/ReaderPagePaint? // dev.composeepub.demo.layout/ReaderPagePaint.withFixedBackgroundViewport|withFixedBackgroundViewport(androidx.compose.ui.geometry.Rect){}[0]
+    final fun withoutStickyGroup(kotlin/Int): dev.composeepub.demo.layout/ReaderPagePaint // dev.composeepub.demo.layout/ReaderPagePaint.withoutStickyGroup|withoutStickyGroup(kotlin.Int){}[0]
 }
 
 final class dev.composeepub.demo.layout/ReaderPaintPalette { // dev.composeepub.demo.layout/ReaderPaintPalette|null[0]
@@ -2966,6 +2969,15 @@ final class dev.composeepub.demo.layout/ReaderSourceRun { // dev.composeepub.dem
     final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.demo.layout/ReaderSourceRun.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // dev.composeepub.demo.layout/ReaderSourceRun.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // dev.composeepub.demo.layout/ReaderSourceRun.toString|toString(){}[0]
+}
+
+final class dev.composeepub.demo.layout/ReaderStickyGroup { // dev.composeepub.demo.layout/ReaderStickyGroup|null[0]
+    final val bounds // dev.composeepub.demo.layout/ReaderStickyGroup.bounds|{}bounds[0]
+        final fun <get-bounds>(): androidx.compose.ui.geometry/Rect // dev.composeepub.demo.layout/ReaderStickyGroup.bounds.<get-bounds>|<get-bounds>(){}[0]
+    final val id // dev.composeepub.demo.layout/ReaderStickyGroup.id|{}id[0]
+        final fun <get-id>(): kotlin/Int // dev.composeepub.demo.layout/ReaderStickyGroup.id.<get-id>|<get-id>(){}[0]
+    final val topInset // dev.composeepub.demo.layout/ReaderStickyGroup.topInset|{}topInset[0]
+        final fun <get-topInset>(): kotlin/Float // dev.composeepub.demo.layout/ReaderStickyGroup.topInset.<get-topInset>|<get-topInset>(){}[0]
 }
 
 final class dev.composeepub.demo.layout/ReaderVerticalGlyph { // dev.composeepub.demo.layout/ReaderVerticalGlyph|null[0]
@@ -3577,6 +3589,7 @@ final class dev.composeepub.demo.ui/ReaderSession : dev.composeepub.demo.search/
     final fun cancelNavigation() // dev.composeepub.demo.ui/ReaderSession.cancelNavigation|cancelNavigation(){}[0]
     final fun clearSearchHighlight() // dev.composeepub.demo.ui/ReaderSession.clearSearchHighlight|clearSearchHighlight(){}[0]
     final fun commit(dev.composeepub.demo.ui/PageTarget) // dev.composeepub.demo.ui/ReaderSession.commit|commit(dev.composeepub.demo.ui.PageTarget){}[0]
+    final fun completeScrollChapterExtent(kotlin/Int): kotlin/Float? // dev.composeepub.demo.ui/ReaderSession.completeScrollChapterExtent|completeScrollChapterExtent(kotlin.Int){}[0]
     final fun cornerValue(dev.composeepub.demo.ui/ReaderCornerContent): kotlin/String? // dev.composeepub.demo.ui/ReaderSession.cornerValue|cornerValue(dev.composeepub.demo.ui.ReaderCornerContent){}[0]
     final fun documentTargetFromHit(dev.composeepub.demo.position/ReaderPageHit): dev.composeepub.demo.epub/EpubDocumentTarget? // dev.composeepub.demo.ui/ReaderSession.documentTargetFromHit|documentTargetFromHit(dev.composeepub.demo.position.ReaderPageHit){}[0]
     final fun documentTargetFromHit(dev.composeepub.demo.position/ReaderPageHit, kotlin/Int): dev.composeepub.demo.epub/EpubDocumentTarget? // dev.composeepub.demo.ui/ReaderSession.documentTargetFromHit|documentTargetFromHit(dev.composeepub.demo.position.ReaderPageHit;kotlin.Int){}[0]
@@ -4660,6 +4673,7 @@ final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderPaintSte
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceAlias$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceAlias$stableprop|#static{}dev_composeepub_demo_layout_ReaderSourceAlias$stableprop[0]
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceMarker$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceMarker$stableprop|#static{}dev_composeepub_demo_layout_ReaderSourceMarker$stableprop[0]
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceRun$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceRun$stableprop|#static{}dev_composeepub_demo_layout_ReaderSourceRun$stableprop[0]
+final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderStickyGroup$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderStickyGroup$stableprop|#static{}dev_composeepub_demo_layout_ReaderStickyGroup$stableprop[0]
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop|#static{}dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop[0]
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop|#static{}dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop[0]
 final val dev.composeepub.demo.layout/dev_composeepub_demo_layout_ScrollPageSegment$stableprop // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ScrollPageSegment$stableprop|#static{}dev_composeepub_demo_layout_ScrollPageSegment$stableprop[0]
@@ -4775,6 +4789,7 @@ final val dev.composeepub.engine/dev_composeepub_engine_EpubVerticalRuby$stablep
 final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.demo.layout/drawReaderDecoration(androidx.compose.ui.geometry/Rect, androidx.compose.ui.graphics/Color, androidx.compose.ui.graphics/BlendMode) // dev.composeepub.demo.layout/drawReaderDecoration|drawReaderDecoration@androidx.compose.ui.graphics.drawscope.DrawScope(androidx.compose.ui.geometry.Rect;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.BlendMode){}[0]
 final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.demo.layout/drawReaderPage(dev.composeepub.demo.layout/ReaderPage) // dev.composeepub.demo.layout/drawReaderPage|drawReaderPage@androidx.compose.ui.graphics.drawscope.DrawScope(dev.composeepub.demo.layout.ReaderPage){}[0]
 final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.demo.layout/drawReaderPage(dev.composeepub.demo.layout/ReaderPage, dev.composeepub.demo.layout/ReaderPagePaint?, kotlin/Boolean = ..., androidx.compose.ui.geometry/Rect? = ...) // dev.composeepub.demo.layout/drawReaderPage|drawReaderPage@androidx.compose.ui.graphics.drawscope.DrawScope(dev.composeepub.demo.layout.ReaderPage;dev.composeepub.demo.layout.ReaderPagePaint?;kotlin.Boolean;androidx.compose.ui.geometry.Rect?){}[0]
+final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.demo.layout/drawReaderStickyGroup(dev.composeepub.demo.layout/ReaderPage, kotlin/Int, dev.composeepub.demo.layout/ReaderPagePaint) // dev.composeepub.demo.layout/drawReaderStickyGroup|drawReaderStickyGroup@androidx.compose.ui.graphics.drawscope.DrawScope(dev.composeepub.demo.layout.ReaderPage;kotlin.Int;dev.composeepub.demo.layout.ReaderPagePaint){}[0]
 final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.demo.ui/drawPaperPage(dev.composeepub.demo.layout/ReaderPage, kotlin/Float, androidx.compose.ui.geometry/Offset, dev.composeepub.demo.layout/ReaderPagePaint, kotlin.collections/List<androidx.compose.ui.geometry/Rect> = ...) // dev.composeepub.demo.ui/drawPaperPage|drawPaperPage@androidx.compose.ui.graphics.drawscope.DrawScope(dev.composeepub.demo.layout.ReaderPage;kotlin.Float;androidx.compose.ui.geometry.Offset;dev.composeepub.demo.layout.ReaderPagePaint;kotlin.collections.List<androidx.compose.ui.geometry.Rect>){}[0]
 final fun (androidx.compose.ui.graphics.drawscope/DrawScope).dev.composeepub.engine/drawEpubPage(dev.composeepub.demo.layout/ReaderPage) // dev.composeepub.engine/drawEpubPage|drawEpubPage@androidx.compose.ui.graphics.drawscope.DrawScope(dev.composeepub.demo.layout.ReaderPage){}[0]
 final fun (com.fleeksoft.ksoup.nodes/Element).dev.composeepub.demo.epub/isExplicitlyClosedTree(kotlin/String, kotlin/Function0<kotlin/Unit> = ...): kotlin/Boolean // dev.composeepub.demo.epub/isExplicitlyClosedTree|isExplicitlyClosedTree@com.fleeksoft.ksoup.nodes.Element(kotlin.String;kotlin.Function0<kotlin.Unit>){}[0]
@@ -4882,6 +4897,7 @@ final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderPaintSte
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceAlias$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceAlias$stableprop_getter|dev_composeepub_demo_layout_ReaderSourceAlias$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceMarker$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceMarker$stableprop_getter|dev_composeepub_demo_layout_ReaderSourceMarker$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceRun$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderSourceRun$stableprop_getter|dev_composeepub_demo_layout_ReaderSourceRun$stableprop_getter(){}[0]
+final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderStickyGroup$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderStickyGroup$stableprop_getter|dev_composeepub_demo_layout_ReaderStickyGroup$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop_getter|dev_composeepub_demo_layout_ReaderVerticalGlyph$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop_getter|dev_composeepub_demo_layout_ReaderVerticalRuby$stableprop_getter(){}[0]
 final fun dev.composeepub.demo.layout/dev_composeepub_demo_layout_ScrollPageSegment$stableprop_getter(): kotlin/Int // dev.composeepub.demo.layout/dev_composeepub_demo_layout_ScrollPageSegment$stableprop_getter|dev_composeepub_demo_layout_ScrollPageSegment$stableprop_getter(){}[0]

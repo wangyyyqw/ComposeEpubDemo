@@ -33,13 +33,20 @@ class ReaderPagePaint internal constructor(
     internal val shadows: Map<TextLayoutResult, ReaderTextShadowPaint> = emptyMap(),
     internal val fixedBackgroundViewport: Rect? = null,
     internal val hasFixedBackground: Boolean = false,
+    internal val suppressedGroupIds: Set<Int> = emptySet(),
 ) {
     internal fun onPaper(bleed: Rect?, viewport: Rect?) =
-        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleed, decorations, shadows, viewport, hasFixedBackground)
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleed, decorations, shadows, viewport,
+            hasFixedBackground, suppressedGroupIds)
 
     internal fun withDecorations(overrides: ReaderDecorationOverrides) =
         ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows,
-            fixedBackgroundViewport, hasFixedBackground)
+            fixedBackgroundViewport, hasFixedBackground, suppressedGroupIds)
+
+    /** 连续滚动会在视口叠层单独重绘该组，避免原切片重复显示。 */
+    fun withoutStickyGroup(groupId: Int): ReaderPagePaint =
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, decorations, shadows,
+            fixedBackgroundViewport, hasFixedBackground, suppressedGroupIds + groupId)
 
     /** 为滚动切片绑定当前可见 CSS 视口；没有 fixed 背景时返回 null。 */
     fun withFixedBackgroundViewport(viewport: Rect): ReaderPagePaint? {
@@ -49,7 +56,7 @@ class ReaderPagePaint internal constructor(
             "固定背景视口必须是正面积的有限矩形"
         }
         return ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, decorations,
-            shadows, viewport, hasFixedBackground)
+            shadows, viewport, hasFixedBackground, suppressedGroupIds)
     }
 
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original

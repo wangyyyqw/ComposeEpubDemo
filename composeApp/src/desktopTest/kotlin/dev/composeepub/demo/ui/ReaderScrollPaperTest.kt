@@ -196,6 +196,60 @@ class ReaderScrollPaperTest {
     }
 
     @Test
+    fun `sticky top 在连续滚动中吸顶且按章节底边限制`() = withScrollSession(
+        progressBookEntries(
+            listOf("<div id='sticky'><a href='#target'>吸顶链接</a></div>" +
+                (1..30).joinToString("") { "<p>第 ${it} 段正文。</p>" } + "<p id='target'>目标段落。</p>"),
+            "#sticky{position:sticky;top:0;height:24px;background:#ff0000}p{height:72px;margin:0}",
+        ),
+        ChapterCacheBudget(),
+    ) { reader, book, _, _ ->
+        withPaperScene(reader, cssSize = IntSize(240, 280), density = 2f) { paper ->
+            paper.settle()
+            assertTrue(reader.scrollPages.first().segment.content.stickyGroups.isNotEmpty())
+            assertNotNull(reader.completeScrollChapterExtent(0))
+            val geometry = readerPaperGeometry(paper.size, paper.density, paperPreferences().margins,
+                paperPreferences().cornerInfo, showDeviceStatus = false)
+            val stickyGroup = reader.scrollPages.first().segment.content.stickyGroups.single()
+            val stickyBounds = stickyGroup.bounds
+            fun pixelAt(y: Float) = Bitmap().use { bitmap ->
+                assertTrue(bitmap.allocPixels(paper.surface.imageInfo))
+                paper.surface.makeImageSnapshot().use { assertTrue(it.readPixels(bitmap)) }
+                bitmap.getColor((geometry.contentOrigin.x + stickyBounds.center.x * paper.density).roundToInt(),
+                    (geometry.contentOrigin.y + y * paper.density).roundToInt())
+            }
+            assertEquals(0xFFFF0000.toInt(), pixelAt(stickyBounds.center.y), "初始块背景应为红色")
+
+            paper.list.requestScrollToItem(3)
+            paper.until { paper.list.firstVisibleItemIndex >= 3 }
+            repeat(3) { paper.frame() }
+            val placement = stickyPlacements(reader, reader.scrollPages, paper.list.layoutInfo, paper.density).singleOrNull()
+            assertNotNull(placement, "滚动窗口应生成吸顶叠层")
+            assertEquals(0f, placement.screenTop, .5f, "top:0 应停在视口顶边")
+            assertEquals(0xFFFF0000.toInt(), pixelAt(8f), "吸顶块应绘制在连续视口顶部")
+
+            paper.list.requestScrollToItem(0, 80)
+            paper.until { paper.list.firstVisibleItemIndex == 0 && paper.list.firstVisibleItemScrollOffset > 0 }
+            val clickPlacement = assertNotNull(stickyPlacements(reader, reader.scrollPages, paper.list.layoutInfo, paper.density).singleOrNull())
+            val line = reader.scrollPages.first().segment.content.lines.first { it.textLayout.layoutInput.text.text.contains("吸顶链接") }
+            val linkPath = book.loadChapter(0).links.first().sourcePath
+            val run = line.sourceRuns.first { it.domPath.take(linkPath.size) == linkPath }
+            val local = line.textLayout.getBoundingBox(run.layoutStart).translate(line.layoutOrigin)
+            val screen = geometry.contentOrigin + Offset(local.center.x * paper.density,
+                (clickPlacement.screenTop + local.center.y - clickPlacement.group.bounds.top) * paper.density)
+            val sourcePoint = assertNotNull(stickySourcePoint(clickPlacement, screen, geometry.contentOrigin, paper.density),
+                "吸顶命中应逆变换回源切片坐标")
+            assertEquals(local.center, sourcePoint)
+            val sourceHit = assertNotNull(reader.hitTestScrollPage(0, 0, sourcePoint), "源切片原位置应命中链接")
+            assertNotNull(reader.documentTargetFromHit(sourceHit, 0), "源切片命中应还原为链接目标")
+
+            val pushed = stickyScreenTop(0f, 80f, 100f, stickyGroup)
+            assertNotNull(pushed, "sticky 组进入父块底边限制区后仍参与绘制")
+            assertTrue(pushed < 0f, "父块底边应将 sticky 组带离视口顶边")
+        }
+    }
+
+    @Test
     fun `短书中央空白可以打开菜单且二倍密度下正文链接仍正确命中`() = withScrollSession(
         listOf("<p><a href='#target'>跳转链接</a></p><p id='target'>目标文本</p>"),
     ) { reader, book, _, _ ->

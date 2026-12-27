@@ -2113,6 +2113,7 @@ public final class dev/composeepub/demo/layout/ReaderPage {
 	public final fun getLines ()Ljava/util/List;
 	public final fun getSourceText ()Ljava/lang/String;
 	public final fun getSpineIndex ()I
+	public final fun getStickyGroups ()Ljava/util/List;
 	public final fun getTableLines ()Ljava/util/List;
 	public final fun getViewportHeight ()I
 	public final fun getViewportWidth ()I
@@ -2122,6 +2123,7 @@ public final class dev/composeepub/demo/layout/ReaderPageKt {
 	public static final fun drawReaderPage (Landroidx/compose/ui/graphics/drawscope/DrawScope;Ldev/composeepub/demo/layout/ReaderPage;)V
 	public static final fun drawReaderPage (Landroidx/compose/ui/graphics/drawscope/DrawScope;Ldev/composeepub/demo/layout/ReaderPage;Ldev/composeepub/demo/layout/ReaderPagePaint;ZLandroidx/compose/ui/geometry/Rect;)V
 	public static synthetic fun drawReaderPage$default (Landroidx/compose/ui/graphics/drawscope/DrawScope;Ldev/composeepub/demo/layout/ReaderPage;Ldev/composeepub/demo/layout/ReaderPagePaint;ZLandroidx/compose/ui/geometry/Rect;ILjava/lang/Object;)V
+	public static final fun drawReaderStickyGroup (Landroidx/compose/ui/graphics/drawscope/DrawScope;Ldev/composeepub/demo/layout/ReaderPage;ILdev/composeepub/demo/layout/ReaderPagePaint;)V
 }
 
 public final class dev/composeepub/demo/layout/ReaderPagePaint {
@@ -2129,6 +2131,7 @@ public final class dev/composeepub/demo/layout/ReaderPagePaint {
 	public final fun getPalette ()Ldev/composeepub/demo/layout/ReaderPaintPalette;
 	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;
 	public final fun withFixedBackgroundViewport (Landroidx/compose/ui/geometry/Rect;)Ldev/composeepub/demo/layout/ReaderPagePaint;
+	public final fun withoutStickyGroup (I)Ldev/composeepub/demo/layout/ReaderPagePaint;
 }
 
 public final class dev/composeepub/demo/layout/ReaderPagePaintKt {
@@ -2225,6 +2228,13 @@ public final class dev/composeepub/demo/layout/ReaderSourceRun {
 	public final fun getLayoutStart ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/composeepub/demo/layout/ReaderStickyGroup {
+	public static final field $stable I
+	public final fun getBounds ()Landroidx/compose/ui/geometry/Rect;
+	public final fun getId ()I
+	public final fun getTopInset ()F
 }
 
 public final class dev/composeepub/demo/layout/ReaderVerticalGlyph {
@@ -2881,6 +2891,7 @@ public final class dev/composeepub/demo/ui/ReaderSession : dev/composeepub/demo/
 	public final fun cancelNavigation ()V
 	public fun clearSearchHighlight ()V
 	public final fun commit (Ldev/composeepub/demo/ui/PageTarget;)V
+	public final fun completeScrollChapterExtent (I)Ljava/lang/Float;
 	public final fun cornerValue (Ldev/composeepub/demo/ui/ReaderCornerContent;)Ljava/lang/String;
 	public final fun documentTargetFromHit (Ldev/composeepub/demo/position/ReaderPageHit;)Ldev/composeepub/demo/epub/EpubDocumentTarget;
 	public final fun documentTargetFromHit (Ldev/composeepub/demo/position/ReaderPageHit;I)Ldev/composeepub/demo/epub/EpubDocumentTarget;

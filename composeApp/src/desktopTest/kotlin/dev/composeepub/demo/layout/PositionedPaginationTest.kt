@@ -22,6 +22,20 @@ class PositionedPaginationTest {
     private val picture = ImageBitmap(40, 20)
 
     @Test
+    fun `body 直属单轴 sticky 暴露滚动组且静态分页几何不变`() {
+        val body = "<div id='sticky'>吸顶内容</div><p>后续正文</p>"
+        val sticky = render(body, "#sticky{position:sticky;top:10%;height:20px}")
+        val normal = render(body, "#sticky{height:20px}")
+        assertEquals(normal.single().lines.map { it.rect }, sticky.single().lines.map { it.rect })
+        assertEquals(1, sticky.single().stickyGroups.size)
+        assertEquals(10f, sticky.single().stickyGroups.single().topInset)
+        assertTrue(render("<section><div id='sticky'>吸顶内容</div></section>",
+            "#sticky{position:sticky;top:0}").single().stickyGroups.isEmpty())
+        assertTrue(render("<div id='sticky'>吸顶内容</div>",
+            "#sticky{position:sticky;top:0;right:0}").single().stickyGroups.isEmpty())
+    }
+
+    @Test
     fun 悬挂标题的资料框保留段落和行内大字的作者行高与段距() {
         val css = "*{margin:0;padding:0}p{font-size:.8em;line-height:1.35em;margin:1em 0}" +
             "strong{font-size:1.2em}.panel{position:relative;border:3px double blue}" +
