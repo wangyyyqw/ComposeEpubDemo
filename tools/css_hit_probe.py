@@ -30,6 +30,10 @@ FIXED_BACKGROUND_TEST = "dev.composeepub.demo.layout.AuthorBackgroundLayersTest"
 FIXED_BACKGROUND_METHOD = "固定整纸背景随滚动视口定位而滚动背景仍随内容移动"
 
 
+FONT_VARIANT_TEST = "dev.composeepub.demo.ui.FontVariantPaintControlTest"
+FONT_VARIANT_METHOD = "核对小型大写字形和压缩字宽"
+
+
 def control_identity(class_name, method_name):
     source = ROOT / "composeApp/src/desktopTest/kotlin" / (class_name.replace(".", "/") + ".kt")
     return dict(className=class_name, methodName=method_name, testSourceSha256=sha256(source.read_bytes()).hexdigest())
@@ -41,6 +45,10 @@ def z_index_identity():
 
 def fixed_background_identity():
     return control_identity(FIXED_BACKGROUND_TEST, FIXED_BACKGROUND_METHOD)
+
+
+def font_variant_identity():
+    return control_identity(FONT_VARIANT_TEST, FONT_VARIANT_METHOD)
 
 
 def verify_control_result(directory, identity):
@@ -188,6 +196,9 @@ def capture(args):
         if "82" in ids:
             identities["fixedBackgroundControl"] = fixed_background_identity()
             filters.extend(["--tests", f"{FIXED_BACKGROUND_TEST}.{FIXED_BACKGROUND_METHOD}"])
+        if ids & {"15", "81"} and args.font_variant_control:
+            identities["fontVariantControl"] = font_variant_identity()
+            filters.extend(["--tests", FONT_VARIANT_TEST])
         if identities:
             # 使用本轮独占的 XML 目录，避免将旧的成功报告归给本轮。
             junit_dir = Path(directory) / "junit"
@@ -236,6 +247,8 @@ def main():
     parser.add_argument("--preset", default="snapshot", choices=MATRIX_PRESETS)
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--batch", action="append", default=[], type=int)
+    parser.add_argument("--font-variant-control", action="store_true",
+                        help="为 15、81 运行固定摘要的本机 SFNS 字形和伸缩对照，缺字体时拒绝出具成功报告")
     parser.add_argument("--online", action="store_true")
     try:
         capture(parser.parse_args())

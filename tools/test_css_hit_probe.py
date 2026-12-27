@@ -8,8 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from css_hit_probe import (FIXED_BACKGROUND_METHOD, FIXED_BACKGROUND_TEST, LINK_CONTROL, TEST, Z_INDEX_METHOD, Z_INDEX_TEST, capture, summarize,
-                           fixed_background_identity, verify_control_result, z_index_identity)
+from css_hit_probe import (FIXED_BACKGROUND_METHOD, FIXED_BACKGROUND_TEST, FONT_VARIANT_METHOD, FONT_VARIANT_TEST,
+                           LINK_CONTROL, TEST, Z_INDEX_METHOD, Z_INDEX_TEST, capture, summarize,
+                           fixed_background_identity, font_variant_identity, verify_control_result, z_index_identity)
 
 
 LINK = {"source": [0], "href": "#target", "kind": "Link"}
@@ -69,14 +70,15 @@ class HitProbeTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = dict(inputSha256="suite-fingerprint", cases=[])
-            for name in ("01-body", "02-link", "68-z-index-stacking", "82-border-image-background-attachment"):
+            for name in ("01-body", "02-link", "15-font", "81-caps", "68-z-index-stacking", "82-border-image-background-attachment"):
                 file = root / f"{name}.epub"
                 file.write_bytes(name.encode())
                 manifest["cases"].append(dict(name=name, id=name[:2], batch=1, epub=file.name,
                                                epubSha256=sha256(file.read_bytes()).hexdigest()))
             (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             out = root / "evidence.json"
-            args = argparse.Namespace(suite=root, fonts=root, out=out, preset="snapshot", case=["01", "02"], batch=[], online=False)
+            args = argparse.Namespace(suite=root, fonts=root, out=out, preset="snapshot", case=["01", "02"],
+                                      batch=[], online=False, font_variant_control=False)
             with patch("css_hit_probe.subprocess.run") as launch:
                 def write_result(command, *, env, cwd, check):
                     self.assertIn(TEST, command)
@@ -90,6 +92,9 @@ class HitProbeTest(unittest.TestCase):
                     if "82-border-image-background-attachment" in names:
                         expected_tests.append(f"{FIXED_BACKGROUND_TEST}.{FIXED_BACKGROUND_METHOD}")
                         controls.append((FIXED_BACKGROUND_TEST, FIXED_BACKGROUND_METHOD))
+                    if args.font_variant_control and {"15-font", "81-caps"} & set(names):
+                        expected_tests.append(FONT_VARIANT_TEST)
+                        controls.append((FONT_VARIANT_TEST, FONT_VARIANT_METHOD))
                     self.assertEqual(expected_tests, [command[i+1] for i, arg in enumerate(command) if arg == "--tests"])
                     if controls:
                         self.assertIn("--rerun", command)
@@ -121,6 +126,16 @@ class HitProbeTest(unittest.TestCase):
                             self.assertEqual({**identity(), "passed": True}, result[key])
                         else:
                             self.assertNotIn(key, result)
+                args.case = ["15", "81"]
+                for enabled in (False, True):
+                    args.font_variant_control = enabled
+                    args.out = root / f"font-{enabled}.json"
+                    capture(args)
+                    result = json.loads(args.out.read_text(encoding="utf-8"))
+                    if enabled:
+                        self.assertEqual({**font_variant_identity(), "passed": True}, result["fontVariantControl"])
+                    else:
+                        self.assertNotIn("fontVariantControl", result)
             evidence = json.loads(out.read_text(encoding="utf-8"))
             self.assertNotIn("zIndexControl", evidence)
             self.assertEqual("suite-fingerprint", evidence["suiteSha256"])

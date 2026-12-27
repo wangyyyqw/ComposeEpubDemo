@@ -14,6 +14,19 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_caps_reset_and_inline_all_small_caps_require_effective_features(self):
+        def line(text, feature, overrides=()):
+            spans = [dict(layoutRange=[lo, hi], fontFeatureSettings=settings) for lo, hi, settings in overrides]
+            return dict(displayText=text, typographyDiagnostics=dict(fontFeatureSettings=feature, featureSpans=spans))
+
+        lines = [line("Small-caps Abc DEF", "smcp"), line("All-small-caps Abc DEF", "smcp,c2sc"),
+                 line("Small-caps normal 覆盖 Abc", "smcp", [(11, 24, "")]),
+                 line("行内字号 Abc Def", "", [(5, 8, "smcp"), (9, 12, "smcp,c2sc")])]
+        self.assertTrue(all(c["status"] == "通过" for c in evidence.caps_checks(lines)))
+        lines[2]["typographyDiagnostics"]["featureSpans"].clear()
+        lines[3]["typographyDiagnostics"]["featureSpans"][-1]["fontFeatureSettings"] = "smcp"
+        self.assertEqual([3, 5], [i for i, c in enumerate(evidence.caps_checks(lines)) if c["status"] == "失败"])
+
     def test_bleed_requires_full_margin_and_matching_plain_layout(self):
         paper, blue, green = bytes([255] * 3), bytes([0, 0, 255]), bytes([0, 128, 0])
         config = dict(insets=[0, 2, 0, 2], paperArgb=0xffffffff, dpr=1, contentWidth=4)

@@ -28,7 +28,7 @@ from css_compatibility_paint import color_bounds, color_counts, image_checks, ph
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
 from css_clip_hits import clip_hit_checks
-from css_hit_probe import fixed_background_identity, matching_page, z_index_identity
+from css_hit_probe import fixed_background_identity, font_variant_identity, matching_page, z_index_identity
 from css_transform_hits import transform_hit_checks
 from epub_adapt import png_decode
 
@@ -79,6 +79,7 @@ HorizontalRubyLayoutTest: 77
 CssQuotesTest: 78
 FontSizeAdjustLayoutTest: 80
 CssFontShapingStyleTest: 81
+FontVariantPaintControlTest: 15 81
 BorderImagePaginationTest: 82
 BackdropFilterPaginationTest: 83
 CssTextCombineUprightTest: 84
@@ -622,6 +623,24 @@ def kerning_checks(number, paragraphs):
     return results + kerning_geometry(number, paragraphs)
 
 
+def caps_checks(lines):
+    # 原书均为 BMP 字符。检查声明作用的实际字母，含行内 normal 覆盖及两种字号。
+    small, all_caps = {"smcp"}, {"smcp", "c2sc"}
+    specs = (("Small-caps Abc", "Abc DEF", small), ("All-small-caps", "Abc DEF", all_caps),
+             ("Small-caps normal", "Small-caps", small), ("Small-caps normal", "normal 覆盖 Abc", set()),
+             ("行内字号", "Abc", small), ("行内字号", "Def", all_caps))
+    results = []
+    for prefix, target, expected in specs:
+        line, = [item for item in lines if item["displayText"].startswith(prefix)]
+        start = line["displayText"].index(target)
+        diagnostic = line.get("typographyDiagnostics") or {}
+        actual = [sorted(tag for tag in all_caps if features_at(diagnostic, start + i).get(tag))
+                  for i, char in enumerate(target) if char.isascii() and char.isalpha()]
+        passed = all(tags == sorted(expected) for tags in actual) if diagnostic else None
+        results.append(check(prefix + " 中 " + target + " 的小型大写特性", "布局", sorted(expected), actual, passed))
+    return results
+
+
 def typography_checks(lines):
     results = []
     specs = (("Small Caps", "Abc", {"smcp": 1}), ("Ligatures off", "fi fl ffi", {"liga": 0, "clig": 0}))
@@ -725,6 +744,8 @@ def case_checks(case, chapter, config, directory, preset, epub):
         results.extend(relative_font_checks(lines, config))
     if number == "15":
         results.extend(typography_checks(lines))
+    if number == "81":
+        results.extend(caps_checks(lines))
     if number == "60":
         results = [item for item in results if item["name"] != "专属行为证据"]
         results.append(check("装饰实际出血范围", "实绘", "需带背景、边框或图片的独立出血对照",
@@ -973,6 +994,10 @@ def independent_control_checks(report, case, preset, layout):
         control, identity = report.get("zIndexControl"), z_index_identity
         title, layer = "独立叠放链接对照（原书为空色块）", "命中"
         expected = "正反层级点击前景链接，前景禁用指针事件时命中下层链接"
+    elif case["id"] in {"15", "81"}:
+        control, identity = report.get("fontVariantControl"), font_variant_identity
+        title, layer = "独立 SFNS 字形和字宽对照（原书使用思源字体）", "实绘"
+        expected = "小型大写保留大写字形、替换小写，全小型大写两者一致，行内重置还原，压缩字体行宽及墨迹缩窄"
     else:
         control, identity = report.get("fixedBackgroundControl"), fixed_background_identity
         title, layer = "独立渐变背景滚动对照（原书为纯色位图）", "实绘"
@@ -1011,8 +1036,8 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
                 result["controls"] = str(controls)
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] not in missing] + checks
-        hit_checks = {"36": transform_hit_checks, "68": independent_control_checks,
-                      "82": independent_control_checks, "96": clip_hit_checks}
+        hit_checks = {"15": independent_control_checks, "36": transform_hit_checks, "68": independent_control_checks,
+                      "81": independent_control_checks, "82": independent_control_checks, "96": clip_hit_checks}
         if linked.get("hits") and preset == "snapshot" and case["id"] in hit_checks:
             checker = hit_checks[case["id"]]
             missing = "变换逆向命中" if case["id"] == "36" else "专属行为证据"
