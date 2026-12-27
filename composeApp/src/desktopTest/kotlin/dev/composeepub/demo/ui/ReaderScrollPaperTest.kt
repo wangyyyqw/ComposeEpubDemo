@@ -50,6 +50,38 @@ import kotlinx.coroutines.runBlocking
 
 class ReaderScrollPaperTest {
     @Test
+    fun 逐帧滚动不重启邻页预绘effect并采样可见项提交() = withScrollSession(
+        listOf((1..8).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, probe = probe) { paper ->
+            paper.settle()
+            val starts = probe.prefetchEffectStarts
+            val stops = probe.prefetchEffectStops
+            val commits = probe.segmentCommitEffects
+            assertTrue(starts > 0)
+            assertTrue(commits > 0)
+            for (offset in 1..8) {
+                paper.list.requestScrollToItem(0, offset)
+                paper.frame()
+            }
+            assertEquals(starts, probe.prefetchEffectStarts, "逐帧偏移不应改变预绘 effect keys")
+            assertEquals(stops, probe.prefetchEffectStops, "逐帧偏移不应取消或重启预绘 effect")
+            assertTrue(probe.segmentCommitEffects >= commits, "可见项提交计数应可观测")
+            for (index in 1..6) {
+                paper.list.requestScrollToItem(index)
+                paper.frame()
+            }
+            paper.list.requestScrollToItem(0)
+            paper.frame()
+            val layerStats = assertNotNull(probe.paperLayers).stats
+            assertTrue(layerStats.hits > 0, "稳定重绘应命中纸面图层")
+            assertTrue(layerStats.evictions > 0, "跨过缓存容量后应记录淘汰")
+            assertTrue(layerStats.misses > 0)
+        }
+    }
+
+    @Test
     fun 唯一章节缺失时显示读取失败且不再显示排版提示() =
         withScrollSession(listOf(""), missingFirst = true) { reader, _, _, _ ->
             withPaperScene(reader) { paper ->
@@ -488,6 +520,7 @@ internal suspend fun withPaperScene(
     density: Float = 1f,
     cssSize: IntSize = IntSize(360, 600),
     modifier: Modifier = Modifier,
+    probe: ReaderScrollPaperProbe? = null,
     test: suspend (ScrollPaperScene) -> Unit,
 ) {
     val size = IntSize((cssSize.width * density).roundToInt(), (cssSize.height * density).roundToInt())
@@ -501,7 +534,8 @@ internal suspend fun withPaperScene(
         reader.setReadingLayoutMode(ReadingLayoutMode.ContinuousScroll)
         scene.setContent {
             ReaderScrollPaper(reader, Modifier.fillMaxSize().then(modifier), paperPreferences(),
-                ReaderPaperInteraction({ paper.menuOpens++ }, enabled = paper.enabled.value), paper.list)
+                ReaderPaperInteraction({ paper.menuOpens++ }, enabled = paper.enabled.value), paper.list,
+                probe = probe)
         }
         test(paper)
     } finally {

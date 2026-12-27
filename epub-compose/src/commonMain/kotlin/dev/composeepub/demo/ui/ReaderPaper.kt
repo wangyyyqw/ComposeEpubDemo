@@ -330,7 +330,14 @@ internal class PaperLayers(
     private val reader: ReaderSession,
     private val capacity: Int = 6,
 ) {
-    internal data class Stats(val retained: Int, val hits: Long, val misses: Long, val releases: Long)
+    internal data class Stats(
+        val retained: Int,
+        val hits: Long,
+        val misses: Long,
+        val invalidations: Long,
+        val evictions: Long,
+        val releases: Long,
+    )
 
     private class Entry(
         val layer: GraphicsLayer, val size: Size, val origin: Offset, val images: ReaderImageOwnership.Lease?,
@@ -339,6 +346,8 @@ internal class PaperLayers(
     private val recent = linkedMapOf<ReaderPage, Entry>()
     private var hits = 0L
     private var misses = 0L
+    private var invalidations = 0L
+    private var evictions = 0L
     private var releases = 0L
 
     fun draw(
@@ -350,8 +359,12 @@ internal class PaperLayers(
             cached
         } else {
             misses++
+            if (cached != null) invalidations++
             cached?.let(::release)
-            while (recent.size >= capacity.coerceAtLeast(1)) forget(recent.keys.first())
+            while (recent.size >= capacity.coerceAtLeast(1)) {
+                evictions++
+                forget(recent.keys.first())
+            }
             val layer = graphics.createGraphicsLayer()
             // 录制时复制密度值，避免图层再次引用外层绘制上下文。搜索标记不进入正文录制。
             val density = Density(scope.density, scope.fontScale)
@@ -380,7 +393,7 @@ internal class PaperLayers(
         recent.clear()
     }
 
-    internal val stats: Stats get() = Stats(recent.size, hits, misses, releases)
+    internal val stats: Stats get() = Stats(recent.size, hits, misses, invalidations, evictions, releases)
 }
 
 @Composable

@@ -37,10 +37,68 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseFourTest {
+    @Test
+    fun `分页键同值复用且视口样式DPR纸面日夜测量器逐项失效`() {
+        val entries = progressBookEntries(listOf("<p>${"参数变化正文 ".repeat(180)}</p>"), "html,body,p{margin:0;padding:0}p{font-size:16px;line-height:20px}")
+        withEpubBook(entries) { book ->
+            runBlocking {
+                val job = Job(coroutineContext[Job])
+                val resolver = createFontFamilyResolver()
+                val fonts = BookFonts { null }
+                val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+                try {
+                    val measurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
+                    val style = ReaderPreferences().readerStyle()
+                    var viewport = IntSize(180, 120)
+                    var activeMeasurer = measurer
+                    var activeStyle = style
+                    var dpr = 1f
+                    var paper: Rect? = null
+                    var dark = false
+                    fun apply() = reader.setEpubContentSize(viewport, activeMeasurer, activeStyle, dpr, paper, dark)
+                    apply()
+                    awaitReady(reader, 0)
+                    var page = assertNotNull(reader.currentPage)
+                    var version = reader.navigationVersion
+                    apply()
+                    assertEquals(version, reader.navigationVersion)
+                    assertSame(page, reader.currentPage)
+
+                    val otherMeasurer = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
+                    val changes: List<() -> Unit> = listOf(
+                        { viewport = IntSize(190, 120) },
+                        { activeStyle = style.copy(fontSize = (style.fontSize ?: 16f) + 1f) },
+                        { dpr = 2f },
+                        { paper = Rect(-8f, -6f, 188f, 126f) },
+                        { dark = true },
+                        { activeMeasurer = otherMeasurer },
+                    )
+                    for (change in changes) {
+                        change()
+                        apply()
+                        assertEquals(version + 1, reader.navigationVersion)
+                        awaitReady(reader, 0)
+                        val changedPage = assertNotNull(reader.currentPage)
+                        assertNotSame(page, changedPage)
+                        version = reader.navigationVersion
+                        page = changedPage
+                        apply()
+                        assertEquals(version, reader.navigationVersion)
+                        assertSame(page, reader.currentPage)
+                    }
+                } finally {
+                    job.cancelAndJoin()
+                    fonts.close()
+                }
+            }
+        }
+    }
+
     @Test
     fun `相同排版条件切换模式复用页面而纸面或测量器实变才重排`() {
         val entries = progressBookEntries(
@@ -129,4 +187,5 @@ class ReaderPhaseFourTest {
             while (reader.pageAt(PageTarget(index, null)) == null || reader.navigationState is ReaderNavigationState.Loading) delay(1)
         }
     }
+
 }

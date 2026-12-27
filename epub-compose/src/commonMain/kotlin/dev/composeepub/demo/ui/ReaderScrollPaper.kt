@@ -78,6 +78,7 @@ internal fun ReaderScrollPaper(
     interaction: ReaderPaperInteraction,
     list: LazyListState = rememberLazyListState(),
     measurer: androidx.compose.ui.text.TextMeasurer? = null,
+    probe: ReaderScrollPaperProbe? = null,
 ) {
     ReaderDeviceControls(preferences.keepScreenOn, volumeKeyPaging = false) { }
     val density = LocalDensity.current
@@ -257,6 +258,7 @@ internal fun ReaderScrollPaper(
             originX = geometry.contentOrigin.x,
             sticky = sticky,
             paints = paints,
+            probe = probe,
             modifier = Modifier.fillMaxSize()
                 .nestedScroll(userScroll)
                 .padding(top = (geometry.contentOrigin.y / density.density).dp,
@@ -361,6 +363,7 @@ private fun ScrollPaperList(
     originX: Float,
     sticky: List<StickyPlacement>,
     paints: PaperPaintCache,
+    probe: ReaderScrollPaperProbe?,
     modifier: Modifier,
 ) {
     val pages = window.pages
@@ -368,18 +371,25 @@ private fun ScrollPaperList(
     val layoutInfo by remember(list) { derivedStateOf { list.layoutInfo } }
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, paints, pages) {
-        snapshotFlow {
-            val visible = list.layoutInfo.visibleItemsInfo
-            if (visible.isEmpty()) null else visible.first().index..visible.last().index
-        }.collectLatest { range ->
-            if (range == null) return@collectLatest
-            pages.getOrNull(range.last + 1)?.let { paints.prefetch(it.segment.content) }
-            pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
+        if (probe != null) probe.prefetchEffectStarts++
+        try {
+            snapshotFlow {
+                val visible = list.layoutInfo.visibleItemsInfo
+                if (visible.isEmpty()) null else visible.first().index..visible.last().index
+            }.collectLatest { range ->
+                if (range == null) return@collectLatest
+                pages.getOrNull(range.last + 1)?.let { paints.prefetch(it.segment.content) }
+                pages.getOrNull(range.first - 1)?.let { paints.prefetch(it.segment.content) }
+            }
+        } finally {
+            if (probe != null) probe.prefetchEffectStops++
         }
     }
     val layers = rememberPaperLayers(reader, paints)
+    androidx.compose.runtime.SideEffect { if (probe != null) probe.paperLayers = layers }
     LazyColumn(modifier, state = list, userScrollEnabled = userScrollEnabled) {
         items(pages.size, key = window::keyAt) { index ->
+            androidx.compose.runtime.SideEffect { if (probe != null) probe.segmentCommitEffects++ }
             Box {
                 val page = pages[index]
                 val source = page.segment.content
@@ -399,6 +409,14 @@ private fun ScrollPaperList(
             }
         }
     }
+}
+
+/** 桌面回归用的连续滚动 effect 与可见项提交计数。 */
+internal class ReaderScrollPaperProbe {
+    var prefetchEffectStarts: Int = 0
+    var prefetchEffectStops: Int = 0
+    var segmentCommitEffects: Int = 0
+    internal var paperLayers: PaperLayers? = null
 }
 
 @Composable

@@ -24,9 +24,7 @@ import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
 import dev.composeepub.demo.css.prepareFootnotePopupWithCancellation
 import dev.composeepub.demo.css.prepareDirectFootnoteFallbackWithCancellation
-import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
-import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.engine.EpubLinks
@@ -43,13 +41,11 @@ import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.decodeEpubText
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.hasPageContent
-import dev.composeepub.demo.layout.ReaderLine
 import dev.composeepub.demo.layout.ChapterResumePoint
 import dev.composeepub.demo.layout.ChapterResumeRejected
 import dev.composeepub.demo.layout.ChapterResumeRequest
 import dev.composeepub.demo.layout.ParagraphLayoutCache
 import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
-import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.ScrollPageSegment
 import dev.composeepub.demo.layout.paginateChapterCooperatively
@@ -346,7 +342,7 @@ class ReaderSession internal constructor(
                 scrollState(index, ready).layout.segmentAt(viewport.pageIndex)?.content
                     ?: return ""
             } else committed
-            return page.lineTextAt(viewport?.offset, ready.chapter.root)
+            return ReaderPageTextProjection.lineTextAt(page, viewport?.offset, ready.chapter.root)
         }
     /** 最后已确认的完整快照；关书取消分页后仍可保存，不临时拼接未就绪的页号。 */
     val currentPosition: ReaderPosition? get() = positions.currentPosition
@@ -2002,53 +1998,3 @@ class ReaderSession internal constructor(
 }
 
 data class ReaderFootnoteImage(val path: String, val bitmap: ImageBitmap?)
-
-private data class DisplayLine(val order: Int, val bottom: Float, val line: ReaderLine?)
-
-private fun ReaderPage.lineTextAt(offset: Float?, root: EpubElement): String {
-    val candidates = displayLines(root)
-    val hit = if (offset == null) candidates.firstOrNull() else {
-        candidates.firstOrNull { offset + 0.01f < it.bottom } ?: candidates.lastOrNull()
-    }
-    val line = hit?.line ?: return ""
-    line.originalDisplayText?.let { return it.text.trim() }
-    val text = line.textLayout.layoutInput.text.text
-    val start = line.layoutStart.coerceIn(0, text.length)
-    return text.substring(start, line.layoutEnd.coerceIn(start, text.length)).trim()
-}
-
-private fun ReaderPage.displayLines(root: EpubElement): List<DisplayLine> = buildList {
-    var previous: ReaderLine? = null
-    var verticalBottom = 0f
-    for (line in lines) {
-        val vertical = line.writingMode != CssWritingMode.HorizontalTb
-        val continued = vertical && previous?.textLayout === line.textLayout && previous?.rect?.top == line.rect.top
-        // Flutter 按列的逻辑行序累计 height，不能按竖排物理 x/y 重新排序。
-        verticalBottom = if (continued) verticalBottom + line.rect.height else line.rect.bottom
-        add(DisplayLine(line.paintOrder, verticalBottom, line))
-        previous = line
-    }
-    val tableSources = textSlices.flatMap { it.tableSources }.distinct()
-    for (line in tableSources) {
-        // caption 是独立文字块；格行几何不能代替表格外层空行的真实流终点。
-        if (line.sourceRuns.any { root.hasCaptionAncestor(it.domPath) }) {
-            add(DisplayLine(line.paintOrder, line.rect.bottom, line))
-        }
-    }
-    for (line in tableFlowLines) add(DisplayLine(line.order, line.bottom, null))
-    val inlineImages = (lines + tableSources).flatMap { it.sourceMarkers }
-        .filter { it.kind == ReaderSourceMarkerKind.Image }.mapNotNull { it.domPath }.toSet()
-    for (image in images) if (image.domPath !in inlineImages) {
-        add(DisplayLine(image.paintOrder, image.rect.bottom, null))
-    }
-    for (gallery in galleries) add(DisplayLine(gallery.paintOrder, gallery.rect.bottom, null))
-}.sortedBy { it.order }
-
-private fun EpubElement.hasCaptionAncestor(path: List<Int>): Boolean {
-    var element = this
-    for (index in path) {
-        element = element.children.getOrNull(index) as? EpubElement ?: return false
-        if (element.tag == "caption") return true
-    }
-    return false
-}
