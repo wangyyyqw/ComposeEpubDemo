@@ -77,11 +77,11 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
 internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
     private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection)
-    private data class Leading(
-        val extents: FontExtents, val resolver: FontFamily.Resolver, val fonts: MultiParagraphIntrinsics,
+    private data class LineMetrics(
+        val height: Float, val extents: FontExtents?, val resolver: FontFamily.Resolver, val fonts: MultiParagraphIntrinsics,
     )
     private val cache = linkedMapOf<Key, NaturalFontExtents>()
-    private val leading = linkedMapOf<Key, Leading>()
+    private val measured = linkedMapOf<Key, LineMetrics>()
 
     fun natural(text: AnnotatedString, style: TextStyle, direction: LayoutDirection,
                 measure: () -> NaturalFontExtents): NaturalFontExtents {
@@ -96,23 +96,50 @@ internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
 
     /** 显式行高复用完整字串的原生上下沿，异步字体换面后继续测量。 */
     fun leading(text: AnnotatedString, style: TextStyle, source: TextLayoutInput,
-        measure: () -> TextLayoutResult): FontExtents {
+        measure: () -> TextLayoutResult): FontExtents =
+        checkNotNull(lineMetrics(text, style, source, true, measure).extents)
+
+    fun trimHeight(text: AnnotatedString, style: TextStyle, source: TextLayoutInput,
+        measure: () -> TextLayoutResult): Float = lineMetrics(text, style, source, false, measure).height
+
+    /** 页尾裁边与显式行高共用章内上限。仅裁边时不查询原生光标。 */
+    private fun lineMetrics(text: AnnotatedString, style: TextStyle, source: TextLayoutInput,
+        needCursor: Boolean, measure: () -> TextLayoutResult): LineMetrics {
         val key = if (text.length <= 128 && text.spanStyles.size <= 8) Key(text, style, source.layoutDirection) else null
         val resolver = source.fontFamilyResolver
         if (key != null) {
-            leading[key]?.let {
-                if (it.resolver === resolver && !it.fonts.hasStaleResolvedFonts) return it.extents
-                leading.remove(key)
+            measured.remove(key)?.let {
+                if (it.resolver === resolver && (!needCursor || it.extents != null) &&
+                    !it.fonts.hasStaleResolvedFonts) {
+                    measured[key] = it
+                    return it
+                }
             }
         }
         val layout = measure()
-        val bounds = layout.getCursorRect(0)
-        val extents = FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+        val extents = if (needCursor) {
+            val bounds = layout.getCursorRect(0)
+            FontExtents(layout.firstBaseline - bounds.top, bounds.bottom - layout.firstBaseline)
+        } else null
+        val result = LineMetrics(layout.multiParagraph.height, extents, resolver, layout.multiParagraph.intrinsics)
         if (key != null && layout.layoutInput.fontFamilyResolver === resolver) {
-            if (leading.size == 16) leading.remove(leading.keys.first())
-            leading[key] = Leading(extents, resolver, layout.multiParagraph.intrinsics)
+            if (measured.size == 16) measured.remove(measured.keys.first())
+            measured[key] = result
         }
-        return extents
+        return result
+    }
+
+    fun trimmedTextHeight(text: AnnotatedString, input: TextLayoutInput, measurer: TextMeasurer): Float {
+        val style = input.style.copy(
+            textIndent = TextIndent.None, textAlign = TextAlign.Start,
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+        )
+        return trimHeight(text, style, input) {
+            withTextStyleCache { measurer.measure(
+                text = text, style = style, overflow = TextOverflow.Visible, softWrap = false,
+                layoutDirection = input.layoutDirection, density = cssDensity,
+            ) }
+        }
     }
 }
 
@@ -322,17 +349,10 @@ internal class TextLineMetrics(
     ): Lazy<Float> = lazy(LazyThreadSafetyMode.NONE) {
         val naturalAscent = natural(text).ascent
         checkCancellation()
-        val trimmed = withTextStyleCache { measurer.measure(
-            text = text, style = input.style.copy(
-                textIndent = TextIndent.None, textAlign = TextAlign.Start,
-                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
-            ),
-            overflow = TextOverflow.Visible, softWrap = false,
-            layoutDirection = input.layoutDirection, density = cssDensity,
-        ) }
+        val trimmedHeight = metrics.trimmedTextHeight(text, input, measurer)
         checkCancellation()
         // 只读取原生总高；正式基线不变，真实外部盒的小数 descent 不参与文字取整。
-        var bottom = (height - ascent - (trimmed.multiParagraph.height - naturalAscent)).coerceAtLeast(0f)
+        var bottom = (height - ascent - (trimmedHeight - naturalAscent)).coerceAtLeast(0f)
         for (image in images) {
             checkCancellation()
             val descent = image.height - image.item.alignment.ascent(image.height)

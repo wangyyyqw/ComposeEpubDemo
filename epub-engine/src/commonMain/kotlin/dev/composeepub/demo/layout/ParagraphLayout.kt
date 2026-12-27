@@ -1213,19 +1213,12 @@ internal class ParagraphLayout(
         val input = line.textLayout.layoutInput
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         checkCancellation()
-        val trimmed = withTextStyleCache { measurer.measure(
-            text = line.originalDisplayText?.let { if (it.text.endsWith('\n')) it.subSequence(0, it.length - 1) else it }
-                ?: input.text.subSequence(line.layoutStart, end),
-            style = input.style.copy(
-                textIndent = TextIndent.None, textAlign = TextAlign.Start,
-                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
-            ),
-            overflow = TextOverflow.Visible, softWrap = false,
-            layoutDirection = input.layoutDirection, density = cssDensity,
-        ) }
+        val text = line.originalDisplayText?.let { if (it.text.endsWith('\n')) it.subSequence(0, it.length - 1) else it }
+            ?: input.text.subSequence(line.layoutStart, end)
+        val trimmedHeight = metricsCache.trimmedTextHeight(text, input, measurer)
         checkCancellation()
         // 复用正式自然上沿；这里只读公开总高，不另取单行 baseline 或外推首行差值。
-        val descent = trimmed.multiParagraph.height - box.contentAscent
+        val descent = trimmedHeight - box.contentAscent
         return (box.height - box.ascent - descent).coerceAtLeast(0f)
     }
 
