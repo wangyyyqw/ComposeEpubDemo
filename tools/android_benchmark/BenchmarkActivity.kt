@@ -35,6 +35,9 @@ import java.io.File
 class BenchmarkActivity : ComponentActivity() {
     private val frames = JSONArray()
     private val samples = JSONArray()
+    private val paperLayerFrames = JSONArray()
+    private class LayerEvent(val interval: Interval, val frameMillis: Long, val recordNanos: Long?)
+    private val paperLayerEvents = mutableListOf<LayerEvent>()
     private val stages = JSONArray()
     private val textMeasurements = JSONArray()
     private val usage = JSONArray()
@@ -60,15 +63,20 @@ class BenchmarkActivity : ComponentActivity() {
         usage.put(row)
     }
 
-    private class Interval(val label: String, val phase: String, val start: Long, var end: Long = Long.MAX_VALUE)
+    private class Interval(val label: String, val phase: String, val start: Long, val sequence: Int, var end: Long = Long.MAX_VALUE)
     private val intervals = mutableListOf<Interval>()
     private val monitor = Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
         // 回调可能晚于页面提交，按帧实际起始时间归属，避免把上一帧算给下一次操作。
         val stamp = frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP)
         val interval = synchronized(intervals) { intervals.lastOrNull { stamp >= it.start && stamp < it.end } }
-        if (interval != null) frames.put(JSONArray().put(interval.label).put(interval.phase)
-            .put(frame.getMetric(FrameMetrics.TOTAL_DURATION)).put(frame.getMetric(FrameMetrics.DEADLINE))
-            .put(frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME)).put(dropped))
+        if (interval != null) {
+            if (interval.phase in TURN_PHASES) {
+                paperLayerFrames.put(JSONArray().put(frames.length()).put(interval.sequence).put(stamp / 1_000_000))
+            }
+            frames.put(JSONArray().put(interval.label).put(interval.phase)
+                .put(frame.getMetric(FrameMetrics.TOTAL_DURATION)).put(frame.getMetric(FrameMetrics.DEADLINE))
+                .put(frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME)).put(dropped))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,6 +144,7 @@ class BenchmarkActivity : ComponentActivity() {
         } catch (error: Exception) {
             report.put("error", "$label $phase " + error.stackTraceToString())
         } finally {
+            BenchmarkEvents.paperLayer = null
             BenchmarkEvents.record = null
             BenchmarkEvents.capture = null
             pagePublication = null
@@ -149,6 +158,12 @@ class BenchmarkActivity : ComponentActivity() {
         val name = "EPUB-perf-" + report.getString("source").take(8) + ".json"
         withContext(Dispatchers.IO) {
             frameThread.join()
+            val events = JSONArray()
+            for (event in paperLayerEvents) {
+                events.put(JSONArray().put(event.interval.label).put(event.interval.phase).put(event.interval.sequence)
+                    .put(event.frameMillis).put(event.recordNanos ?: JSONObject.NULL))
+            }
+            report.put("paperLayers", JSONObject().put("frames", paperLayerFrames).put("events", events))
             save(name, report)
         }
         status = "采集完成 $name " + report.optString("error")
@@ -396,7 +411,17 @@ class BenchmarkActivity : ComponentActivity() {
     private fun start(name: String): Long {
         phase = name
         pagePublication = null
-        return System.nanoTime().also { stamp -> synchronized(intervals) { intervals.add(Interval(label, name, stamp)) } }
+        val interval = synchronized(intervals) {
+            Interval(label, name, System.nanoTime(), intervals.size).also(intervals::add)
+        }
+        if (name in TURN_PHASES) {
+            val view = window.decorView
+            BenchmarkEvents.paperLayer = { recordNanos ->
+                // drawingTime 与 FrameMetrics 的实际 VSYNC 同源，按毫秒关联，不读取回调到达时间。
+                paperLayerEvents.add(LayerEvent(interval, view.drawingTime, recordNanos))
+            }
+        }
+        return interval.start
     }
 
     private fun captureFirstPagePhase(): BenchmarkPhaseRecorder? {
@@ -446,6 +471,7 @@ class BenchmarkActivity : ComponentActivity() {
 
     private fun finish(started: Long) {
         val end = System.nanoTime()
+        BenchmarkEvents.paperLayer = null
         synchronized(intervals) { intervals.last().end = end }
         samples.put(JSONArray().put(label).put(phase).put(end - started))
         phase = ""
@@ -461,3 +487,5 @@ class BenchmarkActivity : ComponentActivity() {
         checkNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(report.toString()) }
     }
 }
+
+private val TURN_PHASES = setOf("turn", "hit", "miss")

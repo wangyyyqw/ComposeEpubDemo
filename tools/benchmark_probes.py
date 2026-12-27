@@ -51,6 +51,7 @@ private class BenchmarkClock(val index: Int) {
 }
 
 object BenchmarkEvents {
+    var paperLayer: ((Long?) -> Unit)? = null
     var record: ((Int, String, Long) -> Unit)? = null
     var capture: (() -> BenchmarkPhaseRecorder?)? = null
 }
@@ -101,6 +102,22 @@ internal class BenchmarkFirstPage(private val index: Int) {
     fonts.write_text(insert(fonts.read_text(), "    private val loaded = mutableMapOf<FontSourceKey, FontSource>()",
                             "    fun benchmarkBytes(): Long = loaded.values.sumOf { it.bytes }\n"))
     instrument_text_measurements(project, root)
+    paper = project / "epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt"
+    paper.write_text(instrument_paper_layers(paper.read_text()))
+
+
+def instrument_paper_layers(source):
+    before, layers = split_once(source, "internal class PaperLayers(")
+    layers, after = split_once(layers, "internal fun rememberPaperLayers(")
+    layers = insert(layers, "        val cached = recent.remove(page)",
+                    "        val layerObserver = BenchmarkEvents.paperLayer\n")
+    layers = insert(layers, "            layer.record(",
+                    "            val recordStart = layerObserver?.let { kotlin.time.TimeSource.Monotonic.markNow() }\n")
+    layers = insert(layers, "            Entry(layer, scope.size, origin,",
+                    "            if (recordStart != null) layerObserver(recordStart.elapsedNow().inWholeNanoseconds)\n")
+    layers = insert(layers, "        scope.drawLayer(entry.layer)",
+                    "        if (entry === cached) layerObserver?.invoke(null)\n")
+    return before + "internal class PaperLayers(" + layers + "internal fun rememberPaperLayers(" + after
 
 
 def instrument_pagination(code):

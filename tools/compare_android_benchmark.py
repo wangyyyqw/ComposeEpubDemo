@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import statistics
+from collections import defaultdict
 from pathlib import Path
 
 BOOKS = ("mixed", "notes", "plain")
@@ -102,9 +103,63 @@ def summarize(data):
                   frames={a: frame_stats(data["frames"], a) for a in ACTIONS},
                   pss=pss_stats(data.get("pssSamples")),
                   memoryDiagnostics=memory_diagnostic_stats(data.get("memoryDiagnostics")))
+    result["paperLayers"] = paper_layer_stats(data["frames"], data.get("paperLayers"))
     if text:
         result["textMeasurements"] = text_measurement_stats(text)
     return result
+
+
+def paper_frame_index(frames, rows):
+    # 相同毫秒发生冲突时显式留下未匹配事件，不把相邻帧当成本帧。
+    by_time = defaultdict(list)
+    seen = set()
+    for index, sequence, millis in rows:
+        if not 0 <= index < len(frames) or index in seen:
+            raise ValueError("图层帧索引无效或重复")
+        label, phase = frames[index][:2]
+        if phase not in ("turn", "hit", "miss") or sequence < 0 or millis < 0:
+            raise ValueError("图层帧标记无效")
+        by_time[label, phase, sequence, millis].append(index)
+        seen.add(index)
+    return by_time
+
+
+def paper_layer_stats(frames, diagnostics):
+    if diagnostics is None:
+        return dict(available=False)
+    phases = ("turn", "hit", "miss")
+    summary = {phase: dict(hits=0, misses=0, unmatchedEvents=0, matchedFrames=0,
+                           framesWithMiss=0, overBudgetWithMiss=0, overBudgetHitOnly=0) for phase in phases}
+    recording = {phase: [] for phase in phases}
+    slow_frames = {phase: [] for phase in phases}
+    by_time = paper_frame_index(frames, diagnostics["frames"])
+    by_frame = defaultdict(list)
+    for label, phase, sequence, millis, nanos in diagnostics["events"]:
+        if phase not in summary or sequence < 0 or millis < 0 or (nanos is not None and nanos < 0):
+            raise ValueError("图层绘制事件无效")
+        group = summary[phase]
+        group["hits" if nanos is None else "misses"] += 1
+        if nanos is not None:
+            recording[phase].append(nanos)
+        indices = by_time.get((label, phase, sequence, millis), ())
+        if len(indices) == 1:
+            by_frame[indices[0]].append(nanos)
+        else:
+            group["unmatchedEvents"] += 1
+    for index, events in by_frame.items():
+        _, phase, total, budget, first, _ = frames[index]
+        group = summary[phase]
+        miss = any(nanos is not None for nanos in events)
+        group["matchedFrames"] += 1
+        group["framesWithMiss"] += int(miss)
+        if first == 0 and total > budget > 0:
+            group["overBudgetWithMiss" if miss else "overBudgetHitOnly"] += 1
+            if miss:
+                slow_frames[phase].append(sum(nanos for nanos in events if nanos is not None))
+    for phase, group in summary.items():
+        group["recording"] = percentiles(recording[phase])
+        group["overBudgetFrameRecording"] = percentiles(slow_frames[phase])
+    return dict(available=True, phases=summary)
 
 
 def tail_samples(rounds, phase, stages, text):

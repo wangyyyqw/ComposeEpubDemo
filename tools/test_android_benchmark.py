@@ -11,6 +11,7 @@ from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare, memory_diagnostic_stats, pss_stats
 
+PAPER = Path("epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt")
 UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
 
 
@@ -33,6 +34,25 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_paper_layers_join_exact_frame_and_ignore_unmatched_events(self):
+        before, after = report(100), report(50)
+        after["paperLayers"] = dict(
+            frames=[[0, 5, 100], [1, 6, 100], [2, 6, 101], [3, 6, 101]],
+            events=[["mixed-20", "turn", 5, 100, None], ["mixed-20", "turn", 5, 100, 2_000_000],
+                    ["mixed-20", "turn", 6, 100, None], ["notes-20", "turn", 5, 100, None],
+                    ["mixed-20", "turn", 7, 100, 0], ["mixed-20", "turn", 6, 101, None],
+                    ["mixed-20", "hit", 5, 100, None]])
+        result = compare(before, after)
+        self.assertFalse(result["before"]["paperLayers"]["available"])
+        phases = result["after"]["paperLayers"]["phases"]
+        turn = phases["turn"]
+        self.assertEqual((4, 2, 3), (turn["hits"], turn["misses"], turn["unmatchedEvents"]))
+        self.assertEqual((2, 1, 1, 1), (turn["matchedFrames"], turn["framesWithMiss"],
+                                       turn["overBudgetWithMiss"], turn["overBudgetHitOnly"]))
+        self.assertEqual(1.0, turn["recording"]["p50Ms"])
+        self.assertEqual(2.0, turn["overBudgetFrameRecording"]["p50Ms"])
+        self.assertEqual(1, phases["hit"]["unmatchedEvents"])
+
     def test_capture_and_benchmark_version_inputs(self):
         version = "sdk/version.txt"
         with tempfile.TemporaryDirectory() as tmp:
@@ -49,6 +69,7 @@ class BenchmarkTest(unittest.TestCase):
             project = Path(tmp)
             prepare(project, "005503d")
             self.assertFalse((project / "sdk/version.txt").exists())
+            self.assertIn("layerObserver", (project / PAPER).read_text())
             code = (project / UI / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
             self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
@@ -68,6 +89,8 @@ class BenchmarkTest(unittest.TestCase):
             for name in TEXT_MEASURE_FILES:
                 path = layout / f"{name}.kt"
                 path.write_text((ROOT / UI.parent / "layout" / path.name).read_text())
+            (project / PAPER).parent.mkdir(parents=True)
+            (project / PAPER).write_bytes((ROOT / PAPER).read_bytes())
             instrument(project)
             code = (ui / "ReaderSession.kt").read_text()
             self.assertIn("fun benchmarkUsage()", code)
