@@ -2947,6 +2947,7 @@ public final class dev/composeepub/demo/ui/ReaderSession : dev/composeepub/demo/
 	public static synthetic fun loadFootnoteImages$default (Ldev/composeepub/demo/ui/ReaderSession;Ldev/composeepub/demo/epub/EpubFootnote;Ldev/composeepub/demo/layout/ReaderPage;IILdev/composeepub/demo/ui/ReaderImageOwnership$Lease;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun navigate (Ldev/composeepub/demo/navigation/ReaderNavigationTarget;)V
 	public final fun pageAt (Ldev/composeepub/demo/ui/PageTarget;)Ldev/composeepub/demo/layout/ReaderPage;
+	public final fun pagedLayerCapacity-ozmzZPI (J)I
 	public final fun prepareFootnoteFromHit (Ldev/composeepub/demo/position/ReaderPageHit;Ldev/composeepub/demo/layout/ReaderPage;IILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun prepareScrollChapter (I)V
 	public final fun prepareTarget (Ldev/composeepub/demo/ui/PageTarget;)V

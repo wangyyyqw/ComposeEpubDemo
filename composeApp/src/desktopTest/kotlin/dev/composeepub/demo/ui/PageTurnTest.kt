@@ -161,9 +161,45 @@ class PageTurnTest {
     }
 
     @Test
+    fun `三页窗口换向复用热邻页且仅新进入的纸面需要录制`() {
+        val body = (1..6).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf(body, body), observeLayers = { layers = it }) { reader, turn, _, draw ->
+            assertEquals(3, reader.pagedLayerCapacity(IntSize(360, 480)))
+            assertTrue(reader.turnPage(true))
+            draw()
+            val warm = layers.stats
+            assertEquals(3, warm.retained, "$warm")
+            val usage = reader.memoryUsage
+            assertEquals(reader.cacheUsage.budgetBytes + usage.presentedLayerBytes, usage.budgetBytes)
+            for (direction in listOf(-1, 1, -1, 1)) {
+                turn.startDrag()
+                turn.dragBy(direction * .35f)
+                draw()
+                turn.reset()
+                draw()
+            }
+            assertEquals(warm.misses, layers.stats.misses)
+            for (direction in listOf(1, -1, 1, -1)) {
+                val before = layers.stats
+                val pageIndex = assertNotNull(reader.currentPageIndex)
+                assertTrue(turn.navigate(direction))
+                await { reader.currentPageIndex == pageIndex + direction && !turn.waiting }
+                draw()
+                assertEquals(before.misses + 1, layers.stats.misses, "每次仅录制新入窗的邻页")
+                assertTrue(layers.stats.hits > before.hits, "复用换位的热页")
+                assertEquals(3, layers.stats.retained)
+            }
+        }
+        assertEquals(0, layers.stats.retained)
+        assertEquals(layers.stats.misses, layers.stats.releases)
+    }
+
+    @Test
     fun `当前两张纸面的估算超过章节预算时仍可预排且图层独立额度受限`() {
         val body = (1..7).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
         withTurnPaper(listOf(body, body, body), ChapterCacheBudget(850_000)) { reader, _, _, draw ->
+            assertEquals(2, reader.pagedLayerCapacity(IntSize(360, 480)))
             // 章末最后一帧来不及重绘时，上一帧的两张图层仍属于同一翻页窗口。
             repeat(5) { assertTrue(reader.turnPage(true)); draw(); yield() }
             repeat(2) { assertTrue(reader.turnPage(true)) }
@@ -566,6 +602,7 @@ class PageTurnTest {
     @OptIn(InternalComposeUiApi::class)
     private fun withTurnPaper(
         bodies: List<String>, budget: ChapterCacheBudget = ChapterCacheBudget(),
+        observeLayers: ((PaperLayers) -> Unit)? = null,
         test: suspend (ReaderSession, PageTurn, Surface, () -> Unit) -> Unit,
     ) = withTurn(bodies, mutableListOf(), budget = budget) { reader, turn, clock ->
         val scene = CanvasLayersComposeScene(size = IntSize(360, 480), density = Density(1f), coroutineContext = coroutineContext)
@@ -573,7 +610,7 @@ class PageTurnTest {
             Surface.makeRasterN32Premul(360, 480).use { surface ->
                 scene.setContent {
                     ReaderPaper(reader, turn, Modifier.fillMaxSize(), ReaderPreferences(showDeviceStatus = false),
-                        ReaderPaperInteraction({}, enabled = true))
+                        ReaderPaperInteraction({}, enabled = true), observeLayers = observeLayers)
                 }
                 fun draw() {
                     Snapshot.sendApplyNotifications()
@@ -588,6 +625,7 @@ class PageTurnTest {
                 test(reader, turn, surface, ::draw)
             }
         } finally { scene.close() }
+        assertEquals(0, reader.imageOwnershipUsage?.owners?.get(ReaderImageOwnerKind.Presenting) ?: 0)
         assertEquals(0L, reader.memoryUsage.presentedLayerBytes)
     }
 

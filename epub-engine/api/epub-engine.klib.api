@@ -3608,6 +3608,7 @@ final class dev.composeepub.demo.ui/ReaderSession : dev.composeepub.demo.search/
     final fun jumpToTocEntry(dev.composeepub.demo.epub/EpubTocEntry) // dev.composeepub.demo.ui/ReaderSession.jumpToTocEntry|jumpToTocEntry(dev.composeepub.demo.epub.EpubTocEntry){}[0]
     final fun navigate(dev.composeepub.demo.navigation/ReaderNavigationTarget) // dev.composeepub.demo.ui/ReaderSession.navigate|navigate(dev.composeepub.demo.navigation.ReaderNavigationTarget){}[0]
     final fun pageAt(dev.composeepub.demo.ui/PageTarget): dev.composeepub.demo.layout/ReaderPage? // dev.composeepub.demo.ui/ReaderSession.pageAt|pageAt(dev.composeepub.demo.ui.PageTarget){}[0]
+    final fun pagedLayerCapacity(androidx.compose.ui.unit/IntSize): kotlin/Int // dev.composeepub.demo.ui/ReaderSession.pagedLayerCapacity|pagedLayerCapacity(androidx.compose.ui.unit.IntSize){}[0]
     final fun prepareScrollChapter(kotlin/Int) // dev.composeepub.demo.ui/ReaderSession.prepareScrollChapter|prepareScrollChapter(kotlin.Int){}[0]
     final fun prepareTarget(dev.composeepub.demo.ui/PageTarget) // dev.composeepub.demo.ui/ReaderSession.prepareTarget|prepareTarget(dev.composeepub.demo.ui.PageTarget){}[0]
     final fun registerViewportSnapshotProvider(kotlin/Function0<dev.composeepub.demo.ui/ReaderScrollViewport?>) // dev.composeepub.demo.ui/ReaderSession.registerViewportSnapshotProvider|registerViewportSnapshotProvider(kotlin.Function0<dev.composeepub.demo.ui.ReaderScrollViewport?>){}[0]

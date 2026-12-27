@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -122,6 +123,7 @@ internal fun ReaderPaper(
     interaction: ReaderPaperInteraction,
     contentInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     measurer: TextMeasurer? = null,
+    observeLayers: ((PaperLayers) -> Unit)? = null,
 ) {
     DisposableEffect(turn) { onDispose(turn::reset) }
     ReaderDeviceControls(preferences.keepScreenOn, preferences.volumeKeyPaging) { direction ->
@@ -164,7 +166,7 @@ internal fun ReaderPaper(
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     Box(paperModifier.fillMaxSize().background(palette.background)) {
         val origin = geometry.contentOrigin + safeOrigin
-        ReaderPageCanvas(reader, turn, origin, palette, Rect(safeOrigin, safeSize.toSize()), galleries)
+        ReaderPageCanvas(reader, turn, origin, palette, Rect(safeOrigin, safeSize.toSize()), galleries, observeLayers)
         val stationary by remember(turn) { derivedStateOf { turn.offset == 0f } }
         if (interaction.enabled && stationary) reader.currentPage?.let { galleries.Controls(it, origin) }
         Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { measuredSize.value = it }) {
@@ -394,6 +396,10 @@ internal class PaperLayers(
         releases++
     }
 
+    fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?) {
+        recent.keys.filter { it !== current && it !== previous && it !== next }.forEach(::forget)
+    }
+
     fun forget(page: ReaderPage) {
         recent.remove(page)?.let(::release)
     }
@@ -419,27 +425,34 @@ internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache,
 @Composable
 private fun ReaderPageCanvas(
     reader: ReaderSession, turn: PageTurn, inset: Offset, palette: ReaderPaintPalette, safeBounds: Rect,
-    galleries: ReaderGallerySelection,
+    galleries: ReaderGallerySelection, observeLayers: ((PaperLayers) -> Unit)?,
 ) {
     val current = reader.currentPage?.let(galleries::displayed) ?: return
     val nextTarget = reader.adjacent(1)
     val previousTarget = reader.adjacent(-1)
     val next = nextTarget?.let(reader::pageAt)
     val previous = previousTarget?.let(reader::pageAt)
-    val layerSide = when {
-        next == null -> -1
-        previous == null -> 1
-        else -> turn.layerDirection
-    }
     val paints = remember(reader, reader.navigationVersion, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
     SideEffect { paints.retain(current, previous, next) }
-    val layers = rememberPaperLayers(reader, paints, capacity = 2)
     val description = remember(current) { current.paperDescription() }
-    Box(Modifier.fillMaxSize().clipToBounds().semantics {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().semantics {
         if (description.isNotEmpty()) text = description
     }) {
+        val capacity = reader.pagedLayerCapacity(IntSize(constraints.maxWidth, constraints.maxHeight))
+        val layers = rememberPaperLayers(reader, paints, capacity)
+        if (observeLayers != null) SideEffect { observeLayers(layers) }
+        val layerSide = when {
+            capacity == 3 -> 0
+            next == null -> -1
+            previous == null -> 1
+            else -> turn.layerDirection
+        }
+        SideEffect {
+            // 以纸面身份归还离窗图层，换位的纸面沿用已录制的图层。
+            layers.retainWindow(current, previous.takeIf { layerSide <= 0 }, next.takeIf { layerSide >= 0 })
+        }
         // 同一页从邻页成为当前页时，保留绘制指令、配色结果及图片租约。动画帧只移动图层。
         for (side in 1 downTo -1) {
             val page = when (side) {
@@ -447,15 +460,14 @@ private fun ReaderPageCanvas(
                 -1 -> previous
                 else -> current
             } ?: continue
-            // 两侧都准备文字着色，仅当前页和翻页方向的邻页持有全屏图层。
-            if (side != 0 && side != layerSide) {
+            // 预算紧张时仅预着色反方向纸面。
+            if (capacity == 2 && side != 0 && side != layerSide) {
                 LaunchedEffect(paints, page) { paints.prefetch(page) }
                 continue
             }
             key(page) {
                 val paint = remember(paints) { paints.paint(page) }
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
-                DisposableEffect(layers) { onDispose { layers.forget(page) } }
                 // 邻页切换为当前页只更新图层平移；高亮在绘制阶段读取，不触发组合重组。
                 val draw: DrawScope.() -> Unit = remember(layers, paint, inset, side) {
                     {

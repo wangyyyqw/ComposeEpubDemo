@@ -87,7 +87,7 @@ internal class ReaderChapterCache(
     private val paragraphCache: ParagraphLayoutCache,
     private val imageResources: ReaderImageResources?,
 ) {
-    // 翻页提交与重绘可能相隔一帧。按窗口身份归属两张交接纸面，重排和外部导航另开窗口。
+    // 翻页提交与重绘可能相隔一帧。按窗口身份归属交接纸面，重排和外部导航另开窗口。
     var turnWindow = Any()
     var published by mutableStateOf(PublishedChapters(emptyMap()))
         private set
@@ -128,8 +128,10 @@ internal class ReaderChapterCache(
 
     /** 翻页窗口独立计量，最多使用章节额度的一半（默认 32 MiB）。超出部分和旧纸面仍占用章节额度。 */
     private fun separateLayers(layers: Collection<ReaderImageOwnership.PresentedLayer>): Long =
-        layers.asSequence().filter { it.turnWindow === turnWindow }.take(2).sumOf { it.bytes }
-            .coerceAtMost(budget.maxBytes / 2)
+        layers.asSequence().filter { it.turnWindow === turnWindow }.take(3).toList().let { window ->
+            val bytes = window.sumOf { it.bytes }
+            if (bytes <= budget.maxBytes / 2) bytes else window.take(2).sumOf { it.bytes }.coerceAtMost(budget.maxBytes / 2)
+        }
 
     private val chapterLimit: Long get() {
         val images = imageResources ?: return budget.maxBytes

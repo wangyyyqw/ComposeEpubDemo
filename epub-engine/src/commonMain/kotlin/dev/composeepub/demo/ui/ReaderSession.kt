@@ -826,6 +826,12 @@ class ReaderSession internal constructor(
         confirmPosition(notifyLegacy = false)
     }
 
+    /** 根据完整画布的物理像素限制常驻正文层，给章节与图片预留空间。 */
+    fun pagedLayerCapacity(canvasSize: IntSize): Int {
+        val bytes = readerRgbaEstimatedBytes(canvasSize) ?: return 2
+        return if (bytes <= cacheBudget.maxBytes / 2 / 3) 3 else 2
+    }
+
     /** 仅计已准入页面及字体来源；不包含准备中、等待释放和平台缓存的瞬时峰值。 */
     internal val cacheUsage: ChapterCacheUsage get() = chapterCache.cacheUsage
 
