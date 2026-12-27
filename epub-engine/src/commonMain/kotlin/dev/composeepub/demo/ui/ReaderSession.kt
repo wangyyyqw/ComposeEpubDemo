@@ -168,7 +168,9 @@ class ReaderSession internal constructor(
     private val rendering = PaginationScheduler()
     private val contentCache = ReaderContentCache()
     private val paragraphCache = ParagraphLayoutCache()
-    private val searchResolver = ReaderSessionSearch(book, contentCache, ::prepareDisplayChapter)
+    private val searchResolver = ReaderSessionSearch(book, contentCache) { chapter, options, check ->
+        prepareDisplayChapter(chapter, options, checkCancellation = check)
+    }
     private val chapterCache = ReaderChapterCache(cacheBudget, contentCache, paragraphCache, imageResources)
     private var fontResourcesClosed = false
     private var pagination: Pagination? = null
