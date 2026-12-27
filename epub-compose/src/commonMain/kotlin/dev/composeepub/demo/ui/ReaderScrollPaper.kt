@@ -540,7 +540,9 @@ internal fun stickyPlacements(
         val chapterExtents = mutableMapOf<Int, Float?>()
         for (page in pages) {
             if (page.chapterIndex !in chapterExtents) {
+                // 增量排版时只在已发布切片内吸顶，避免把未排完的章节误当作没有吸顶内容。
                 chapterExtents[page.chapterIndex] = reader.completeScrollChapterExtent(page.chapterIndex)
+                    ?: chapterBottoms[page.chapterIndex]
             }
             val chapterExtent = chapterExtents[page.chapterIndex]?.takeIf { it.isFinite() && it > 0f } ?: continue
             val top = viewportTop[page.chapterIndex] ?: continue

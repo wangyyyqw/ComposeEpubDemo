@@ -20,9 +20,13 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubBook
+import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.navigation.ReaderNavigationState
@@ -31,7 +35,10 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
@@ -388,6 +395,56 @@ class ReaderScrollPaperTest {
     }
 
     @Test
+    fun 增量排版期间sticky吸顶且完成前后链接命中坐标一致() = withEpubBook(incrementalStickyEntries()) { book ->
+        runBlocking {
+            val fontStarted = CompletableDeferred<Unit>()
+            val releaseFont = CountDownLatch(1)
+            val job = Job(coroutineContext[Job])
+            val fonts = BookFonts { request ->
+                if (request.style == FontStyle.Italic) {
+                    fontStarted.complete(Unit)
+                    check(releaseFont.await(5, TimeUnit.SECONDS)) { "sticky 增量排版字体闸门未释放" }
+                }
+                LoadedBookFont(Font("serif", request.weight, request.style)) {}
+            }
+            val resolver = createFontFamilyResolver()
+            val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job))
+            try {
+                withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+                    paper.until { fontStarted.isCompleted }
+                    paper.until { reader.currentChapterPending && reader.scrollPages.size >= 5 }
+                    assertNull(reader.completeScrollChapterExtent(0), "字体闸门应保持本章未完成")
+
+                    paper.list.requestScrollToItem(3)
+                    paper.until { paper.list.firstVisibleItemIndex >= 3 }
+                    repeat(3) { paper.frame() }
+                    assertNull(reader.completeScrollChapterExtent(0))
+                    val beforePlacement = assertNotNull(stickyPlacements(
+                        reader, reader.scrollPages, paper.list.layoutInfo, paper.density,
+                    ).singleOrNull(), "章节未完成时已发布的 sticky 标题仍须参与吸顶")
+                    assertEquals(0f, beforePlacement.screenTop, .5f)
+                    val beforeSourcePoint = stickyLinkSourcePoint(reader, book, paper, beforePlacement)
+
+                    releaseFont.countDown()
+                    paper.until { reader.completeScrollChapterExtent(0) != null }
+                    repeat(3) { paper.frame() }
+                    val afterPlacement = assertNotNull(stickyPlacements(
+                        reader, reader.scrollPages, paper.list.layoutInfo, paper.density,
+                    ).singleOrNull())
+                    assertEquals(beforePlacement.screenTop, afterPlacement.screenTop, .5f,
+                        "视口仍远离章尾时，完成分页不能移动 sticky 标题")
+                    assertEquals(beforeSourcePoint, stickyLinkSourcePoint(reader, book, paper, afterPlacement),
+                        "章节完成前后，吸顶链接必须逆变换到同一源坐标")
+                }
+            } finally {
+                releaseFont.countDown()
+                job.cancelAndJoin()
+                fonts.close()
+            }
+        }
+    }
+
+    @Test
     fun `短书中央空白可以打开菜单且二倍密度下正文链接仍正确命中`() = withScrollSession(
         listOf("<p><a href='#target'>跳转链接</a></p><p id='target'>目标文本</p>"),
     ) { reader, book, _, _ ->
@@ -697,4 +754,46 @@ internal class ScrollPaperScene(
         frame()
         observe()
     }
+}
+
+private fun incrementalStickyEntries(): Map<String, ByteArray> {
+    val body = "<div id='sticky'><a href='#target'>增量吸顶链接</a></div>" +
+        (1..14).joinToString("") { "<p style='break-after:page'>前置段落 $it</p>" } +
+        "<p id='gate'>分页闸门</p><p id='target'>目标段落</p>"
+    val css = """
+        @font-face { font-family: blocked; src: url(blocked.otf); font-style: italic; }
+        #sticky { position: sticky; top: 0; height: 24px; background: #ff0000; }
+        p { height: 72px; margin: 0; }
+        #gate { font-family: blocked; font-style: italic; }
+    """.trimIndent()
+    return progressBookEntries(listOf(body), css).toMutableMap().apply {
+        this["OPS/book.opf"] = getValue("OPS/book.opf").decodeToString()
+            .replace("</manifest>", "<item id='blocked' href='blocked.otf' media-type='font/otf'/></manifest>")
+            .encodeToByteArray()
+        this["OPS/blocked.otf"] = ByteArray(28).also { it[1] = 1; it[5] = 1; it[23] = 28 }
+    }
+}
+
+private fun stickyLinkSourcePoint(
+    reader: ReaderSession,
+    book: EpubBook,
+    paper: ScrollPaperScene,
+    placement: StickyPlacement,
+): Offset {
+    val geometry = readerPaperGeometry(paper.size, paper.density, paperPreferences().margins,
+        paperPreferences().cornerInfo, showDeviceStatus = false)
+    val content = placement.page.segment.content
+    val line = content.lines.first { it.textLayout.layoutInput.text.text.contains("增量吸顶链接") }
+    val linkPath = book.loadChapter(placement.page.chapterIndex).links.first().sourcePath
+    val run = line.sourceRuns.first { it.domPath.take(linkPath.size) == linkPath }
+    val local = line.textLayout.getBoundingBox(run.layoutStart).translate(line.layoutOrigin)
+    val screen = geometry.contentOrigin + Offset(local.center.x * paper.density,
+        (placement.screenTop + local.center.y - placement.group.bounds.top) * paper.density)
+    val source = assertNotNull(stickySourcePoint(placement, screen, geometry.contentOrigin, paper.density),
+        "吸顶坐标应逆变换回源切片")
+    assertEquals(local.center, source)
+    val hit = assertNotNull(reader.hitTestScrollPage(placement.page.chapterIndex, placement.page.pageIndex, source),
+        "源切片坐标应命中链接")
+    assertNotNull(reader.documentTargetFromHit(hit, placement.page.chapterIndex), "源切片命中应解析为链接目标")
+    return source
 }
