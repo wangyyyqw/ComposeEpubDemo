@@ -119,6 +119,16 @@ class SpacedParagraphIndentTest {
 
             val reused = align(line)
             assertSame(line.textLayout, reused.textLayout)
+            val sameDisplay = align(line.copy(originalDisplayText = line.textLayout.layoutInput.text))
+            assertSame(line.textLayout, sameDisplay.textLayout)
+
+            val annotated = AnnotatedString.Builder(line.textLayout.layoutInput.text.text).apply {
+                addStyle(SpanStyle(letterSpacing = 1.sp), 0, length)
+            }.toAnnotatedString()
+            val changedAnnotations = align(line.copy(originalDisplayText = annotated))
+            assertNotSame(line.textLayout, changedAnnotations.textLayout)
+            assertEquals(annotated, changedAnnotations.textLayout.layoutInput.text)
+
             val input = line.textLayout.layoutInput
             val bounded = fixture.measurer.measure(input.text, input.style, overflow = input.overflow,
                 softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = 100), density = input.density)
@@ -131,6 +141,22 @@ class SpacedParagraphIndentTest {
             val restored = align(line.copy(originalDisplayText = original))
             assertNotSame(line.textLayout, restored.textLayout)
             assertEquals(original, restored.textLayout.layoutInput.text)
+        }
+    }
+
+    @Test
+    fun `单行测量复用显示串与样式而忽略段落文字和宽度`() {
+        withFixture("甲，乙", "white-space:nowrap") { fixture ->
+            val input = fixture.pages.single().lines.single().textLayout.layoutInput
+            val display = input.text
+            val justification = CjkJustification(fixture.measurer)
+            val first = justification.measureLine(display, input)
+            val differentParagraph = input.copy(text = AnnotatedString("另一段落输入"))
+            assertSame(first, justification.measureLine(display, differentParagraph))
+            val differentWidth = input.copy(constraints = Constraints(maxWidth = 80))
+            assertSame(first, justification.measureLine(display, differentWidth))
+            val differentSize = input.copy(style = input.style.copy(fontSize = 21.sp))
+            assertNotSame(first, justification.measureLine(display, differentSize))
         }
     }
 

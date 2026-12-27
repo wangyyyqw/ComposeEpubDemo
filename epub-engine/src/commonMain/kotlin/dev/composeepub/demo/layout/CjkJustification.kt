@@ -28,8 +28,8 @@ internal class CjkJustification(
     private val checkCancellation: () -> Unit = {},
 ) {
     private data class MeasureKey(
-        val text: AnnotatedString, val input: TextLayoutInput, val mode: CssTextJustify,
-        val gaps: List<Int> = emptyList(), val extra: Float = 0f,
+        val input: TextLayoutInput, val mode: CssTextJustify,
+        val gaps: List<Int> = emptyList(), val extra: Float = 0f, val naturalWidth: Float = 0f,
     )
     private val layouts = linkedMapOf<MeasureKey, TextLayoutResult>()
 
@@ -174,7 +174,7 @@ internal class CjkJustification(
 
     private fun stretch(
         input: TextLayoutInput, naturalWidth: Float, extra: Float, gaps: List<Int>, mode: CssTextJustify,
-    ): TextLayoutResult = cached(MeasureKey(input.text, input, mode, gaps, extra)) {
+    ): TextLayoutResult = cached(MeasureKey(input, mode, gaps, extra, naturalWidth)) {
         val text = input.text
         val styles = text.gapStyles(gaps, input.style.toSpanStyle())
         // 公共注解遍历保留全部类型和顺序。后续探针只追加逐间隙跨度，复用原文字串。
@@ -200,12 +200,21 @@ internal class CjkJustification(
 
     internal fun measureLine(
         text: AnnotatedString, input: TextLayoutInput, mode: CssTextJustify = CssTextJustify.Auto,
-    ): TextLayoutResult = cached(MeasureKey(text, input, mode)) { measure(text, input) }
+    ): TextLayoutResult {
+        // 只保留实际塑形的单行，避免键持有整段文字及已失效的换行约束。
+        val single = TextLayoutInput(text, input.style.copy(textAlign = TextAlign.Left, textIndent = TextIndent.None),
+            input.placeholders, 1, false, TextOverflow.Visible, input.density, input.layoutDirection,
+            input.fontFamilyResolver, Constraints())
+        return cached(MeasureKey(single, mode)) { measure(text, single) }
+    }
 
     /** 自然行与拉伸行共用章内上限。命中时移到末尾，避免高频重复行按首次插入顺序被淘汰。 */
     private inline fun cached(key: MeasureKey, compute: () -> TextLayoutResult): TextLayoutResult {
         checkCancellation()
-        val layout = layouts.remove(key) ?: compute()
+        val layout = layouts.remove(key)?.takeIf {
+            it.layoutInput.fontFamilyResolver === key.input.fontFamilyResolver &&
+                !it.multiParagraph.intrinsics.hasStaleResolvedFonts
+        } ?: compute()
         if (layouts.size >= 32) layouts.remove(layouts.keys.first())
         layouts[key] = layout
         return layout
@@ -269,7 +278,9 @@ private fun TextLayoutInput.copyForJustification(text: AnnotatedString, placehol
 
 // 冻结对齐与行绘制消费原显示串；SHY 与测量副本 ZWSP 的 gap 合同不同。
 private fun ReaderLine.justificationInput(input: TextLayoutInput): TextLayoutInput {
-    if (originalDisplayText == null && layoutStart == 0 && layoutEnd == input.text.length) return input
+    if (layoutStart == 0 && layoutEnd == input.text.length &&
+        (originalDisplayText == null || originalDisplayText == input.text)
+    ) return input
     val text = originalDisplayText ?: input.text.subSequence(layoutStart, layoutEnd)
     val placeholders = input.placeholders.filter { it.start >= layoutStart && it.end <= layoutEnd }
         .map { AnnotatedString.Range(it.item, it.start - layoutStart, it.end - layoutStart) }
