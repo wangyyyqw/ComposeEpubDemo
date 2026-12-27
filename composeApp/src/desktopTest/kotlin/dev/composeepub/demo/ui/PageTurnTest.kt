@@ -210,15 +210,67 @@ class PageTurnTest {
             navigate(1, 1)
             val warm = layers.stats
             assertEquals(3, warm.retained)
+            val third = assertNotNull(reader.pageAt(PageTarget(0, 2)))
+            val prepared = layers.paints.paint(third)
             repeat(2) {
                 navigate(0, -1)
                 assertEquals(warm.misses, layers.stats.misses, "回到第一页应复用已录制的纸面")
                 navigate(1, 1)
                 assertEquals(warm.misses, layers.stats.misses, "返回第二页时第三页应仍为热页")
+                assertTrue(layers.paints.paint(third) === prepared, "复用第三页图层时不应重复准备文字配色")
             }
         }
         assertEquals(0, layers.stats.retained)
         assertEquals(layers.stats.misses, layers.stats.releases)
+    }
+
+    private fun Surface.amberPixels(rect: androidx.compose.ui.geometry.Rect): Int = Bitmap().use { pixels ->
+        check(pixels.allocPixels(imageInfo))
+        makeImageSnapshot().use { check(it.readPixels(pixels)) }
+        var count = 0
+        for (y in rect.top.toInt() until rect.bottom.toInt()) for (x in rect.left.toInt() until rect.right.toInt()) {
+            val color = pixels.getColor(x, y)
+            val red = color ushr 16 and 255
+            val green = color ushr 8 and 255
+            val blue = color and 255
+            if (red - green > 12 && green - blue > 30) count++
+        }
+        count
+    }
+
+    @Test
+    fun `搜索高亮出现与清除复用正文图层且翻页后无残留`() {
+        val body = "<p>needle</p><p style='break-before:page'>second</p>"
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf(body, body), observeLayers = { layers = it }) { reader, turn, surface, draw ->
+            val hit = reader.searchChapter(0, "needle").single()
+            val cfi = assertNotNull(reader.resolveSearchHit(hit))
+            reader.navigate(ReaderNavigationTarget.Cfi(cfi))
+            await { reader.readingCfi == cfi && reader.navigationState == ReaderNavigationState.Idle }
+            repeat(2) { draw() }
+            val misses = layers.stats.misses
+            assertTrue(misses > 0)
+            reader.highlightSearchHit(hit, cfi)
+            await { reader.searchHighlightRects.isNotEmpty() }
+            val prefs = ReaderPreferences(showDeviceStatus = false)
+            val origin = readerPaperGeometry(IntSize(360, 480), 1f, prefs.margins, prefs.cornerInfo).contentOrigin
+            val rect = reader.searchHighlightRects.first().translate(origin)
+            repeat(2) { draw() }
+            assertTrue(surface.amberPixels(rect) > 0, "命中行应出现琥珀色高亮")
+            assertEquals(misses, layers.stats.misses)
+            reader.clearSearchHighlight()
+            repeat(2) { draw() }
+            assertEquals(0, surface.amberPixels(rect))
+            assertEquals(misses, layers.stats.misses)
+            reader.highlightSearchHit(hit, cfi)
+            await { reader.searchHighlightRects.isNotEmpty() }
+            repeat(2) { draw() }
+            assertTrue(surface.amberPixels(rect) > 0)
+            assertTrue(turn.navigate(1))
+            await { reader.currentPageIndex == 1 && !turn.waiting }
+            repeat(2) { draw() }
+            assertEquals(0, surface.amberPixels(rect), "翻至无命中的第二页应清除原位置的高亮")
+        }
     }
 
     @Test

@@ -312,8 +312,8 @@ internal class PaperPaintCache(
 ) {
     private val recent = linkedMapOf<ReaderPage, ReaderPagePaint>()
 
-    fun retain(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?) {
-        recent.keys.removeAll { it !== current && it !== previous && it !== next }
+    fun retain(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?, spare: ReaderPage?) {
+        recent.keys.removeAll { it !== current && it !== previous && it !== next && it !== spare }
     }
 
     fun paint(page: ReaderPage): ReaderPagePaint {
@@ -340,6 +340,7 @@ internal class PaperPaintCache(
 internal class PaperLayers(
     private val graphics: GraphicsContext,
     private val reader: ReaderSession,
+    val paints: PaperPaintCache,
     private val capacity: Int = 6,
 ) {
     internal data class Stats(
@@ -396,7 +397,7 @@ internal class PaperLayers(
         releases++
     }
 
-    fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?) {
+    fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?, layerSide: Int) {
         // 首尾缺一侧邻页时，空位可保留同章另一侧已经录制的第二张邻页。
         // 只查询已发布页，不触发预排，也不占用两层模式的预算。
         val spare = if (capacity == 3 && recent.size == 3 && (previous == null) != (next == null)) {
@@ -405,7 +406,11 @@ internal class PaperLayers(
                 if (target >= 0) reader.pageAt(PageTarget(reader.currentChapterIndex, target)) else null
             }
         } else null
-        recent.keys.filter { it !== current && it !== previous && it !== next && it !== spare }.forEach(::forget)
+        // 备用图层重新入窗时也复用文字配色。两层模式仍保留反方向预着色。
+        paints.retain(current, previous, next, spare)
+        val left = previous.takeIf { layerSide <= 0 }
+        val right = next.takeIf { layerSide >= 0 }
+        recent.keys.filter { it !== current && it !== left && it !== right && it !== spare }.forEach(::forget)
     }
 
     fun forget(page: ReaderPage) {
@@ -424,7 +429,7 @@ internal class PaperLayers(
 internal fun rememberPaperLayers(reader: ReaderSession, paints: PaperPaintCache, capacity: Int = 6): PaperLayers {
     val graphics = LocalGraphicsContext.current
     val layers = remember(reader, paints, graphics, LocalDensity.current, LocalLayoutDirection.current, capacity) {
-        PaperLayers(graphics, reader, capacity)
+        PaperLayers(graphics, reader, paints, capacity)
     }
     DisposableEffect(layers) { onDispose(layers::close) }
     return layers
@@ -443,7 +448,6 @@ private fun ReaderPageCanvas(
     val paints = remember(reader, reader.navigationVersion, palette, safeBounds) {
         PaperPaintCache(palette, safeBounds)
     }
-    SideEffect { paints.retain(current, previous, next) }
     val description = remember(current) { current.paperDescription() }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().semantics {
         if (description.isNotEmpty()) text = description
@@ -459,7 +463,7 @@ private fun ReaderPageCanvas(
         }
         SideEffect {
             // 以纸面身份归还离窗图层，换位的纸面沿用已录制的图层。
-            layers.retainWindow(current, previous.takeIf { layerSide <= 0 }, next.takeIf { layerSide >= 0 })
+            layers.retainWindow(current, previous, next, layerSide)
         }
         // 同一页从邻页成为当前页时，保留绘制指令、配色结果及图片租约。动画帧只移动图层。
         for (side in 1 downTo -1) {
