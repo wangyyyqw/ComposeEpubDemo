@@ -196,6 +196,32 @@ class PageTurnTest {
     }
 
     @Test
+    fun `首两页完成翻页往返保持三张热纸面直到离场释放`() {
+        val body = (1..6).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf(body, body), observeLayers = { layers = it }) { reader, turn, _, draw ->
+            assertEquals(3, reader.pagedLayerCapacity(IntSize(360, 480)))
+            suspend fun navigate(target: Int, direction: Int) {
+                assertTrue(turn.navigate(direction))
+                await { reader.currentChapterIndex == 0 && reader.currentPageIndex == target && !turn.waiting }
+                draw()
+            }
+            assertEquals(0, reader.currentPageIndex)
+            navigate(1, 1)
+            val warm = layers.stats
+            assertEquals(3, warm.retained)
+            repeat(2) {
+                navigate(0, -1)
+                assertEquals(warm.misses, layers.stats.misses, "回到第一页应复用已录制的纸面")
+                navigate(1, 1)
+                assertEquals(warm.misses, layers.stats.misses, "返回第二页时第三页应仍为热页")
+            }
+        }
+        assertEquals(0, layers.stats.retained)
+        assertEquals(layers.stats.misses, layers.stats.releases)
+    }
+
+    @Test
     fun `根固定渐变经缓存图层随翻页纸面移动且回弹无需重录`() {
         val body = (1..3).joinToString("") { "<p>第${it}页正文。</p>" }
         val css = "html{background:linear-gradient(to right,red 0%,red 50%,blue 50%,blue 100%) fixed}" +

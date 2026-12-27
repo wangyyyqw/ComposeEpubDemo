@@ -5,6 +5,7 @@ package dev.composeepub.demo.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -62,7 +63,10 @@ class ReaderPaperAppearanceTest {
                 val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
                 try {
                     Surface.makeRasterN32Premul(size.width, size.height).use { surface ->
-                        fun frame() = scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                        fun frame() {
+                            Snapshot.sendApplyNotifications()
+                            scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                        }
                         scene.setContent {
                             layers = rememberPaperLayers(reader, paints)
                             Canvas(Modifier.fillMaxSize()) {

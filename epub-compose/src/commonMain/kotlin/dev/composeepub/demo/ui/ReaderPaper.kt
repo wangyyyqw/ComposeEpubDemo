@@ -397,7 +397,15 @@ internal class PaperLayers(
     }
 
     fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?) {
-        recent.keys.filter { it !== current && it !== previous && it !== next }.forEach(::forget)
+        // 首尾缺一侧邻页时，空位可保留同章另一侧已经录制的第二张邻页。
+        // 只查询已发布页，不触发预排，也不占用两层模式的预算。
+        val spare = if (capacity == 3 && recent.size == 3 && (previous == null) != (next == null)) {
+            reader.currentPageIndex?.let { index ->
+                val target = index + if (previous == null) 2 else -2
+                if (target >= 0) reader.pageAt(PageTarget(reader.currentChapterIndex, target)) else null
+            }
+        } else null
+        recent.keys.filter { it !== current && it !== previous && it !== next && it !== spare }.forEach(::forget)
     }
 
     fun forget(page: ReaderPage) {
