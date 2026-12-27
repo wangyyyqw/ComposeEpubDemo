@@ -46,6 +46,21 @@ class BackdropFilterPaginationTest {
     }
 
     @Test
+    fun `透明圆角背景滤镜只覆盖圆角盒内部并保留页背颜色`() {
+        val page = pages(
+            "body { background:#ff0000 } " +
+                "#box { width:80px; height:40px; border-radius:16px; backdrop-filter:grayscale(1) }",
+            element("div", "box"),
+        ).single()
+        val group = assertNotNull(page.paintGroups.singleOrNull())
+        assertNotNull(assertNotNull(group.backdropBox).radius)
+        val image = paint(page)
+        assertNear(image, 1, 1, Color.Red, 2)
+        assertNear(image, 40, 20, Color(54, 54, 54), 2)
+        assertNear(image, 88, 10, Color.Red, 2)
+    }
+
+    @Test
     fun `backdrop-filter 链按声明顺序合成并支持 webkit 前缀`() {
         val standard = pages(
             "body { background:#ff0000 } " +

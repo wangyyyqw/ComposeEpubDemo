@@ -205,6 +205,8 @@ internal data class ReaderPaintGroup(
     val clipOverflow: Boolean = false,
     /** 固定定位的子树按纸面测量，绘制时也使用纸面裁剪，仍服从祖先的局部裁剪。 */
     val fixedToPaper: Boolean = false,
+    /** 背景滤镜按本片的外圆角裁切，透明盒也可能有圆角。 */
+    val backdropBox: ReaderBackgroundBox? = null,
 ) {
     val descendantClip: Rect? = if (clipOverflow) {
         val padding = paddingBounds()
@@ -594,6 +596,7 @@ internal sealed class ReaderPaintStep {
             clipReferenceBox(it, group.borderBox, group.borders ?: CssBorders(), group.padding)
         } ?: group.borderBox
         val shape = group.clipPath?.let { clipPathFor(it, clipBox) }
+        val backdropShape = group.backdropBox?.outline(group.borderBox)
     }
 }
 
@@ -1001,8 +1004,8 @@ private fun DrawScope.drawReaderTransformedGroup(page: ReaderPage, step: ReaderP
 private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
     val group = step.group
     fun drawContent() {
-        if (group.clipPath == null) drawReaderFilterGroup(page, group, paint)
-        else step.shape?.let { path -> clipPath(path) { drawReaderFilterGroup(page, group, paint) } }
+        if (group.clipPath == null) drawReaderFilterGroup(page, step, paint)
+        else step.shape?.let { path -> clipPath(path) { drawReaderFilterGroup(page, step, paint) } }
     }
     val bounds = group.contentClip
     if (bounds != null) {
@@ -1010,17 +1013,18 @@ private fun DrawScope.drawReaderClippedGroup(page: ReaderPage, step: ReaderPaint
     } else drawContent()
 }
 
-private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderFilterGroup(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+    val group = step.group
     val filters = group.filters
     if (filters.isEmpty()) {
-        drawReaderPaintGroupBody(page, group, paint)
+        drawReaderPaintGroupBody(page, step, paint)
         return
     }
     val bounds = Rect(
         -128f, -128f,
         page.viewportWidth.toFloat() + 128f, page.viewportHeight.toFloat() + 128f,
     )
-    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, group, paint) }
+    val drawBody: DrawScope.() -> Unit = { drawReaderPaintGroupBody(page, step, paint) }
     for (filter in filters) {
         if (filter.kind == CssFilterKind.DropShadow) drawReaderDropShadow(filter, bounds) { drawBody(this) }
     }
@@ -1093,25 +1097,41 @@ private fun DrawScope.drawReaderDropShadow(
     }
 }
 
-private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
-    drawReaderBackdropFilter(page, group, paint)
-    drawReaderGroupContent(page, paint, group)
+private fun DrawScope.drawReaderPaintGroupBody(page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?) {
+    drawReaderBackdropFilter(page, step, paint)
+    drawReaderGroupContent(page, paint, step.group)
 }
 
 /**
  * 冻结引擎的 backdrop 近似：用纸色与作者整页背景代替元素背后的已绘制内容，
  * 再套用自身滤镜链；该结果位于组内容下方，并继续受组 filter/opacity 合成。
  */
-private fun DrawScope.drawReaderBackdropFilter(page: ReaderPage, group: ReaderPaintGroup, paint: ReaderPagePaint?) {
+private fun DrawScope.drawReaderBackdropFilter(
+    page: ReaderPage, step: ReaderPaintStep.Group, paint: ReaderPagePaint?,
+) {
+    val group = step.group
     if (group.backdropFilters.isEmpty()) return
     val bounds = group.borderBox
     if (bounds.width <= 0f || bounds.height <= 0f) return
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
-        drawReaderFilterChain(group.backdropFilters, bounds) {
+        val drawFiltered: DrawScope.() -> Unit = { drawReaderFilterChain(group.backdropFilters, bounds) {
             val pageRect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
             paint?.let { drawRect(it.palette.background, pageRect.topLeft, pageRect.size) }
             page.authorPageBackground?.let { drawRect(it, pageRect.topLeft, pageRect.size) }
             drawBackgroundLayers(pageRect, page.authorPageBackgroundImage, page.authorPageGradient)
+        } }
+        val shape = step.backdropShape
+        if (shape == null) drawFiltered() else {
+            // 先滤镜后裁角，避免模糊从被圆角提前清空的透明像素取样。
+            drawIntoCanvas { it.saveLayer(bounds, Paint()) }
+            try {
+                drawFiltered()
+                clipPath(shape, ClipOp.Difference) {
+                    drawRect(Color.Transparent, bounds.topLeft, bounds.size, blendMode = BlendMode.Clear)
+                }
+            } finally {
+                drawIntoCanvas { it.restore() }
+            }
         }
     }
 }

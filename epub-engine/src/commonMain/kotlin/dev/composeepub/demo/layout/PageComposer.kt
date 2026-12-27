@@ -1338,6 +1338,7 @@ internal class PageComposer(
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = rect.top, bottom = rect.bottom), band.border, band.padding, band.margin,
                 band.backdropFilters, zIndex = band.zIndex, clipOverflow = band.clipOverflow,
+                backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null },
             )
         }
         return atomicGroup(style, rect, currentPaintGroupId())
@@ -1349,6 +1350,7 @@ internal class PageComposer(
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY, rect,
             style.border, style.padding, style.margin, style.backdropFilters,
             zIndex = style.zIndex, clipOverflow = style.clipOverflow,
+            backdropBox = style.takeIf { it.backdropFilters.isNotEmpty() && it.hasBorderRadius }?.readerBackgroundBox(),
         ).also { draft.floatPaintGroups += it }
 
     private fun addGroupDecoration(
@@ -2256,6 +2258,11 @@ internal class PageComposer(
                 band.backdropFilters,
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
                 zIndex = band.zIndex, clipOverflow = band.clipOverflow,
+                backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null }
+                    ?.let { box ->
+                        val clone = band.container?.clone == true
+                        box.slice(range.starts || clone, range.ends || clone)
+                    },
             )
         } + draft.floatPaintGroups.map { group ->
             val shift = relative.of(group.id)
