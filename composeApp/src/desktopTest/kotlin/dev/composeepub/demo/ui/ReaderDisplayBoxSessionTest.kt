@@ -54,9 +54,10 @@ class ReaderDisplayBoxSessionTest {
                 onPositionChanged = {
                     activeReader.currentPage?.let(firstPage::complete)
                 },
-            ) { _, reader, measurer ->
+            ) { book, reader, measurer ->
                 activeReader = reader
-                reader.setViewport(IntSize(200, 80), measurer)
+                val viewport = IntSize(200, 80)
+                reader.setViewport(viewport, measurer)
                 val first = withTimeout(5_000) { firstPage.await() }
                 assertTrue(first.sourceText.contains("首屏纯文字"))
                 assertNull(reader.pageAt(PageTarget(0, null)), "正文图完成前不能宣告整章完整")
@@ -65,6 +66,8 @@ class ReaderDisplayBoxSessionTest {
                 assertTrue(reader.currentChapterPending)
                 releaseImage.countDown()
                 val pages = awaitDisplayBoxChapter(reader)
+                assertSame(first, pages.first(), "章尾图交付不应替换已发布的首屏")
+                assertDisplayBoxGeometry(referenceDisplayBoxPages(book, measurer, viewport), pages)
                 assertTrue(pages.any { page -> page.images.any { it.bitmap != null } })
                 assertTrue(pages.joinToString("") { it.sourceText }.contains("章尾文字"))
             }
