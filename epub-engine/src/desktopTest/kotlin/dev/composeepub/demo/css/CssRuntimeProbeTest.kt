@@ -46,6 +46,29 @@ class CssRuntimeProbeTest {
     }
 
     @Test
+    fun 真书章节计数使用EpubBook实际装入结果() {
+        val input = System.getenv("COMPOSE_EPUB_CSS_CHAPTERS_INPUT") ?: return
+        val output = checkNotNull(System.getenv("COMPOSE_EPUB_CSS_CHAPTERS_OUTPUT"))
+        Files.newBufferedWriter(Path.of(output)).use { writer ->
+            Files.newBufferedReader(Path.of(input)).useLines { lines ->
+                lines.forEach { line ->
+                    val (id, encodedPath) = line.split('\t')
+                    val path = Base64.getDecoder().decode(encodedPath).toString(Charsets.UTF_8)
+                    val count = try {
+                        val book = EpubBook.open(path.toPath())
+                        try { book.chapters.size } finally { book.close() }
+                    } catch (_: Exception) {
+                        // 无法打开的书保留为首章作业，由正式采集记录其失败状态。
+                        0
+                    }
+                    writer.write("$id\t$count")
+                    writer.newLine()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `批量采集 EPUB 章节装入与匹配结果`() {
         val input = System.getenv("COMPOSE_EPUB_CSS_RUNTIME_INPUT") ?: return
         val output = checkNotNull(System.getenv("COMPOSE_EPUB_CSS_RUNTIME_OUTPUT"))

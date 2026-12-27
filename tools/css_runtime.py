@@ -82,22 +82,34 @@ def suite_jobs(suite, names, presets, dark):
         raise ValueError("未找到样例 " + "、".join(sorted(remaining)))
 
 
-def plan(args):
+def plan(args, chapter_counts=None, book_digests=None):
+    all_chapters = getattr(args, "all_chapters", False)
     if not args.suite and not args.book:
         raise ValueError("请提供 --suite 或 --book")
-    if args.book and not args.chapter:
-        raise ValueError("真书需用 --chapter 显式选择从零开始的章节下标")
+    if all_chapters and args.chapter:
+        raise ValueError("--all-chapters 与 --chapter 互斥")
+    if all_chapters and not args.book:
+        raise ValueError("--all-chapters 需要至少一个 --book")
+    if args.book and not args.chapter and not all_chapters:
+        raise ValueError("真书需用 --chapter 或 --all-chapters 选择章节")
     if (args.case or args.preset) and not args.suite:
         raise ValueError("--case 和 --preset 需要 --suite")
     jobs = list(suite_jobs(args.suite, args.case, args.preset, args.dark)) if args.suite else []
-    for book in args.book:
-        path = book.resolve(strict=True)
-        digest = book_digest(path)
-        jobs.extend(Job(path, digest, chapter, width, args.height, args.dark)
-                    for chapter in args.chapter for width in args.width or [358])
+    books = list(dict.fromkeys(book.resolve(strict=True) for book in args.book))
+    widths = list(dict.fromkeys(args.width or [358]))
+    chapters = list(dict.fromkeys(args.chapter or []))
+    if all_chapters and any(path not in (chapter_counts or {}) for path in books):
+        raise ValueError("--all-chapters 需要 EpubBook.open 返回的实际章节数")
+    # 无法开书时也保留一次首章采集，确保失败进入报告。
+    per_book = {path: range(chapter_counts[path] or 1) if all_chapters else chapters for path in books}
     jobs = list(dict.fromkeys(jobs))
-    if not jobs or len(jobs) > args.max_jobs:
-        raise ValueError(f"计划有 {len(jobs)} 个采集作业，上限 {args.max_jobs}")
+    planned = len(jobs) + sum(map(len, per_book.values())) * len(widths)
+    if not planned or planned > args.max_jobs:
+        raise ValueError(f"计划有 {planned} 个采集作业，上限 {args.max_jobs}")
+    for path, indices in per_book.items():
+        digest = (book_digests or {}).get(path) or book_digest(path)
+        jobs.extend(Job(path, digest, chapter, width, args.height, args.dark)
+                    for chapter in indices for width in widths)
     return jobs
 
 
@@ -187,11 +199,13 @@ def capture(args):
     output = args.out.resolve()
     if output.is_relative_to(ROOT) or output.exists():
         raise ValueError("--out 须为工程外尚不存在的文件")
-    jobs = plan(args)
-    hashes = fingerprints()
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".css-runtime-", dir=output.parent) as directory:
         temporary = Path(directory)
+        chapter_counts, book_digests = (count_book_chapters(args.book, temporary, args.timeout)
+                                        if getattr(args, "all_chapters", False) else (None, None))
+        jobs = plan(args, chapter_counts, book_digests)
+        hashes = fingerprints()
         request, response = temporary / "request.tsv", temporary / "response.tsv"
         request.write_text("".join(job.request(index, args.checkpoints, args.events) for index, job in enumerate(jobs)), encoding="ascii")
         env = dict(os.environ, COMPOSE_EPUB_CSS_RUNTIME_INPUT=str(request), COMPOSE_EPUB_CSS_RUNTIME_OUTPUT=str(response))
@@ -210,6 +224,32 @@ def capture(args):
     return report
 
 
+def count_book_chapters(books, temporary, timeout):
+    request, response = temporary / "chapter-count-request.tsv", temporary / "chapter-count-response.tsv"
+    paths = list(dict.fromkeys(path.resolve(strict=True) for path in books))
+    if not paths:
+        return {}, {}
+    digests = {path: book_digest(path) for path in paths}
+    request.write_text("".join(f"{index}\t{encode(str(path))}\n" for index, path in enumerate(paths)),
+                       encoding="ascii")
+    env = dict(os.environ, COMPOSE_EPUB_CSS_CHAPTERS_INPUT=str(request),
+               COMPOSE_EPUB_CSS_CHAPTERS_OUTPUT=str(response))
+    subprocess.run([str(ROOT / "gradlew"), "--offline", "--console=plain", ":epub-engine:desktopTest",
+                    "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True, timeout=timeout)
+    counts = {}
+    for line in response.read_text(encoding="ascii").splitlines():
+        fields = line.split("\t")
+        if len(fields) != 2:
+            raise ValueError("章节探针返回格式无效")
+        index, count = map(int, fields)
+        if index in counts or not 0 <= index < len(paths) or count < 0:
+            raise ValueError("章节探针返回无效章节数")
+        counts[index] = count
+    if set(counts) != set(range(len(paths))):
+        raise ValueError("章节探针没有返回全部真书")
+    return {paths[index]: count for index, count in counts.items()}, digests
+
+
 def bounded(value, low, high):
     number = int(value)
     if low <= number <= high:
@@ -223,7 +263,9 @@ def main():
     parser.add_argument("--case", action="append", default=[], help="清单中的样例编号或名称，可重复")
     parser.add_argument("--preset", action="append", help="覆盖样例清单中的视口预设")
     parser.add_argument("--book", action="append", type=Path, default=[], help="本机 EPUB，可重复")
-    parser.add_argument("--chapter", action="append", type=lambda value: bounded(value, 0, 100000), help="真书章节的零基下标，可重复")
+    chapter_group = parser.add_mutually_exclusive_group()
+    chapter_group.add_argument("--chapter", action="append", type=lambda value: bounded(value, 0, 100000), help="真书章节的零基下标，可重复")
+    chapter_group.add_argument("--all-chapters", action="store_true", help="按 EpubBook.open 实际章节数采集所有真书章节")
     parser.add_argument("--width", action="append", type=lambda value: bounded(value, 1, 4096), help="真书正文宽度，可重复")
     parser.add_argument("--height", type=lambda value: bounded(value, 1, 4096), default=812)
     parser.add_argument("--dark", action="store_true", help="使用深色媒体偏好")
