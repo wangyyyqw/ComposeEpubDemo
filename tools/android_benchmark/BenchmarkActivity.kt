@@ -189,6 +189,8 @@ class BenchmarkActivity : ComponentActivity() {
         }
         recordUsage(checkNotNull(closedReader), "closed")
         closedReader = null
+        turn = null
+        withFrameNanos { }
         recordPss(label, "closed")
     }
 

@@ -224,7 +224,9 @@ class BenchmarkTest(unittest.TestCase):
     def test_device_report_samples_pss_at_startup_and_after_each_close(self):
         code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()
         self.assertIn('recordPss("startup", "startup")', code)
-        self.assertIn('recordPss(label, "closed")', code)
+        close = code[code.index('recordUsage(checkNotNull(closedReader), "closed")'):]
+        self.assertLess(close.index("turn = null"), close.index('recordPss(label, "closed")'))
+        self.assertLess(close.index("withFrameNanos { }"), close.index('recordPss(label, "closed")'))
         self.assertIn('.put("pssSamples", pssSamples)', code)
 
     def test_tail_samples_keep_only_the_selected_round_and_chapter_stages(self):
