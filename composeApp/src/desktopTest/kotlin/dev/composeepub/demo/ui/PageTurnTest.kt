@@ -196,6 +196,43 @@ class PageTurnTest {
     }
 
     @Test
+    fun `根固定渐变经缓存图层随翻页纸面移动且回弹无需重录`() {
+        val body = (1..3).joinToString("") { "<p>第${it}页正文。</p>" }
+        val css = "html{background:linear-gradient(to right,red 0%,red 50%,blue 50%,blue 100%) fixed}" +
+            "p{margin:0;break-before:page;font-size:16px;line-height:20px}"
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf(body, body), observeLayers = { layers = it }, readerCss = css) { _, turn, surface, draw ->
+            fun pixel(x: Int): Int = Bitmap().use { bitmap ->
+                check(bitmap.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(bitmap)) }
+                bitmap.getColor(x, 240)
+            }
+
+            draw()
+            val red = 0xffff0000.toInt()
+            val blue = 0xff0000ff.toInt()
+            assertEquals(red, pixel(80), "当前纸面左半渐变应为红色")
+            val warm = layers.stats
+            assertTrue(warm.retained > 0)
+
+            turn.startDrag()
+            turn.dragBy(-.4f)
+            repeat(2) { draw() }
+            assertEquals(blue, pixel(80), "纸面左移后同一屏幕点应落到该纸面的蓝色半区")
+            assertEquals(warm.misses, layers.stats.misses, "动画只移动已录制的正文纸面层")
+            // 位移可直接复合已有图层，无需重新调用 PaperLayers.draw。
+            assertEquals(warm.releases, layers.stats.releases)
+
+            turn.endDrag(false)
+            await { turn.offset == 0f }
+            repeat(2) { draw() }
+            assertEquals(red, pixel(80), "回弹后恢复原纸面坐标的红色半区")
+            assertEquals(warm.misses, layers.stats.misses, "复位复用原固定背景图层")
+            assertEquals(warm.releases, layers.stats.releases)
+        }
+    }
+
+    @Test
     fun `当前两张纸面的估算超过章节预算时仍可预排且图层独立额度受限`() {
         val body = (1..7).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
         withTurnPaper(listOf(body, body, body), ChapterCacheBudget(850_000)) { reader, _, _, draw ->
@@ -602,9 +639,10 @@ class PageTurnTest {
     @OptIn(InternalComposeUiApi::class)
     private fun withTurnPaper(
         bodies: List<String>, budget: ChapterCacheBudget = ChapterCacheBudget(),
+        readerCss: String = "p { margin:0; font-size:16px; line-height:20px; }",
         observeLayers: ((PaperLayers) -> Unit)? = null,
         test: suspend (ReaderSession, PageTurn, Surface, () -> Unit) -> Unit,
-    ) = withTurn(bodies, mutableListOf(), budget = budget) { reader, turn, clock ->
+    ) = withTurn(bodies, mutableListOf(), readerCss = readerCss, budget = budget) { reader, turn, clock ->
         val scene = CanvasLayersComposeScene(size = IntSize(360, 480), density = Density(1f), coroutineContext = coroutineContext)
         try {
             Surface.makeRasterN32Premul(360, 480).use { surface ->
