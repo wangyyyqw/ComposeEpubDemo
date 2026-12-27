@@ -37,14 +37,14 @@ class ReaderPaginationCancellationTest {
         withTimeout(5_000) { fixture.gate.started.await() }
         assertTrue(fixture.fonts.active > 0)
         assertNull(reader.currentPage)
+        // 分页当前正等待字体回调；纯章节搜索不依赖字体 worker，应可独立完成。
+        assertEquals(240, reader.searchChapter(0, "后续").size)
         reader.setViewport(IntSize(200, 100), fixture.measurer)
         assertTrue(fixture.positions.isEmpty())
         fixture.gate.release.countDown()
         awaitPage(reader)
         assertEquals(200, reader.currentPage?.viewportWidth)
         assertEquals(listOf(reader.currentCfi), fixture.positions)
-        // 同一 worker 上的正式轻扫也必须能继续取得锁，而不是靠换一个 worker 绕过。
-        assertEquals(240, reader.searchChapter(0, "后续").size)
     }
 
     @Test

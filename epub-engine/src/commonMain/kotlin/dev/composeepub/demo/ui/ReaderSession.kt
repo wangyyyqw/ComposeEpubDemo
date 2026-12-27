@@ -435,7 +435,9 @@ class ReaderSession internal constructor(
         expectedNavigationVersion) { link, checkTraversal, checkRequest ->
         val prepared = prepareFootnoteDisplay(link, checkTraversal, dialog = true)
         checkRequest()
-        prepareFootnoteFonts(prepared, checkRequest, acquired)
+        worker.withLock {
+            if (fontResourcesClosed) null else prepareFootnoteFonts(prepared, checkRequest, acquired)
+        }
     }
 
     /** 与最后字体归还共用 worker；不等待仍持有不可变投影的组合。 */
@@ -453,38 +455,36 @@ class ReaderSession internal constructor(
         expectedPage: ReaderPage,
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
-        consume: (EpubResolvedLink, () -> Unit, () -> Unit) -> T,
+        consume: suspend (EpubResolvedLink, () -> Unit, () -> Unit) -> T?,
     ): T? = withContext(Dispatchers.IO) {
         val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext null
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) return@withContext null
         val nearest = ready.coordinates.nearestLink(hit.point.sourcePath) ?: return@withContext null
         if (nearest.kind != EpubLinkKind.Footnote && nearest.kind != EpubLinkKind.Endnote) return@withContext null
         val context = currentCoroutineContext()
-        val resolved = worker.withLock {
-            if (fontResourcesClosed) return@withLock null
-            val checkRequest = {
-                context.ensureActive()
-                if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
-                    throw CancellationException("脚注所属页面已改变")
-                }
-            }
-            // 仅在 DOM 和样式遍历中分批读取页面状态，字体加载与交付仍逐次校验原页。
-            var checks = 0
-            val checkTraversal = {
-                if (++checks == 256) {
-                    checks = 0
-                    checkRequest()
-                } else context.ensureActive()
-            }
+        val checkRequest = {
             context.ensureActive()
-            if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
-            else {
-                val link = book.resolveLinkWithCancellation(ready.chapter, nearest, checkTraversal)
-                if (link.footnote == null) null else consume(link, checkTraversal, checkRequest)
+            if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
+                throw CancellationException("脚注所属页面已改变")
             }
         }
+        var checks = 0
+        val checkTraversal = {
+            if (++checks == 256) {
+                checks = 0
+                checkRequest()
+            } else context.ensureActive()
+        }
+        if (worker.withLock { fontResourcesClosed }) return@withContext null
         context.ensureActive()
-        resolved?.takeIf { isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready) }
+        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) return@withContext null
+        val resolved = book.resolveLinkWithCancellation(ready.chapter, nearest, checkTraversal)
+            .takeIf { it.footnote != null }
+        context.ensureActive()
+        if (resolved == null || !isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
+        else consume(resolved, checkTraversal, checkRequest)?.takeIf {
+            isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
+        }
     }
 
     /** 所有字体解析在 worker 内完成；跨 dispatcher 之前先登记外层 pending 所有者。 */
@@ -686,10 +686,8 @@ class ReaderSession internal constructor(
                     is ReaderImageResult.Settled -> return result.bitmap
                 }
             } else {
-                val result = worker.withLock {
-                    context.ensureActive()
-                    book.readFootnoteImageCandidate(candidate, byteLimit.toLong())
-                }
+                context.ensureActive()
+                val result = book.readFootnoteImageCandidate(candidate, byteLimit.toLong())
                 when (result) {
                     EpubExactEntryRead.Unreadable -> continue
                     EpubExactEntryRead.Rejected -> return null
@@ -712,19 +710,15 @@ class ReaderSession internal constructor(
         resources: ReaderImageResources,
         owner: ReaderImageOwnership.Lease,
     ): ReaderImageResult {
-        val metadata = worker.withLock {
-            currentCoroutineContext().ensureActive()
-            book.footnoteImageMetadata(candidate)
-        }
+        currentCoroutineContext().ensureActive()
+        val metadata = book.footnoteImageMetadata(candidate)
         return resources.footnoteCandidateImage(candidate, owner, metadata, byteLimit) { source ->
             // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
-            worker.withLock {
-                currentCoroutineContext().ensureActive()
-                when (val read = book.readFootnoteImageCandidate(source, byteLimit.toLong())) {
-                    EpubExactEntryRead.Unreadable -> ReaderImageReadResult.Unreadable
-                    EpubExactEntryRead.Rejected -> ReaderImageReadResult.Rejected
-                    is EpubExactEntryRead.Bytes -> ReaderImageReadResult.Bytes(read.value)
-                }
+            currentCoroutineContext().ensureActive()
+            when (val read = book.readFootnoteImageCandidate(source, byteLimit.toLong())) {
+                EpubExactEntryRead.Unreadable -> ReaderImageReadResult.Unreadable
+                EpubExactEntryRead.Rejected -> ReaderImageReadResult.Rejected
+                is EpubExactEntryRead.Bytes -> ReaderImageReadResult.Bytes(read.value)
             }
         }
     }
@@ -755,17 +749,13 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 全文轻扫只在读取归档时占用 worker，临时 DOM 不进入分页缓存，也不取得字体或图片资源。 */
+    /** 归档读取由 EpubBook 自己串行；UTF-8 解码和全文轻扫不占用字体 worker。 */
     override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
         val context = currentCoroutineContext()
         context.ensureActive()
-        val (chapter, markup, title) = worker.withLock {
-            context.ensureActive()
-            val loaded = book.loadChapterWithCancellation(index) { context.ensureActive() }
-            Triple(loaded,
-                checkNotNull(book.readResource(loaded.path)) { "无法读取搜索章节" }.decodeEpubText(),
-                book.chapters[index].title ?: "第 ${index + 1} 章")
-        }
+        val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
+        val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
+        val title = book.chapters[index].title ?: "第 ${index + 1} 章"
         ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
     }
 
@@ -775,13 +765,9 @@ class ReaderSession internal constructor(
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             context.ensureActive()
-            val (chapter, markup) = worker.withLock {
-                context.ensureActive()
-                if (hit.chapterIndex !in book.chapters.indices) return@withLock null
-                val loaded = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
-                val text = book.readResource(loaded.path)?.decodeEpubText() ?: return@withLock null
-                loaded to text
-            } ?: return@withContext null
+            if (hit.chapterIndex !in book.chapters.indices) return@withContext null
+            val chapter = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
+            val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withContext null
             val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withContext null
             val viewport = request?.let { CssViewport(it.viewport, it.dark) }
             val (styled, coordinates) = prepareDisplayChapter(chapter, ChapterStyleOptions(request?.readerStyle, viewport)) {
@@ -1877,7 +1863,7 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 网络、原图和目标宽解码均不持有 worker；准备对象只归本次分页桥。 */
+    /** 网络、原图和目标宽解码均不持有字体 worker；EPUB 归档读取由 EpubBook 串行。 */
     private suspend fun preparePageImages(
         preparation: ChapterPreparation, request: Pagination,
         owner: ReaderImageOwnership.Lease?,
@@ -1885,16 +1871,12 @@ class ReaderSession internal constructor(
         val resources = imageResources ?: return null
         return resources.prepareForDisplayBoxes(
             preparation.chapter, preparation.styled, request.viewport, owner, request.devicePixelRatio, probeArchive = { path ->
-                worker.withLock {
-                    val context = currentCoroutineContext()
-                    context.ensureActive()
-                    book.probeImageResource(path) { context.ensureActive() }
-                }
+                val context = currentCoroutineContext()
+                context.ensureActive()
+                book.probeImageResource(path) { context.ensureActive() }
             }, deferBodyRead = true) { path ->
-                worker.withLock {
-                    currentCoroutineContext().ensureActive()
-                    book.readResource(path, resources.archiveImageByteLimit)
-                }
+                currentCoroutineContext().ensureActive()
+                book.readResource(path, resources.archiveImageByteLimit)
         }
     }
 
@@ -2023,19 +2005,15 @@ class ReaderSession internal constructor(
         val viewportSize = request.viewport
         val dark = request.dark
         val path = book.chapters[index].path
-        val chapter = worker.withLock {
-            contentCache.chapter(index, path) ?: try {
-                book.loadChapterWithCancellation(index) { context.ensureActive() }
-            } catch (error: okio.IOException) {
-                throw ChapterReadFailure(error)
-            }.also(contentCache::putChapter)
-        }
+        val chapter = contentCache.chapter(index, path) ?: try {
+            book.loadChapterWithCancellation(index) { context.ensureActive() }
+        } catch (error: okio.IOException) {
+            throw ChapterReadFailure(error)
+        }.also(contentCache::putChapter)
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         val viewport = CssViewport(viewportSize, dark)
-        val author = worker.withLock {
-            authorRules.read(chapter.styleSheets, viewport) {
-                CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets) { context.ensureActive() }
-            }
+        val author = authorRules.read(chapter.styleSheets, viewport) {
+            CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets) { context.ensureActive() }
         }
         // 规则和章节已脱离归档。级联、原文投影和缓存查找不持有 ZIP 及字体资源锁。
         val options = ChapterStyleOptions(request.readerStyle, viewport, author)
